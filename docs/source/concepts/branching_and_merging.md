@@ -157,7 +157,7 @@ is leak-free.
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"branch": [
         [roles.SNV(), PLSRegression(10)],
         [roles.MSC(), RandomForestRegressor()],

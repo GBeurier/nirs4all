@@ -128,8 +128,8 @@ result_pls = nirs4all.run(
     plots_visible=False
 )
 timings['pls'] = time.time() - t0
-results['pls'] = result_pls.best_score
-print(f"  PLS: Score={results['pls']:.4f}, Time={timings['pls']:.1f}s")
+results['pls'] = result_pls.cv_best_score
+print(f"  PLS: Validation RMSE={results['pls']:.4f}, Time={timings['pls']:.1f}s")
 
 # =============================================================================
 # Section 2: TensorFlow nicon
@@ -159,8 +159,8 @@ if is_available("tensorflow"):
         plots_visible=False
     )
     timings['tensorflow'] = time.time() - t0
-    results['tensorflow'] = result_tf.best_score
-    print(f"  TensorFlow: Score={results['tensorflow']:.4f}, Time={timings['tensorflow']:.1f}s")
+    results['tensorflow'] = result_tf.cv_best_score
+    print(f"  TensorFlow: Validation RMSE={results['tensorflow']:.4f}, Time={timings['tensorflow']:.1f}s")
 else:
     print("  TensorFlow not available, skipping")
 
@@ -192,8 +192,8 @@ if is_available("torch"):
         plots_visible=False
     )
     timings['pytorch'] = time.time() - t0
-    results['pytorch'] = result_pt.best_score
-    print(f"  PyTorch: Score={results['pytorch']:.4f}, Time={timings['pytorch']:.1f}s")
+    results['pytorch'] = result_pt.cv_best_score
+    print(f"  PyTorch: Validation RMSE={results['pytorch']:.4f}, Time={timings['pytorch']:.1f}s")
 else:
     print("  PyTorch not available, skipping")
 
@@ -225,8 +225,8 @@ if is_available("jax"):
         plots_visible=False
     )
     timings['jax'] = time.time() - t0
-    results['jax'] = result_jax.best_score
-    print(f"  JAX: Score={results['jax']:.4f}, Time={timings['jax']:.1f}s")
+    results['jax'] = result_jax.cv_best_score
+    print(f"  JAX: Validation RMSE={results['jax']:.4f}, Time={timings['jax']:.1f}s")
 else:
     print("  JAX not available, skipping")
 

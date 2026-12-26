@@ -93,7 +93,7 @@ The meta-model never learns from a missing prediction. The out-of-fold predictio
 
 There are always two inner folds, whatever the splitter of the recipe. The rows go to them in turn, by class for a classification, in the order of their row numbers sorted as text (0, 1, 10, 11, ...). They keep repetitions and groups together. If you declare the folds yourself, for example one plant in each fold, the outer score is right: no base model sees the plant that it predicts. But the inner folds mix the plants, so the meta-model weighs the base models for known plants. To separate the plants there too, name their column: `{"split": PredefinedSplit(folds), "group_by": "plant"}`.
 
-The outer folds can still leave training rows without validation. `ShuffleSplit(n_splits=5, test_size=0.2)` validates about two thirds of them, and the cross-validation score then covers only these rows. Use a k-fold splitter to validate every row.
+The outer folds can still leave training rows without validation. `ShuffleSplit(n_splits=5, test_size=0.2, random_state=42)` validates about two thirds of them, and the cross-validation score then covers only these rows. Use a k-fold splitter to validate every row.
 
 On new samples, the meta-model reads the predictions of the base models fitted on all the training rows. It can read the base models of the folds instead:
 

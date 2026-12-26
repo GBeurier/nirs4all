@@ -58,7 +58,7 @@ A **pipeline definition** is a concrete list of steps that will be executed sequ
 ```python
 pipeline = [
     MinMaxScaler(),
-    ShuffleSplit(n_splits=5, test_size=0.2),
+    ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     PLSRegression(n_components=10)
 ]
 ```
@@ -71,16 +71,16 @@ A **pipeline generator** uses special syntax (`_or_`, `_range_`) to define **mul
 
 ```python
 pipeline_generator = [
-    MinMaxScaler(),
-    {"_or_": [Detrend, FirstDerivative, Gaussian]},  # Creates 3 variations
+    roles.SNV(),
+    {"_or_": [roles.Detrend, roles.FirstDerivative, roles.Gaussian]},  # Creates 3 variations
     PLSRegression(n_components=10)
 ]
 ```
 
 This creates **three pipelines**:
-1. `MinMaxScaler() → Detrend → PLSRegression(...)`
-2. `MinMaxScaler() → FirstDerivative → PLSRegression(...)`
-3. `MinMaxScaler() → Gaussian → PLSRegression(...)`
+1. `SNV → Detrend → PLSRegression(...)`
+2. `SNV → FirstDerivative → PLSRegression(...)`
+3. `SNV → Gaussian → PLSRegression(...)`
 
 **Generator keys**:
 - `_or_`: Choose between alternatives (creates N pipelines)
@@ -822,7 +822,7 @@ Pipelines can be defined in Python, JSON, or YAML.
 ```python
 pipeline = [
     MinMaxScaler(),
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     PLSRegression(n_components=10)
 ]
 
@@ -985,7 +985,7 @@ from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
     MinMaxScaler(),
-    ShuffleSplit(n_splits=5, test_size=0.25),
+    ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     PLSRegression(n_components=10)
 ]
 ```
@@ -995,7 +995,7 @@ pipeline = [
 ```python
 pipeline = [
     MinMaxScaler(),
-    ShuffleSplit(n_splits=5, test_size=0.25),
+    ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=5), "name": "PLS-5"},
     {"model": PLSRegression(n_components=10), "name": "PLS-10"},
     {"model": PLSRegression(n_components=15), "name": "PLS-15"}
@@ -1005,12 +1005,12 @@ pipeline = [
 ### Example 3: Preprocessing Exploration
 
 ```python
-from n4m.roles import FirstDerivative, Gaussian
+from n4m import roles
 
 pipeline = [
-    MinMaxScaler(),
-    {"_or_": [Detrend, FirstDerivative, Gaussian]},  # 3 variations
-    ShuffleSplit(n_splits=5, test_size=0.25),
+    roles.SNV(),
+    {"_or_": [roles.Detrend, roles.FirstDerivative, roles.Gaussian]},  # 3 variations
+    ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     PLSRegression(n_components=10)
 ]
 # Expands to 3 pipelines
@@ -1022,7 +1022,7 @@ pipeline = [
 pipeline = [
     MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
-    ShuffleSplit(n_splits=5, test_size=0.25),
+    ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {
         "model": PLSRegression(),
         "name": "PLS-Optimized",
@@ -1041,7 +1041,7 @@ pipeline = [
 ### Example 5: Complex Generator
 
 ```python
-from n4m.roles import FirstDerivative, Gaussian
+from n4m import roles
 from n4m import roles
 
 pipeline = [
@@ -1051,7 +1051,7 @@ pipeline = [
         "count": 5        # Random sample 5 combinations
     }},
     MinMaxScaler(),
-    ShuffleSplit(n_splits=5, test_size=0.25),
+    ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {
         "_range_": [5, 20, 5],  # 5, 10, 15, 20
         "param": "n_components",
@@ -1069,7 +1069,7 @@ from nirs4all.operators.models.tensorflow.nicon import customizable_nicon
 pipeline = [
     MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
-    ShuffleSplit(n_splits=5, test_size=0.25),
+    ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {
         "model": customizable_nicon,
         "name": "CustomNN",

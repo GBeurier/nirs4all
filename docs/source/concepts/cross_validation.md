@@ -40,7 +40,7 @@ from sklearn.model_selection import ShuffleSplit
 
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=5, test_size=0.2),
+    ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ]
 ```
@@ -126,7 +126,7 @@ After cross-validation has ranked all pipeline variants, the best variant is
 **refitted** on the entire training partition (all folds combined). This
 produces a single model that has seen all available training data -- the model
 you would deploy to production. Training rows that no fold names, as with
-`ShuffleSplit(1, train_size=0.5, test_size=0.25)`, stay out of this fit too, and
+`ShuffleSplit(1, train_size=0.5, test_size=0.25, random_state=42)`, stay out of this fit too, and
 a warning gives their number.
 
 ```

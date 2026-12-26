@@ -52,7 +52,7 @@ pipeline = [
     roles.Resampler(target_wavelengths=target_wl, method='linear'),
     roles.SNV(),
     MinMaxScaler(),
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"y_processing": MinMaxScaler()},
     {"model": PLSRegression(n_components=10)},
 ]

@@ -13,7 +13,7 @@ This guide is intentionally narrow. It covers:
 - how to inspect/export results,
 - how to chart them with `chart`.
 
-It does **not** cover SHAP, retraining, session internals, or architecture.
+It does **not** cover SHAP, retraining or the architecture. For names of version 1.10, see {doc}`migration/python_1_11`.
 
 **Version**: 1.11.0 | **Python**: 3.11+ | **License**: AGPL-3.0-or-later (dual; see LICENSE)
 
@@ -26,7 +26,6 @@ Use this as the default pattern:
 ```python
 import nirs4all
 from n4m import roles
-from n4m.roles import FirstDerivative
 from nirs4all.visualization import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -34,7 +33,7 @@ from sklearn.model_selection import ShuffleSplit
 result = nirs4all.run(
     pipeline=[
         roles.SNV(),
-        FirstDerivative(),
+        roles.FirstDerivative(),
         ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
         PLSRegression(n_components=10),
     ],
@@ -80,10 +79,10 @@ result = nirs4all.run(
 | `pipeline` | Pipeline definition, usually a Python list |
 | `dataset` | Folder path, YAML or JSON file, `(X, y)`, dict, or dataset object |
 | `name` | Run name for logs/workspace |
-| `verbose` | `0` quiet, `1` normal, `2` debug |
-| `random_state` | Seed of the run. Default: 0. `np.random.seed(...)` before the run has no effect |
-| `refit` | Refit best models on full train set after CV |
-| `save_artifacts` | Persist artifacts in the workspace |
+| `verbose` | `0` warnings only, `1` the report of the run, `2` the details |
+| `random_state` | Seed of the run. Without one, Core uses 91 and says so in `result.notices`. `np.random.seed(...)` before the run has no effect |
+| `refit` | Train the final model on all the training rows. `{"top_k": 3}` makes three |
+| `save_artifacts` | Keep the scores, the predictions and the models in the workspace |
 | `workspace_path` | Workspace root |
 
 ### Accepted `dataset` forms
@@ -124,9 +123,12 @@ Recommended order:
 ### 3.2 Hard rules
 
 - A trainable pipeline must contain at least one model step.
-- Put the splitter before the first model you want scored by CV.
+- Put the splitter before the model. Without one, Core makes two folds and says so.
 - Steps after a `branch` block run once per branch until you merge.
-- `result.best` prefers a refit/final entry when `refit=True`.
+- `result.best` is the row of the final model: its scores are those of the test rows. `result.cv_best` is its row in cross-validation.
+- A metric is in `row["scores"]["val"]["rmse"]`. `row["rmse"]` does not exist.
+- Give a `random_state` to `run` and to each splitter that draws.
+- Put the steps that correct each spectrum (SNV, MSC, a derivative) before those that scale the columns (`StandardScaler`).
 - To draw the results, use `nirs4all.visualization.chart` after the run.
 
 ### 3.3 Preferred style
@@ -186,7 +188,6 @@ Generators let one compact pipeline spec expand into many concrete pipelines.
 ### 4.2 `_or_`
 
 ```python
-from n4m import roles
 pipeline = [
     {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend()]},
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
@@ -253,11 +254,10 @@ This creates 3 paired variants, not 9 all-combinations.
 ### 4.7 `_cartesian_`
 
 ```python
-from n4m import roles
 pipeline = [
     {"_cartesian_": [
         {"_or_": [roles.SNV(), roles.MSC()]},
-        {"_or_": [FirstDerivative(), None]},
+        {"_or_": [roles.FirstDerivative(), None]},
         {"_or_": [roles.Detrend(), None]},
     ]},
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
@@ -293,13 +293,12 @@ Use branching when several sub-pipelines should share upstream work but differ i
 ### 5.1 Compare preprocessing branches
 
 ```python
-from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
         "snv": [roles.SNV()],
         "msc": [roles.MSC()],
-        "d1": [FirstDerivative()],
+        "d1": [roles.FirstDerivative()],
     }},
     PLSRegression(n_components=10),
 ]
@@ -310,13 +309,12 @@ Shared split, separate branch contexts, then one PLS fit per branch.
 ### 5.2 Merge features
 
 ```python
-from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
         "snv": [roles.SNV()],
         "msc": [roles.MSC()],
-        "d1": [FirstDerivative()],
+        "d1": [roles.FirstDerivative()],
     }},
     {"merge": "features"},
     PLSRegression(n_components=10),
@@ -326,7 +324,6 @@ pipeline = [
 ### 5.3 Merge predictions for stacking
 
 ```python
-from n4m import roles
 from nirs4all.operators.models import MetaModel
 
 pipeline = [
@@ -334,7 +331,7 @@ pipeline = [
     {"branch": {
         "pls": [roles.SNV(), PLSRegression(n_components=8)],
         "ridge": [roles.MSC(), Ridge(alpha=1.0)],
-        "d1_pls": [FirstDerivative(), PLSRegression(n_components=12)],
+        "d1_pls": [roles.FirstDerivative(), PLSRegression(n_components=12)],
     }},
     {"merge": "predictions"},
     {"model": MetaModel(model=Ridge(alpha=0.1)), "name": "stacker"},
@@ -367,7 +364,7 @@ result = nirs4all.run(pipeline, dataset)
 | `result.cv_best_score` | Best validation score before refit |
 | `result.final_score` | Final refit test score |
 | `result.num_predictions` | Number of prediction rows |
-| `result.artifacts_path` | Workspace path |
+| `result.warnings`, `result.notices` | What went wrong, and what Core set for you |
 | `result.predictions` | Full prediction store |
 
 Quick inspection:

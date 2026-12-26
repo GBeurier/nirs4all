@@ -382,7 +382,7 @@ result = nirs4all.run(pipeline=pipeline, dataset="data/")
 
 # Compare results
 for pred in result.top(5):
-    print(f"{pred.get('branch_name')}: RMSE={pred.get('rmse'):.4f}")
+    print(f"{pred['branch_name']}: RMSE={pred['scores']['val']['rmse']:.4f}")
 ```
 
 ## Framework Comparison

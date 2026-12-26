@@ -78,7 +78,7 @@ pipeline = [
     StandardScaler(),
 
     # Cross-validation
-    ShuffleSplit(n_splits=3, test_size=0.25),
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
 
     # Visualization of fold distribution
     "fold_chart",

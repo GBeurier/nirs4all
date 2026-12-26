@@ -87,7 +87,7 @@ result_snv = nirs4all.run(
     pipeline=[
         "chart_2d",
         roles.SNV(),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
@@ -96,7 +96,7 @@ result_snv = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show
 )
-print(f"   SNV - RMSE: {result_snv.best_rmse:.4f}")
+print(f"   SNV - validation RMSE: {result_snv.cv_best_score:.4f}")
 
 # Pipeline with MSC
 
@@ -104,7 +104,7 @@ result_msc = nirs4all.run(
     pipeline=[
         "chart_2d",
         roles.MSC(),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
@@ -113,7 +113,7 @@ result_msc = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show
 )
-print(f"   MSC - RMSE: {result_msc.best_rmse:.4f}")
+print(f"   MSC - validation RMSE: {result_msc.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 3: Derivatives
@@ -126,40 +126,40 @@ print("-" * 60)
 result_d1 = nirs4all.run(
     pipeline=[
         FirstDerivative(),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
     name="FirstDeriv",
     verbose=0
 )
-print(f"   FirstDerivative - RMSE: {result_d1.best_rmse:.4f}")
+print(f"   FirstDerivative - validation RMSE: {result_d1.cv_best_score:.4f}")
 
 # Second derivative
 result_d2 = nirs4all.run(
     pipeline=[
         SecondDerivative(),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
     name="SecondDeriv",
     verbose=0
 )
-print(f"   SecondDerivative - RMSE: {result_d2.best_rmse:.4f}")
+print(f"   SecondDerivative - validation RMSE: {result_d2.cv_best_score:.4f}")
 
 # Savitzky-Golay derivative
 result_sg = nirs4all.run(
     pipeline=[
         roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp"),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
     name="SavGol",
     verbose=0
 )
-print(f"   SavitzkyGolay (d1) - RMSE: {result_sg.best_rmse:.4f}")
+print(f"   SavitzkyGolay (d1) - validation RMSE: {result_sg.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 4: Smoothing
@@ -172,27 +172,27 @@ print("-" * 60)
 result_gauss = nirs4all.run(
     pipeline=[
         Gaussian(sigma=2),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
     name="Gaussian",
     verbose=0
 )
-print(f"   Gaussian (sigma=2) - RMSE: {result_gauss.best_rmse:.4f}")
+print(f"   Gaussian (sigma=2) - validation RMSE: {result_gauss.cv_best_score:.4f}")
 
 # Savitzky-Golay smoothing (deriv=0)
 result_sg_smooth = nirs4all.run(
     pipeline=[
         roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp"),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
     name="SG_Smooth",
     verbose=0
 )
-print(f"   SavitzkyGolay (smooth) - RMSE: {result_sg_smooth.best_rmse:.4f}")
+print(f"   SavitzkyGolay (smooth) - validation RMSE: {result_sg_smooth.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 5: Combining Preprocessing Steps
@@ -207,7 +207,7 @@ result_combined = nirs4all.run(
         "chart_2d",
         roles.SNV(),
         FirstDerivative(),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
@@ -216,7 +216,7 @@ result_combined = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show
 )
-print(f"   SNV + FirstDerivative - RMSE: {result_combined.best_rmse:.4f}")
+print(f"   SNV + FirstDerivative - validation RMSE: {result_combined.cv_best_score:.4f}")
 
 # Detrend + MSC + Savitzky-Golay
 result_chain = nirs4all.run(
@@ -224,14 +224,14 @@ result_chain = nirs4all.run(
         roles.Detrend(),
         roles.MSC(),
         roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp"),
-        ShuffleSplit(n_splits=2),
+        ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset="sample_data/regression.yaml",
     name="Chain",
     verbose=0
 )
-print(f"   Detrend + MSC + SG(d1) - RMSE: {result_chain.best_rmse:.4f}")
+print(f"   Detrend + MSC + SG(d1) - validation RMSE: {result_chain.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 6: Comparing All Methods
@@ -242,15 +242,15 @@ print("-" * 60)
 
 # Collect results
 results = {
-    'SNV': result_snv.best_rmse,
-    'MSC': result_msc.best_rmse,
-    'FirstDeriv': result_d1.best_rmse,
-    'SecondDeriv': result_d2.best_rmse,
-    'SavGol': result_sg.best_rmse,
-    'Gaussian': result_gauss.best_rmse,
-    'SG_Smooth': result_sg_smooth.best_rmse,
-    'SNV+D1': result_combined.best_rmse,
-    'Chain': result_chain.best_rmse,
+    'SNV': result_snv.cv_best_score,
+    'MSC': result_msc.cv_best_score,
+    'FirstDeriv': result_d1.cv_best_score,
+    'SecondDeriv': result_d2.cv_best_score,
+    'SavGol': result_sg.cv_best_score,
+    'Gaussian': result_gauss.cv_best_score,
+    'SG_Smooth': result_sg_smooth.cv_best_score,
+    'SNV+D1': result_combined.cv_best_score,
+    'Chain': result_chain.cv_best_score,
 }
 
 # Sort by RMSE

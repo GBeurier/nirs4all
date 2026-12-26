@@ -85,7 +85,7 @@ More compact syntax for model variants:
 ```python
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Generate variants for each model
     {"_or_": [
@@ -109,7 +109,7 @@ pipeline = [
     # Add derivative
     {"feature_augmentation": [FirstDerivative], "action": "add"},
 
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Multiple models
     {"model": PLSRegression(n_components=10)},
@@ -225,7 +225,7 @@ Log-uniform sampling ensures each order of magnitude gets equal exploration prob
 ```python
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Sweep n_components from 5 to 25, step 5
     {"model": PLSRegression(),
@@ -241,7 +241,7 @@ For parameters like regularization strength:
 ```python
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Log-spaced alpha values: 0.001, 0.01, 0.1, 1.0
     {"model": Ridge(),
@@ -254,7 +254,7 @@ pipeline = [
 ```python
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Grid over model type AND hyperparameters
     {"_grid_": {
@@ -277,7 +277,7 @@ For smarter search (Bayesian optimization):
 result = nirs4all.run(
     pipeline=[
         roles.SNV(),
-        ShuffleSplit(n_splits=3),
+        ShuffleSplit(n_splits=3, random_state=42),
         {
             "model": Ridge(),
             "finetune_params": {
@@ -328,7 +328,7 @@ Level 1 (Meta-Learner):
 ```python
 pipeline = [
     MinMaxScaler(),
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
 
     # Create branches for base models
     {"branch": {
@@ -358,7 +358,7 @@ When using `{"merge": "predictions"}`:
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
 
     # Level 0: Different preprocessing + model combinations
     {"branch": {
@@ -422,7 +422,7 @@ CCA(n_components=10)
 
 result = nirs4all.run(pipeline=[
     roles.SNV(),
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
 
     # Compare different n_components
     {"model": PLSRegression(n_components=5), "name": "PLS-5"},
@@ -447,7 +447,7 @@ Use cross-validation to find the sweet spot:
 ```python
 pipeline = [
     roles.SNV(),
-    RepeatedKFold(n_splits=5, n_repeats=3),
+    RepeatedKFold(n_splits=5, n_repeats=3, random_state=42),
 
     # Sweep components
     {"model": PLSRegression(),
@@ -527,7 +527,7 @@ The AOM models make their own folds inside the training rows. These folds do not
 
 result = nirs4all.run(pipeline=[
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     {"model": PLSRegression(n_components=10), "name": "PLS"},
     {"model": Ridge(alpha=1.0), "name": "Ridge"},

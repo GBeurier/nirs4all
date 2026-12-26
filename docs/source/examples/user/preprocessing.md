@@ -12,7 +12,7 @@ This section covers NIRS-specific preprocessing techniques, from basic transform
 | Example | Topic | Difficulty | Duration |
 |---------|-------|------------|----------|
 | [U01](#u01-preprocessing-basics) | Preprocessing Basics | ★★☆☆☆ | ~3 min |
-| [U02](#u02-feature-augmentation) | Feature Augmentation | ★★☆☆☆ | ~3 min |
+| [U02](#u02-feature-augmentation) | Feature Augmentation | ★★★☆☆ | ~2 min |
 | [U03](#u03-sample-augmentation) | Sample Augmentation | ★★☆☆☆ | ~3 min |
 | [U04](#u04-signal-conversion) | Signal Conversion | ★★☆☆☆ | ~2 min |
 | [U05](#u05-orthogonalization) | Orthogonalization (OSC, EPO) | ★★★☆☆ | ~3 min |
@@ -179,7 +179,7 @@ methods = {
 }
 
 for name, method in methods.items():
-    result = nirs4all.run(pipeline=[method, ShuffleSplit(n_splits=3), PLSRegression(n_components=10)], dataset="sample_data/regression.yaml")
+    result = nirs4all.run(pipeline=[method, ShuffleSplit(n_splits=3, random_state=42), PLSRegression(n_components=10)], dataset="sample_data/regression.yaml")
     print(f"{name}: RMSE = {result.best_rmse:.4f}")
 ```
 
@@ -187,104 +187,51 @@ for name, method in methods.items():
 
 ## U02: Feature Augmentation
 
-**Automatically explore preprocessing combinations.**
+**Several views of each spectrum for one model.**
 
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U02_feature_augmentation.py)
 
 ### What You'll Learn
 
-- Using `feature_augmentation` to generate variants
-- The `_or_` generator syntax
-- Pick, count, and combination controls
-- Actions: extend vs add vs replace
+- `feature_augmentation`: the spectrum, its SNV and its derivative side by side, for one model
+- The option `action`, for a recipe with two augmentations
+- A search of the best views with `_or_` and `pick`
 
-### The Feature Augmentation Step
-
-Instead of manually testing every preprocessing combination:
+### One model, several views
 
 ```python
-from n4m import roles
-# Manual approach (tedious!)
-pipeline_1 = [roles.SNV(), FirstDerivative(), ...]
-pipeline_2 = [roles.MSC(), FirstDerivative(), ...]
-pipeline_3 = [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), ...]
-# ... many more
-```
-
-Use feature augmentation:
-
-```python
+derivative = roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1)
 pipeline = [
-    # Automatically generate preprocessing variants
-    {
-        "feature_augmentation": {
-            "_or_": [roles.SNV, MSC, FirstDerivative, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Gaussian],
-            "pick": 2,      # Pick 2 methods at a time
-            "count": 5      # Generate 5 random combinations
-        }
-    },
-
-    MinMaxScaler(),
-    PLSRegression(n_components=10)
+    KFold(5, shuffle=True, random_state=1),
+    {"feature_augmentation": [roles.SNV(), derivative]},  # Three views: the spectrum, its SNV, its derivative
+    PLSRegression(n_components=10),
 ]
 ```
 
-### Generator Syntax Options
+The run makes one model, and its rows are three times as long. To train one model for each preprocessing and keep the
+best, write `{"_or_": [roles.SNV(), derivative]}` as the step.
 
-#### `_or_` - Alternatives
-
-```python
-{"_or_": [A, B, C]}  # Generates: A, B, C (3 variants)
-```
-
-#### `pick` - Combinations
-
-```python
-{"_or_": [A, B, C, D], "pick": 2}
-# Generates: [A,B], [A,C], [A,D], [B,C], [B,D], [C,D] (6 variants)
-```
-
-#### `count` - Limit
-
-```python
-{"_or_": [A, B, C, D], "pick": 2, "count": 3}
-# Generates: 3 random combinations (from the 6 possible)
-```
-
-### Augmentation Actions
-
-| Action | Behavior |
-|--------|----------|
-| `"extend"` | Each transform runs on the base view and adds one view |
-| `"add"` | Each transform runs on every active view, and all views stay active |
-| `"replace"` | Each transform runs on every active view. The earlier views stay in the model input, and the next steps no longer change them |
-
-```python
-# Extend: try each option separately
-{"feature_augmentation": [roles.SNV, MSC, Detrend], "action": "extend"}
-
-# Add: stack a derivative on top of current preprocessing
-{"feature_augmentation": [FirstDerivative], "action": "add"}
-```
-
-### Practical Example
+### Search the views
 
 ```python
 pipeline = [
-    # Explore scatter correction options
-    {"feature_augmentation": [roles.SNV, MSC, Detrend], "action": "extend"},
-
-    # Add derivative on top
-    {"feature_augmentation": [FirstDerivative], "action": "add"},
-
-    # Scaling
-    MinMaxScaler(),
-
-    # Cross-validation and model
-    ShuffleSplit(n_splits=3),
-    PLSRegression(n_components=10)
+    KFold(5, shuffle=True, random_state=1),
+    {"feature_augmentation": {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend(), derivative], "pick": 2}},
+    PLSRegression(n_components=10),
 ]
 ```
+
+`pick: 2` tries each pair of operators: six models here. `"count": 3` beside it draws three of the six.
+
+### Two augmentations in a recipe
+
+| `action` | Each operator reads | The next steps change |
+| --- | --- | --- |
+| `"add"` (default) | every view | every view |
+| `"extend"` | the first view | every view |
+| `"replace"` | every view | the new views only |
+
+The earlier views reach the model in the three cases. {doc}`/reference/nodes/feature_augmentation` has a worked example.
 
 ---
 
@@ -303,7 +250,7 @@ pipeline = [
 
 ### Sample Augmentation Techniques
 
-While feature augmentation creates different preprocessing pipelines, **sample augmentation** creates synthetic training samples.
+Feature augmentation adds columns to each row. **Sample augmentation** adds rows: changed copies of the training samples.
 
 ```python
 from n4m import roles

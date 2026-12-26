@@ -143,7 +143,7 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
 
     for name, preproc in preprocessing_configs.items():
         pipeline = preproc + [
-            ShuffleSplit(n_splits=3, test_size=0.25),
+            ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=10)}
         ]
 
@@ -154,8 +154,8 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
             session=s
         )
 
-        results[name] = result.best_rmse
-        print(f"  {name:15s} RMSE: {result.best_rmse:.4f}")
+        results[name] = result.cv_best_score
+        print(f"  {name:15s} validation RMSE: {result.cv_best_score:.4f}")
 
 # Find best
 best_name = min(results, key=lambda k: results[k])
@@ -183,7 +183,7 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
             pipeline=[
                 roles.SNV(),
                 MinMaxScaler(),
-                ShuffleSplit(n_splits=3, test_size=0.25),
+                ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
                 {"model": PLSRegression(n_components=n_comp)}
             ],
             dataset="sample_data/regression.yaml",
@@ -191,8 +191,8 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
             session=s
         )
 
-        sweep_results[n_comp] = result.best_rmse
-        print(f"  n_components={n_comp:2d}: RMSE = {result.best_rmse:.4f}")
+        sweep_results[n_comp] = result.cv_best_score
+        print(f"  n_components={n_comp:2d}: validation RMSE = {result.cv_best_score:.4f}")
 
 # Find optimal
 best_n = min(sweep_results, key=lambda k: sweep_results[k])
@@ -279,7 +279,7 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
         )
         all_results.append({
             'n_components': n,
-            'rmse': result.best_rmse,
+            'rmse': result.cv_best_score,
             'r2': result.best_r2
         })
 
@@ -358,7 +358,7 @@ Session and Workspace Workflow:
          for config in configs:
              result = nirs4all.run(..., session=s)
              all_results.append(result)
-     best = min(all_results, key=lambda x: x.best_rmse)
+     best = min(all_results, key=lambda x: x.cv_best_score)  # never the test score
 
   4. OVERRIDE PER RUN:
      with nirs4all.session(verbose=0) as s:

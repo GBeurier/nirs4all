@@ -286,7 +286,7 @@ step_merge_sources = {"merge": {"sources": "concat"}}  # Concatenate source feat
 # They are automatically detected and handled.
 #
 
-splitter_shuffle = ShuffleSplit(n_splits=3, test_size=0.25)
+splitter_shuffle = ShuffleSplit(n_splits=3, test_size=0.25, random_state=42)
 splitter_kfold = KFold(n_splits=5, shuffle=True, random_state=42)
 splitter_group = GroupKFold(n_splits=3)  # Requires group metadata
 
@@ -408,7 +408,7 @@ generator_count = {
 pipeline_simple = [
     MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
-    ShuffleSplit(n_splits=3, test_size=0.25),
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)}
 ]
 
@@ -423,7 +423,7 @@ pipeline_preprocessing = [
         }
     },
     MinMaxScaler(feature_range=(0.1, 0.8)),
-    ShuffleSplit(n_splits=3, test_size=0.25),
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)}
 ]
 
@@ -444,7 +444,7 @@ pipeline_branching = [
 # 7.4 Pipeline with hyperparameter sweep
 pipeline_sweep = [
     MinMaxScaler(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
     {
         "_range_": [2, 20, 2],
         "param": "n_components",
