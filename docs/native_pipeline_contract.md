@@ -49,6 +49,9 @@ Core adds these rules:
   `test_size: 0.25` on 12 batches holds out 3 batches. The rows of a partition without a
   value in the column are one group, and a warning gives their number. `groups` names the
   groups of the dataset.
+- `group_features` beside `group_by` changes the spectrum of a group: `mean`, `median` or
+  `first`, its first row. `group_target` is `mean`, `mode` (the most frequent value) or `first`.
+  Example: `{"split": ..., "group_by": "batch", "group_features": "median"}`.
 - Without `group_by`, a splitter that reads groups receives those of the dataset. One that
   reads none, such as `KFold`, shares out the rows, and a warning says that the groups are not
   used. The scans of one sample still stay in one part.

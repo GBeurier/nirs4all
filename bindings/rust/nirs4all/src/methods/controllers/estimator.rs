@@ -115,10 +115,11 @@ use dag_ml_core::runtime::{
     NATIVE_ESTIMATOR_DESCRIPTOR_TYPE_V1,
 };
 use dag_ml_core::{
-    ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, LineageId,
-    OtherOperator, Phase, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
-    RegressionTargetBlock, Result, RunId, SampleAugmentation, SampleId, StateBytes, VariantId,
-    COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
+    ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, GroupValue,
+    GroupValues, LineageId, OtherOperator, Phase, PredictionBlock, PredictionLevel,
+    PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, RunId,
+    SampleAugmentation, SampleId, StateBytes, VariantId, COMBINED_FILTERS_PARAM,
+    ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
 };
 
 /// Reserved node parameter carrying explicit, lineage-recorded unsafe opt-ins.
@@ -3039,9 +3040,21 @@ impl RuntimeController for MethodsEstimatorController {
         {
             return refuse("received target-missing samples; declare their fold set instead");
         }
-        let shared_out = groups.filter(|_| !method.uses("groups")).map(|codes| {
+        let one_row = !method.uses("groups");
+        if !one_row && task.params.contains_key(dag_ml_core::GROUP_VALUES_PARAM) {
+            return refuse(
+                "reads the groups and every row itself: remove `group_features` and `group_target`",
+            );
+        }
+        let values = GroupValues::of(&task.params)?;
+        if values.target == Some(GroupValue::Mean) && self.shared.learns_classes()? {
+            return refuse(
+                "cannot read the mean of classes: write `mode` or `first` in `group_target`",
+            );
+        }
+        let shared_out = groups.filter(|_| one_row).map(|codes| {
             let classes = self.shared.learns_classes()?;
-            Ok::<_, DagMlError>(GroupRows::of(rows, codes, classes))
+            Ok::<_, DagMlError>(GroupRows::of(rows, codes, classes, values))
         });
         let shared_out = shared_out.transpose()?;
         let groups = groups.filter(|_| shared_out.is_none());
@@ -3078,6 +3091,7 @@ impl RuntimeController for MethodsEstimatorController {
         let mut params = task.params.clone();
         params.remove(ESTIMATOR_METHOD_PARAM);
         params.remove(SPLIT_STEPS_PARAM);
+        params.remove(dag_ml_core::GROUP_VALUES_PARAM);
         params.remove(METHODS_ESTIMATOR_FIT_INPUTS_PARAM);
         let params = method.procedure_params(&context, &params)?;
         let folds = layout.invoke(

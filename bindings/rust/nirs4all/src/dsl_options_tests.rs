@@ -89,13 +89,14 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
         step.as_object_mut().unwrap().extend(options);
         json!([step, {"model": {"class": RIDGE}}])
     };
-    let held = |options: Value| {
-        let outcome = run(recipe(options), &data).unwrap()["training_outcome"].clone();
+    let held_of = |options: Value, data: &Value| {
+        let outcome = run(recipe(options), data).unwrap()["training_outcome"].clone();
         let fold = outcome["effective_plan"]["fold_set"]["folds"][0].clone();
         let held = fold["validation_sample_ids"].as_array().unwrap().clone();
         let held = held.iter().map(|id| id.as_str().unwrap().to_owned());
         held.collect::<BTreeSet<_>>()
     };
+    let held = |options: Value| held_of(options, &data);
     let names = data["dataset"]["sample_ids"].as_array().unwrap();
     let position = |id: &str| names.iter().position(|name| name == id).unwrap();
     let grouped = held(json!({"group_by": "batch"}));
@@ -106,7 +107,30 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
     // A group of the two columns has one row, so the split is the one of the rows.
     let rows = held(json!({}));
     assert_eq!(held(json!({"group": ["batch", "year"]})), rows);
+    // The two spectra of a batch are far apart, and their mean is the centre of the others.
+    // Kennard-Stone trains on the far ones and holds out the centre.
+    let mut far = data.clone();
+    let spectra = &mut far["dataset"]["sources"][0]["array"]["values"];
+    let width = spectra[0].as_array().unwrap().len();
+    for (row, side) in [(2, 1.0), (8, -1.0)] {
+        for wave in 0..width {
+            let others = (0..12).filter(|other| other % 6 != 2);
+            let sum: f64 = others
+                .map(|other| spectra[other][wave].as_f64().unwrap())
+                .sum();
+            spectra[row][wave] = json!(sum / 10.0 + side * 100.0);
+        }
+    }
+    let far_is_held = |reads: &str| {
+        let options = json!({"group_by": "batch", "group_features": reads});
+        let held = held_of(options, &far);
+        assert_eq!(held.len(), 4);
+        held.iter().any(|id| position(id) == 2)
+    };
+    assert!(far_is_held("mean") && far_is_held("median"));
+    assert!(!far_is_held("first"));
     for (options, message) in [
+        (json!({"group_features": "first"}), "write `group_by` too"),
         (
             json!({"group_by": "plant"}),
             "has no column `plant`; it has: `batch`, `year`",
