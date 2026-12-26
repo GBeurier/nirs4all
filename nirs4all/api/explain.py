@@ -142,7 +142,7 @@ def explain(
         raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export`. Core did not fit this one: its recipe has a part that Core does not run yet, or it comes from an earlier version.")
     if n_samples is not None:
         options["n_background"] = n_samples
-    x, given = rows_to_explain(data)
+    x, given = rows_to_explain(fitted, data)
     if engine == "n4m":
         record = fitted.explain(**(given | options), method=explainer_type)
     else:

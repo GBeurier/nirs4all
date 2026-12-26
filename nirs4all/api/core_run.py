@@ -233,9 +233,13 @@ def training_samples(run: NativePipeline) -> set[str]:
     return {name for entry in entries for name in entry["physical_sample_ids"]}
 
 
-def record_of(data: Any) -> dict[str, Any]:
-    """Write a dataset of the user as the record of IO."""
+def record_of(data: Any, *, new_rows: bool = False) -> dict[str, Any]:
+    """Write a dataset of the user as the record of IO. The bands of `new_rows` are those of `source_bands`."""
+    data = data if isinstance(data, MultimodalDataset) else materialized(data)
     record = item_of(data)["dataset"]
+    if new_rows and isinstance(data, SpectroDataset):
+        for source, bands in zip(record["dataset"]["sources"], source_bands(data, new_rows=True), strict=True):
+            source["axis_units"] = bands["axis_units"]
     for source in record["dataset"]["sources"]:
         source["array"]["values"] = np.asarray(source["array"]["values"]).tolist()
     return dict(record)
@@ -394,21 +398,57 @@ def _sources(data: SpectroDataset, parts: list[str], order: np.ndarray) -> tuple
     """The features of each source, with their positions and unit when the user gave them."""
     blocks = [data.x({"partition": part}, layout="2d", concat_source=False) for part in parts]
     blocks = [block if isinstance(block, list) else [block] for block in blocks]
-    names = ["spectra"] if len(blocks[0]) == 1 else [f"source_{number}" for number in range(len(blocks[0]))]
-    sources, units, coordinates = {}, {}, {}
-    for number, name in enumerate(names):
+    described, sources = source_bands(data), {}
+    for number, bands in enumerate(described):
         x = np.concatenate([np.asarray(block[number], dtype=float) for block in blocks])
         if len(x) != len(order):
             raise UnsupportedRecipe("Core does not read a dataset that already has augmented or excluded rows.")
-        sources[name] = finite(x[order])
-        unit, headers = str(data.header_unit(number)), data.headers(number) or []
-        if unit in ("nm", "cm-1") and data.header_unit_recorded(number) and len(headers) == x.shape[1]:
-            try:
-                coordinates[name] = {"feature": [float(header) for header in headers]}
-            except ValueError:  # Names, and not positions.
-                continue
-            units[name] = {"feature": unit}
-    return sources, {"axis_units": units, "axis_coordinates": coordinates}
+        sources[bands["name"]] = finite(x[order])
+    return sources, bands_of(described)
+
+
+def source_bands(data: SpectroDataset, *, new_rows: bool = False) -> list[dict[str, Any]]:
+    """The sources of a dataset without their values: the positions of their columns and the unit, or their names.
+
+    A file that declares no unit is read as cm-1, so a unit of the training may be a guess. The numbers of `new_rows`
+    are compared alone, without their unit.
+    """
+    from nirs4all.data.bands import dataset_bands
+
+    known, described = dataset_bands(data) or [], []
+    for number, source in enumerate(data._features.sources):
+        width, unit, headers = source.num_features, str(data.header_unit(number)), data.headers(number) or []
+        bands: dict[str, Any] = {
+            "name": f"source_{number}" if len(data._features.sources) > 1 else "spectra", "axes": ["sample", "feature"], "shape": [None, width],
+            "feature_names": None, "axis_units": {}, "axis_coordinates": {},
+        }
+        described.append(bands)
+        if len(headers) != width:
+            continue
+        try:
+            coordinates = [float(header) for header in headers]
+        except ValueError:  # Names, and not positions.
+            coordinates = []
+        if coordinates and unit in ("nm", "cm-1") and data.header_unit_recorded(number):
+            bands["axis_coordinates"] = {"feature": coordinates}
+            bands["axis_units"] = {} if new_rows else {"feature": unit}
+        elif known and known[number]["names"] and all(headers) and len(set(headers)) == width:
+            bands["feature_names"] = [str(header) for header in headers]
+    return described
+
+
+def bands_of(described: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The options that give the bands of these sources to a dataset of IO."""
+    return {key: {source["name"]: source[key] for source in described if source[key]} for key in ("feature_names", "axis_units", "axis_coordinates")}
+
+
+def take_columns(source: Mapping[str, Any], columns: np.ndarray) -> dict[str, Any]:
+    """The bands of a source that keeps these columns."""
+    names, positions = source["feature_names"], source["axis_coordinates"].get("feature")
+    return {
+        **source, "shape": [None, len(columns)], "feature_names": names and [names[column] for column in columns],
+        "axis_coordinates": {"feature": [positions[column] for column in columns]} if positions else source["axis_coordinates"],
+    }
 
 
 def finite(x: np.ndarray) -> np.ndarray:
