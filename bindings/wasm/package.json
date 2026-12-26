@@ -8,6 +8,10 @@
       "types": "./src/index.d.ts",
       "default": "./src/index.js"
     },
+    "./host": {
+      "types": "./src/host.d.ts",
+      "default": "./src/host.js"
+    },
     "./classic-ml": {
       "types": "./src/classic-ml.d.ts",
       "default": "./src/ml-estimator-adapters.js"

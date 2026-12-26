@@ -1,0 +1,123 @@
+"""Python as a program that runs operators for Core: ``python -m nirs4all_core.host``.
+
+Core starts it when a recipe of another language names an operator ``python:<module>.<class>``,
+and `HostWorker` starts it for each worker of ``n_jobs``. It reads calls on its standard input
+and writes answers on its standard output, as `docs/host_programs.md` describes them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pickle
+import platform
+import signal
+import struct
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from importlib.metadata import entry_points
+from pathlib import Path
+from typing import IO, Any
+
+PROTOCOL = 1
+ANSWER_MARK = b"N4AHOST1"
+# An installed package that knows more libraries than scikit-learn gives its host here.
+HOSTS = "nirs4all_core.host"
+
+
+@dataclass(frozen=True)
+class HostProgram:
+    """The program of another language, for the ``host`` of a run or of a prediction.
+
+    Core starts it for the operators of ``language``, as ``r:mixOmics::pls``. ``program`` is the
+    path of ``Rscript`` for ``r``, of a Python for ``python``, or the ``executable`` that
+    `prepare_r_runtime` and `prepare_python_runtime` give. Without it, Core takes the path in
+    the variable ``NIRS4ALL_HOST_R`` or ``NIRS4ALL_HOST_PYTHON``.
+    """
+
+    language: str
+    program: str | Path
+
+    def recipe(self, value: Any) -> Any:
+        """A recipe that already is text."""
+        return dict(value)
+
+
+def write_call(calls: IO[bytes], fields: str, x: Any = None, y: Any = None, state: bytes | None = None) -> None:
+    """Send one call: four lengths, then the JSON fields and the blocks that are there."""
+    parts = [fields.encode(), x, y, state]
+    calls.write(struct.pack("<4q", *(-1 if part is None else len(part) for part in parts)))
+    for part in parts:
+        if part:
+            calls.write(part)
+    calls.flush()
+
+
+def read_answer(answers: IO[bytes]) -> tuple[str, bytes | None]:
+    """The JSON fields and the block of one answer, or an `EOFError`."""
+    if _exactly(answers, len(ANSWER_MARK)) != ANSWER_MARK:
+        raise EOFError("no answer")
+    fields, block = struct.unpack("<2q", _exactly(answers, 16))
+    return bytes(_exactly(answers, fields)).decode(), None if block < 0 else bytes(_exactly(answers, block))
+
+
+def serve(find_host: Callable[[], Any]) -> None:
+    """Answer the calls of Core with the host of `find_host`, until the input ends."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # The caller stops the run.
+    # What an operator prints goes to the error output, so it never mixes with the answers.
+    answers = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    try:
+        host = find_host()
+    except Exception as error:  # noqa: BLE001
+        _answer(answers, *_failure(error))
+        return
+    _answer(answers, json.dumps({"protocol": PROTOCOL, "language": host.language, "version": f"Python {platform.python_version()}"}))
+    calls = sys.stdin.buffer
+    while head := calls.read(32):
+        sizes = struct.unpack("<4q", head)
+        fields, x, y, state = (None if size < 0 else _exactly(calls, size) for size in sizes)
+        text = bytes(fields or b"").decode()
+        try:
+            if json.loads(text)["action"] == "define":  # Classes of the script of the caller.
+                vars(sys.modules["__main__"]).update(pickle.loads(state or b""))
+                _answer(answers, "{}")
+            else:
+                _answer(answers, *host(text, x, y, None if state is None else bytes(state)))
+        except Exception as error:  # noqa: BLE001
+            _answer(answers, *_failure(error))
+
+
+def _exactly(stream: IO[bytes], size: int) -> bytearray:
+    """A block that a fitted model can keep and change."""
+    block = bytearray(size)
+    left = memoryview(block)
+    while left:
+        count = stream.readinto(left)  # type: ignore[attr-defined]
+        if not count:
+            raise EOFError("the other side stopped")
+        left = left[count:]
+    return block
+
+
+def _answer(answers: IO[bytes], fields: str, block: bytes | None = None) -> None:
+    text = fields.encode()
+    answers.write(ANSWER_MARK + struct.pack("<2q", len(text), -1 if block is None else len(block)) + text)
+    answers.write(block or b"")
+    answers.flush()
+
+
+def _failure(error: Exception) -> tuple[str]:
+    """A `ValueError` and an `ArithmeticError` refuse the rows or the parameters."""
+    refused = isinstance(error, (ValueError, ArithmeticError))
+    return (json.dumps({"error": {"message": f"{type(error).__name__}: {error}", "refused": refused}}),)
+
+
+def installed_host() -> Any:
+    """The host of the installed SDK, or the one of scikit-learn."""
+    for entry in entry_points(group=HOSTS):
+        return entry.load()()
+    from .._sklearn_host import SklearnHost
+
+    return SklearnHost()

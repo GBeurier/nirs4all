@@ -35,6 +35,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "training_columns",
             "SklearnHost",
             "HostWorker",
+            "HostProgram",
             "inspect_onnx_linear",
             "predict_onnx_linear",
             "write_onnx_linear",

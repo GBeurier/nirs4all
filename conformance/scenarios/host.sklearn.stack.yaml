@@ -14,10 +14,10 @@ recipe:
   generation: {profile: ordered-python-v1, seed: 42}
   dsl:
     - branch:
-        pls: [{class: sklearn.preprocessing.StandardScaler}, {model: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 1}}}]
-        ridge: [{class: sklearn.preprocessing.MinMaxScaler}, {model: {class: sklearn.linear_model.Ridge, params: {alpha: 0.5}}}]
+        pls: [{class: "python:sklearn.preprocessing.StandardScaler"}, {model: {class: "python:sklearn.cross_decomposition.PLSRegression", params: {n_components: 1}}}]
+        ridge: [{class: "python:sklearn.preprocessing.MinMaxScaler"}, {model: {class: "python:sklearn.linear_model.Ridge", params: {alpha: 0.5}}}]
     - {merge: predictions}
-    - {model: {class: sklearn.linear_model.Ridge, params: {alpha: 0.1}}}
+    - {model: {class: "python:sklearn.linear_model.Ridge", params: {alpha: 0.1}}}
 # The final model learns from rows that its branch models did not see. Fitted rows would give
 # the RMSE under `other_scores` of the anchor.
 expect:
@@ -28,12 +28,3 @@ expect:
   scores: {kind: regression, atol: 1.0e-12}
   fit_scope: {folds: declared}
   replay: {atol: 1.0e-9}
-hosts:
-  r:
-    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
-  octave:
-    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
-  node:
-    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
-  rust:
-    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}

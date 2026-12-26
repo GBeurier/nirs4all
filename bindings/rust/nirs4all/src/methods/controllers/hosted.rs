@@ -64,7 +64,7 @@ impl HostNode {
         task.seed = task.seed.map(|seed| seed % (1 << 31));
         let id = &info.method_id;
         let host = host_session()
-            .and_then(|session| session.host(id).cloned())
+            .and_then(|session| session.host(id))
             .ok_or_else(|| {
                 DagMlError::RuntimeValidation(format!("`{id}` needs the host of its language"))
             });

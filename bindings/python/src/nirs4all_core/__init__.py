@@ -109,6 +109,7 @@ from ._upstreams import (
 )
 from ._workflow import Workflow, export, load, predict, retrain, run, run_command
 from ._workspace import Workspace, create_workspace, import_workspace, open_workspace, save_workspace
+from .host import HostProgram
 from .onnx_linear import inspect_onnx_linear, predict_onnx_linear, write_onnx_linear
 
 dag_ml = LazyUpstream("dag_ml")
@@ -131,6 +132,7 @@ __all__ = [
     "Dataset",
     "Experiment",
     "FittedModel",
+    "HostProgram",
     "HostWorker",
     "LazyUpstream",
     "MultimodalPredictor",
