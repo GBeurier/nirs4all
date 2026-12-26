@@ -606,14 +606,18 @@ fn check_augmentations(
             }
             _ => {}
         }
-        let mut next = vec![&node.id];
+        let mixes = catalog.method(node.params["method_id"].as_str().unwrap_or_default())?;
+        let mut next = Vec::from_iter(mixes.makes_targets().then_some(&node.id));
         while let Some(id) = next.pop() {
             let edges = graph.edges.iter().filter(|edge| &edge.source.node_id == id);
             next.extend(edges.map(|edge| &edge.target.node_id));
             let node = graph.nodes.iter().find(|node| &node.id == id);
-            if node.is_some_and(|node| node.metadata.contains_key("dsl_branch_view_plan")) {
+            let separates = |node: &dag_ml_core::NodeSpec| {
+                node.kind == NodeKind::Exclude || node.metadata.contains_key("dsl_branch_view_plan")
+            };
+            if node.is_some_and(separates) {
                 return Err(RunError::unsupported(refused(
-                    "copies cannot go through a branch by filter, tag or metadata; write the step after the merge",
+                    "a mix of two rows follows neither of them in `exclude` or in a branch by filter, tag or metadata; write the augmentation after them",
                 )));
             }
         }

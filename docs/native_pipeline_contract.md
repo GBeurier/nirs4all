@@ -149,9 +149,11 @@ Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B 
 - An operator of a host library, such as a scikit-learn transformer, learns from the
   original rows of the fit and then changes a copy of them, once for each number of copy.
 - Refused before any fit: `balance: y` with several targets, a balance column without a text for
-  each row, a mixing augmenter such as Mixup beside another one or with `balance`, a filter
-  after the copies, and a branch, a list of views or a model for each group after the copies.
-  Write the step after the merge.
+  each row, a mixing augmenter such as Mixup beside another one or with `balance`, and `exclude`
+  or a branch by filter, tag or metadata after a mixing augmenter: a mix follows neither of its
+  two rows.
+- After the other augmenters, `exclude`, `tag` and a branch by filter judge the original rows.
+  A copy is removed with its row, and goes to the branch or to the group of its row.
 - In `steps`, an augmenter with an `augmentation_policy` keeps its rule: one copy of each
   row, with one draw for all of them. Several of them can follow each other.
 
@@ -164,7 +166,7 @@ copies in `copy_of`, beside `origin_ids`, with `null` for the measured rows:
 
 A copy is a training row with the target, the origin and the fold of its row. It trains in each fit that
 its row trains, and nothing else reads it: no fold, splitter, filter, score or search. A filter
-that removes a row removes its copies. A branch by filter, tag or metadata refuses copies.
+that removes a row removes its copies. In a branch by filter, tag or metadata, a copy goes with its row.
 
 ### Search pipelines and parameters
 

@@ -2223,8 +2223,8 @@ impl MethodsEstimatorController {
             Phase::FitCv | Phase::Refit => {
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
-                // Every filter learns from the rows that enter the step. The copies of the
-                // dataset follow the rows that they copy.
+                // Every filter learns from the measured rows that enter the step. The copies
+                // follow the rows that they come from.
                 let measured = features.measured();
                 let judged = measured.as_ref().unwrap_or(features.as_ref());
                 let kept = |filter: &NodeMethod| {
@@ -2246,10 +2246,11 @@ impl MethodsEstimatorController {
                 if measured.is_some() {
                     let ids = judged.fit.sample_ids.iter().zip(&keep);
                     let removed = ids.filter(|(_, keep)| !**keep).map(|(id, _)| id);
-                    let removed = removed.collect::<BTreeSet<_>>();
+                    let removed = removed.map(SampleId::as_str).collect::<BTreeSet<_>>();
                     let copies = &features.fit.sample_ids[keep.len()..];
-                    let rows = copies.iter().map(|id| &features.layout.data.copies[id]);
-                    keep.extend(rows.map(|row| !removed.contains(row)));
+                    let row = |id| features.layout.copied_row(id);
+                    let stays = |id| row(id).is_none_or(|row| !removed.contains(row));
+                    keep.extend(copies.iter().map(stays));
                 }
                 // The raw scoring view shares ids and order with the fit rows,
                 // so the same keep mask removes the same samples from both.
@@ -2268,14 +2269,11 @@ impl MethodsEstimatorController {
                     .transpose()?;
                 self.shared.note_removed(task, features, &keep);
                 let fit = keep_rows(&features.fit, &keep);
-                let removed_sample_ids = judged
-                    .fit
-                    .sample_ids
-                    .iter()
-                    .zip(&measured_keep)
-                    .filter(|(_, keep)| !**keep)
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>();
+                // The copies of the dataset are not rows of the fit view.
+                let given = &features.layout.data.copies;
+                let rows = features.fit.sample_ids.iter().zip(&keep);
+                let removed = rows.filter(|(id, keep)| !**keep && !given.contains_key(*id));
+                let removed_sample_ids = removed.map(|(id, _)| id.clone()).collect::<Vec<_>>();
                 let node_id = task.node_plan.node_id.clone();
                 self.shared
                     .features
@@ -5331,7 +5329,7 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_after_appended_rows_is_refused_at_plan_time_and_a_second_augmenter_is_not() {
+    fn a_filter_and_a_second_augmenter_can_follow_appended_rows() {
         if !crate::methods::test_runtime::available() {
             return;
         }
@@ -5360,10 +5358,7 @@ mod tests {
             json!({"name": "oof", "kind": "prediction", "representation": null, "cardinality": "one", "description": ""}),
         );
         let append = json!({"sample_scope": "train_only", "feature_scope": "none"});
-        for (second, kind) in [
-            (filter, Some("sample filter")),
-            (noise("augment:second"), None),
-        ] {
+        for second in [filter, noise("augment:second")] {
             let second_id = second["id"].as_str().unwrap().to_string();
             let base = plan(
                 vec![noise(AUGMENTER), second, model.clone()],
@@ -5388,10 +5383,7 @@ mod tests {
                 campaign,
                 &methods_estimator_controller_registry(&runtime()).unwrap(),
             );
-            match (planned, kind) {
-                (Err(error), Some(kind)) => assert!(error.to_string().contains(kind), "{error}"),
-                (planned, kind) => assert!(planned.is_ok() && kind.is_none()),
-            }
+            planned.unwrap();
         }
     }
 

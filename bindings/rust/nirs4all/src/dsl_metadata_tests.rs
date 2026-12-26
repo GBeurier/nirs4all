@@ -2,11 +2,11 @@
 use super::*;
 
 /// The rows do not show the groups in the order of the names.
-const SITES: [&str; 12] = [
+pub(super) const SITES: [&str; 12] = [
     "Lot é", "B", "A 1", "B", "A 1", "Lot é", "A 1", "Lot é", "B", "B", "Lot é", "A 1",
 ];
 
-fn sites(values: [&str; 12]) -> Value {
+pub(super) fn sites(values: [&str; 12]) -> Value {
     let mut data = data();
     data["dataset"]["metadata"] = json!({"site": values, "unread": vec![Value::Null; 12]});
     data
@@ -21,7 +21,12 @@ fn by_site(steps: Value) -> Value {
 }
 
 /// Predict the rows `rows` of `data` as new rows, with their metadata.
-fn ask(record: &Value, data: &Value, rows: &[usize], metadata: Value) -> Result<Value, String> {
+pub(super) fn ask(
+    record: &Value,
+    data: &Value,
+    rows: &[usize],
+    metadata: Value,
+) -> Result<Value, String> {
     let names = rows.iter().map(|i| format!("q{i}")).collect::<Vec<_>>();
     let x = rows.iter().map(|i| values(data, *i)).collect::<Vec<_>>();
     let mut request = json!({"model": record, "sample_ids": names, "x": x});
@@ -631,15 +636,6 @@ fn a_group_without_its_own_model_is_refused() {
     text(
         run(json!([filter, models[0], models[1]]), &data).unwrap_err(),
         "`B` keeps no training row in",
-    );
-    let augment = json!({"sample_augmentation": {"class": "n4m:augmentation.noise.gaussian_noise", "params": {"sigma": 0.01}}});
-    text(
-        run(
-            json!([augment, models[0], models[1]]),
-            &super::metadata::sites(SITES),
-        )
-        .unwrap_err(),
-        "copies cannot go through a branch by filter, tag or metadata; write the step after the merge",
     );
 
     let record = run(models, &super::metadata::sites(SITES)).unwrap();
