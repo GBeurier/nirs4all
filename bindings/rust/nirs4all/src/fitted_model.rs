@@ -145,7 +145,9 @@ pub fn host_model(run: &Value) -> Result<StateBytes, String> {
         &package.output_bindings[0].node_id,
     );
     let own = bundle.refit_artifacts.iter().find(|record| {
-        record.node_id == *node && crate::methods::target_state_index(&record.artifact).is_none()
+        record.node_id == *node
+            && record.fold_id.is_none()
+            && crate::methods::target_state_index(&record.artifact).is_none()
     });
     let artifact = match own {
         Some(record) => &record.artifact,

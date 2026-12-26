@@ -664,7 +664,7 @@ impl StoredFit {
         }
     }
 
-    /// The state of every fitted step.
+    /// The state of every fitted step, without the models of the folds.
     pub(crate) fn states(&self) -> Vec<(&RefitArtifactRecord, &StateBytes)> {
         let (records, states): (Vec<_>, _) = match self {
             Self::Scored(outcome) => {
@@ -679,6 +679,7 @@ impl StoredFit {
         };
         let states = records
             .into_iter()
+            .filter(|record| record.fold_id.is_none())
             .map(|record| (record, &states[&record.artifact.id]));
         states.collect()
     }

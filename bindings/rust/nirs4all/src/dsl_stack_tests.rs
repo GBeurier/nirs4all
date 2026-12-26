@@ -493,6 +493,55 @@ fn a_final_model_reads_features_and_chosen_models() {
     assert_anchor("native.merge.predictions.selectors", dsl, data, QUERY);
 }
 
+/// With `test_aggregation`, the record has the branch models of the folds, and new rows are
+/// read with them alone.
+#[test]
+fn a_stack_reads_the_fold_models_for_new_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut mean = stack(ridge(0.5));
+    mean[0]["branch"]["msc"][1] = pls(2);
+    let mut weighted = mean.clone();
+    let mut best = mean.clone();
+    mean[1] =
+        json!({"merge": {"features": "all", "predictions": "all", "test_aggregation": "mean"}});
+    weighted[0]["branch"]["snv"] = json!([{"class": SNV}, pls(1), pls(3)]);
+    weighted[1] = json!({"merge": {"predictions": "all", "test_aggregation": "weighted_mean"}});
+    let mut inside = best.clone();
+    inside[0]["branch"]["snv"] = json!([{"class": SNV}, pls(1)]);
+    best[0]["branch"] = json!({"inside": inside, "msc": [{"class": MSC}, pls(2)]});
+    best[1] = json!({"merge": {"predictions": "all", "test_aggregation": "best_fold"}});
+    // Three models with their scatter step in three folds, or the best fold of each branch.
+    for (rule, dsl, folds) in [
+        ("mean", mean, 3),
+        ("weighted_mean", weighted, 3),
+        ("best_fold", best, 1),
+    ] {
+        let name = format!("native.stack.new_rows.{rule}");
+        let record = assert_anchor(&name, dsl, "native_spectra_40x28", QUERY);
+        let states = &record["package"]["execution_bundle"]["refit_artifacts"];
+        let states = states.as_array().unwrap();
+        let of = |folds: bool| {
+            let own = states.iter();
+            let own = own.filter(|state| state.get("fold_id").is_some() == folds);
+            own.map(|state| state["node_id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let (by_fold, last) = (of(true), of(false));
+        let nodes = by_fold.iter().collect::<BTreeSet<_>>();
+        assert_eq!(
+            nodes.len() + 1,
+            last.len(),
+            "{rule}: all but the final model"
+        );
+        for node in nodes {
+            let count = by_fold.iter().filter(|own| *own == node).count();
+            assert!(count >= folds, "{rule}: {node} has {count} fold models");
+        }
+    }
+}
+
 #[test]
 fn each_final_model_of_a_recipe_has_its_rank() {
     if !crate::methods::test_runtime::available() {

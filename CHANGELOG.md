@@ -9,6 +9,10 @@
   members. Runs, exports, saves and predictions with a large model take a fraction of the time, of
   the memory and of the disk. Files of 1.10 still predict and retrain. See "The fitted states of a
   record" in `docs/native_pipeline_contract.md`.
+- A stack can read new rows with the models of the folds: `"test_aggregation"` in its merge is
+  `mean`, `weighted_mean` or `best_fold`. The `.n4a` file holds these models, predicts with them,
+  and names the fold of each one in its inventory. See "Stacks and final models" in
+  `docs/native_pipeline_contract.md`.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
   n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without

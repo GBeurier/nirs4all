@@ -452,7 +452,16 @@ impl Fitted {
         catalog: &NativeCatalog,
         owner: &ControllerId,
         scope: &str,
+        fold: Option<&dag_ml_core::FoldId>,
     ) -> Result<(ArtifactRef, StateBytes)> {
+        // The final model, or the model of one fold.
+        let (id, scope) = match fold {
+            None => (format!("artifact:n4m:{scope}:refit"), scope.to_owned()),
+            Some(fold) => {
+                let scope = format!("{scope}:fold:{fold}");
+                (format!("artifact:n4m:{scope}"), scope)
+            }
+        };
         let (bytes, descriptor) = match self {
             Self::Native(estimator) => {
                 let bytes = estimator
@@ -469,7 +478,7 @@ impl Fitted {
             false => (HOST_ESTIMATOR_ARTIFACT_KIND, "host", "state"),
         };
         let artifact = ArtifactRef {
-            id: ArtifactId::new(format!("artifact:n4m:{scope}:refit"))?,
+            id: ArtifactId::new(id)?,
             kind: kind.to_string(),
             controller_id: owner.clone(),
             backend: Some(ArtifactBackend::Raw),

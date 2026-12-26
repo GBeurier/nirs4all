@@ -429,6 +429,12 @@ they come from models that did not see the row:
 - A model that no later step reads is a final model. `[PLS, Ridge]` has two, and each one has
   its own scores and rank. The best one is refitted, and is the model of the run.
 - A model of the branch that the merge does not read is not trained, and a notice names it.
+- New rows are read with the earlier models fitted on all the training rows. With
+  `"test_aggregation"` in the merge, they are read with the models of the folds: `mean`,
+  `weighted_mean` by their validation scores, or `best_fold` of each model. For example
+  `{"merge": {"predictions": "all", "test_aggregation": "weighted_mean"}}`. The scores of the
+  cross-validation do not change. The record and the `.n4a` file then hold these models too:
+  each one is an entry of `refit_artifacts` and of the inspected state members with its `fold_id`.
 - Refused: a step between the merge and the model, a mean weighted over all branches, a stack
   that reads a residual model, and `finetune_params` with several final models.
 

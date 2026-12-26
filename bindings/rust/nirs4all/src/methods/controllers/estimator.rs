@@ -1827,8 +1827,15 @@ impl MethodsEstimatorController {
                 .map(|id| id.as_str())
                 .unwrap_or("base")
         );
-        let (artifact, bytes) =
-            estimator.export(context, method, &self.shared.catalog, &self.id, &scope)?;
+        let fold = task.fold_id.as_ref();
+        let (artifact, bytes) = estimator.export(
+            context,
+            method,
+            &self.shared.catalog,
+            &self.id,
+            &scope,
+            fold,
+        )?;
         self.shared
             .exported
             .lock()
@@ -2006,7 +2013,8 @@ impl MethodsEstimatorController {
                     Some(state) => method.import(&context, state)?,
                     None => method.fit(&context, &features.fit, &features.layout, task.into())?,
                 };
-                let artifact = (task.phase == Phase::Refit)
+                let artifact = task
+                    .stores_model()
                     .then(|| self.refit_artifact(task, &context, &estimator, method))
                     .transpose()?;
                 (estimator, artifact)
@@ -2564,7 +2572,7 @@ impl MethodsEstimatorController {
             _ => (None, self.hydrated_target(task, &context, &steps)?),
         };
         let fit = learned.as_ref().unwrap_or(fit);
-        let (estimator, artifacts, mut surfaces) = match task.phase {
+        let (estimator, mut surfaces) = match task.phase {
             Phase::FitCv => {
                 let estimator = method.fit(&context, fit, &features.layout, task.into())?;
                 if task.warm_start_fold.is_some() {
@@ -2604,7 +2612,7 @@ impl MethodsEstimatorController {
                         }),
                     PredictionPartition::TrainPool,
                 ));
-                (estimator, Vec::new(), surfaces)
+                (estimator, surfaces)
             }
             Phase::Refit => {
                 let start = match &task.warm_start_fold {
@@ -2637,22 +2645,24 @@ impl MethodsEstimatorController {
                             classes,
                         );
                 }
-                let mut artifacts = vec![self.refit_artifact(task, &context, &estimator, method)?];
-                artifacts.extend(self.target_artifacts(task, &context, &steps, &target)?);
                 let mut surfaces = vec![(Cow::Borrowed(scoring), PredictionPartition::Final)];
                 // A REFIT prediction view is an explicitly held-out cohort.
                 if let Some(held_out) = &features.test {
                     surfaces.push((Cow::Borrowed(held_out), PredictionPartition::Test));
                 }
-                (estimator, artifacts, surfaces)
+                (estimator, surfaces)
             }
             Phase::Predict => (
                 self.hydrated_estimator(task, &context, method)?,
-                Vec::new(),
                 vec![(Cow::Borrowed(&features.fit), PredictionPartition::Final)],
             ),
             phase => return Err(unsupported_phase(task, phase)),
         };
+        let mut artifacts = Vec::new();
+        if task.stores_model() {
+            artifacts.push(self.refit_artifact(task, &context, &estimator, method)?);
+            artifacts.extend(self.target_artifacts(task, &context, &steps, &target)?);
+        }
         let mut scores = Scores::default();
         if matches!(task.phase, Phase::FitCv | Phase::Refit) {
             scores.fit_total_rows = Some(features.fit.sample_ids.len());
@@ -6650,6 +6660,7 @@ mod tests {
             training_loss_fingerprint: None,
             data_requirement_keys: vec!["model:cppls.x".to_string()],
             prediction_requirement_keys: Vec::new(),
+            fold_id: None,
         };
         let predictions = replay_predict(
             &plan,
