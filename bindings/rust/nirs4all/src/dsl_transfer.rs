@@ -1,14 +1,15 @@
 //! `auto_transfer_preproc`: choose the steps that bring the spectra of another instrument,
-//! the test rows, close to those of the training rows. Methods gives the numbers
-//! (`utilities.transfer_metrics`), and the choice reads no target, neither of the training
-//! nor of the test rows. It is made once, before the folds: the recipe that runs, and that
-//! the model keeps, has the chosen steps in place of `auto_transfer_preproc`. With several
+//! the test rows, close to those of the training rows. Methods makes the longer chains and
+//! ranks them; Core fits each one. The choice reads no target, neither of the training nor
+//! of the test rows. It is made once, before the folds: the recipe that runs, and that the
+//! model keeps, has the chosen steps in place of `auto_transfer_preproc`. With several
 //! steps to compare (`top_k`), the cross-validation of the recipe chooses between them.
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use dag_ml_core::runtime::NumericMatrix;
 use dag_ml_core::DslTransferStep;
+use n4m::transfer::{default_candidates, Measures, TransferChoiceOptions, MEASURE_NAMES};
 use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -16,44 +17,20 @@ use serde_json::{json, Value};
 use crate::methods::apply_steps;
 
 const STEP: &str = "auto_transfer_preproc";
-const METRICS: &str = "utilities.transfer_metrics";
-const MEASURES: [&str; 9] = [
-    "centroid_distance",
-    "cka_similarity",
-    "covariance_similarity",
-    "grassmann_distance",
-    "rv_coefficient",
-    "procrustes_disparity",
-    "spread_distance",
-    "evr_source",
-    "evr_target",
-];
-/// Below this, a distance or a share of variance is nothing.
-const NOTHING: f64 = 1e-10;
 
-/// The part of each measure in the score. They need not have the sum 1.
-#[derive(Debug, Deserialize)]
+/// The part of each measure in the score, by its name in the recipe. They need not have the
+/// sum 1. Methods has the default of each one.
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct Weights {
     /// The two centers come closer.
-    centroid: f64,
+    centroid: Option<f64>,
     /// The two covariances are alike.
-    covariance: f64,
+    covariance: Option<f64>,
     /// The two spreads come closer.
-    spread: f64,
+    spread: Option<f64>,
     /// The first components keep their share of the variance of the training rows.
-    evr: f64,
-}
-
-impl Default for Weights {
-    fn default() -> Self {
-        Self {
-            centroid: 0.4,
-            covariance: 0.3,
-            spread: 0.2,
-            evr: 0.1,
-        }
-    }
+    evr: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,15 +39,15 @@ struct Options {
     /// The candidates: steps, lists of steps, or a generator of them.
     preprocessing_spec: Option<Value>,
     /// Longest chain made of the best candidates.
-    depth: usize,
+    depth: Option<i64>,
     /// Number of the best candidates that make these chains.
-    keep: usize,
+    keep: Option<i64>,
     /// Number of chains given to the recipe. The measures of the spectra can prefer steps that
     /// remove the signal of the target; the folds see it, so they compare three by default.
     top_k: usize,
     /// Give the `top_k` chains together, side by side, in place of comparing them.
     merge: bool,
-    n_components: usize,
+    n_components: Option<i64>,
     weights: Weights,
 }
 
@@ -78,44 +55,48 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             preprocessing_spec: None,
-            depth: 1,
-            keep: 5,
+            depth: None,
+            keep: None,
             top_k: 3,
             merge: false,
-            n_components: 10,
+            n_components: None,
             weights: Weights::default(),
         }
     }
 }
 
-/// The candidates when the recipe names none. One that needs more columns is left out.
-fn default_candidates() -> Vec<Value> {
-    let step = |method: &str, params: Value| json!({"class": format!("n4m:preprocessing.{method}"), "params": params});
-    let savgol = |window: u8, deriv: u8| {
-        let params =
-            json!({"window_length": window, "polyorder": 3, "deriv": deriv, "mode": "interp"});
-        step("derivatives.savitzky_golay", params)
+impl Options {
+    fn settings(&self) -> Result<TransferChoiceOptions, n4m::Error> {
+        let mut settings = TransferChoiceOptions::new()?;
+        for (given, setting) in [
+            (self.n_components, &mut settings.n_components),
+            (self.depth, &mut settings.depth),
+            (self.keep, &mut settings.keep),
+        ] {
+            *setting = given.unwrap_or(*setting);
+        }
+        let weights = &self.weights;
+        for (given, setting) in [
+            (weights.centroid, &mut settings.centroid_weight),
+            (weights.covariance, &mut settings.covariance_weight),
+            (weights.spread, &mut settings.spread_weight),
+            (weights.evr, &mut settings.evr_weight),
+        ] {
+            *setting = given.unwrap_or(*setting);
+        }
+        Ok(settings)
+    }
+}
+
+/// The candidates of Methods, when the recipe names none.
+fn usual(context: &n4m::Context) -> Result<Vec<Vec<Value>>, String> {
+    let step = |text: String| {
+        let step: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        let class = format!("n4m:{}", step["method_id"].as_str().unwrap_or_default());
+        Ok(vec![json!({"class": class, "params": step["params"]})])
     };
-    vec![
-        step("scatter.snv", json!({})),
-        step("scatter.robust_snv", json!({})),
-        step("scatter.msc", json!({})),
-        step("scatter.emsc", json!({})),
-        step("scatter.area_normalization", json!({})),
-        step("baselines.detrend", json!({})),
-        step("derivatives.first_derivative", json!({})),
-        step("derivatives.second_derivative", json!({})),
-        savgol(11, 0),
-        savgol(15, 0),
-        savgol(11, 1),
-        savgol(15, 1),
-        savgol(11, 2),
-        step("smoothing.gaussian", json!({"order": 1, "sigma": 2})),
-        step("smoothing.gaussian", json!({"order": 2, "sigma": 2})),
-        step("wavelets.haar", json!({})),
-        step("wavelets.wavelet", json!({"family": "sym4"})),
-        step("wavelets.wavelet", json!({"family": "coif1"})),
-    ]
+    let texts = default_candidates(context).map_err(|error| error.to_string())?;
+    texts.into_iter().map(step).collect()
 }
 
 /// The steps of a candidate, one after the other. An empty step does nothing.
@@ -144,71 +125,8 @@ fn candidates(given: &Value) -> Result<Vec<Vec<Value>>, String> {
     Ok(chains)
 }
 
-/// The measures of Methods between the training rows and the test rows.
-fn measure(
-    train: &NumericMatrix,
-    test: &NumericMatrix,
-    options: &Options,
-) -> Result<BTreeMap<String, f64>, String> {
-    let error = |error: n4m::Error| error.to_string();
-    fn view(x: &NumericMatrix) -> Result<n4m::MatrixRef<'_>, String> {
-        n4m::MatrixRef::row_major(&x.values, x.rows, x.cols).map_err(|error| error.to_string())
-    }
-    let context = n4m::Context::new().map_err(error)?;
-    let mut params = n4m::roles::Params::new(&context, METRICS).map_err(error)?;
-    let components = n4m::roles::ParamValue::Int(options.n_components as i64);
-    params.set("n_components", &components).map_err(error)?;
-    // It describes a projection and has no part in the score.
-    let trust = n4m::roles::ParamValue::Bool(false);
-    params.set("compute_trust", &trust).map_err(error)?;
-    let inputs = crate::methods::NativeInputs {
-        target: Some(view(test)?),
-        ..Default::default()
-    };
-    let inputs = inputs.bind(view(train)?);
-    let result =
-        n4m::roles::run_procedure(&context, METRICS, Some(&params), &inputs).map_err(error)?;
-    let read = |name: &str| Ok((name.to_owned(), result.scalar(name).map_err(error)?));
-    MEASURES.into_iter().map(read).collect()
-}
-
-/// Higher is better; the raw spectra have about the weight of `covariance` times their own
-/// likeness, and the one of `evr`. A distance counts by the part of it that the steps
-/// remove, from -1 to 1. None when a measure is not finite.
-fn score(
-    own: &BTreeMap<String, f64>,
-    raw: &BTreeMap<String, f64>,
-    weights: &Weights,
-) -> Option<f64> {
-    let read = |from: &BTreeMap<String, f64>, name: &str| {
-        from.get(name).copied().filter(|value| value.is_finite())
-    };
-    let removed = |name: &str| {
-        let (own, raw) = (read(own, name)?, read(raw, name)?);
-        Some(match raw < NOTHING {
-            true => -own.min(1.0),
-            false => ((raw - own) / raw).clamp(-1.0, 1.0),
-        })
-    };
-    let (evr, raw_evr) = (read(own, "evr_source")?, read(raw, "evr_source")?);
-    let kept = if raw_evr < NOTHING {
-        0.0
-    } else {
-        (evr / raw_evr).min(1.0)
-    };
-    let alike = read(own, "covariance_similarity").unwrap_or_default();
-    Some(
-        weights.centroid * removed("centroid_distance")?
-            + weights.covariance * alike
-            + weights.spread * removed("spread_distance")?
-            + weights.evr * kept,
-    )
-}
-
-struct Ranked {
-    steps: Vec<Value>,
-    score: f64,
-    measures: BTreeMap<String, f64>,
+fn view(x: &NumericMatrix) -> Result<n4m::MatrixRef<'_>, n4m::Error> {
+    n4m::MatrixRef::row_major(&x.values, x.rows, x.cols)
 }
 
 /// The rows of a partition of the source, without a target.
@@ -257,17 +175,8 @@ pub(super) fn choose(
     };
     let options: Options =
         serde_json::from_value(options).map_err(|error| format!("`{STEP}`: {error}"))?;
-    if [
-        options.depth,
-        options.keep,
-        options.top_k,
-        options.n_components,
-    ]
-    .contains(&0)
-    {
-        return Err(format!(
-            "`{STEP}`: `depth`, `keep`, `top_k` and `n_components` start at 1"
-        ));
+    if options.top_k == 0 {
+        return Err(format!("`{STEP}`: `top_k` starts at 1"));
     }
     // The candidates are compared after the steps before them.
     let before = asked.before.iter().flat_map(chain).collect::<Vec<_>>();
@@ -299,85 +208,76 @@ pub(super) fn choose(
         apply_steps(steps, train, test).map_err(|error| error.to_string())
     };
     let (train, test) = applied(&before, &train, &test)?;
-    let raw = measure(&train, &test, &options)?;
-
-    let mut warnings = Vec::new();
-    let mut ranking: Vec<Ranked> = Vec::new();
-    let try_chain = |steps: Vec<Value>| -> Result<Ranked, String> {
-        let (train, test) = applied(&steps, &train, &test)?;
-        let measures = measure(&train, &test, &options)?;
-        let score =
-            score(&measures, &raw, &options.weights).ok_or("a measure of it is not finite")?;
-        Ok(Ranked {
-            steps,
-            score,
-            measures,
+    let refused = |error: n4m::Error| format!("`{STEP}`: {error}");
+    let context = n4m::Context::new().map_err(refused)?;
+    let given = options.preprocessing_spec.as_ref();
+    let candidates = given.map_or_else(|| usual(&context), candidates)?;
+    // Methods knows each step by its number in this list.
+    let mut steps: Vec<Value> = Vec::new();
+    let mut number = |step: &Value| {
+        let known = steps.iter().position(|known| known == step);
+        known.unwrap_or_else(|| {
+            steps.push(step.clone());
+            steps.len() - 1
         })
     };
-    let given = options.preprocessing_spec.as_ref();
-    let mut first = given.map_or_else(
-        || Ok(default_candidates().iter().map(chain).collect()),
-        candidates,
-    )?;
-    // No step at all is always a candidate.
-    first.retain(|steps| !steps.is_empty());
-    first.push(Vec::new());
-    for steps in first {
-        let name = json!(steps);
-        match try_chain(steps) {
-            Ok(ranked) => ranking.push(ranked),
-            Err(reason) if given.is_none() => {
-                warnings.push(format!("`{STEP}` leaves out the candidate {name}: {reason}"));
-            }
-            Err(reason) => {
-                return Err(format!(
-                    "`{STEP}` cannot compare the candidate {name}: {reason}; change it or take it out of `preprocessing_spec`"
-                ))
-            }
+    let candidates = candidates.iter();
+    let candidates: Vec<Vec<usize>> = candidates
+        .map(|chain| chain.iter().map(&mut number).collect())
+        .collect();
+    let written = |chain: &[usize]| {
+        chain
+            .iter()
+            .map(|at| steps[*at].clone())
+            .collect::<Vec<_>>()
+    };
+    let owned = |x: NumericMatrix| n4m::Matrix {
+        data: x.values,
+        rows: x.rows,
+        cols: x.cols,
+    };
+    let found = n4m::transfer::transfer_choice(
+        &context,
+        view(&train).map_err(refused)?,
+        view(&test).map_err(refused)?,
+        &candidates,
+        &options.settings().map_err(refused)?,
+        |chain| applied(&written(chain), &train, &test).map(|(x, y)| (owned(x), owned(y))),
+    )
+    .map_err(refused)?;
+    let mut warnings = Vec::new();
+    for (chain, reason) in &found.left_out {
+        let name = json!(written(chain));
+        if given.is_some() {
+            return Err(format!(
+                "`{STEP}` cannot compare the candidate {name}: {reason}; change it or take it out of `preprocessing_spec`"
+            ));
         }
+        warnings.push(format!(
+            "`{STEP}` leaves out the candidate {name}: {reason}"
+        ));
     }
-    let sort = |ranking: &mut Vec<Ranked>| ranking.sort_by(|a, b| b.score.total_cmp(&a.score));
-    sort(&mut ranking);
-    let best = ranking
-        .iter()
-        .filter(|ranked| !ranked.steps.is_empty())
-        .take(options.keep);
-    let best = best.map(|ranked| ranked.steps.clone()).collect::<Vec<_>>();
-    let mut longest = best.clone();
-    for _ in 1..options.depth {
-        let mut longer = Vec::new();
-        for start in &longest {
-            for next in best
-                .iter()
-                .filter(|next| !next.iter().all(|step| start.contains(step)))
-            {
-                let steps = [start.clone(), next.clone()].concat();
-                // A candidate that a chain cannot take, as a window after a wavelet, is no chain.
-                if let Ok(ranked) = try_chain(steps.clone()) {
-                    ranking.push(ranked);
-                    longer.push(steps);
-                }
-            }
-        }
-        longest = longer;
-    }
-    sort(&mut ranking);
 
-    let chosen = ranking
-        .iter()
-        .take(options.top_k)
-        .map(|ranked| &ranked.steps)
+    let chosen = found.chains.iter().take(options.top_k);
+    let chosen = chosen
+        .map(|ranked| written(&ranked.steps))
         .collect::<Vec<_>>();
     let new = match chosen.as_slice() {
-        [steps] => (*steps).clone(),
+        [steps] => steps.clone(),
         _ if options.merge => vec![json!({"branch": chosen}), json!({"merge": "features"})],
         _ => vec![json!({"_or_": chosen})],
     };
-    let described = ranking.iter().map(
-        |ranked| json!({"steps": ranked.steps, "score": ranked.score, "measures": ranked.measures}),
-    );
+    let named = |measures: &Measures| {
+        MEASURE_NAMES
+            .into_iter()
+            .zip(*measures)
+            .collect::<BTreeMap<_, _>>()
+    };
+    let described = found.chains.iter().map(|ranked| {
+        json!({"steps": written(&ranked.steps), "score": ranked.score, "measures": named(&ranked.measures)})
+    });
     let record = json!({
-        "n_train": train.rows, "n_test": test.rows, "raw": raw,
+        "n_train": train.rows, "n_test": test.rows, "raw": named(&found.raw),
         "chosen": chosen, "ranking": described.collect::<Vec<_>>(),
     });
     Ok(Choice {
@@ -415,45 +315,4 @@ pub fn transfer_choice(request: &Value, library: &Path) -> Result<Value, String>
     record["pipeline"] = json!(steps);
     record["warnings"] = json!(warnings);
     Ok(record)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn measures(centroid: f64, spread: f64, evr: f64) -> BTreeMap<String, f64> {
-        let names = ["centroid_distance", "spread_distance", "evr_source"];
-        let values = names.map(String::from).into_iter();
-        values.zip([centroid, spread, evr]).collect()
-    }
-
-    /// A distance counts by the part that the steps remove, and the variance by the part kept.
-    #[test]
-    fn each_measure_is_compared_with_the_one_of_the_raw_spectra() {
-        let raw = measures(4.0, 2.0, 0.8);
-        let only = |centroid, spread, evr| Weights {
-            centroid,
-            spread,
-            evr,
-            covariance: 0.0,
-        };
-        for (distance, expected) in [
-            (0.0, 1.0),
-            (0.5, 0.75),
-            (2.0, 0.0),
-            (4.0, -1.0),
-            (9.0, -1.0),
-        ] {
-            let own = measures(4.0, distance, 0.8);
-            assert_eq!(score(&own, &raw, &only(0.0, 1.0, 0.0)), Some(expected));
-            let own = measures(2.0 * distance, 2.0, 0.8);
-            assert_eq!(score(&own, &raw, &only(1.0, 0.0, 0.0)), Some(expected));
-        }
-        for (evr, expected) in [(0.0, 0.0), (0.4, 0.5), (0.8, 1.0), (1.0, 1.0)] {
-            let own = measures(4.0, 2.0, evr);
-            assert_eq!(score(&own, &raw, &only(0.0, 0.0, 1.0)), Some(expected));
-        }
-        let unknown = measures(f64::NAN, 2.0, 0.8);
-        assert_eq!(score(&unknown, &raw, &Weights::default()), None);
-    }
 }

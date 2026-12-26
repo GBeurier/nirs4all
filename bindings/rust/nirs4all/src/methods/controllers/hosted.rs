@@ -22,6 +22,14 @@ pub(crate) fn fitted_method_id(artifact: &ArtifactRef) -> Option<&str> {
     }
 }
 
+/// Where a fit of the run is, for a warning.
+pub(super) fn fit_place(fold: Option<&str>) -> String {
+    let number = |id: &str| id.rsplit(':').next().unwrap_or(id).to_owned();
+    fold.map_or("in the final model".into(), |id| {
+        format!("in fold {}", number(id))
+    })
+}
+
 impl HostTask {
     pub(super) fn of(task: &NodeTask, role: N4mRole) -> Self {
         Self {
@@ -144,6 +152,10 @@ impl HostNode {
             answer
                 .seeded
                 .push(dag_ml_core::VALIDATION_SPLIT_PARAM.into());
+        }
+        if let Some(model) = answer.components.clone() {
+            let place = fit_place(fold_id.as_deref());
+            RunNote::Components { model, place }.add();
         }
         if let Some(seed) = self.task.seed.filter(|_| !answer.seeded.is_empty()) {
             self.seeded.store(true, Ordering::SeqCst);
@@ -380,7 +392,7 @@ impl Fitted {
                 let x = matrix(x)?;
                 operator_clock(|| estimator.transform(context, x))
                     .map(owned)
-                    .map_err(|error| operator_error("transform", error))
+                    .map_err(|error| rows_error("transform", error, sample_ids))
             }
             Self::Host(state) => state.required(HostAction::Transform, x, sample_ids),
         }
@@ -399,7 +411,7 @@ impl Fitted {
             Self::Native(estimator) => {
                 let (x, y) = (matrix(x)?, y.map(matrix).transpose()?);
                 return operator_clock(|| estimator.apply_mask(context, x, y))
-                    .map_err(|error| operator_error("apply_mask", error));
+                    .map_err(|error| rows_error("apply_mask", error, sample_ids));
             }
             Self::Host(state) => state,
         };
@@ -446,7 +458,7 @@ impl Fitted {
                 let x = matrix(&rows.x)?;
                 operator_clock(|| estimator.predict(context, x))
                     .map(owned)
-                    .map_err(|error| operator_error("predict", error))
+                    .map_err(|error| rows_error("predict", error, &rows.sample_ids))
             }
             Self::Host(state) => state.required(HostAction::Predict, &rows.x, &rows.sample_ids),
         }
@@ -458,7 +470,7 @@ impl Fitted {
                 let x = matrix(&rows.x)?;
                 operator_clock(|| estimator.predict_labels(context, x))
                     .map(|labels| labels.into_iter().map(|label| label as f64).collect())
-                    .map_err(|error| operator_error("predict_labels", error))
+                    .map_err(|error| rows_error("predict_labels", error, &rows.sample_ids))
             }
             Self::Host(_) => self.predict(context, rows).map(|labels| labels.values),
         }
@@ -475,7 +487,7 @@ impl Fitted {
             Self::Native(estimator) if method.capabilities.contains("predict_proba") => {
                 let x = matrix(&rows.x)?;
                 let values = operator_clock(|| estimator.predict_proba(context, x))
-                    .map_err(|error| operator_error("predict_proba", error))?;
+                    .map_err(|error| rows_error("predict_proba", error, &rows.sample_ids))?;
                 Some(owned(values))
             }
             Self::Native(_) => None,

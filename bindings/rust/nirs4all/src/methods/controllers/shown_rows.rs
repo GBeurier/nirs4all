@@ -14,11 +14,22 @@ pub(crate) struct ShownSteps {
 }
 
 #[derive(Default)]
-struct Notes {
+pub(super) struct Notes {
     given: OfVariant<Arc<FeatureSet>>,
     removed: OfVariant<StepRows>,
     copies: BTreeMap<String, StepCopy>,
     shapes: OfVariant<[usize; 2]>,
+    pub(super) widths: Vec<ModelWidth>,
+}
+
+/// The columns of the matrix that a model read in one fit.
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct ModelWidth {
+    pub variant: Option<VariantId>,
+    pub node: dag_ml_core::NodeId,
+    /// `None` for the final model.
+    pub fold: Option<dag_ml_core::FoldId>,
+    pub columns: usize,
 }
 
 /// The original of a copy and the operator that made it.
@@ -44,7 +55,7 @@ pub(crate) struct StepRows {
 impl StepRows {
     fn of(layout: &Layout, fit: &NumericView, test: Option<&NumericView>) -> Self {
         let mut sources = layout.sources.clone();
-        let axis = layout.source_axis();
+        let axis = layout.source_axis().filter(|axis| !axis.0.is_empty());
         match sources.as_mut_slice() {
             [] => sources.push(crate::methods::SourceColumns {
                 name: String::new(),
@@ -77,7 +88,7 @@ impl ShownSteps {
         }
     }
 
-    fn notes(&self) -> std::sync::MutexGuard<'_, Notes> {
+    pub(super) fn notes(&self) -> std::sync::MutexGuard<'_, Notes> {
         self.notes.lock().unwrap_or_else(|error| error.into_inner())
     }
 
@@ -113,6 +124,11 @@ impl ShownSteps {
         self.notes().copies.clone()
     }
 
+    /// The columns that each model read in each of its fits.
+    pub(crate) fn widths(&self) -> Vec<ModelWidth> {
+        self.notes().widths.clone()
+    }
+
     /// The training rows and the columns that each node gave.
     pub(crate) fn shapes(
         &self,
@@ -132,6 +148,19 @@ impl SharedState {
     fn shown(&self, task: &NodeTask) -> Option<&ShownSteps> {
         let shown = self.shown.get().filter(|_| task.phase == Phase::Refit);
         shown.map(Arc::as_ref)
+    }
+
+    /// Note the columns that a model reads to learn.
+    pub(super) fn note_width(&self, task: &NodeTask, features: &FeatureSet) {
+        if matches!(task.phase, Phase::FitCv | Phase::Refit) {
+            let note = RunNote::Width(ModelWidth {
+                variant: task.variant_id.clone(),
+                node: task.node_plan.node_id.clone(),
+                fold: task.fold_id.clone(),
+                columns: features.fit.x.cols,
+            });
+            note.add();
+        }
     }
 
     /// Note the output of a step of the final fit.

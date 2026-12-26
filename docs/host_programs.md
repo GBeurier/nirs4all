@@ -78,12 +78,13 @@ signed 64-bit integer and every number is binary64, little-endian. Matrices go r
 The fields of a call are `action`, `operator` (without its language), `params`, `task`
 (`node_id`, `phase`, `fold_id`, `variant_id`, `role`, `seed`), `handle` and `rows`. `rows` has the
 shapes of `x` and `y`, the `sample_ids`, and what the operator asked for: `groups`,
-`sample_weight`, `metadata`, `axis`.
+`sample_weight`, `metadata`, `axis` (the unit and the position of each column; wavelengths and
+wavenumbers are in `nm`).
 
 | `action` | Answer |
 | --- | --- |
 | `describe` | `operator`: `roles`, `capabilities`, `inputs`, `params`, `library`; `null` for an unknown one. With a role in the task, the program also checks `params` |
-| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed |
+| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed; `components`, `{"model", "asked", "found"}`, for a PLS whose rows have fewer components than it was asked for |
 | `predict`, `transform`, `predict_proba` | `shape` and a block of numbers |
 | `export` | a block: the bytes of the fitted model |
 | `load` | as `fit`, from the bytes of `export` |

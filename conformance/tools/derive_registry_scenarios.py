@@ -546,6 +546,8 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     chosen = kennard_stone(x[order], len(fit))
     assert chosen == sorted(int(i) for i in fit), "Kennard-Stone disagrees with the NumPy reference"
     anchor("native.splitter.kennard_stone", [("snv", {})], pls, [{}], "nirs4all/tests/integration/parity/cases_baseline.py::baseline_kennard_stone_plsr", rec=bare, held=[[order[k] for k in valid]], refit=[order[k] for k in chosen], split_reference="NumPy Kennard-Stone, identical membership")
+    # A recipe of the DSL fits its final model on all the training rows.
+    anchor("native.option.refit_params", [("snv", {})], pls, [{}], "nirs4all/tests/integration/parity/cases_refit_predict.py::refit_params_use_all_partitions", rec=bare, held=[[order[k] for k in valid]], split_reference="NumPy Kennard-Stone, identical membership")
 
     # Small cohort for identity, geometry and refusal cases.
     small = json.loads((data / "native_dense_14x3.json").read_text())

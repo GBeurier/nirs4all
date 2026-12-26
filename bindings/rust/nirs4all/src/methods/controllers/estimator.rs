@@ -33,6 +33,8 @@ mod apply_steps;
 mod balance;
 #[path = "failed_rows.rs"]
 mod failed_rows;
+#[path = "failed_samples.rs"]
+mod failed_samples;
 #[path = "group_split.rs"]
 mod group_split;
 #[path = "hosted.rs"]
@@ -43,6 +45,8 @@ mod missing_sources;
 mod missing_values;
 #[path = "nearest_class.rs"]
 mod nearest_class;
+#[path = "one_fit.rs"]
+mod one_fit;
 #[path = "projection.rs"]
 mod projection;
 #[path = "row_branch.rs"]
@@ -63,19 +67,20 @@ use crate::methods::{FitDeclarations, MethodsDatasetOperands};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use affine::not_affine;
 pub(crate) use apply_steps::apply_steps;
-pub(crate) use balance::interval_between;
+pub(crate) use balance::bin_points;
+use failed_samples::rows_error;
 use group_split::GroupRows;
+use hosted::{fit_place, Fitted, HostNode};
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
-use hosted::{Fitted, HostNode};
 use missing_sources::Present;
 use missing_values::refuse_missing;
 use nearest_class::NearestClass;
 pub(crate) use nearest_class::NEAREST_CLASS;
 use projection::Layout;
-pub(crate) use projection::NativeInputs;
+pub(crate) use projection::{reads_positions, NativeInputs};
 use row_branch::{RowBranch, RowLabels, RowUse};
-use run_notes::RunNote;
-pub(crate) use shown_rows::ShownSteps;
+use run_notes::{FewerFits, RunNote};
+pub(crate) use shown_rows::{ModelWidth, ShownSteps};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use shown_rows::{StepCopy, StepRows};
 use source_columns::NodeSources;
@@ -417,7 +422,9 @@ pub fn register_host_feature_store(
         node_sources: graph.map(NodeSources::of).unwrap_or_default(),
         borrowed_fits: Mutex::default(),
         left_out: Mutex::default(),
+        components: Mutex::default(),
         starts: Mutex::default(),
+        only_fold: OnceLock::new(),
         shown: OnceLock::new(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
@@ -820,8 +827,12 @@ struct SharedState {
     borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
     /// The fits whose `predict_proba` gives no probabilities, by class of the model.
     left_out: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// The models of components that found fewer, by name and number found.
+    components: Mutex<BTreeMap<(String, usize), FewerFits>>,
     /// The state of the fold that the final fit of a node and variant starts from.
     starts: Mutex<Starts>,
+    /// The only fold of the run, whose models can be the final models.
+    only_fold: OnceLock<one_fit::OnlyFold>,
     /// What the charts of the recipe show.
     shown: OnceLock<Arc<ShownSteps>>,
 }
@@ -1132,7 +1143,8 @@ impl NodeMethod {
         }
         let mut estimator = self.estimator(context)?;
         layout.invoke(&self.info, &self.declared, data, scope, None, |inputs| {
-            let step = |error| operator_error(&format!("`{}` fit", self.info.method_id), error);
+            let operation = format!("`{}` fit", self.info.method_id);
+            let step = |error| rows_error(&operation, error, &data.sample_ids);
             operator_clock(|| estimator.fit(context, inputs)).map_err(step)
         })?;
         Ok(Fitted::Native(estimator))
@@ -2097,7 +2109,7 @@ impl MethodsEstimatorController {
                     )
                 })
                 .map(owned)
-                .map_err(|error| operator_error("transform", error))?
+                .map_err(|error| rows_error("transform", error, &dataset.sample_ids))?
             } else {
                 estimator.transform(&context, &dataset.x, &dataset.sample_ids)?
             };
@@ -2577,6 +2589,7 @@ impl MethodsEstimatorController {
         if group_model && task.phase == Phase::Predict && features.fit.sample_ids.is_empty() {
             return self.result(task, method, outputs, Scores::default(), None);
         }
+        self.shared.note_width(task, features);
         let whole = features.rows.whole().filter(|_| group_model).cloned();
         let selected;
         let features = if let Some(index) = method.target_index {
@@ -2644,6 +2657,11 @@ impl MethodsEstimatorController {
                     let weights = estimator.weights()?;
                     self.shared.starts()?.insert(start_of(task), weights);
                 }
+                self.shared.keep_fold_model(task, method, fit, || {
+                    Ok(estimator
+                        .export(&context, method, &self.shared.catalog, &self.id, "", None)?
+                        .1)
+                })?;
                 let one = self.role == N4mRole::Classifier && fit.target_names.len() == 1;
                 if let Some(classes) = one.then(|| estimator.classes()).transpose()?.flatten() {
                     self.shared
@@ -2692,9 +2710,13 @@ impl MethodsEstimatorController {
                         },
                     )?),
                 };
-                let scope = task.into();
-                let estimator =
-                    method.fit_from(&context, fit, &features.layout, scope, start.as_deref())?;
+                let estimator = match self.shared.fold_model(task, fit)? {
+                    Some(state) => method.import(&context, &state)?,
+                    None => {
+                        let layout = &features.layout;
+                        method.fit_from(&context, fit, layout, task.into(), start.as_deref())?
+                    }
+                };
                 let one = self.role == N4mRole::Classifier && fit.target_names.len() == 1;
                 if let Some(classes) = one.then(|| estimator.classes()).transpose()?.flatten() {
                     self.shared
@@ -3406,6 +3428,7 @@ impl RuntimeController for MethodsEstimatorController {
 
 #[path = "operation.rs"]
 mod operation;
+pub(crate) use one_fit::FINAL_MODEL_OF_FOLD;
 pub use operation::{FeatureStore, HostTransform};
 
 #[cfg(test)]
@@ -3505,6 +3528,7 @@ mod tests {
             next_handle: AtomicU64::default(),
             features: Mutex::default(),
             starts: Mutex::default(),
+            only_fold: OnceLock::new(),
             shown: OnceLock::new(),
             exported: Mutex::default(),
             hydrated: Mutex::default(),
@@ -3516,6 +3540,7 @@ mod tests {
             node_sources: NodeSources::default(),
             borrowed_fits: Mutex::default(),
             left_out: Mutex::default(),
+            components: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
         let second_run = RunId::new("run:second").unwrap();

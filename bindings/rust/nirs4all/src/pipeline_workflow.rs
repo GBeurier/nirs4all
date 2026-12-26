@@ -11,6 +11,8 @@ mod dsl_fold_file;
 mod dsl_groups;
 #[path = "dsl_metadata_filter.rs"]
 mod dsl_metadata_filter;
+#[path = "dsl_more_rows.rs"]
+mod dsl_more_rows;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
@@ -473,8 +475,8 @@ fn fit_without_folds(
     use dag_ml_core as dag;
     let metadata = &mut request.campaign.metadata;
     metadata.insert(PREDICTION_NAMES_METADATA.into(), serde_json::json!(names));
-    let classes = request.options.outputs[0].class_labels.concat();
-    if !classes.is_empty() {
+    let classes = request.options.outputs[0].class_labels.clone();
+    if classes.iter().any(|names| !names.is_empty()) {
         metadata.insert(CLASS_LABELS_METADATA.into(), serde_json::json!(classes));
     }
     let UnscoredRetrain { transfer_of, kept } = retrain;
@@ -548,7 +550,8 @@ fn execute_provider_training(
     Ok((training, package))
 }
 
-/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th.
+/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th
+/// and of the best variant of each model that a recipe writes.
 fn execute_ranked_training(
     provider: &DatasetPackageMethodsProvider,
     library: &Path,
@@ -815,14 +818,15 @@ fn execute_native(
 /// What goes beside the numbers of a prediction of classes. `class_labels` holds the
 /// classes in the order of the probability columns. When the model learned text classes
 /// these are their names, by class number, and `labels` has the one of each of
-/// `sample_ids`.
+/// `sample_ids`. With several targets, `class_labels` has one list for each of them, and
+/// `labels` one list for each row. `classes` has the names of each target.
 pub(crate) fn class_names(
     replay: &Value,
     sample_ids: &[String],
-    classes: &[String],
+    classes: &[Vec<String>],
 ) -> Result<serde_json::Map<String, Value>, String> {
     let mut names = serde_json::Map::new();
-    if classes.is_empty() {
+    if classes.iter().all(Vec::is_empty) {
         let numbers = &replay["classification_probabilities"][0]["class_labels"];
         if let Some(numbers) = numbers.as_array() {
             let whole = |number: &Value| match number.as_f64() {
@@ -842,14 +846,29 @@ pub(crate) fn class_names(
     let ids = rows("sample_ids").map(Value::as_str);
     let numbers: BTreeMap<_, _> = ids.zip(rows("values")).collect();
     let label = |id: &String| {
-        let class = numbers.get(&Some(id.as_str()))?[0].as_f64()?;
-        classes.get(class as usize)
+        let row = numbers.get(&Some(id.as_str()))?.as_array()?;
+        let label =
+            |(number, names): (&Value, &Vec<String>)| names.get(number.as_f64()? as usize).cloned();
+        let labels = row.iter().zip(classes).map(label);
+        labels.collect::<Option<Vec<_>>>()
     };
     let labels: Option<Vec<_>> = sample_ids.iter().map(label).collect();
     let labels = labels.ok_or("a prediction has a class without a name")?;
-    names.insert("labels".into(), serde_json::json!(labels));
-    names.insert("class_labels".into(), serde_json::json!(classes));
+    let labels = match classes {
+        [_] => serde_json::json!(labels.concat()),
+        _ => serde_json::json!(labels),
+    };
+    names.insert("labels".into(), labels);
+    names.insert("class_labels".into(), listed_classes(classes));
     Ok(names)
+}
+
+/// The names of the classes: one list, or one for each target when there are several.
+pub(crate) fn listed_classes(classes: &[Vec<String>]) -> Value {
+    match classes {
+        [only] => serde_json::json!(only),
+        several => serde_json::json!(several),
+    }
 }
 
 /// Cold, target-free replay is executed entirely by native DAG controllers. A
@@ -1159,6 +1178,18 @@ mod operand_tests {
     }
 
     /// A splitter, a sample filter and a selector read the classes 1, 2, 10 as 0, 1, 2.
+    #[test]
+    fn each_target_has_the_names_of_its_classes() {
+        let replay = json!({"outputs": [{"predictions": [{
+            "sample_ids": ["b", "a"], "values": [[2.0, 0.0], [1.0, 1.0]]
+        }]}]});
+        let names = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let classes = [names(&["oat", "rye", "wheat"]), names(&["dry", "wet"])];
+        let answer = super::class_names(&replay, &names(&["a", "b"]), &classes).unwrap();
+        assert_eq!(answer["labels"], json!([["rye", "wet"], ["wheat", "dry"]]));
+        assert_eq!(answer["class_labels"], json!(classes));
+    }
+
     #[test]
     fn class_labels_do_not_change_the_supervised_steps() {
         if !crate::methods::test_runtime::available() {

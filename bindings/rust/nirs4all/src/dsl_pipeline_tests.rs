@@ -971,6 +971,26 @@ fn listed_folds_that_break_a_rule_are_refused() {
 
 const MSC: &str = "n4m:preprocessing.scatter.msc";
 
+/// Methods names a row by its place in one fit: the rows 1, 2, 4, 5 and 7 are the first ones that
+/// train the first fold.
+#[test]
+fn an_error_on_a_row_names_its_sample() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["dataset"]["sources"][0]["array"]["values"][7] = json!(vec![0.5; 7]);
+    let name = data["dataset"]["sample_ids"][7].as_str().unwrap();
+    let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
+    let error = run(json!([{"class": MSC}, ridge]), &data).unwrap_err();
+    let row = format!("row 4 (sample {name}): the slope on the reference spectrum is zero");
+    assert!(error.contains(&row), "{error}");
+    assert!(
+        error.contains("leave the sample out with `exclude`"),
+        "{error}"
+    );
+}
+
 /// It learns from the training rows, and flags five of the twelve rows of `data`.
 fn leverage() -> Value {
     json!({"class": "n4m:filters.high_leverage", "params": {"n_components": 2, "threshold_multiplier": 1.0}})

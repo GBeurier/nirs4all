@@ -131,7 +131,7 @@ pub struct HostRows<'a> {
     pub groups: Option<Vec<i64>>,
     pub sample_weight: Option<Vec<f64>>,
     pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
-    /// Unit and position of each column.
+    /// Unit and position of each column. Wavelengths and wavenumbers are in nm.
     pub axis: Option<(String, Vec<f64>)>,
     /// What the columns of `x` are, in every call with rows, for an operator with the
     /// capability `reads_sources` and for a source that is not a row of numbers.
@@ -162,6 +162,15 @@ fn shape<S: Serializer>(matrix: &Option<&NumericMatrix>, serializer: S) -> Resul
         .serialize(serializer)
 }
 
+/// A model with more components than its training rows have. The others are rounding errors.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FewerComponents {
+    pub model: String,
+    pub asked: usize,
+    pub found: usize,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HostAnswer {
@@ -174,6 +183,8 @@ pub struct HostAnswer {
     pub result: Option<Value>,
     /// What received `task.seed`: parameters, or a global generator of the library.
     pub seeded: Vec<String>,
+    /// For the `Fit` of a model of components, when its rows have fewer than it was asked for.
+    pub components: Option<FewerComponents>,
     /// Rows and columns of the block, when it holds numbers.
     pub shape: Option<[usize; 2]>,
     /// Block of numbers.
@@ -484,6 +495,12 @@ pub(crate) fn host_method(
     }))
 }
 
+/// The place of a searched parameter that the recipe does not write, whose default Core does
+/// not know. A trial replaces it, or leaves it when the condition of the parameter is not met.
+pub(crate) fn not_given() -> Value {
+    json!({"not_given": true})
+}
+
 /// The parameters of a step that its operator reads.
 pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
     use crate::methods::{
@@ -503,6 +520,7 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
     ] {
         params.remove(reserved);
     }
+    params.retain(|_, value| *value != not_given());
     params
 }
 

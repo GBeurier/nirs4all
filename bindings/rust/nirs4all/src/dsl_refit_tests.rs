@@ -144,3 +144,32 @@ fn a_ranked_refit_needs_several_pipelines_of_a_sweep() {
         "{refusal}"
     );
 }
+
+/// Models one after the other are two models of the user: each has its final model. The variants
+/// of one model give the best of them only.
+#[test]
+fn each_model_of_the_recipe_has_a_final_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = |class: &str, params: Value| json!({"model": {"class": class, "params": params}});
+    let sweep = model(RIDGE, json!({"alpha": {"_or_": [0.1, 100.0, 3.0]}}));
+    let pls = model(PLS, json!({"n_components": 2}));
+    let record = run(json!([{"class": SCALE}, sweep, pls]), json!(true)).unwrap();
+    let rows = finals(&record);
+    let names = rows.iter().map(|row| row["model_name"].as_str().unwrap());
+    assert_eq!(
+        names.collect::<BTreeSet<_>>(),
+        BTreeSet::from(["pls_regression", "ridge"])
+    );
+    assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
+    // The final PLS is the one of its recipe alone.
+    let alone = run(json!([{"class": SCALE}, pls]), json!(true)).unwrap();
+    let train = |rows: &[Value]| {
+        let mut found = rows
+            .iter()
+            .filter(|row| row["model_name"] == "pls_regression" && row["partition"] == "train");
+        found.next().unwrap()["y_pred"].clone()
+    };
+    assert_eq!(train(&rows), train(&finals(&alone)));
+}

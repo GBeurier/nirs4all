@@ -27,6 +27,8 @@ fn a_run_gives_the_classes_of_its_final_model() {
     assert_eq!(read(&numbered), json!([1, 2.5, 4]));
     assert_eq!(read(&model(json!([[]]), Value::Null)), json!([]));
     assert_eq!(read(&json!({"package": null})), json!([]));
+    let two = model(json!([["a", "b"], []]), json!([[0.0, 1.0], [3.0, 5.0]]));
+    assert_eq!(read(&two), json!([["a", "b"], [3, 5]]));
 }
 
 #[test]

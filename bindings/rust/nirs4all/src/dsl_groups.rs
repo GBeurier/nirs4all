@@ -48,6 +48,38 @@ pub(super) fn separated_groups(
     })
 }
 
+/// The training rows without a name in `column`, the one that names the samples, can be scans of
+/// one sample. They then stay in one part of each fold, as the scans of a named sample do.
+/// The groups of the dataset, when it has some, decide instead. Returns the warning.
+pub(super) fn join_unnamed_samples(
+    record: &mut Value,
+    column: &[String],
+) -> Result<Option<String>, String> {
+    let data = &record["dataset"];
+    let [name] = column else {
+        return Ok(None);
+    };
+    let names = data["metadata"][name].as_array().into_iter().flatten();
+    let parts = data["partitions"]["values"].as_array();
+    let parts = parts.into_iter().flatten();
+    let training = names.zip(parts).filter(|(_, part)| *part == "train");
+    let training = training.map(|(name, _)| name.is_null()).collect::<Vec<_>>();
+    let unnamed = training.iter().filter(|unnamed| **unnamed).count();
+    if unnamed == 0 {
+        return Ok(None);
+    }
+    let unknown = format!(
+        "{unnamed} of {} training rows have no label in '{name}', so their sample is unknown. ",
+        training.len()
+    );
+    if !data["groups"].is_null() {
+        return Ok(Some(unknown + "Each one counts as a sample of its own, and the groups of the dataset decide the folds. Fill in the labels, or remove these rows"));
+    }
+    let declared = nirs4all_io_core::public_dataset::declare_groups(record, column);
+    declared.map_err(|reason| format!("`repetition`: {reason}"))?;
+    Ok(Some(unknown + "The folds keep them together as one block, but can separate them from labelled rows of the same sample. Fill in the labels, or remove these rows"))
+}
+
 /// A sample that was measured in two groups joins them: apart, they would put its scans on both
 /// sides of a fold. The joined groups take the label of the first one. Returns the warning.
 pub(super) fn join_groups_of_a_sample(

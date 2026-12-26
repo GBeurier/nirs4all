@@ -358,17 +358,12 @@ impl SharedState {
     pub(super) fn note_left_out(&self, task: &NodeTask, method: &NodeMethod) -> Result<()> {
         let id = method.method_id.as_str();
         let name = id.rsplit_once('.').map_or(id, |(_, name)| name);
-        let place = task.fold_id.as_ref().map(|id| {
-            let id = id.as_str();
-            let number = id.strip_prefix("fold:split:campaign:").unwrap_or(id);
-            format!("in fold {number}")
-        });
         self.left_out
             .lock()
             .map_err(|_| lock_poisoned("class probabilities"))?
             .entry(name.to_string())
             .or_default()
-            .insert(place.unwrap_or_else(|| "in the final model".into()));
+            .insert(fit_place(task.fold_id.as_ref().map(|id| id.as_str())));
         Ok(())
     }
 }
@@ -422,7 +417,15 @@ impl FeatureStore {
             format!("The class probabilities of {name} are left out: {places}. Its `predict_proba` must give one column for each class of `classes_`, and rows that sum to one. The predicted classes are kept, and an average over the folds counts votes.")
         });
         let warnings = fits.iter().map(warning).chain(steps).chain(notice);
-        let warnings = warnings.chain(left_out);
+        let components = self.0.components.lock();
+        let components = components.map_err(|_| lock_poisoned("components"))?;
+        let components = components.iter().map(|((name, found), fits)| {
+            let asked = Vec::from_iter(fits.asked.iter().map(ToString::to_string)).join(", ");
+            let places = Vec::from_iter(fits.places.iter().cloned()).join(", ");
+            let most = (*found).max(1);
+            format!("{name}(n_components={asked}) finds only {found} component{} in its training rows: {places}. The others are rounding errors, so its predictions can be very wrong. Use n_components={most} or less. For example, SNV leaves one component less than there are bands.", if *found == 1 { "" } else { "s" })
+        });
+        let warnings = warnings.chain(left_out).chain(components);
         Ok(warnings.collect::<BTreeSet<_>>().into_iter().collect())
     }
 }

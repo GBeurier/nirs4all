@@ -28,8 +28,8 @@ expect:
   selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
   oof: {atol: 1.0e-10}
   scores: {kind: regression, atol: 1.0e-12}
-  fit_scope: {folds: anchor, refit: fold_train}
-  fit_rows: {generated: anchor, refit: fold_train}
+  fit_scope: {folds: anchor}
+  fit_rows: {generated: anchor}
   replay: {atol: 1.0e-10}
   cross_host:
     fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]

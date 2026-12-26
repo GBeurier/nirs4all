@@ -268,6 +268,31 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     let mut data = data();
     let refused = run(recipe(json!({})), &data).unwrap_err();
     assert!(refused.contains("axis_coordinates"), "{refused}");
+    // Positions in the names of the columns are enough for this method, and no unit is guessed.
+    let mut bare = data.clone();
+    let names = (0..7).map(|at| format!("{}", 900.0 + 2.0 * at as f64));
+    bare["dataset"]["sources"][0]["feature_names"] = json!(names.collect::<Vec<_>>());
+    let bare_run = run(recipe(json!({})), &bare).unwrap();
+    let notices = bare_run["results"]["manifest"]["run"]["notices"].to_string();
+    assert!(
+        notices.contains("reads the positions `900` to `912`"),
+        "{notices}"
+    );
+    let twice = json!([
+        {"class": "n4m:preprocessing.resampling.resampler", "params": {"target_wavelengths": [901.0, 903.0, 909.0]}},
+        {"class": "n4m:preprocessing.resampling.resampler", "params": {"target_wavelengths": [902.0, 905.0]}},
+        {"model": {"class": RIDGE}},
+    ]);
+    let bare_twice = run(twice.clone(), &bare).unwrap();
+    let nm = json!([{"class": "n4m:preprocessing.signal_conversion.to_atr"}, {"model": {"class": RIDGE}}]);
+    let refused = run(nm, &bare).unwrap_err();
+    let asked = json!([{"class": "n4m:preprocessing.resampling.resampler", "params": {"target_wavelengths": [902.0, 905.0], "axis_unit": "nm"}}, {"model": {"class": RIDGE}}]);
+    let not_known = run(asked, &bare).unwrap_err();
+    assert!(not_known.contains("with their unit"), "{not_known}");
+    assert!(
+        refused.contains("needs the wavelengths of the spectra with their unit"),
+        "{refused}"
+    );
     let source = &mut data["dataset"]["sources"][0];
     let width = source["array"]["shape"][1].as_u64().unwrap();
     let axis = (0..width).map(|at| 900.0 + 2.0 * at as f64);
@@ -280,6 +305,10 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     .unwrap();
     let plain = run(recipe(json!({})), &data).unwrap();
     assert_eq!(oof(&named), oof(&plain));
+    assert_eq!(oof(&bare_run), oof(&plain));
+    assert_eq!(oof(&bare_twice), oof(&run(twice, &data).unwrap()));
+    let notices = plain["results"]["manifest"]["run"]["notices"].to_string();
+    assert!(!notices.contains("reads the positions"), "{notices}");
     assert_eq!(predict(&named), predict(&plain));
 
     // Positions of the axis in the other unit: the values are those of the same columns.
@@ -310,7 +339,9 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     let mut in_waves = grid.clone();
     in_waves["axis_unit"] = json!("cm-1");
     same(&plain, &at("nm", &nm, &[in_waves]).unwrap());
-    let refused = at("nm", &nm, std::slice::from_ref(&grid)).unwrap_err();
+    let cropped = json!({"target_wavelengths": [11100.0, 11250.0], "use_crop": true,
+        "crop_min": 11000.0, "crop_max": 11300.0});
+    let refused = at("nm", &nm, &[cropped]).unwrap_err();
     assert!(refused.contains("an axis from 909.0909"), "{refused}");
 
     // A second grid reads the positions of the first one.

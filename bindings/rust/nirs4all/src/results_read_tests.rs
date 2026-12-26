@@ -79,6 +79,27 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
 }
 
 /// The average row over the folds of one model, without arrays.
+/// The PCA gives three columns to the PLS, and the ridge reads the seven of the dataset.
+#[test]
+fn a_row_has_the_number_of_columns_that_its_model_reads() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let pca = json!({"class": "n4m:preprocessing.feature_selection.flexible_pca", "params": {"n_components": 3}});
+    let pls =
+        json!({"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2}}});
+    let ridge = json!({"model": {"class": "n4m:models.regularized.ridge"}});
+    let results = run(json!([{"branch": [[pca, pls], [ridge]]}]), &data())["results"].clone();
+    let found = rows(&results, json!({}));
+    let found = found.iter().map(|row| {
+        let model = row["model_name"].as_str().unwrap().to_owned();
+        (model, row["n_features"].as_u64())
+    });
+    let expected = [("pls_regression", 3), ("ridge", 7)];
+    let expected = expected.map(|(name, columns)| (name.to_owned(), Some(columns)));
+    assert_eq!(found.collect::<BTreeSet<_>>(), BTreeSet::from(expected));
+}
+
 fn average_row(model: &str, score: Option<f64>) -> Value {
     json!({
         "dataset": "d", "config_name": model, "variant_id": model, "model_name": model,
@@ -139,6 +160,49 @@ fn the_recipes_with_folds_rank_before_a_score_of_held_out_rows() {
     let ranked = ask(&alike, json!({"name": "top"})).unwrap();
     assert_eq!(ranked[0]["rank_score"], 0.2);
     assert!(ranked[0].get("rank_notice").is_none());
+}
+
+/// The model of a group that no fold can fit leaves the hard rows of the group out of the score.
+#[test]
+fn a_run_or_a_variant_scored_on_fewer_rows_is_not_ranked() {
+    let result = |recipe: &str, missing: Option<u64>, score: f64| {
+        let mut run = json!({"metric": "rmse", "pipeline": recipe});
+        if let Some(missing) = missing {
+            run["unpredicted_rows"] = json!(missing);
+        }
+        json!({"manifest": {"run": run}, "score_set": {}, "predictions": [average_row("Ridge", Some(score))]})
+    };
+    let groups = result("groups", Some(16), 0.2);
+    let both = json!([groups, result("plain", None, 1.9)]);
+    let ranked = ask(&both, json!({"name": "top"})).unwrap();
+    assert_eq!(ranked.len(), 1);
+    assert_eq!(ranked[0]["rank_score"], 1.9);
+    let warning = ranked[0]["rank_warning"].as_str().unwrap();
+    assert!(
+        warning.starts_with("Not ranked: `groups` (Ridge) has no prediction for 16 training rows"),
+        "{warning}"
+    );
+    assert!(ranked[0].get("rank_notice").is_none());
+    let best = ask(&both, json!({"name": "best"})).unwrap();
+    assert_eq!(best[0]["cv"]["rank_score"], 1.9);
+    let notes = ask(&both, json!({"name": "notes"})).unwrap();
+    assert_eq!(notes[0]["warnings"], json!([warning]));
+    // Alone, or beside a run that misses as many rows, it ranks.
+    let alike = json!([groups, result("others", Some(16), 0.1)]);
+    let ranked = ask(&alike, json!({"name": "top"})).unwrap();
+    assert_eq!(ranked.len(), 2);
+    assert!(ranked[0].get("rank_warning").is_none());
+
+    // Inside a run, the training said which variants it did not rank.
+    let mut run = result("choice", None, 0.2);
+    run["predictions"][0]["variant_id"] = json!("variant:groups");
+    let mut plain = average_row("Ridge", Some(1.9));
+    plain["variant_id"] = json!("variant:plain");
+    run["predictions"].as_array_mut().unwrap().push(plain);
+    run["score_set"] = json!({"failed_variants": [{"variant_id": "variant:groups"}]});
+    let ranked = ask(&run, json!({"name": "top"})).unwrap();
+    assert_eq!(ranked.len(), 1);
+    assert_eq!(ranked[0]["variant_id"], "variant:plain");
 }
 
 /// An error of one dataset says nothing of the error of another one, whose target has its

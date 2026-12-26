@@ -84,7 +84,8 @@ class NativePipeline:
 
     @property
     def classes(self) -> list[Any]:
-        """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression."""
+        """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression,
+        and one list for each target when there are several."""
         request = {"model": self._record, "request": {"name": "classes"}}
         return list(_invoke(self._cli, "results-read", request)["rows"][0]["classes"])
 
@@ -137,13 +138,14 @@ class NativePipeline:
     ) -> dict[str, Any]:
         """Explain how much each group of columns moves the prediction of each row.
 
-        The numbers are SHAP values of Methods, from the predictions of the complete pipeline,
+        The numbers come from Methods and the predictions of the complete pipeline,
         and the answer is a ``nirs4all.explanation.v1`` record. The rows are given as for
         `predict`. The options are ``method`` (``auto``, ``linear``, ``permutation``,
-        ``kernel`` or ``exact``), ``baseline`` (``background``, ``mean`` or ``interpolate``),
+        ``kernel``, ``exact``, ``lime`` or ``occlusion``), ``baseline`` (``background``, ``mean`` or
+        ``interpolate``),
         ``n_background``, ``background_indices``, ``sample_indices``, ``group_width`` or
-        ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``seed``, ``output`` and
-        ``feature_names``.
+        ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``lime_kernel_width``,
+        ``lime_ridge``, ``seed``, ``output`` and ``feature_names``.
         """
         record = self._rows(_cells(x), dataset, sample_ids, metadata) | {"options": options}
         return self._ask("explain", record, methods_library_path, cli)
@@ -284,8 +286,8 @@ def run_pipelines(
 ) -> PipelineRuns:
     """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
 
-    An item of ``datasets`` has a ``dataset``, and optional ``operands`` and ``folds``, as
-    `run_pipeline` takes them. The answer has the runs of the first dataset first.
+    An item of ``datasets`` has a ``dataset``, and optional ``operands``, ``folds``, ``score_data`` and
+    ``test_data``, as `run_pipeline` takes them. The answer has the runs of the first dataset first.
     A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
     ``source_id``, ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
@@ -299,7 +301,7 @@ def run_pipelines(
 
     hosts = _hosts(host)
     request = {
-        "datasets": [{**item, "dataset": _record(item["dataset"])} for item in datasets],
+        "datasets": [{name: _record(value) if name in ("dataset", "score_data", "test_data") else value for name, value in item.items()} for item in datasets],
         "pipelines": [_recipe(pipeline, hosts) for pipeline in pipelines],
         **_run_options(n_jobs, checkpoint, workspace, results_path),
     }
@@ -349,6 +351,8 @@ def run_pipeline(
     folds: Sequence[Mapping[str, Any]] | None = None,
     search_checkpoint: str | Path | Mapping[str, Any] | None = None,
     aggregate: Mapping[str, Any] | None = None,
+    score_data: Any = None,
+    test_data: Any = None,
     source_id: str | None = None,
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
@@ -373,6 +377,10 @@ def run_pipeline(
     ``search_checkpoint`` names a file that keeps the finished trials of ``tuning``, or is
     a mapping with ``storage``, ``study_name`` and ``resume``. A
     run that finds this file continues its search.
+
+    ``score_data`` is a dataset with the rows that score the trials of ``tuning``, in place of
+    folds: no model learns from them. ``test_data`` is a dataset with test rows. Both have the
+    sources of ``data``.
 
     ``aggregate`` adds scores by sample to a recipe in the DAG-ML DSL, for repeated
     measurements: ``column`` is the metadata column that names the sample of each row,
@@ -441,6 +449,7 @@ def run_pipeline(
         request["search_checkpoint"] = dict(search_checkpoint) if given else str(Path(search_checkpoint).resolve())
     if aggregate is not None:
         request["aggregate"] = dict(aggregate)
+    request |= {name: _record(rows) for name, rows in (("score_data", score_data), ("test_data", test_data)) if rows is not None}
     if _retrain_of is not None:
         request["retrain_of"] = _retrain_of
     if hosts or progress is not None or trials is not None:

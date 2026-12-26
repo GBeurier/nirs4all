@@ -179,8 +179,9 @@ class SklearnHost:
                 y = y.astype(int) if classifies else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
                 known = {}
-                if getattr(fitted, "_requires_wavelengths", False) and (nm := _wavelengths(rows["axis"])) is not None:
-                    known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
+                unit, positions = rows["axis"] or (None, None)
+                if unit == "nm" and getattr(fitted, "_requires_wavelengths", False):
+                    known["wavelengths"] = fitted._wavelengths = np.asarray(positions, dtype=float)  # `transform` reads them from the object, also in a later session.
                 # Core sends the rows that watch a training to an operator with `watched_training`.
                 watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
                 given = {**weight, **known, **masks, **watch, **_named(fitted, action, rows)}
@@ -220,7 +221,7 @@ class SklearnHost:
         several = known is None or any(np.ndim(label) for label in known)
         classes = None if several else [int(label) for label in known]
         points = [[float(point) for point in edges[1:-1]] for edges in getattr(fitted, "bin_edges_", ())]
-        return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None}
+        return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted)}
 
     def _find(self, name: str) -> Any:
         """The object or the class of a reference, or None."""
@@ -291,13 +292,16 @@ class SklearnHost:
         # JSON has no tuple: a list for `feature_range=(0, 1)` is one.
         values = {key: tuple(item) if isinstance(item, list) and isinstance(own.get(key), tuple) else item for key, item in ((key, self._read(item)) for key, item in params.items())}
         if isinstance(found, type):
-            made = found(**{key: item for key, item in values.items() if key in own or "__" not in key})
-            values = {key: item for key, item in values.items() if key not in own and "__" in key}
+            # The parts of an object, as `est` and `est__alpha` in a Pipeline, are no arguments of its class.
+            sets = hasattr(found, "set_params") and not _takes_any(found)
+            named = {key: item for key, item in values.items() if key in own or not sets and "__" not in key}
+            made, values = found(**named), {key: item for key, item in values.items() if key not in named}
         else:
             from sklearn.base import clone
 
             made = _restore(clone(found, safe=False), found)
-        for key, item in values.items():
+        # `est` comes before `est__alpha`, a parameter of the new part.
+        for key, item in sorted(values.items(), key=lambda pair: pair[0].count("__")):
             # `cfg__depth` is a parameter of the object `cfg`, or an entry of this dictionary.
             outer, _, inner = key.partition("__")
             held = made.get_params(deep=False).get(outer) if inner else None
@@ -327,6 +331,19 @@ class SklearnHost:
         if item.keys() == {"dict"} and isinstance(item["dict"], list):
             return {self._read(key): self._read(value) for key, value in item["dict"]}
         return {key: self._read(value) for key, value in item.items()}
+
+
+def _fewer_components(fitted: Any) -> dict[str, Any] | None:
+    """A fitted PLS whose last components have scores of zero but for rounding: the rows have fewer components."""
+    import numpy as np
+
+    model = getattr(fitted, "_final_estimator", fitted)
+    scores = getattr(model, "x_scores_", None)
+    if np.ndim(scores) != 2:
+        return None
+    size = np.linalg.norm(scores, axis=0)
+    found = int((size > 1e-12 * size.max()).sum())
+    return {"model": type(model).__name__, "asked": size.size, "found": found} if found < size.size else None
 
 
 def _sources(x: Any, sources: list[dict[str, Any]], apart: bool) -> tuple[Any, dict[str, Any]]:
@@ -478,21 +495,14 @@ def _is_stateless(found: Any) -> bool:
         return False
 
 
-def _wavelengths(axis: tuple[str, list[float]] | None) -> Any:
-    """The positions of the columns in nm, when the spectra have an axis."""
-    import numpy as np
-
-    if axis is None:
-        return None
-    unit, values = axis
-    positions = np.asarray(values, dtype=float)
-    return {"nm": lambda: positions, "um": lambda: positions * 1e3, "cm-1": lambda: 1e7 / positions}.get(unit, lambda: None)()
-
-
 def _defaults(cls: type) -> dict[str, Any]:
     named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     found = [item for item in inspect.signature(cls).parameters.values() if item.kind in named]
     return {item.name: None if item.default is item.empty else item.default for item in found}
+
+
+def _takes_any(cls: type) -> bool:
+    return any(item.kind is item.VAR_KEYWORD for item in inspect.signature(cls).parameters.values())
 
 
 def _params(estimator: Any) -> dict[str, Any]:

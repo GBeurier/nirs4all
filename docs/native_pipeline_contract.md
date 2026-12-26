@@ -227,6 +227,10 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   parameter of the model, as `alpha`. The results keep the written name.
 - `score_sample_ids` in `tuning` names the training rows that score the trials. No model
   learns from them, the final one included, and a notice of the run gives their number.
+- `score_data` beside `pipeline` is a dataset with these rows, when they are not in the first
+  one, and `test_data` is a dataset with test rows. Both have the sources of the first dataset
+  and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
+  only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
 - A retrain searches again on the new rows, with the same seed.
 - The browser engine refuses `tuning`. Each pipeline has one model: a stack is refused.
 
@@ -495,6 +499,8 @@ A prediction of such a model has two more keys:
 | `class_labels` | The name of each class number, from 0. It is also the order of the probability columns |
 
 The other values of the answer stay numbers: `1` is the second name of `class_labels`.
+With several targets, `labels` has one list of names for each row, and `class_labels` one list
+for each target. `class_names` of a result row has the same form.
 When the classes are numbers, there is no `labels`, and `class_labels` has these numbers beside
 the probabilities.
 In the example, `class_labels` is `["Oat", "wheat", "épeautre"]`: the names of the
@@ -618,7 +624,7 @@ One request runs each recipe on each dataset. It has `datasets` and `pipelines` 
 }
 ```
 
-An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `operands`. The answer is
+An item of `datasets` can also have `folds`, `refit_scope`, `aggregate`, `repetition` and `operands`. The answer is
 `{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...], "failed": [...], "warnings": [...]}`.
 `runs` has the complete record of each pair, the recipes of the first dataset first. The run IDs are
 the one of the request with the number of the pair: `.1`, `.2` and so on. When an operator fails in
@@ -907,6 +913,14 @@ only the test rows repeat a unit, the fits have nothing to weigh, and every meth
 unit of each row, and a reader shows the scores by unit. `balance` and an augmentation that
 mixes targets are refused with units, and so is a second `sample_weight`.
 
+### Rows without the name of their sample
+
+`repetition`, beside `dataset`, is the metadata column that gives the `origin_ids`. A row without
+a name has an `origin_ids` value of its own, so it is one sample in the scores. As such rows can
+be scans of one sample, the training rows without a name stay in one part of each fold, and a
+warning gives their number. The `groups` of the dataset, or `group_by`, decide instead when
+the run has them.
+
 ### Scores by sample
 
 To train on the rows as they are and read the scores by sample, give `aggregate` beside
@@ -1040,8 +1054,8 @@ pipeline. The Core CLI validates the stack recipe and its fit inputs.
 
 ## Explain a model
 
-`explain_pipeline` gives the SHAP values of the predictions of a model, for each row and each
-group of columns. Methods computes them (`diagnostics.explain`) from the predictions of the
+`explain_pipeline` says how much each group of columns moves the prediction of a model, for
+each row: SHAP values, or those of LIME or occlusion. Methods computes them (`diagnostics.explain`) from the predictions of the
 complete pipeline, so every model has them, native or of a host language.
 
 ```python
@@ -1056,16 +1070,18 @@ In JavaScript it is `model.explain(X, { explain: { group_width: 10 } })`, in Oct
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `method` | `auto` | `linear` for a pipeline whose steps are all affine, else `permutation`. `kernel` and `exact` (16 groups at most) are the other ones |
+| `method` | `auto` | `linear` for a pipeline whose steps are all affine, else `permutation`. `kernel` and `exact` (16 groups at most) also give SHAP values. `lime` gives the coefficients of a local ridge model on random masks of the groups, and `occlusion` the change of the prediction when one group is hidden |
 | `baseline` | `background` | What replaces the hidden columns: the background rows, their `mean`, or a line between the visible neighbours (`interpolate`) |
 | `n_background`, `background_indices` | 100 | The number of background rows, drawn with `seed` among all rows or among the ones that you name |
 | `sample_indices` | all | The rows to explain |
 | `group_width`, `group_ranges` | see below | The columns that move together |
-| `n_permutations`, `n_coalitions`, `seed` | 10, automatic, 91 | The draws of `permutation` and `kernel` |
+| `n_permutations`, `n_coalitions`, `seed` | 10, automatic, 91 | The draws of `permutation` (`n_permutations`), `kernel` and `lime` (`n_coalitions`) |
+| `lime_kernel_width`, `lime_ridge` | automatic, 1 | The width of the kernel that weighs the masks of `lime` (0: `0.75 * sqrt(groups)`), and the penalty on its coefficients |
 | `output` | the first | The target or the class that the summary is about, by its index or its name. The values are given for all of them |
 
-- The answer has the schema `nirs4all.explanation.v1`. The values of a row and its base value
-  add up to its prediction.
+- The answer has the schema `nirs4all.explanation.v1`. The SHAP values of a row and its base
+  value add up to its prediction. Those of `lime` and `occlusion` do not (`additive` is false),
+  and the base value of `lime` is the intercept of its local model.
 - `linear` is exact and gives one value for each column. The sampled methods read groups of 20
   columns when there are more than 20 columns, and a warning says so. A group never holds
   columns of two sources.

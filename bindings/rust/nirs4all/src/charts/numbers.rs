@@ -88,29 +88,20 @@ pub(super) fn bins(sets: &[Vec<f64>], count: usize) -> Result<(Vec<f64>, f64, Ve
     // Methods joins edges closer than 1e-8. A power of two is exact and keeps every bin.
     let scale = (high - low).log2().floor().exp2().recip();
     let scaled: Vec<f64> = all.iter().map(|value| value * scale).collect();
-    let codes = bin_codes(&[low * scale, high * scale], &scaled, count);
-    let mut codes = codes.map_err(|error| error.to_string())?.into_iter();
+    let points = n4m::Context::new()
+        .map_err(|error| error.to_string())
+        .and_then(|context| {
+            crate::methods::bin_points(&context, count, "uniform", &[low * scale, high * scale])
+                .map_err(|error| error.to_string())
+        })?;
+    let mut scaled = scaled.into_iter();
     let counts = sets.iter().map(|set| {
         let mut counts = vec![0.0; count];
-        let own = codes.by_ref().take(set.len());
-        own.for_each(|code| counts[code as usize] += 1.0);
+        let own = scaled.by_ref().take(set.len());
+        own.for_each(|value| counts[points.partition_point(|point| *point <= value)] += 1.0);
         counts
     });
     let (counts, width) = (counts.collect(), (high - low) / count as f64);
     let centres = (0..count).map(|bin| low + (bin as f64 + 0.5) * width);
     Ok((centres.collect(), width, counts))
-}
-
-fn bin_codes(limits: &[f64], x: &[f64], count: usize) -> std::result::Result<Vec<f64>, n4m::Error> {
-    use n4m::{roles, Context, MatrixRef};
-    let ctx = Context::new()?;
-    let name = "preprocessing.resampling.kbins_discretizer";
-    let mut params = roles::Params::new(&ctx, name)?;
-    params.set_int("n_bins", count as i64)?;
-    let mut bins = roles::Estimator::new(&ctx, name, Some(&params))?;
-    let limits = MatrixRef::row_major(limits, limits.len(), 1)?;
-    bins.fit(&ctx, &roles::FitInputs::new(limits))?;
-    Ok(bins
-        .transform(&ctx, MatrixRef::row_major(x, x.len(), 1)?)?
-        .data)
 }

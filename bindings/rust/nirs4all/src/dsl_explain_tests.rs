@@ -55,7 +55,8 @@ fn rows(data: &Value) -> Table {
 }
 
 /// `lib.Line` reads the first column only: its value is the slope times the distance to the
-/// mean of the background, and the other columns have nothing.
+/// mean of the background, and the other columns have nothing. Without a penalty, the local
+/// line of LIME is this line too.
 #[test]
 fn a_host_line_gives_its_slope() {
     let (data, toy) = (data(), toy("toy"));
@@ -65,14 +66,20 @@ fn a_host_line_gives_its_slope() {
         ("auto", "permutation_shap"),
         ("exact", "exact_shap"),
         ("kernel", "kernel_shap"),
+        ("lime", "lime"),
+        ("occlusion", "occlusion"),
     ] {
-        let options =
+        let mut options =
             json!({"method": method, "background_indices": [2, 5, 7], "sample_indices": [9, 0]});
+        if method == "lime" {
+            options["lime_ridge"] = json!(0.0);
+        }
         let answer = with_toys(&[&toy], || explain(&record, &data, options)).unwrap();
         assert_eq!(
             (&answer["kind"], &answer["rows"]["sample_indices"]),
             (&json!(kind), &json!([9, 0]))
         );
+        assert_eq!(answer["additive"], kind.ends_with("shap"));
         assert_eq!(
             answer["rows"]["sample_ids"][1],
             data["dataset"]["sample_ids"][0]
