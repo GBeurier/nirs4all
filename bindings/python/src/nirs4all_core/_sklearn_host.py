@@ -107,7 +107,7 @@ class SklearnHost:
         names = params if estimator else defaults
         params = {key: self._text(params[key]) for key in names if key not in defaults or params[key] is not defaults[key]}
         name = self._name(cls, role or _role(value))
-        if estimator and _lost(self._make(name, params), value):
+        if _lost(self._make(name, params), value):
             raise TypeError(f"the parameters of {cls.__qualname__} do not hold all its settings")
         return {"class": f"python:{name}", "params": params}
 

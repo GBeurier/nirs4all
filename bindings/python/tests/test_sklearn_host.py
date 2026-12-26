@@ -692,3 +692,22 @@ def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():
     told = lambda result: [text for text in result._record["results"]["manifest"]["run"]["warnings"] if "own `cv`" in text]
     assert not told(result)
     assert len(told(run_pipeline(record, [search(3)], host=SklearnHost()))) == 1
+
+
+class Doubled:
+    """No `get_params`, and an attribute that is not the argument."""
+
+    def __init__(self, alpha=1.0):
+        self.alpha = 2 * alpha
+
+    def fit(self, x, y):
+        self.fitted_ = Ridge(self.alpha).fit(x, y)
+        return self
+
+    def predict(self, x):
+        return self.fitted_.predict(x)
+
+
+def test_an_attribute_that_is_not_the_argument_is_kept():
+    result = run_pipeline(RECORD, [Doubled()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: Ridge(2.0)), rtol=1e-9)
