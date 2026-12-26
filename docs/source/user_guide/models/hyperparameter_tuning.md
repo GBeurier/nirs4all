@@ -184,17 +184,19 @@ Supported metrics and auto-inferred directions:
 
 ### Tuning Approaches
 
-#### Single (Global Search)
-Runs one optimization across all data:
+Each outer fold has its own search on its training rows with both approaches, and the final
+model has one more search on all the training rows.
+
+#### Single (One Holdout)
+Scores the trials on 20 % of the training rows, held out once:
 <!-- docs-test: skip, part of a step -->
 ```python
 "approach": "single"
 ```
-- **Fastest**: One search for the entire pipeline
-- **Use when**: You want one optimal configuration
+- **Fastest**: One fit for each trial
 
-#### Grouped (Per-Preprocessing)
-Optimizes separately for each preprocessing variant:
+#### Grouped (Inner Folds)
+Scores the trials on inner folds of the training rows. This is the default:
 <!-- docs-test: skip, part of a step -->
 ```python
 "approach": "grouped",
@@ -202,17 +204,7 @@ Optimizes separately for each preprocessing variant:
 ```
 - **`eval_mode`**: `"mean"` ranks a trial by the mean of its fold scores. `"best"` and `"robust_best"` rank it by its best single fold, so a trial that is good on one easy fold can win. The default was `"best"` before 1.11.
   One aberrant spectrum can make a whole fold bad and so decide the mean. Remove such spectra first with [`exclude`](../data/sample_filtering.md).
-- **Balanced**: Each preprocessing gets its own optimal hyperparameters
-- **Use when**: Using `feature_augmentation` to compare preprocessings
-
-#### Individual (Per-Fold)
-Optimizes separately for each cross-validation fold:
-<!-- docs-test: skip, part of a step -->
-```python
-"approach": "individual"
-```
-- **Most thorough**: Different hyperparameters per fold
-- **Use when**: Maximum customization, have computational budget
+- **More reliable**: Several folds score each trial
 
 ## Advanced Features
 
@@ -490,7 +482,7 @@ MATLAB/Octave and WebAssembly. At a fixed `seed`, the trial sequence is
         "n_trials": 30,
         "sampler": "tpe",               # random|sobol|lhs|ternary|ga|pso|cmaes|tpe|gp_ei
         "pruner": "median",             # none|median|successive_halving|hyperband|racing
-        "approach": "grouped",          # single|grouped|individual
+        "approach": "grouped",          # single|grouped
         "metric": "rmse",               # direction auto-inferred
         "seed": 42,
         "model_params": {
@@ -508,8 +500,7 @@ When you declare the folds yourself, the inner folds are the other declared
 folds. See {doc}`/reference/nodes/split`.
 
 Everything else is unchanged: the **search-space DSL** (tuple ranges, choice
-lists, dict specs, `__`-nested groups), the **approaches** (`single` / `grouped`
-/ `individual`), `metric` / `direction`, `eval_mode`, and `force_params`
+lists, dict specs, `__`-nested groups), the **approaches** (`single` / `grouped`), `metric` / `direction`, `eval_mode`, and `force_params`
 warm-start all behave exactly as on the Optuna engine, and the same
 `FinetuneResult` (best params, trial history) is returned. Drop `"engine"` (or
 set it to `"optuna"`) to go back.
