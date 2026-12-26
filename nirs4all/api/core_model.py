@@ -18,6 +18,7 @@ from nirs4all_core import NativePipeline, RunResult, open_n4a_file, predict_n4a_
 from nirs4all_core import dataset as io_dataset
 from nirs4all_io import MultimodalDataset
 
+from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 
 from .core_run import CONTENTS, RUNS, materialized, methods_library, record_of
@@ -107,9 +108,11 @@ def _runtime() -> dict[str, Any]:
 def predict(model: NativePipeline | TransferredModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     _refuse(options)
-    if isinstance(data, MultimodalDataset):  # Its sources go to the steps that read them, by their names.
-        names = {"sample_ids": list(data.sample_ids)}
-        answer = model.predict(dataset=record_of(data, ""))
+    data = _read(data)
+    if isinstance(data, MultimodalDataset) or (isinstance(data, SpectroDataset) and data.features_sources() > 1):
+        record = record_of(data, "")  # The sources go to the steps that read them, by their names.
+        names = {"sample_ids": record["dataset"]["sample_ids"]}
+        answer = model.predict(dataset=record)
     else:
         rows, names = _rows(data)
         answer = model.predict(rows, **names)
@@ -126,10 +129,16 @@ def predict(model: NativePipeline | TransferredModel, data: Any, options: Mappin
     )
 
 
-def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
-    """The features of new rows, with the names and the metadata that the user gave."""
+def _read(data: Any) -> Any:
+    """The dataset that `data` names. Arrays, with or without the names of their rows, stay as they are."""
     from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 
+    arrays = isinstance(data, np.ndarray) or (isinstance(data, Mapping) and "X" in data) or (isinstance(data, tuple) and data and isinstance(data[0], np.ndarray))
+    return data if arrays or isinstance(data, MultimodalDataset) else _materialize_dataset(str(data) if isinstance(data, Path) else data)
+
+
+def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
+    """The features of new rows, with the names and the metadata that the user gave."""
     names = {}
     if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"}:
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
@@ -137,7 +146,7 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
     if not isinstance(data, np.ndarray):
-        dataset = _materialize_dataset(str(data) if isinstance(data, Path) else data)
+        dataset = _read(data)
         if dataset.features_sources() != 1:
             raise ValueError("Core reads one source of new rows from Python.")
         data = dataset.x({}, layout="2d", concat_source=True)
@@ -155,7 +164,6 @@ def name_of(model: NativePipeline) -> str:
 def rows_to_explain(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     """The rows, and how `NativePipeline.explain` reads them. A dataset keeps its names, wavelengths and metadata."""
     from nirs4all.data import DatasetConfigs
-    from nirs4all.data.dataset import SpectroDataset
     from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 
     if isinstance(data, (str, Path, SpectroDataset, DatasetConfigs)) or isinstance(data, Mapping) and "X" not in data:

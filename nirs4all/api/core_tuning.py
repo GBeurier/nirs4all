@@ -118,6 +118,8 @@ class Tuning:
         file.parent.mkdir(parents=True, exist_ok=True)
         if not self._options.get("resume"):
             file.unlink(missing_ok=True)
+        elif not file.exists() and file.with_suffix(".n4mopt.json").exists():
+            raise UnsupportedRecipe(f"The Python engine wrote the study `{file.stem}`, and Core does not read its file.")
         return file
 
     def rename(self, search: dict[str, Any]) -> None:
@@ -148,6 +150,8 @@ class SourcesTuning(Tuning):
             raise UnsupportedRecipe("Core searches a recipe with one model. Write `finetune_params` on a model of a branch, or search one `MultimodalRegressor`.")
         self._names = set(_step_names(self.steps))
         last = self.steps[-1]
+        if isinstance(last, Mapping) and "_or_" in last:
+            raise UnsupportedRecipe("Core searches a recipe with one model, and `_or_` gives several.")
         model = last.get("model") if isinstance(last, Mapping) else last
         self._inside = model.get_params() if hasattr(model, "get_params") and not isinstance(model, type) else {}
 

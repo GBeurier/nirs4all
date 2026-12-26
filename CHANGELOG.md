@@ -56,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - In a dataset of several sources, `tuning` names a step by its own `name`:
     `{"name": "encoder", "transform": TensorPCA(2)}` and
     `encoder__n_components`.
+  - `nirs4all.predict` takes a `SpectroDataset` with several sources, or files
+    that give one, for a model of Core.
+  - A `MultimodalDataset` with several rows for one of its
+    `independent_unit_ids` stays with the Python engine, which counts each unit
+    once in the fits and in the scores.
   - `val` rows without a splitter choose the model, and `cv_best_score` is
     their score, also for one model. The final model does not learn them.
   - A class that does not exist, or that refuses its parameters, stops the

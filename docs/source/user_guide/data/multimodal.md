@@ -369,8 +369,9 @@ Core runs these recipes: spectra, images, series of one length and tables with
 words, absent samples, and a search with `tuning`, `_grid_` or
 `finetune_params`. The former Python engine still runs the rest: series with
 different lengths, `target_policy="per_target"` with partial targets,
-`backend="methods"`, views that a provider makes for each fold, and one search
-over all the models of a late fusion. For example, use `StandardScaler` for spectra, `TensorPCA` for raw fixed-shape image
+`independent_unit_ids` with several rows for a unit, `backend="methods"`, views
+that a provider makes for each fold, a late fusion where a source lacks samples,
+and one search over all the models of a late fusion. For example, use `StandardScaler` for spectra, `TensorPCA` for raw fixed-shape image
 or series tensors, and `ColumnTransformer` for mixed metadata.
 
 - `fusion="early"` concatenates the resulting numeric encodings.
