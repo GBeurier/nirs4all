@@ -122,8 +122,7 @@ whether a component count is valid for the actual matrix.
 
 `tests/parity/fixtures/execution_contract_cases.json` is the shared positive
 and negative input corpus. The copy shipped in Rust is checked for byte
-equality by the Python gate; `nirs4all-r` pins its copy by checksum and tests
-every positive/negative case. This complements the numerical oracle fixtures.
+equality by the Python gate. This complements the numerical oracle fixtures.
 
 The runner's scores describe **training** when there is no splitter and
 **selection_validation** when Kennard-Stone reserves rows. The selected
@@ -310,13 +309,6 @@ NIRS4ALL_METHODS_LIB=/path/to/libn4m.so \
 LD_LIBRARY_PATH=/path/to/libn4m-directory \
 NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
 cargo test -p nirs4all rust_binding_execution_matches_full_python_nirs4all_oracle -- --nocapture
-```
-
-Historical R reference command in the separate `nirs4all-r` repository,
-using the shared JSON/YAML fixtures and Python oracle retained here:
-
-```bash
-Rscript ../nirs4all-r/tests/portable-json-yaml.R
 ```
 
 Run the strict MATLAB/Octave parity gate with `NIRS4ALL_CORE_CLI` and

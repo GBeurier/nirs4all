@@ -58,8 +58,8 @@ across concrete folds. A `macro` summary preserves the original validation
 report for fold-local target definitions. With no CV metrics the basis is
 `none`. REFIT measurements appear in `final_scores`. These descriptive
 scores never determine the winner. Unlinked experiments refuse this query.
-The R function `nirs4all_workspace_score_summaries` and the MATLAB/Octave
-method `scoreSummaries` use the same pinned read.
+The R call `nirs4all_workspace(workspace, "query_score_summaries", run_id = run_id)` and the
+MATLAB/Octave method `scoreSummaries` make the same read.
 
 `record(profile, record_id)` returns a verified envelope or `None`.
 `records(profile, offset=0, limit=None)` reads the newest records first.
@@ -83,12 +83,11 @@ a Methods runtime.
 
 ```r
 workspace <- nirs4all_open_workspace("project")
-run_id <- nirs4all_workspace_runs(workspace)[[1L]]$run_id
-rows <- nirs4all_workspace_predictions(workspace, run_id)
-session <- nirs4all_workspace_session(workspace, run_id)
-prediction <- nirs4all_workspace_predict(session, X, sample_ids)
-nirs4all_workspace_export(workspace, "project.n4w")
-nirs4all_workspace_close(workspace)
+run_id <- nirs4all_workspace(workspace, "find_runs")[[1L]]$run_id
+rows <- nirs4all_workspace(workspace, "query_predictions", run_ids = I(run_id), limit = 100L)
+prediction <- nirs4all_workspace(workspace, "predict_matrix", run_id = run_id,
+                                 x = unname(X), sample_ids = sample_ids)
+nirs4all_workspace(workspace, "pack", destination = "project.n4w")
 ```
 
 ```matlab

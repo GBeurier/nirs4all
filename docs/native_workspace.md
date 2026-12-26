@@ -29,9 +29,9 @@ native_workspace("fruit", "append", recipe_id="ridge.1",
                  run_id="batch.1", artifact="first.json")
 ```
 
-In R, use `nirs4all_native_workspace("fruit", "list", read_only = TRUE)`.
+In R, use `nirs4all_workspace("fruit", "list", read_only = TRUE)`.
 For a second append use `nirs4all_run_multimodal` with a distinct run ID and
-`nirs4all_native_multimodal_export` followed by the same fields in a named
+`nirs4all_export` followed by the same fields in a named
 list. In Octave, use the installed ZIP and CLI.
 
 ```matlab
@@ -105,7 +105,7 @@ live SQLite catalog. An explicit prediction call uses Methods. See
 
 Run `nirs4all-core-archive workspace-capabilities` without any project,
 input file or Methods library. Python and R expose
-`native_workspace_capabilities()` and `nirs4all_native_workspace_capabilities()`.
+`native_workspace_capabilities()` and `nirs4all_command("workspace-capabilities")`.
 In Octave use `nirs4all.nativeWorkspaceCapabilities()`.
 
 The response schema is `nirs4all.native-workspace-capabilities.v1`.

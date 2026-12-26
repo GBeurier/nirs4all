@@ -1,6 +1,6 @@
 # Native pipeline JSON contract
 
-Python `run_pipeline`, R `nirs4all_run_pipeline`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
+Python `run_pipeline`, R `nirs4all_run`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
 
 The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Integer classes outside exact f32 integer representation are refused by IO rather than rounded. Classes can also be [given by name](#classes-given-by-name).
 
@@ -338,8 +338,7 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
   accepted and not read. A recipe without this branch needs no metadata. In the SDKs it
   is the argument `metadata` of the prediction:
   - Python: `model.predict(X, sample_ids=ids, metadata={"site": [...]})`
-  - R: `nirs4all_pipeline_predict(model, X, ids, metadata = list(site = ...))`, or a
-    data frame
+  - R: `nirs4all_predict(model, nirs4all_dataset(X, sample_ids = ids, metadata = table))`
   - Octave: `model.predict(X, 'sampleIds', ids, 'metadata', struct('site', {{...}}))`
   - JavaScript: `model.predict(X, {sampleIds, metadata: {site: [...]}})`. In a web page,
     the prediction dataset carries its `metadata`.
@@ -476,8 +475,8 @@ The recipe is the same as for classes given as integers. The prediction holds th
 
 - Python: `model = core.run_pipeline(data, recipe)`, then
   `model.predict(X, sample_ids=ids)["labels"]`
-- R: `model <- nirs4all_run_pipeline(data, recipe)`, then
-  `nirs4all_pipeline_predict(model, X, ids)$labels`. The classes can be a factor; the order
+- R: `result <- nirs4all_run(recipe, data)`, then
+  `nirs4all_predict(result, X, ids)$y_pred`. The classes can be a factor; the order
   of its levels is not used.
 - Octave: `model = nirs4all.runPipeline(data, recipe);`, then
   `result = model.predict(X, 'sampleIds', ids); result.labels`
@@ -983,7 +982,7 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 | Host | Call |
 | --- | --- |
 | Python | `run_pipeline(dataset, recipe, folds=folds)` |
-| R | `nirs4all_run_pipeline(dataset, recipe, folds = folds)` |
+| R | `nirs4all_run(recipe, nirs4all_dataset(X, y, folds = folds))` |
 | MATLAB/Octave | `nirs4all.runPipeline(dataset, recipe, 'folds', folds)` |
 | Node | `runPipeline(dataset, recipe, { folds })` |
 | Browser | `runBrowserPipeline(dataset, { pipeline: recipe, folds })` |
