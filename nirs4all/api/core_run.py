@@ -18,6 +18,7 @@ from weakref import WeakValueDictionary
 
 import n4m
 import numpy as np
+from n4m import roles
 from nirs4all_core import NativePipeline, RunResult, native_workspace, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
@@ -83,8 +84,8 @@ def run_on_core(
         recipes[0] |= host.recipe({"tuning": search.options()})
         records = [search.record()]
     else:
-        text = json.dumps(recipes)
-        records = [{"dataset": record_of(one, text)} for data in datasets for one in _each(data)]
+        text, splitters = json.dumps(recipes), [_splitter_without_groups(recipe, host) for recipe in recipes]
+        records = [{"dataset": record_of(one, text, splitters)} for data in datasets for one in _each(data)]
     for position, record in enumerate(records):  # The results name a dataset, so two datasets have two names.
         inner = record["dataset"]["dataset"]
         if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
@@ -128,13 +129,41 @@ def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | N
     return {"schema": SCHEMA, "dsl": dsl, "refit": refit is not False}
 
 
+def _splitter_without_groups(recipe: Mapping[str, Any], host: Any) -> str | None:
+    """The splitter of a recipe that does not read the groups of the dataset, or an empty text when its step names other groups.
+
+    None when it reads them, and for folds that the user declares: Core compares these with the groups.
+    """
+    for step in recipe["dsl"]["pipeline"]:
+        if not isinstance(step, Mapping) or "split" not in step:
+            continue
+        if step.get("group_by") or step.get("group"):
+            return ""
+        splitter = step["split"]
+        library, _, name = str(splitter.get("class") if isinstance(splitter, Mapping) else splitter).partition(":")
+        if library == "n4m":
+            operator = next((method for method in roles.manifest()["methods"] if method["method_id"] == name), None)
+        elif library == "python":
+            answer, _ = host(json.dumps({"action": "describe", "operator": name, "rows": None, "handle": None}), None, None, None)
+            operator = json.loads(answer)["operator"]
+        else:
+            continue
+        return name.rpartition(".")[2] if operator and operator["inputs"].get("groups", "none") == "none" else None
+    return None
+
+
 def _is_chart(step: Any) -> bool:
     keys = [step] if isinstance(step, str) else list(step) if isinstance(step, Mapping) else []
     return any(isinstance(key, str) and CHART.match(key) for key in keys)
 
 
-def record_of(data: Any, recipe: str) -> dict[str, Any]:
-    """Write a dataset of the user as the record of IO. `recipe` is the text of the recipes that read it."""
+def record_of(data: Any, recipe: str, splitters: Sequence[str | None] = ()) -> dict[str, Any]:
+    """Write a dataset of the user as the record of IO.
+
+    `recipe` is the text of the recipes that read it. `splitters` has one item for each recipe, from
+    `_splitter_without_groups`: Core keeps the groups of a record together in the folds, so a dataset whose
+    groups the splitter does not read gives them as a metadata column only, and a warning says so.
+    """
     from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 
     if not isinstance(data, (str, Path, Mapping, tuple, np.ndarray, SpectroDataset, DatasetConfigs)):
@@ -159,13 +188,27 @@ def record_of(data: Any, recipe: str) -> dict[str, Any]:
     options: dict[str, Any] = {"partitions": np.repeat(parts, rows)[order].tolist()}
     if (repetition := data.repetition) is not None:
         options["origin_ids"] = [str(value) for value in _column(tables, repetition, order)]
-    if data._groups_column is not None:
+    if data._groups_column is not None and _keeps_groups(splitters):
         options["groups"] = [str(value) for value in _column(tables, data._groups_column, order)]
     if y is not None:
         options |= {"y": y[order], "task_type": task, "target_names": ["y"] if y.ndim == 1 else [f"y{column}" for column in range(y.shape[1])]}
     x, axis = _spectra(data, parts, order)
     built = io_dataset({"spectra": x}, sample_ids=ids, name=data.name, metadata=columns or None, representations={"spectra": "tabular_numeric"}, **axis, **options)
     return dict(built.to_dict())
+
+
+def _keeps_groups(splitters: Sequence[str | None]) -> bool:
+    if any(name is None for name in splitters) or not splitters:
+        if any(name is not None for name in splitters):
+            raise UnsupportedRecipe("One dataset with groups does not serve a splitter that reads them and one that does not in the same call: use two calls of `run`.")
+        return True
+    if named := next(filter(None, splitters), None):
+        warnings.warn(
+            f"The 'groups' of the dataset are not used: {named} takes no groups, so rows of one group can be in both the training and the "
+            "validation part of a fold. To keep each group in one part, use GroupKFold, or {'split': splitter, 'group_by': 'groups'}.",
+            UserWarning, stacklevel=2,
+        )
+    return False
 
 
 def _spectra(data: SpectroDataset, parts: list[str], order: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
@@ -192,11 +235,14 @@ def finite(x: np.ndarray) -> np.ndarray:
 
 def _targets(data: SpectroDataset, parts: list[str], rows: list[int]) -> tuple[Any, str]:
     task = "classification" if data.is_classification else "regression"
-    blocks = [np.asarray(data.y({"partition": part, "y": "raw" if data.is_classification else "numeric"})) for part in parts]
+    blocks = [np.asarray(data.y({"partition": part, "y": "raw"})) for part in parts]
     if not any(len(block) for block in blocks):
         return None, task
     if [len(block) for block in blocks] != rows:
         raise UnsupportedRecipe("Core does not read a partition without targets yet.")
+    if not data.is_classification:  # Numbers written as text. A warning names each cell that is no number.
+        given = dict(zip(parts, blocks, strict=True))
+        blocks = [data._targets._read_measurements(given[part], len(given["train"]) if part == "test" and "train" in given else 0) for part in parts]
     return target_values(np.concatenate(blocks), data.is_classification), task
 
 
@@ -208,6 +254,8 @@ def target_values(y: np.ndarray, classification: bool) -> np.ndarray:
     if not classification:
         return y.astype(float)
     numbers = y.dtype.kind in "biuf" and bool((y == np.round(y)).all())
+    if numbers and len(y) and np.abs(y.astype(float)).max() > 2**53:
+        raise ValueError("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text.")
     return y.astype(int) if numbers else np.asarray(y.tolist(), dtype=str)
 
 

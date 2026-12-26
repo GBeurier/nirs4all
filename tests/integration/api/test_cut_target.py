@@ -38,15 +38,14 @@ def test_archive_returns_the_probability_of_each_bin(tmp_path: Path, case: str) 
     cut = roles.RangeDiscretizer(edges=edges) if edges else _learned()
     classes = np.digitize(CONTENT[:90], edges) if edges else _learned().fit_transform(CONTENT[:90, None]).ravel().astype(int)
     model = LogisticRegression().fit(X[:90], classes)
-    expected = np.zeros((30, len(edges) + 1 if edges else 3))
-    expected[:, model.classes_] = model.predict_proba(X[90:])
+    expected = model.predict_proba(X[90:])
 
     recipe = [{"y_processing": cut}, *([FOLDS] if edges else []), {"model": LogisticRegression()}]
     with nirs4all.run(recipe, _dataset(), verbose=0, save_charts=False) as result:
         archive = result.export(tmp_path / "model.n4a")
     prediction = nirs4all.predict(str(archive), X[90:])
     np.testing.assert_array_equal(np.ravel(prediction.y_pred), model.predict(X[90:]))
-    assert prediction.class_names == list(range(expected.shape[1]))
+    assert prediction.class_names == model.classes_.tolist()  # As in scikit-learn, a bin without rows has no column.
     np.testing.assert_allclose(prediction.y_proba, expected, atol=1e-5)
 
 
