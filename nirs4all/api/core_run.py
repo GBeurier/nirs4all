@@ -100,14 +100,20 @@ def run_on_core(
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run` yet.")
     search = None
     if tuning is not None:
-        from .core_tuning import Tuning
+        from .core_tuning import SourcesTuning, Tuning
 
         if len(pipelines) != 1 or len(datasets) != 1:
             raise UnsupportedRecipe("`tuning` takes one recipe and one dataset.")
-        search = Tuning(pipelines[0], datasets[0], tuning)
+        search = (SourcesTuning if isinstance(datasets[0], MultimodalDataset) else Tuning)(pipelines[0], datasets[0], tuning)
         pipelines = [search.steps]
     host = PythonHost()
+    if any(isinstance(data, MultimodalDataset) for data in datasets):
+        pipelines = [{**_root(pipeline), "pipeline": _named_columns(steps_of(pipeline), datasets)} for pipeline in pipelines]
     written = [steps_of(pipeline) for pipeline in pipelines]
+    _refuse_branches(written)
+    for data in datasets:
+        if isinstance(data, MultimodalDataset):
+            _refuse_sources(data, written)
     drawn = [chart_steps(steps) if charts else [] for steps in written]
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit) for pipeline in pipelines]
     if search is not None:
@@ -116,16 +122,17 @@ def run_on_core(
     else:
         text, splits = json.dumps(recipes), {_contains_split_step(steps) for steps in written}
         records = [item_of(one, text, splits) for data in datasets for one in _each(data)]
-    if refit and (workspace is not None or results_path is not None):
-        repeated = any("rep_to_" in json.dumps(recipe) for recipe in recipes)
-        if repeated or any(len(record["dataset"]["dataset"]["sources"]) > 1 for record in records):
-            raise UnsupportedRecipe("Core does not write the model file of several sources, or of repetitions side by side, yet. Use save_artifacts=False.")
     contents = [record.pop("content", None) for record in records]
     for position, record in enumerate(records):  # The results name a dataset, so two datasets have two names.
         inner = record["dataset"]["dataset"]
         if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
             inner["name"] += f"_{position + 1}"
-    runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, trials=search and search.follow, **computing)
+    try:
+        runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, trials=search and search.follow, **computing)
+    except ValueError as error:
+        if "could not convert string to float" in str(error) and (words := _words(datasets)):
+            raise ValueError(f"{error}\n{words}") from error
+        raise
     for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
         manifest = run._record["results"]["manifest"]
         RUNS[manifest["run_id"]] = run
@@ -194,18 +201,24 @@ def steps_of(pipeline: Any) -> list[Any]:
     return [step for step in steps if step is not None]
 
 
-def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True) -> dict[str, Any]:
-    """Write a recipe of the user in the language of DAG-ML."""
-    steps = steps_of(pipeline)
-    if isinstance(pipeline, (str, Path)):  # The steps are read, so the file or the text is correct.
+def _root(pipeline: Any) -> dict[str, Any]:
+    """What a recipe says beside its steps. `steps_of` checks a recipe in a file or in a text."""
+    if isinstance(pipeline, (str, Path)):
         text = Path(pipeline).read_text(encoding="utf-8") if str(pipeline).lower().endswith((".json", ".yaml", ".yml")) else str(pipeline)
         pipeline = yaml.safe_load(text)
-    if isinstance(pipeline, Mapping) and {"pipeline", "steps"} <= pipeline.keys():
+    if not isinstance(pipeline, Mapping):
+        return {}
+    if {"pipeline", "steps"} <= pipeline.keys():
         raise ValueError("A recipe has either 'steps' or 'pipeline', not both: they hold the same list of steps.")
-    root = {key: value for key, value in pipeline.items() if key not in ("pipeline", "steps", "name")} if isinstance(pipeline, Mapping) else {}
+    return {key: value for key, value in pipeline.items() if key not in ("pipeline", "steps", "name")}
+
+
+def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True) -> dict[str, Any]:
+    """Write a recipe of the user in the language of DAG-ML."""
+    root = _root(pipeline)
     written = root.pop("random_state", None)
     seed = written if random_state is None else random_state
-    dsl = {**host.recipe(root), "pipeline": host.recipe(_current([step for step in steps if not _is_chart(step)]))}
+    dsl = {**host.recipe(root), "pipeline": host.recipe(_current([step for step in steps_of(pipeline) if not _is_chart(step)]))}
     dsl |= {"id": name} if name else {}
     dsl |= {"root_seed": seed} if seed is not None else {}
     return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False}
@@ -349,13 +362,93 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
     return item
 
 
+def _refuse_sources(data: MultimodalDataset, recipes: Sequence[Sequence[Any]]) -> None:
+    """Refuse what recipes ask of named sources and Core does not do yet."""
+    observed = data.target_mask
+    if observed is not None and observed.ndim == 2 and np.any(observed.any(axis=1) != observed.all(axis=1)):
+        raise UnsupportedRecipe("Core trains one model on all the targets, and some samples have a part of them only: run each target apart.")
+    units = data.independent_unit_ids
+    for steps in recipes:
+        if data.groups is not None and not _contains_split_step(steps):
+            raise UnsupportedRecipe("The samples have groups: give a splitter that keeps each group in one fold, as `GroupKFold`.")
+        if units is not None and len(set(units)) < len(units) and not any(isinstance(step, Mapping) and {"rep_to_sources", "rep_to_pp"} & set(step) for step in steps):
+            raise UnsupportedRecipe("Core counts each row once, and `independent_unit_ids` asks to count each unit once.")
+
+
+def _refuse_branches(recipes: Sequence[Sequence[Any]]) -> None:
+    """Refuse the branches by source that Core does not run yet."""
+    for steps in recipes:
+        for step, after in zip(steps, [*steps[1:], {}], strict=True):
+            step = step if isinstance(step, Mapping) else {"model": step}
+            if getattr(step.get("model"), "backend", None) == "methods":
+                raise UnsupportedRecipe("Core runs the steps of Methods itself: write them in a branch by source, and not `backend='methods'`.")
+            branch, merge = step.get("branch"), after if isinstance(after, Mapping) else {}
+            if not isinstance(branch, Mapping) or not branch.get("by_source"):
+                continue
+            if not {"merge", "merge_sources"} & set(merge):
+                raise UnsupportedRecipe("A branch by source needs a merge after it.")
+            joins = merge.get("merge", "features")
+            if (joins in ("auto", "concat", "features") or isinstance(joins, Mapping) and "sources" in joins) and _lane_models(branch):
+                raise UnsupportedRecipe("The sources have their own models, and the merge joins features: write `{'merge': 'mean'}` for the mean of the models.")
+            if merge.get("merge") == "predictions" and branch.get("missing_source_policy") == "zero_with_indicator":
+                raise UnsupportedRecipe("Core has no prediction of a model for a sample without its source: join the features of the sources, with one model after them.")
+
+
+def _lane_models(branch: Mapping[str, Any]) -> bool:
+    """Whether a source ends with its own model."""
+    lanes = branch.get("steps") or []
+    lanes = lanes.values() if isinstance(lanes, Mapping) else [lanes]
+    lasts = [lane[-1] if isinstance(lane, (list, tuple)) and lane else lane for lane in lanes]
+    return any(isinstance(last, Mapping) and "model" in last or hasattr(last, "predict") for last in lasts)
+
+
+def _named_columns(steps: list[Any], datasets: Sequence[Any]) -> list[Any]:
+    """The recipe with the positions of the columns that a first `ColumnTransformer` names: a step reads no names."""
+    from nirs4all.pipeline.dagml.envelope import _columns_by_position
+
+    tables = [{name: list(map(str, source.feature_names or [])) for name, source in data.sources.items()} for data in datasets if isinstance(data, MultimodalDataset)]
+    if not tables or any(table != tables[0] for table in tables):
+        return steps
+    if len(tables[0]) == 1:
+        (headers,) = tables[0].values()
+        steps = _columns_by_position(steps, headers)
+    for position, step in enumerate(steps):
+        branch = step.get("branch") if isinstance(step, Mapping) else None
+        if isinstance(branch, Mapping) and branch.get("by_source"):
+            lanes = branch.get("steps")
+            if isinstance(lanes, Mapping):
+                lanes = {name: _columns_by_position(lane, tables[0].get(name)) if isinstance(lane, list) else lane for name, lane in lanes.items()}
+            elif isinstance(lanes, list) and len(tables[0]) == 1:
+                lanes = _columns_by_position(lanes, headers)
+            steps = [*steps[:position], {**step, "branch": {**branch, "steps": lanes}}, *steps[position + 1 :]]
+    return steps
+
+
+def _words(datasets: Sequence[Any]) -> str:
+    """Which columns of the sources have words, for a step that needs numbers."""
+    found = []
+    for name, source in ((name, source) for data in datasets if isinstance(data, MultimodalDataset) for name, source in data.sources.items()):
+        if not isinstance(source, RaggedSeriesSource) and source.values.dtype.kind in "UO":
+            columns = [column for column, cells in enumerate(source.values.T) if any(isinstance(cell, str) for cell in cells)]
+            found.append(f"{name!r} in the columns {', '.join(repr(source.feature_names[column] if source.feature_names else column) for column in columns)}")
+    return f"Sources with words: {'; '.join(found)}. Turn them into numbers before this step, for example with a `ColumnTransformer` that holds a `OneHotEncoder`." if found else ""
+
+
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
+    from nirs4all.data.core_record import _array
+
+    if getattr(data, "_generated_view_store", None) is not None:
+        raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold.")
     for name, source in data.sources.items():
-        if isinstance(source, RaggedSeriesSource) or source.values.ndim != 2 or source.values.dtype.kind not in "fiu" or not np.all(source.presence_mask):
-            raise UnsupportedRecipe(f"Core trains on sources with one full row of numbers for each sample, and the source `{name}` has none.")
-        finite(source.values)
-    return dict(io_dataset(data).to_dict())
+        if isinstance(source, RaggedSeriesSource):
+            raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths.")
+        if source.values.dtype.kind in "fiu":
+            finite(source.values[np.asarray(source.presence_mask)])
+    record = dict(io_dataset(data).to_dict())
+    if record["dataset"]["task_type"] == "classification" and data.y is not None and data.y.dtype.kind == "f":
+        record["dataset"]["y"] = _array(target_values(data.y, True)["y"].reshape(data.y.shape))
+    return record
 
 
 def materialized(data: Any) -> SpectroDataset:

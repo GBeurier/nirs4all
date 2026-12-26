@@ -61,7 +61,7 @@ class _MultimodalEstimator(BaseEstimator):
     """Fit named source encoders and fuse their representations for prediction.
 
     ``X`` is a list of sample-aligned blocks in the insertion order of
-    ``transformers``. A block can be a spectral matrix, an image/time tensor, or
+    ``transformers``, or a mapping of source names to blocks. A block can be a spectral matrix, an image/time tensor, or
     a mixed tabular matrix/DataFrame. Each transformer receives its original
     block and ``y``; it must produce a numeric two-dimensional representation.
     Use sklearn ``Pipeline`` for a source-specific transformation chain and
@@ -96,6 +96,9 @@ class _MultimodalEstimator(BaseEstimator):
     arrays; persistence includes the fitted encoders and model. Any sample
     retention performed by a user-supplied estimator remains its own contract.
     """
+
+    #: Core gives this model each source apart: ``X`` maps the name of a source to its block.
+    reads_sources = True
 
     def __init__(
         self,
@@ -152,6 +155,12 @@ class _MultimodalEstimator(BaseEstimator):
 
     @staticmethod
     def _validate_blocks(X: Any, names: tuple[str, ...], shapes: Mapping[str, tuple[int | None, ...]] | None = None) -> list[Any]:
+        if isinstance(X, Mapping):
+            if set(X) != set(names):
+                raise ValueError(f"The dataset has the sources {sorted(X)}, and `transformers` names {sorted(names)}: name each source of the dataset once.")
+            X = [X[name] for name in names]
+        elif isinstance(X, np.ndarray) and len(names) == 1:
+            X = [X]
         if not isinstance(X, list):
             raise ValueError("Multimodal prediction requires a list of source blocks in the configured source order.")
         if len(X) != len(names):
