@@ -1,19 +1,14 @@
-function columns = trainingColumns(data, trained, varargin)
-%TRAININGCOLUMNS Columns of DATA that hold the bands of a training, in its order.
-%   DATA is a dataset with other or more columns. TRAINED is a run, or the dataset of a
-%   training. COLUMNS has one row vector of places from 1 for each source of DATA. A band
-%   that is missing is refused.
-p = inputParser(); addParameter(p, 'cli', ''); parse(p, varargin{:}); cli = p.Results.cli;
-if isa(trained, 'nirs4all.NativePipeline')
-    name = 'model'; text = trained.nativeJson;
-    if isempty(cli), cli = trained.coreCli; end
+function columns = trainingColumns(object, data)
+%TRAININGCOLUMNS For each source, the columns of DATA that hold the bands of a training, in its order.
+%   OBJECT is the result of nirs4all.run, the path of its .n4a file, or the dataset of a training. A band that is
+%   missing is refused.
+file = nirs4all.internal.isPath(object); if file, [~, ~, suffix] = fileparts(object); file = strcmp(suffix, '.n4a'); end
+if file || ~(isstruct(object) || ischar(object) || isnumeric(object))
+    model = nirs4all.internal.asModel(object); trained = {'model', model.native_json};
 else
-    name = 'trained'; text = nirs4all.datasetJSON(trained);
+    trained = {'trained', nirs4all.internal.datasetText(object)};
 end
-record = nirs4all.requestJSON('given', nirs4all.datasetJSON(data), name, text);
-answer = nirs4all.workflowCli(cli, 'training-columns', record, struct());
-nirs4all.showWarnings(answer);
-columns = answer.columns;
-if ~iscell(columns), columns = num2cell(columns, 2).'; end
+answer = nirs4all.internal.warn(nirs4all.internal.call('training-columns', struct(), nirs4all.internal.object('given', nirs4all.internal.datasetText(data), trained{:})));
+columns = answer.columns; if ~iscell(columns), columns = num2cell(columns, 2); end
 columns = cellfun(@(places) places(:).' + 1, columns(:).', 'UniformOutput', false);
 end

@@ -1,15 +1,15 @@
-function [result, nativeJson] = applyCalibration(calibration, rows, varargin)
-%APPLYCALIBRATION Intervals or class sets of new predictions, with their coverage when
-%   ROWS holds truth. CALIBRATION comes from calibratePredictions, is its JSON text, or is
-%   the path of the .n4a that holds it.
-p = inputParser(); addParameter(p, 'cli', ''); parse(p, varargin{:});
-if isstruct(calibration), calibration = calibration.native_json; end
-calibration = strtrim(char(calibration)); flags = struct();
-record = ['{"rows":' nirs4all.datasetJSON(rows)];
-if ~isempty(calibration) && calibration(1) == '{'
-    record = [record ',"calibration":' calibration];
-else
-    flags.archive = calibration;
+function applied = applyCalibration(calibration, yPred, sampleIds, varargin)
+%APPLYCALIBRATION The intervals or the class sets of new predictions.
+%   CALIBRATION is the untouched result of nirs4all.calibrate or nirs4all.calibratePredictions, or the path of a
+%   .n4a file that holds one. Options: yTrue, to measure the coverage; unitIds, groups and originIds as in
+%   nirs4all.calibratePredictions. APPLIED.results has one entry for each coverage, with a cell for each row
+%   and target.
+o = nirs4all.internal.options(struct('yTrue', [], 'unitIds', {{}}, 'groups', [], 'originIds', {{}}), varargin);
+stored = nirs4all.internal.isPath(calibration); archive = ''; text = ''; classes = ~isnumeric(o.yTrue);
+if stored, archive = nirs4all.internal.fullPath(calibration); else
+    text = nirs4all.internal.untouched(calibration);
+    if isfield(calibration, 'options') && isfield(calibration.options, 'classes'), classes = ~isempty(calibration.options.classes); end
 end
-[result, nativeJson] = nirs4all.workflowCli(p.Results.cli, 'conformal-predictions', [record '}'], flags);
+rows = nirs4all.internal.predictedRows(yPred, sampleIds, o.yTrue, classes, o);
+applied = nirs4all.internal.call('conformal-predictions', struct('archive', archive), nirs4all.internal.object('rows', rows, 'calibration', text));
 end

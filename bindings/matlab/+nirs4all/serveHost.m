@@ -1,77 +1,144 @@
 function serveHost()
-%SERVEHOST Run Octave models for a pipeline of any language.
-%   Core starts it in octave-cli when a recipe names octave:<function>, a
-%   regression model on the path of Octave:
-%     state = model('fit', x, y, params);
-%     y = model('predict', state, x);
-%   Each fit starts rand and randn from the seed of its step.
-%   The variable NIRS4ALL_HOST_OCTAVE names the octave-cli to use. The frames
-%   are those of docs/host_programs.md. MATLAB cannot read bytes from its
-%   standard input.
-answer(struct('protocol',1,'language','octave','version',['Octave ' version()]),[]);
-fitted={};
+%SERVEHOST Run the models of Octave for a recipe of any language.
+%   Core starts it in octave-cli when a recipe names octave:<function>, a function that returns a
+%   nirs4all.controller. The variable NIRS4ALL_HOST_OCTAVE names the octave-cli to use. The frames are those
+%   of docs/host_programs.md. MATLAB cannot read bytes from its standard input.
+answer(struct('protocol', 1, 'language', 'octave', 'version', ['Octave ' version()]), []);
+fitted = {};
 while true
- sizes=double(fread(stdin,4,'int64=>int64',0,'ieee-le'));
- if numel(sizes)<4, return; end
- call=jsondecode(char(fread(stdin,sizes(1),'uint8=>uint8').'),'makeValidName',false);
- x=numbers(sizes(2),call.rows.x); y=numbers(sizes(3),call.rows.y);
- state=uint8([]); if sizes(4)>=0, state=fread(stdin,sizes(4),'uint8=>uint8'); end
- fields=struct(); block=[];
- try
-  switch call.action
-   case 'describe'
-    if any(exist(call.operator)==[2 3 5 103])
-     fields.operator=struct('roles',{{'regressor'}},'capabilities',{{'open_params'}},'inputs',struct('y','required'),'library',NaN);
-     if exist(call.operator)==2, digest=hash('sha256',fileread(which(call.operator))); fields.operator.code=digest(1:12); end
+    sizes = double(fread(stdin, 4, 'int64=>int64', 0, 'ieee-le'));
+    if numel(sizes) < 4, return; end
+    text = native2unicode(fread(stdin, sizes(1), 'uint8=>uint8').', 'UTF-8');
+    call = nirs4all.internal.fromJSON(text, 'makeValidName', false);
+    x = numbers(sizes(2), call.rows.x); y = numbers(sizes(3), call.rows.y);
+    state = uint8([]); if sizes(4) >= 0, state = fread(stdin, sizes(4), 'uint8=>uint8'); end
+    fields = struct(); block = [];
+    try
+        if ~strcmp(call.action, 'release'), made = controllerOf(call.operator); end
+        if any(strcmp(call.action, {'predict', 'predict_proba', 'transform', 'export'})), model = fitted{call.handle}; end
+        switch call.action
+            case 'describe'
+                if ~isempty(made), completed(made, call); fields.operator = described(made, call.operator); end
+            case 'fit'
+                [model, fields] = learned(made, call, x, y); fitted{end+1} = model; fields.handle = numel(fitted);
+            case 'load'
+                model = saved(state); fitted{end+1} = model; fields = classesOf(model); fields.handle = numel(fitted);
+            case {'predict', 'predict_proba', 'transform'}
+                seedDraws(model.seed); found = [];
+                if strcmp(call.action, 'transform'), found = made.transform(model.state, x);
+                elseif strcmp(call.action, 'predict') && ~isempty(made.predict), found = made.predict(model.state, x);
+                elseif ~isempty(made.predictProba), found = made.predictProba(model.state, x); end
+                if strcmp(call.action, 'predict') && isempty(made.predict), [~, best] = max(found, [], 2); found = model.classes(best)(:); end
+                if ~isempty(found), [fields.shape, block] = written(double(found), size(x, 1)); end
+            case 'export', block = bytesOf(model);
+            case 'release', fitted{call.handle} = [];
+            otherwise, error('the Octave program does not answer %s', call.action);
+        end
+    catch failure
+        machine = ~isempty(strfind(failure.message, 'out of memory')); %#ok<STREMP>
+        fields = struct('error', struct('message', failure.message, 'refused', ~machine)); block = [];
     end
-   case 'fit'
-    seeded=isfield(call.task,'seed') && ~isempty(call.task.seed);
-    if seeded, rand('twister',call.task.seed); randn('twister',call.task.seed); drawn=draws(); end
-    fitted{end+1}=feval(call.operator,'fit',x,y,call.params); fields.handle=numel(fitted);
-    if seeded && ~isequal(drawn,draws()), fields.seeded={'rand and randn'}; end
-   case 'load'
-    fitted{end+1}=saved(state); fields.handle=numel(fitted);
-   case 'predict'
-    found=double(feval(call.operator,'predict',fitted{call.handle},x));
-    if size(found,1)~=size(x,1), error('the model gives %d rows for %d',size(found,1),size(x,1)); end
-    fields.shape=size(found); found=found.'; block=typecast(found(:).','uint8');
-   case 'export'
-    block=written(fitted{call.handle});
-   case 'release'
-    fitted{call.handle}=[];
-   otherwise
-    error('the Octave program does not answer %s',call.action);
-  end
- catch failure
-  fields=struct('error',struct('message',failure.message,'refused',true)); block=[];
- end
- answer(fields,block);
+    answer(fields, block);
 end
 end
 
-function values=numbers(bytes,shape)
-values=[];
-if bytes>=0, values=reshape(fread(stdin,bytes/8,'double=>double',0,'ieee-le'),shape(2),shape(1)).'; end
+% The controller of a function, or [] when Octave has no such function.
+function made = controllerOf(name)
+made = [];
+if ~any(name == '.') && ~any(exist(name) == [2 3 5 103]), return; end
+made = feval(name);
+if ~isstruct(made) || ~isfield(made, 'kind') || ~strcmp(made.kind, 'controller')
+    error('%s returns no nirs4all.controller', name);
+end
 end
 
-function states=draws()
-states={rand('twister'),randn('twister')};
+function operator = described(made, name)
+roles = {}; learns = {'none', 'optional'}; capabilities = {}; y = 'required'; params = {};
+if any(strcmp(made.task, 'regression')), roles{end+1} = 'regressor'; end
+if any(strcmp(made.task, 'classification')), roles{end+1} = 'classifier'; end
+if isempty(made.predict) && isempty(made.predictProba), roles = {'transformer'}; y = 'optional'; end
+if isempty(made.fit), capabilities{end+1} = 'stateless'; end
+if isempty(made.params)
+    capabilities{end+1} = 'open_params';
+else
+    for one = fieldnames(made.params).'
+        params{end+1} = struct('name', one{1}, 'type', 'any', 'default', made.params.(one{1})); %#ok<AGROW>
+    end
+end
+operator = struct('roles', {roles}, 'capabilities', {capabilities}, 'params', {params}, 'library', NaN, ...
+    'inputs', struct('y', y, 'sample_weight', learns{made.weights + 1}));
+if exist(name) == 2, digest = hash('sha256', fileread(which(name))); operator.code = digest(1:12); end
 end
 
-function answer(fields,block)
-text=unicode2native(jsonencode(fields),'UTF-8'); lengths=int64([numel(text) numel(block)]);
-if isempty(block), lengths(2)=-1; end
-fflush(stdout); fwrite(stdout,'N4AHOST1','uint8'); fwrite(stdout,lengths,'int64',0,'ieee-le');
-fwrite(stdout,text,'uint8'); fwrite(stdout,block,'uint8'); fflush(stdout);
+% The parameters of the recipe, with the defaults of the others.
+function params = completed(made, call)
+params = made.params; if isempty(params), params = struct(); end
+for name = fieldnames(call.params).'
+    if ~isempty(made.params) && ~isfield(made.params, name{1})
+        error('%s has no parameter %s: it has %s', call.operator, name{1}, strjoin(fieldnames(made.params).', ', '));
+    end
+    params.(name{1}) = call.params.(name{1});
+end
 end
 
-function bytes=written(state)
-file=tempname(); remove=onCleanup(@() delete(file)); save('-binary',file,'state');
-id=fopen(file,'r'); bytes=fread(id,Inf,'uint8=>uint8').'; fclose(id);
+function [model, fields] = learned(made, call, x, y)
+params = completed(made, call);
+model = struct('classes', [], 'state', {params}, 'seed', 0); role = ''; names = struct('regressor', 'regression', 'classifier', 'classification');
+if isfield(call.task, 'role') && ischar(call.task.role), role = call.task.role; end
+if isfield(call.task, 'seed') && ~isempty(call.task.seed) && ~isnan(call.task.seed), model.seed = call.task.seed; end
+if strcmp(role, 'classifier'), model.classes = unique(y(:)).'; end
+if size(y, 2) > 1 && isfield(names, role) && ~made.multiOutput
+    error('%s learns one target, and the dataset has %d', call.operator, size(y, 2));
+end
+info = struct('seed', model.seed, 'weights', [], 'classes', model.classes, 'task', 'transformation');
+if isfield(names, role), info.task = names.(role); end
+if isfield(call.rows, 'sample_weight'), info.weights = call.rows.sample_weight(:); end
+fields = classesOf(model);
+if isempty(made.fit), return; end
+count = nargin(made.fit); if count < 0, count = 4; end
+arguments = {x, y, params, info}; before = seedDraws(model.seed);
+model.state = made.fit(arguments{1:min(count, 4)});
+received = {}; if count > 3, received{end+1} = 'info.seed'; end
+if ~isequal(before, draws()), received{end+1} = 'rand and randn'; end
+if ~isempty(received), fields.seeded = received; end
 end
 
-function state=saved(bytes)
-file=tempname(); remove=onCleanup(@() delete(file));
-id=fopen(file,'w'); fwrite(id,bytes,'uint8'); fclose(id);
-held=load('-binary',file,'state'); state=held.state;
+function fields = classesOf(model)
+fields = struct(); if ~isempty(model.classes), fields.classes = num2cell(model.classes); end
+end
+
+function states = seedDraws(seed)
+rand('twister', seed); randn('twister', seed); states = draws();
+end
+
+function states = draws()
+states = {rand('twister'), randn('twister')};
+end
+
+function values = numbers(bytes, shape)
+values = [];
+if bytes >= 0, values = reshape(fread(stdin, bytes / 8, 'double=>double', 0, 'ieee-le'), shape(2), shape(1)).'; end
+end
+
+function [shape, block] = written(found, rows)
+if size(found, 1) ~= rows, error('the model gives %d rows for %d', size(found, 1), rows); end
+shape = size(found); found = found.'; block = typecast(found(:).', 'uint8');
+end
+
+function answer(fields, block)
+text = unicode2native(nirs4all.internal.toJSON(fields, true), 'UTF-8'); lengths = int64([numel(text) numel(block)]);
+if isempty(block), lengths(2) = -1; end
+fflush(stdout); fwrite(stdout, 'N4AHOST1', 'uint8'); fwrite(stdout, lengths, 'int64', 0, 'ieee-le');
+fwrite(stdout, text, 'uint8'); fwrite(stdout, block, 'uint8'); fflush(stdout);
+end
+
+function bytes = bytesOf(model)
+file = tempname(); remove = onCleanup(@() delete(file)); save('-binary', file, 'model');
+id = fopen(file, 'r'); bytes = fread(id, Inf, 'uint8=>uint8').'; fclose(id);
+end
+
+function model = saved(bytes)
+file = tempname(); remove = onCleanup(@() delete(file));
+id = fopen(file, 'w'); fwrite(id, bytes, 'uint8'); fclose(id);
+held = load('-binary', file, 'model'); model = held.model;
 end

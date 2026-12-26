@@ -1,0 +1,28 @@
+function [result, text] = workspace(path, operation, varargin)
+%WORKSPACE One operation of Core on a workspace.
+%   PATH is the folder, or the result of nirs4all.openWorkspace. nirs4all.command('workspace-capabilities') lists the
+%   operations and their fields, as 'list', 'find_runs', 'query', 'read_records', 'save_recipe' or 'pack'.
+%   The other arguments are pairs: the fields of the operation in camelCase, readOnly, and expectedRevision and
+%   expectedWorkspaceId, which refuse a workspace that has changed. TEXT is the exact answer of Core, with its
+%   revision.
+fields = nirs4all.internal.snake(varargin); readOnly = 'false'; root = {}; pairs = {};
+if isfield(fields, 'read_only'), if fields.read_only, readOnly = 'true'; end, fields = rmfield(fields, 'read_only'); end
+if isstruct(path)
+    if any(strcmp(operation, {'remove_run', 'import_host_experiment'})) && ~isfield(fields, 'workspace_id'), fields.workspace_id = path.workspace_id; end
+    path = path.path;
+end
+for name = fieldnames(fields).'
+    value = fields.(name{1}); key = name{1};
+    if any(strcmp(key, {'destination', 'source', 'artifact', 'archive'})), value = jsonencode(nirs4all.internal.fullPath(value));
+    elseif strcmp(key, 'pipeline'), value = nirs4all.internal.recipeText(value);
+    elseif strcmp(key, 'source_policies'), value = nirs4all.internal.scenarioList(value);
+    else, value = nirs4all.internal.toJSON(value); end
+    if any(strcmp(key, {'expected_revision', 'expected_workspace_id', 'at_revision'})), root = [root {key, value}]; %#ok<AGROW>
+    else, pairs = [pairs {key, value}]; end %#ok<AGROW>
+end
+request = nirs4all.internal.object('schema', '"nirs4all.native-workspace.v1"', 'read_only', readOnly, ...
+    'operation', nirs4all.internal.object('name', jsonencode(operation), pairs{:}), root{:});
+% Only the operations that predict need the library of Methods.
+[answer, text] = nirs4all.internal.call('workspace', struct('workspace', nirs4all.internal.fullPath(path), 'methods_library', nirs4all.internal.library(false)), request);
+result = answer.result;
+end

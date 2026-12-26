@@ -3,9 +3,9 @@ function results = node_battery(declarations, directory, selection)
 %   RESULTS = node_battery(DECLARATIONS, DIRECTORY, SELECTION) reads nodes.v0.json,
 %   fixtures/ and hosts/octave.json below DECLARATIONS (default: NIRS4ALL_NODE_BATTERY,
 %   then conformance/batteries of this checkout). Each case is fitted by the
-%   +n4m binding with every declared default, then by nirs4all.runPipeline with
-%   the case parameters only. The model is saved as a pipeline package and as a
-%   canonical .n4a; a new process predicts the held-out rows from both files.
+%   +n4m binding with every declared default, then by nirs4all.run with
+%   the case parameters only. The model is saved as the record of a run and as a
+%   .n4a file; a new process predicts the held-out rows from both files.
 %   Out-of-fold values are joined by sample ID. Every comparison is exact unless
 %   hosts/octave.json gives a tolerance and its cause.
 %
@@ -48,7 +48,7 @@ end
 
 function result = runCase(node, item, data, prefix, downstream)
 result = struct('id', item.id, 'role', item.role, 'stage', '', 'message', '', 'difference', 0, ...
-    'archive', '', 'prefix', prefix, 'expected', []);
+    'prefix', prefix, 'expected', []);
 refusedByMethods = strcmp(item.direct.outcome, 'refused');
 try
     expected = directCase(node, item, data, downstream);
@@ -60,7 +60,7 @@ catch err
 end
 [recordText, recipe, options] = pipelineCase(node, item, data, downstream);
 try
-    model = nirs4all.runPipeline(recordText, recipe, options{:});
+    model = trained(recordText, recipe, options{:});
     if refusedByMethods, result = fail(result, 'pipeline', 'the pipeline accepted what Methods refuses'); return; end
 catch err
     if ~refusedByMethods, result = fail(result, 'pipeline', err.message);
@@ -80,22 +80,17 @@ end
 if result.difference > 0, result.stage = 'pipeline'; result.message = 'out-of-fold values differ'; end
 xTest = data.x(data.test, :); idsTest = data.ids(data.test); %#ok<NASGU>
 fitted = []; %#ok<NASGU>
-if isa(model, 'nirs4all.NativePipeline')
-    model.export([prefix '.pipeline.json']);
+if isempty(model.blocks)
+    nirs4all.export(model, [prefix '.json']); nirs4all.export(model, [prefix '.n4a']);
 else   % unscored operation: its refit block carries the fitted state
     blocks = asCells(model.blocks); fitted = blocks{end}.fitted; %#ok<NASGU>
 end
 save('-v7', [prefix '.mat'], 'xTest', 'idsTest', 'fitted');
-% The archive takes no operands: its recipe and its record hold all fit inputs.
-[recordText, recipe] = pipelineCase(node, item, data, downstream, true);
-writeText([prefix '.train.json'], recordText);
-writeText([prefix '.test.json'], record(data, data.test, 'predict', false, false, false));
-try
-    names = {}; if isfield(data, 'survival'), names = {'predictionNames', {'risk'}}; end
-    nirs4all.n4aProduce([prefix '.train.json'], recipe, [prefix '.n4a'], names{:});
-catch err
-    result.archive = err.message;
 end
+
+function model = trained(recordText, recipe, operands, varargin)
+if nargin < 3, operands = []; end
+model = nirs4all.run(recipe, nirs4all.dataset(recordText, [], 'operands', operands), 'saveArtifacts', false, 'saveCharts', false, varargin{:});
 end
 
 function yes = mentions(message, declared)
@@ -263,10 +258,8 @@ end
 
 % --------------------------------------------------- the SDK pipeline
 
-function [text, recipe, options] = pipelineCase(node, item, data, downstream, archive)
-% With ARCHIVE, the fit inputs are in the recipe or in the record, not in operands.
-if nargin < 5, archive = false; end
-roles = asCells(node.roles); options = {}; operands = struct();
+function [text, recipe, options] = pipelineCase(node, item, data, downstream)
+roles = asCells(node.roles); operands = struct();
 switch item.role
     case 'transform', role = 'transformer'; if any(strcmp('selector', roles)), role = 'selector'; end
     case 'filter', role = 'sample_filter';
@@ -287,13 +280,10 @@ for i = 1:numel(names)
         case 'sample_weight'
             bound.sample_weight = struct('metadata', 'weight');
             operands.metadata.weight = containers.Map(data.ids(data.train), data.weight(data.train));
-            if archive, bound.sample_weight = struct('values', operands.metadata.weight); end
         case 'feature_groups'
             bound.feature_groups = struct('source', true);
             operands.feature_groups = containers.Map(keys, data.featureGroups);
-            if archive, bound.feature_groups = struct('features', operands.feature_groups); end
         case 'target_domain'
-            if archive, bound.target_source = 1; continue; end
             bound.target_domain = 'standards'; rows = containers.Map();
             for r = data.train(end:-1:1).', rows(data.ids{r}) = data.xTarget(r, :); end
             operands.domains.standards = struct('mode', 'paired', 'feature_ids', {keys}, 'rows', rows);
@@ -305,10 +295,9 @@ if ~any(strcmp(role, {'regressor', 'classifier'}))
     steps{2} = struct('method_id', downstream.method_id, 'role', 'regressor', 'params', downstream.parameters);
 end
 recipe = struct('steps', {steps}, 'candidates', {{struct()}});
-if ~isempty(fieldnames(operands)), options = {'operands', operands}; end
-if isfield(data, 'survival'), options = [options, {'predictionNames', {'risk'}}]; end
-text = record(data, data.train, 'train', ~strcmp(item.role, 'splitter'), isfield(item.inputs, 'groups'), ...
-    archive && isfield(item.inputs, 'target_domain'));
+if isempty(fieldnames(operands)), operands = []; end
+options = {operands}; if isfield(data, 'survival'), options = [options, {'predictionNames', {'risk'}}]; end
+text = record(data, data.train, 'train', ~strcmp(item.role, 'splitter'), isfield(item.inputs, 'groups'));
 end
 
 function params = pipelineParameters(node, item)
@@ -323,7 +312,7 @@ for i = 1:numel(declared)
 end
 end
 
-function text = record(data, rows, partition, withFolds, withGroups, withReference)
+function text = record(data, rows, partition, withFolds, withGroups)
 n = numel(rows); ids = data.ids(rows); names = {'response'};
 folds = repmat({NaN}, n, 1);
 if withFolds, folds = arrayfun(@(k) sprintf('fold.%d', k), data.fold(rows), 'UniformOutput', false); end
@@ -341,22 +330,17 @@ source = struct('name', 'spectra', 'sample_ids', {ids}, 'representation_id', 'si
     'axes', {{'sample', 'wavelength'}}, 'feature_names', {data.featureNames}, ...
     'axis_units', struct('wavelength', 'nm'), 'axis_coordinates', struct('wavelength', data.axis(:).'), ...
     'array', struct('dtype', 'float64', 'shape', [n size(data.x, 2)], 'values', data.x(rows, :)));
-sources = {source};
-if withReference   % the reference instrument, with its rows in reverse order
-    order = n:-1:1; source.name = 'reference'; source.sample_ids = ids(order);
-    source.array.values = data.xTarget(rows(order), :); sources{2} = source;
-end
 groups = NaN;
 if withGroups, groups = struct('dtype', 'int64', 'shape', {{n}}, 'values', data.groups(rows)); end
 dataset = struct('schema', 'nirs4all.multimodal-dataset', 'schema_version', 1, 'name', 'battery', ...
-    'task_type', task, 'sample_ids', {ids}, 'sources', {sources}, 'target_names', {names}, 'y', y, ...
+    'task_type', task, 'sample_ids', {ids}, 'sources', {{source}}, 'target_names', {names}, 'y', y, ...
     'groups', groups, 'partitions', struct('dtype', '<U7', 'shape', {{n}}, 'values', {repmat({partition}, n, 1)}));
-text = nirs4all.nativeJSON(struct('schema', 'nirs4all.dataset.v1', 'schema_version', 1, ...
+text = nirs4all.internal.toJSON(struct('schema', 'nirs4all.dataset.v1', 'schema_version', 1, ...
     'origin_ids', {ids}, 'fold_ids', {folds}, 'dataset', dataset), true);
 end
 
 function out = outOfFold(model)
-if ~isa(model, 'nirs4all.NativePipeline')
+if ~isempty(model.blocks)
     blocks = asCells(model.blocks); out.ids = {}; out.values = [];
     for i = 1:numel(blocks) - 1
         out.ids = [out.ids; blocks{i}.sample_ids(:)]; out.values = [out.values; blocks{i}.values];
@@ -394,12 +378,10 @@ function result = compareSaved(result)
 file = [result.prefix '.replayed.mat'];
 if isempty(result.expected) || exist(file, 'file') ~= 2, return; end
 saved = load(file);
-[value, message] = compareOne(saved.package, saved.packageError, result.expected);
-if value > 0 && isempty(result.stage), result.stage = 'replay'; result.message = message; end
-result.difference = max(result.difference, value);
-if isempty(result.archive)
-    [value, message] = compareOne(saved.archive, saved.archiveError, result.expected);
-    if value > 0 && isempty(result.stage), result.stage = 'replay'; result.message = ['.n4a: ' message]; end
+for kind = {'record', 'archive'}
+    if ~isfield(saved, kind{1}), continue; end
+    [value, message] = compareOne(saved.(kind{1}).values, saved.(kind{1}).message, result.expected);
+    if value > 0 && isempty(result.stage), result.stage = 'replay'; result.message = [kind{1} ': ' message]; end
     result.difference = max(result.difference, value);
 end
 end
@@ -419,21 +401,21 @@ data = cohort(fixtures('regression'));
 node = nodes{strcmp(ids, 'models.pls.pls_regression')}; items = asCells(node.cases); item = items{1};
 good = directCase(node, item, data, downstream);
 [text, recipe] = pipelineCase(node, item, data, downstream);
-model = nirs4all.runPipeline(text, recipe); got = outOfFold(model); values = joined(got, good.oofIds);
+model = trained(text, recipe); got = outOfFold(model); values = joined(got, good.oofIds);
 assert(gap(values, good.oof) == 0);
 leak = directCase(node, item, data, downstream, 'leak');
 assert(gap(values, leak.oof) > 1e-6, 'a fit on held-out rows must be visible');
 assert(gap(values([2:end 1], :), good.oof) > 1e-6, 'shuffled identities must be visible');
 other = directCase(node, item, data, downstream, struct('n_components', 1));
 assert(gap(values, other.oof) > 1e-6, 'another parameter must be visible');
-replayed = model.predict(data.x(data.test, :)); replayed = replayed.outputs(1).predictions(1).values;
+replayed = nirs4all.predict(model, data.x(data.test, :)); replayed = replayed.y_pred;
 assert(gap(replayed, good.test) == 0 && gap(replayed, other.test) > 1e-6, 'another fitted state must be visible');
 fprintf('Negative controls: leak, shuffled rows, parameter and fitted state are all detected.\n');
 end
 
 function report(results, host)
 declared = host.refusals; tolerances = host.tolerances; problems = {};
-counts = struct('exact', 0, 'within_tolerance', 0, 'refused_by_methods', 0, 'declared_scope', 0, 'declared_defect', 0, 'n4a', 0);
+counts = struct('exact', 0, 'within_tolerance', 0, 'refused_by_methods', 0, 'declared_scope', 0, 'declared_defect', 0);
 for i = 1:numel(results)
     r = results{i}; entry = []; rule = [];
     if isfield(declared, r.id), entry = declared.(r.id); end
@@ -451,8 +433,6 @@ for i = 1:numel(results)
     if isempty(r.stage), counts.exact = counts.exact + 1;
     elseif ~isempty(rule) && r.difference <= rule.atol, counts.within_tolerance = counts.within_tolerance + 1;
     else, problems{end+1} = sprintf('%s: %s: %s (difference %.3g)', r.id, r.stage, r.message, r.difference); continue; end %#ok<AGROW>
-    if isempty(r.archive), counts.n4a = counts.n4a + 1;
-    else, fprintf('no .n4a for %s: %s\n', r.id, r.archive); end
 end
 disp(counts);
 assert(isempty(problems), '%d of %d cases failed:\n%s', numel(problems), numel(results), strjoin(problems, sprintf('\n')));
@@ -483,7 +463,7 @@ end
 end
 
 function value = readJSON(path)
-value = nirs4all.fromNativeJSON(fileread(path), 'makeValidName', false);
+value = nirs4all.internal.fromJSON(fileread(path), 'makeValidName', false);
 end
 
 function value = asCells(value)
@@ -495,8 +475,4 @@ end
 function value = overlay(value, change)
 names = fieldnames(change);
 for i = 1:numel(names), value.(names{i}) = change.(names{i}); end
-end
-
-function writeText(path, text)
-file = fopen(path, 'w'); fwrite(file, unicode2native(text, 'UTF-8'), 'uint8'); fclose(file);
 end

@@ -1,0 +1,138 @@
+function functions()
+% The functions on the result of a run, against the answers of the Python SDK on the same files:
+% conformance/functions, whose derive.py writes them.
+here = fileparts(mfilename('fullpath')); addpath(fileparts(here));
+data = fullfile(here, '..', '..', '..', 'conformance', 'functions');
+text = @(name) fileread(fullfile(data, [name '.json'])); part = @nirs4all.internal.member; cells = @nirs4all.internal.cells;
+all_ = text('cases'); cases = jsondecode(all_); wanted = cases.expected;
+exact = jsondecode(all_, 'makeValidName', false); radii = exact.expected.calibrate.radii;
+recipes = {part(part(all_, 'recipes'), 'search'), part(part(all_, 'recipes'), 'failing')};
+place = tempname(); mkdir(place); cleanup = onCleanup(@() rmdir(place, 's')); %#ok<NASGU>
+previous = warning('off', 'all'); restore = onCleanup(@() warning(previous)); %#ok<NASGU>
+quiet = {'saveArtifacts', false, 'saveCharts', false};
+
+% The results of several recipes: failures, parameters, notices.
+runs = nirs4all.run(recipes, nirs4all.dataset(text('train')), quiet{:});
+assert(runs.failed.pipeline == 1 && runs.failed.dataset == 0 && strcmp(runs.failed.error, wanted.failed.error));
+notes = nirs4all.results(runs, 'notes');
+assert(isequal(cells(notes.notices), cellstr(wanted.notices).') && isequal(cells(notes.warnings), cellstr(wanted.warnings).'));
+rows = nirs4all.results(runs); top = cells(wanted.top);
+for k = 1:2
+    close(rows{k}.rank_score, top{k}.rank_score);
+    assert(strcmp(rows{k}.variant_id, top{k}.variant_id) && isequal(rows{k}.params, top{k}.params) && numel(rows{k}.y_pred) == numel(rows{k}.sample_ids));
+end
+best = nirs4all.results(runs, 'best'); assert(strcmp(best.final.variant_id, wanted.best_variant));
+found = nirs4all.results(runs, 'query', 'filters', struct('partition', 'val', 'fold_id', 'avg')); assert(strcmp(found{1}.partition, 'val'));
+assert(isempty(nirs4all.results(runs, 'classes')) && ~isempty(nirs4all.results(runs, 'report')) && isempty(nirs4all.results(runs, 'validate')));
+
+% Each final model predicts; its record and its archive predict the same.
+best = nirs4all.model(runs, rows{1}); second = nirs4all.model(runs, rows{2}); overall = nirs4all.model(runs);
+assert(overall.run.random_state.seed == wanted.seed && strcmp(overall.outcome.selected_variant_id, wanted.best_variant));
+predicts(best, text('new'), wanted.predict.best); predicts(second, text('new'), wanted.predict.second);
+for suffix = {'.json', '.n4a'}
+    file = nirs4all.export(best, fullfile(place, ['model' suffix{1}])); predicts(nirs4all.loadModel(file), text('new'), wanted.predict.best);
+end
+for model = {best, file}
+    explained = nirs4all.explain(model{1}, text('new'), 'method', 'linear'); close(squeeze(explained.attributions), wanted.explain);
+end
+
+% A transfer keeps the fitted steps, and a model of one fit is read from its file.
+moved = nirs4all.retrain(best, text('calibration'), 'mode', 'transfer'); predicts(moved, text('new'), wanted.transfer);
+other = nirs4all.retrain(file, text('calibration'), 'mode', 'transfer', 'newModel', cases.new_model);
+predicts(nirs4all.loadModel(nirs4all.export(other, fullfile(place, 'fit'))), text('new'), wanted.transfer_new_model);
+predicts(nirs4all.retrain(moved, text('train')), text('new'), wanted.retrain_fit);
+assert(nirs4all.trainedOn(best, text('train')) && ~nirs4all.trainedOn(best, text('calibration')));
+
+% New rows after the only step, which scales with the training rows.
+steps = nirs4all.results(best, 'steps'); assert(strcmp(steps{1}.name, 'standard_scale')); [X, ids] = matrixOf(text('new'));
+[rows, ~, used] = matrixOf(text('train')); rows = rows(used, :); scaled = (X - mean(rows, 1)) ./ std(rows, 1, 1);
+for model = {best, file, moved}
+    for step = {'', 'standard_scale', steps{1}.node}
+        tables = nirs4all.transform(model{1}, X, step{1}, 'sampleIds', ids); close(tables{1}.values, scaled); assert(isequal(tables{1}.sample_ids(:), ids(:)));
+    end
+end
+both = nirs4all.results(runs, 'compare', 'rows', {struct('variant_id', top{1}.variant_id), struct('variant_id', top{2}.variant_id)});
+assert(~isempty(both) && isfield(both{1}, 'difference')); parts = nirs4all.results(runs, 'summary', 'by', 'model_name', 'metrics', 'rmse'); assert(parts{1}.count > 1);
+told = nirs4all.expandRecipe('[{"model":"ridge","alpha":{"_or_":[1,2]}}]', 'changes', true);
+assert(isequal(cells(told.first), {'ridge(alpha=1)'}) && strcmp(cells(told.variants(2).changes){1}, 'step 1 (ridge): alpha 2, was 1'));
+for trained = {best, file, text('train')}
+    columns = nirs4all.trainingColumns(trained{1}, text('wide')); columns = cells(columns);
+    assert(numel(columns) == 1 && isequal(columns{1}(:), wanted.columns_from_zero(:) + 1));
+end
+
+% Intervals and robustness.
+options = {'coverages', wanted.calibrate.options.coverages, 'groupBy', wanted.calibrate.options.group_by};
+calibration = nirs4all.calibrate(best, text('calibration'), options{:});
+record = jsondecode(nirs4all.nativeJSON(calibration), 'makeValidName', false);
+for site = fieldnames(radii).', close(record.calibrators.(site{1}).radii(1).value, radii.(site{1})); end
+full = fullfile(place, 'calibrated.n4a'); nirs4all.calibrate(file, text('calibration'), options{:}, 'archive', full);
+cell_ = [wanted.intervals.cells{:}]; site = metadata(text('new'), 'site');
+for given = {calibration, full}
+    if ischar(given{1}), found = nirs4all.predict(full, text('new')); else, found = nirs4all.predict(best, text('new')); end
+    found = nirs4all.predictCalibrated(given{1}, found, 'groups', struct('site', {site}));
+    close(found.intervals(1).lower, [cell_.lower]); close(found.intervals(1).upper, [cell_.upper]);
+end
+report = nirs4all.robustness(best, text('new'), cases.scenarios, 'sliceBy', wanted.robustness.options.slice_by);
+close(rmse(report.reference), wanted.robustness.reference);
+changes = cells(report.scenarios); close(cellfun(@rmse, changes(:)), wanted.robustness.scenarios(:));
+parts = cells(changes{1}.slices); close(rmse(parts{1}), wanted.robustness.slice);
+assert(numel(nirs4all.robustnessRows(report)) > 2);
+scenarios = cells(cases.scenarios); changed = nirs4all.changeSpectra({text('new'), text('calibration')}, scenarios{2});
+for k = 1:2
+    if iscell(wanted.changed), expected = wanted.changed{k}; else, expected = squeeze(wanted.changed(k, :, :)); end
+    record = nirs4all.internal.fromJSON(changed{k}); close(record.dataset.sources(1).array.values, expected);
+end
+points = struct('sample_ids', {cellstr(cases.outside.points.sample_ids)}, 'values', cases.outside.points.values);
+alone = nirs4all.robustnessReport(text('new'), struct('points', points), {struct('points', points, 'scenario', scenarios{1})});
+close(rmse(alone.reference), wanted.report.reference);
+
+% A run keeps its checkpoint and its workspace, whatever the number of workers.
+train = @() nirs4all.run(recipes{1}, nirs4all.dataset(text('train')), 'nJobs', 2, 'checkpoint', fullfile(place, 'folds.jsonl'), 'workspacePath', fullfile(place, 'ws'));
+train(); model = train();
+assert(~isempty(strfind(strjoin(cellstr(model.run.notices).', ' '), 'folds.jsonl'))); %#ok<STREMP>
+rows = nirs4all.results(model); close(rows{1}.rank_score, top{1}.rank_score);
+
+% A recipe gives its variants, and its language its words.
+page = nirs4all.expandRecipe(part(all_, 'expand')); expected = cells(wanted.expanded); variants = cells(page.variants);
+assert(numel(variants) == 2 && isequal(variants{2}.value, expected{2}));
+assert(numel(nirs4all.generateVariants(part(all_, 'expand'))) == 2);
+words = nirs4all.getKeywordRegistry(); assert(all(ismember({'pipeline', '_or_', 'finetune_params'}, {words.name})));
+
+% A recipe in cells, a session, and what the user must change.
+rng_ = reshape(sin((1:120) .^ 1.5), 24, 5); y = rng_ * [2; -1; 0.5; 0; 0];
+steps = {nirs4all.operator('n4m:preprocessing.scaling.standard_scale'), struct('model', nirs4all.operator('n4m:models.regularized.ridge', 'alpha', 0.1))};
+session = nirs4all.session(steps, 'randomState', 3, quiet{:}); session.run(struct('X', rng_, 'y', y));
+found = nirs4all.predict(session, rng_(1:3, :)); close(found.y_pred, y(1:3), 0.1);
+saved = nirs4all.loadSession(nirs4all.export(session, fullfile(place, 'session'))); again = nirs4all.predict(saved, rng_(1:3, :));
+assert(isequal(again.y_pred, found.y_pred));
+refused(@() nirs4all.run(steps, struct('X', rng_, 'y', y), 'njobs', 2), 'nJobs');
+refused(@() nirs4all.run({struct('model', @sin)}, struct('X', rng_, 'y', y)), 'octave:');
+refused(@() nirs4all.predict(session, rng_(1:3, 1:4)), '4');
+assert(isstruct(nirs4all.command('methods-manifest', struct('methods_library', getenv('N4M_LIBRARY_PATH')))));
+fprintf('functions: results, models, files, transfers, intervals and robustness have the numbers of Python.\n');
+end
+
+function predicts(model, data, expected)
+found = nirs4all.predict(model, data); close(found.y_pred, expected);
+end
+
+function [X, ids, train] = matrixOf(text)
+record = jsondecode(text); X = record.dataset.sources(1).array.values; ids = cellstr(record.dataset.sample_ids); train = true(size(X, 1), 1);
+if isfield(record.dataset, 'partitions') && ~isempty(record.dataset.partitions), train = strcmp(record.dataset.partitions.values, 'train'); end
+end
+
+function values = metadata(text, name)
+record = jsondecode(text); values = record.dataset.metadata.(name); if isstruct(values), values = values.values; end
+end
+
+function value = rmse(item), value = item.metrics(1).metrics.rmse; end
+
+function close(found, expected, relative)
+if nargin < 3, relative = 1e-9; end
+assert(numel(found) == numel(expected)); assert(all(abs(found(:) - expected(:)) <= relative * max(1, abs(expected(:)))));
+end
+
+function refused(call, text)
+try, call(); catch problem, assert(~isempty(strfind(problem.message, text)), problem.message); return; end %#ok<STREMP>
+error('expected a refusal: %s', text);
+end

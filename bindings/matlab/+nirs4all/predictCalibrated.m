@@ -1,16 +1,26 @@
-function result = predictCalibrated(model, X, sampleIds, varargin)
-%PREDICTCALIBRATED Replay native intervals for an independent identified cohort.
-p = inputParser(); addParameter(p, 'cli', '');
-addParameter(p, 'sourceId', '');
-addParameter(p, 'methodsLibrary', getenv('N4M_LIBRARY_PATH')); parse(p, varargin{:});
-o = p.Results;
-if isempty(o.cli) && isstruct(model) && isfield(model,'cli'), o.cli = model.cli; end
-if isempty(o.methodsLibrary), o.methodsLibrary = getenv('N4M_LIB_PATH'); end
-if isstruct(model), archive = model.archive; else, archive = model; end
-flags = struct('archive', archive, 'methods_library', o.methodsLibrary, ...
-    'run_id', nirs4all.temporaryRunId('run:calibrated:predict:'));
-if nargin < 3, sampleIds = {}; end
-record = nirs4all.uncertaintyInput(X, sampleIds, o.sourceId, struct(), o.cli);
-[result, nativeJson] = nirs4all.workflowCli(o.cli, 'conformal-predict', record, flags);
-result.native_json = nativeJson;
+function found = predictCalibrated(calibration, prediction, varargin)
+%PREDICTCALIBRATED Predictions with their intervals.
+%   PREDICTION is the result of nirs4all.predict, or a matrix with the option sampleIds. Options: unitIds and
+%   groups. FOUND.intervals has one struct for each coverage and target: coverage, target (from 1), lower and upper.
+o = nirs4all.internal.options(struct('sampleIds', {{}}, 'unitIds', {{}}, 'groups', []), varargin);
+if isstruct(prediction), found = prediction; else, found = struct('y_pred', prediction, 'sample_ids', {{}}); end
+found.sample_ids = nirs4all.internal.namesOf(found, o.sampleIds);
+applied = nirs4all.applyCalibration(calibration, found.y_pred, found.sample_ids, 'unitIds', o.unitIds, 'groups', o.groups);
+if isfield(applied, 'classes') && ~isempty(applied.classes)
+    error('nirs4all:Argument', 'This calibration gives sets of classes: use nirs4all.applyCalibration');
+end
+found.intervals = struct('coverage', {}, 'target', {}, 'lower', {}, 'upper', {});
+for result = nirs4all.internal.cells(applied.results)
+    places = result{1}.columns; table = result{1}.cells; if iscell(table), table = cellfun(@(row) nirs4all.internal.cells(row), table(:), 'UniformOutput', false); end
+    for k = 1:numel(places)
+        if iscell(table), row = cellfun(@(one) one{k}, table, 'UniformOutput', false); else, row = num2cell(table(:, k)); end
+        found.intervals(end+1) = struct('coverage', result{1}.coverage, 'target', places(k) + 1, ...
+            'lower', cellfun(@(one) bound(one.lower, -Inf), row(:)), 'upper', cellfun(@(one) bound(one.upper, Inf), row(:)));
+    end
+end
+found.calibration = calibration;
+end
+
+function value = bound(value, missing)
+if isempty(value) || isnan(value), value = missing; end
 end

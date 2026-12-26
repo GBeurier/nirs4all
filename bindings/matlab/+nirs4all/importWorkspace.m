@@ -1,5 +1,4 @@
-function value = importWorkspace(archive, destination, cli)
-%IMPORTWORKSPACE Unpack a Core workspace archive into an absent project path.
-if nargin < 3, cli = ''; end
-value = nirs4all.Workspace.importSnapshot(archive, destination, cli);
+function made = importWorkspace(archive, path)
+%IMPORTWORKSPACE Unpack a workspace that the operation 'pack' of nirs4all.workspace wrote, in a new folder.
+nirs4all.workspace(path, 'unpack', 'archive', archive); made = nirs4all.openWorkspace(path);
 end

@@ -1,6 +1,6 @@
-function same = trainedOn(model, dataset)
-%TRAINEDON Whether a run trained on DATASET: the same samples, names, values and partitions.
-record = nirs4all.requestJSON('model', model.nativeJson, 'dataset', nirs4all.datasetJSON(dataset));
-answer = nirs4all.workflowCli(model.coreCli, 'pipeline-trained-on', record, struct());
+function same = trainedOn(object, data)
+%TRAINEDON Whether a run trained on this dataset: the same samples, names, values and partitions.
+model = nirs4all.internal.asModel(object);
+answer = nirs4all.internal.call('pipeline-trained-on', struct(), nirs4all.internal.object('model', model.native_json, 'dataset', nirs4all.internal.datasetText(data)));
 same = answer.trained_on;
 end
