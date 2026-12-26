@@ -19,18 +19,18 @@ from weakref import WeakKeyDictionary, WeakValueDictionary
 import n4m
 import numpy as np
 import pandas as pd
-from nirs4all_core import NativePipeline, RunResult, run_pipelines
+from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
 from nirs4all_io import MultimodalDataset
 from nirs4all_io.multimodal import RaggedSeriesSource
+from sklearn.pipeline import Pipeline
 
 from nirs4all.core.logging import get_logger
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.inputs import read_dataset
 from nirs4all.hosts import PythonHost
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.dagml.folds import _contains_split_step
 
 if TYPE_CHECKING:
     from polars import DataFrame
@@ -95,7 +95,7 @@ def run_on_core(
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
-        raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run` yet.")
+        raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
     search = None
     if tuning is not None:
         from .core_tuning import Tuning
@@ -105,6 +105,7 @@ def run_on_core(
         search = Tuning(pipelines[0], datasets[0], tuning)
         pipelines = [search.steps]
     host = PythonHost()
+    pipelines = [read_recipe(pipeline) for pipeline in pipelines]
     written = [steps_of(pipeline) for pipeline in pipelines]
     drawn = [chart_steps(steps) if charts else [] for steps in written]
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit) for pipeline in pipelines]
@@ -112,7 +113,7 @@ def run_on_core(
         recipes[0] |= host.recipe({"tuning": search.options()})
         records = [search.record()]
     else:
-        text, splits = json.dumps(recipes), {_contains_split_step(steps) for steps in written}
+        text, splits = json.dumps(recipes), {_has_splitter(steps) for steps in written}
         records = [item_of(one, text, splits) for data in datasets for one in _each(data)]
     if refit and (workspace is not None or results_path is not None):
         repeated = any("rep_to_" in json.dumps(recipe) for recipe in recipes)
@@ -186,10 +187,33 @@ def _each(data: Any) -> list[Any]:
     return [data]
 
 
+def read_recipe(pipeline: Any) -> Any:
+    """The recipe of a JSON or YAML file, or of such a text. Another recipe comes back as it is."""
+    if not isinstance(pipeline, (str, Path)):
+        return pipeline
+    read = load_pipeline_definition(pipeline)
+    root = read.source if isinstance(read.source, dict) else {}
+    return {**{key: value for key, value in root.items() if key not in ("steps", "_comment")}, "pipeline": read.pipeline}
+
+
 def steps_of(pipeline: Any) -> list[Any]:
     """The steps of a recipe as the user wrote them."""
-    steps = pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(str(pipeline) if isinstance(pipeline, Path) else pipeline)
+    if isinstance(pipeline, Mapping):
+        steps = pipeline.get("pipeline", pipeline.get("steps"))
+    else:
+        steps = [step for _, step in pipeline.steps] if isinstance(pipeline, Pipeline) else pipeline
+    if not isinstance(steps, (list, tuple)):
+        raise ValueError("A recipe is a list of steps, a mapping that has this list under `pipeline` or `steps`, or the path of a JSON or YAML file.")
     return [step for step in steps if step is not None]
+
+
+def _has_splitter(recipe: Any) -> bool:
+    """Whether a recipe has a splitter at any level, for example inside a branch."""
+    if isinstance(recipe, Mapping):
+        return "split" in recipe or any(map(_has_splitter, recipe.values()))
+    if isinstance(recipe, (list, tuple)):
+        return any(map(_has_splitter, recipe))
+    return not isinstance(recipe, (str, bytes)) and hasattr(recipe, "split") and not hasattr(recipe, "transform")
 
 
 def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True) -> dict[str, Any]:
@@ -210,7 +234,7 @@ def chart_steps(steps: Sequence[Any]) -> list[tuple[str, str, str | None]]:
     charts, changed = [], set()
     for step in steps:
         if not _is_chart(step):
-            if not _contains_split_step(step):
+            if not _has_splitter(step):
                 on_rows = isinstance(step, Mapping) and not {"preprocessing", "model", "transform"} & set(step)
                 changed |= {"spectra", "folds", "targets"} if on_rows else {"spectra"}
             continue
@@ -236,18 +260,21 @@ def names_in(run: NativePipeline, data: SpectroDataset) -> dict[int, str] | None
     A name of the user is the same sample in every dataset. A run without names numbered its rows, so
     it knows the rows of a dataset with the same content only.
     """
+    names, of_the_user = sample_names(data)
+    if all(map(NUMBERED.fullmatch, training_samples(run))):
+        return {number: GENERATED.format(row) for row, number in enumerate(names)} if CONTENTS.get(run) == data.content_hash() else None
+    return names if of_the_user else None
+
+
+def sample_names(data: SpectroDataset) -> tuple[dict[int, str], bool]:
+    """The name that a run gives to each sample of `data`, and whether the user gave these names. The others are numbers of rows."""
     samples = data._partition_samples()
     parts = sorted(part for part, ids in samples.items() if len(ids))
     numbers = np.concatenate([samples[part] for part in parts])
     order = np.argsort(numbers)
-    generated = [GENERATED.format(row) for row in range(len(order))]
-    if training_samples(run) <= set(generated):
-        names = generated if CONTENTS.get(run) == data.content_hash() else None
-    else:
-        columns = _metadata([data.metadata({"partition": part}) for part in parts], [len(samples[part]) for part in parts], order)
-        names, _ = _sample_ids(data, columns, len(order), "")
-        names = None if names == generated else names
-    return None if names is None else {int(number): name for number, name in zip(numbers[order], names, strict=True)}
+    columns = _metadata([data.metadata({"partition": part}) for part in parts], [len(samples[part]) for part in parts], order)
+    names, _ = _sample_ids(data, columns, len(order), "")
+    return {int(number): name for number, name in zip(numbers[order], names, strict=True)}, names != [GENERATED.format(row) for row in range(len(order))]
 
 
 def training_samples(run: NativePipeline) -> set[str]:
@@ -334,15 +361,9 @@ def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
 
 def materialized(data: Any) -> SpectroDataset:
     """Read a dataset of the user."""
-    from nirs4all.pipeline.dagml.dataset import _materialize_dataset
-
-    if isinstance(data, SpectroDataset):
-        data.check_row_counts()
-    elif isinstance(data, (str, Path, Mapping, tuple, np.ndarray, DatasetConfigs)):
-        data = _materialize_dataset(str(data) if isinstance(data, Path) else data)
-    if type(data) is not SpectroDataset:
-        raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` yet.")
-    return data
+    if not isinstance(data, (SpectroDataset, str, Path, Mapping, tuple, np.ndarray, DatasetConfigs)):
+        raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
+    return read_dataset(data)
 
 
 def _aggregate(data: SpectroDataset) -> dict[str, Any]:

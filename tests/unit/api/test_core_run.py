@@ -1,4 +1,4 @@
-"""`nirs4all.run` through Core: what the SDK writes for Core, and the refusals that go to the Python engine."""
+"""`nirs4all.run` through Core: what the SDK writes for Core, and the refusals."""
 
 import warnings
 
@@ -77,22 +77,17 @@ def test_a_run_takes_workers_and_goes_on_after_a_stop(tmp_path):
         nirs4all.run(recipe, (X, Y, PARTS), save_artifacts=False, random_state=4, checkpoint=tmp_path / "run.jsonl")
 
 
-def test_only_what_core_does_not_support_goes_to_the_python_engine(monkeypatch):
-    refused = []
-
-    def engine(*_args, **_options):
-        refused.append(True)
-        raise RuntimeError("the Python engine")
-
-    monkeypatch.setattr("nirs4all.pipeline.dagml.public_batch.run_dagml_public", engine)
-    step = {"model": Ridge()}
-    with pytest.raises(RuntimeError, match="the Python engine"):
-        nirs4all.run([StandardScaler(), "chart_2d", step], (X, Y, PARTS), save_charts=True)
-    assert refused == [True]
-    # A wrong parameter is an error of the user: no other engine tries the recipe again.
+def test_a_refusal_of_core_and_a_wrong_parameter_reach_the_user():
+    with pytest.raises(nirs4all.UnsupportedRecipe, match="write the chart first"):
+        nirs4all.run([StandardScaler(), "chart_2d", {"model": Ridge()}], (X, Y, PARTS), save_charts=True)
     with pytest.raises(ValueError, match="alhpa"):
         nirs4all.run([{"model": {"class": "sklearn.linear_model.Ridge", "params": {"alhpa": 1}}}], (X, Y, PARTS), save_artifacts=False)
-    assert refused == [True]
+
+
+@pytest.mark.parametrize("option", ["engine", "cache", "report_naming", "continue_on_error"])
+def test_an_option_that_core_does_not_have_is_refused_by_name(option: str):
+    with pytest.raises(nirs4all.UnsupportedRecipe, match=f"Core does not take the option `{option}`"):
+        nirs4all.run([Ridge()], (X, Y), **{option: "any"})
 
 
 def test_the_recipe_holds_names():
@@ -255,14 +250,12 @@ def test_calibration_on_the_rows_of_the_run_loses_its_guarantee(named: bool) -> 
     result = nirs4all.run([KFold(4), Ridge()], trained, save_artifacts=False, save_charts=False, verbose=0)
 
     def status(dataset: SpectroDataset, partition: str) -> str:
-        source = {"dataset": dataset, "selector": {"partition": partition}, "predictor_result": result}
-        source |= {"sample_id_column": "sample_id"} if named else {"sample_ids": [f"scan-{row}" for row in dataset.index_column("sample", {"partition": partition})]}
-        made = nirs4all.calibrate(calibration_data=source, y_pred=y[:3], prediction_sample_ids=["a", "b", "c"], coverage=0.8)
-        return str(made.conformal_guarantee_status["status"])
+        return str(nirs4all.calibrate(result, dataset, selector={"partition": partition}, coverages=0.8)["guarantee"])
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert status(trained, "test") == "active"
+    with warnings.catch_warnings() if named else pytest.warns(UserWarning, match="nobody could check"):  # Rows without names have numbers only.
         assert status(data(slice(40, 60), "train"), "train") == "active"
     with pytest.warns(UserWarning, match="40 of 40 calibration samples were used"):
         assert status(trained, "train") == "invalidated"

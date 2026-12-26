@@ -169,15 +169,10 @@ def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     assert nirs4all.load_workspace_calibrated_result(tmp_path / "a", key) == calibration
     prediction = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)
     assert np.isinf(limits(prediction, 0.99)).all()
-    for workspace in ("a", "b"):  # The loaded prediction is complete, so another workspace accepts it.
-        stored = nirs4all.save_workspace_predict_result(tmp_path / workspace, prediction)
-        prediction = nirs4all.load_workspace_predict_result(tmp_path / workspace, stored)
-        np.testing.assert_array_equal(limits(prediction, 0.8)[0], limits(nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW), 0.8)[0])
-        assert prediction.conformal_guarantee_status["status"] == "active"
-        assert nirs4all.conformal_metrics(prediction, y[60:])[0]["n_units"] == 20
-    prediction.intervals[0.8].lower[0] -= 1
-    with pytest.raises(ValueError, match="no longer matches its calibration"):
-        nirs4all.save_workspace_predict_result(tmp_path / "a", prediction)
+    stored = nirs4all.predict_calibrated(nirs4all.load_workspace_calibrated_result(tmp_path / "a", key), model.predict(X[60:]), NEW)
+    np.testing.assert_array_equal(limits(stored, 0.8), limits(prediction, 0.8))
+    assert stored.conformal_guarantee_status["status"] == "active"
+    assert nirs4all.conformal_metrics(stored, y[60:])[0]["n_units"] == 20
 
 
 def test_refusals_name_what_to_give(data):

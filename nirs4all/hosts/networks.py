@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import base64
 import inspect
+import os
+import random
+import sys
 import warnings
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from importlib import import_module, metadata
 from typing import Any, ClassVar
@@ -26,6 +29,8 @@ from sklearn.utils.metaestimators import available_if
 TEMPLATE = "template"
 #: The part of the training rows that watches the training, when `patience` comes without `validation_split`.
 WATCHED = 0.2
+#: What a factory receives, and can ignore.
+GIVEN = {"input_shape", "num_classes"}
 NO_WATCH = "`patience` needs rows that watch the training: write a `validation_split` above 0, or remove `patience`."
 
 
@@ -59,17 +64,13 @@ class Network:
 
     def fit(self, x: np.ndarray, y: np.ndarray) -> None:
         """Train a new network on these rows. Whole numbers are classes."""
-        from nirs4all.core.task_type import TaskType
-
-        task = TaskType.REGRESSION
         if y.dtype.kind == "i":
             self.classes_, y = np.unique(y, return_inverse=True)
-            task = TaskType.MULTICLASS_CLASSIFICATION if len(self.classes_) > 2 else TaskType.BINARY_CLASSIFICATION
         self.features = x.shape[1]
         import_module(self.framework_module)
         with self._generators():
             network = self._new()
-            self.model = self._train(network, self._layout(network, x), y, task)
+            self.model = self._train(network, self._layout(network, x), y)
 
     def predict(self, x: np.ndarray) -> np.ndarray:
         """The values, or the classes of the training rows."""
@@ -116,7 +117,8 @@ class Network:
         """The rows in the shape that the network reads."""
         return x.astype(np.float32).reshape(len(x), *self._shape())
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray, task: Any) -> Any:
+    def _train(self, network: Any, x: np.ndarray, y: np.ndarray) -> Any:
+        """Train the network. For a classification, `classes_` exists and `y` holds positions in it."""
         raise NotImplementedError
 
     def _values(self, x: np.ndarray) -> np.ndarray:
@@ -147,10 +149,8 @@ class Network:
             import cloudpickle
 
             return cloudpickle.loads(base64.b64decode(self.template))
-        from nirs4all.controllers.models.factory import ModelFactory
-
         classes = {"num_classes": len(self.classes_)} if hasattr(self, "classes_") else {}
-        return ModelFactory.prepare_and_call(imported(self.name), {**self.params, "input_shape": self._shape(), **classes})
+        return build(imported(self.name), {**self.params, "input_shape": self._shape(), **classes})
 
     def _watched(self, y: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
         """The rows that train the network, and those that stop the training early.
@@ -178,10 +178,8 @@ class Network:
     @contextmanager
     def _generators(self) -> Iterator[None]:
         """The generators of the library with the seed of this fit. Those of the user come back after it."""
-        from nirs4all.pipeline.random_state import init_global_random_state, save_generators
-
-        restore = save_generators()
-        init_global_random_state(self.seed or 0, loaded_only=True)
+        restore = _generators_of_the_user()
+        _seed(self.seed or 0)
         try:
             yield
         finally:
@@ -226,6 +224,50 @@ class NetworkHost(SklearnHost):
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Network:
         return self.network(name, params)
+
+
+def build(factory: Any, values: Mapping[str, Any]) -> Any:
+    """Call a factory of networks. Its argument `params`, when it has one, receives what no other argument takes."""
+    parameters = inspect.signature(factory).parameters
+    named = {name: value for name, value in values.items() if name in parameters and name != "params"}
+    others = {name: value for name, value in values.items() if name not in named}
+    if "params" in parameters:
+        return factory(**named, params={**others.pop("params", {}), **others})
+    if any(parameter.kind is parameter.VAR_KEYWORD for parameter in parameters.values()):
+        return factory(**values)
+    if unknown := sorted(others.keys() - GIVEN):
+        raise ValueError(f"{factory.__module__}.{factory.__qualname__} does not accept parameter(s) {unknown}; valid parameters: {sorted(parameters)}")
+    return factory(**named)
+
+
+def _seed(seed: int) -> None:
+    """Seed the generators that a network draws from: those of Python and NumPy, and of the libraries that are loaded."""
+    if (tensorflow := sys.modules.get("tensorflow")) is not None:
+        tensorflow.random.set_seed(seed)
+    if (torch := sys.modules.get("torch")) is not None:
+        torch.manual_seed(seed)
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+        if torch.cuda.is_available():
+            torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark = True, False
+    np.random.seed(seed)
+    random.seed(seed)
+
+
+def _generators_of_the_user() -> Callable[[], None]:
+    """Keep the state of the generators of NumPy, Python and PyTorch, and return the function that puts it back."""
+    numpy, python, torch = np.random.get_state(), random.getstate(), sys.modules.get("torch")
+    processor = torch.get_rng_state() if torch is not None else None
+    cards = torch.cuda.get_rng_state_all() if torch is not None and torch.cuda.is_initialized() else None
+
+    def restore() -> None:
+        np.random.set_state(numpy)
+        random.setstate(python)
+        if torch is not None:
+            torch.set_rng_state(processor)
+        if torch is not None and cards is not None:
+            torch.cuda.set_rng_state_all(cards)
+
+    return restore
 
 
 def imported(name: str) -> Any:

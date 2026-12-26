@@ -40,7 +40,7 @@ def test_the_result_its_best_row_and_its_file_give_the_same_predictions(result, 
 def test_a_row_of_another_model_says_what_the_run_keeps():
     run = nirs4all.run([KFold(3), {"model": {"_or_": [Ridge(alpha=0.1), roles.PLSRegression(n_components=1)]}}], (X, Y, PARTS), save_artifacts=False)
     other = next(row for row in run.top(None) if row["variant_id"] != run.best["variant_id"])
-    with pytest.raises(ValueError, match="The run keeps"):
+    with pytest.raises(ValueError, match="has no final model of its own"):
         nirs4all.predict(other, X[:2])
 
 
@@ -141,14 +141,9 @@ def test_rows_that_only_validated_a_fold_lose_the_guarantee_when_they_chose_the_
     assert nirs4all.calibrate(result, (X[held], Y[held], [f"new {row}" for row in held]))["training_overlap"] == "none"
 
 
-def test_explain_says_that_it_does_not_read_a_model_of_core(result):
-    with pytest.raises(NotImplementedError, match="Core"):
-        nirs4all.explain(result, X[:2])
-
-
 def test_a_split_by_a_column_and_a_bare_model_of_n4m_run():
-    """The first is not in Core yet, so the Python engine runs it. The second is a model, though PLS can also transform."""
-    with pytest.raises(UnsupportedRecipe, match="group_by"):
+    """The column must exist. The second recipe ends with a model, though PLS can also transform."""
+    with pytest.raises(ValueError, match="no column `site`"):
         run_on_core([[{"split": KFold(3), "group_by": "site"}, {"model": Ridge()}]], [(X, Y)])
     bare = nirs4all.run([KFold(3), roles.PLSRegression(n_components=2)], (X, Y, PARTS), save_artifacts=False)
     named = nirs4all.run([KFold(3), {"model": roles.PLSRegression(n_components=2)}], (X, Y, PARTS), save_artifacts=False)

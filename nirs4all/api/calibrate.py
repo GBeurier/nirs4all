@@ -2,27 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+import nirs4all_core as core
 import numpy as np
 
-from nirs4all.api._model_rows import LabelledRows, comparable, core_run_of, labelled_rows, metadata_column, named_rows, names, predictor, training_samples, training_units
-from nirs4all.api.result import PredictResult, _matching_sample_ids, _prediction_row_ids
 from nirs4all.hosts import PythonHost
-from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
+from nirs4all.workspace.records import read_record, save_record
 
+from ._model_rows import LabelledRows, core_run_of, labelled_rows, metadata_column, named_rows, names, predictor, training_units
+from .results import PredictionInterval, PredictResult, row_names
 
-@dataclass(frozen=True)
-class PredictionInterval:
-    """The lower and upper limits at one coverage, with the shape of the predictions."""
-
-    coverage: float
-    lower: np.ndarray
-    upper: np.ndarray
+#: The profile of the calibrations in a workspace.
+PROFILE = "nirs4all.python.conformal-result.v1"
 
 
 def calibrate(
@@ -37,7 +33,6 @@ def calibrate(
     small_sample_policy: str = "error",
     training_ids: Sequence[str] | None = None,
     training_unit_ids: Sequence[str] | None = None,
-    workspace_path: str | Path | None = None,
     archive: str | Path | None = None,
 ) -> dict[str, Any]:
     """Calibrate the prediction intervals of a model on labelled rows that it never saw.
@@ -64,15 +59,12 @@ def calibrate(
             units for a coverage.
         training_ids: Samples of the model, when it does not record them, like an estimator or a file.
         training_unit_ids: The same for the units.
-        workspace_path: The workspace of a chain that ``model`` names.
         archive: A new ``.n4a`` file for the model and its calibration, when ``model`` is a ``.n4a`` file.
 
     Returns:
         The calibration, for :func:`predict_calibrated`. ``guarantee`` is ``"invalidated"`` when some of
         its samples trained or chose the model, and ``training_overlap`` says how this was checked.
     """
-    import nirs4all_core as core
-
     if (run := core_run_of(model)) is not None:
         known_rows = named_rows(run, data, selector)
         if known_rows is not None:
@@ -81,26 +73,23 @@ def calibrate(
             if isinstance(known_rows, LabelledRows):
                 data, unit = known_rows.record(), unit if unit is not None else known_rows.unit
                 if training_unit_ids is None:
-                    training_unit_ids = training_units(known_rows, known_rows.trained, unit)
+                    training_unit_ids = training_units(known_rows, unit)
             return _calibrated(
                 core.calibrate_pipeline, run if archive is None else model, data, host=PythonHost(), coverages=coverages, unit=unit,
                 group_by=names(group_by), multi_target_policy=multi_target_policy, small_sample_policy=small_sample_policy,
                 training_unit_ids=training_unit_ids, archive=archive)
     rows = labelled_rows(data, selector)
-    points = predictor(model, workspace_path)(rows, rows.X)
+    points = predictor(model)(rows, rows.X)
     if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "biuf":
         raise ValueError("prediction intervals need a regression. For the sets of classes of a classifier, give its probabilities and "
                          "`classes` to nirs4all.calibrate_predictions")
     rows.read_numbers()
     unit = unit if unit is not None else rows.unit
-    known = training_ids if training_ids is not None else comparable(training_samples(model, workspace_path), rows)
-    if training_unit_ids is None:
-        training_unit_ids = training_units(rows, None if known is None else set(known), unit)
     return _calibrated(
         core.calibrate_predictions, rows.y, points.y_pred, rows.sample_ids, coverages=coverages, multi_target_policy=multi_target_policy,
         small_sample_policy=small_sample_policy, unit=unit, unit_ids=None if unit is None else metadata_column(rows, unit),
         group_by=names(group_by), groups={name: metadata_column(rows, name) for name in names(group_by)},
-        training_ids=None if known is None else sorted(known), training_unit_ids=training_unit_ids,
+        training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids,
         model=None if archive is None else model, archive=archive)
 
 
@@ -131,7 +120,7 @@ def predict_calibrated(
         promised.
     """
     result = y_pred if isinstance(y_pred, PredictResult) else PredictResult(y_pred=np.asarray(y_pred, dtype=float))
-    ids = _matching_sample_ids(sample_ids, _prediction_row_ids(result))
+    ids = _names_of(result, sample_ids)
     if ids is None:
         raise ValueError("predict_calibrated needs sample_ids, the names of the new samples")
     applied = _apply(calibration, result.y_pred, ids, unit_ids=unit_ids, groups=groups)
@@ -139,17 +128,23 @@ def predict_calibrated(
         raise ValueError("this calibration gives sets of classes: use nirs4all_core.apply_calibration")
     stored = _file_calibration(calibration) if isinstance(calibration, (str, Path)) else dict(calibration)
     return PredictResult(
-        y_pred=result.y_pred, sample_ids=list(ids), sample_indices=result.sample_indices, model_name=result.model_name,
-        preprocessing_steps=result.preprocessing_steps, intervals=_intervals(applied, np.shape(result.y_pred)),
+        y_pred=result.y_pred, sample_ids=ids, model_name=result.model_name, intervals=_intervals(applied, np.shape(result.y_pred)),
         metadata={**result.metadata, "calibration": stored, "conformal_guarantee_status": guarantee_status(stored)})
 
 
-def _file_calibration(path: str | Path) -> dict[str, Any]:
-    from nirs4all.pipeline.dagml.host_container import open_n4a_source
+def _names_of(prediction: PredictResult, given: Any) -> list[str] | None:
+    """The names of the predicted rows. Those that the user gives again must be the same."""
+    if given is None:
+        return prediction.sample_ids
+    ids = row_names(given, len(prediction))
+    if prediction.sample_ids not in (None, ids):
+        raise ValueError("sample_ids must match the names of the predictions, in their order")
+    return ids
 
-    with open_n4a_source(Path(path)) as source:
-        assert source.container is not None
-        return cast(dict[str, Any], source.container.read_json("conformal/calibration.json"))
+
+def _file_calibration(path: str | Path) -> dict[str, Any]:
+    with core.open_n4a_file(path) as file:
+        return cast(dict[str, Any], json.loads(file.member("conformal/calibration.json")))
 
 
 def guarantee_status(calibration: Mapping[str, Any]) -> dict[str, Any]:
@@ -158,8 +153,6 @@ def guarantee_status(calibration: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _apply(calibration: Any, y_pred: Any, sample_ids: Sequence[str], **columns: Any) -> dict[str, Any]:
-    import nirs4all_core as core
-
     return cast(dict[str, Any], core.apply_calibration(calibration, y_pred, sample_ids, **columns))
 
 
@@ -194,44 +187,20 @@ def conformal_metrics(
         One result for each coverage, and for each target when they were calibrated alone: ``coverage``, ``columns``,
         ``unit_coverage``, ``row_metrics`` and ``groups``. A width that is infinite is ``None``.
     """
-    calibration = _calibration_of(prediction)
-    ids = _matching_sample_ids(sample_ids, _prediction_row_ids(prediction))
-    applied = _apply(calibration, prediction.y_pred, cast(Sequence[str], ids), y_true=y_true, unit_ids=unit_ids, groups=groups)
+    calibration = prediction.metadata.get("calibration")
+    if calibration is None:
+        raise ValueError("this prediction has no calibration: use the result of nirs4all.predict_calibrated")
+    applied = _apply(calibration, prediction.y_pred, _names_of(prediction, sample_ids) or [], y_true=y_true, unit_ids=unit_ids, groups=groups)
     return [{name: value for name, value in result.items() if name != "cells"} for result in applied["results"]]
 
 
-def _calibration_of(prediction: PredictResult) -> dict[str, Any]:
-    metadata = prediction.metadata or {}
-    calibration = metadata.get("calibration") or (metadata.get("result_metadata") or {}).get("calibration")
-    if calibration is None:
-        raise ValueError("this prediction has no calibration: use the result of nirs4all.predict_calibrated")
-    return cast(dict[str, Any], calibration)
-
-
 def save_workspace_calibrated_result(
-    workspace_path: str | Path,
-    calibration: Mapping[str, Any],
-    *,
-    name: str = "",
-    conformal_id: str | None = None,
-    metadata: Mapping[str, Any] | None = None,
-    run_id: str | None = None,
-    pipeline_id: str | None = None,
-    chain_id: str | None = None,
-    prediction_id: str | None = None,
+    workspace_path: str | Path, calibration: Mapping[str, Any], *, name: str = "", conformal_id: str | None = None, metadata: Mapping[str, Any] | None = None,
 ) -> str:
-    """Save a calibration in a workspace, and return its ID."""
-    from nirs4all.workspace._results import append_result
-
-    document = dict(calibration)
-    return append_result(
-        workspace_path, "conformal", conformal_id, {"fingerprint": tcv1_sha256(document), "calibration": document}, name=name, metadata=metadata,
-        labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id, "prediction_id": prediction_id},
-    )
+    """Save a calibration in a workspace, and return its identifier. ``metadata`` can hold what you want to keep with it."""
+    return save_record(workspace_path, PROFILE, calibration, record_id=conformal_id, name=name, metadata=metadata)
 
 
 def load_workspace_calibrated_result(workspace_path: str | Path, conformal_id: str) -> dict[str, Any]:
-    """Read a calibration by its ID or fingerprint."""
-    from nirs4all.workspace._results import read_result
-
-    return read_result(workspace_path, "conformal", conformal_id)
+    """Read a calibration of a workspace by its identifier."""
+    return read_record(workspace_path, PROFILE, conformal_id)

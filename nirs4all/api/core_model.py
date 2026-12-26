@@ -17,10 +17,13 @@ import numpy as np
 from nirs4all_core import NativePipeline, RunResult, open_n4a_file, predict_n4a_native, retrain_n4a_native
 from nirs4all_core import dataset as io_dataset
 
+from nirs4all.data import DatasetConfigs
+from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.inputs import read_dataset
 from nirs4all.hosts import PythonHost
 
 from .core_run import CONTENTS, RUNS, materialized, methods_library, record_of
-from .result import PredictResult
+from .results import PredictResult
 
 #: The member that only the archive of a recipe run has.
 RECIPE = "recipe.json"
@@ -60,8 +63,8 @@ class TransferredModel:
 
 
 def core_model(source: Any) -> NativePipeline | TransferredModel | None:
-    """The model of Core that `source` names, or None when another part of the SDK made it."""
-    if isinstance(source, TransferredModel):
+    """The model of Core that `source` names, or None when Core did not make it."""
+    if isinstance(source, (NativePipeline, TransferredModel)):
         return source
     if isinstance(source, RunResult):
         return source.pipeline
@@ -110,8 +113,9 @@ def predict(model: NativePipeline | TransferredModel, data: Any, options: Mappin
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(
         y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
-        metadata={"engine": RunResult.execution_engine, "target_names": block.get("target_names")},
-        sample_ids=list(names["sample_ids"]) if "sample_ids" in names else None,
+        metadata={"target_names": block.get("target_names")},
+        model_name=name_of(model) if isinstance(model, NativePipeline) else "",
+        sample_ids=names.get("sample_ids"),
         y_proba=np.asarray(scores["values"]) if scores else None,
         # Core gives the names of text classes. The others are numbers.
         class_names=(answer.get("class_labels") or [json.loads(str(label)) for label in scores["class_labels"]]) if scores else None,
@@ -120,8 +124,6 @@ def predict(model: NativePipeline | TransferredModel, data: Any, options: Mappin
 
 def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     """The features of new rows, with the names and the metadata that the user gave."""
-    from nirs4all.pipeline.dagml.dataset import _materialize_dataset
-
     names = {}
     if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"}:
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
@@ -129,7 +131,7 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
     if not isinstance(data, np.ndarray):
-        dataset = _materialize_dataset(str(data) if isinstance(data, Path) else data)
+        dataset = read_dataset(data)
         if dataset.features_sources() != 1:
             raise ValueError("Core reads one source of new rows from Python.")
         data = dataset.x({}, layout="2d", concat_source=True)
@@ -146,12 +148,8 @@ def name_of(model: NativePipeline) -> str:
 
 def rows_to_explain(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     """The rows, and how `NativePipeline.explain` reads them. A dataset keeps its names, wavelengths and metadata."""
-    from nirs4all.data import DatasetConfigs
-    from nirs4all.data.dataset import SpectroDataset
-    from nirs4all.pipeline.dagml.dataset import _materialize_dataset
-
     if isinstance(data, (str, Path, SpectroDataset, DatasetConfigs)) or isinstance(data, Mapping) and "X" not in data:
-        dataset = _materialize_dataset(str(data) if isinstance(data, Path) else data)
+        dataset = read_dataset(data)
         record = record_of(dataset, "")
         rows = np.asarray(record["dataset"]["sources"][0]["array"]["values"], dtype=float)
         headers = [str(header) for header in dataset.headers(0) or []]

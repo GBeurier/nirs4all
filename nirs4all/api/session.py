@@ -1,951 +1,107 @@
-"""
-Session context manager for nirs4all API.
+"""Options for several runs, or one recipe with its last model."""
 
-A Session maintains shared resources across multiple nirs4all operations,
-including consistent workspace paths and shared logging configuration.
+from __future__ import annotations
 
-Two usage patterns:
-
-1. Context manager for workspace and configuration reuse:
-    >>> with nirs4all.session(verbose=2, save_artifacts=True) as s:
-    ...     r1 = nirs4all.run(pipeline1, data1, session=s)
-    ...     r2 = nirs4all.run(pipeline2, data2, session=s)
-    ...     # Both runs share workspace and configuration
-
-2. Stateful session with pipeline (training workflow):
-    >>> session = nirs4all.Session(pipeline=pipeline, name="MyModel")
-    >>> result = session.run(dataset)
-    >>> predictions = session.predict(new_data)
-    >>> session.save("model.n4a")
-"""
-
-import os
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager, suppress
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, Unpack
 
-from nirs4all.pipeline.dagml.host_container import N4aSource, former_engine_message, open_n4a_source
+from nirs4all_core import NativePipeline, RunResult
 
-if TYPE_CHECKING:
-    from nirs4all.api.result import PredictResult, RunResult
-    from nirs4all.pipeline.bundle import BundleLoader
-    from nirs4all.pipeline.dagml.core_archive_replay import CoreArchiveValidation
-
-
-class NativeArchiveSession:
-    """Reusable fail-closed prediction session for a published native Package V2/V3 container.
-
-    The session retains the one Core handle opened for it (``source``); every Package V2
-    replay reads through that handle, so Core verifies the same container bytes it opened.
-    """
-
-    def __init__(
-        self,
-        archive_path: str | Path,
-        *,
-        methods_library_path: str | Path | None = None,
-        source: N4aSource | None = None,
-    ) -> None:
-        self._archive_path = Path(archive_path)
-        self._methods_library_path = None if methods_library_path is None else str(methods_library_path)
-        self._refit_result: Any | None = None
-        self._source = source
-        self._closed = False
-
-    @property
-    def archive_path(self) -> Path:
-        return self._archive_path
-
-    @property
-    def archive_schema_version(self) -> int:
-        return 3 if self._refit_result is not None else 2
-
-    @property
-    def closed(self) -> bool:
-        return self._closed
-
-    def predict(
-        self,
-        X: Any,
-        *,
-        sample_ids: Any,
-        groups: Any = None,
-        metadata: Any = None,
-    ) -> "PredictResult":
-        """Replay one explicitly identified cohort without allocating a legacy runner."""
-        if self._closed:
-            raise RuntimeError("NativeArchiveSession is closed")
-        if self._refit_result is not None:
-            return cast(
-                "PredictResult",
-                self._refit_result.predict(
-                    X,
-                    sample_ids=sample_ids,
-                    groups=groups,
-                    metadata=metadata,
-                ),
-            )
-        from nirs4all.api.result import PredictResult
-        from nirs4all.pipeline.dagml.native_archive_replay import predict_methods_archive_v2_raw_result
-
-        native = predict_methods_archive_v2_raw_result(
-            self._archive_path,
-            X,
-            sample_ids=sample_ids,
-            groups=groups,
-            metadata=metadata,
-            methods_library_path=self._methods_library_path,
-            source=self._source,
-        )
-        result_metadata: dict[str, Any] = {
-            "engine": "native",
-            "archive_path": str(self._archive_path),
-            "sample_ids": list(native.sample_ids),
-        }
-        if native.conformal_guarantee_status is not None:
-            result_metadata["conformal_guarantee_status"] = dict(native.conformal_guarantee_status)
-        if native.conformal_presentation is not None:
-            result_metadata["conformal_presentation"] = dict(native.conformal_presentation)
-            result_metadata["selected_interval_coverages"] = sorted(native.intervals)
-        return PredictResult(
-            y_pred=native.values,
-            metadata=result_metadata,
-            model_name="MethodsN4MM",
-            preprocessing_steps=[],
-            intervals=dict(native.intervals),
-        )
-
-    def close(self) -> None:
-        self._closed = True
-        if self._source is not None:
-            self._source.close()
-            self._source = None
-
-    def __enter__(self) -> "NativeArchiveSession":
-        if self._closed:
-            raise RuntimeError("NativeArchiveSession is closed")
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        self.close()
-
-
-def load_native_archive_session(
-    path: str | Path,
-    *,
-    methods_library_path: str | Path | None = None,
-    source: N4aSource | None = None,
-) -> NativeArchiveSession:
-    """Open a validated native Package V2/V3 session without a legacy fallback.
-
-    Core opens the container once; its declared native root selects Package V2 or V3 and
-    Core's owner reader validates the selected closure. An already opened ``source`` is
-    adopted by the returned session on success (the caller still closes it on failure).
-    """
-    archive_path = Path(path)
-    owned = source is None
-    active = open_n4a_source(archive_path) if source is None else source
-    try:
-        if active.kind != "native":
-            raise ValueError("engine='native' load_session requires a native Package V2/V3 container; re-export with current nirs4all")
-        session = NativeArchiveSession(archive_path, methods_library_path=methods_library_path, source=active)
-        if active.package_version == 3:
-            from .native_refit_result import NativeMethodsRefitResult
-
-            session._refit_result = NativeMethodsRefitResult.load_archive(
-                archive_path,
-                methods_library_path=None if methods_library_path is None else str(methods_library_path),
-                source=active,
-            )
-        else:
-            from nirs4all.pipeline.dagml.native_archive_replay import validate_methods_archive_v2
-
-            validate_methods_archive_v2(archive_path, source=active)
-    except BaseException:
-        if owned:
-            active.close()
-        raise
-    return session
-
-
-class SessionClosedError(RuntimeError):
-    """An operation was attempted on a terminally closed Session."""
+from .core_model import TransferredModel, core_model
+from .predict import predict
+from .results import PredictResult
+from .retrain import retrain
+from .run import Data, Recipe, RunOptions, run
 
 
 class Session:
-    """Execution session for resource reuse and stateful pipeline management.
+    """Options that several runs share, or one recipe that is trained, used and saved.
 
-    A session can be used in two modes:
-
-    1. **Resource sharing mode** (no pipeline):
-       Share workspace and configuration across multiple nirs4all.run() calls.
-
-    2. **Stateful pipeline mode** (with pipeline):
-       Manage a single pipeline's lifecycle: train, predict, save, load.
-
-    A Core Archive V2 loaded with :func:`load_session`, or produced by an
-    explicit native run, is a native prediction session. It keeps one
-    size-bounded Core-validated replay contract bound to the source archive
-    fingerprint. Training handles are detached as soon as the private archive
-    is validated; replay handles remain invocation-scoped inside Core. This is
-    a per-Session, single-entry cache, not a process-wide prediction cache.
+    Args:
+        pipeline: The recipe of the session. Leave it out to share options only.
+        name: The name of the recipe, in the results.
+        **options: The options of :func:`nirs4all.run`, for each run of the session.
 
     Attributes:
-        name: Session/pipeline name for identification.
-        pipeline: Pipeline definition (if in stateful mode).
-        status: Current session status ('initialized', 'trained' or 'closed').
-            A failed run changes nothing: the session keeps its previous model.
-        is_trained: Whether the pipeline has been trained.
-        workspace_path: Path to the workspace directory.
+        pipeline: The recipe.
+        name: Its name.
+        options: The options of each run.
+        model: The last trained model: the result of the last run or training, or the model of a file.
 
-    Example (resource sharing):
-        >>> with nirs4all.session(verbose=1) as s:
-        ...     result1 = nirs4all.run(pipeline1, data1, session=s)
-        ...     result2 = nirs4all.run(pipeline2, data2, session=s)
+    Example:
+        >>> with nirs4all.session(random_state=1, save_artifacts=False) as shared:
+        ...     first = nirs4all.run(recipe_1, data, session=shared)
+        ...     second = nirs4all.run(recipe_2, data, session=shared)
 
-    Example (stateful pipeline):
-        >>> session = nirs4all.Session(pipeline=pipeline, name="MyModel")
-        >>> result = session.run("sample_data/regression")
-        >>> predictions = session.predict(new_data)
-        >>> session.save("exports/my_model.n4a")
+        >>> session = nirs4all.Session(pipeline=recipe, name="protein")
+        >>> session.run("sample_data/regression")
+        >>> session.predict(X_new)
+        >>> session.save("protein.n4a")
     """
 
-    def __new__(
-        cls,
-        pipeline: list[Any] | None = None,
-        name: str = "",
-        **runner_kwargs: Any,
-    ) -> "Session":
-        """Select the native session implementation when requested."""
-
-        requested = runner_kwargs.get("engine")
-        from .catalog import is_catalog_recipe
-
-        catalog = is_catalog_recipe(pipeline)
-        if not catalog and requested is None and "N4A_ENGINE" not in os.environ and not runner_kwargs.get("allow_fallback"):
-            return super().__new__(cls)
-        from nirs4all.pipeline.engine import resolve_engine
-
-        selected = resolve_engine(requested, allow_fallback=runner_kwargs.get("allow_fallback", False))
-        if cls is Session and selected == "native":
-            if pipeline is None:
-                raise ValueError("engine='native' session requires an explicit portable pipeline")
-            from .native_session import NativeMethodsSession
-
-            native_kwargs = {key: value for key, value in runner_kwargs.items() if key not in {"engine", "allow_fallback"}}
-            if "native_profile" not in native_kwargs and catalog:
-                from .catalog import CatalogSession
-
-                return cast("Session", CatalogSession(cast(Mapping[str, Any], pipeline), name=name, **native_kwargs))
-            return cast("Session", NativeMethodsSession(pipeline, name=name, **native_kwargs))
-        return super().__new__(cls)
-
-    def __init__(
-        self,
-        pipeline: list[Any] | None = None,
-        name: str = "",
-        **runner_kwargs: Any
-    ) -> None:
-        """Initialize a session.
-
-        Args:
-            pipeline: Optional pipeline definition for stateful mode.
-                If provided, enables run(), predict(), save() methods.
-            name: Name for the session/pipeline.
-            **runner_kwargs: Default execution and workspace options.
-                Common options: verbose, save_artifacts, workspace_path,
-                random_state, plots_visible, etc.
-        """
-        self._configured_engine = runner_kwargs.pop("engine", None)
-        self._pipeline = pipeline
-        self._name = name or "Session"
-        self._runner_kwargs = runner_kwargs
-        self._status = "initialized"
-        self._last_result: RunResult | None = None
-        self._run_history: list[dict[str, Any]] = []
-        self._bundle_path: Path | None = None  # Set when loading from bundle
-        self._n4a_source: N4aSource | None = None
-        self._bundle_loader: BundleLoader | None = None
-        self._general_archive_path: Path | None = None
-        self._general_archive_fingerprint: str | None = None
-        self._general_archive: dict[str, Any] | None = None
-        self._core_archive_path: Path | None = None
-        self._core_archive_validation: CoreArchiveValidation | None = None
-        self._native_archive_directory: TemporaryDirectory[str] | None = None
-        self._closed = False
-
-    @property
-    def name(self) -> str:
-        """Get session name."""
-        return self._name
-
-    @property
-    def pipeline(self) -> list[Any] | None:
-        """Get pipeline definition."""
-        return self._pipeline
-
-    @property
-    def status(self) -> str:
-        """Get current session status.
-
-        Returns:
-            One of: 'initialized', 'trained', 'closed'. A failed run keeps the status.
-        """
-        return self._status
+    def __init__(self, pipeline: Recipe | None = None, name: str = "", **options: Unpack[RunOptions]) -> None:
+        self.pipeline, self.name, self.options = pipeline, name, options
+        self.model: RunResult | NativePipeline | TransferredModel | None = None
 
     @property
     def is_trained(self) -> bool:
-        """Check if pipeline has been trained or loaded from a bundle."""
-        if self._status != "trained":
-            return False
-        # Trained if we have a result from training or a loaded bundle
-        return (
-            self._last_result is not None
-            or self._bundle_path is not None
-            or self._core_archive_path is not None
-            or self._general_archive_path is not None
-        )
+        """Whether the session has a model."""
+        return self.model is not None
 
-    @property
-    def workspace_path(self) -> Path | None:
-        """Return the configured workspace or the path recorded by the last run."""
-        return self._runner_kwargs.get("workspace_path")
+    def run(self, dataset: Data | list[Data], **options: Unpack[RunOptions]) -> RunResult:
+        """Train the recipe of the session. A failed run keeps the previous model."""
+        if self.pipeline is None:
+            raise ValueError("This session has no recipe: give one to `nirs4all.Session(pipeline=...)`, or call `nirs4all.run(recipe, dataset, session=session)`.")
+        result = run(self.pipeline, dataset, name=self.name, session=self, **options)
+        self.model = result
+        return result
 
-    @property
-    def history(self) -> list[dict[str, Any]]:
-        """Get run history for this session."""
-        return self._run_history
+    def predict(self, data: Any, **options: Any) -> PredictResult:
+        """Predict new rows with the last model, as :func:`nirs4all.predict`."""
+        return predict(self._trained(), data, **options)
 
-    @property
-    def execution_engine(self) -> str | None:
-        """Return the execution owner of the current session state."""
-        if self._has_native_state():
-            return "native"
-        if self._general_archive_path is not None:
-            return "dag-ml"
-        if self._last_result is not None and self._last_result.execution_engine == "dag-ml":
-            return "dag-ml"
-        if self._bundle_path is not None:
-            return "legacy"
-        return None
-
-    def _ensure_open(self) -> None:
-        if self._closed:
-            raise SessionClosedError("Session is closed; load or create a new session")
-
-    def _has_native_state(self) -> bool:
-        """Return whether this Session is owned by the native archive lane."""
-        if self._core_archive_path is not None or self._native_archive_directory is not None:
-            return True
-        if self._last_result is None:
-            return False
-        from nirs4all.api.native_archive_training import NativeMethodsArchiveRunResult
-
-        return isinstance(self._last_result, NativeMethodsArchiveRunResult)
-
-    def _prepare_native_run(self) -> None:
-        """Refuse unsafe ownership mixing before native runtime access."""
-        self._ensure_open()
-        from nirs4all.api.native_archive_training import NativeMethodsArchiveRunResult
-
-        legacy_owner = None
-        if self._bundle_path is not None:
-            legacy_owner = "bundle"
-        elif self._last_result is not None and not isinstance(
-            self._last_result, NativeMethodsArchiveRunResult
-        ):
-            legacy_owner = "result"
-        if legacy_owner is not None:
-            from nirs4all.pipeline.dagml.rt import RtError
-
-            raise RtError(
-                "run",
-                "unsupported_capability",
-                f"engine='native' cannot adopt a Session that already owns a legacy {legacy_owner}",
-                mitigation="create a fresh Session for native Archive V2 training",
-                unsupported_capability="legacy_session_native_engine",
-            )
-        if self._core_archive_path is not None and self._native_archive_directory is None:
-            from nirs4all.pipeline.dagml.rt import RtError
-
-            raise RtError(
-                "run",
-                "unsupported_capability",
-                "A loaded Core Archive V2 Session is prediction-only and cannot train",
-                mitigation="create a new Session for native training",
-                unsupported_capability="core_archive_v2_prediction_only",
-            )
-
-    def _prepare_dagml_run(self) -> None:
-        """Keep a general DAG Session separate from native and legacy ownership."""
-        self._ensure_open()
-        if self.execution_engine in ("native", "legacy"):
-            from nirs4all.pipeline.dagml.rt import RtError
-
-            raise RtError(
-                "run", "unsupported_capability",
-                f"A {self.execution_engine} Session cannot adopt general DAG results",
-                mitigation="create a separate Session for the general DAG profile",
-                unsupported_capability="session_execution_owner_conflict",
-            )
-
-    def _adopt_dagml_result(self, result: "RunResult", dataset: Any) -> None:
-        """Retain scored DAG models and history without allocating PipelineRunner."""
-        self._prepare_dagml_run()
-        self._last_result = result
-        self._status = "trained"
-        if result.artifacts_path is not None:
-            self._runner_kwargs["workspace_path"] = result.artifacts_path
-        self._run_history.append({
-            "dataset": str(dataset) if isinstance(dataset, (str, Path)) else "in-memory",
-            "engine": "dag-ml", "best_score": result.best_score,
-            "num_predictions": result.num_predictions,
-        })
-
-    def _adopt_native_result(self, result: "RunResult", dataset: Any) -> None:
-        """Bind one native result to one validated, closeable archive cache."""
-        self._prepare_native_run()
-        archive_directory = TemporaryDirectory(prefix="nirs4all-native-session-")
-        archive_path = Path(archive_directory.name) / "session.n4a"
-        try:
-            exported = Path(result.export(archive_path))
-            if exported != archive_path:
-                raise RuntimeError("native Session export returned an unexpected archive path")
-            export_validation = getattr(result, "_native_export_validation", None)
-            if (
-                not isinstance(export_validation, tuple)
-                or len(export_validation) != 2
-                or export_validation[0] != archive_path
-            ):
-                raise RuntimeError(
-                    "native Session export omitted predictor inspection evidence"
-                )
-            validation = export_validation[1]
-            archive_source = open_n4a_source(archive_path)
-            if archive_source.kind != "native" or archive_source.package_version != 2:
-                archive_source.close()
-                raise RuntimeError("native Session export is not a native Package V2 container")
-            best_score = result.best_score
-            num_predictions = result.num_predictions
-            result.close()
-            if bool(getattr(result, "native_execution_is_live", False)):
-                raise RuntimeError("native Session training handles remained attached after close")
-        except BaseException:
-            with suppress(Exception):
-                result.close()
-            archive_directory.cleanup()
-            raise
-
-        previous_result = self._last_result
-        previous_directory = self._native_archive_directory
-        previous_source = self._n4a_source
-        try:
-            if previous_result is not None and previous_result is not result:
-                previous_result.close()
-            if previous_source is not None:
-                previous_source.close()
-            if previous_directory is not None:
-                previous_directory.cleanup()
-        except BaseException:
-            archive_source.close()
-            archive_directory.cleanup()
-            raise
-
-        self._last_result = result
-        self._bundle_path = None
-        self._core_archive_path = archive_path
-        self._core_archive_validation = validation
-        self._n4a_source = archive_source
-        self._native_archive_directory = archive_directory
-        self._status = "trained"
-        self._run_history.append({
-            "dataset": "native-array" if isinstance(dataset, Mapping) else str(dataset),
-            "engine": "native",
-            "best_score": best_score,
-            "num_predictions": num_predictions,
-        })
-
-    def run(
-        self,
-        dataset: str | Path | Any,
-        *,
-        plots_visible: bool = False,
-        **kwargs: Any
-    ) -> "RunResult":
-        """Train the session's pipeline on a dataset.
-
-        Args:
-            dataset: Dataset to train on. Can be:
-                - Path to data folder: "sample_data/regression"
-                - Numpy arrays: (X, y)
-                - Dict: {"X": X, "y": y}
-            plots_visible: Whether to show plots during training.
-            **kwargs: Additional arguments passed to the run API.
-
-        Returns:
-            RunResult with predictions and metrics.
-
-        Raises:
-            ValueError: If no pipeline was provided to the session.
-        """
-        self._ensure_open()
-
-        from .run_selection import select_run_engine
-
-        requested_engine = kwargs.pop("engine", None)
-        selected_engine = select_run_engine(
-            requested_engine,
-            self._pipeline,
-            dataset,
-            allow_fallback=bool(kwargs.get("allow_fallback", False)),
-            session=self,
-            **{key: value for key, value in {**self._runner_kwargs, **kwargs}.items() if key != "allow_fallback"},
-        )
-        if selected_engine == "native":
-            self._prepare_native_run()
-        if self._pipeline is None:
-            raise ValueError(
-                "No pipeline defined for this session. "
-                "Either pass pipeline= to Session() or use nirs4all.run() directly."
-            )
-        from nirs4all.api.run import run as run_api
-
-        native_options = {**self._runner_kwargs, **kwargs}
-        reserved = {"dataset", "engine", "name", "pipeline", "session"} & set(native_options)
-        if reserved:
-            raise TypeError(f"native Session options contain reserved keys: {sorted(reserved)}")
-        configured_plots_visible = native_options.pop("plots_visible", False)
-        if selected_engine == "native":
-            native_options.setdefault("save_charts", False)
-        return cast(
-            "RunResult",
-            run_api(
-                self._pipeline,
-                dataset,
-                name=self._name,
-                session=self,
-                engine=selected_engine,
-                plots_visible=plots_visible or configured_plots_visible,
-                **native_options,
-            ),
-        )
-
-    def predict(
-        self,
-        dataset: str | Path | Any,
-        **kwargs: Any
-    ) -> "PredictResult":
-        """Make predictions using the trained pipeline.
-
-        Args:
-            dataset: Data to predict on. Can be:
-                - Path to data folder
-                - Numpy array X
-                - Dict with 'X' key
-            **kwargs: Additional arguments for prediction.
-
-        Returns:
-            PredictResult with predictions.
-
-        Raises:
-            ValueError: If session has not been trained.
-        """
-        self._ensure_open()
-        from nirs4all.pipeline.engine import resolve_engine
-
-        requested_engine = kwargs.pop("engine", None)
-        selected_engine = resolve_engine(
-            requested_engine,
-            allow_fallback=bool(kwargs.pop("allow_fallback", False)),
-        )
-        if not self.is_trained:
-            raise ValueError(
-                "Session must be trained before prediction. "
-                "Call session.run(dataset) first."
-            )
-
-        if self.execution_engine == "dag-ml":
-            import os
-
-            from nirs4all.pipeline.dagml.general_archive import predict_general_archive, predict_general_result
-
-            if requested_engine is None and not os.environ.get("N4A_ENGINE"):
-                selected_engine = "dag-ml"
-            if selected_engine != "dag-ml":
-                raise ValueError("general DAG Session prediction requires engine='dag-ml'; its fitted host model is not a portable native archive")
-            if kwargs:
-                raise TypeError(f"general Session prediction does not accept options: {sorted(kwargs)}")
-            if self._general_archive_path is not None:
-                return predict_general_archive(
-                    self._general_archive_path, dataset,
-                    expected_archive_fingerprint=self._general_archive_fingerprint,
-                    loaded_archive=self._general_archive,
-                    source=self._n4a_source,
-                )
-            assert self._last_result is not None
-            return predict_general_result(self._last_result, dataset)
-
-        if self._core_archive_path is not None:
-            from nirs4all.api.result import PredictResult
-            from nirs4all.pipeline.dagml.core_archive_replay import (
-                CoreArchiveReplayError,
-                predict_core_methods_archive_v2,
-            )
-
-            methods_library_path = kwargs.pop("methods_library_path", None)
-            if selected_engine not in ("native", "dag-ml"):
-                raise CoreArchiveReplayError(
-                    "Core Archive V2 sessions cannot use the legacy engine"
-                )
-            if kwargs:
-                raise TypeError(
-                    f"Core Archive V2 session prediction does not accept options: {sorted(kwargs)}"
-                )
-            values, metadata = predict_core_methods_archive_v2(
-                self._core_archive_path,
-                dataset,
-                methods_library_path=methods_library_path,
-                validated_archive=self._core_archive_validation,
-                source=self._n4a_source,
-            )
-            return PredictResult(
-                y_pred=values,
-                metadata=metadata,
-                model_name="MethodsN4MM",
-                preprocessing_steps=[],
-                y_proba=metadata.pop("y_proba", None),
-                class_names=metadata.pop("class_names", None),
-            )
-
-        from nirs4all.pipeline.dagml.rt import RtError
-
-        conversion_required = self._bundle_path is not None and self._bundle_path.suffix.lower() == ".n4a"
-        raise RtError(
-            "predict",
-            "unsupported_capability",
-            ("this legacy .n4a Session requires conversion to a portable Core Archive V2" if conversion_required else "native Session prediction requires a portable Core Archive V2"),
-            mitigation=("convert the archive explicitly" if conversion_required else "export a portable Core Archive V2"),
-            unsupported_capability=("legacy_archive_conversion_required" if conversion_required else "native_session_prediction_unavailable"),
-            portable_level="legacy" if conversion_required else None,
-        )
-
-    def retrain(
-        self,
-        dataset: str | Path | Any,
-        mode: str = "full",
-        **kwargs: Any
-    ) -> "RunResult":
-        """Retrain the pipeline on new data.
-
-        Args:
-            dataset: New dataset to train on.
-            mode: Retrain mode, 'full' or 'transfer' ('finetune' is refused).
-            **kwargs: Additional arguments for retraining.
-
-        Returns:
-            RunResult from retraining.
-
-        Raises:
-            ValueError: If session has not been trained.
-        """
-        self._ensure_open()
-        if self._core_archive_path is not None:
-            from nirs4all.pipeline.dagml.rt import RtError
-
-            raise RtError(
-                "run",
-                "unsupported_capability",
-                "Core Archive V2 Session is prediction-only and cannot retrain",
-                mitigation="use the separately qualified Archive V3 retrain contract when exposed",
-                unsupported_capability="core_archive_v2_prediction_only",
-            )
-
-        # Choose the retrain lane before inspecting source state or materializing data.
-        from nirs4all.api.retrain import retrain as retrain_api
-        from nirs4all.api.retrain import retrain_preflight
-
-        decision = retrain_preflight(
-            mode,
-            engine=kwargs.get("engine"),
-            plugin=kwargs.get("plugin"),
-            allow_fallback=kwargs.get("allow_fallback", False),
-            session_present=False,
-        ).require()
-        if decision.lane == "native":
-            from nirs4all.pipeline.dagml.rt import RtError
-
-            raise RtError(
-                "run",
-                "unsupported_capability",
-                "Methods V3 full refit requires its native parent result, not a general Session",
-                mitigation="call nirs4all.retrain(native_result, dataset, engine='native')",
-                unsupported_capability="native_refit_session",
-            )
-        if not self.is_trained:
-            raise ValueError(
-                "Session must be trained before retraining. "
-                "Call session.run(dataset) first."
-            )
-
-        # Determine source: bundle path or trained model. Core Archive V2 was
-        # refused above, before preflight or dataset access.
-        source: str | dict[str, Any] | BundleLoader
-        if self._bundle_path is not None:
-            # Use bundle file for loaded sessions
-            assert self._bundle_loader is not None
-            source = self._bundle_loader
-        elif self._general_archive_path is not None:
-            source = str(self._general_archive_path)
-        elif self._last_result is not None:
-            best = self._last_result.best
-            if not best:
-                raise ValueError("No trained model available for retraining.")
-            source = best
-        else:
-            raise ValueError("No trained model available for retraining.")
-
-        result = cast(
-            "RunResult",
-            retrain_api(
-                source,
-                dataset,
-                mode=mode,
-                session=None,
-                **kwargs,
-            ),
-        )
-        if self._general_archive_path is not None:
-            # The session now holds the new model, not the loaded file.
-            if self._n4a_source is not None:
-                self._n4a_source.close()
-            self._n4a_source = self._general_archive_path = self._general_archive_fingerprint = self._general_archive = None
-        self._last_result = result
-
-        # Record in history
-        self._run_history.append({
-            'dataset': str(dataset) if isinstance(dataset, (str, Path)) else "in-memory",
-            'mode': mode,
-            'best_score': self._last_result.best_score,
-            'num_predictions': self._last_result.num_predictions
-        })
-
-        return self._last_result
+    def retrain(self, data: Any, **options: Any) -> RunResult | TransferredModel:
+        """Train the last model again, as :func:`nirs4all.retrain`. The session keeps the new model."""
+        self.model = made = retrain(self._trained(), data, **options)
+        return made
 
     def save(self, path: str | Path) -> Path:
-        """Save the trained session to a bundle file.
+        """Write the last model to a `.n4a` file."""
+        return Path(self._trained().export(path))
 
-        Args:
-            path: Output path for the .n4a bundle file.
-
-        Returns:
-            Path to the saved bundle file.
-
-        Raises:
-            ValueError: If session has not been trained.
-        """
-        self._ensure_open()
-        if self._general_archive_path is not None:
-            from nirs4all.pipeline.dagml.general_archive import copy_general_archive
-
-            return copy_general_archive(self._general_archive_path, path, expected_fingerprint=self._general_archive_fingerprint, source=self._n4a_source)
-        if self._bundle_path is not None and self._n4a_source is not None:
-            self._n4a_source.require_host().copy_to(Path(path))
-            return Path(path)
-        if not self.is_trained or self._last_result is None:
-            raise ValueError(
-                "Session must be trained before saving. "
-                "Call session.run(dataset) first."
-            )
-
-        return cast(Path, self._last_result.export(path))
+    def _trained(self) -> RunResult | NativePipeline | TransferredModel:
+        if self.model is None:
+            raise ValueError("This session has no model yet: call `session.run(dataset)`, or open a file with `nirs4all.load_session`.")
+        return self.model
 
     def close(self) -> None:
-        """Clean up session resources.
+        """Forget the last model."""
+        self.model = None
 
-        Called automatically when exiting a context manager block.
-        Closes result-owned native handles, drops the
-        validated Archive V2 contract cache, and terminally closes the
-        session. Calling this method more than once is safe.
-        """
-        if self._closed:
-            return
-        if self._last_result is not None:
-            with suppress(Exception):
-                self._last_result.close()
-        if self._native_archive_directory is not None:
-            with suppress(Exception):
-                self._native_archive_directory.cleanup()
-        if self._bundle_loader is not None:
-            self._bundle_loader.close()
-        if self._n4a_source is not None:
-            self._n4a_source.close()
-        self._bundle_loader = None
-        self._n4a_source = None
-        self._native_archive_directory = None
-        self._core_archive_path = None
-        self._core_archive_validation = None
-        self._general_archive_path = None
-        self._general_archive_fingerprint = None
-        self._general_archive = None
-        self._closed = True
-        self._status = "closed"
-
-    def __enter__(self) -> "Session":
-        """Enter the session context."""
-        self._ensure_open()
+    def __enter__(self) -> Session:
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        """Exit the session context and clean up resources."""
+    def __exit__(self, *_: object) -> None:
         self.close()
 
     def __repr__(self) -> str:
-        """Return string representation of session."""
-        if self._closed:
-            return f"Session(name='{self._name}', status='closed')"
-        if self._pipeline is not None:
-            return f"Session(name='{self._name}', status='{self._status}', steps={len(self._pipeline)})"
-        return f"Session(idle, kwargs={list(self._runner_kwargs.keys())})"
+        return f"Session(name={self.name!r}, trained={self.is_trained})"
 
 
-def _validated_core_archive(
-    path: Path,
-    source: N4aSource,
-    methods_library_path: str | Path | None = None,
-) -> "CoreArchiveValidation":
-    """Create the one-entry Session cache bound to the Session's retained Core handle."""
-    from nirs4all.pipeline.dagml.core_archive_replay import validate_core_methods_archive_v2
-
-    if methods_library_path is None:
-        return validate_core_methods_archive_v2(path, source=source)
-    return validate_core_methods_archive_v2(path, methods_library_path=methods_library_path, source=source)
+def session(pipeline: Recipe | None = None, name: str = "", **options: Unpack[RunOptions]) -> Session:
+    """Make a :class:`Session`, for a ``with`` statement."""
+    return Session(pipeline, name, **options)
 
 
-def load_session(
-    path: str | Path,
-    *,
-    engine: str | None = None,
-    methods_library_path: str | Path | None = None,
-) -> Session | NativeArchiveSession:
-    """Load a session from a saved bundle file.
+def load_session(path: str | Path) -> Session:
+    """Open the ``.n4a`` file of a model as a session that predicts and trains again.
 
-    Args:
-        path: Path to a host ``.n4a`` bundle or a native Package V2/V3 container.
-        methods_library_path: Optional exact Methods runtime used by a native
-            Package V2 session. Use the same runtime path for training and
-            loading within a process; native identity checks remain enforced.
-
-    Returns:
-        Session ready for prediction.
-
-    Notes:
-        Core opens a native Package V2 container once; the Session retains that
-        handle, so the cached package, descriptor set and libn4m identity stay
-        bound to the verified container bytes and Core refuses a changed file
-        at the next read.
-
-    Example:
-        >>> session = nirs4all.load_session("exports/model.n4a")
-        >>> predictions = session.predict(new_data)
+    A file with Python operators loads their fitted objects, which can run code: open only a file that you trust.
     """
-    from nirs4all.pipeline.engine import resolve_engine
-
-    selected = resolve_engine(engine)
-    path = Path(path)
-    if not path.exists():
-        raise FileNotFoundError(f"Bundle not found: {path}")
-
-    active_source = open_n4a_source(path)
-    source: N4aSource | None = active_source
-    try:
-        if active_source.kind == "canonical":
-            raise NotImplementedError(
-                "a canonical Core .n4a is not a Session source; use nirs4all.predict(model=..., "
-                "data={'record': ..., 'partition': ...}) or nirs4all.inspect_n4a"
-            )
-        explicit_selection = engine is not None or "N4A_ENGINE" in os.environ
-        if explicit_selection and selected == "native":
-            if active_source.kind == "host":
-                from nirs4all.pipeline.dagml.rt import RtError
-
-                raise RtError("predict", "unsupported_capability", "host archives require the DAG host profile", unsupported_capability="host_artifact_requires_dagml")
-            if active_source.kind != "native":
-                raise ValueError("engine='native' load_session requires a native Package V2/V3 container; re-export with current nirs4all")
-            native_session = load_native_archive_session(path, methods_library_path=methods_library_path, source=active_source)
-            source = None
-            return native_session
-        if active_source.kind == "native" and active_source.package_version == 3:
-            raise NotImplementedError("a native Package V3 container is a target-bound full-refit/retrain package, not a serialized-model prediction session")
-        if active_source.kind == "native":
-            validation = _validated_core_archive(path, active_source, methods_library_path)
-            loaded = Session(name=path.stem) if methods_library_path is None else Session(name=path.stem, methods_library_path=methods_library_path)
-            loaded._status = "trained"
-            loaded._core_archive_path = path
-            loaded._core_archive_validation = validation
-            loaded._n4a_source = active_source
-            source = None
-            return loaded
-        if active_source.kind != "host":
-            raise ValueError("Session requires a supported .n4a container; re-export old SDK ZIP bundles with current nirs4all")
-        if methods_library_path is not None:
-            raise ValueError("methods_library_path is supported only for Core Archive V2 sessions")
-        from nirs4all.pipeline.dagml.general_archive import general_archive_manifest, load_general_archive
-
-        if general_archive_manifest(path, source=active_source) is not None:
-            archive = load_general_archive(path, source=active_source)
-            loaded = Session(name=path.stem)
-            loaded._status = "trained"
-            loaded._general_archive_path = path
-            loaded._general_archive_fingerprint = archive["archive_fingerprint"]
-            loaded._general_archive = archive
-            loaded._n4a_source = active_source
-            source = None
-            return loaded
-        raise ValueError(former_engine_message(active_source))
-    finally:
-        if source is not None:
-            source.close()
-
-
-@contextmanager
-def session(
-    pipeline: list[Any] | None = None,
-    name: str = "",
-    **kwargs: Any
-) -> Generator[Session, None, None]:
-    """Create an execution session context manager.
-
-    This is a convenience function that creates a Session and yields it
-    within a context manager block.
-
-    Args:
-        pipeline: Optional pipeline definition for stateful mode.
-        name: Name for the session/pipeline.
-        **kwargs: Options passed to the selected session.
-            Common options:
-            - verbose (int): Verbosity level (0-3). Default: 1
-            - save_artifacts (bool): Save model artifacts. Default: True
-            - workspace_path (str|Path): Workspace directory.
-            - random_state (int): Random seed for reproducibility.
-
-    Yields:
-        Session: The active session for use within the block.
-
-    Example (resource sharing):
-        >>> with nirs4all.session(verbose=2, save_artifacts=True) as s:
-        ...     r1 = nirs4all.run(pipeline1, data1, session=s)
-        ...     r2 = nirs4all.run(pipeline2, data2, session=s)
-        ...     print(f"PLS: {r1.best_score:.4f}, RF: {r2.best_score:.4f}")
-
-    Example (stateful pipeline):
-        >>> with nirs4all.session(pipeline=my_pipeline, name="Demo") as s:
-        ...     result = s.run("sample_data/regression")
-        ...     print(f"Best score: {result.best_score:.4f}")
-    """
-    s = Session(pipeline=pipeline, name=name, **kwargs)
-    try:
-        yield s
-    finally:
-        s.close()
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"There is no model file `{path}`.")
+    opened = Session(name=Path(path).stem)
+    opened.model = core_model(path)
+    if opened.model is None:
+        raise ValueError(f"`{path}` is not a model of nirs4all 1.11 or later. `nirs4all.predict` reads the `.n4a` files of 1.10.")
+    return opened

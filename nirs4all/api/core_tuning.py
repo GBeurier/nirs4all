@@ -14,55 +14,43 @@ from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
 from sklearn.base import is_classifier
 
+from .core_run import _metadata, finite, target_values
+from .tuning_data import Rows, named_steps, rows_of
+
 #: The options of `tuning` that the recipe language has under the same name.
 SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "direction", "n_trials", "force_params", "space")
 #: The other options: the data, and the file that keeps the trials.
 READ = {*SEARCH, "score_data", "winner", "tuning_id", "storage", "study_name", "resume"}
+#: What `winner` says next to its rows.
+WINNER = ("score", "model_name")
 
 
 class Tuning:
     """One search: its named steps, its rows and its options, as Core reads them."""
 
     def __init__(self, pipeline: Any, data: Any, tuning: Any) -> None:
-        from nirs4all.pipeline.dagml.pipeline_objective_compiler import _compile_linear_estimator, _LinearPipelineEstimator, _PassthroughTransformer
-
-        from .run import _coerce_public_tuning_payload, _load_tuning_sources, _tuning_spec_payload
-
-        self._options = _coerce_public_tuning_payload(tuning)
-        _tuning_spec_payload(self._options)
-        if other := sorted(key for key, value in self._options.items() if value is not None and key not in READ and not (key == "n_jobs" and value == 1)):
-            raise UnsupportedRecipe(f"Core does not take the option `{other[0]}` of `tuning` yet.")
-        if type(data).__name__ in ("DataProvider", "MultimodalSpectroDataset"):
-            raise UnsupportedRecipe("Core does not search on several sources from Python yet.")
-        data, self._options = _load_tuning_sources(data, self._options)
-        estimator = _compile_linear_estimator(pipeline)
-        named = isinstance(estimator, _LinearPipelineEstimator) or hasattr(estimator, "named_steps")
-        steps = estimator.steps if named else [("model", estimator)]
+        self._options = dict(tuning)
+        if other := sorted(self._options.keys() - READ):
+            raise UnsupportedRecipe(f"Core does not take the option `{other[0]}` of `tuning`.")
+        steps = named_steps(pipeline)
         self._names = {name for name, _ in steps} | {"model"}
-        kept = [(name, step) for name, step in steps[:-1] if step != "passthrough" and not isinstance(step, _PassthroughTransformer)]
-        shown = (self._options.get("winner") or {}).get("model_name") or (steps[-1][0] if named else None)
-        self._last = steps[-1][0]
-        self.steps = [*({"name": name, "transform": step} for name, step in kept), {"model": steps[-1][1]} | ({"name": shown} if shown else {})]
-        self._winner_score: Any = None
-        self._classifier = is_classifier(steps[-1][1])
-        self._parts = self._rows(data, pipeline)
+        self._last, model = steps[-1]
+        winner = dict(self._options.get("winner") or {})
+        self._winner_score, shown = (winner.pop(key, None) for key in WINNER)
+        self.steps = [*({"name": name, "transform": step} for name, step in steps[:-1]), {"model": model} | ({"name": shown} if shown else {} if self._last == "model" else {"name": self._last})]
+        self._classifier = is_classifier(model)
+        self._parts = self._rows(data, winner)
 
-    def _rows(self, data: Any, pipeline: Any) -> dict[str, tuple[Any, ...]]:
-        """`X`, `y`, the sample names, the groups and the metadata of each part of the data."""
-        from .run import _raw_array_tuning_dataset, _score_data_for_run, _winner_payload_for_run
-
-        parts = {"train": _raw_array_tuning_dataset(data, pipeline)}
+    def _rows(self, data: Any, winner: dict[str, Any]) -> dict[str, Rows]:
+        """The rows of each part of the data."""
+        train, bands = rows_of(data, "dataset")
+        parts = {"train": train}
         if self._options.get("score_data") is not None:
-            x, y, _, ids, groups, metadata, extractor = _score_data_for_run(self._options, pipeline)
-            if extractor is not None:
-                raise UnsupportedRecipe("Core does not search with a conformal metric yet.")
-            parts["score"] = (x, y, ids, groups, metadata)
-        if (winner := self._options.get("winner")) is not None:
-            x, y, score, _, ids, *_, metadata = _winner_payload_for_run(winner, pipeline)
-            if x is None or y is None:
-                raise UnsupportedRecipe("Core gives the scores of `winner` itself: write its `X` and its `y_true`.")
-            self._winner_score = score
-            parts["test"] = (x, y, ids, None, metadata)
+            parts["score"], _ = rows_of(self._options["score_data"], "score_data", bands)
+        if winner:
+            if "y_true" in winner:
+                winner["y"] = winner.pop("y_true")
+            parts["test"], _ = rows_of(winner, "winner", bands)
         return parts
 
     def check(self, best_score: float) -> None:
@@ -89,8 +77,6 @@ class Tuning:
 
     def record(self) -> dict[str, Any]:
         """The rows, with one validation fold for `score_data`, and the file of the trials."""
-        from .core_run import _metadata, finite, target_values
-
         ids = {part: [f"{part}:{row}" for row in range(len(x))] if given is None else [str(name) for name in given] for part, (x, _, given, *_) in self._parts.items()}
         partitions = ["test" if part == "test" else "train" for part in ids for _ in ids[part]]
         y = target_values(np.concatenate([np.asarray(part[1]) for part in self._parts.values()]), self._classifier)

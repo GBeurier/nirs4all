@@ -7,51 +7,30 @@ belong to. ``engine="shap"`` and ``engine="lime"`` use these Python packages in 
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypeAlias
+from typing import Any
 from uuid import uuid4
 
 import numpy as np
+from nirs4all_core import RunResult
 
-from nirs4all.data import DatasetConfigs
-from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.dagml.rt import ModelFileNotFoundError
-
-from .result import ExplainResult, RunResult
-from .session import Session
-
-# Type aliases for clarity
-ModelSpec: TypeAlias = (
-    dict[str, Any]               # Prediction dict from previous run
-    | str                          # Path to bundle (.n4a) or config
-    | Path                          # Path to bundle or config
-    | RunResult                     # Captured DAG training result
-)
-
-DataSpec: TypeAlias = (
-    str                          # Path to data folder
-    | Path                         # Path to data folder
-    | np.ndarray                   # X array
-    | dict[str, Any]               # Dict with X key
-    | SpectroDataset               # Direct SpectroDataset instance
-    | DatasetConfigs                # Backward compat
-)
+from .core_model import core_model, name_of, rows_to_explain
+from .results import ExplainResult
+from .run import Data
 
 FIGURES = ("spectral", "summary", "waterfall", "force", "beeswarm")
 _AXES = {"wavelength": "Wavelength (nm)", "wavenumber": "Wavenumber (cm-1)", "feature_index": "Feature index"}
 
 
 def explain(
-    model: ModelSpec,
-    data: DataSpec,
+    model: RunResult | Mapping[str, Any] | str | Path,
+    data: Data,
     *,
     name: str = "explain_dataset",
-    session: Session | None = None,
     verbose: int = 1,
     plots_visible: bool = True,
-    # SHAP-specific parameters
     n_samples: int | None = None,
     explainer_type: str = "auto",
-    **shap_params: Any
+    **shap_params: Any,
 ) -> ExplainResult:
     """Explain the predictions of a model that ``nirs4all.run`` fitted.
 
@@ -67,8 +46,6 @@ def explain(
             or a ``DatasetConfigs``. The background is drawn from them; see ``background_indices``.
 
         name: A name for the data, in the printed text.
-
-        session: Not used by a model of Core; leave it out.
 
         verbose: 0 prints nothing.
 
@@ -119,10 +96,8 @@ def explain(
     See Also:
         - :func:`nirs4all.run`: Train a pipeline
         - :func:`nirs4all.predict`: Make predictions
-        - :class:`nirs4all.api.result.ExplainResult`: Result class
+        - :class:`nirs4all.ExplainResult`: Result class
     """
-    from .core_model import core_model, name_of, rows_to_explain
-
     options = dict(shap_params)
     engine = options.pop("engine", None) or "n4m"
     layout: dict[str, Any] = {key: options.pop(key) for key in ("bin_size", "bin_stride", "bin_aggregation", "max_display") if key in options}
@@ -131,15 +106,13 @@ def explain(
         raise ValueError(f"There is no figure `{unknown[0]}`; the figures are {', '.join(FIGURES)}.")
     if "waterfall" in figures:
         _check_waterfall(layout)
-    if session is not None:
-        raise ValueError("`session` is not used to explain: pass the result of `nirs4all.run` or its `.n4a` file as `model`.")
     if engine not in ("n4m", "shap", "lime"):
         raise ValueError(f"There is no engine `{engine}` to explain; use `n4m`, `shap` or `lime`.")
-    if isinstance(model, (str, Path)) and Path(model).suffix == ".n4a" and not Path(model).exists():
-        raise ModelFileNotFoundError("explain", model)
+    if isinstance(model, (str, Path)) and not Path(model).exists():
+        raise FileNotFoundError(f"There is no model file `{model}`.")
     fitted = core_model(model)
     if fitted is None:
-        raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export`. Core did not fit this one: its recipe has a part that Core does not run yet, or it comes from an earlier version.")
+        raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")
     if n_samples is not None:
         options["n_background"] = n_samples
     x, given = rows_to_explain(data)
@@ -155,7 +128,7 @@ def explain(
     index = record["output"]["index"]
     base = np.asarray(record["expected_value"])[:, index]
     result = ExplainResult(
-        shap_values=np.asarray(record["attributions"], dtype=float)[:, :, index],
+        values=np.asarray(record["attributions"], dtype=float)[:, :, index],
         feature_names=[group["label"] for group in record["groups"]],
         base_value=float(base[0]) if np.ptp(base) <= 1e-12 * max(1.0, abs(base[0])) else base,
         explainer_type=record["kind"],
@@ -208,7 +181,7 @@ def _draw(result: ExplainResult, x: np.ndarray, folder: Path, figures: Sequence[
     from nirs4all.visualization.analysis.shap import ShapAnalyzer
 
     record = result.to_explanation_v1()
-    groups, labels = record["groups"], list(result.feature_names or [])
+    groups, labels = record["groups"], result.feature_names
     if not record["additive"] and {"waterfall", "force"} & set(figures):
         raise ValueError(f"The values of {record['kind']} do not add up to the prediction, so they have no `waterfall` and no `force` figure.")
     if len(record["feature_names"]) != x.shape[1]:

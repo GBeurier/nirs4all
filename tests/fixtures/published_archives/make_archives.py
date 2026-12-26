@@ -1,18 +1,15 @@
 """Write the archives of this folder with a published nirs4all. The data are synthetic.
 
-    python make_archives.py <folder>            1.7 or later: one archive per recipe of DAG
-    python make_archives.py <folder> former     1.6.1 only: the former engine, last model step
-    python make_archives.py <folder> removed    1.6.1 only: an operator that later versions do not have
+    python make_archives.py <folder>            one archive per recipe of DAG
     python make_archives.py <folder> retrain    a model retrained with mode="transfer"
     python make_archives.py <folder> defaults   models of n4m whose defaults changed later, and their full retrain
     python make_archives.py <folder> examples   the multimodal examples U07 and U24 (Torch); run it in the
                                                 folder of the examples of that version
 
-Run it in an environment that has the published version, never with the checkout. The script
+Run it in an environment that has nirs4all 1.10, never with the checkout. The script
 stores what the exporting version itself predicts in ``<folder>/<version>/expected.npz``.
 """
 
-import json
 import sys
 import tempfile
 from pathlib import Path
@@ -20,7 +17,6 @@ from pathlib import Path
 import numpy as np
 from n4m.roles import IntegerKBinsDiscretizer
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier
@@ -29,8 +25,6 @@ from sklearn.preprocessing import KBinsDiscretizer, StandardScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel, ResidualModel
-from nirs4all.pipeline.bundle import BundleLoader
-from nirs4all.sklearn.classifier import NIRSPipelineClassifier
 
 try:
     from nirs4all.operators.transforms import StandardNormalVariate
@@ -98,27 +92,6 @@ DAG = {
     "residual_after_features_and_predictions": ([FOLDS, TWO, {"merge": "all"}, {"model": ResidualModel(Ridge(), PLSRegression(2))}], {}),
     "model_per_site": ([FOLDS, SITES, {"merge": "concat"}], {"sites": True}),
 }
-FORMER = {
-    "former_single_model": ([FOLDS, PLSRegression(2)], {}),
-    "former_stacked_probabilities_two_classes": ([CLASS_FOLDS, KNeighborsClassifier(3), LogisticRegression(), meta(use_proba=True)], {"target": "binary"}),
-    "former_stacked_probabilities_three_classes": ([CLASS_FOLDS, KNeighborsClassifier(3), LogisticRegression(), meta(use_proba=True)], {"target": "three"}),
-    "former_features_and_predictions": (
-        [
-            StandardScaler(),
-            FOLDS,
-            {"branch": {"a": [{"model": Ridge(), "name": "A"}], "b": [PCA(2), {"model": Ridge(), "name": "B"}]}},
-            {"merge": {"predictions": [0, 1], "features": [1], "include_original": True}},
-            {"model": Ridge(), "name": "last"},
-        ],
-        {},
-    ),
-}
-
-
-def removed() -> dict:
-    from nirs4all.operators.transforms import MultiplicativeScatterCorrection
-
-    return {"removed_operator": ([MultiplicativeScatterCorrection(), FOLDS, PLSRegression(2)], {})}
 
 
 def example_exports(folder: Path, expected: dict) -> None:
@@ -206,46 +179,23 @@ def new_rows(options: dict) -> dict | np.ndarray:
     return {"X": blocks} if len(blocks) > 1 else blocks[0]
 
 
-def former_export(steps: list, data: SpectroDataset, workspace: str, target: Path) -> None:
-    """Export the last model step: ``result.export`` keeps the best row, which can be a base model."""
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    result = nirs4all.run(steps, data, engine="legacy", workspace_path=workspace, refit=True, verbose=0, save_charts=False)
-    pipelines = {row["pipeline_uid"] for row in result.predictions.iter_entries()}
-    result.close()
-    with WorkspaceStore(Path(workspace)) as store:
-        chains = [chain for uid in pipelines for chain in store.get_chains_for_pipeline(uid).iter_rows(named=True)]
-        final = [chain for chain in chains if any("final" in fold for fold in json.loads(chain["fold_artifacts"] or "{}"))]
-        store.export_chain(max(final, key=lambda chain: chain["model_step_idx"])["chain_id"], target)
-
-
 def main(folder: Path, mode: str) -> None:
     folder = folder / nirs4all.__version__
     folder.mkdir(parents=True, exist_ok=True)
     known = folder / "expected.npz"
     expected = dict(np.load(known)) if known.exists() else {}
-    former = mode == "former"
     if mode == "examples":
         example_exports(folder, expected)
     if mode == "retrain":
         retrain_exports(folder, expected)
     if mode == "defaults":
         defaults_exports(folder, expected)
-    for name, (steps, options) in {"dag": DAG, "former": FORMER, "removed": removed() if mode == "removed" else {}, "examples": {}, "retrain": {}, "defaults": {}}[mode].items():
+    for name, (steps, options) in (DAG if mode == "dag" else {}).items():
         archive, rows = folder / f"{name}.n4a", new_rows(options)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workspace:
-            if former:
-                former_export(steps, dataset(**options), workspace, archive)
-            else:
-                nirs4all.run(steps, dataset(**options), workspace_path=workspace, verbose=0, save_charts=False).export(archive)
-        if former:
-            with BundleLoader(archive) as bundle:
-                values = bundle.predict(rows)
-        else:
-            values = nirs4all.predict(archive, rows, verbose=0).y_pred
+            nirs4all.run(steps, dataset(**options), workspace_path=workspace, verbose=0, save_charts=False).export(archive)
+        values = nirs4all.predict(archive, rows, verbose=0).y_pred
         expected[f"{name}/y_pred"] = np.asarray(values).astype(str) if np.asarray(values).dtype == object else np.asarray(values)
-        if former and "target" in options:
-            expected[f"{name}/proba"] = NIRSPipelineClassifier.from_bundle(archive).predict_proba(rows)
     np.savez_compressed(known, **expected)
 
 
