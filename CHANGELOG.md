@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NIRSPipeline.transform(X)` gives the rows that the model reads. The new `nirs4all.transform(model, data, "snv")`
   gives them after one step too, with the names and the wavelengths of the columns, for each branch and
   source. `get_transformers()` describes the steps.
+- `tuning` chooses the parameters by the width or the coverage of the intervals: a `metric` such as
+  `conformal_mean_width`, `coverage`, and the rows of `calibration_data` and `score_data`.
 
 ### Metrics and forms of 1.10
 

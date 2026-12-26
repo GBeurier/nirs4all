@@ -1,6 +1,6 @@
 """The option `tuning` of `nirs4all.run`: a search of Core over the parameters and the choices of the steps.
 
-DAG-ML reads the names of `space`, and Core joins the rows of `score_data` and keeps the file of the trials. This
+DAG-ML reads the names of `space`, and Core joins the rows of `score_data` and `calibration_data` and keeps the file of the trials. This
 module gives them the steps, the arrays and the options of the user.
 """
 
@@ -17,7 +17,7 @@ from nirs4all_core import training_columns
 from nirs4all_core.methods import UnsupportedRecipe
 
 #: The options that the recipe language has under the same name.
-SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "direction", "n_trials", "phases", "force_params", "space")
+SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "coverage", "direction", "n_trials", "phases", "force_params", "space")
 #: The options of the file of the trials.
 STUDY = ("storage", "study_name", "resume")
 #: What a group of rows can have, in the order of a tuple.
@@ -47,11 +47,11 @@ class Tuning:
         if self._callback is not None and not callable(self._callback):
             raise TypeError("`progress_callback` of `tuning` must be a function.")
         winner = dict(given.get("winner") or {})
-        _known(given, {*SEARCH, *STUDY, "score_data", "winner"}, "tuning")
+        _known(given, {*SEARCH, *STUDY, "score_data", "calibration_data", "winner"}, "tuning")
         self.steps = _named(pipeline, winner.get("model_name"))
         self.options = {key: given[key] for key in SEARCH if key in given}
         self._winner_score = winner.pop("score", None)
-        parts = {"train": data, "score": given.get("score_data"), "test": {key: value for key, value in winner.items() if key not in WINNER}}
+        parts = {"train": data, "score": given.get("score_data"), "calibration": given.get("calibration_data"), "test": {key: value for key, value in winner.items() if key not in WINNER}}
         parts = {part: rows for part, rows in parts.items() if part == "train" or rows}
         self.rows = _records(parts) if len(parts) > 1 or _is_rows(data) else None
         if given.get("resume") and "storage" not in given:
@@ -113,7 +113,7 @@ def _rows(part: str, data: Any, first: Any) -> dict[str, Any]:
     """`X`, `y`, the names, the groups and the metadata of some rows, from arrays or from a dataset with the bands of the `first`."""
     from .core_run import source_bands
 
-    place = {"train": "dataset", "score": "tuning.score_data", "test": "tuning.winner"}[part]
+    place = {"train": "dataset", "score": "tuning.score_data", "calibration": "tuning.calibration_data", "test": "tuning.winner"}[part]
     if isinstance(data, (tuple, list)):
         data = dict(zip(ROWS, data, strict=False)) if 2 <= len(data) <= len(ROWS) else {}
     if not _is_rows(data):
@@ -149,7 +149,7 @@ def _records(given: dict[str, Any]) -> dict[str, Any]:
     first = _dataset(given["train"])
     bands = [] if first is None else source_bands(first)
     records = {}
-    for part, field in (("train", "dataset"), ("score", "score_data"), ("test", "test_data")):
+    for part, field in (("train", "dataset"), ("score", "score_data"), ("calibration", "calibration_data"), ("test", "test_data")):
         if part not in given:
             continue
         rows = _rows(part, given[part], first)

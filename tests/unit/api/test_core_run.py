@@ -261,6 +261,24 @@ def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():
     assert set(result.pipeline._record["results"]["manifest"]["run"]["samples"]["metadata"]["site"]) == {"a", "b", None}
 
 
+def test_a_search_on_the_width_of_the_intervals():
+    """The half width is the residual of rank ceil((6 + 1) * 0.8) of the calibration rows, which no model learns from."""
+    alphas = [0.1, 5.0, 500.0]
+    parts = {"train": slice(0, 14), "calibration_data": slice(14, 20), "score_data": slice(20, 28)}
+    tuning = {"space": {"model.alpha": alphas}, "sampler": "grid", "metric": "conformal_mean_width", "coverage": 0.8,
+              **{part: {"X": X[parts[part]], "y": Y[parts[part]]} for part in ("calibration_data", "score_data")}}
+    models = [Ridge(alpha=alpha).fit(X[parts["train"]], Y[parts["train"]]) for alpha in alphas]
+    held = parts["calibration_data"]
+    widths = [2 * np.sort(np.abs(model.predict(X[held]) - Y[held]))[5] for model in models]
+    result = nirs4all.run([Ridge()], (X[parts["train"]], Y[parts["train"]]), tuning=tuning, save_artifacts=False)
+    assert result.tuning_best_value == pytest.approx(min(widths), rel=1e-10)
+    best = int(np.argmin(widths))
+    assert result.tuning_best_params == {"model.alpha": alphas[best]}
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[28:]).y_pred), models[best].predict(X[28:]), rtol=1e-9)
+    with pytest.raises(Exception, match="calibration_sample_ids"):
+        nirs4all.run([Ridge()], (X[:14], Y[:14]), tuning={**tuning, "calibration_data": None}, save_artifacts=False)
+
+
 def test_the_progress_callback_follows_a_search_and_can_stop_it(tmp_path):
     options = {"engine": "n4m", "sampler": "grid", "n_trials": 3, "metric": "rmse", "space": {"model.alpha": [0.1, 5.0, 50.0]},
                "score_data": {"X": X[16:24], "y": Y[16:24]}, "storage": tmp_path.as_uri(), "study_name": "ridge"}

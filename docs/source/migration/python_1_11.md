@@ -107,7 +107,7 @@ of the whole recipe.
 | `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
 | `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
 | `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` and `"winner": {"X": ..., "y_true": ...}` in `tuning` |
-| `TuningCalibration`, `TuningConformalScoreCalibration`, the metric `conformal_mean_width` | Search with an ordinary metric, then `nirs4all.calibrate`. A search on the width of the intervals has no replacement |
+| `TuningCalibration`, `TuningConformalScoreCalibration`, the metric `conformal_mean_width` | `tuning={"metric": "conformal_mean_width", "coverage": 0.9, "calibration_data": {"X": ..., "y": ...}, "score_data": {"X": ..., "y": ...}, "space": ...}`. `coverage` was `conformal_coverage`, and `calibration_data` was `conformal_calibration` inside `score_data`. The seven metrics keep their names. Then `nirs4all.calibrate` the final model with other rows |
 | `MultimodalTuningStopped` | `nirs4all.api.core_tuning.SearchStopped` |
 | `backend` in `MultimodalRegressor` and `MultimodalClassifier` | Remove it. The model that you give decides the library |
 | `DataProvider(generate_view=...)` in a run | Refused: a run reads the rows of a provider once. Leave `generate_view` out |
