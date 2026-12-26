@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### The rows that validate, decided by Core
+
+- A dataset with folds or a partition `val` runs with several recipes of which only some have a
+  splitter. It was refused. Each recipe is read apart, by the same rules as before.
+- A splitter with a partition `val` and no test rows runs: the validation rows are the test rows, as
+  the guide says. It was refused.
+- A full retrain on a dataset with a partition `val` keeps these rows for the validation, as `run`
+  does. It trained on them.
+- `nirs4all.calibrate` recognises the training dataset of a model read from its `.n4a` file, when
+  the samples have no names. It said that nobody could check.
+
 ### Explanations and instrument transfer in Core
 
 - `nirs4all.explain` computes its values in Core with nirs4all-methods, for the complete

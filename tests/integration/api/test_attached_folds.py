@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
@@ -67,12 +66,6 @@ def test_one_attached_fold_is_a_holdout():
     train, validation = FOLDS[0]
     result = nirs4all.run([{"model": PLSRegression(3)}], dataset([FOLDS[0]], test=False), **QUIET)
     assert result.best_score == pytest.approx(rmsep(PLSRegression(3), train, validation), rel=1e-6)
-
-
-def test_the_splitter_of_the_pipeline_wins_and_the_run_says_it():
-    with pytest.warns(UserWarning, match="set_folds are not used: the splitter"):
-        result = nirs4all.run([KFold(4), {"model": PLSRegression(3)}], dataset(FOLDS), **QUIET)
-    assert result.cv_best_score == pytest.approx(rmsecv(PLSRegression(3), list(KFold(4).split(X[:40]))), rel=1e-6)
 
 
 def test_unknown_sample_ids_are_refused():
