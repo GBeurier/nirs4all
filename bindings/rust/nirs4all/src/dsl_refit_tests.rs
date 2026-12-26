@@ -86,6 +86,32 @@ fn a_ranked_refit_gives_each_of_the_best_pipelines_as_a_model() {
     stored(&record["results"]);
 }
 
+/// The search of each final model takes the one fold of the recipe, whatever its rank.
+#[test]
+fn a_ranked_refit_keeps_the_final_search_of_the_winner() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let search = json!({"engine": "n4m", "sampler": "grid", "approach": "single", "seed": 3,
+        "model_params": {"alpha": [0.01, 1.0, 100.0]}});
+    let dsl = json!([{"_or_": [{"class": SNV}, {"class": SCALE}]},
+        {"model": {"class": RIDGE}, "finetune_params": search}]);
+    let last = |refit: Value| {
+        let record = run(dsl.clone(), refit).unwrap();
+        let outcome = &record["training_outcome"];
+        let searches = outcome["fold_searches"].as_array().unwrap();
+        let last = searches.last().unwrap();
+        assert_eq!(last["fold_id"], Value::Null);
+        let last = [last["params"].clone(), last["score"].clone()];
+        (
+            outcome["selected_variant_id"].clone(),
+            last,
+            predict(&record),
+        )
+    };
+    assert_eq!(last(json!({"top_k": 2})), last(json!(true)));
+}
+
 #[test]
 fn a_ranked_refit_needs_several_pipelines_of_a_sweep() {
     if !crate::methods::test_runtime::available() {

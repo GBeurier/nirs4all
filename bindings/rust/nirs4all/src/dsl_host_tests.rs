@@ -62,7 +62,7 @@ fn operator(name: &str) -> Option<Value> {
             json!(["predict_proba"]),
             json!({"y": "required"}),
         ),
-        "lib.Halves" => ("splitter", json!([]), json!({"y": "optional"})),
+        "lib.Halves" => ("splitter", json!([]), json!({"x": "none", "y": "optional"})),
         _ => return None,
     };
     Some(json!({

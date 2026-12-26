@@ -281,16 +281,10 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             write_searched(operator.searched, method, params)?;
         }
-        let mut fit_inputs = take(params, FIT_INPUTS)?.unwrap_or_default();
-        if self.catalog.method(method_id)?.inputs.get("axis") == Some(&"required".to_string()) {
-            // The dataset has one axis to give.
-            BTreeMap::entry(&mut fit_inputs, "axis".to_string())
-                .or_insert_with(|| json!({"source": true}));
-        }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
             role: role.into(),
-            fit_inputs,
+            fit_inputs: take(params, FIT_INPUTS)?.unwrap_or_default(),
             allow_training_rows_in_artifact: take(params, ALLOW_TRAINING_ROWS)?.unwrap_or_default(),
             augmentation_policy: operator.augmentation_policy.cloned(),
             params: std::mem::take(params),
@@ -948,6 +942,12 @@ fn fit_once(
     let others = Vec::from_iter(others.into_iter().map(|member| member.outcome));
     if let Some(search) = search {
         training = search.describe(training).map_err(|e| e.to_string())?;
+    }
+    if let Some(units) = &units {
+        let tested = provider.run_relations().into_iter().skip(1);
+        let tested = tested.flat_map(|rows| &rows.records);
+        let folds = training.effective_plan.fold_set.as_ref();
+        warnings.extend(units.notices(folds, tested.map(|row| &row.sample_id)));
     }
     if !warnings.is_empty() {
         training.warnings.extend(warnings);
