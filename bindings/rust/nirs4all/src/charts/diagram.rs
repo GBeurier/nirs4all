@@ -38,7 +38,7 @@ fn title(node: &NodeSpec) -> String {
         NodeKind::PredictionJoin => "join of the predictions",
         _ => node.id.as_str(),
     });
-    match crate::run_result::branch_name(&node.metadata).as_str() {
+    match dag_ml_core::branch_name(&node.metadata) {
         Some(branch) => format!("{branch}: {name}"),
         None => name.to_owned(),
     }

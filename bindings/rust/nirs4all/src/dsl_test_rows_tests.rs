@@ -210,3 +210,31 @@ fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
     let refused = fit(&without_target(&none)).unwrap_err().to_string();
     assert!(refused.contains("target"), "{refused}");
 }
+
+/// No model can predict a class that it never saw, and the test score says nothing of it.
+#[test]
+fn a_class_that_only_test_rows_have_is_named() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = json!([{"model": {"class": "n4m:models.classification.pls_lda"}}]);
+    let warnings = |data: &Value| {
+        let record = run(model.clone(), data);
+        record["training_outcome"]["warnings"].to_string()
+    };
+    let mut data = classes(&[]);
+    let said = "which no training row has";
+    assert!(!warnings(&data).contains(said));
+    let partitions = data["dataset"]["partitions"]["values"].clone();
+    let tests = (0..12).filter(|row| partitions[*row] == "test");
+    let tests = tests.collect::<Vec<_>>();
+    for row in &tests[..2] {
+        data["dataset"]["y"]["values"][*row] = json!(9);
+    }
+    let told = warnings(&data);
+    assert!(
+        told.contains("2 test rows have the class `9` of `"),
+        "{told}"
+    );
+    assert_eq!(told.matches(said).count(), 1, "{told}");
+}

@@ -149,3 +149,41 @@ fn copies_that_no_step_can_read_are_refused() {
         "{error}"
     );
 }
+
+/// The user reads how many copies train, whoever made them.
+#[test]
+fn a_notice_counts_the_copies() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let notices = |dsl: Value, data: &Value| {
+        let record = run(dsl, data).unwrap();
+        record["results"]["manifest"]["run"]["notices"].to_string()
+    };
+    let rule = "A copy trains where its row trains, and no score counts it";
+    let told = notices(recipe(), &copied(&[2, 7], 0.1));
+    assert!(
+        told.contains(&format!(
+            "the dataset has 2 copies of training rows. {rule}"
+        )),
+        "{told}"
+    );
+    let made = |options: Value| {
+        let mut step = json!({"transformers": [NOISE]});
+        step.as_object_mut()
+            .unwrap()
+            .extend(options.as_object().unwrap().clone());
+        let mut dsl = recipe();
+        dsl.as_array_mut()
+            .unwrap()
+            .insert(0, json!({"sample_augmentation": step}));
+        notices(dsl, &data())
+    };
+    let told = made(json!({"count": 2}));
+    assert!(
+        told.contains("step 1: adds 2 copies of each of the "),
+        "{told}"
+    );
+    assert_eq!(told.matches(rule).count(), 1, "{told}");
+    assert!(!notices(recipe(), &data()).contains(rule));
+}

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::{read_rows, FittedPipeline};
 use crate::methods::{ReadColumns, ShownSteps, StepRows};
-use crate::run_result::{branch_name, described, RANDOM_STATE};
+use crate::run_result::{described, RANDOM_STATE};
 
 /// The answer of [`transform_pipeline`].
 pub const STEP_ROWS_SCHEMA: &str = "nirs4all.step-rows.v1";
@@ -43,7 +43,7 @@ impl<'a> StoredSteps<'a> {
         let mut step = described(node, seed)?;
         step["node"] = json!(node.id);
         step["kind"] = json!(node.kind);
-        step["branch"] = branch_name(&node.metadata);
+        step["branch"] = json!(dag_ml_core::branch_name(&node.metadata));
         step["sources"] = json!(node.metadata.get(DSL_SOURCES_METADATA_KEY));
         Some(step)
     }
@@ -133,7 +133,7 @@ impl<'a> StoredSteps<'a> {
             table["node"] = json!(node.id);
             table["name"] =
                 described(node, &Value::Null).map_or(Value::Null, |own| own["name"].clone());
-            table["branch"] = branch_name(&node.metadata);
+            table["branch"] = json!(dag_ml_core::branch_name(&node.metadata));
             Some(table)
         });
         let tables = tables.collect::<Vec<_>>();

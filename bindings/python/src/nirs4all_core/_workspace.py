@@ -1,7 +1,9 @@
 """Closeable Python handles over Core's native project and snapshot protocol."""
 from __future__ import annotations
 
+import json
 import os
+import re
 import tempfile
 import warnings
 from collections.abc import Mapping, Sequence
@@ -13,6 +15,7 @@ from ._native_workspace import native_workspace
 from ._native_pipeline import _record
 from ._results import Experiment, open_experiment, open_workspace_experiment
 from ._run_result import Predictions
+from .host import installed_host
 
 
 def _new_path(path: str | Path) -> Path:
@@ -21,6 +24,25 @@ def _new_path(path: str | Path) -> Path:
         raise FileExistsError(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def _in_words(pipeline: Any) -> Any:
+    """A recipe without Python objects. A ValueError names the first step that no other session can read."""
+    try:
+        json.dumps(pipeline)
+        return pipeline
+    except TypeError:
+        written = installed_host().recipe(pipeline)
+    steps = written
+    while isinstance(steps, dict):
+        steps = next((steps[key] for key in ("dsl", "pipeline", "steps") if key in steps), [])
+    for number, step in enumerate(steps, start=1):
+        if found := re.search(r'"python:object\.[0-9a-f]+\.([^"]+)"', json.dumps(step)):
+            raise ValueError(
+                f"Step {number} holds a `{found[1]}` that has no words: its settings are not in its parameters, or no import finds its class. "
+                "Define the class at the top of a module and keep its settings in the arguments of `__init__`, or save the recipe of a run with `from_run`."
+            )
+    return written
 
 
 class Workspace:
@@ -133,7 +155,11 @@ class Workspace:
         tags: Sequence[str] = (),
         replace: bool = False,
     ) -> dict[str, Any]:
-        """Keep a recipe under a name: ``pipeline``, or the recipe of the run ``from_run``."""
+        """Keep a recipe under a name: ``pipeline``, or the recipe of the run ``from_run``.
+
+        The objects of ``pipeline`` are written in words, as for a run. An object without words is refused.
+        """
+        pipeline = None if pipeline is None else _in_words(pipeline)
         return dict(self._write("save_recipe", recipe_id=recipe_id, pipeline=pipeline, from_run=from_run, category=category,
                                 description=description, tags=list(tags), replace=replace))
 

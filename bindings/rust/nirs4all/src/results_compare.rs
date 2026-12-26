@@ -217,11 +217,13 @@ impl Comparison {
             return Err("the two rows predict no common sample".into());
         }
         let (left, right) = (cut(first.1, &common), cut(second.1, &common));
+        // The bits: a target without a value is equal to itself.
         let truth = |row: &NativePredictionRow| {
             let ids = row.sample_ids.iter().flatten().cloned();
             let width = row.target_width as usize;
-            ids.zip(row.y_true.chunks(width).map(<[f64]>::to_vec))
-                .collect::<BTreeMap<_, _>>()
+            let cells = row.y_true.chunks(width);
+            let cells = cells.map(|cells| cells.iter().map(|cell| cell.to_bits()).collect());
+            ids.zip(cells).collect::<BTreeMap<_, Vec<_>>>()
         };
         if truth(&left) != truth(&right) {
             return Err("the two rows have other true values for the same samples".into());

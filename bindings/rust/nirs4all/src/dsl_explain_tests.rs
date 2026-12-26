@@ -173,6 +173,85 @@ fn a_pipeline_that_is_not_affine_says_which_step() {
     assert!(refused.contains("scatter.snv"), "{refused}");
 }
 
+/// The values of `exact`, from the definition of Shapley: each prediction is one of the stored
+/// recipe, SNV included, for a raw spectrum with the hidden columns of a background row.
+#[test]
+fn the_values_explain_the_raw_spectra_through_the_complete_recipe() {
+    let data = data();
+    let record = run(json!([{"class": SNV}, step(RIDGE_STEP)]), &data).unwrap();
+    let (x, background, explained) = (rows(&data), [2_usize, 5, 7], [9_usize, 0]);
+    let options =
+        json!({"method": "exact", "background_indices": background, "sample_indices": explained});
+    let values = attributions(&explain(&record, &data, options).unwrap(), 0);
+    let hybrids = explained.iter().flat_map(|row| {
+        let of_mask = |mask: usize| background.map(|base| (mask, base));
+        let x = &x;
+        (0..1_usize << 7)
+            .flat_map(of_mask)
+            .map(move |(mask, base)| {
+                let cell =
+                    |column: usize| x[if mask >> column & 1 == 1 { *row } else { base }][column];
+                (0..7).map(cell).collect::<Vec<_>>()
+            })
+    });
+    let hybrids: Table = hybrids.collect();
+    let ids = (0..hybrids.len()).map(|at| format!("h{at:04}"));
+    let known = predict_pipeline(
+        &json!({"model": record, "x": hybrids, "sample_ids": ids.collect::<Vec<_>>()}),
+        &library(),
+        "hybrids",
+    );
+    let known: Table = read(&known.unwrap()["outputs"][0]["predictions"][0]["values"]);
+    let factorial = |count: u32| (1..=count).product::<u32>() as f64;
+    let expected = (0..2).map(|row| {
+        let value = |mask: usize| {
+            let first = (row * 128 + mask) * 3;
+            known[first..first + 3]
+                .iter()
+                .map(|own| own[0])
+                .sum::<f64>()
+                / 3.0
+        };
+        let shapley = |column: usize| {
+            let without = (0..128).filter(|mask| mask >> column & 1 == 0);
+            let share = without.map(|mask: usize| {
+                let size = mask.count_ones();
+                let weight = factorial(size) * factorial(6 - size) / factorial(7);
+                weight * (value(mask | 1 << column) - value(mask))
+            });
+            share.sum::<f64>()
+        };
+        (0..7).map(shapley).collect::<Vec<_>>()
+    });
+    same(&values, &expected.collect(), 1e-9);
+}
+
+/// A derivative answers far from every row for a spectrum with a step, and a notice says so.
+#[test]
+fn spectra_that_look_like_no_row_are_named() {
+    let mut data = data();
+    for (row, cells) in rows(&data).iter().enumerate() {
+        let level = 3.0 * row as f64;
+        let cells = cells.iter().map(|cell| cell / 100.0 + level);
+        data["dataset"]["sources"][0]["array"]["values"][row] = json!(cells.collect::<Vec<_>>());
+    }
+    let derivative =
+        json!({"class": SAVGOL, "params": {"window_length": 5, "polyorder": 2, "deriv": 1}});
+    let far = |steps: Value| {
+        let record = run(steps, &data).unwrap();
+        let answer = explain(&record, &data, json!({"method": "permutation"})).unwrap();
+        attributions(&answer, 0);
+        let warnings: Vec<String> = read(&answer["warnings"]);
+        warnings
+            .iter()
+            .any(|one| one.contains("none of your rows") && one.contains("`baseline`"))
+    };
+    let small =
+        step(r#"{"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1e-6}}}"#);
+    assert!(far(json!([derivative, small])));
+    assert!(!far(json!([step(RIDGE_STEP)])));
+}
+
 /// The probabilities are explained, one output for each class, under the names of the classes.
 #[test]
 fn a_classifier_explains_its_probabilities() {

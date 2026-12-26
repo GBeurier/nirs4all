@@ -7,6 +7,13 @@
   `pipelineTransform` in JavaScript and Octave, and the command `pipeline-transform`. The request `steps` of
   `results-read` describes the steps, and `fitted_step` of Python gives the fitted object of a step that
   Python runs.
+- `explain` warns when the hidden columns make spectra that no row looks like, as after SNV or a
+  derivative: it gives the range of the predictions there and on the rows. The values are the same.
+- The notice of `auto_transfer_preproc` names the chosen steps, also when the choice is no step.
+- A warning gives each class that only test rows have, with the number of these rows. A notice counts
+  the copies of `sample_augmentation` and of `copy_of`, which train and are not scored.
+- Python: `save_recipe` writes the objects of a recipe in words, as a run does, or names the step
+  that has no words. `{"model": {"_or_": [...]}}` takes operators that stand for several steps.
 - A stack of one model for each source runs when some samples lack a source, with
   `missing_source_policy: zero_with_indicator`. Each model learns from the samples that have its source.
 - `exclude`, `tag` and a branch by filter, tag or metadata can follow an augmentation: a copy follows the
