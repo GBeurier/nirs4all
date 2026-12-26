@@ -351,6 +351,16 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
                 assert!((asked[&row] - value).abs() < 1e-9, "{site} {row}");
             }
         }
+        // The rows of the result name the group as the data do.
+        let rows = |request| crate::read_results(&record["results"], &request).unwrap();
+        for site in ["A 1", "B", "Lot é"] {
+            let filters = json!({"branch_name": site, "fold_id": "avg"});
+            let found = rows(json!({"name": "query", "filters": filters}));
+            assert!(
+                found.len() == 2 && found[0]["branch_name"] == site,
+                "{site}"
+            );
+        }
         // One model alone answers when the new rows have one group.
         for row in &new[..3] {
             assert_eq!(ask_groups(&record, &[*row])[row], asked[row]);

@@ -59,7 +59,7 @@ class RunResultTest(unittest.TestCase):
         points = {series["color"]["category"]: sorted(series["y"]) for series in panel["series"]}
 
         def models(partition, category):
-            rows = self.result.filter_predictions(partition=partition)
+            rows = self.result.filter(partition=partition)
             return {(row["variant_id"], row["fold_id"]) for row in rows if sorted(row["y_pred"].ravel().tolist()) == points[category]}
 
         self.assertEqual(len(points["test"]), 4)
@@ -68,7 +68,7 @@ class RunResultTest(unittest.TestCase):
 
     def test_the_best_model_and_its_scores(self):
         result = self.result
-        test = result.filter_predictions(partition="test", fold_id="final")
+        test = result.filter(partition="test", fold_id="final")
         self.assertEqual(len(test), 1)
         self.assertAlmostEqual(result.best_score, rmse(test[0]), places=12)
         self.assertEqual(result.best_rmse, result.best_score)
@@ -81,9 +81,9 @@ class RunResultTest(unittest.TestCase):
         self.assertEqual(result.best["variant_id"], min(variants, key=variants.get))
         entry = result.models["ridge"]
         self.assertEqual((entry["cv_score"], entry["final_score"]), (result.cv_best_score, result.best_score))
-        self.assertEqual(test[0]["y_true"].shape, (4, 1))
+        self.assertEqual(test[0]["y_true"].shape, (4,))
         self.assertEqual(test[0]["sample_indices"].tolist(), [5, 11, 17, 23])
-        self.assertNotIn("y_pred", result.filter_predictions(partition="test", load_arrays=False)[0])
+        self.assertNotIn("y_pred", result.filter(partition="test", load_arrays=False)[0])
         self.assertEqual((result.predictions.get_datasets(), result.predictions.get_models()), (["wheat"], ["ridge"]))
         self.assertEqual(len(result.report()), 2)
         self.assertEqual((result.random_state["seed"], result.random_state["set_by"]), (5, "user"))
@@ -92,6 +92,13 @@ class RunResultTest(unittest.TestCase):
         self.assertEqual(result.validate(), {"valid": True, "issues": [], "nan_count": 0, "total_count": result.num_predictions})
         self.assertIn(f"rmse: {result.best_rmse:.4f}", result.summary())
         self.assertEqual(len(result.predictions.to_dataframe()), result.num_predictions)
+
+    def test_a_row_names_the_model_to_export(self):
+        best, other = self.result.top(2)
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(self.result.export(Path(folder) / "best.n4a", source=best).exists())
+            with self.assertRaisesRegex(ValueError, "has no final model of its own"):
+                self.result.export(Path(folder) / "other.n4a", source=other)
 
     def test_several_recipes_on_several_datasets(self):
         other = data()
@@ -114,9 +121,9 @@ class RunResultTest(unittest.TestCase):
 
     def test_predict_retrain_and_a_workspace(self):
         x = np.asarray(data()["dataset"]["sources"][0]["array"]["values"])[[5, 11, 17, 23]]
-        test = self.result.filter_predictions(partition="test", fold_id="final")[0]
+        test = self.result.filter(partition="test", fold_id="final")[0]
         block = self.result.predict(x)["outputs"][0]["predictions"][0]
-        np.testing.assert_allclose(block["values"], test["y_pred"], rtol=1e-12)
+        np.testing.assert_allclose(np.ravel(block["values"]), test["y_pred"], rtol=1e-12)
         again = self.result.retrain(data())
         self.assertAlmostEqual(again.best_score, self.result.best_score, places=12)
         with tempfile.TemporaryDirectory() as directory:

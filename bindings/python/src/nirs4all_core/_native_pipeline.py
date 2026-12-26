@@ -229,6 +229,9 @@ def run_pipelines(
     `run_pipeline` takes them. The answer has the runs of the first dataset first.
     ``n_jobs``, ``checkpoint`` and ``progress`` are those of `run_pipeline`. One checkpoint
     holds every run, and a task has ``pair``, the recipe and the dataset of its run.
+
+    The `values` of a source in a dataset record can be a float64 matrix of NumPy, which
+    crosses to the native library as it is.
     """
     from ._native import run_pipeline_json
 
@@ -239,7 +242,17 @@ def run_pipelines(
         **_run_options(n_jobs, checkpoint),
     }
     library, run_id = _library(methods_library_path), run_id or "run:pipeline:" + uuid4().hex
-    record = json.loads(run_pipeline_json(json.dumps(request), source_id, library, run_id, hosts, progress))
+    matrices: list[Any] = []
+
+    def named(value: Any) -> Any:
+        """The place of a matrix in `matrices`, where the text of the request has none."""
+        if getattr(value, "ndim", 0) != 2:
+            raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+        matrices.append(value)
+        return {"matrix": len(matrices) - 1}
+
+    text = json.dumps(request, default=named)
+    record = json.loads(run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices))
     return [NativePipeline._of(run, library, hosts) for run in record["runs"]]
 
 

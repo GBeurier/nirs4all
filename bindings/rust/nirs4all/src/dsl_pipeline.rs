@@ -52,6 +52,8 @@ struct Input {
     pipeline: DslTrainingRecipe,
     operands: Option<crate::methods::MethodsDatasetOperands>,
     folds: Option<Value>,
+    /// `holdout_train`: the final model does not learn from the validation rows of the only fold.
+    refit_scope: Option<RefitScope>,
     /// The file of the finished trials of `tuning`. A run that finds it continues them.
     search_checkpoint: Option<PathBuf>,
     /// Scores by sample beside the scores by row.
@@ -283,7 +285,8 @@ impl<'a> Operators<'a> {
                 }
             }
         }
-        if !operator.searched.is_empty() {
+        let searched = !operator.searched.is_empty();
+        if searched {
             let method = self.catalog.method(method_id)?;
             write_searched(operator.searched, method, params)?;
         }
@@ -304,6 +307,10 @@ impl<'a> Operators<'a> {
         single.admit(&self.catalog.manifest, self.target_names)?;
         let step = single.steps.remove(0);
         *params = step.bound_params(self.target_names)?;
+        // The values of a search are not known yet.
+        if !searched {
+            host::admit_operator(method_id, role, params)?;
+        }
         if operator.kind == NodeKind::Model && self.target_names.len() > 1 {
             if let Some(name) = &self.predicted {
                 let index = self.target_names.iter().position(|other| other == name);
@@ -860,6 +867,13 @@ fn fit_dsl_fields(
             );
         }
     }
+    if let Some(scope) = input.refit_scope {
+        let split = request.campaign.split_invocation.as_mut();
+        let listed = split.filter(|_| input.folds.is_some());
+        listed
+            .ok_or("`refit_scope` belongs beside `folds`")?
+            .refit_scope = scope;
+    }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]
@@ -910,6 +924,7 @@ fn fit_dsl_fields(
             task_type: &dataset.task_type,
             graph: &request.graph,
             rows: provider.dataset_rows(),
+            metadata: &features.dataset["dataset"]["metadata"],
             feature_count: provider.feature_count(),
             others: &others,
             class_names: class_names.unwrap_or_default(),

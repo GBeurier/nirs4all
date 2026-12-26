@@ -2909,10 +2909,55 @@ impl dag_ml_core::RuntimeController for HostOperator {
             })
     }
 }
+/// Write each matrix of the caller where the request names it.
+fn fill_matrices(
+    py: Python<'_>,
+    request: &mut serde_json::Value,
+    matrices: &[pyo3::buffer::PyBuffer<f64>],
+) -> PyResult<()> {
+    let invalid = pyo3::exceptions::PyValueError::new_err::<&str>;
+    let datasets = request
+        .get_mut("datasets")
+        .and_then(serde_json::Value::as_array_mut)
+        .into_iter()
+        .flatten();
+    let sources =
+        datasets.filter_map(|item| item.pointer_mut("/dataset/dataset/sources")?.as_array_mut());
+    for source in sources.flatten() {
+        let array = &mut source["array"];
+        let Some(number) = array["values"]["matrix"].as_u64() else {
+            continue;
+        };
+        let matrix = matrices.get(number as usize);
+        let matrix = matrix.ok_or_else(|| invalid("the request names an absent matrix"))?;
+        let [rows, columns] = matrix.shape() else {
+            return Err(invalid("a matrix has rows and columns"));
+        };
+        if array["shape"] != serde_json::json!([rows, columns]) || array["dtype"] != "float64" {
+            return Err(invalid(
+                "a matrix differs from the shape or the type of its source",
+            ));
+        }
+        let cells = matrix.to_vec(py)?;
+        let number =
+            |cell: &f64| serde_json::Number::from_f64(*cell).map(serde_json::Value::Number);
+        let row = |at: usize| {
+            let cells = cells[at * columns..(at + 1) * columns].iter();
+            cells.map(number).collect::<Option<serde_json::Value>>()
+        };
+        let values = (0..*rows).map(row).collect::<Option<serde_json::Value>>();
+        array["values"] =
+            values.ok_or_else(|| invalid("a matrix has a cell that is not finite"))?;
+    }
+    Ok(())
+}
+
 /// Execute the public IO-backed workflow without a CLI. `hosts` run the operators that
 /// Methods does not have, one for each language. `progress` receives each finished task.
+/// `matrices` are the sources whose `values` are `{"matrix": number}`, as rows of float64.
 #[pyfunction]
-#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None))]
+#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None, matrices=Vec::new()))]
+#[allow(clippy::too_many_arguments)]
 fn run_pipeline_json(
     py: Python<'_>,
     request: &str,
@@ -2921,8 +2966,10 @@ fn run_pipeline_json(
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
     progress: Option<Py<PyAny>>,
+    matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
 ) -> PyResult<String> {
-    let record = parse_strict_json(request, "pipeline request")?;
+    let mut record = parse_strict_json(request, "pipeline request")?;
+    fill_matrices(py, &mut record, &matrices)?;
     let output = crate::host::run_watched(py, hosts, progress, || {
         nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
     })?;

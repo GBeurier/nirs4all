@@ -130,6 +130,10 @@ class SklearnHost:
         if action in ("ask_trial", "report_trial", "tell_trial"):
             return json.dumps({"result": getattr(fitted, action.removesuffix("_trial"))(**call["params"])}), None
         if action == "describe":
+            if call["task"]["role"] is not None:  # The operator of a step, before any fit.
+                made = self._make(name, call["params"])
+                if hasattr(made, "_parameter_constraints"):
+                    made._validate_params()
             return json.dumps({"operator": self._describe(name)}), None
         if action == "release":
             self._fitted.pop(call["handle"], None)

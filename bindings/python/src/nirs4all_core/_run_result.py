@@ -16,14 +16,24 @@ _ARRAYS = ("y_true", "y_pred", "y_proba")
 
 
 def _row(row: dict[str, Any]) -> dict[str, Any]:
-    """Give the arrays of a row their shape."""
+    """Give the arrays of a row their shape. The values of one target are a vector."""
     if "y_pred" in row:
         import numpy as np
 
         for name in _ARRAYS:
             row[name] = np.asarray(row[name], dtype=float).reshape(row[f"{name}_shape"] or (0,))
+        for name in ("y_true", "y_pred"):
+            if row[name].shape[1:] == (1,):
+                row[name] = row[name][:, 0]
         row["sample_indices"] = np.asarray(row["sample_indices"], dtype=int)
     return row
+
+
+def _by_sample(column: bool | str | None, method: str = "mean", exclude_outliers: bool = False) -> dict[str, Any] | None:
+    """The request for one prediction for the rows of each sample."""
+    if not column:
+        return None
+    return {"column": None if column is True else column, "method": method, "exclude_outliers": exclude_outliers}
 
 
 class Predictions:
@@ -63,8 +73,8 @@ class Predictions:
     def filter_predictions(self, *, load_arrays: bool = True, **filters: str) -> list[dict[str, Any]]:
         """Rows that have every given value.
 
-        The names are `dataset`, `variant_id`, `model_name`, `partition`, `fold_id`,
-        `refit_context`, `sample_id` and `target_name`.
+        The names are `dataset`, `variant_id`, `model_name`, `branch_name`, `partition`,
+        `fold_id`, `refit_context`, `sample_id` and `target_name`.
         """
         return self._ask("query", filters=filters, arrays=load_arrays)
 
@@ -79,6 +89,9 @@ class Predictions:
         group_by: str | Sequence[str] = (),
         stack_inputs: bool = False,
         aggregated: bool = False,
+        by_repetition: bool | str | None = None,
+        repetition_method: str = "mean",
+        repetition_exclude_outliers: bool = False,
         load_arrays: bool = True,
         **filters: str,
     ) -> list[dict[str, Any]]:
@@ -87,7 +100,10 @@ class Predictions:
         `score_scope` is `cv` for one row per model (its average over the folds), `folds`
         for the single folds, or `refit` for the refitted models. The direction comes
         from the metric. With `group_by`, `n` rows for each value of these fields.
-        `aggregated` ranks the scores by sample of a run with `aggregate`.
+        `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
+        makes these scores now: `True` joins the repetitions that the dataset declares, and a
+        name joins the rows with one value in this metadata column. `repetition_method` is
+        `mean`, `median` or `vote`.
         """
         return self._ask(
             "top",
@@ -99,6 +115,7 @@ class Predictions:
             group_by=[group_by] if isinstance(group_by, str) else list(group_by),
             stack_inputs=stack_inputs,
             aggregated=aggregated,
+            aggregate=_by_sample(by_repetition, repetition_method, repetition_exclude_outliers),
             arrays=load_arrays,
             filters=filters,
         )
@@ -178,6 +195,11 @@ class RunResult:
         return self.pipelines[0] if len(self.pipelines) == 1 else self._runs[self.best["run_id"]]
 
     @property
+    def runs(self) -> list[RunResult]:
+        """One result for each recipe on each dataset, in the order of the call."""
+        return [RunResult(run) for run in self.pipelines]
+
+    @property
     def per_dataset(self) -> dict[str, RunResult]:
         """The result of each dataset, by its name."""
         found: dict[str, list[NativePipeline]] = {}
@@ -198,9 +220,15 @@ class RunResult:
         """See `Predictions.top`."""
         return self.predictions.top(n, **options)
 
-    def filter_predictions(self, **filters: Any) -> list[dict[str, Any]]:
+    def filter(self, **filters: Any) -> list[dict[str, Any]]:
         """See `Predictions.filter_predictions`."""
         return self.predictions.filter_predictions(**filters)
+
+    def get_datasets(self) -> list[str]:
+        return self.predictions.get_datasets()
+
+    def get_models(self) -> list[str]:
+        return self.predictions.get_models()
 
     @property
     def num_predictions(self) -> int:
@@ -317,7 +345,7 @@ class RunResult:
 
     def validate(self, *, raise_on_failure: bool = True) -> dict[str, Any]:
         """Look for runs without predictions and for scores that are not numbers."""
-        rows = self.filter_predictions(load_arrays=False)
+        rows = self.filter(load_arrays=False)
         broken = sum(any(math.isnan(score or 0.0) for part in row["scores"].values() for score in part.values()) for row in rows)
         issues = [] if rows else ["no predictions"]
         issues += [f"{broken} of {len(rows)} predictions have a score that is not a number"] if broken else []
@@ -353,9 +381,25 @@ class RunResult:
     def retrain(self, data: Any, **options: Any) -> RunResult:
         return RunResult(self.pipeline.retrain(data, **options))
 
-    def export(self, path: str | Path) -> Path:
-        """Write the model: see `NativePipeline.export`."""
-        return self.pipeline.export(path)
+    def model_of(self, row: Mapping[str, Any]) -> NativePipeline:
+        """The final model of the pipeline that `row` names."""
+        for run in self.pipelines:
+            if run._record["results"]["manifest"]["run_id"] != row["run_id"]:
+                continue
+            for model in run.refits:
+                outcome = model._record["training_outcome"]
+                output = outcome["outputs"][0]["binding"]["node_id"]
+                if (outcome["selected_variant_id"], output) == (row["variant_id"], row["model_id"]):
+                    return model
+        raise ValueError(
+            f"`{row['model_name']}` of this row has no final model of its own. A run refits its best pipeline, "
+            "and several with `refit={'top_k': 3}`."
+        )
+
+    def export(self, path: str | Path, source: Mapping[str, Any] | None = None) -> Path:
+        """Write the model of `source`, a row of this result, else the best one: see `NativePipeline.export`."""
+        model = self.pipeline if source is None else self.model_of(source)
+        return model.export(path)
 
     def save(self, path: str | Path) -> dict[str, Any]:
         """Save the results and the model of `best` as an experiment, which a workspace imports."""

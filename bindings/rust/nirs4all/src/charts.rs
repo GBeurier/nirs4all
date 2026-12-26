@@ -145,6 +145,8 @@ pub struct ChartOptions {
     pub aggregate: Option<String>,
     /// Bars of the histogram: 20 by default.
     pub bins: Option<usize>,
+    /// Shows one prediction for the rows of each sample.
+    pub by_sample: Option<crate::results_read::BySample>,
 }
 
 /// A chart name with its options and its source: `result` is the answer of a pipeline run or of
@@ -163,7 +165,11 @@ pub struct ChartRequest {
 
 /// Describe one chart. Bins, means and quantiles need a configured Methods runtime.
 pub fn describe(request: &ChartRequest) -> Result<Chart> {
-    let (options, result) = (&request.options, || predictions::read(&request.result));
+    let options = &request.options;
+    let result = || match &options.by_sample {
+        Some(by) => predictions::read(&request.result)?.by_sample(by),
+        None => predictions::read(&request.result),
+    };
     let mut chart = match request.chart.as_str() {
         "observed_predicted" => result()?.models(options, true, false),
         "residuals" => result()?.models(options, false, true),

@@ -146,6 +146,17 @@ impl ChartOptions {
 }
 
 impl Results {
+    /// The rows by sample in the place of the scored rows.
+    pub(super) fn by_sample(mut self, by: &crate::results_read::BySample) -> Result<Self> {
+        self.view = by.view(&self.view)?;
+        let rows = &mut self.view.predictions;
+        rows.retain(|row| row.aggregation.is_some());
+        for row in rows {
+            row.fold_id = row.fold_id.trim_end_matches("_agg").into();
+        }
+        Ok(self)
+    }
+
     pub(super) fn metric(&self, options: &ChartOptions) -> String {
         let class = self.view.predictions.iter().all(is_class);
         let default = if class { "balanced_accuracy" } else { "rmse" };
