@@ -90,7 +90,7 @@ SHAPES: dict[str, tuple[Callable[[], list[Any]], dict[str, Any]]] = {
     "grouped_scans": (lambda: [GroupKFold(3), _best(), NEAR], {"scans": True}),
     "methods_steps": (lambda: [CV, roles.SNV(), roles.OSC(), {"model": roles.PLSRegression(n_components=3)}], {}),
     "tuned_on_grouped_scans": (lambda: [GroupKFold(3), _best(), _tuned(eval_mode="mean")], {"scans": True}),
-    "tuned_by_methods": (lambda: [CV, _tuned(engine="n4m", approach="individual")], {}),
+    "tuned_by_methods": (lambda: [CV, _tuned(engine="n4m", approach="grouped")], {}),
     "tuned_after_two_filters": (lambda: [CV, {"exclude": [_outliers()["exclude"], roles.XOutlierFilter(method="mahalanobis", threshold=5.0, seed=0)], "mode": "any"}, _tuned(sampler="tpe")], {}),
     "sources_by_group": (lambda: [{"split": GroupKFold(3), "group_by": "site"}, {"branch": {"by_source": True, "steps": [StandardScaler(), _best(3)]}}, {"merge": {"sources": "concat"}}, NEAR], {"sources": True, "site": True}),
     "balanced_classes": (lambda: [BLOCKS, _noise(balance="y", ref_percentage=1.0, count=None), {"model": KNeighborsClassifier(1)}], {"classes": True}),

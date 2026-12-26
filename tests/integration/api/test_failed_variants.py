@@ -120,7 +120,7 @@ def test_a_range_names_its_parameter():
 
 
 def _by_source(choices):
-    """Each of the two sources has its own scaler: DAG-ML compares all pairs."""
+    """Each of the two sources has its own scaler, and its own model."""
     rng = np.random.default_rng(1)
     ids = [f"sample{index}" for index in range(24)]
     sources = {name: TensorSource(rng.normal(size=(24, 4)), ids, representation_id="tabular_numeric") for name in ("nir", "raman")}
@@ -135,7 +135,7 @@ def _by_source(choices):
 
 def test_a_choice_of_one_source_that_fails():
     result, (text,) = _by_source([FailingTransform(), StandardScaler(), MinMaxScaler()])
-    assert text.startswith("2 of 6 variants ")
+    assert text.startswith("1 of 5 variants ")  # Three for the first source, and two for the other one.
     assert _content(result) == _content(_by_source([StandardScaler(), MinMaxScaler()])[0])
 
 
