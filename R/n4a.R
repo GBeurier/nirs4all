@@ -27,8 +27,8 @@
       args <- c(args, paste0("--", gsub("_", "-", name, fixed = TRUE)),
                 as.character(flags[[name]]))
   }
-  status <- system2(core_cli, vapply(args, shQuote, character(1)),
-                    stdout = log, stderr = log)
+  status <- .nirs4all_with_own_r(system2(core_cli, vapply(args, shQuote, character(1)),
+                                         stdout = log, stderr = log))
   detail <- if (file.exists(log)) paste(readLines(log, warn = FALSE), collapse = "\n") else ""
   if (!identical(status, 0L) || !file.exists(output)) {
     if (grepl(paste0("unknown archive command: ", operation), detail, fixed = TRUE))

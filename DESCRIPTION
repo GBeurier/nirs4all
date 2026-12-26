@@ -34,7 +34,7 @@ URL: https://github.com/GBeurier/nirs4all-r
 BugReports: https://github.com/GBeurier/nirs4all-r/issues
 Depends: R (>= 4.1)
 Imports: digest, jsonlite, n4m (>= 1.11.0), stats, tools, utils, yaml
-Suggests: bit64, dagml (>= 0.13.0), dagmldata (>= 0.4.0), glmnet, mlr3,
+Suggests: bit64, dagml (>= 0.13.0), dagmldata (>= 0.4.0), glmnet, mixOmics, mlr3,
     nirs4alldatasets, nirs4allformats (>= 0.6.0), nirs4allio (>= 0.8.0),
     parsnip, pls, processx, prospectr, R6, ranger, recipes, rpart, testthat,
     torch, xgboost
