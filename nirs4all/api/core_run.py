@@ -8,14 +8,17 @@ run yet raises `UnsupportedRecipe`; an error in the request raises its own error
 from __future__ import annotations
 
 import json
+import os
 import re
 import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from weakref import WeakValueDictionary
 
+import n4m
 import numpy as np
-from nirs4all_core import RunResult, native_workspace, run_pipelines
+from nirs4all_core import NativePipeline, RunResult, native_workspace, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
 
@@ -37,6 +40,13 @@ RESERVED = {
     "sample_id", "observation_id", "origin_id", "input_origin_id", "group_id", "independent_unit_id", "repetition_id",
     "partition", "fold_id",
 }
+#: The runs of this process that somebody still holds, by the `run_id` of their rows.
+RUNS: WeakValueDictionary[str, NativePipeline] = WeakValueDictionary()
+
+
+def methods_library() -> str:
+    """The library of Methods: the one that the environment names, or the one of the package `n4m`."""
+    return os.environ.get("N4M_LIBRARY_PATH") or str(n4m.library_path())
 
 
 def run_on_core(
@@ -55,17 +65,37 @@ def run_on_core(
     Raises:
         UnsupportedRecipe: Core does not run this request yet.
     """
-    if asked := [option for option, value in (options or {}).items() if value is not None]:
+    options = dict(options or {})
+    tuning = options.pop("tuning", None)
+    if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run` yet.")
-    datasets = [one for data in datasets for one in _each(data)]
+    search = None
+    if tuning is not None:
+        from .core_tuning import Tuning
+
+        if len(pipelines) != 1 or len(datasets) != 1:
+            raise UnsupportedRecipe("`tuning` takes one recipe and one dataset.")
+        search = Tuning(pipelines[0], datasets[0], tuning)
+        pipelines = [search.steps]
     host = PythonHost()
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit, charts=charts) for pipeline in pipelines]
-    text = json.dumps(recipes)
-    records = [record_of(data, text) for data in datasets]
+    if search is not None:
+        recipes[0] |= host.recipe({"tuning": search.options()})
+        records = [search.record()]
+    else:
+        text = json.dumps(recipes)
+        records = [{"dataset": record_of(one, text)} for data in datasets for one in _each(data)]
     for position, record in enumerate(records):  # The results name a dataset, so two datasets have two names.
-        if any(record["dataset"]["name"] == other["dataset"]["name"] for other in records[:position]):
-            record["dataset"]["name"] += f"_{position + 1}"
-    result = RunResult(run_pipelines([{"dataset": record} for record in records], recipes, host=host))
+        inner = record["dataset"]["dataset"]
+        if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
+            inner["name"] += f"_{position + 1}"
+    runs = run_pipelines(records, recipes, host=host, methods_library_path=methods_library())
+    for run in runs:
+        manifest = run._record["results"]["manifest"]
+        RUNS[manifest["run_id"]] = run
+        for found in manifest["run"]["searches"] if search is not None else []:
+            search.rename(found)
+    result = RunResult(runs)
     for warning in result.warnings:
         warnings.warn(warning, UserWarning, stacklevel=2)
     for notice in result.notices:
@@ -143,9 +173,7 @@ def _spectra(data: SpectroDataset, parts: list[str], order: np.ndarray) -> tuple
     blocks = [np.asarray(data.x({"partition": part}, layout="2d", concat_source=True), dtype=float) for part in parts]
     if sum(map(len, blocks)) != len(order):
         raise UnsupportedRecipe("Core does not read a dataset that already has augmented or excluded rows.")
-    x = np.concatenate(blocks)[order]
-    if not np.isfinite(x).all():
-        raise UnsupportedRecipe("Core does not read features with missing values yet.")
+    x = finite(np.concatenate(blocks)[order])
     unit, headers = str(data.header_unit(0)), data.headers(0) or []
     if unit not in ("nm", "cm-1") or not data.header_unit_recorded(0) or len(headers) != x.shape[1]:
         return x, {}
@@ -156,6 +184,12 @@ def _spectra(data: SpectroDataset, parts: list[str], order: np.ndarray) -> tuple
     return x, {"axis_units": {"spectra": {"feature": unit}}, "axis_coordinates": {"spectra": {"feature": positions}}}
 
 
+def finite(x: np.ndarray) -> np.ndarray:
+    if not np.isfinite(x).all():
+        raise UnsupportedRecipe("Core does not read features with missing values yet.")
+    return x
+
+
 def _targets(data: SpectroDataset, parts: list[str], rows: list[int]) -> tuple[Any, str]:
     task = "classification" if data.is_classification else "regression"
     blocks = [np.asarray(data.y({"partition": part, "y": "raw" if data.is_classification else "numeric"})) for part in parts]
@@ -163,14 +197,18 @@ def _targets(data: SpectroDataset, parts: list[str], rows: list[int]) -> tuple[A
         return None, task
     if [len(block) for block in blocks] != rows:
         raise UnsupportedRecipe("Core does not read a partition without targets yet.")
-    y = np.concatenate(blocks)
+    return target_values(np.concatenate(blocks), data.is_classification), task
+
+
+def target_values(y: np.ndarray, classification: bool) -> np.ndarray:
+    """The targets as numbers, or the class labels as whole numbers or text."""
     y = y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y
     if y.dtype.kind == "f" and not np.isfinite(y).all():
         raise UnsupportedRecipe("Core does not read missing targets from Python yet.")
-    if data.is_classification:
-        numbers = y.dtype.kind in "biuf" and bool((y == np.round(y)).all())
-        return y.astype(int) if numbers else np.asarray(y.tolist(), dtype=str), task
-    return y.astype(float), task
+    if not classification:
+        return y.astype(float)
+    numbers = y.dtype.kind in "biuf" and bool((y == np.round(y)).all())
+    return y.astype(int) if numbers else np.asarray(y.tolist(), dtype=str)
 
 
 def _column(tables: list[DataFrame], name: str, order: np.ndarray) -> list[Any]:

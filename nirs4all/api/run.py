@@ -678,7 +678,8 @@ def run(
         workspace = options.pop("workspace_path", None) or get_active_workspace()
         try:
             return cast(RunResult, run_on_core(
-                _normalize_to_list(pipeline, _is_single_pipeline), _normalize_to_list(dataset, _is_single_dataset), options,
+                [pipeline] if tuning is not None else _normalize_to_list(pipeline, _is_single_pipeline),
+                [dataset] if tuning is not None else _normalize_to_list(dataset, _is_single_dataset), options,
                 name=name, random_state=random_state, refit=refit, charts=save_charts is not False or plots_visible,
                 workspace=Path(workspace) if save_artifacts else None,
             ))

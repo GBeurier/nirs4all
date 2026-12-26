@@ -165,7 +165,8 @@ def read(spec: Any, name: str | None = None, *, limits: Any = "unlimited") -> Sp
         if bands["unit"] is None:
             # Positions of columns without names are no wavelengths.
             made_up = bands["names"] is None and not bands["sample"]
-            source._header_mgr.set_headers([f"feature_{name}" for name in source.headers] if made_up else source.headers, unit=AssumedUnit("cm-1"))
+            headers = source.headers or []
+            source._header_mgr.set_headers([f"feature_{name}" for name in headers] if made_up else headers, unit=AssumedUnit("cm-1"))
     # The names of complete files are the headers of the dataset.
     if any(len(bands["kept"]) < bands["width"] or not bands["names"] or bands["sample"] for bands in training):
         dataset._removed_bands = training
