@@ -23,8 +23,9 @@ Pipeline steps in nirs4all can be plain operators (class or instance) or **dict-
 
 ## Words of the recipe language
 
-DAG-ML publishes this list and every SDK shows the same one. A supported word runs. A partial word
-has limits, which its text gives. A planned word is reserved and does not run. The arguments of
+DAG-ML publishes this list for every language. A run
+accepts a `supported` word. An `alias` is another spelling of a word, which its text names. Only the
+graph compiler of DAG-ML reads a `plan` word: a training recipe refuses it. The arguments of
 `run`, `calibrate`, `predict` and `robustness` are not words of a recipe: see
 {doc}`/reference/public_interfaces`.
 

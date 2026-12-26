@@ -658,8 +658,8 @@ tokens.
 
 ### nirs4all.get_keyword_registry()
 
-Return the words that a recipe can hold. DAG-ML publishes them, so every SDK gives
-the same list. Each entry has a `name`, a `place`, a `status` and a `text`.
+Return the words that a recipe can hold. DAG-ML publishes them for
+every language. Each entry has a `name`, a `place`, a `status` and a `text`.
 
 ```python
 words = nirs4all.get_keyword_registry()
