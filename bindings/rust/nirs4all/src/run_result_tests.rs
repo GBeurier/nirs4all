@@ -148,6 +148,31 @@ fn every_row_holds_the_samples_of_its_fold_and_partition_and_their_score() {
         .all(|model| model["steps"][0]["operator"] == SCALE));
 }
 
+/// The average of one fold is that fold, so its test score is the one of the rows beside it.
+/// The best model of a run without a refit reads this score.
+#[test]
+fn a_run_of_one_fold_without_a_refit_has_the_test_score_of_its_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    let ids = |rows: &[usize]| rows.iter().map(|row| format!("s{row}")).collect::<Vec<_>>();
+    let fold = json!({"fold_id": "f0", "train_sample_ids": ids(&[0, 1, 3, 4, 6]),
+        "validation_sample_ids": ids(&[7, 8, 9, 10])});
+    let dsl = json!([{"model": {"class": RIDGE, "params": {"alpha": 0.1}}}]);
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": false});
+    let record = json!({"dataset": data(), "pipeline": recipe, "folds": [fold]});
+    let record = run_pipeline(&record, "spectra", library.as_ref(), "run:one-fold").unwrap();
+    let results = stored(&record["results"]);
+    let tested = rmse(&rows(&results, json!({"fold_id": "f0", "partition": "test"}))[0]);
+    let held = rows(&results, json!({"partition": "val"}));
+    assert!(!held.is_empty());
+    for row in held {
+        assert_eq!(row["test_score"], json!(tested), "{}", row["fold_id"]);
+        assert_eq!(row["scores"]["test"]["rmse"], json!(tested));
+    }
+}
+
 #[test]
 fn a_run_says_its_random_state_who_set_it_and_the_seed_of_each_step() {
     if !crate::methods::test_runtime::available() {
