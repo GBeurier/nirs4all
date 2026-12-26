@@ -619,3 +619,55 @@ fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
     let merged = json!([dsl[0], {"merge": "auto"}]);
     assert_eq!(oof(&fit(merged, &data).unwrap()), oof(&record));
 }
+
+/// The blocks are the columns that each source has after its own steps.
+#[test]
+fn a_model_of_several_blocks_reads_one_for_each_source() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = |blocks: Value| {
+        let params = json!({"n_components": 2});
+        let mut step = json!({"class": "n4m:models.multiblock.mb_pls", "params": params});
+        if !blocks.is_null() {
+            step["params"]["fit_inputs"] = json!({"blocks": blocks});
+        }
+        json!({"model": step})
+    };
+    let snv = json!({"class": SNV});
+    let (data, hand) = (two(), prepared());
+    let expected = fit(json!([model(json!([3, 4]))]), &hand).unwrap();
+    let found = fit(json!([snv, model(Value::Null)]), &data).unwrap();
+    same(&found, &expected);
+    assert_ne!(
+        oof(&found),
+        oof(&fit(json!([model(json!([7]))]), &hand).unwrap())
+    );
+    let (found, expected) = (ask(&found, &data).unwrap(), ask(&expected, &hand).unwrap());
+    for i in 0..12 {
+        let [a, b] = [&found, &expected].map(|values| values[i][0].as_f64().unwrap());
+        assert!((a - b).abs() < 1e-9, "{a} != {b}");
+    }
+    // A step that learns other columns gives a block for each source too.
+    let pca = json!({"class": "n4m:preprocessing.feature_selection.flexible_pca", "params": {"n_components": 2}});
+    let learned = fit(json!([pca, model(Value::Null)]), &data).unwrap();
+    let same_sizes = fit(json!([pca, model(json!([2, 2]))]), &data).unwrap();
+    assert_eq!(oof(&learned), oof(&same_sizes));
+    let joined = json!([{"merge": {"sources": "concat"}}, pca, model(Value::Null)]);
+    let error = fit(joined, &data).unwrap_err();
+    assert!(error.contains("apply the step to each source"), "{error}");
+}
+
+/// Every branch prepares the sources for its own copy of the model.
+#[test]
+fn a_model_after_a_branch_reads_the_steps_of_each_source() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let [snv, scale] = [SNV, SCALE].map(|class| json!({"class": class}));
+    let shared = json!([{"branch": {"a": [snv], "b": [scale, snv]}}, ridge()]);
+    let record = fit(shared, &two()).unwrap();
+    let alone = [json!([snv, ridge()]), json!([scale, snv, ridge()])];
+    let alone = alone.map(|steps| oof(&fit(steps, &two()).unwrap()).remove(0));
+    assert_eq!(oof(&record), alone);
+}

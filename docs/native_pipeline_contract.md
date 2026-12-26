@@ -55,6 +55,9 @@ Core adds these rules:
 - `train_params` beside a model changes the parameters of every fit, and `refit_params`
   those of the final fit only. Example: `"refit_params": {"max_iter": 5000}`.
 - A method that requires `axis` reads the axis of the dataset when `fit_inputs` has none.
+- A model of several blocks, such as `models.multiblock.mb_pls`, reads one block for each
+  source, after the steps of this source. `{"fit_inputs": {"blocks": [50, 80]}}` gives the
+  number of columns of each block instead.
 - Every generated pipeline ends in a model for the task of the dataset. The
   dataset has one source.
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the

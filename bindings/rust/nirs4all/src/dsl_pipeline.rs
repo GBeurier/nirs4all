@@ -366,6 +366,20 @@ impl<'a> Operators<'a> {
                 }
             }
         }
+        // A model of several blocks reads one block from each source.
+        let method = self.catalog.method(method_id)?;
+        if method
+            .inputs
+            .get("blocks")
+            .is_some_and(|need| need == "required")
+        {
+            let inputs = params.entry(FIT_INPUTS.into()).or_insert_with(|| json!({}));
+            if let Value::Object(inputs) = inputs {
+                inputs
+                    .entry("blocks")
+                    .or_insert_with(|| json!({"source": true}));
+            }
+        }
         let searched = !operator.searched.is_empty();
         if searched {
             let method = self.catalog.method(method_id)?;

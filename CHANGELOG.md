@@ -13,6 +13,10 @@
   dataset has none, and the second one makes the folds of the others. The only fold of a file
   gives the test rows of a recipe without choices. See "Which rows validate" in the
   [contract](docs/native_pipeline_contract.md).
+- A model of several blocks, such as MB-PLS, reads one block for each source of the dataset, after
+  the steps of this source.
+- A model after a branch is copied into each branch, whatever the steps of the branches, also with
+  several sources. Before, only transforms of one source could precede it.
 - `merge: mean` counts every model of its branches once. A branch can have several models and can
   `exclude` rows that its models do not learn from.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
