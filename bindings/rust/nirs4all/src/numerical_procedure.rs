@@ -371,6 +371,7 @@ fn execute(
                 n_coalitions: *n_coalitions,
                 max_batch_rows: *max_batch_rows,
                 seed: *seed,
+                ..Default::default()
             };
             let r = explain::model_agnostic_shap(
                 &ctx,
