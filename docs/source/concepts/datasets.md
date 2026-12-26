@@ -15,17 +15,17 @@ At its simplest, a SpectroDataset is a bundle of arrays and indices:
 | **X**        | Feature matrix -- spectral data (samples x features)  |
 | **y**        | Target vector -- the values you want to predict       |
 | **metadata** | Sample-level information (IDs, groups, dates, etc.)   |
-| **folds**    | Cross-validation fold assignments (written by the splitter) |
+| **folds**    | Your own cross-validation folds, when you give some (`set_folds`) |
 
-Think of it as a smart DataFrame that knows about spectroscopy: it tracks
-signal types, wavelength headers, processing history, and sample identity.
+Think of it as a table that knows about spectroscopy: it holds signal types,
+wavelength headers and sample identity.
 
 ```
 SpectroDataset
   |-- X:  (200, 1050)   200 samples, 1050 wavelengths
-  |-- y:  (200,)         200 target values
+  |-- y:  (200, 1)       200 target values
   |-- metadata:          sample IDs, site labels, dates
-  |-- folds:             fold 0..4 train/val assignments
+  |-- folds:             none: the splitter of the recipe makes them
 ```
 
 ---
@@ -99,7 +99,7 @@ Source 1: chemical markers   (200, 20)
 Each source can have:
 - A different number of features (1050 wavelengths vs. 20 markers).
 - Different wavelength headers or column names.
-- Independent preprocessing chains.
+- An independent preprocessing in the recipe.
 
 Sources share the same samples and the same target vector. You can process
 them separately (using source-specific branches) and merge the results before
@@ -173,14 +173,14 @@ handling.
 
 ## Key Properties
 
-Once a SpectroDataset is loaded, it exposes several useful properties:
+Once a SpectroDataset is loaded, it exposes several useful readers:
 
-| Property             | Returns                                      |
+| Reader               | Returns                                      |
 |----------------------|----------------------------------------------|
-| `dataset.X`         | Feature matrix for the default source        |
-| `dataset.y`         | Target vector                                |
-| `dataset.n_samples` | Number of samples                            |
-| `dataset.n_features`| Number of features in the default source     |
+| `dataset.x()`       | Spectra, one row for each sample             |
+| `dataset.y()`       | Targets, one column for each target          |
+| `dataset.num_samples` | Number of samples                          |
+| `dataset.num_features` | Number of columns, or those of each source |
 | `dataset.task_type` | `REGRESSION`, `BINARY_CLASSIFICATION`, or `MULTICLASS_CLASSIFICATION` |
 | `dataset.signal_type()` | Signal type of a given source            |
 | `dataset.repetition_stats` | Repetition group statistics            |
