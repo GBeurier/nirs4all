@@ -18,7 +18,8 @@ import pickle
 import random
 import sys
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from enum import Enum
 from functools import cache
 from importlib import import_module, metadata
 from itertools import count
@@ -72,12 +73,20 @@ class SklearnHost:
 
     def _operator(self, value: Any) -> dict[str, Any]:
         """An object as its class and the parameters that differ from the defaults, or a TypeError."""
-        cls = type(value)
-        defaults, params = _defaults(cls), value.get_params(deep=False) if hasattr(value, "get_params") else getattr(value, "__dict__", {})
+        cls, estimator = type(value), hasattr(value, "get_params")
+        defaults, params = _defaults(cls), _params(value) if estimator else getattr(value, "__dict__", {})
         if self._find(self._name(cls)) is not cls or not defaults.keys() <= params.keys():
             raise TypeError(f"{cls.__qualname__} has no text")
-        params = {key: self._text(params[key]) for key, default in defaults.items() if params[key] is not default}
-        return {"class": f"python:{self._name(cls, _role(value))}", "params": params}
+        # A class such as those of LightGBM takes more parameters than it names, through `**kwargs`.
+        if estimator and not params.keys() <= defaults.keys():
+            with suppress(TypeError):  # A class with a required argument
+                defaults = {**_params(cls()), **defaults}
+        names = params if estimator else defaults
+        params = {key: self._text(params[key]) for key in names if key not in defaults or params[key] is not defaults[key]}
+        name = self._name(cls, _role(value))
+        if estimator and _lost(self._make(name, params), value):
+            raise TypeError(f"the parameters of {cls.__qualname__} do not hold all its settings")
+        return {"class": f"python:{name}", "params": params}
 
     def _text(self, value: Any) -> Any:
         """A parameter as JSON, which `_read` reads back with the same types, or a TypeError."""
@@ -203,7 +212,7 @@ class SklearnHost:
         else:
             from sklearn.base import clone
 
-            made = clone(found, safe=False)
+            made = _restore(clone(found, safe=False), found)
         for key, item in values.items():
             # `cfg__depth` is a parameter of the object `cfg`, or an entry of this dictionary.
             outer, _, inner = key.partition("__")
@@ -271,7 +280,53 @@ def _defaults(cls: type) -> dict[str, Any]:
     return {item.name: None if item.default is item.empty else item.default for item in found}
 
 
+def _params(estimator: Any) -> dict[str, Any]:
+    try:
+        return dict(estimator.get_params(deep=False))
+    except AttributeError as error:
+        cls, name = type(estimator).__qualname__, error.name
+        raise ValueError(f"{cls} does not keep its argument {name!r}, so a run cannot copy it. Write self.{name} = {name}") from error
+
+
+def _lost(made: Any, held: Any) -> dict[str, Any]:
+    """The settings of `held` that `made` does not have. A name that ends in ``_`` comes from a fit."""
+    settings = {key: item for key, item in getattr(held, "__dict__", {}).items() if not key.startswith("_") and not key.endswith("_")}
+    own = getattr(made, "__dict__", {})
+    return {key: item for key, item in settings.items() if key not in own or not _same(own[key], item)}
+
+
+def _same(made: Any, held: Any) -> bool:
+    if isinstance(made, dict) and isinstance(held, dict):
+        return made.keys() == held.keys() and all(_same(item, held[key]) for key, item in made.items())
+    if isinstance(made, (list, tuple)) and type(made) is type(held):
+        return len(made) == len(held) and all(map(_same, made, held))
+    if hasattr(made, "get_params"):
+        return type(made) is type(held) and not _lost(made, held)
+    try:
+        return bool(made is held or made == held or (made != made and held != held))
+    except ValueError:  # Arrays
+        return pickle.dumps(made) == pickle.dumps(held)
+
+
+def _restore(made: Any, held: Any) -> Any:
+    """Give the settings of `held` to its clone, which only has those that `get_params` names."""
+    if isinstance(made, (list, tuple)) and type(made) is type(held):
+        for item, setting in zip(made, held, strict=False):
+            _restore(item, setting)
+    elif isinstance(made, dict) and isinstance(held, dict):
+        for key in made.keys() & held.keys():
+            _restore(made[key], held[key])
+    elif hasattr(made, "get_params"):
+        for key, setting in _lost(made, held).items():
+            _restore(vars(made).get(key), setting)
+            if key in _lost(made, held):
+                setattr(made, key, copy.deepcopy(setting))
+    return made
+
+
 def _is_json(value: Any) -> bool:
+    if isinstance(value, Enum):  # A whole number for `json`, and the operator can compare it by identity
+        return False
     try:
         return bool(json.loads(json.dumps(value)) == value)
     except (TypeError, ValueError):

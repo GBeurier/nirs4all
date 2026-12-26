@@ -87,6 +87,9 @@
 - An operator of a host may be a regressor and a classifier, as a neural network: the task of
   the dataset chooses, and each call of the host says the `role` of its step. With the
   capability `open_params`, a search may name a parameter that the operator does not list.
+- `SklearnHost` keeps every setting of an object: the parameters that its class takes through
+  `**kwargs` (LightGBM), those that it passes to its parent class, and the members of an `Enum`.
+  They were lost without a message, and the run used the defaults.
 - `SklearnHost` writes tuples and nested operators in the recipe, so a new session retrains
   `make_pipeline(PCA(2), Ridge())`.
 - `refit: false` ends a recipe run after the cross-validation: `results` holds the scores

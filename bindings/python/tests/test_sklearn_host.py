@@ -4,6 +4,7 @@
 import copy
 import json
 import os
+from enum import IntEnum
 from pathlib import Path
 
 import numpy as np
@@ -244,6 +245,84 @@ def test_a_number_keeps_its_type():
     assert len(generated.outcome["oof_averages"]) >= 1
 
 
+class Bent(TransformerMixin, BaseEstimator):
+    """Named arguments, and one that goes to the parent class."""
+
+    def __init__(self, power=1.0):
+        self.power = power
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return X**self.power
+
+
+class PassedOn(Bent):
+    def __init__(self, label="a", **kwargs):
+        super().__init__(**kwargs)
+        self.label = label
+
+
+class KeptTogether(Bent):
+    def __init__(self, label="a", **kwargs):
+        self.label, self.kwargs = label, kwargs
+
+    def transform(self, X):
+        return X ** self.kwargs["power"]
+
+
+class OpenOptions(RegressorMixin, BaseEstimator):
+    """Its parameters are all in ``**options``, as many of LightGBM are."""
+
+    def __init__(self, **options):
+        self.options = options
+
+    def get_params(self, deep=True):
+        return {"alpha": 1.0, **self.options}
+
+    def fit(self, X, y):
+        self.model_ = Ridge(**self.get_params()).fit(X, y)
+        return self
+
+    def predict(self, X):
+        return self.model_.predict(X)
+
+
+class Power(IntEnum):
+    CUBE = 3
+
+
+class ByMember(Bent):
+    def transform(self, X):
+        return X**3 if self.power is Power.CUBE else X
+
+
+@pytest.mark.parametrize("place", ["alone", "pipeline"])
+@pytest.mark.parametrize("step", [PassedOn(power=3.0), KeptTogether(power=3.0), ByMember(Power.CUBE)], ids=lambda step: type(step).__name__)
+def test_no_setting_of_an_object_is_lost(step, place):
+    recipe = [step, Ridge(2.0)] if place == "alone" else [make_pipeline(step, Ridge(2.0))]
+    result = run_pipeline(RECORD, recipe, host=SklearnHost())
+    cubed = lambda: make_pipeline(FunctionTransformer(lambda x: x**3), Ridge(2.0))  # noqa: E731
+    np.testing.assert_allclose(held_out(result), by_hand(cubed), rtol=1e-9)
+    np.testing.assert_allclose(predicted(result, X), cubed().fit(X, Y).predict(X), rtol=1e-9)
+
+
+def test_parameters_that_a_class_takes_through_kwargs_are_used():
+    result = run_pipeline(RECORD, [OpenOptions(alpha=500.0)], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: Ridge(500.0)), rtol=1e-9)
+    assert SklearnHost().reference(OpenOptions(alpha=500.0))["params"] == {"alpha": 500.0}
+
+
+def test_an_argument_kept_under_another_name_is_refused():
+    class Renamed(Bent):
+        def __init__(self, power=1.0):
+            self.p = power
+
+    with pytest.raises(ValueError, match="Renamed does not keep its argument 'power'.*Write self.power = power"):
+        SklearnHost().reference(Renamed(3.0))
+
+
 def test_a_search_replaces_a_parameter_without_default():
     space = {"engine": "n4m", "n_trials": 3, "seed": 3, "model_params": {"max_depth": {"type": "int", "low": 1, "high": 4}}}
     result = run_pipeline(RECORD, pipeline=[{"model": DecisionTreeRegressor(random_state=1), "finetune_params": space}], host=SklearnHost())
@@ -332,7 +411,7 @@ def test_a_splitter_that_leaves_out_rows_tells_its_seed():
 def test_n4m_operators_are_written_for_core():
     roles = pytest.importorskip("n4m.roles")
     host = SklearnHost()
-    assert host.recipe(roles.SNV()) == {"class": "n4m:preprocessing.scatter.snv", "params": {}}
+    assert host.recipe(roles.SNV()) == "n4m:preprocessing.scatter.snv"
     result = run_pipeline(RECORD, [roles.SNV(), Ridge()], host=host)
     assert "n4m:" in json.dumps(host.recipe([roles.KennardStone(test_size=0.25)]))
     assert np.isfinite(held_out(result)).all()
