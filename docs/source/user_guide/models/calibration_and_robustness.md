@@ -64,6 +64,11 @@ them. With `classes=` and one probability for each class, it gives sets of class
 In a workspace, `save_workspace_calibrated_result("ws", calibration, conformal_id="leaves")` stores a
 calibration, and `load_workspace_calibrated_result("ws", "leaves")` reads it.
 
+To look for a model with narrow intervals, let the search rank by `mae`, then calibrate on rows that the search never used.
+The width at 90 % rests on a few of the largest errors, so it ranks the candidates with more chance: in simulations with
+normal and heavy-tailed errors, the models that it chose had on average slightly wider intervals than those that `mae` chose.
+The coverage itself cannot rank models: a calibration gives every model the coverage that you ask for.
+
 (planned-robustness-campaigns)=
 ## Robustness: change the spectra and measure again
 
