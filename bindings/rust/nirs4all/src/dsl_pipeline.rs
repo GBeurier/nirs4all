@@ -911,7 +911,9 @@ fn fit_dsl_fields(
     }
     applied_steps.extend(needs.split.iter().filter(|_| fold_file.is_some()).cloned());
     let one = fold_file.as_ref().is_some_and(|folds| folds.len() == 1);
-    if one && !needs.compares && !super::dsl_test_split::has_test_rows(&given) {
+    let final_model = input.pipeline.refit.top_k() > 0;
+    let tests = one && final_model && !needs.compares;
+    if tests && !super::dsl_test_split::has_test_rows(&given) {
         let told = super::dsl_test_split::hold_out_listed(given.to_mut(), &listed[0])?;
         notices.extend(told);
         fold_file = None;
