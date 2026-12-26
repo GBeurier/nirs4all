@@ -24,7 +24,7 @@ from nirs4all.data import SpectroDataset
 def test_feature_augmentation_resampler_receives_axis_and_replays(
     tmp_path, action: str, unit: str,
 ) -> None:
-    """The model reads the source columns beside the resampled ones. `axis_unit` is the unit of the new wavelengths."""
+    """The model reads the source columns beside the resampled ones, except with `replace`. `axis_unit` is the unit of the new wavelengths."""
 
     rng = np.random.default_rng(56)
     x = rng.normal(size=(20, 12))
@@ -45,7 +45,8 @@ def test_feature_augmentation_resampler_receives_axis_and_replays(
         KFold(2),
         {"model": Ridge()},
     ]
-    views = np.hstack([x, [np.interp(targets, wavelengths, row) for row in x]])
+    resampled = np.array([np.interp(targets, wavelengths, row) for row in x])
+    views = resampled if action == "replace" else np.hstack([x, resampled])
     held_out = cross_val_predict(Ridge(), views[:16], y[:16], cv=KFold(2))
     tested = Ridge().fit(views[:16], y[:16]).predict(views[16:])
     native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)

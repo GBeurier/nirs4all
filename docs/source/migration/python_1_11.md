@@ -457,7 +457,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
 | `exclude` after `sample_augmentation` with `balance` | 19.36 | 20.42 | The same targets. The filter now judges your rows, and the copies follow them |
 | Synthetic rows that you add to a dataset | in the training score | no prediction | They train, but a training score is that of your own rows |
-| `feature_augmentation` with `"action": "replace"`, then `concat_transform` | 14.21 | 15.73 | The three actions gave one result. After `replace`, the next step does not change the raw spectra |
+| `feature_augmentation` of SNV, a derivative and a detrend with `"action": "replace"` | 12.51 | 12.63 | The raw spectra stayed beside the three views, and the three actions gave one result. `replace` now drops the earlier views, as its page said. Write `"add"` for the old result |
 | An `n4m` augmenter such as `LinearDrift`, without a seed | 1 random change | 1 for each row | All rows got the same change |
 | `{"exclude": [filter]}` after SNV | 4.51 | 4.81 | The filter judged the spectra before SNV. Place it before SNV for the old result |
 | Branches with a model, `{"merge": "features"}`, then a second model | 0.700 | 0.489 | The second model saw one branch at a time |

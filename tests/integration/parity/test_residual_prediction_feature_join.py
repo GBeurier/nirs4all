@@ -63,7 +63,7 @@ def test_residual_prediction_feature_join_without_splitter_uses_training_only_oo
     assert np.isfinite(native.cv_best_score)
     assert np.isfinite(native.best_rmse)
     dataset = DatasetConfigs(source).get_dataset_at(0)
-    val_rows = native.predictions.filter_predictions(partition="val")
+    val_rows = [row for row in native.predictions.filter_predictions(partition="val") if row["model_id"] == native.best["model_id"]]
     fold_rows = [row for row in val_rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
     assert len(fold_rows) == 2
     left, right = (set(row["sample_indices"]) for row in fold_rows)

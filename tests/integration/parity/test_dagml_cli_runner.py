@@ -949,7 +949,7 @@ def test_methods_step_before_concat_and_parameter_search_matches_independent_fit
 # single-source feature_augmentation to ONE `FeatureConcat` X-transform node (the augmentation
 # sub-transformers fit fold-train, applied fold-val/test — leakage-safe, like concat_transform):
 #   * extend/add → `[raw, op1(raw), …]` = FeatureConcat([None, op1, …]) (raw pass-through layer first),
-#   * replace    → `[raw, op1(raw), …]` = FeatureConcat([None, op1, …]) (legacy 2D materialization).
+#   * replace    → `[op1(raw), …]`: the earlier views leave.
 # The processing axis is a FEATURE axis (no new SAMPLE rows — distinct from sample_augmentation), so
 # sample-keying is preserved. Parity uses ROW-INDEPENDENT transforms (SNV / SavitzkyGolay derivative)
 # for exact, order-insensitive agreement. A later concat_transform is applied to
@@ -960,8 +960,7 @@ def test_methods_step_before_concat_and_parameter_search_matches_independent_fit
 
 @pytest.mark.parametrize("action", ["add", "replace", "extend"])
 def test_feature_augmentation_then_concat_transform_matches_direct_fits_and_replays(tmp_path, action: str) -> None:
-    """The next step reads each active view alone. After `replace` the model still reads the raw spectra, which the next step leaves
-    as they are: SDK 1.10.0 transformed them too, so its three actions had the same score."""
+    """The next step reads each view alone, and `replace` drops the raw spectra. SDK 1.10.0 kept them: its three actions had the same score."""
     from scipy.signal import savgol_filter
 
     import nirs4all
@@ -983,7 +982,7 @@ def test_feature_augmentation_then_concat_transform_matches_direct_fits_and_repl
         def both(view: np.ndarray) -> np.ndarray:
             return np.hstack([snv(view), savgol_filter(view, 11, 2, deriv=1, axis=1)])
 
-        return np.hstack([x if action == "replace" else both(x), both(snv(x))])
+        return np.hstack([both(view) for view in ([snv(x)] if action == "replace" else [x, snv(x)])])
 
     dataset = DatasetConfigs(path).get_dataset_at(0)
     (x, y), (test_x, test_y) = ((np.asarray(dataset.x({"partition": part}, layout="2d"), dtype=float), np.asarray(dataset.y({"partition": part}), dtype=float).ravel()) for part in ("train", "test"))

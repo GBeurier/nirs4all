@@ -225,13 +225,13 @@ pipeline = [
 
 ### Two augmentations in a recipe
 
-| `action` | Each operator reads | The next steps change |
+| `action` | Each operator reads | The earlier views |
 | --- | --- | --- |
-| `"add"` (default) | every view | every view |
-| `"extend"` | the first view | every view |
-| `"replace"` | every view | the new views only |
+| `"add"` (default) | every view | stay |
+| `"extend"` | the first view | stay |
+| `"replace"` | every view | leave |
 
-The earlier views reach the model in the three cases. {doc}`/reference/nodes/feature_augmentation` has a worked example.
+{doc}`/reference/nodes/feature_augmentation` has a worked example.
 
 ---
 

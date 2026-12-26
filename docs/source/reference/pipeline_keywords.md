@@ -312,7 +312,7 @@ from n4m import roles
 |--------|---------------|-------------|
 | `"add"` (default) | Multiplicative + originals | Each operator runs on every active view. Earlier views are kept, and the next steps transform them too. |
 | `"extend"` | Linear | Each operator runs on the first view only. New views are added to the set. |
-| `"replace"` | Multiplicative | Each operator runs on every active view. Earlier views stay in the model input, but the next steps no longer change them. |
+| `"replace"` | Multiplicative | Each operator runs on every view, and the earlier views leave. `None` in the list keeps them. |
 
 **Example with `"extend"` (starting from raw_A):**
 ```

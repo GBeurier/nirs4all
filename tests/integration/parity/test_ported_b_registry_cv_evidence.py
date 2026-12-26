@@ -137,8 +137,7 @@ _CASES: dict[str, list[Any]] = {
     "tag_only_no_removal": _SNV_PLS,
     "preprocessing_explicit_keyword": _chains((_SNV, _MSC)),
     "preprocessing_force_layout_2d": _SNV_PLS,
-    # The raw spectra stay in front of the three views, also with action="replace".
-    "feature_augmentation_replace_three_views": [make_pipeline(make_union(FunctionTransformer(), _SNV(), _FD(), _DET()), _pls())],
+    "feature_augmentation_replace_three_views": [make_pipeline(make_union(_SNV(), _FD(), _DET()), _pls())],
     "branch_dup_two_way_merge_features": [make_pipeline(make_union(_SNV(), _MSC()), _pls(15))],
     "branch_separation_by_metadata_auto": _SNV_PLS,
     "generator_sample_seeded_alpha": _alphas(123, lambda rng: 10 ** rng.uniform(-4, 0)),
