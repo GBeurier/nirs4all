@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import NativePipeline, RunResult, SklearnHost, run_pipeline, write_recipe
+from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, run_pipeline, write_recipe
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
@@ -372,7 +372,7 @@ def with_a_missing_value(X):
     ("change", "step", "model"),
     [
         (without_the_last_row, r"Mapped` returned 7 rows for 8 in Transform", r"MappedModel` returned 3 rows for 4 in Predict"),
-        (with_a_missing_value, r"output of `python:.*Mapped` at step `transform:compat.0`.* non-finite value", r"`model:compat.0` emitted non-finite prediction values"),
+        (with_a_missing_value, r"Ridge` failed in Fit at step `model:compat.1`.*Input X contains NaN", r"`model:compat.0` emitted non-finite prediction values"),
     ],
 )
 def test_an_operator_that_loses_rows_or_values_is_refused_by_its_name(change, step, model):
@@ -825,20 +825,20 @@ def test_probabilities_that_are_not_finite_are_left_out_with_a_warning():
     assert "probabilities" in " ".join(result.outcome["warnings"])
 
 
-class Power(IntEnum):
+class Exponent(IntEnum):
     ONE = 1
     THREE = 3
 
 
 class PowerRidge(RegressorMixin, BaseEstimator):
-    """A ridge on a power of the features, which only a member of `Power` names."""
+    """A ridge on a power of the features, which only a member of `Exponent` names."""
 
-    def __init__(self, power=Power.ONE):
+    def __init__(self, power=Exponent.ONE):
         self.power = power
 
     def fit(self, x, y):
-        if not isinstance(self.power, Power):
-            raise TypeError(f"{self.power!r} is no member of Power")
+        if not isinstance(self.power, Exponent):
+            raise TypeError(f"{self.power!r} is no member of Exponent")
         self.model_ = Ridge().fit(x ** int(self.power), y)
         return self
 
@@ -847,11 +847,11 @@ class PowerRidge(RegressorMixin, BaseEstimator):
 
 
 def test_a_choice_between_the_members_of_an_enum_gives_them_to_the_model():
-    recipe = [{"model": {"class": PowerRidge, "params": {"power": {"_or_": [Power.ONE, Power.THREE]}}}}]
+    recipe = [{"model": {"class": PowerRidge, "params": {"power": {"_or_": [Exponent.ONE, Exponent.THREE]}}}}]
     text = json.dumps(write_recipe(recipe, SklearnHost().reference))
-    assert "Power.THREE" in text
+    assert "Exponent.THREE" in text
     result = run_pipeline(RECORD, recipe, host=SklearnHost())
-    rmse = {power: np.sqrt(np.mean((by_hand(lambda power=power: PowerRidge(power)) - Y[:12].ravel()) ** 2)) for power in Power}
+    rmse = {power: np.sqrt(np.mean((by_hand(lambda power=power: PowerRidge(power)) - Y[:12].ravel()) ** 2)) for power in Exponent}
     np.testing.assert_allclose(held_out(result), by_hand(lambda: PowerRidge(min(rmse, key=rmse.get))), rtol=0, atol=1e-12)
 
 
@@ -934,3 +934,10 @@ class TwiceItsArgument:
 def test_an_attribute_that_is_not_the_argument_is_kept():
     result = run_pipeline(RECORD, [TwiceItsArgument()], host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(lambda: Ridge(2.0)), rtol=1e-9)
+
+
+def test_a_calibration_reads_the_model_with_its_host():
+    result = run_pipeline(RECORD, [Ridge()], host=SklearnHost())
+    with pytest.warns(UserWarning, match="calibration samples were used to train or select this model"):
+        calibration = calibrate_pipeline(result, RECORD, coverages=0.5)
+    assert calibration["guarantee"] == "invalidated"

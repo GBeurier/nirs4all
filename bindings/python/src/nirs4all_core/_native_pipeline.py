@@ -326,10 +326,6 @@ def run_pipelines(
     return runs
 
 
-def _hosts(host: Any) -> list[Any]:
-    return list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
-
-
 def _run_options(n_jobs: int | None, checkpoint: str | Path | None, workspace: str | Path | None, results_path: str | Path | None = None) -> dict[str, Any]:
     paths = {"checkpoint": checkpoint, "workspace": workspace, "results_path": results_path}
     options = {"n_jobs": n_jobs} | {name: None if path is None else str(Path(path).resolve()) for name, path in paths.items()}
