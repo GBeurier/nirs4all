@@ -248,9 +248,8 @@ def test_spxy_holds_out_its_own_rows_for_a_classifier(cohort: Any, tmp_path: Pat
     np.testing.assert_array_equal(np.ravel(validation["y_pred"]), fitted.predict(x[validation["sample_indices"]]))
 
 
-@pytest.mark.xfail(raises=ValueError, strict=True, reason="a splitter after another splitter is refused by published 1.10.0 and by the current engine")
 def test_folds_after_a_declared_split_are_kept(cohort: Any, tmp_path: Path) -> None:
-    """The private engine of the 1.10.0 test suite trained on the last splitter. Published 1.10.0 refuses the pair."""
+    """The dataset has its own test rows, so the first of the two splitters has nothing to choose."""
     x, continuous = cohort
     y = (continuous > np.median(continuous)).astype(int)
     with _run([roles.SPXY(test_size=0.25), SHUFFLE, _forest()], x, y, tmp_path) as result:

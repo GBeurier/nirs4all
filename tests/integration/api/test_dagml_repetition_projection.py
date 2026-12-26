@@ -47,5 +47,5 @@ def test_file_holdout_cannot_split_a_repetition_group(tmp_path: Path) -> None:
     dataset.set_task_type("regression")
     fold = tmp_path / "holdout.json"
     fold.write_text(json.dumps([{"train": list(range(10)), "val": list(range(10, 20))}]), encoding="utf-8")
-    with pytest.raises(ValueError, match="the declared folds leak 10 of 10 samples or groups"):
+    with pytest.raises(ValueError, match="An origin cannot cross partitions or folds"):
         nirs4all.run([{"split": str(fold)}, Ridge()], dataset, workspace_path=tmp_path, save_charts=False, verbose=0)
