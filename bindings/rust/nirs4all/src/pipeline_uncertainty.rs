@@ -206,8 +206,8 @@ impl Points {
             Some(number) if number.fract() == 0.0 => json!(number as i64),
             _ => class.clone(),
         };
-        // The names of text classes are beside the numbers of the blocks.
-        let named = answer["class_labels"].as_array();
+        // The names of text classes are beside the numbers of the blocks, with `labels`.
+        let named = answer.get("labels").and(answer["class_labels"].as_array());
         let read = &answer["classification_probabilities"][0];
         if kind == Some("class_label") {
             let class = |row: &Value| match (named, row[0].as_f64()) {
