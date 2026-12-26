@@ -22,31 +22,11 @@ from .fit_influence import (
     FitInfluenceResolution,
     resolve_fit_influence,
 )
-
-# Parser utilities
-from .parsers import (
-    ConfigNormalizer,
-    normalize_config,
-)
 from .predictions import MergeReport, PredictionResult, PredictionResultsList, Predictions
 from .relation_replay_manifest import (
     RelationReplayManifest,
     RelationReplayManifestError,
     build_relation_replay_manifest,
-)
-
-# Schema types (Phase 1 - new in refactoring)
-from .schema import (
-    ColumnConfig,
-    ConfigValidator,
-    DatasetConfigSchema,
-    FileConfig,
-    LoadingParams,
-    PartitionConfig,
-    TaskType,
-    ValidationError,
-    ValidationResult,
-    ValidationWarning,
 )
 
 # Signal type management
@@ -85,20 +65,6 @@ __all__ = [
     "SignalTypeInput",
     "normalize_signal_type",
     "detect_signal_type",
-    # Schema (new)
-    "DatasetConfigSchema",
-    "FileConfig",
-    "ColumnConfig",
-    "PartitionConfig",
-    "LoadingParams",
-    "TaskType",
-    "ConfigValidator",
-    "ValidationResult",
-    "ValidationError",
-    "ValidationWarning",
-    # Parsers (new)
-    "ConfigNormalizer",
-    "normalize_config",
 ]
 
 
