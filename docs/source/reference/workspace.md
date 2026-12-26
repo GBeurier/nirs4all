@@ -198,7 +198,7 @@ with TemporaryDirectory() as directory:
         project, final["prediction_id"], trust_host_state=True,
         scenarios=[{"kind": "spectral_offset", "severity": 0.125}],
     )
-    assert audit.metadata["sample_ids"] == list(final["sample_ids"])
+    assert audit["reference"]["trained_samples"] == 0
 ```
 
 Rows are matched by observation ID in prediction order. For a dense

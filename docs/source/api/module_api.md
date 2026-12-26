@@ -449,8 +449,7 @@ result = nirs4all.predict(
     model,              # Trained model (prediction dict, bundle path, etc.)
     data,               # New data for prediction
     verbose=0,          # Verbosity level
-    all_predictions=False,  # Return all non-conformal prediction entries
-    coverage=None,      # Select materialized conformal interval coverage(s)
+    all_predictions=False,  # Return all prediction entries
     save_to_workspace=False,  # Publish prediction/evidence row to workspace
 )
 ```
@@ -462,8 +461,7 @@ result = nirs4all.predict(
 | `model` | `dict`, `str` or `Path` | Trained model as a prediction dict such as `result.best`, or a bundle path |
 | `data` | array, `dict`, path or dataset | New data for prediction |
 | `verbose` | `int` | Verbosity level |
-| `all_predictions` | `bool` | If True, return predictions from all CV folds/entries for non-conformal predictions. A model that keeps the final model only returns its prediction, with a warning. Contract of `predict(bundle, coverage=...)`, a call that this release refuses: With a conformal sidecar and `coverage=...`, only `all_predictions=False` is currently supported. |
-| `coverage` | `float \| list[float] \| None` | Select already-materialized conformal interval coverages for calibrated replayed-array results. It never recalibrates or creates a new guarantee. For model `.n4a` bundles carrying a conformal sidecar, use `predict_calibrated()`: invalid sidecars fail validation instead of falling back to uncalibrated prediction, including a sidecar whose non-empty calibrated prediction cohort is missing canonical physical `sample_ids`. |
+| `all_predictions` | `bool` | If True, return predictions from all CV folds/entries. A model that keeps the final model only returns its prediction, with a warning. |
 | `save_to_workspace` | `bool` | If True, publish the returned `PredictResult` through the workspace prediction store and add `workspace_prediction_id` to `result.metadata`. This writes prediction/evidence rows only; conformal artifacts remain owned by `save_workspace_calibrated_result(...)`. |
 
 **Returns:** `PredictResult` containing prediction values.
@@ -495,162 +493,27 @@ prediction_id = published.metadata["workspace_prediction_id"]
 
 ### nirs4all.calibrate()
 
-Fit or apply the current public split-conformal calibration surface.
+Prediction intervals with a known coverage, from labelled rows that the model never saw.
 
 ```python
-calibrated = nirs4all.calibrate(
-    calibration_data=(y_cal, y_cal_pred, calibration_sample_ids),
-    y_pred=y_pred,
-    prediction_sample_ids=prediction_sample_ids,
-    coverage=[0.9, 0.95],
-)
+calibration = nirs4all.calibrate("model.n4a", (X_cal, y_cal, cal_names), coverages=[0.9, 0.95])
+result = nirs4all.predict_calibrated(calibration, nirs4all.predict("model.n4a", {"X": X_new, "sample_ids": new_names}))
+result.interval(0.9)
 ```
 
-**Current scope:** replayed-array calibration evidence, explicit physical sample
-ids, selected dataset-backed calibration cohorts, verified filesystem/workspace
-persistence, and `.n4a` conformal result archives. Unsupported implicit splits
-and broad automatic predictor discovery fail closed.
-
-**Returns:** `CalibratedRunResult` by default, or `PredictResult` when
-`as_predict_result=True`.
-
-Related helpers:
-
-- `nirs4all.predict_calibrated(...)` applies an existing conformal calibrator to
-  new already-computed point predictions.
-- `nirs4all.conformal_metrics(...)` computes empirical observed coverage,
-  interval width and interval score diagnostics.
-- `nirs4all.load_workspace_calibrated_predict_result(...)` loads a workspace
-  conformal result directly as `PredictResult`, preserving intervals,
-  `calibrated_result_fingerprint`, `calibration_replay_source`, and
-  `tuning_calibration_source` for bindings and notebooks.
-- `nirs4all.load_workspace_predict_result(...)` loads one workspace prediction
-  row directly as `PredictResult`, preserving arrays, sample ids, model
-  metadata and replay provenance when the workspace stores them.
-- `nirs4all.load_workspace_predict_results(...)` performs the same conversion
-  for all matching workspace prediction rows, optionally filtered by dataset.
-- `nirs4all.save_workspace_predict_result(...)` persists a `PredictResult`
-  back into the workspace prediction store, including row-aligned executable
-  `X`/`spectra` evidence and `result_metadata` for later robustness replay.
-  `nirs4all.predict(..., save_to_workspace=True, workspace_result_metadata=...)`
-  is the direct prediction-time shortcut for the same publisher.
-- `nirs4all.robustness_from_workspace_prediction(...)` loads one workspace
-  prediction as `PredictResult`, lets `robustness()` consume any executable
-  `X`/`spectra` + `predictor_bundle` evidence already stored on the row, and
-  can persist the report back to the workspace linked to that prediction id.
-- `nirs4all.load_calibrated_result(...)`,
-  `nirs4all.export_calibrated_result(...)`, and
-  `nirs4all.attach_calibrated_result_to_bundle(...)` handle local conformal
-  artifacts.
+**Returns:** the calibration record of Nirs4all Core, a dictionary. `calibrate_predictions` makes it from predictions
+alone, and `conformal_metrics` measures the coverage and the width on measured samples.
 
 ### nirs4all.robustness()
 
-Create an audit-only robustness/generalization report for already replayed
-prediction cohorts.
+The errors of a model on changed spectra.
 
 ```python
-report = nirs4all.robustness(
-    calibrated,
-    y_true=y_observed,
-    scenarios=[nirs4all.RobustnessScenarioSpec(kind="observed")],
-    slice_by=["instrument"],
-    metadata={"instrument": instrument_ids},
-    workspace_path="workspace/",
-    workspace_robustness_id="external-audit",
-    workspace_name="External robustness audit",
-)
-report.save_json("robustness-report.json")
-report.save_html("robustness-report.html")
-report.save_summary("robustness-summary.json")
-report.save_artifacts("robustness-artifacts")
-summary_schema = nirs4all.get_robustness_summary_schema()
-summary_schema_json = nirs4all.robustness_summary_schema_json()
-verified_bundle = nirs4all.RobustnessReport.load_artifacts("robustness-artifacts")
-
-# Native tuning summaries use the same lightweight publication pattern:
-tuning_summary = result.tuning_result.summary_artifact()
-tuning_schema = nirs4all.get_tuning_summary_schema()
-tuning_schema_json = nirs4all.tuning_summary_schema_json()
-tuning_space_schema = nirs4all.get_tuning_space_schema()
-tuning_space_schema_json = nirs4all.tuning_space_schema_json()
-result.tuning_result.save_summary("tuning-summary.json")
-
-# Equivalent convenience syntax on public result containers:
-same_report_from_result = calibrated.robustness(y_true=y_observed)
-same_report_from_prediction = prediction.robustness(y_true=y_observed)
-same_report_from_workspace_prediction = nirs4all.robustness_from_workspace_prediction(
-    "workspace/",
-    "pred-001",
-    y_true=y_observed,
-    scenarios=[{"kind": "spectral_offset", "severity": 0.01}],
-    save_to_workspace=True,
-    workspace_robustness_id="pred-001-spectral-audit",
-)
-
-robustness_id = nirs4all.save_workspace_robustness_report(
-    "workspace/",
-    report,
-    robustness_id="external-audit-copy",
-    name="External robustness audit",
-)
-same_report = nirs4all.load_workspace_robustness_report("workspace/", "external-audit")
+report = nirs4all.robustness("model.n4a", (X_new, y_new, names), scenarios=[{"kind": "spectral_offset", "severity": 0.01}])
+nirs4all.robustness_rows(report)
 ```
 
-A verified report can be published again without re-running the audit:
-
-```python
-report = nirs4all.RobustnessReport.load_json("robustness-report.json")
-report.save_markdown("robustness-report.md")
-report.save_summary("robustness-summary.json")
-report.save_html("robustness-report.html")
-report.save_parquet("robustness-report.parquet")
-report.save_artifacts("robustness-artifacts/")
-
-nirs4all.RobustnessReport.load_artifacts("robustness-artifacts/").save_markdown("reviewed-report.md")
-nirs4all.load_workspace_robustness_report("workspace/", "external-audit").save_html("external-audit.html")
-```
-
-`nirs4all workspace-records --workspace workspace --profile nirs4all.python.robustness-result.v1`
-lists the reports of a workspace.
-
-`nirs4all.robustness_from_workspace_prediction(...)` audits a stored prediction with its
-observed targets, and can save the report in the workspace.
-
-**Current scope:** frozen prediction audits, deterministic post-prediction
-stress cells, optional spectral-noise replay with an explicit predictor, point
-metrics, conformal diagnostics, slices, degradation rows, worst slices, and
-deterministic JSON/Markdown/HTML/Parquet exports. It does not refit or renew a
-conformal guarantee.
-
-`nirs4all.ROBUSTNESS_MODES` lists the reserved mode vocabulary:
-`clean_frozen`, `matched_recalibration`, and `structural_refit`.
-`nirs4all.ROBUSTNESS_EXECUTABLE_MODES` currently contains only
-`clean_frozen`; the other modes are reserved and fail closed until their
-matched recalibration/refit protocols are implemented.
-
-`scenarios` accepts `RobustnessScenarioSpec` helpers or equivalent mappings.
-The supported scenario `kind` values are `observed`, `prediction_bias`,
-`prediction_noise`, `spectral_noise`, `spectral_offset`, `spectral_scale`,
-`spectral_slope`, and `spectral_shift`; `distribution` is currently
-accepted only for `prediction_noise` and `spectral_noise`: `"normal"` or
-`"uniform"`. Spectral replay scenarios require explicit `X=`
-and exactly one frozen replay source: an in-memory `predictor=` or a saved
-`predictor_bundle=` path. The bundle path is replayed through public
-`nirs4all.predict(model=predictor_bundle, data={"X": X, "sample_ids": ...},
-all_predictions=False)` without refit or recalibration.
-Spectral reports record `metadata["spectral_replay"]` with the replay source,
-bundle path for saved-bundle replay, route, and sample-id forwarding status.
-`RobustnessReport.summary_artifact()` carries the same `spectral_replay` block
-when present so UI/CI consumers can audit replay provenance without loading the
-full report.
-`nirs4all.ROBUSTNESS_SCENARIO_KINDS` exposes the same ordered vocabulary for
-Python tooling, bindings and Studio forms, and matches the report
-metadata. `nirs4all.ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS` lists the
-scenario kinds that accept `distribution`, and
-`nirs4all.ROBUSTNESS_SCENARIO_DISTRIBUTIONS` lists the accepted distribution
-tokens.
-
-**Returns:** `RobustnessReport`.
+**Returns:** the report of Nirs4all Core, a dictionary. {doc}`/user_guide/models/calibration_and_robustness` explains the options of both functions.
 
 ### nirs4all.get_keyword_registry()
 
@@ -668,8 +531,7 @@ The command line writes the same list:
 nirs4all recipe-keywords --output keyword-registry.json
 ```
 
-The HTML documentation publishes it as `_static/keyword-registry.json`, beside
-`_static/robustness-summary.schema.json`.
+The HTML documentation publishes it as `_static/keyword-registry.json`.
 
 ### Native tuning helpers
 
@@ -703,12 +565,6 @@ lower-level `tune_single_estimator(...)` helper. Typed helpers are exported from
 - `FINETUNE_ENGINE_ALIASES`
 - `FINETUNE_SAMPLER_KEY_ALIASES`
 - `FINETUNE_EVAL_MODE_ALIASES`
-- `CONFORMAL_CALIBRATION_METHODS`
-- `CONFORMAL_CALIBRATION_UNITS`
-- `CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES`
-- `CONFORMAL_MULTI_TARGET_POLICIES`
-- `ConformalCalibrationData`
-- `ConformalMethod`
 - `TuningEngine`
 - `TuningDirection`
 - `FinetuneEngine`
@@ -723,39 +579,14 @@ lower-level `tune_single_estimator(...)` helper. Typed helpers are exported from
 - `TunedSingleEstimatorConformalResult`
 - `TuningResult`
 - `TrialResult`
-- `ConformalMultiTarget`
-- `ConformalUnit`
-- `RobustnessScenarioSpec`
-- `ROBUSTNESS_EXECUTABLE_MODES`
-- `ROBUSTNESS_MODES`
-- `ROBUSTNESS_SCENARIO_DISTRIBUTIONS`
-- `ROBUSTNESS_SCENARIO_KINDS`
-- `ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS`
-- `RobustnessMode`
-- `RobustnessScenarioDistribution`
-- `RobustnessScenarioKind`
 
 `NativeTuning(..., force_params={...})` is part of the deterministic tuning
 contract. It enqueues an explicit first optimizer trial with public decoded
 parameter values whose keys must be present in `space`; changing it can change
 the selected predictor and therefore stale any previous calibration.
 
-When calibration is requested through `run(tuning=..., calibration=...)` or
-`tune_single_estimator(..., calibration=...)`, the return value is
-`TunedSingleEstimatorConformalResult`. It keeps the tuned `RunResult` in
-`result.run` and the calibrated `PredictResult` or `CalibratedRunResult` in
-`result.calibrated`, but routine access does not require reaching into those
-fields:
-
-```python
-print(result.tuning_best_params)
-interval_90 = result.interval(0.9)
-metrics = result.metrics(y_true_prediction)
-report = result.robustness(y_true=y_true_prediction)
-```
-
-Those accessors delegate to the existing tuned run and calibrated result. They
-do not refit, recalibrate, recompute intervals, or infer a new guarantee.
+With `calibration`, the return value is a `TunedSingleEstimatorConformalResult`: `run` is the tuned `RunResult`,
+`calibration` is the record of the calibration, and `prediction` is the `PredictResult` with the intervals.
 
 See {doc}`/user_guide/models/native_tuning_conformal` for the supported syntax,
 keywords, guarantee metadata and current fail-closed boundaries.

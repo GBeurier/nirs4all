@@ -19,7 +19,7 @@ Keep an experiment notebook with inputs, recipe, split, figure and conclusion. W
 | Partial cohorts and late fusion | {doc}`/user_guide/data/multimodal_late_partial` | Source/target masks and held-out meta-model inputs |
 | Native R/Octave host workflow | {doc}`/user_guide/data/octave_multimodal` | Host artifact manifests, native scores and fresh-process replay |
 | Optimize, resume, refit and export | {doc}`/user_guide/models/native_pls_fold_hpo` and {doc}`/user_guide/models/structural_hpo` | Search contract, parent/checkpoint identity and refit state |
-| Conformal intervals | {doc}`/user_guide/models/native_tuning_conformal` | Calibration cohort, calibrator and observed coverage |
+| Conformal intervals | {doc}`/user_guide/models/calibration_and_robustness` | Calibration cohort, calibrator and observed coverage |
 | Reuse/deploy a selected model | {doc}`/examples/user/deployment` | Frozen input schema and portable/host-specific artifact profile |
 | Native pipeline, Python experiment workspace and browser/CPU transport | {doc}`interop` | Profile/version, masks, native state, workspace snapshot and closeable sessions |
 
@@ -326,7 +326,7 @@ calling it a resume compromises the comparison. Nested evaluation may be
 needed to estimate the performance of the whole selection procedure; winning
 CV scores alone are optimistically selected estimates.
 
-Then follow {doc}`/user_guide/models/native_tuning_conformal` on disjoint
+Then follow {doc}`/user_guide/models/calibration_and_robustness` on disjoint
 calibration/test cohorts. Measure coverage and interval width on held-out data,
 with target units and cohort provenance in the figure caption.
 

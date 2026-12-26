@@ -19,7 +19,6 @@ nirs4all.predict(
     all_predictions=False,
     session=None,
     verbose=0,
-    coverage=None,      # Select already-materialized conformal intervals
     save_to_workspace=False,
     workspace_metadata=None,
     workspace_result_metadata=None,
@@ -31,20 +30,14 @@ Main prediction paths:
 
 - **Store-based** (preferred): pass `chain_id` to replay a stored chain directly from the workspace.
 - **Model-based**: pass `model` (bundle path, prediction dict, or config path).
-- **Calibrated replayed-array**: pass a `CalibratedRunResult` or conformal result archive as `model`, plus `data={"y_pred": ..., "sample_ids": ...}`.
-- **Attached conformal model bundle**: `predict()` gives the points of a model `.n4a` bundle carrying a conformal sidecar, and refuses `coverage=...`. Give the points to `nirs4all.predict_calibrated(bundle, y_pred=..., prediction_sample_ids=...)` to get the intervals.
 
-`coverage` accepts one finite coverage or a non-empty list of finite, unique coverages that were materialized during calibration. It selects existing intervals and updates `conformal_guarantee_status`; it does not fit a new calibrator. `predict_calibrated()` validates the sidecar of a bundle.
-
-The contract of the direct call `predict(bundle, coverage=...)`, which this release refuses, is: `all_predictions=True` remains fail-closed until every returned prediction entry can carry calibrated identity mapping. If a model bundle contains an invalid `conformal/` sidecar, prediction fails validation instead of falling back to an uncalibrated path. A structurally complete sidecar whose `calibrated_result.json` has non-empty predictions but no canonical physical `sample_ids` is also rejected before the raw model prediction runs.
+For prediction intervals, give the result to `nirs4all.predict_calibrated`: see {doc}`/user_guide/models/calibration_and_robustness`.
 
 `save_to_workspace=True` publishes the returned prediction through
 `nirs4all.save_workspace_predict_result(...)`, adds
 `workspace_prediction_id` to `result.metadata`, and stores optional
 `workspace_metadata` / `workspace_result_metadata` alongside row-aligned
-executable `X` when it is available from `data`. It publishes prediction
-evidence only; conformal result artifacts and interval guarantees remain owned
-by `save_workspace_calibrated_result(...)`.
+executable `X` when it is available from `data`.
 
 `model` and `chain_id` are mutually exclusive.
 
@@ -175,7 +168,7 @@ Returned by `nirs4all.predict()`.
 | `class_names` | list or None | Classes, in the order of the `y_proba` columns |
 | `model_name` | str | Name of the model used |
 | `preprocessing_steps` | list[str] | Preprocessing steps applied |
-| `intervals` | dict[float, Any] | Materialized conformal intervals keyed by coverage |
+| `intervals` | dict[float, Any] | Prediction intervals, one entry for each coverage |
 
 **Properties:**
 
@@ -185,24 +178,10 @@ Returned by `nirs4all.predict()`.
 | `shape` | tuple | Shape of prediction array |
 | `is_multioutput` | bool | True if multi-output prediction |
 | `interval_coverages` | tuple[float, ...] | Materialized interval coverages in deterministic order |
-| `conformal_guarantee_status` | dict or None | Fail-loud guarantee metadata: status, engine, method, selected coverage, calibration replay source and invalidation reasons |
-| `calibration_replay_source` | dict or None | Direct accessor for conformal calibration replay provenance, falling back from `conformal_guarantee_status` to top-level metadata |
-| `tuning_calibration_source` | dict or None | Direct accessor for native tuning calibration provenance, including whether final conformal evidence came from `tuning.winner` instead of `tuning.score_data` |
+| `conformal_guarantee_status` | dict or None | Whether the coverage is promised, and why not |
 | `robustness_evidence` | dict or None | Published robustness replay evidence metadata, read from `metadata.robustness_evidence` or `metadata.result_metadata.robustness_evidence` |
 | `spectral_replay_evidence_status` | dict | Fail-closed readiness diagnostic for spectral/OOD replay evidence: reports whether published `X`/spectra markers, executable row-aligned `X`/spectra arrays, and a saved `predictor_bundle`/`model_path` are present |
 
-Use `prediction.calibration_replay_source` when callers need the replay lane
-directly without reaching into nested metadata.
-Use `prediction.tuning_calibration_source` for the tuning/calibration boundary
-when `run(tuning=..., calibration=...)` needs to show that `score_data` ranked
-trials but did not supply final conformal evidence.
-When a calibrated conformal result is loaded from a store or workspace with
-`load_workspace_calibrated_result(...)`, call
-`calibrated.to_predict_result()` to recover the same public prediction accessors
-and interval API without re-parsing the serialized conformal payload.
-Bindings and notebooks can use
-`load_workspace_calibrated_predict_result(workspace, conformal_id)` for the same
-conversion in one public call.
 Use `prediction.spectral_replay_evidence_status` to inspect the available
 spectral/OOD inputs. The diagnostic reports
 `has_executable_X_or_spectra` for finite 2D arrays whose row count matches
@@ -215,7 +194,7 @@ Publish or load a standalone prediction through the public SDK:
 ```python
 import nirs4all
 
-# X_new, sample_ids and y_true contain the same observations in the same order.
+# X_new and sample_ids contain the same observations in the same order.
 prediction = nirs4all.predict(
     model="model.n4a",
     data={"X": X_new, "sample_ids": sample_ids},
@@ -230,14 +209,6 @@ prediction_id = nirs4all.save_workspace_predict_result(
 
 restored = nirs4all.load_workspace_predict_result("workspace/", prediction_id)
 all_predictions = nirs4all.load_workspace_predict_results("workspace/", dataset_name="wheat")
-report = nirs4all.robustness_from_workspace_prediction(
-    "workspace/",
-    prediction_id,
-    y_true=y_true,
-    scenarios=[{"kind": "spectral_offset", "severity": 0.01}],
-    save_to_workspace=True,
-    workspace_robustness_id="wheat-spectral-audit",
-)
 ```
 
 `save_workspace_predict_result` retains row-aligned `X` or `spectra` as a
@@ -265,8 +236,7 @@ Leave trusted execution disabled when inspecting results.
 `Predictions.from_workspace(..., load_arrays=True)` reads SDK evaluation rows.
 For the buffered table use `get_predict_result_by_id()` or
 `to_predict_results()`. Metadata-only rows do not carry the point and spectral
-arrays needed for these conversions. Use the public conformal result loaders
-for separately persisted calibration artifacts and guarantees.
+arrays needed for these conversions.
 
 **Methods:**
 
@@ -275,7 +245,7 @@ for separately persisted calibration artifacts and guarantees.
 | `nirs4all.save_workspace_predict_result(workspace_path, result, X=None, spectra=None, result_metadata=None, ...)` | prediction id | Public publisher that writes a `PredictResult` and optional executable spectral/OOD evidence into the workspace prediction store |
 | `nirs4all.load_workspace_predict_result(workspace_path, prediction_id)` | PredictResult | Public one-record workspace loader that opens the workspace with arrays and returns a native `PredictResult` |
 | `nirs4all.load_workspace_predict_results(workspace_path, dataset_name=None)` | list[PredictResult] | Public bulk workspace loader that opens the workspace with arrays and converts all matching predictions into native `PredictResult` objects |
-| `from_prediction_record(record)` | PredictResult | Class method converting a workspace/store prediction record loaded with arrays into a `PredictResult` while preserving conformal/tuning/robustness replay metadata |
+| `from_prediction_record(record)` | PredictResult | Class method converting a workspace/store prediction record loaded with arrays into a `PredictResult` with its replay metadata |
 | `Predictions.get_predict_result_by_id(prediction_id)` | PredictResult or None | Convenience method returning one buffered prediction as a native `PredictResult` |
 | `Predictions.to_predict_results()` | list[PredictResult] | Bulk conversion of buffered prediction records into native `PredictResult` objects |
 | `to_numpy()` | numpy.ndarray | Predictions as numpy array |
@@ -284,9 +254,7 @@ for separately persisted calibration artifacts and guarantees.
 | `flatten()` | numpy.ndarray | Flattened 1D predictions |
 | `interval(coverage)` | Any | Interval block for one materialized coverage |
 
-When conformal intervals are present, `str(result)` also reports the guarantee
-status, effective engine and selected coverages so interactive Python users do
-not have to infer a statistical guarantee from interval arrays alone.
+With intervals, `str(result)` also shows their coverages and whether the coverage is promised.
 
 ### ExplainResult
 

@@ -60,7 +60,7 @@ Executable source companions include [U07 multimodal](https://github.com/GBeurie
 | RMSE, R² or classification metric definition | {doc}`evaluation`, {doc}`/reference/metrics` | Unit, direction, valid count and aggregation |
 | CV selection versus refit test score | {doc}`/user_guide/scoring_and_refit` | Which observations produced each score |
 | Diagnostic plots | {doc}`results`, {doc}`/user_guide/visualization/prediction_charts` | Partition, target names and readable values |
-| Conformal intervals | {doc}`/user_guide/models/native_tuning_conformal` | Separate calibration/test data and achieved coverage |
+| Conformal intervals | {doc}`/user_guide/models/calibration_and_robustness` | Separate calibration/test data and achieved coverage |
 | A fixed-model robustness audit | {ref}`planned-robustness-campaigns` | Scenario, severity, reference data and metric changes |
 | Stored prediction queries | {doc}`/reference/predictions_api` | Run, candidate, fold, partition and sample IDs |
 | Workspace/session inspection | {doc}`results`, {doc}`interop` | Stored state versus open runtime resources |
@@ -94,7 +94,7 @@ Further help: {doc}`/user_guide/troubleshooting/faq`, {doc}`/user_guide/troubles
 
 ```{dropdown} For validators, forms and advanced tools
 
-The documentation build emits the <a href="../_static/keyword-registry.json">keyword list</a>, <a href="../_static/tuning-summary.schema.json">tuning summary schema</a> and <a href="../_static/robustness-summary.schema.json">robustness summary schema</a>.
+The documentation build emits the <a href="../_static/keyword-registry.json">keyword list</a> and <a href="../_static/tuning-summary.schema.json">tuning summary schema</a>.
 
 The list gives the name, the place, the status and a short text for each word of a recipe. A schema checks document structure; runtime checks additionally establish data identity, fitted state and supported execution. Consult {doc}`/reference/native_capability_preflight` for refusals.
 ```

@@ -62,7 +62,7 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
         score_calibration_ids = ["score-cal-001", "score-cal-002", "score-cal-003", "score-cal-004"]
 
         # Explicit winner projection cohort. The conformal calibration below
-        # derives calibration_data from this prediction entry.
+        # uses the errors of this prediction.
         X_cal = np.asarray([[7.0], [8.0], [9.0], [10.0]], dtype=float)
         y_cal = np.asarray([7.2, 7.8, 9.3, 9.7], dtype=float)
         calibration_ids = ["cal-001", "cal-002", "cal-003", "cal-004"]

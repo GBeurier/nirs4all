@@ -816,12 +816,12 @@ tests/unit/data/test_predictions_scores.py
 tests/unit/data/test_spectrodataset_nan.py
 tests/unit/data/test_transactional_append_audit.py
 tests/unit/data/test_validation_partition_schema.py
+tests/unit/docs/test_calibration_docs.py
 tests/unit/docs/test_doc_metadata_gate.py
 tests/unit/docs/test_keyword_registry_extension.py
 tests/unit/docs/test_legacy_links.py
 tests/unit/docs/test_native_methods_witness_docs.py
 tests/unit/docs/test_native_release_audit_docs.py
-tests/unit/docs/test_native_tuning_conformal_docs.py
 tests/unit/docs/test_recipes.py
 tests/unit/operators/base/test_spectra_mixin.py
 tests/unit/operators/filters/test_base.py::TestSampleFilterBase
