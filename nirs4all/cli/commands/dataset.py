@@ -1,258 +1,90 @@
-"""
-Dataset CLI commands for nirs4all.
+"""Dataset CLI commands: validate, inspect, export and compare dataset configurations.
 
-Provides commands for dataset validation, inspection, and diagnostics.
-
-Phase 8 Implementation - Dataset Configuration Roadmap
-Section 8.4: Error Handling & Diagnostics - Validation CLI
+nirs4all-io reads the configurations.
 """
 
 import json
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any
 
-from nirs4all.core.logging import get_logger
+import yaml
 
-logger = get_logger(__name__)
+
+def _describe(config_path: str) -> Any:
+    """Return the description of a configuration, or end the command with a message."""
+    from nirs4all.data.reading import describe
+
+    try:
+        return describe(config_path)
+    except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
+        print(f"Error: Could not load configuration from {config_path}: {exc}")
+        sys.exit(1)
+
+def _declared(config_path: str) -> dict[str, Any]:
+    """Return a configuration as one mapping: its name, its settings and what IO loads."""
+    description = _describe(config_path)
+    settings = {key: value for key, value in description.settings.items() if value is not None}
+    return {**description.spec, **settings, "name": description.name}
 
 def dataset_validate(args):
     """Validate a dataset configuration file."""
-    from nirs4all.data.parsers.normalizer import ConfigNormalizer
-    from nirs4all.data.schema.validation import (
-        ConfigValidator,
-        DiagnosticBuilder,
-        DiagnosticReport,
-        ErrorCategory,
-        ErrorCode,
-        ErrorRegistry,
-        ErrorSeverity,
-    )
+    from nirs4all.config.validator import get_validation_summary, validate_dataset_config
 
-    config_path = args.config_file
-    verbose = args.verbose
-    check_files = args.check_files
-    output_format = args.format
-
-    # Check file exists first
-    if not Path(config_path).exists():
-        if output_format == "json":
-            print(json.dumps({"error": f"File not found: {config_path}", "is_valid": False}))
-        else:
-            print(f"Error: Configuration file not found: {config_path}")
-        sys.exit(1)
-
-    # Create diagnostic report
-    report = DiagnosticReport(config_path=config_path)
-    builder = DiagnosticBuilder()
-
-    try:
-        # Load and normalize config
-        normalizer = ConfigNormalizer()
-        config, dataset_name = normalizer.normalize(config_path)
-
-        if config is None:
-            report.add(builder.create(
-                ErrorRegistry.E100,
-                details="Could not parse configuration file"
-            ))
-        else:
-            # Validate configuration
-            validator = ConfigValidator(check_file_existence=check_files)
-            result = validator.validate(config)
-
-            # Convert validation errors/warnings to diagnostic messages
-            for error in result.errors:
-                report.add(DiagnosticBuilder().create(
-                    ErrorRegistry.E100,
-                    details=str(error),
-                    location=config_path
-                ))
-
-            for warning in result.warnings:
-                report.add(builder.create(
-                    ErrorCode(warning.code, ErrorCategory.SCHEMA, ErrorSeverity.WARNING, "{message}"),
-                    message=warning.message,
-                    field=warning.field,
-                    location=f"{config_path}:{warning.field}" if warning.field else config_path,
-                ))
-
-            if verbose and config:
-                # Add info about detected configuration
-                print(f"\nDataset name: {dataset_name}")
-                if "train_x" in config:
-                    print(f"Training features: {config['train_x']}")
-                if "test_x" in config:
-                    print(f"Test features: {config['test_x']}")
-                if "task_type" in config:
-                    print(f"Task type: {config['task_type']}")
-
-    except FileNotFoundError as e:
-        report.add(builder.file_not_found(str(e)))
-    except ValueError as e:
-        report.add(builder.create(
-            ErrorRegistry.E100,
-            details=str(e),
-            location=config_path
-        ))
-    except Exception as e:
-        report.add(builder.create(
-            ErrorRegistry.E900,
-            error=str(e),
-            location=config_path
-        ))
-        if verbose:
-            import traceback
-            traceback.print_exc()
-
-    # Output results
-    if output_format == "json":
-        print(json.dumps(report.to_dict(), indent=2))
+    is_valid, errors, warnings = validate_dataset_config(args.config_file, check_files=args.check_files)
+    if args.format == "json":
+        print(json.dumps({"config_path": args.config_file, "is_valid": is_valid, "errors": errors, "warnings": warnings}, indent=2))
     else:
-        print(report)
-
-    # Exit with appropriate code
-    sys.exit(0 if report.is_valid else 1)
+        print(get_validation_summary(is_valid, errors, warnings, args.config_file))
+        if args.verbose and is_valid:
+            print(yaml.safe_dump(_declared(args.config_file), sort_keys=False))
+    sys.exit(0 if is_valid else 1)
 
 def dataset_inspect(args):
-    """Inspect a dataset configuration and show details."""
-    from nirs4all.data.detection import detect_file_parameters
-    from nirs4all.data.parsers.normalizer import ConfigNormalizer
+    """Show what a dataset configuration declares."""
+    import nirs4all_io as nio
 
-    config_path = args.config_file
-    detect_params = args.detect
+    from nirs4all.data.reading import referenced_files
 
-    # Check file exists
-    if not Path(config_path).exists():
-        print(f"Error: File not found: {config_path}")
-        sys.exit(1)
-
-    # Load configuration
-    normalizer = ConfigNormalizer()
-    config, dataset_name = normalizer.normalize(config_path)
-
-    if config is None:
-        print(f"Error: Could not load configuration from {config_path}")
-        sys.exit(1)
-
-    print(f"Dataset Configuration: {config_path}")
+    declared = _declared(args.config_file)
+    print(f"Dataset Configuration: {args.config_file}")
     print("=" * 60)
-    print(f"\nDataset Name: {dataset_name}")
-
-    # Show data sources
-    print("\nData Sources:")
-    for key in ["train_x", "train_y", "train_group", "test_x", "test_y", "test_group"]:
-        if key in config and config[key]:
-            value = config[key]
-            if isinstance(value, list):
-                print(f"  {key}:")
-                for i, v in enumerate(value):
-                    print(f"    [{i}] {v}")
-            else:
-                print(f"  {key}: {value}")
-
-    # Show parameters
-    if "global_params" in config and config["global_params"]:
-        print("\nGlobal Parameters:")
-        for key, value in config["global_params"].items():
-            print(f"  {key}: {value}")
-
-    # Task and aggregation
-    if "task_type" in config:
-        print(f"\nTask Type: {config['task_type']}")
-    if "aggregate" in config:
-        print(f"Aggregation: {config['aggregate']}")
-        if "aggregate_method" in config:
-            print(f"Aggregation Method: {config['aggregate_method']}")
-
-    # Auto-detect file parameters if requested
-    if detect_params:
-        print("\nAuto-detected Parameters:")
-        train_x = config.get("train_x")
-        if train_x:
-            if isinstance(train_x, list):
-                train_x = train_x[0]
-            if isinstance(train_x, str) and Path(train_x).exists():
-                result = detect_file_parameters(train_x)
-                print(f"  Delimiter: '{result.delimiter}' (confidence: {result.confidence.get('delimiter', 0):.2f})")
-                print(f"  Decimal separator: '{result.decimal_separator}' (confidence: {result.confidence.get('decimal_separator', 0):.2f})")
-                print(f"  Has header: {result.has_header} (confidence: {result.confidence.get('has_header', 0):.2f})")
-                print(f"  Header unit: {result.header_unit} (confidence: {result.confidence.get('header_unit', 0):.2f})")
-                if result.signal_type:
-                    print(f"  Signal type: {result.signal_type} (confidence: {result.confidence.get('signal_type', 0):.2f})")
-                if result.warnings:
-                    print("  Warnings:")
-                    for warning in result.warnings:
-                        print(f"    - {warning}")
+    print(yaml.safe_dump(declared, sort_keys=False))
+    if args.detect:
+        print("Auto-detected Parameters:")
+        for path in referenced_files(declared):
+            if path.exists():
+                print(yaml.safe_dump(json.loads(json.dumps(nio.infer(str(path))["params"])), sort_keys=False))
 
 def dataset_export(args):
-    """Export dataset configuration to normalized format."""
-    from nirs4all.data.parsers.normalizer import ConfigNormalizer
-    from nirs4all.data.serialization import ConfigSerializer, SerializationFormat
-
-    config_path = args.config_file
-    output_path = args.output
-    output_format = args.format
-
-    # Load configuration
-    normalizer = ConfigNormalizer()
-    config, dataset_name = normalizer.normalize(config_path)
-
-    if config is None:
-        print(f"Error: Could not load configuration from {config_path}")
-        sys.exit(1)
-
-    # Serialize
-    serializer = ConfigSerializer(normalize=True)
-    fmt = SerializationFormat.YAML if output_format == "yaml" else SerializationFormat.JSON
-
-    if output_path:
-        serializer.save(config, output_path, format=fmt)
-        print(f"Exported to: {output_path}")
+    """Export a dataset configuration to the normalized format."""
+    declared = _declared(args.config_file)
+    text = yaml.safe_dump(declared, sort_keys=True, allow_unicode=True) if args.format == "yaml" else json.dumps(declared, indent=2, sort_keys=True, ensure_ascii=False)
+    if args.output:
+        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(f"Exported to: {args.output}")
     else:
-        if fmt == SerializationFormat.YAML:
-            print(serializer.to_yaml(config))
-        else:
-            print(serializer.to_json(config))
+        print(text)
 
 def dataset_diff(args):
     """Compare two dataset configurations."""
-    from nirs4all.data.parsers.normalizer import ConfigNormalizer
-    from nirs4all.data.serialization import diff_configs
-
-    config1_path = args.config1
-    config2_path = args.config2
-    output_format = args.format
-
-    # Load configurations
-    normalizer = ConfigNormalizer()
-    config1, name1 = normalizer.normalize(config1_path)
-    config2, name2 = normalizer.normalize(config2_path)
-
-    if config1 is None:
-        print(f"Error: Could not load configuration from {config1_path}")
-        sys.exit(1)
-    if config2 is None:
-        print(f"Error: Could not load configuration from {config2_path}")
-        sys.exit(1)
-
-    # Diff
-    diff = diff_configs(config1, config2)
-
-    if output_format == "json":
-        result = {
-            "config1": config1_path,
-            "config2": config2_path,
-            "is_identical": diff.is_identical(),
-            "added": list(diff.added.keys()),
-            "removed": list(diff.removed.keys()),
-            "changed": list(diff.changed.keys()),
-        }
-        print(json.dumps(result, indent=2))
-    else:
-        print(f"Comparing: {config1_path} vs {config2_path}")
-        print("=" * 60)
-        print(diff)
+    old, new = _declared(args.config1), _declared(args.config2)
+    keys = {
+        "added": sorted(new.keys() - old.keys()),
+        "removed": sorted(old.keys() - new.keys()),
+        "changed": sorted(key for key in old.keys() & new.keys() if old[key] != new[key]),
+    }
+    if args.format == "json":
+        print(json.dumps({"config1": args.config1, "config2": args.config2, "is_identical": not any(keys.values()), **keys}, indent=2))
+        return
+    print(f"Comparing: {args.config1} vs {args.config2}")
+    print("=" * 60)
+    for change, names in keys.items():
+        for key in names:
+            print(f"{change} {key}: {old.get(key)!r} -> {new.get(key)!r}")
+    if not any(keys.values()):
+        print("(no differences)")
 
 def add_dataset_commands(subparsers):
     """Add dataset commands to CLI."""

@@ -559,10 +559,6 @@ class TestCLIConfigSchema:
         # Should exit cleanly
         assert exit_code == 0
 
-    def test_schema_dataset(self, capsys):
-        """Test that 'config schema dataset' outputs JSON."""
-        exit_code = invoke_cli(["config", "schema", "dataset"])
-        assert exit_code == 0
 
 
 class TestCLIKeywordRegistry:

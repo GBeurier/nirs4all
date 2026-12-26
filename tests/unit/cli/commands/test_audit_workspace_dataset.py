@@ -207,7 +207,7 @@ def test_inspection_opens_current_store_without_initialization(workspace, comman
 
 
 @pytest.mark.parametrize("format", ["json", "text"])
-def test_dataset_warnings_preserve_code_message_and_field(tmp_path, capsys, format):
+def test_dataset_validate_names_the_missing_files(tmp_path, capsys, format):
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"train_x": "missing_train.csv", "train_y": "missing_targets.csv"}))
     parser = argparse.ArgumentParser()
@@ -221,10 +221,8 @@ def test_dataset_warnings_preserve_code_message_and_field(tmp_path, capsys, form
     assert "missing_train.csv" in output and "missing_targets.csv" in output
     if format == "json":
         report = json.loads(output)
-        assert report["is_valid"] and report["warning_count"] == 2
-        assert all(message["severity"] == "warning" for message in report["messages"])
-        assert {message["context"]["field"] for message in report["messages"]} == {"train_x", "train_y"}
-        assert all(message["code"] == "FILE_NOT_FOUND" for message in report["messages"])
+        assert report["is_valid"] and not report["errors"]
+        assert report["warnings"] == [f"File not found: {tmp_path / name}" for name in ("missing_train.csv", "missing_targets.csv")]
 
 
 @pytest.mark.parametrize("format", ["json", "yaml"])
