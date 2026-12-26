@@ -447,7 +447,7 @@ def _targets(data: SpectroDataset, rows: int) -> dict[str, Any]:
     """The targets, and the task that the user declared: without one, the models of the recipe decide. The last rows can have no target."""
     classes = data.is_classification if data.task_type_declared else None
     task = {} if classes is None else {"task_type": "classification" if classes else "regression"}
-    y = data.y({"y": "numeric" if data.is_regression else "raw"}, include_augmented=False)
+    y = data.y({"y": "numeric" if classes is False else "raw"}, include_augmented=False)
     if not len(y):
         return task
     if len(y) < rows:
