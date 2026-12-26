@@ -88,7 +88,8 @@ equal.
 <!-- SRC/runtime/tests/native_scoring.rs cross_fold_validation_reports_scores_the_oof_average -->
 
 When a row is validated several times, for example with repeated or shuffled
-splits, its predictions are averaged first. For classes, the folds vote.
+splits, its predictions are averaged first. For classes, the mean of the class
+probabilities decides. The folds vote when the model gives no probabilities.
 A row that is never validated has no out-of-fold prediction and is not in the score.
 <!-- SRC/aggregation.rs cross_fold_reduction_concats_disjoint_and_averages_shared; SRC/oof.rs producer_oof_coverage_resampled_allows_multiply_validated_sample; SRC/metrics.rs reduce_classification_folds -->
 
