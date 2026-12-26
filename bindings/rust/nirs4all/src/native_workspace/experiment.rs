@@ -489,6 +489,7 @@ pub(super) fn predict_matrix(
             x,
             metadata: metadata.clone().unwrap_or_default(),
             warnings: Vec::new(),
+            columns: Default::default(),
         };
         crate::pipeline_workflow::predict_package(package, rows, library, &run_id)?
     } else {

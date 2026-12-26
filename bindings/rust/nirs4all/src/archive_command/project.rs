@@ -82,7 +82,7 @@ const COMMANDS: [(&str, &[&str], &str); 11] = [
 ];
 
 /// Commands of the other modules that a person uses too.
-const OTHERS: [(&str, &str); 14] = [
+const OTHERS: [(&str, &str); 16] = [
     ("recipe-keywords", "List the words that a recipe can hold"),
     ("generate", "Generate the variants of a set of choices"),
     ("workflow-run", "Compare PLS models and save the best one"),
@@ -90,6 +90,14 @@ const OTHERS: [(&str, &str); 14] = [
     (
         "tuning-run",
         "Tune a PLS model, or continue from a checkpoint",
+    ),
+    (
+        "pipeline-explain",
+        "Explain the predictions of a model by its columns",
+    ),
+    (
+        "transfer-choice",
+        "Rank the steps that bring the rows of another instrument close",
     ),
     ("conformal-calibrate", "Add prediction intervals to a model"),
     ("conformal-predict", "Predict with intervals"),
@@ -188,7 +196,10 @@ fn check_recipe(path: &Path) -> Result<Value> {
     };
     let request = json!({"template": steps, "recipe": true, "stop": 0});
     let mut expanded: Value = serde_json::from_str(&expand_recipe_json(&request.to_string())?)?;
-    let dsl = json!({"id": "recipe", "pipeline": steps});
+    // Core replaces a transfer search by the steps that it chooses, before DAG-ML reads them.
+    let read = steps.as_array().into_iter().flatten();
+    let read = Vec::from_iter(read.filter(|step| step.get("auto_transfer_preproc").is_none()));
+    let dsl = json!({"id": "recipe", "pipeline": read});
     if let Err(refusal) = lower_nirs4all_compat_pipeline_dsl(&dsl) {
         let warnings = expanded["warnings"].as_array_mut();
         warnings.expect("a list of texts").push(json!(format!(
@@ -525,6 +536,10 @@ mod tests {
         let report = check(&format!("pipeline: [{scatter}, {model}]")).unwrap();
         assert_eq!(report, json!({"steps": 2, "variants": 2, "warnings": []}));
         assert_eq!(check(&format!("[{scatter}, {model}]")).unwrap(), report);
+        let report = check(&format!(
+            "[{{auto_transfer_preproc: {{top_k: 2}}}}, {model}]"
+        ));
+        assert_eq!(report.unwrap()["warnings"], json!([]));
         let report = check(&format!("[{{chart_2d: {{}}}}, {model}]")).unwrap();
         let warning = report["warnings"][0].as_str().unwrap();
         assert!(warning.contains("pipeline[0]"), "{warning}");

@@ -49,6 +49,6 @@ nirs4all workspace-best --workspace results --metric rmse --partition test --sco
 
 `results-read` answers a query, a ranking or the report table of a run, and `chart` draws its
 charts. `workflow-run`, `workflow-predict`, `tuning-run`, `conformal-calibrate`,
-`conformal-predict` and `robustness` compute with the Methods library that
+`conformal-predict`, `robustness`, `pipeline-explain` and `transfer-choice` compute with the Methods library that
 `--methods-library` names. `n4a-inspect`, `n4a-read`, `n4a-predict` and `n4a-retrain` work on
 [`.n4a` files](n4a_native_actions.md).

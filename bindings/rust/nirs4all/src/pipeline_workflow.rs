@@ -18,10 +18,19 @@ pub(crate) mod dsl_repetitions;
 pub(crate) mod dsl_search;
 #[path = "dsl_sources.rs"]
 pub(crate) mod dsl_sources;
+#[path = "dsl_transfer.rs"]
+mod dsl_transfer;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "pipeline_explain.rs"]
+mod pipeline_explain;
 #[path = "pipeline_result.rs"]
 mod pipeline_result;
 #[path = "stack_recipe.rs"]
 mod stack_recipe;
+#[cfg(not(target_arch = "wasm32"))]
+pub use dsl_transfer::transfer_choice;
+#[cfg(not(target_arch = "wasm32"))]
+pub use pipeline_explain::explain_pipeline;
 pub use pipeline_result::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
@@ -683,6 +692,25 @@ pub(crate) fn class_names(
 /// columns are not read. A `dataset` holds the rows with their sources and metadata;
 /// a model of several sources needs it.
 pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
+    let rows = read_rows(record, "pipeline-predict", &[])?;
+    let package = validate_pipeline(&record["model"])?;
+    let replay = predict_package(&package, rows, library, run_id)?;
+    let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
+    let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
+    let rows = rows.flat_map(|block| &block.sample_ids);
+    let sample_ids: Vec<_> = rows.map(ToString::to_string).collect();
+    let labels = package.output_bindings[0].class_labels.concat();
+    let names = class_names(&answer, &sample_ids, &labels)?;
+    answer.as_object_mut().unwrap().extend(names);
+    Ok(answer)
+}
+
+/// The rows that a request of `command` gives to its model, beside its `optional` keys.
+fn read_rows(
+    record: &Value,
+    command: &str,
+    optional: &[&str],
+) -> Result<dsl_sources::NewRows, String> {
     let from_dataset = record.get("dataset").is_some();
     let keys = match from_dataset {
         true => &["model", "dataset"][..],
@@ -690,18 +718,19 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     };
     let metadata = record.get("metadata");
     let count = keys.len() + usize::from(metadata.is_some() && !from_dataset);
+    let given = |key: &&&str| record.get(**key).is_some();
+    let count = count + optional.iter().filter(given).count();
     if record
         .as_object()
         .is_none_or(|o| o.len() != count || keys.iter().any(|k| !o.contains_key(*k)))
     {
-        return Err(
-            "pipeline-predict requires model and dataset, or model, sample_ids and x, and then accepts metadata".into(),
-        );
+        return Err(format!(
+            "{command} requires model and dataset, or model, sample_ids and x, and then accepts metadata"
+        ));
     }
-    let package = validate_pipeline(&record["model"])?;
     let config = &record["model"]["config"];
-    let rows = if from_dataset {
-        dsl_sources::new_rows(config, &record["dataset"])?
+    if from_dataset {
+        dsl_sources::new_rows(config, &record["dataset"])
     } else {
         if let Some(count) = config["repetitions"].as_u64() {
             return Err(format!(
@@ -715,23 +744,15 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
                 serde_json::json!(names.collect::<Vec<_>>())
             ));
         }
-        dsl_sources::NewRows {
+        Ok(dsl_sources::NewRows {
             sample_ids: serde_json::from_value(record["sample_ids"].clone())
                 .map_err(|e| e.to_string())?,
             x: serde_json::from_value(record["x"].clone()).map_err(|e| e.to_string())?,
             metadata: metadata.cloned().unwrap_or_default(),
             warnings: Vec::new(),
-        }
-    };
-    let replay = predict_package(&package, rows, library, run_id)?;
-    let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
-    let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
-    let rows = rows.flat_map(|block| &block.sample_ids);
-    let sample_ids: Vec<_> = rows.map(ToString::to_string).collect();
-    let labels = package.output_bindings[0].class_labels.concat();
-    let names = class_names(&answer, &sample_ids, &labels)?;
-    answer.as_object_mut().unwrap().extend(names);
-    Ok(answer)
+            columns: dsl_sources::Columns::default(),
+        })
+    }
 }
 
 /// Predict new rows with a stored model: the pipeline of a record or of an archive.
@@ -746,6 +767,7 @@ pub(crate) fn predict_package(
         x,
         mut metadata,
         warnings,
+        columns: _,
     } = rows;
     if !metadata.is_null() {
         use nirs4all_io_core::public_dataset::{metadata_text, validate_metadata};

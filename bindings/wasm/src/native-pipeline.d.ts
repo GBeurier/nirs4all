@@ -23,6 +23,17 @@ export interface NativeStackRecipe extends BrowserStackRecipe {
 }
 export interface NativeStackRequest { stack: NativeStackRecipe; pipeline?: never; steps?: never; candidates?: never; }
 export interface NativePipelineOptions { cli?: string; methodsLibrary?: string; sourceId?: string; runId?: string; io?: unknown; }
+/** Without `method`, an affine pipeline is explained by its coefficients and another one by random orders of its columns. */
+export interface ExplainOptions {
+  method?: 'auto' | 'linear' | 'permutation' | 'kernel' | 'exact';
+  /** What replaces the hidden columns. */
+  baseline?: 'background' | 'mean' | 'interpolate';
+  sample_indices?: number[]; background_indices?: number[]; n_background?: number;
+  n_permutations?: number; n_coalitions?: number; seed?: number;
+  group_width?: number; group_ranges?: [number, number][];
+  /** A target or a class, by its index or its name. */
+  output?: number | string; feature_names?: string[];
+}
 /** Node CPU host. Portable JSON contains native N4ME states; no .n4a claim. */
 export class NativePipeline {
   /** Presentation views: JSON.stringify works, and an integer above 2^53 is rounded. `toNativeJSON()` has the exact text. */
@@ -33,6 +44,8 @@ export class NativePipeline {
   predict(X: ArrayLike<number>[], options?: NativePipelineOptions & {sampleIds?: string[]; metadata?: Record<string, string[]>}): Promise<unknown>;
   /** A dataset holds the rows with their sources, names and metadata. A model that reads several sources needs it. */
   predict(dataset: object, options?: NativePipelineOptions): Promise<unknown>;
+  /** SHAP values of the predictions, from Methods. The rows are given as for `predict`. */
+  explain(X: ArrayLike<number>[] | object, options?: NativePipelineOptions & {sampleIds?: string[]; metadata?: Record<string, string[]>; explain?: ExplainOptions}): Promise<Record<string, unknown>>;
   export(path: string): Promise<string>;
   retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;

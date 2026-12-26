@@ -11,20 +11,25 @@ export class NativePipeline {
   toNativeJSON() { return this.#nativeJson; }
   /** `X` holds the rows of one source. A dataset record holds the rows with their sources,
    * names and metadata; a model that reads several sources needs it. */
-  async predict(X, options = {}) {
+  predict(X, options = {}) { return this.#ask('predict', X, options); }
+  /** SHAP values of the predictions of the rows, given as for `predict`, in a
+   * `nirs4all.explanation.v1` record. `options.explain` holds `method`, `baseline`,
+   * `group_width` and the other options of the explanation. */
+  explain(X, options = {}) { return this.#ask('explain', X, options, `,"options":${JSON.stringify(options.explain ?? {})}`); }
+  async #ask(what, X, options, more = '') {
     const merged = { ...this.#options, ...options };
+    const call = async (rows) => JSON.parse(await invoke(`pipeline-${what}`, `{"model":${this.#nativeJson},${rows}${more}}`, merged,
+      { methods_library: library(merged), run_id: `run:${what}:${crypto.randomUUID()}` }));
     if (!Array.isArray(X)) {
       if (options.sampleIds !== undefined || options.metadata !== undefined)
         throw new TypeError('A dataset holds the sample names and the metadata');
       const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
       const rows = io.dataset(typeof X?.toJSON === 'function' ? X.toJSON() : X).toJSON();
-      const record = `{"model":${this.#nativeJson},"dataset":${exactJson(rows)}}`;
-      return JSON.parse(await invoke('pipeline-predict', record, merged, { methods_library: library(merged), run_id: `run:predict:${crypto.randomUUID()}` }));
+      return call(`"dataset":${exactJson(rows)}`);
     }
     const ids = options.sampleIds ?? X.map((_, i) => `predict:${i}`);
     const metadata = options.metadata === undefined ? '' : `,"metadata":${JSON.stringify(options.metadata)}`;
-    const record = `{"model":${this.#nativeJson},"x":${exactJson(X)},"sample_ids":${JSON.stringify(ids)}${metadata}}`;
-    return JSON.parse(await invoke('pipeline-predict', record, merged, { methods_library: library(merged), run_id: `run:predict:${crypto.randomUUID()}` }));
+    return call(`"x":${exactJson(X)},"sample_ids":${JSON.stringify(ids)}${metadata}`);
   }
   async export(path) { await invoke('pipeline-export', this.#nativeJson, this.#options, { destination: path }); return path; }
   async retrain(value, options = {}) {

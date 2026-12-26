@@ -49,3 +49,16 @@ test('a DSL recipe trains, loads and retrains with the native host', {
     load: { text: (model) => model.toNativeJSON(), open: (text) => NativePipeline.load(text) } });
   assert.deepEqual(values(await predict(await loaded.retrain(dataset))), expected);
 });
+
+test('a model of the native host is explained', {
+  skip: !(process.env.NIRS4ALL_CORE_CLI && process.env.N4M_LIBRARY_PATH) && 'the native CLI and the Methods library are required',
+}, async () => {
+  const { dataset, query } = await fixture(), model = await runPipeline(dataset, dsl);
+  const { attributions, prediction, kind } = await model.explain(query.x, { sampleIds: query.sample_ids, explain: { group_width: 1, background_indices: [0] } });
+  assert.equal(kind, 'linear_shap');
+  attributions[0].forEach(([value]) => assert.ok(Math.abs(value) < 1e-9));
+  attributions.forEach((row, i) => {
+    const moved = prediction[i][0] - prediction[0][0];
+    assert.ok(Math.abs(row.reduce((sum, [value]) => sum + value, 0) - moved) < 1e-9);
+  });
+});

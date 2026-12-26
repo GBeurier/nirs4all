@@ -80,6 +80,8 @@ fn options(
             | "pipeline-archive"
             | "results-read"
             | "pipeline-predict"
+            | "pipeline-explain"
+            | "transfer-choice"
             | "workflow-run"
             | "workflow-predict"
             | "workflow-load"
@@ -226,6 +228,8 @@ fn options(
         "pipeline-run" | "pipeline-predict" | "pipeline-retrain" => {
             &["input", "output", "source-id", "methods-library", "run-id"]
         }
+        "pipeline-explain" => &["input", "archive", "output", "methods-library", "run-id"],
+        "transfer-choice" => &["input", "output", "methods-library"],
         "workflow-run" => &[
             "input",
             "source-id",
@@ -970,6 +974,13 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if command == "robustness" {
         return robustness(values);
     }
+    if command == "transfer-choice" {
+        let request: Value =
+            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
+        let library = Path::new(required(values, "methods-library")?);
+        let choice = crate::pipeline_workflow::transfer_choice(&request, library)?;
+        return emit_json(values, &choice);
+    }
     if command == "generate" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let result = crate::generation::generate_variants_json(&input)?;
@@ -1234,6 +1245,25 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 file.as_file_mut().sync_all()?;
                 file.persist_noclobber(path)?;
                 json!({"path":path})
+            }
+            "pipeline-explain" => {
+                let mut request = record;
+                if let Some(path) = values.get("archive") {
+                    if request.get("model").is_some() {
+                        return Err("give the model as --archive or in the input, not both".into());
+                    }
+                    let budget = N4aMemoryBudget::host_allocator();
+                    let archive = crate::n4a_file::open_n4a_file(Path::new(path), budget)?;
+                    let model = crate::n4a_owner_native::recipe_record(&archive)?;
+                    let fields = request.as_object_mut();
+                    let fields = fields.ok_or("the input of pipeline-explain is an object")?;
+                    fields.insert("model".into(), model);
+                }
+                crate::pipeline_workflow::explain_pipeline(
+                    &request,
+                    Path::new(required(values, "methods-library")?),
+                    text_option(values, "run-id")?,
+                )?
             }
             "pipeline-predict" => crate::pipeline_workflow::predict_pipeline(
                 &record,

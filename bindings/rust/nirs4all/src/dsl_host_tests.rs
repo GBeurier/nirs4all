@@ -11,6 +11,8 @@ use dag_ml_core::runtime::NumericMatrix;
 
 #[path = "recipe_archive_tests.rs"]
 mod archive;
+#[path = "dsl_explain_tests.rs"]
+mod explain;
 
 const LINE: &str = "toy:lib.Line";
 const CENTER: &str = "toy:lib.Center";

@@ -346,6 +346,10 @@ class RunResult:
     def predict(self, x: Any, **options: Any) -> dict[str, Any]:
         return self.pipeline.predict(x, **options)
 
+    def explain(self, x: Any = None, **options: Any) -> dict[str, Any]:
+        """Explain the predictions of the model: see `NativePipeline.explain`."""
+        return self.pipeline.explain(x, **options)
+
     def retrain(self, data: Any, **options: Any) -> RunResult:
         return RunResult(self.pipeline.retrain(data, **options))
 

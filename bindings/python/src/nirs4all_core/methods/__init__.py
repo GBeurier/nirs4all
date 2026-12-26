@@ -27,6 +27,7 @@ __all__ = [
     "n4m_terminal_procedure_role_refs_json",
     "native_fold_hpo_state_from_package",
     "native_fold_hpo_state_from_package_json",
+    "explain_pipeline_json",
     "predict_pipeline_json",
     "replay_loaded_methods_portable_refit_package_v3",
     "replay_loaded_methods_predictor_package",

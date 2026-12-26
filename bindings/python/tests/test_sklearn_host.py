@@ -409,3 +409,21 @@ def test_a_target_cut_at_written_points_trains_a_classifier_of_python():
     for train, held in FOLDS:
         expected[held] = LogisticRegression().fit(X[train], classes[train]).predict(X[held])
     np.testing.assert_array_equal(held_out(result), expected)
+
+
+def test_a_model_of_scikit_learn_is_explained():
+    """A line has exact values; another model is asked for the predictions of changed rows."""
+    line = run_pipeline(RECORD, [StandardScaler(), Ridge(alpha=0.5)], host=SklearnHost())
+    x = X.copy()
+    record = line.explain(x)
+    slopes = predicted(line, np.eye(3)) - predicted(line, np.zeros((3, 3)))
+    assert (record["kind"], record["exactness"]) == ("linear_shap", "exact")
+    np.testing.assert_allclose(np.array(record["attributions"])[:, :, 0], slopes * (x - x.mean(axis=0)), atol=1e-9)
+
+    forest = run_pipeline(RECORD, [RandomForestRegressor(5, random_state=1)], host=SklearnHost())
+    record = forest.explain(x, sample_indices=[3, 0], n_permutations=4)
+    assert record["kind"] == "permutation_shap"
+    moved = predicted(forest, x[[3, 0]]) - np.array(record["expected_value"])[:, 0]
+    np.testing.assert_allclose(np.array(record["attributions"])[:, :, 0].sum(axis=1), moved, atol=1e-9)
+    with pytest.raises(ValueError, match="affine"):
+        forest.explain(x, method="linear")

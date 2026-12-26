@@ -33,6 +33,7 @@ MethodsTerminalPredictionReceipt = _native.MethodsTerminalPredictionReceipt
 generated_sample_ids_json = _native.generated_sample_ids_json
 n4m_terminal_procedure_refs_json = _native.n4m_terminal_procedure_refs_json
 n4m_terminal_procedure_role_refs_json = _native.n4m_terminal_procedure_role_refs_json
+explain_pipeline_json = _native.explain_pipeline_json
 predict_pipeline_json = _native.predict_pipeline_json
 run_cv_refit_methods_in_process = _native.run_cv_refit_methods_in_process
 run_numerical_procedure_json = _native.run_numerical_procedure_json
