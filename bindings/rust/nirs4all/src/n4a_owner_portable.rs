@@ -2162,7 +2162,9 @@ pub(crate) fn canonical_export_training_request(
 /// typed Core contracts: the full serde manifest, the container receipt and the
 /// actual owner `TrainingOutcome`. A host recomputes no identity or hash.
 pub fn n4a_view_json(container: &OwnedN4a, training: &N4aTrainingView) -> Result<String, String> {
-    let outcome = serde_json::to_value(&training.outcome).map_err(|e| e.to_string())?;
+    // The states are members of the container: the view names them and does not repeat their bytes.
+    let outcome = dag_ml_core::without_states(|| serde_json::to_value(&training.outcome))
+        .map_err(|e| e.to_string())?;
     model_view_json(container, outcome, &training.source_id)
 }
 

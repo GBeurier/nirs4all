@@ -564,7 +564,8 @@ of its bytes, and `training_outcome` and `package` name the states by this diges
   states of the records in a request, and returns the ones of the records in the answer. A record
   then has `null` in place of each text. `NativePipeline` in Python does this itself, and
   `to_dict` gives the record with base64.
-- In a `.n4a` file, a state is a binary member.
+- In a `.n4a` file, a state is a binary member. The view that `inspect` gives names the states
+  and does not repeat their bytes.
 
 The signatures of the outcome and of the package cover the digest and the size of each state, and
 Core checks the bytes against them when it reads a record. Records of version 1 of the schemas

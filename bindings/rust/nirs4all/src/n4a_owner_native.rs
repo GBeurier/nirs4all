@@ -556,7 +556,8 @@ pub struct NativeRetrained {
 impl NativeRetrained {
     /// The view of [`n4a_view_json`]; its outcome is null for a fit without folds.
     pub fn view_json(&self) -> Result<String, String> {
-        let outcome = serde_json::to_value(&self.outcome).map_err(|e| e.to_string())?;
+        let outcome = dag_ml_core::without_states(|| serde_json::to_value(&self.outcome))
+            .map_err(|e| e.to_string())?;
         model_view_json(&self.container, outcome, &self.source_id)
     }
 }
