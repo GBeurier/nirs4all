@@ -651,6 +651,12 @@ mod pls_controller {
             provider.preflight_numeric_view(&request)?;
             let data = provider.numeric_view(&request)?;
             data.validate_for(&request)?;
+            for rows in [Some(&data.fit), data.prediction.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                rows.x.validate("the features")?; // A missing value has no meaning here.
+            }
             match task.phase {
                 Phase::FitCv | Phase::Refit => {
                     let (context, model) = Self::fit(task, &data)?;

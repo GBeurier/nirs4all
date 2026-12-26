@@ -652,6 +652,32 @@ fn ridge_space() -> n4m::SearchSpace {
     space
 }
 
+/// A fold and the final model can choose different values of the condition, so they do not
+/// have the same parameters.
+#[test]
+fn the_winner_of_a_scope_can_lack_a_conditional_parameter() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let recipe = json!([{"model": {"class": RIDGE}}]);
+    let mut differ = false;
+    for seed in 0..6 {
+        let search = json!({"seed": seed, "n_trials": 6, "sampler": "random", "model_params": {
+            "alpha": [0.001, 0.01, 0.1, 1.0, 10.0],
+            "scale_x": {"values": [true, false], "when": {"alpha": [0.01, 1.0]}},
+        }});
+        let record = finetuned(recipe.clone(), search, &data()).unwrap();
+        let has = searches(&record).iter().map(|search| {
+            let params = &search["params"];
+            let active = [json!(0.01), json!(1.0)].contains(&params["alpha"]);
+            assert_eq!(params.get("scale_x").is_some(), active, "{params}");
+            active
+        });
+        differ |= has.collect::<std::collections::BTreeSet<_>>().len() == 2;
+    }
+    assert!(differ, "every scope chose the same condition");
+}
+
 /// The first trial has the forced values, and each phase starts a sampler with its own
 /// seed that knows the trials before.
 #[test]
@@ -671,6 +697,21 @@ fn a_search_without_an_engine_uses_the_methods_optimiser_in_its_phases() {
         }
         one
     };
+    // Each row of the results has the parameters that its own search chose.
+    let query = json!({"name": "query"});
+    let rows = crate::results_read::read_results(&record["results"], &query).unwrap();
+    for (row, search) in [
+        ("fold0", 0),
+        ("fold1", 1),
+        ("final", searches(&record).len() - 1),
+    ] {
+        let mut rows = rows.iter().filter(|one| one["fold_id"] == row);
+        let search = &searches(&record)[search];
+        assert!(
+            rows.all(|one| one["best_params"] == search["params"]),
+            "{row}: {search}"
+        );
+    }
     let found = search_of(&record, 0);
     for (key, value) in [
         ("engine", json!("n4m")),

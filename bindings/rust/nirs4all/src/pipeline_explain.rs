@@ -24,6 +24,9 @@ const GROUP_WIDTH: usize = 20;
 const EXACT_GROUPS: usize = 16;
 /// Relative difference that an affine pipeline can have with its own coefficients.
 const AFFINE_TOLERANCE: f64 = 1e-6;
+/// What stands for a missing cell in Methods, which takes finite numbers. With the rows of the
+/// background, Methods only moves cells, so the model gets the missing cell back.
+const MISSING: f64 = f64::MAX;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -478,7 +481,18 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     }
 
     let not_affine = crate::methods::not_affine(model.pipeline.package());
-    let not_affine = not_affine.map_err(|error| error.to_string())?;
+    let mut not_affine = not_affine.map_err(|error| error.to_string())?;
+    let read = explained.iter().chain(&background);
+    let missing = read.flat_map(|row| &x[*row]).any(|cell| cell.is_nan());
+    if missing && !matches!(options.baseline, Baseline::Background) {
+        return Err(format!(
+            "`baseline`: `{}` computes with the cells, and some have no value; use `background`",
+            options.baseline.name()
+        ));
+    }
+    if missing {
+        not_affine.get_or_insert_with(|| "some cells have no value".into());
+    }
     let mut affine = Vec::new();
     if matches!(options.method, Method::Auto | Method::Linear) && not_affine.is_none() {
         let form = affine_form(&mut model, &pick(&explained), &background_x, &parts[0].0)?;
@@ -796,6 +810,15 @@ fn sampled(
         seed: options.seed,
         ..ShapOptions::default()
     };
+    let coded = |table: &Matrix| Matrix {
+        data: table
+            .data
+            .iter()
+            .map(|cell| if cell.is_nan() { MISSING } else { *cell })
+            .collect(),
+        ..*table
+    };
+    let (x, background) = (&coded(x), &coded(background));
     let empty = MatrixRef::row_major(&[], 0, x.cols).map_err(native)?;
     let background = match options.baseline {
         Baseline::Interpolate => empty,
@@ -810,8 +833,9 @@ fn sampled(
         grouping,
         settings,
         |batch| {
+            let cell = |cell: &f64| if *cell == MISSING { f64::NAN } else { *cell };
             let rows = NumericMatrix {
-                values: batch.data.to_vec(),
+                values: batch.data.iter().map(cell).collect(),
                 rows: batch.rows,
                 cols: batch.cols,
             };

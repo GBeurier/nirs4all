@@ -261,7 +261,7 @@ fn the_models_of_a_host_are_members_with_their_library() {
         assert!(!states.is_empty());
         for state in states {
             assert!(state["plugin"].as_str().unwrap().starts_with("toy:lib."));
-            assert_eq!(state["plugin_version"], "toy-lib 1.4.0");
+            assert_eq!(state["plugin_version"], "toy-lib 1.4.0, own code a1");
             let members = &archive.manifest().members;
             assert!(members
                 .iter()
@@ -479,7 +479,7 @@ fn without_the_host_the_archive_can_be_read_and_names_what_it_needs() {
 }
 
 #[test]
-fn another_major_version_of_the_library_warns_and_a_state_that_does_not_load_refuses() {
+fn other_code_or_another_major_version_warns_and_a_state_that_does_not_load_refuses() {
     let data = data();
     let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();
     let archive = sealed(&record);
@@ -498,12 +498,21 @@ fn another_major_version_of_the_library_warns_and_a_state_that_does_not_load_ref
         }
     }
     let host = Arc::new(Toy {
+        code: "b2",
+        ..Arc::into_inner(toy("toy")).unwrap()
+    });
+    let (values, warnings) = with_toys(&[&host], || replayed(&archive, &data)).unwrap();
+    assert_eq!(values, expected);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let text = "`toy:lib.Line` has other code here (`b2`) than when the model was trained";
+    assert!(warnings[0].starts_with(text), "{warnings:?}");
+    let host = Arc::new(Toy {
         version: "3.0.0",
         ..Arc::into_inner(toy("toy")).unwrap()
     });
     let error = with_toys(&[&host], || replayed(&archive, &data)).unwrap_err();
     assert!(
-        error.contains("written with toy-lib 1.4.0, does not load"),
+        error.contains("written with toy-lib 1.4.0, own code a1, does not load"),
         "{error}"
     );
     assert!(

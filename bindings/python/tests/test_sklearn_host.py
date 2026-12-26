@@ -11,13 +11,13 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import NativePipeline, SklearnHost, run_pipeline, write_recipe
+from nirs4all_core import NativePipeline, RunResult, SklearnHost, run_pipeline, write_recipe
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier, StackingRegressor
 from sklearn.feature_selection import RFE, SelectFromModel, SelectKBest, f_regression
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import LogisticRegression, RANSACRegressor, Ridge
 from sklearn.model_selection import (
     GridSearchCV,
     GroupKFold,
@@ -31,7 +31,7 @@ from sklearn.model_selection import (
 )
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import FeatureUnion, make_pipeline
-from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler, TargetEncoder
 from sklearn.tree import DecisionTreeRegressor
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
@@ -81,13 +81,26 @@ def received(result, operator):
     ([{"model": RandomForestRegressor(n_estimators=5, random_state=7)}], lambda: RandomForestRegressor(n_estimators=5, random_state=7)),
 ])
 def test_a_recipe_gives_the_numbers_of_scikit_learn(steps, model):
-    before = [repr(step) for step in steps]
+    before, fitted = [repr(step) for step in steps], lambda: [name for step in steps for name in dir(step) if name.endswith("_") and name[0] != "_"]
+    own = fitted()
     result = run_pipeline(RECORD, steps, host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(model), rtol=0, atol=1e-9)
     np.testing.assert_allclose(predicted(result, X), np.ravel(model().fit(X, Y).predict(X)), rtol=0, atol=1e-9)
     again = result.retrain(RECORD)
     np.testing.assert_allclose(predicted(again, X), predicted(result, X), rtol=0, atol=1e-9)
-    assert before == [repr(step) for step in steps]
+    # The objects of the caller stay unfitted.
+    assert before == [repr(step) for step in steps] and own == fitted()
+
+
+def test_a_retrain_on_other_rows_leaves_the_first_model_as_it_was():
+    result = run_pipeline(RECORD, [StandardScaler(), Ridge(alpha=0.25)], host=SklearnHost())
+    before, other = predicted(result, X), copy.deepcopy(RECORD)
+    values = other["dataset"]["y"]["values"]
+    values[:12] = [value * 2 + 1 for value in values[:12]]
+    again = result.retrain(other)
+    expected = make_pipeline(StandardScaler(), Ridge(alpha=0.25)).fit(X, 2 * Y + 1).predict(X)
+    np.testing.assert_allclose(predicted(again, X), expected, rtol=0, atol=1e-9)
+    np.testing.assert_array_equal(predicted(result, X), before)
 
 
 class PlainRidge:
@@ -126,7 +139,7 @@ def test_a_matrix_of_numpy_predicts_as_its_rows_in_json(steps, monkeypatch):
     assert model.predict(whole)["outputs"] == model.predict(whole.astype(float).tolist())["outputs"]
     hole = X.copy()
     hole[3, 1] = np.nan
-    with pytest.raises((ValueError, RuntimeError), match="finite"):
+    with pytest.raises((ValueError, RuntimeError), match="missing values|contains NaN"):
         model.predict(hole)
     with pytest.raises((ValueError, RuntimeError)):
         model.predict(X[:, :1])
@@ -210,6 +223,19 @@ def test_a_classifier_gives_its_probabilities():
     np.testing.assert_allclose(block["values"], model.predict_proba(X), rtol=0, atol=1e-12)
 
 
+def test_a_fold_model_gives_no_probability_to_a_class_that_it_never_saw():
+    """The rows r0, r5 and r10 have the class 2, and one fold holds them all out."""
+    record, held = copy.deepcopy(CLASSES), [0, 5, 10, 1]
+    record["fold_ids"] = ["f0" if row in held else f"f{1 + row % 2}" for row in range(12)] + [None] * 2
+    y = np.asarray(record["dataset"]["y"]["values"])[:12]
+    result = run_pipeline(record, [LogisticRegression()], host=SklearnHost())
+    row, = RunResult(result).predictions.filter_predictions(fold_id="fold0", partition="val")
+    train = np.setdiff1d(np.arange(12), held)
+    expected = LogisticRegression().fit(X[train], y[train]).predict_proba(X[sorted(held)])
+    places = np.asarray(row["sample_indices"])
+    np.testing.assert_allclose(np.asarray(row["y_proba"])[np.argsort(places)], np.column_stack([np.zeros(4), expected]), rtol=0, atol=1e-9)
+
+
 @pytest.mark.parametrize("names", [["no", "yes"], ["b", "c", "a"], [0, 1, 2, 3]], ids=["two", "three", "four"])
 def test_a_stack_of_classifiers_equals_that_of_scikit_learn(names):
     """The last model learns from every probability, and with two classes from that of the second one."""
@@ -278,6 +304,18 @@ class Broken(RegressorMixin, BaseEstimator):
         return X[:, 0]
 
 
+class BrokenNoise(GlobalNoise):
+    def transform(self, X):
+        raise RuntimeError("no transform")
+
+
+def test_a_run_that_fails_puts_the_global_generator_back():
+    np.random.seed(123)
+    with pytest.raises(ValueError, match="no transform"):
+        run_pipeline(RECORD, [BrokenNoise(), Ridge()], host=SklearnHost())
+    assert np.random.rand() == np.random.RandomState(123).rand()
+
+
 def test_an_error_of_the_library_keeps_its_text():
     with pytest.raises(ValueError, match=r"PLSRegression` failed in Fit at step `model:compat.0`, fold `fold:declared:0`: ValueError: `n_components` upper bound"):
         run_pipeline(RECORD, [PLSRegression(n_components=50)], host=SklearnHost())
@@ -294,6 +332,54 @@ def test_the_refusals_name_the_operator():
         run_pipeline(RECORD, recipe)
     with pytest.raises(ValueError, match="the `python` host does not have it"):
         run_pipeline(RECORD, ["sklearn.linear_model.NoSuchModel"], host=SklearnHost())
+
+
+class Mapped(TransformerMixin, BaseEstimator):
+    """Gives `change` of the rows that it receives."""
+
+    def __init__(self, change=None):
+        self.change = change
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return self.change(X)
+
+
+class MappedModel(RegressorMixin, BaseEstimator):
+    """Predicts `change` of the first column."""
+
+    def __init__(self, change=None):
+        self.change = change
+
+    def fit(self, X, y):
+        return self
+
+    def predict(self, X):
+        return self.change(X)[:, 0]
+
+
+def without_the_last_row(X):
+    return X[:-1]
+
+
+def with_a_missing_value(X):
+    return np.where(X == X.max(), np.nan, X)
+
+
+@pytest.mark.parametrize(
+    ("change", "step", "model"),
+    [
+        (without_the_last_row, r"Mapped` returned 7 rows for 8 in Transform", r"MappedModel` returned 3 rows for 4 in Predict"),
+        (with_a_missing_value, r"output of `python:.*Mapped` at step `transform:compat.0`.* non-finite value", r"`model:compat.0` emitted non-finite prediction values"),
+    ],
+)
+def test_an_operator_that_loses_rows_or_values_is_refused_by_its_name(change, step, model):
+    with pytest.raises(ValueError, match=step):
+        run_pipeline(RECORD, [Mapped(change), Ridge()], host=SklearnHost())
+    with pytest.raises(ValueError, match=model):
+        run_pipeline(RECORD, [MappedModel(change)], host=SklearnHost())
 
 
 def test_a_stored_model_needs_its_host(tmp_path):
@@ -630,3 +716,154 @@ def test_a_model_of_scikit_learn_is_explained():
     np.testing.assert_allclose(np.array(record["attributions"])[:, :, 0].sum(axis=1), moved, atol=1e-9)
     with pytest.raises(ValueError, match="affine"):
         forest.explain(x, method="linear")
+
+
+class NamedRidge(Ridge):
+    """A model whose fit and prediction ask for the names of the samples."""
+
+    seen: list[tuple[str, list[str]]] = []
+
+    def fit(self, x, y, sample_ids=None):
+        self.seen.append(("fit", list(sample_ids)))
+        return super().fit(x, y)
+
+    def predict(self, x, sample_ids=None):
+        self.seen.append(("predict", list(sample_ids)))
+        return super().predict(x)
+
+
+def test_a_model_that_asks_for_the_names_of_the_samples_gets_them():
+    NamedRidge.seen.clear()
+    result = run_pipeline(RECORD, [NamedRidge()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-12)
+    for train, held in FOLDS:
+        assert ("fit", [f"r{row}" for row in train]) in NamedRidge.seen
+        assert ("predict", [f"r{row}" for row in held]) in NamedRidge.seen
+
+
+def test_a_model_with_folds_of_its_own_keeps_the_groups_together():
+    """`cv=GroupKFold` inside a model needs the groups of the training rows."""
+    record = copy.deepcopy(RECORD)
+    groups = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
+    record["dataset"]["groups"] = {"values": [f"g{group}" for group in [*groups, 6, 6]], "shape": [14], "dtype": "<U2"}
+    record["fold_ids"] = [None] * 14
+    model = GridSearchCV(Ridge(), {"alpha": [0.01, 1.0, 100.0]}, cv=GroupKFold(3))
+    result = run_pipeline(record, [GroupKFold(2), model], host=SklearnHost())
+    expected = np.empty(12)
+    for train, held in GroupKFold(2).split(X, Y, groups):
+        expected[held] = clone(model).fit(X[train], Y[train], groups=groups[train]).predict(X[held])
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(predicted(result, X), clone(model).fit(X, Y, groups=groups).predict(X), rtol=0, atol=1e-9)
+    with pytest.raises(ValueError, match="no group of the training rows has two of them: give the groups"):
+        run_pipeline({**RECORD, "dataset": {**RECORD["dataset"], "groups": None}}, [model], host=SklearnHost())
+
+
+class SelectorOfFeatures(TransformerMixin, BaseEstimator):
+    """A transformer that learns from the target and does not call it ``y``."""
+
+    def fit(self, features, labels):
+        self.kept_ = SelectKBest(f_regression, k=1).fit(features, labels).get_support()
+        return self
+
+    def transform(self, features):
+        return features[:, self.kept_]
+
+
+def test_a_transformer_learns_from_the_target_under_any_name():
+    result = run_pipeline(RECORD, [SelectorOfFeatures(), Ridge()], host=SklearnHost())
+    model = lambda: make_pipeline(SelectKBest(f_regression, k=1), Ridge())
+    np.testing.assert_allclose(held_out(result), by_hand(model), rtol=0, atol=1e-12)
+
+
+class SinglePrecision(GaussianNB):
+    """The sum of its probabilities is one within the rounding of float32."""
+
+    def predict_proba(self, x):
+        given = super().predict_proba(x)
+        return given * (1 - 5e-6)
+
+
+def test_probabilities_of_single_precision_are_kept_as_they_are():
+    result = run_pipeline(CLASSES, [SinglePrecision()], host=SklearnHost())
+    y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]
+    block = result.predict(X)["classification_probabilities"][0]
+    np.testing.assert_allclose(block["values"], SinglePrecision().fit(X, y).predict_proba(X), rtol=0, atol=1e-12)
+def test_the_model_learns_from_the_fit_transform_of_the_training_rows():
+    """`TargetEncoder` gives the training rows other values than `transform`: those of its own folds."""
+    record = json.loads(json.dumps(RECORD))
+    x = np.array([[row % 4, row % 3, value] for row, (value, *_) in enumerate(X)], dtype=float)
+    record["dataset"]["sources"][0]["array"]["values"] = [*x.tolist(), *x[:2].tolist()]
+    model = lambda: make_pipeline(TargetEncoder(cv=2, random_state=0), Ridge(alpha=0.1))
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        expected[held] = np.ravel(model().fit(x[train], Y[train].ravel()).predict(x[held]))
+    result = run_pipeline(record, [TargetEncoder(cv=2, random_state=0), Ridge(alpha=0.1)], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+    twice = make_pipeline(TargetEncoder(cv=2, random_state=0).fit(x[FOLDS[0][0]], Y[FOLDS[0][0]].ravel()))
+    assert not np.allclose(twice.transform(x[FOLDS[0][0]]), TargetEncoder(cv=2, random_state=0).fit_transform(x[FOLDS[0][0]], Y[FOLDS[0][0]].ravel()))
+
+
+@pytest.mark.parametrize("model", [
+    lambda: StackingRegressor([("a", Ridge()), ("b", DecisionTreeRegressor(max_depth=2, random_state=0))], cv=2),
+    lambda: RANSACRegressor(Ridge(), min_samples=5, random_state=0),  # A default is infinite.
+])
+def test_a_bare_model_is_the_model_of_the_recipe(model):
+    result = run_pipeline(RECORD, [StandardScaler(), model()], host=SklearnHost())
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        expected[held] = make_pipeline(StandardScaler(), model()).fit(X[train], Y[train].ravel()).predict(X[held])
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+
+
+class Named(RegressorMixin, BaseEstimator):
+    """A model whose methods name the identities of the rows."""
+
+    def fit(self, X, y, sample_ids=None, groups=None):
+        self.model_ = Ridge().fit(X, y)
+        self.seen_ = [list(map(str, sample_ids)), None if groups is None else list(map(str, groups))]
+        assert len(sample_ids) == len(X)
+        return self
+
+    def predict(self, X, sample_ids=None):
+        assert len(sample_ids) == len(X)
+        return self.model_.predict(X)
+
+
+def test_a_model_receives_the_names_and_the_groups_of_its_rows():
+    result = run_pipeline(RECORD, [Named()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
+
+
+def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():
+    record = json.loads(json.dumps(RECORD))
+    lots = np.array([row % 3 * 2 + row // 3 % 2 for row in range(12)])  # Two lots of two rows in each fold.
+    names = [f"lot {lot}" for lot in lots]
+    record["dataset"]["groups"] = {"dtype": "<U8", "shape": [14], "values": [*names, "lot 8", "lot 9"]}
+    search = lambda cv: GridSearchCV(Ridge(), {"alpha": [0.01, 1.0, 100.0]}, cv=cv)
+    result = run_pipeline(record, [search(GroupKFold(2))], host=SklearnHost())
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        expected[held] = search(GroupKFold(2)).fit(X[train], Y[train].ravel(), groups=lots[train]).predict(X[held])
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+    told = lambda result: [text for text in result._record["results"]["manifest"]["run"]["warnings"] if "own `cv`" in text]
+    assert not told(result)
+    assert len(told(run_pipeline(record, [search(3)], host=SklearnHost()))) == 1
+
+
+class TwiceItsArgument:
+    """No `get_params`, and an attribute that is not the argument."""
+
+    def __init__(self, alpha=1.0):
+        self.alpha = 2 * alpha
+
+    def fit(self, x, y):
+        self.fitted_ = Ridge(self.alpha).fit(x, y)
+        return self
+
+    def predict(self, x):
+        return self.fitted_.predict(x)
+
+
+def test_an_attribute_that_is_not_the_argument_is_kept():
+    result = run_pipeline(RECORD, [TwiceItsArgument()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: Ridge(2.0)), rtol=1e-9)

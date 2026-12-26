@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _states
-from ._native_pipeline import NativePipeline
+from ._native_pipeline import NativePipeline, PipelineRuns
 from ._workflow import _invoke
 
 _ARRAYS = ("y_true", "y_pred", "y_proba")
@@ -42,7 +42,7 @@ def _shaped(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _by_sample(column: bool | str | None, method: str = "mean", exclude_outliers: bool = False) -> dict[str, Any] | None:
+def _by_sample(column: bool | str | None, method: str | None = None, exclude_outliers: bool | None = None) -> dict[str, Any] | None:
     """The request for one prediction for the rows of each sample."""
     if not column:
         return None
@@ -71,6 +71,10 @@ class Predictions:
         from ._native import ResultsReader
 
         return ResultsReader(json.dumps(self._results))
+
+    def __getstate__(self) -> dict[str, Any]:
+        """A copy makes its own reader."""
+        return {name: value for name, value in self.__dict__.items() if name != "_reader"}
 
     def _answers(self, name: str, **request: Any) -> list[Any]:
         request = {"name": name, **request}
@@ -111,8 +115,8 @@ class Predictions:
         stack_inputs: bool = False,
         aggregated: bool = False,
         by_repetition: bool | str | None = None,
-        repetition_method: str = "mean",
-        repetition_exclude_outliers: bool = False,
+        repetition_method: str | None = None,
+        repetition_exclude_outliers: bool | None = None,
         load_arrays: bool = True,
         **filters: str,
     ) -> list[dict[str, Any]]:
@@ -126,7 +130,7 @@ class Predictions:
         `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
         makes these scores now: `True` joins the repetitions that the dataset declares, and a
         name joins the rows with one value in this metadata column. `repetition_method` is
-        `mean`, `median` or `vote`.
+        `mean`, `median` or `vote`: by default the one that the dataset declares, or the mean.
         """
         return self._ask(
             "top",
@@ -200,6 +204,9 @@ class RunResult:
 
     def __init__(self, pipelines: NativePipeline | Iterable[NativePipeline]) -> None:
         self.pipelines = [pipelines] if isinstance(pipelines, NativePipeline) else list(pipelines)
+        #: The recipes that failed in cross-validation, whose scores are absent: see `PipelineRuns.failed`.
+        self.failed_recipes = pipelines.failed if isinstance(pipelines, PipelineRuns) else []
+        self._failures = pipelines.warnings if isinstance(pipelines, PipelineRuns) else []
         # `_record` and not `to_dict`: a copy of every array would serve nothing.
         self._runs = {run._record["results"]["manifest"]["run_id"]: run for run in self.pipelines}
         self.predictions = Predictions([run._record["results"] for run in self.pipelines], self.pipelines[0]._cli, self._runs)
@@ -351,12 +358,15 @@ class RunResult:
 
     @property
     def warnings(self) -> list[str]:
-        return self._notes("warnings")
+        return self._failures + self._notes("warnings")
 
     @property
     def notices(self) -> list[str]:
         """What Core set because the recipe did not, and what limits the ranking of `best`."""
-        mixed = self.cv_best.get("rank_notice")
+        try:
+            mixed = self.cv_best.get("rank_notice")
+        except ValueError as error:  # The recipes have different metrics, so none of them is the best.
+            mixed = str(error)
         return self._notes("notices") + ([mixed] if mixed else [])
 
     @property

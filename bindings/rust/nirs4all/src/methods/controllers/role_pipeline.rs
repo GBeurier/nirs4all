@@ -748,6 +748,12 @@ impl RuntimeController for MethodsNativeRegressionController {
         provider.preflight_numeric_view(&request)?;
         let data = provider.numeric_view(&request)?;
         data.validate_for(&request)?;
+        for rows in [Some(&data.fit), data.prediction.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            rows.x.validate("the features")?; // A missing value has no meaning here.
+        }
         let context = Context::new().map_err(failure)?;
         let names = match &browser {
             Some(saved) if saved.feature_names.len() != data.fit.x.cols => {

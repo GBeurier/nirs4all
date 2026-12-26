@@ -33,6 +33,8 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
     assert!(best
         .iter()
         .all(|row| row["fold_id"] == "avg" && row["rank_partition"] == "val"));
+    let ridge = &results["manifest"]["run"]["models"][best[0]["model_id"].as_str().unwrap()];
+    assert!(ridge["params"].is_object() && best[0]["params"] == ridge["params"]);
     // R2 goes the other way, and an alias names the same metric.
     let by_r2 = top(json!({"metric": "r2_score", "n": 1})).unwrap();
     assert_eq!((by_r2.len(), &by_r2[0]["variant_id"]), (1, selected));
@@ -142,6 +144,32 @@ fn a_ranking_over_several_datasets_says_that_their_errors_differ() {
     for rows in [inside, ask(&two, one).unwrap()] {
         assert!(rows.iter().all(|row| row.get("rank_notice").is_none()));
     }
+}
+
+/// An error on two declared rows and one on the folds of all rows are not one measure.
+#[test]
+fn a_ranking_over_other_validation_rows_says_so() {
+    let run = |model, rows: usize| {
+        let mut row = average_row(model, Some(0.5));
+        row["y_pred_shape"] = json!([rows, 1]);
+        row["y_true_shape"] = json!([rows, 1]);
+        row["sample_indices"] = json!((0..rows).collect::<Vec<_>>());
+        row["y_pred"] = json!(vec![0.0; rows]);
+        row["y_true"] = json!(vec![0.0; rows]);
+        let results = json!({
+            "manifest": {"run": {"metric": "rmse"}}, "score_set": {}, "predictions": [row],
+        });
+        results_view(&results).unwrap()
+    };
+    let ranking = serde_json::from_value::<Ranking>(json!({})).unwrap();
+    let ranked = |runs: &[NativeResultsView]| top(runs, &ranking).unwrap();
+    let uneven = ranked(&[run("a", 2), run("b", 6)]);
+    assert!(uneven.iter().all(|row| {
+        let notice = row["rank_notice"].as_str().unwrap();
+        notice.contains("have from 2 to 6 validation rows")
+    }));
+    let even = ranked(&[run("a", 6), run("b", 6)]);
+    assert!(even.iter().all(|row| row.get("rank_notice").is_none()));
 }
 
 #[test]

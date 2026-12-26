@@ -1,0 +1,27 @@
+schema: nirs4all.test-scenario.v0
+id: native.rows.copies
+title: "The copies that a dataset has train with their row, and no fold or score reads them"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_rows_scenarios.py"
+route: native
+data: data/native_spectra_48x28.copies.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {preprocessing: {class: "n4m:preprocessing.scaling.standard_scale"}}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+expect:
+  outcome: run
+  anchor: anchors/native.rows.copies.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

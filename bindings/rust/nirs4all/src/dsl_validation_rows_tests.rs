@@ -113,7 +113,8 @@ fn a_splitter_wins_over_the_folds_and_the_validation_rows_of_the_dataset() {
     let found = run(split_ridge(), &with_folds(mixed(Some("val"), None))).unwrap();
     let plain = run(split_ridge(), &mixed(Some("test"), None)).unwrap();
     same(&found, &plain);
-    assert_eq!(said(&found), [folds]);
+    let tested = "The 2 rows that the dataset keeps for the validation (partition `val`) are the test rows of the run: the splitter of the recipe makes the validation, and the dataset has no test rows.";
+    assert_eq!(said(&found), [tested, folds]);
     let chart =
         json!({"chart": "folds", "dataset": mixed(Some("val"), None), "result": found}).to_string();
     let chart = crate::charts::chart_json(&chart, "description").unwrap();

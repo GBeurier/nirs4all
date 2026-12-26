@@ -46,6 +46,7 @@ pub(crate) fn apply_steps(
             }
             None => {
                 let mut estimator = method.estimator(&context)?;
+                refuse_missing(&method.info, &Layout::default(), &rows[0])?;
                 let inputs = FitInputs::new(matrix(&rows[0])?);
                 operator_clock(|| estimator.fit(&context, &inputs))
                     .map_err(|error| operator_error("fit", error))?;

@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 
 /// Kind of the artifacts that hold the bytes of a host model. `plugin` names its operator, and
-/// `plugin_version` the library that wrote it.
+/// `plugin_version` the library or the own code that wrote it.
 pub const HOST_ESTIMATOR_ARTIFACT_KIND: &str = "host_estimator";
 /// An operator whose training is watched by some of its rows.
 pub(crate) const WATCHED_TRAINING: &str = "watched_training";
@@ -51,6 +51,9 @@ pub enum HostAction {
     Describe,
     /// Answers `handle`, and `classes` for a classifier. With a `state`, only for an operator
     /// with the capability `warm_start`: the fit starts from the weights of this fitted model.
+    /// A transformer that gives the rows of its own fit another form than `Transform`, as one
+    /// that learns from the target and leaves each row out of its own code, also answers these
+    /// rows as a block.
     Fit,
     Transform,
     InverseTransform,
@@ -235,6 +238,10 @@ pub struct HostOperator {
     /// of a script. A checkpoint goes on only with the same code.
     #[serde(default)]
     pub code: Option<String>,
+    /// For the operator of a step: the names of its parts that share out the rows of a fit by
+    /// themselves and read no groups, as a search with its own `cv`.
+    #[serde(default)]
+    pub inner_folds: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -418,6 +425,7 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
         crate::methods::NEAREST_CLASS,
         dag_ml_core::COMBINED_FILTERS_PARAM,
         dag_ml_core::SPLIT_STEPS_PARAM,
+        dag_ml_core::FILL_MISSING_PARAM,
     ] {
         params.remove(reserved);
     }
@@ -531,7 +539,8 @@ impl Drop for HostRun<'_> {
 }
 
 /// Before a prediction: refuse a fitted state whose operator this session does not have, and
-/// warn of a library that has another major version than the one that wrote the state.
+/// warn of a library that has another major version than the one that wrote the state, and of
+/// an operator of the user whose code changed.
 pub(crate) fn admit_host_states<'a>(
     records: impl IntoIterator<Item = &'a RefitArtifactRecord>,
 ) -> dag_ml_core::Result<BTreeSet<String>> {
@@ -544,7 +553,12 @@ pub(crate) fn admit_host_states<'a>(
         }
         let id = artifact.plugin.as_deref().unwrap_or_default();
         let language = language(id).unwrap_or_default();
-        let written = artifact.plugin_version.as_deref();
+        let writer = artifact.plugin_version.as_deref().unwrap_or_default();
+        let (written, code) = match writer.split_once("own code ") {
+            Some((library, code)) => (library.trim_end_matches(", "), Some(code)),
+            None => (writer, None),
+        };
+        let written = Some(written).filter(|library| !library.is_empty());
         let method = session.as_ref().map(|session| host_method(session, id));
         let method = method.transpose().map_err(DagMlError::RuntimeValidation)?;
         let Some(method) = method.flatten() else {
@@ -560,6 +574,14 @@ pub(crate) fn admit_host_states<'a>(
             let major = version.split('.').next()?;
             Some((name.to_owned(), major.to_owned()))
         };
+        if let Some((_, now)) = code
+            .zip(method.code.as_deref())
+            .filter(|(code, now)| code != now)
+        {
+            warnings.insert(format!(
+                "`{id}` has other code here (`{now}`) than when the model was trained: its predictions can differ. Compare them on known rows, or retrain"
+            ));
+        }
         if let Some((written, now)) = written.zip(method.library.as_deref()) {
             if major(written) != major(now) {
                 warnings.insert(format!(

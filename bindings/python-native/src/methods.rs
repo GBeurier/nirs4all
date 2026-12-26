@@ -2925,7 +2925,7 @@ fn fill_matrices(
     let sources =
         datasets.filter_map(|item| item.pointer_mut("/dataset/dataset/sources")?.as_array_mut());
     for source in sources.flatten() {
-        let array = &mut source["array"];
+        let array = &source["array"];
         let Some(number) = array["values"]["matrix"].as_u64() else {
             continue;
         };
@@ -2939,16 +2939,18 @@ fn fill_matrices(
                 "a matrix differs from the shape or the type of its source",
             ));
         }
+        let (rows, columns) = (*rows, *columns);
         let cells = matrix.to_vec(py)?;
-        let number =
-            |cell: &f64| serde_json::Number::from_f64(*cell).map(serde_json::Value::Number);
-        let row = |at: usize| {
-            let cells = cells[at * columns..(at + 1) * columns].iter();
-            cells.map(number).collect::<Option<serde_json::Value>>()
-        };
-        let values = (0..*rows).map(row).collect::<Option<serde_json::Value>>();
-        array["values"] =
-            values.ok_or_else(|| invalid("a matrix has a cell that is not finite"))?;
+        let infinite = cells.iter().filter(|cell| cell.is_infinite()).count();
+        if infinite > 0 {
+            let name = &source["name"];
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "the source {name} has {infinite} infinite value(s): replace them, or write NaN where a value is missing"
+            )));
+        }
+        // NaN is a missing value, which is null in a record.
+        let row = |at: usize| serde_json::json!(cells[at * columns..(at + 1) * columns]);
+        source["array"]["values"] = (0..rows).map(row).collect();
     }
     Ok(())
 }

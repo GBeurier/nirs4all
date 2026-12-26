@@ -551,7 +551,7 @@ fn execute_ranked_training(
     run_id: &str,
     request: &TrainingRequest,
     top_k: usize,
-) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), String> {
+) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), RunError> {
     let outcome = format!("outcome:{run_id}");
     let run = dag_ml_core::RunId::new(run_id).map_err(|e| e.to_string())?;
     let bundle = dag_ml_core::BundleId::new(format!("bundle:{run_id}"));
@@ -746,6 +746,7 @@ fn execute_native(
         true,
         supplied,
     )?
+    .refuse_copies()?
     .with_unused_operands(&unused)
     .with_folds(record.get("folds"))?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;

@@ -129,6 +129,7 @@ This recipe adds two copies of each row, each from one of the two augmenters:
 | `balance` | `y`, for classes or for intervals of a numeric target, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
 | `target_size`, `max_factor`, `ref_percentage` | One of them, with `balance`: the rows of each group, the largest growth of a group, or a part of the largest group |
 | `bins`, `binning_strategy` | With `balance: y` and a numeric target: the number of intervals, 10 by default, of `equal_width` or by `quantile`. Methods computes them from the training rows of each fit |
+| `variation_scope` | For each augmenter that does not write it: `sample` draws for each row, `batch` once for all the rows of a copy |
 | `bin_balancing` | `sample`, the default, shares the copies of an interval between its rows. `value` shares them between its distinct targets first |
 
 Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B with
@@ -150,6 +151,17 @@ Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B 
   Write the step after the merge.
 - In `steps`, an augmenter with an `augmentation_policy` keeps its rule: one copy of each
   row, with one draw for all of them. Several of them can follow each other.
+
+A dataset can have copies itself, made before the run. The record names the row that each row
+copies in `copy_of`, beside `origin_ids`, with `null` for the measured rows:
+
+```json
+{"origin_ids": ["a", "b", "a"], "fold_ids": [null, null, null], "copy_of": [null, null, "a"]}
+```
+
+A copy is a training row with the target, the origin and the fold of its row. It trains in each fit that
+its row trains, and nothing else reads it: no fold, splitter, filter, score or search. A filter
+that removes a row removes its copies. A branch by filter, tag or metadata refuses copies.
 
 ### Search pipelines and parameters
 
@@ -592,9 +604,13 @@ One request runs each recipe on each dataset. It has `datasets` and `pipelines` 
 ```
 
 An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `operands`. The answer is
-`{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...]}`: the complete record of
-each pair, the recipes of the first dataset first. The run IDs are the one of the request with
-`.1`, `.2` and so on. The first pair that fails stops the request, and its error names the pair:
+`{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...], "failed": [...], "warnings": [...]}`.
+`runs` has the complete record of each pair, the recipes of the first dataset first. The run IDs are
+the one of the request with the number of the pair: `.1`, `.2` and so on. When an operator fails in
+the cross-validation of a pair, the other pairs go on. The pair is then in `failed`, with the places
+`pipeline` and `dataset` of the request, the `error` of the operator with its fold, and the
+`message` that names the step. `warnings` has one sentence for the user. The request stops when no
+pair worked, or for any other error, such as a wrong recipe, and the error names the pair:
 `pipelines[1] on datasets[0]: ...`. The rows of the results show the name of the dataset and the
 `id` of the recipe as `dataset` and `pipeline`. A second dataset with the name `corn` is `corn_2`.
 
@@ -611,11 +627,14 @@ each pair, the recipes of the first dataset first. The run IDs are the one of th
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
-also has `branch_name` (for a branch by metadata, the group), `preprocessings`, `n_samples` and
+also has `branch_name` (for a branch by metadata, the group), `params` (those of its model, as
+written), `best_params` (those that the search of its fold chose), `preprocessings`, `n_samples` and
 `n_features`, and `query` filters by `branch_name`.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
-`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset.
+`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
+when the recipes of a list were validated on different numbers of rows of a dataset, as when one
+recipe has a splitter and another one uses the declared validation rows.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
@@ -887,6 +906,20 @@ A run keeps the content identity of its dataset, also in the model file. The com
 `pipeline-trained-on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether a
 dataset is the one that trained a model: the same samples, names, values, targets and partitions.
 
+## Missing values in the features
+
+A cell of a source can be `null` or NaN. This is a missing value, never a zero, and the model file,
+the folds and the copies of a row keep it. An infinite value is refused.
+
+- A host operator receives NaN: an imputer, `MissingIndicator`, or a model that reads missing
+  values, such as `HistGradientBoostingRegressor`.
+- A method of Methods is refused, unless it declares that it takes them (`max_nan_ratio`). The
+  message names the step and the source and counts the rows and cells.
+- `"na_policy": "replace"` beside a step puts `fill_value` (default 0) in the place of each missing
+  value that this step reads, in the fits and in the predictions.
+- `exclude` removes training rows only, so rows that validate still need an imputer.
+- An explanation moves a missing cell as it moves the others, with the baseline `background` only.
+
 ## Folds as a list
 
 The dataset holds one fold label per row (`fold_ids`), so it cannot describe a
@@ -918,7 +951,8 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 - A training row that no fold names is left out of the final model as well. A
   warning of the outcome gives the number of these rows.
 - `{"split": "folds.csv"}` in the recipe reads the folds from a file. The numbers are those
-  of the training rows, from 0. IO reads CSV, JSON and text.
+  of the rows of the dataset, from 0, test rows included. IO reads CSV, JSON, YAML and text. Up to
+  one row in ten that the dataset does not have is left out with a warning; more are refused.
 - One fold is accepted, for example a single shuffle split. Its validation rows
   rank the candidates, and the final model learns every row that the fold names. With
   `"refit_scope": "holdout_train"` beside `folds`, it learns only the training rows of this

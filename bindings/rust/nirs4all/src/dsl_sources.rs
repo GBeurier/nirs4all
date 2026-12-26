@@ -184,7 +184,7 @@ pub(crate) struct NewRows {
     pub columns: Columns,
 }
 
-/// The numbers of a matrix that JSON gives as a list of rows.
+/// The numbers of a matrix that JSON gives as a list of rows. `null` is a missing value.
 pub(crate) fn read_matrix(rows: &Value) -> Result<NumericMatrix, String> {
     let rows = rows.as_array().ok_or("the matrix is a list of rows")?;
     let mut x = NumericMatrix {
@@ -193,7 +193,7 @@ pub(crate) fn read_matrix(rows: &Value) -> Result<NumericMatrix, String> {
         cols: 0,
     };
     for row in rows {
-        let row = Vec::<f64>::deserialize(row).map_err(|e| e.to_string())?;
+        let row = Vec::<Option<f64>>::deserialize(row).map_err(|e| e.to_string())?;
         if x.values.is_empty() {
             x.cols = row.len();
             x.values.reserve_exact(x.rows * x.cols);
@@ -201,7 +201,8 @@ pub(crate) fn read_matrix(rows: &Value) -> Result<NumericMatrix, String> {
         if row.len() != x.cols || x.cols == 0 {
             return Err("the rows of the matrix need the same columns, and at least one".into());
         }
-        x.values.extend(row);
+        x.values
+            .extend(row.into_iter().map(|cell| cell.unwrap_or(f64::NAN)));
     }
     Ok(x)
 }

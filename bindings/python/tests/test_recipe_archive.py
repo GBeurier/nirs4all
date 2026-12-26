@@ -27,7 +27,7 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 from sklearn.svm import SVR
-from test_sklearn_host import CLASSES, RECORD, X, Y, predicted
+from test_sklearn_host import CLASSES, RECORD, X, Y, by_hand, predicted
 
 LIBRARY = os.environ.get("N4M_LIBRARY_PATH", "")
 pytestmark = pytest.mark.skipif(not LIBRARY, reason="needs the Methods library")
@@ -164,6 +164,66 @@ def test_another_major_version_warns(tmp_path):
     model = NativePipeline.load(path, host=Library())
     with pytest.warns(UserWarning, match=r"was fitted with scikit-learn \d.* and runs here with scikit-learn 99.0.0"):
         np.testing.assert_array_equal(predicted(model, X), predicted(result, X))
+
+
+OWN = """
+from sklearn.preprocessing import StandardScaler
+class Own(StandardScaler):
+    def transform(self, X):
+        return 1 * super().transform(X)
+"""
+TRAIN = """
+import json, sys
+from nirs4all_core import SklearnHost, run_pipeline
+from own_steps import Own
+from sklearn.linear_model import Ridge
+record = json.loads(open(sys.argv[1]).read())
+run_pipeline(record, [Own(), Ridge()], host=SklearnHost()).export(sys.argv[2])
+"""
+READ = """
+import json, sys, warnings
+from nirs4all_core import NativePipeline, SklearnHost
+with warnings.catch_warnings(record=True) as found:
+    warnings.simplefilter("always")
+    NativePipeline.load(sys.argv[2], host=SklearnHost()).predict(json.loads(open(sys.argv[1]).read())["x"])
+print(json.dumps([str(item.message) for item in found]))
+"""
+
+
+def test_the_code_of_the_user_that_changed_or_left_since_the_training(tmp_path):
+    """No library version follows a class of the user: its code is compared."""
+    module, path = tmp_path / "own_steps.py", tmp_path / "model.n4a"
+    (tmp_path / "record.json").write_text(json.dumps(RECORD))
+    (tmp_path / "x.json").write_text(json.dumps({"x": X.tolist()}))
+
+    def later(program, rows):
+        paths = [str(tmp_path / rows), str(path)]
+        environment = os.environ | {"PYTHONPATH": os.pathsep.join([str(tmp_path), *sys.path]), "PYTHONDONTWRITEBYTECODE": "1"}
+        return subprocess.run([sys.executable, "-c", program, *paths], capture_output=True, text=True, check=False, env=environment)
+
+    module.write_text(OWN)
+    done = later(TRAIN, "record.json")
+    assert done.returncode == 0, done.stderr
+    changed = "has other code here"
+    assert changed not in later(READ, "x.json").stdout
+    module.write_text(OWN.replace("1 *", "2 *"))
+    warned = later(READ, "x.json")
+    assert warned.returncode == 0, warned.stderr
+    assert sum(changed in text and "own_steps.Own" in text for text in json.loads(warned.stdout)) == 1
+    module.unlink()
+    assert "`python:own_steps.Own`" in later(READ, "x.json").stderr
+
+
+def test_the_file_of_several_final_models_trains_the_best_one_again(tmp_path):
+    steps = [{"model": {"_or_": [Ridge(alpha=alpha) for alpha in (100.0, 0.25, 4.0)]}}]
+    host = SklearnHost()
+    recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"pipeline": host.recipe(steps)}, "refit": {"top_k": 2}}
+    result = run_pipeline(RECORD, recipe, host=host)
+    best = min((0.25, 4.0, 100.0), key=lambda alpha: np.sum((by_hand(lambda: Ridge(alpha=alpha)) - Y) ** 2))
+    model = NativePipeline.load(result.export(tmp_path / "model.n4a"), host=SklearnHost())
+    expected = Ridge(alpha=best).fit(X, Y).predict(X)
+    np.testing.assert_allclose(predicted(model, X), expected, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(predicted(model.retrain(RECORD), X), expected, rtol=0, atol=1e-9)
 
 
 def test_the_native_entries_take_a_host(tmp_path):
