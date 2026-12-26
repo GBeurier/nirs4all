@@ -175,8 +175,9 @@ def test_a_run_without_a_seed_is_repeated_and_says_the_seeds():
     np.testing.assert_array_equal(held_out(first), held_out(second))
     np.testing.assert_array_equal(predicted(first, X), predicted(second, X))
     notice, = seeds(first)
-    assert notice.startswith("no random_state given: seed 91 used for the run; step `")
-    assert "(pca__random_state, randomforestregressor__random_state)" in notice
+    assert notice.startswith("no random_state given: seed 91 used for the run; each fit of `python:")
+    fits = first._record["results"]["manifest"]["run"]["random_state"]["fits"]
+    assert fits[0]["received"] == ["pca__random_state", "randomforestregressor__random_state"]
     seeded = {"pipeline": recipe, "root_seed": 5}
     other = run_pipeline(RECORD, {"schema": "dag-ml.pipeline-dsl.v1", "dsl": seeded}, host=SklearnHost())
     assert not np.array_equal(held_out(first), held_out(other))

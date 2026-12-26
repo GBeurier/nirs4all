@@ -232,8 +232,6 @@ pub(crate) struct ReceivedSeed {
     pub received: Vec<String>,
     pub seed: u64,
 }
-/// Seeds that one step shows in the notice. The results of the run hold them all.
-const SHOWN_SEEDS: usize = 20;
 
 /// The hosts of one run or prediction, and the seeds that their operators received.
 pub(crate) struct HostSession {
@@ -292,38 +290,11 @@ impl HostSession {
             true => format!("seed {run} of the run"),
             false => format!("no random_state given: seed {run} used for the run"),
         };
-        let steps = seeds.chunk_by(|left, right| left.step == right.step);
-        let steps = steps.map(|step| {
-            let ReceivedSeed {
-                step: name,
-                operator,
-                received,
-                seed,
-                ..
-            } = &step[0];
-            let received = received.join(", ");
-            let start = format!("step `{name}` `{operator}` received");
-            if step.iter().all(|other| other.seed == *seed) {
-                return format!("{start} {seed} ({received})");
-            }
-            let several = step.iter().any(|one| one.variant_id != step[0].variant_id);
-            let shown = step.iter().take(SHOWN_SEEDS).map(|one| {
-                let variant = one.variant_id.as_ref().filter(|_| several);
-                let variant = variant.map(|id| format!("variant `{id}`, "));
-                let variant = variant.unwrap_or_default();
-                match &one.fold_id {
-                    Some(fold) => format!("{} for {variant}fold `{fold}`", one.seed),
-                    None => format!("{} for {variant}the refit", one.seed),
-                }
-            });
-            let shown = shown.collect::<Vec<_>>().join(", ");
-            let more = match step.len().saturating_sub(SHOWN_SEEDS) {
-                0 => String::new(),
-                more => format!(" and {more} others, in `random_state` of the results"),
-            };
-            format!("{start} its own seed in each fit ({received}): {shown}{more}")
-        });
-        Some(format!("{run}; {}", steps.collect::<Vec<_>>().join("; ")))
+        let operators = seeds.iter().map(|seed| format!("`{}`", seed.operator));
+        let operators = Vec::from_iter(operators.collect::<BTreeSet<_>>()).join(", ");
+        Some(format!(
+            "{run}; each fit of {operators} received a seed made from it, and `random_state.fits` of the results lists them"
+        ))
     }
 }
 

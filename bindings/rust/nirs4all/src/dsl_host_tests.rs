@@ -893,19 +893,15 @@ fn a_run_without_a_seed_is_repeated_and_says_the_seed() {
         notice.contains("no random_state given: seed 91"),
         "{notice}"
     );
-    assert!(notice.contains("`toy:lib.Noise` received"), "{notice}");
+    let named = "each fit of `toy:lib.Noise` received a seed made from it";
+    assert!(notice.contains(named), "{notice}");
     let told = &first["results"]["manifest"]["run"];
     assert_eq!(told["warnings"], json!([]));
     assert_eq!(told["notices"][0], first["training_outcome"]["warnings"][0]);
-    // The notice and the results give the seed of every fit.
+    // The results give the seed of every fit.
     let fits = &first["results"]["manifest"]["run"]["random_state"]["fits"];
     let mut stored = Vec::new();
     for fit in fits.as_array().unwrap() {
-        let place = match fit["fold_id"].as_str() {
-            Some(fold) => format!("{} for fold `{fold}`", fit["seed"]),
-            None => format!("{} for the refit", fit["seed"]),
-        };
-        assert!(notice.contains(&place), "{notice} lacks {place}");
         stored.push(fit["seed"].as_u64().unwrap());
     }
     assert_eq!(
