@@ -1327,6 +1327,17 @@ fn a_merge_stacks_or_chooses_the_sources() {
         predict_pipeline(&new, &library(), "host-merge")
     });
     replayed.unwrap();
+    // A splitter reads the rows when no step comes before the stack.
+    host.calls.lock().unwrap().clear();
+    let split = json!({"split": {"class": "n4m:splitters.kfold", "params": {"n_splits": 2}}});
+    let steps = json!([{"merge": {"sources": "stack"}}, split, {"model": fusion}]);
+    let split =
+        json!({"dataset": even, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
+    with_toys(&[&host], || {
+        run_pipeline(&split, "", &library(), "host-merge")
+    })
+    .unwrap();
+    assert_eq!(read(calls(&host, "fit")), array);
     let options = json!({"strategy": "stack", "sources": ["nir", "swir"], "output_name": "pair"});
     host.calls.lock().unwrap().clear();
     run(options, fusion.clone(), &even).unwrap();
