@@ -9,16 +9,15 @@ from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from weakref import WeakKeyDictionary
 
 import n4m
 import numpy as np
 import pandas as pd
 import yaml
-from nirs4all_core import NativePipeline, RunResult, recipe_makes_folds, run_pipelines
+from nirs4all_core import NativePipeline, RunResult, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
 from nirs4all_io import MultimodalDataset, name_samples
@@ -38,8 +37,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 SCHEMA = "dag-ml.pipeline-dsl.v1"
-#: The content of the dataset that trained each run of this process that somebody still holds.
-CONTENTS: WeakKeyDictionary[NativePipeline, str | None] = WeakKeyDictionary()
 
 
 def methods_library() -> str:
@@ -103,18 +100,14 @@ def run_on_core(
     if search is not None and search.rows is not None:
         records = [search.rows]
     else:
-        splits = {recipe_makes_folds(recipe, methods_library_path=methods_library(), host=host) for recipe in recipes}
-        records = [item_of(one, splits) for data in datasets for one in _each(data)]
-    contents = [record.pop("content", None) for record in records]
+        records = [item_of(one) for data in datasets for one in _each(data)]
     records = [{**record, "charts": charts, **(search.checkpoint if search is not None else {})} for record in records]
     try:
-        runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, **computing)
+        runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=search and search.follow, **computing)
     except ValueError as error:
         if "could not convert string to float" in str(error) and (words := _words(datasets)):
             raise ValueError(f"{error}\n{words}") from error
         raise
-    for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
-        CONTENTS[run] = contents[position // len(recipes)]
     result = RunResult(runs)
     if search is not None:
         search.check(result.best_score)
@@ -123,7 +116,7 @@ def run_on_core(
     for notice in result.notices:
         logger.info(notice)
     result.artifacts_path = workspace
-    for position, run in enumerate(runs):
+    for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
         _draw(run, records[position // len(recipes)]["dataset"], workspace, visible)
     return result
 
@@ -223,7 +216,10 @@ def names_in(run: NativePipeline, data: SpectroDataset) -> dict[int, str] | None
     order = np.argsort(numbers)
     generated, _ = name_samples({}, [], len(order))
     if training_samples(run) <= set(generated):
-        names = generated if CONTENTS.get(run) == data.content_hash() else None
+        try:
+            names = generated if run.trained_on(record_of(data)) else None
+        except UnsupportedRecipe:  # Core reads no such dataset, so it trained on another one.
+            names = None
     else:
         columns = _metadata([data.metadata({"partition": part}) for part in parts], [len(samples[part]) for part in parts], order)
         names, _ = _named(data, columns, len(order))
@@ -249,28 +245,14 @@ def record_of(data: Any, *, new_rows: bool = False) -> dict[str, Any]:
     return dict(record)
 
 
-def item_of(data: Any, splits: Collection[bool] = (False,)) -> dict[str, Any]:
-    """Write a dataset for a run: its record, and the folds and the aggregation that it declares.
-
-    Args:
-        data: The dataset, or what makes one.
-        splits: Whether each of these recipes has a splitter, which wins over the folds of the dataset.
-    """
+def item_of(data: Any) -> dict[str, Any]:
+    """Write a dataset for a run: its record, and the folds and the aggregation that it declares."""
     if isinstance(data, MultimodalDataset):
         return {"dataset": _multimodal(data)}
     data = materialized(data)
     samples = {part: ids for part, ids in data._partition_samples().items() if len(ids)}
     if unknown := sorted(set(samples) - {"train", "val", "test", "predict"}):
         raise UnsupportedRecipe(f"Core reads the partitions `train`, `val`, `test` and `predict`, and not `{unknown[0]}`.")
-    folds = [fold for fold in data.folds if len(fold[1])]
-    if len(set(splits)) == 2 and (folds or "val" in samples):
-        raise UnsupportedRecipe("The dataset has its own folds or validation rows, and only some of the recipes have a splitter: run these recipes apart.")
-    if True in splits and "val" in samples:  # The splitter makes the validation rows.
-        held = samples.pop("val")
-        if "test" in samples:
-            warnings.warn(f"The {len(held)} rows of the partition `val` are not used: the splitter of the pipeline decides.", UserWarning, stacklevel=2)
-        else:
-            samples["test"] = held
     if any(len(data.features_processings(source)) > 1 for source in range(data.features_sources())):
         raise UnsupportedRecipe("Core reads the raw features only.")
     # The rows keep the order in which the user gave them.
@@ -278,30 +260,27 @@ def item_of(data: Any, splits: Collection[bool] = (False,)) -> dict[str, Any]:
     rows = np.concatenate([samples[part] for part in parts])
     order, counts = np.argsort(rows), [len(samples[part]) for part in parts]
     columns = _metadata([data.metadata({"partition": part}) for part in parts], counts, order)
+    for name in {data.repetition, data._groups_column} & set(columns):  # NumPy writes a missing name of a text array as "nan".
+        columns[name] = [None if value in ("nan", "NaN") else value for value in columns[name]]
     ids, metadata = _named(data, columns, len(order))
-    options: dict[str, Any] = {"partitions": np.repeat(["train" if part == "val" else part for part in parts], counts)[order].tolist()}
+    options: dict[str, Any] = {"partitions": np.repeat(parts, counts)[order].tolist()}
+    blocks = ["train" if part == "val" else part for part in options["partitions"]]  # A sample can have rows in both.
     if (repetition := data.repetition) is not None:
-        options["origin_ids"] = _labels(columns, repetition, options["partitions"], alone=ids)
+        options["origin_ids"] = _labels(columns, repetition, blocks, alone=ids)
         if None in columns[repetition] and data._groups_column is None:  # They can be scans of one sample.
-            options["groups"] = [_unknown(repetition, part) if name is None else str(name) for name, part in zip(columns[repetition], options["partitions"], strict=True)]
+            options["groups"] = [_unknown(repetition, part) if name is None else str(name) for name, part in zip(columns[repetition], blocks, strict=True)]
     if data._groups_column is not None:
-        options["groups"] = _labels(columns, data._groups_column, options["partitions"])
+        options["groups"] = _labels(columns, data._groups_column, blocks)
     options |= _targets(data, parts, counts, order)
     sources, axes = _sources(data, parts, order)
     built = io_dataset(sources, sample_ids=ids, name=data.name, metadata=metadata or None, representations=dict.fromkeys(sources, "tabular_numeric"), **axes, **options)
-    item: dict[str, Any] = {"dataset": dict(built.to_dict()), "content": data.content_hash()}
+    item: dict[str, Any] = {"dataset": dict(built.to_dict())}
     for source in item["dataset"]["dataset"]["sources"]:  # A matrix goes to Core as it is, and not as text.
         source["array"]["values"] = np.ascontiguousarray(sources[source["name"]])
     if data.aggregate:
         item["aggregate"] = _aggregate(data)
-    names = dict(zip(rows[order].tolist(), ids, strict=True))
-    if folds and (True in splits or "val" in samples):
-        winner = "the splitter of the pipeline" if True in splits else "the declared validation partition"
-        warnings.warn(f"The {len(folds)} folds attached to the dataset with set_folds are not used: {winner} decides.", UserWarning, stacklevel=2)
-        folds = []
-    if "val" in samples:  # One fixed holdout, which the final model does not learn from either.
-        folds, item["refit_scope"] = [(samples["train"], samples["val"])], "holdout_train"
-    if folds:
+    if folds := [fold for fold in data.folds if len(fold[1])]:
+        names = dict(zip(rows[order].tolist(), ids, strict=True))
         item["folds"] = [
             {"fold_id": f"fold{number}", "train_sample_ids": [names[int(row)] for row in train], "validation_sample_ids": [names[int(row)] for row in validation]}
             for number, (train, validation) in enumerate(folds)

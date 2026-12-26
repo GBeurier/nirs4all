@@ -31,7 +31,15 @@ class JaxNetwork(Network):
             raise ValueError(f"A JAX network trains with Adam. Remove `optimizer: {self.options['optimizer']!r}`, and write its learning rate as `lr`.")
         options["lr"] = options.pop("learning_rate", options.get("lr", 0.001))
         blocks = [JaxDataPreparation.prepare_data(*part) for part in (rows, watch) if part is not None]
-        return JaxModelController()._train_model(network, *(part for block in blocks for part in block), **options, task_type=task)
+        controller = JaxModelController()
+        if self.start is not None:  # The training makes its first weights itself: these replace them.
+            make, weights = controller._create_train_state, self.start._weights()
+            vars(controller)["_create_train_state"] = lambda *args: make(*args).replace(**weights)
+        return controller._train_model(network, *(part for block in blocks for part in block), **options, task_type=task)
+
+    def _continued(self, network: Any, start: Network) -> Any:
+        super()._continued(network, start)
+        return network
 
     def _values(self, x: np.ndarray) -> np.ndarray:
         from nirs4all.controllers.models.jax.data_prep import JaxDataPreparation
