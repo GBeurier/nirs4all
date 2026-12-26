@@ -496,8 +496,13 @@ impl<'a> Workspace<'a> {
         result
     }
 
-    /// The rows of each experiment that the options accept, without their arrays.
-    fn experiments(&self, values: &Values, filters: Value) -> Result<Vec<Experiment>> {
+    /// The rows of each experiment that the options accept. `arrays` reads its predictions too.
+    fn experiments(
+        &self,
+        values: &Values,
+        filters: Value,
+        arrays: bool,
+    ) -> Result<Vec<Experiment>> {
         let mut filters = filters;
         filters["dataset"] = json!(text(values, "dataset")?);
         let wanted = text(values, "run-id")?;
@@ -508,7 +513,7 @@ impl<'a> Workspace<'a> {
             if !experiment || wanted.is_some_and(|wanted| id != wanted) {
                 continue;
             }
-            let results = self.read(json!({"name": "query", "run_id": id, "arrays": false}))?;
+            let results = self.read(json!({"name": "query", "run_id": id, "arrays": arrays}))?;
             let rows = read_results(&results, &json!({"name": "query", "filters": filters}))?;
             if !rows.is_empty() {
                 experiments.push((id.clone(), results, rows));
@@ -530,7 +535,9 @@ impl<'a> Workspace<'a> {
                 .ok_or("--count must be a positive number")?,
             None => 10,
         };
-        let experiments = self.experiments(values, json!({}))?;
+        // Every run stores a few scores only. The predictions give the other ones.
+        let arrays = text(values, "metric")?.is_some();
+        let experiments = self.experiments(values, json!({}), arrays)?;
         let used = metrics(&experiments);
         let metric = match (text(values, "metric")?, used.first()) {
             (Some(metric), _) => metric,
@@ -564,7 +571,7 @@ impl<'a> Workspace<'a> {
     }
 
     fn statistics(&self, values: &Values) -> Result<Value> {
-        let experiments = self.experiments(values, json!({}))?;
+        let experiments = self.experiments(values, json!({}), false)?;
         let mut statistics = Vec::new();
         for metric in metrics(&experiments) {
             let mut scores = BTreeMap::<String, Vec<f64>>::new();
@@ -608,7 +615,7 @@ impl<'a> Workspace<'a> {
                 low.is_none_or(|low| score >= low) && high.is_none_or(|high| score <= high)
             })
         };
-        let experiments = self.experiments(values, filters)?.into_iter();
+        let experiments = self.experiments(values, filters, false)?.into_iter();
         let rows = experiments
             .flat_map(|(id, _, rows)| rows.into_iter().map(move |row| with_run(&id, row)))
             .filter(kept);
@@ -898,7 +905,9 @@ mod tests {
         assert_eq!(best[0]["variant_id"], runs[0]["selected_variant"]);
         assert_eq!(best[0]["run_id"], runs[0]["run_id"]);
         let first = run("workspace-best", &[("count", "1"), ("metric", "rmse")]).unwrap();
-        assert_eq!(first, json!([best[0]]));
+        assert_eq!(first[0]["variant_id"], best[0]["variant_id"]);
+        assert_eq!(first[0]["rank_score"], best[0]["rank_score"]);
+        assert!(first[0]["scores"]["val"]["rpd"].is_number());
         for (option, value) in [("count", "0"), ("metric", "accuracy"), ("scope", "other")] {
             assert!(
                 run("workspace-best", &[(option, value)]).is_err(),
@@ -917,7 +926,7 @@ mod tests {
         let request = json!({"name": "query", "filters": {"partition": "val"}});
         let rows = read_results(&record["results"], &request).unwrap();
         assert_eq!(shown.as_array().unwrap().len(), rows.len());
-        assert_eq!(shown[0]["scores"], rows[0]["scores"]);
+        assert_eq!(shown[0]["val_score"], rows[0]["val_score"]);
         assert!(shown[0].get("y_pred").is_none());
 
         let scores = Vec::from_iter(rows.iter().filter_map(|row| row["val_score"].as_f64()));

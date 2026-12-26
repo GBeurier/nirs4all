@@ -249,6 +249,47 @@ fn the_training_rows_without_a_branch_are_left_out_and_counted() {
     }
 }
 
+/// `values` joins the values of the column in groups, as a column with the joined groups does,
+/// and `min_samples` leaves out the rows of a smaller group.
+#[test]
+fn the_values_of_a_column_are_joined_and_a_small_group_takes_no_part() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = sites(SITES);
+    let every = json!([{"class": SCALE}]);
+    let train = |options: Value| {
+        let mut branch = json!({"by_metadata": "site", "steps": every});
+        for (key, value) in options.as_object().unwrap() {
+            branch[key] = value.clone();
+        }
+        run(
+            json!([{"branch": branch, "name": "sites"}, {"merge": "features"}, ridge()]),
+            &data,
+        )
+    };
+    let joined = SITES.map(|site| if site == "Lot é" { "south" } else { "north" });
+    let expected = run(by_site(every.clone()), &sites(joined)).unwrap();
+    let values = json!({"north": ["A 1", "B"], "south": "Lot é"});
+    let record = train(json!({"values": values})).unwrap();
+    assert_eq!(oof(&record), oof(&expected));
+    let rows = everything();
+    let cells = json!({"site": joined});
+    close(
+        &ask(&record, &data, &rows, labels(&rows)).unwrap(),
+        &ask(&expected, &data, &rows, cells).unwrap(),
+    );
+    let one = train(json!({"values": {"north": ["A 1", "B"]}})).unwrap();
+    let large = train(json!({"values": values, "min_samples": 5})).unwrap();
+    assert_eq!(oof(&large), oof(&one));
+    let told = warnings(&large).join(" ");
+    let text =
+        "4 of the `site` `Lot é`, whose group has 4 training rows, and `min_samples` asks for 5";
+    assert!(told.contains(text), "{told}");
+    let refused = train(json!({"min_samples": 5})).unwrap_err();
+    assert!(refused.contains("`min_samples` asks for 5"), "{refused}");
+}
+
 /// A column of whole numbers holds floats when one of its cells is empty. The groups are the same.
 #[test]
 fn a_group_is_the_same_as_a_number_and_as_text() {

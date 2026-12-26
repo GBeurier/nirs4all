@@ -90,7 +90,7 @@ impl FeatureSet {
 #[derive(Clone, PartialEq)]
 enum RowKey {
     Kept(bool),
-    Value { column: String, value: String },
+    Value { column: String, values: Vec<String> },
 }
 
 /// One node of a chain: the name of its branch and the rows that it takes.
@@ -120,13 +120,15 @@ pub(super) fn row_branches(graph: &GraphSpec) -> Result<BTreeMap<NodeId, RowBran
                 )))
             }
             ([], Some((column, value)))
-                if plain
-                    && metadata.len() == 1
-                    && !(value.is_null() || value.is_array() || value.is_object()) =>
+                if plain && metadata.len() == 1 && !(value.is_null() || value.is_object()) =>
             {
+                let values = match value {
+                    serde_json::Value::Array(values) => values.as_slice(),
+                    value => std::slice::from_ref(value),
+                };
                 RowKey::Value {
                     column: column.clone(),
-                    value: value.cell_text().unwrap_or_default(),
+                    values: values.iter().filter_map(CellText::cell_text).collect(),
                 }
             }
             _ => {
@@ -169,8 +171,9 @@ fn row_labels(
     let mut labels = RowLabels::new();
     let mut groups = BTreeMap::<&String, BTreeSet<&str>>::new();
     for branch in branches.values() {
-        if let RowKey::Value { column, value } = &branch.key {
-            groups.entry(column).or_default().insert(value);
+        if let RowKey::Value { column, values } = &branch.key {
+            let values = values.iter().map(String::as_str);
+            groups.entry(column).or_default().extend(values);
         }
     }
     for (column, groups) in groups {
@@ -252,10 +255,11 @@ impl SharedState {
         let takes = |id: &SampleId| match (&branch.key, &features.rows) {
             (RowKey::Kept(kept), RowUse::Marked(marks)) => Ok(marks[id] == *kept),
             (RowKey::Kept(_), _) => Err(invalid("needs the marks of its filter".into())),
-            (RowKey::Value { column, value }, _) => {
+            (RowKey::Value { column, values }, _) => {
                 let label = labels.get(column).and_then(|labels| labels.get(id));
                 let lost = || invalid_by(column, format!("has no relation for the row `{id}`"));
-                Ok(label.ok_or_else(lost)?.as_ref() == Some(value))
+                let label = label.ok_or_else(lost)?;
+                Ok(label.as_ref().is_some_and(|label| values.contains(label)))
             }
         };
         let mut views = Vec::with_capacity(4);
@@ -298,7 +302,8 @@ impl SharedState {
         let RowUse::Part(part) = &features.rows else {
             return Ok(false);
         };
-        if let (true, RowKey::Value { value, .. }) = (part.borrowed, &part.key) {
+        if let (true, RowKey::Value { values, .. }) = (part.borrowed, &part.key) {
+            let value = values.join("`, `");
             let fit = task.fold_id.as_ref().map_or("the refit", |id| id.as_str());
             return Err(part.key.invalid(format!("fits one model for each group, and `{value}` keeps no training row in {fit} after the steps before the branch")));
         }
@@ -319,7 +324,9 @@ impl SharedState {
             let fit = task.fold_id.as_ref().map_or("refit", |id| id.as_str());
             let source = match &branch.key {
                 RowKey::Kept(_) => "that the filter sends to it".to_string(),
-                RowKey::Value { column, value } => format!("with the `{column}` `{value}`"),
+                RowKey::Value { column, values } => {
+                    format!("with the `{column}` `{}`", values.join("`, `"))
+                }
             };
             let name = &branch.name;
             let note = RunNote::BorrowedFit {
@@ -525,7 +532,7 @@ pub(super) fn join_rows<'a>(inputs: &'a [Arc<FeatureSet>]) -> Result<Option<Feat
     let named = |key: &RowKey| match key {
         RowKey::Kept(true) => "the branch of the kept rows".to_string(),
         RowKey::Kept(false) => "the branch of the flagged rows".to_string(),
-        RowKey::Value { value, .. } => format!("the group `{value}`"),
+        RowKey::Value { values, .. } => format!("the group `{}`", values.join("`, `")),
     };
     chains.sort_by_key(|(part, _)| part.key == RowKey::Kept(false));
     // To predict, a chain can have no row: its number of columns is then unknown.

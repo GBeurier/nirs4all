@@ -183,7 +183,10 @@ impl NativePipelineRecipe {
             {
                 used.insert(format!("metadata.{name}"));
             }
-            if let Some(name) = &read.target_domain {
+            for name in [&read.target_domain, &read.target_partition]
+                .into_iter()
+                .flatten()
+            {
                 used.insert(format!("domains.{name}"));
             }
             if matches!(read.feature_groups, Some(Columns::Source { source: true })) {
@@ -291,6 +294,7 @@ impl NativePipelineRecipe {
                             .get(key)
                             .or_else(|| carrier.get("X_target"))
                             .or_else(|| carrier.get("target_source"))
+                            .or_else(|| carrier.get("target_partition"))
                             .is_some(),
                         // The source gives its wavelengths; the fit refuses one without them.
                         "axis" => true,

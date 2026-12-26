@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable, Mapping
+from enum import Enum
+from importlib import import_module
 from typing import Any
 
 #: The keys that hold steps. The other lists hold operators of one step, as `concat_transform`.
@@ -44,6 +46,8 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         return n4m_reference(_imported(value))
     if hasattr(value, "tolist"):
         return value.tolist()
+    if isinstance(value, Enum):
+        return enum_text(value)
     if value is None or isinstance(value, (str, int, float)):
         return value
     if _is_n4m(value):
@@ -114,7 +118,26 @@ def _search(options: Any) -> Any:
     """The options of a search, with its ranges written as objects."""
     if not isinstance(options, Mapping):
         return options
-    return {key: _ranges(item) if key in ("model_params", "train_params", "space") else item for key, item in options.items()}
+    read = {"model_params": _ranges, "space": _ranges, "train_params": _settings}
+    return {key: read[key](item) if key in read else item for key, item in options.items()}
+
+
+def _settings(params: Any) -> Any:
+    """The training parameters of the trials. A dictionary reaches the model as written, and it is no search space."""
+    if not isinstance(params, Mapping):
+        return params
+    ranges = {"type", "min", "low", "choices", "values", "options"}
+    return {name: _as_written(item) if isinstance(item, Mapping) and not ranges & item.keys() else _ranges(item) for name, item in params.items()}
+
+
+def _as_written(value: Any) -> Any:
+    if isinstance(value, Mapping) and all(isinstance(key, str) for key in value):
+        return {key: _as_written(item) for key, item in value.items()}
+    if isinstance(value, Mapping):
+        return {"dict": [[key, _as_written(item)] for key, item in value.items()]}
+    if isinstance(value, tuple):
+        return {"tuple": [_as_written(item) for item in value]}
+    return [_as_written(item) for item in value] if isinstance(value, list) else value
 
 
 def _ranges(values: Any) -> Any:
@@ -126,6 +149,26 @@ def _ranges(values: Any) -> Any:
     if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
         return {"type": "int" if all(type(item) is int for item in values) else "float", "low": values[0], "high": values[1]}
     return values
+
+
+def enum_text(value: Enum) -> dict[str, str]:
+    """The name of a member of an enumeration, or a TypeError when no import finds it."""
+    text = f"{type(value).__module__}:{type(value).__qualname__}.{value.name}"
+    try:
+        if enum_member(text) is value:
+            return {"enum": text}
+    except (ImportError, AttributeError):
+        pass
+    raise TypeError(f"`{value}` has no name that another session can import: define `{type(value).__qualname__}` at the top of a module")
+
+
+def enum_member(text: str) -> Any:
+    """The member that `enum_text` names."""
+    module, _, path = text.partition(":")
+    found: Any = import_module(module)
+    for name in path.split("."):
+        found = getattr(found, name)
+    return found
 
 
 def _is_n4m(value: Any) -> bool:
@@ -141,8 +184,6 @@ def _is_splitter(operator: Any) -> bool:
 
 
 def _imported(name: str) -> Any:
-    from importlib import import_module
-
     module, _, attribute = name.rpartition(".")
     try:
         return getattr(import_module(module), attribute)

@@ -73,8 +73,14 @@ impl Layout {
             ..Self::default()
         };
         for (name, domain) in &layout.data.domains {
-            if domain.mode != DomainMode::Paired {
-                continue;
+            match domain.mode {
+                DomainMode::Paired => {}
+                DomainMode::Independent => continue,
+                DomainMode::Partition => {
+                    let rows = Arc::new(domain.rows.clone());
+                    layout.paired.insert(name.clone(), rows);
+                    continue;
+                }
             }
             let mut selected = BTreeMap::new();
             for id in &rows.sample_ids {
@@ -149,7 +155,8 @@ impl Layout {
     pub(super) fn host_output(&self, aligned: bool) -> Result<Self> {
         if !self.paired.is_empty() {
             return Err(invalid(
-                "host transform cannot transport a paired transfer domain",
+                "a step of the host cannot transform the rows of `target_source` or \
+                 `target_partition`: write it with an `n4m:` operator, or after the step that reads them",
             ));
         }
         let mut layout = self.stepped();
@@ -261,17 +268,20 @@ impl Layout {
             }
         }
         for (name, table) in &mut layout.paired {
-            let ids = fit
-                .sample_ids
-                .iter()
-                .filter(|id| table.contains_key(id.as_str()))
-                .collect::<Vec<_>>();
+            let apart = layout.data.domains[name].mode == DomainMode::Partition;
+            let ids = match apart {
+                true => table.keys().map(String::as_str).collect(),
+                false => {
+                    let ids = fit.sample_ids.iter().map(|id| id.as_str());
+                    ids.filter(|id| table.contains_key(*id)).collect::<Vec<_>>()
+                }
+            };
             if ids.is_empty() {
                 continue;
             }
             let flat = ids
                 .iter()
-                .flat_map(|id| table[id.as_str()].iter().copied())
+                .flat_map(|id| table[*id].iter().copied())
                 .collect::<Vec<_>>();
             let x = MatrixRef::row_major(&flat, ids.len(), fit.x.cols)
                 .map_err(|e| native_error("paired feature space", e))?;
@@ -283,12 +293,9 @@ impl Layout {
                     "paired source {name} has incompatible output width"
                 )));
             }
-            *table = Arc::new(
-                ids.iter()
-                    .zip(result.data.chunks(result.cols))
-                    .map(|(id, row)| (id.to_string(), row.to_vec()))
-                    .collect(),
-            );
+            let rows = ids.iter().zip(result.data.chunks(result.cols));
+            let rows = rows.map(|(id, row)| (id.to_string(), row.to_vec()));
+            *table = Arc::new(rows.collect());
         }
         Ok(layout)
     }
@@ -1011,6 +1018,13 @@ impl Layout {
                             values.extend_from_slice(self.get(table, id)?);
                         }
                         (values, rows.x.rows)
+                    }
+                    DomainMode::Partition => {
+                        let table = self.paired.get(name);
+                        let table = table.ok_or_else(|| {
+                            invalid("the rows of `target_partition` do not pass a branch")
+                        })?;
+                        (table.values().flatten().copied().collect(), table.len())
                     }
                     DomainMode::Independent => {
                         let data = domain.rows.values().flatten().copied().collect();

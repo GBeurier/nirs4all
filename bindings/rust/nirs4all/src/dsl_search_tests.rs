@@ -261,6 +261,41 @@ fn a_classifier_search_equals_each_classifier_alone() {
     assert!(scores.collect::<BTreeSet<_>>().len() > 1);
 }
 
+/// The standard deviation of the errors, which no run stores without being asked.
+fn sep(rows: &[(f64, f64)]) -> f64 {
+    let count = rows.len() as f64;
+    let errors = rows.iter().map(|(truth, value)| value - truth);
+    let mean = errors.clone().sum::<f64>() / count;
+    let squares = errors.map(|error| (error - mean).powi(2));
+    (squares.sum::<f64>() / count).sqrt()
+}
+
+#[test]
+fn a_search_ranks_by_any_metric_of_the_catalogue() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let dsl = json!([{"class": SCALE}, {"model": {"class": RIDGE}}]);
+    let tuning = json!({"sampler": "grid", "metric": "sep", "n_trials": 3,
+        "space": {"model.alpha": [0.1, 10.0, 1000.0]}});
+    let record = tuned(&dsl, &tuning, &data, &json!({})).unwrap();
+    assert_eq!(summary(&record)["metric"], "sep");
+    let scores = trials(&record)
+        .iter()
+        .map(|trial| trial["score"].as_f64().unwrap());
+    let least = scores.fold(f64::INFINITY, f64::min);
+    assert_eq!(summary(&record)["best_value"], json!(least));
+    assert!((fold_mean(&record, &data, sep) - least).abs() < 1e-12);
+
+    let search = json!({"n_trials": 3, "sampler": "grid", "metric": "sep",
+        "model_params": {"alpha": [0.1, 10.0, 1000.0]}});
+    let record = finetuned(dsl, search, &data).unwrap();
+    let told = &record["results"]["manifest"]["run"]["searches"];
+    let mut told = told.as_array().unwrap().iter();
+    assert!(told.all(|one| one["metric"] == "sep" && one["score"].is_number()));
+}
+
 #[test]
 fn a_failed_trial_is_named_and_never_wins() {
     if !crate::methods::test_runtime::available() {

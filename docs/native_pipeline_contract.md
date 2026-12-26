@@ -570,8 +570,9 @@ The prediction is `base + lam * gate * learner`, with `lam` 1 by default.
   model. The output of the outcome names the node of the model.
 
 The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
-retrain are the same functions as below. `pipeline-archive --input <record> --destination
-model.n4a` writes the run as a `.n4a` file, and `pipeline-load --archive model.n4a` gives
+retrain are the same functions as below. `pipeline-export --input <record> --destination
+model.n4a` writes the run as a `.n4a` file (a name without a suffix gets `.n4a`, and `model.json`
+gets the JSON record), and `pipeline-load --archive model.n4a` gives
 the record back, without the result rows. `n4a-inspect`, `n4a-predict` and `n4a-retrain`
 read this file. The file has the recipe as the user wrote it (`recipe.json`), the scores
 and one member for each fitted state. It has no row of the dataset, but it has the

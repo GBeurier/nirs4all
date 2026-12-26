@@ -118,6 +118,18 @@ fn an_archive_of_several_sources_predicts_and_retrains() {
         };
         assert_eq!(kept(&moved.container), kept(&archive), "{steps}");
         assert_ne!(replay(&moved.container, &data).unwrap().0, values);
+        let mut rows = data.clone();
+        let count = rows["dataset"]["sample_ids"].as_array().unwrap().len();
+        rows["dataset"]["partitions"]["values"] = json!(vec!["predict"; count]);
+        rows["dataset"]["partitions"]["dtype"] = json!("<U7");
+        rows["fold_ids"] = json!(vec![Value::Null; count]);
+        let rows = rows.to_string();
+        let answer = with_toys(&[&host], || {
+            let answer = predict_model(&moved.container, rows.as_bytes(), &library(), "run:moved");
+            answer.unwrap().answer_json().unwrap()
+        });
+        let answer = &answer["outputs"][0]["predictions"][0]["values"];
+        assert_eq!(answer.as_array().unwrap().len(), count, "{steps}");
         let whole = with_toys(&[&host], || {
             again(&moved.container, &data, RetrainMode::Full)
         });
