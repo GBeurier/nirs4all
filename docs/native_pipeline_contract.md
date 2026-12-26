@@ -568,9 +568,13 @@ One request runs each recipe on each dataset. It has `datasets` and `pipelines` 
 ```
 
 An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `operands`. The answer is
-`{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...]}`: the complete record of
-each pair, the recipes of the first dataset first. The run IDs are the one of the request with
-`.1`, `.2` and so on. The first pair that fails stops the request, and its error names the pair:
+`{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...], "failed": [...], "warnings": [...]}`.
+`runs` has the complete record of each pair, the recipes of the first dataset first. The run IDs are
+the one of the request with the number of the pair: `.1`, `.2` and so on. When an operator fails in
+the cross-validation of a pair, the other pairs go on. The pair is then in `failed`, with the places
+`pipeline` and `dataset` of the request, the `error` of the operator with its fold, and the
+`message` that names the step. `warnings` has one sentence for the user. The request stops when no
+pair worked, or for any other error, such as a wrong recipe, and the error names the pair:
 `pipelines[1] on datasets[0]: ...`. The rows of the results show the name of the dataset and the
 `id` of the recipe as `dataset` and `pipeline`. A second dataset with the name `corn` is `corn_2`.
 

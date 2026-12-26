@@ -11,8 +11,9 @@ pub(crate) fn execute_dataset_package_methods_training(
 ) -> Result<TrainingOutcome, String> {
     let ids = (outcome_id, run_id, bundle_id);
     let library = methods_library_path;
-    execute_ranked_training(provider, training_request, ids, library, artifacts, 1)
-        .map(|(outcome, _)| outcome)
+    let (outcome, _) =
+        execute_ranked_training(provider, training_request, ids, library, artifacts, 1)?;
+    Ok(outcome)
 }
 
 /// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th.
@@ -23,7 +24,7 @@ pub(crate) fn execute_ranked_training(
     methods_library_path: &Path,
     artifacts: &mut InMemoryArtifactStore,
     top_k: usize,
-) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), String> {
+) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), crate::runs::RunError> {
     let projection = training_request
         .project()
         .map_err(|error| error.to_string())?;
@@ -116,7 +117,7 @@ pub(crate) fn execute_ranked_training(
     let trained = crate::run_options::supported(training_request, &runtime, |support| {
         dag_ml_core::execute_ranked_training(input, search, top_k, support)
     });
-    let (mut outcome, ranked) = trained.map_err(|error| error.to_string())?;
+    let (mut outcome, ranked) = trained?;
     // The controllers know only after the run which fits had no row of their own.
     let warnings = store.warnings().map_err(|error| error.to_string())?;
     if !warnings.is_empty() {

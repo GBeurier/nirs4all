@@ -2,12 +2,13 @@
 //!
 //! The record has `datasets`, each one with its `dataset` and its optional `folds` and
 //! `operands`, and `pipelines`. The answer holds the complete record of each pair, datasets
-//! first. `results-read` ranks the results of all of them together.
+//! first. `results-read` ranks the results of all of them together. A pair whose operator fails
+//! in cross-validation is in `failed`, and `warnings` says it: the others go on.
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-use dag_ml_core::DagMlError;
+use dag_ml_core::{failure_warning, DagMlError};
 use serde_json::{json, Map, Value};
 
 use crate::pipeline_workflow::dsl_pipeline::run_dsl_fields;
@@ -27,6 +28,9 @@ pub struct RunError {
     pub unsupported: bool,
     /// The caller stopped the run.
     pub stopped: bool,
+    /// The type and the text of the error of an operator that failed in cross-validation, with
+    /// the fold. A call with several recipes goes on without this one.
+    pub operator: Option<String>,
 }
 
 impl RunError {
@@ -35,6 +39,7 @@ impl RunError {
             message: message.into(),
             unsupported: true,
             stopped: false,
+            operator: None,
         }
     }
 }
@@ -53,6 +58,7 @@ impl From<String> for RunError {
             message,
             unsupported: false,
             stopped: false,
+            operator: None,
         }
     }
 }
@@ -69,6 +75,10 @@ impl From<DagMlError> for RunError {
             message: error.to_string(),
             unsupported: error.is_unsupported(),
             stopped: false,
+            operator: match error {
+                DagMlError::OperatorFailure { summary, .. } => Some(summary),
+                _ => None,
+            },
         }
     }
 }
@@ -79,8 +89,9 @@ impl From<RunError> for String {
     }
 }
 
-/// Run each recipe of `pipelines` on each dataset of `datasets`. The first error stops the
-/// call: a ranking without one of the pairs would hide it.
+/// Run each recipe of `pipelines` on each dataset of `datasets`. The failure of an operator in
+/// cross-validation leaves out its pair, as it does for a variant of one recipe. Every other
+/// error stops the call, and so does the first one when no pair worked.
 pub(crate) fn run_pairs(
     record: &Value,
     source_id: &str,
@@ -96,7 +107,7 @@ pub(crate) fn run_pairs(
     if let Some(key) = keys(record).find(|key| !of_call(key)) {
         return Err(format!("`{key}` belongs in an item of `datasets`").into());
     }
-    let mut runs = Vec::new();
+    let (mut runs, mut failed, mut texts, mut first) = (Vec::new(), Vec::new(), Vec::new(), None);
     let names = distinct_names(datasets);
     for (d, dataset) in datasets.iter().enumerate() {
         if let Some(key) = keys(dataset).find(|key| key.starts_with("pipeline") || *key == "stack")
@@ -112,7 +123,7 @@ pub(crate) fn run_pairs(
             let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
             let mut one: Map<_, _> = fields.collect();
             one.insert("pipeline".into(), pipeline.clone());
-            let run_id = format!("{run_id}.{}", runs.len() + 1);
+            let run_id = format!("{run_id}.{}", d * pipelines.len() + p + 1);
             let numbers = &dataset["dataset"];
             let pair = format!("pipelines[{p}] on datasets[{d}]");
             let run = || {
@@ -130,13 +141,34 @@ pub(crate) fn run_pairs(
                 crate::pipeline_workflow::run_pipeline(&one.into(), source_id, library, &run_id)
             };
             let run = at_place(&pair, || crate::methods::host::with_same_hosts(run));
-            runs.push(run.map_err(|error| RunError {
-                message: format!("{pair}: {error}"),
-                ..error
-            })?);
+            let error = match run {
+                Ok(run) => {
+                    runs.push(run);
+                    continue;
+                }
+                Err(error) => RunError {
+                    message: format!("{pair}: {error}"),
+                    ..error
+                },
+            };
+            let Some(summary) = error.operator.as_ref().filter(|_| !error.stopped) else {
+                return Err(error);
+            };
+            texts.push(format!("{pair} ({summary})"));
+            failed.push(json!({
+                "pipeline": p, "dataset": d, "error": summary, "message": error.message,
+            }));
+            first.get_or_insert(error);
         }
     }
-    Ok(json!({"schema": RUNS_SCHEMA, "schema_version": 1, "runs": runs}))
+    if let Some(error) = first.filter(|_| runs.is_empty()) {
+        return Err(error);
+    }
+    let warning = failure_warning("recipe", &texts, runs.len() + failed.len(), runs.len());
+    Ok(json!({
+        "schema": RUNS_SCHEMA, "schema_version": 1, "runs": runs, "failed": failed,
+        "warnings": Vec::from_iter(warning),
+    }))
 }
 
 /// Another name for each dataset that has the name of one before it: the results name the
