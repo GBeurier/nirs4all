@@ -417,9 +417,27 @@ def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path,
     assert executions == ["PREDICT", "PREDICT"]
 
 
+class NotedPLS(PLSRegression):
+    """Note the rows of each fit and of each prediction."""
+
+    fitted: list[tuple[np.ndarray, np.ndarray]] = []
+    predicted: list[np.ndarray] = []
+
+    def fit(self, X, y):
+        self.fitted.append((np.array(X), np.array(y).ravel()))
+        return super().fit(X, y)
+
+    def predict(self, X, copy=True):
+        self.predicted.append(np.array(X))
+        return super().predict(X, copy)
+
+
 @pytest.mark.parametrize("transform", [roles.SNV(), StandardScaler(), PCA(n_components=8)])
 def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, transform) -> None:
-    """Each fold fits its own ordered prefix and refit replay predicts from raw spectra."""
+    """Each copy has the target of its row, and the exported model predicts from raw spectra.
+
+    SDK 1.10.0 gave most copies of the first step the target of another row, so its scores were 5.672 (SNV),
+    3.755 (StandardScaler) and 4.264 (PCA)."""
     path = str(PARSER_FIXTURES["with_metadata"])
     configs = DatasetConfigs(path)
     balanced = {"sample_augmentation": {
@@ -432,23 +450,30 @@ def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, tr
     }}
     pipeline = [balanced, transform, standard,
                 KFold(n_splits=3, shuffle=True, random_state=42),
-                {"model": PLSRegression(n_components=3)}]
+                {"model": NotedPLS(n_components=3)}]
+    NotedPLS.fitted.clear()
+    NotedPLS.predicted.clear()
     result = nirs4all.run(pipeline, configs, save_artifacts=False)
-    historical_best_rmse = {
-        'SNV': 5.6720916926544405,
-        'StandardScaler': 3.754504270464934,
-        'PCA': 4.263916903502601,
-    }[type(transform).__name__]
+    dataset = configs.get_dataset_at(0)
+    measured, truth = (np.ravel(dataset.y({"partition": part})) for part in ("train", "test"))
+
+    # The final fit has the measured rows first. The closest measured spectrum names the row of a copy.
+    rows, targets = max(NotedPLS.fitted, key=lambda fit: len(fit[1]))
+    np.testing.assert_array_equal(targets[:len(measured)], measured)
+    origins = np.array([np.argmin(np.sum((rows[:len(measured)] - row) ** 2, axis=1)) for row in rows])
+    np.testing.assert_array_equal(targets, measured[origins])
+    assert set(np.bincount(origins)) == {2, 3}  # `balance` copies some rows, and `count` copies each one.
+
+    direct = PLSRegression(n_components=3).fit(rows, measured[origins]).predict(NotedPLS.predicted[-1]).ravel()
+    (final,) = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_allclose(np.sort(direct), np.sort(np.ravel(final["y_pred"])), rtol=0, atol=1e-9)
+    assert result.best_rmse == pytest.approx(np.sqrt(np.mean((np.ravel(final["y_pred"]) - truth) ** 2)), abs=1e-9)
+
     archive = tmp_path / "fold_local_interleaved.n4a"
     result.export(archive)
-    dataset = configs.get_dataset_at(0)
     prediction = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred))
+    np.testing.assert_allclose(np.ravel(prediction.y_pred), np.ravel(final["y_pred"]), rtol=0, atol=1e-9)
     assert np.isfinite(result.cv_best_score)
-    # Refit sees the full train in both engines. CV intentionally differs: the legacy controller
-    # balances before splitting, while DAG-ML fits balancing within each training fold.
-    assert result.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
-    assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
     assert_float64_targets(result, path)
 
 
