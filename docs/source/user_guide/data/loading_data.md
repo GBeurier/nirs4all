@@ -263,8 +263,8 @@ The new data of a trained model follow the same rule in `predict`, `explain`, `c
 applies it, in every language, and it differs in four points:
 
 - A warning counts and names the columns that the training data does not have. They are left out.
-- A file in nm is refused by a model in cm⁻¹. With the same numbers in both, one of the units is
-  wrong: the file is read, with a warning. Training files without `header_unit` are in cm⁻¹.
+- The numbers alone are compared, and not the `header_unit`, because a training file that declares
+  none is read as cm⁻¹. A file in nm lacks the bands of a model in cm⁻¹, and is refused.
 - Text names that differ, such as `a, b` and `c, d`, are refused.
 - An array has no names: it is read by position and needs the number of columns of the training,
   without the bands that `"remove_feature"` removed. A warning says that the bands cannot be checked.
