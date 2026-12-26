@@ -36,6 +36,8 @@ mod hosted;
 mod projection;
 #[path = "row_branch.rs"]
 mod row_branch;
+#[path = "run_notes.rs"]
+mod run_notes;
 #[path = "source_columns.rs"]
 mod source_columns;
 #[path = "stacked.rs"]
@@ -50,19 +52,20 @@ use hosted::{Fitted, HostNode};
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
 use row_branch::{RowBranch, RowLabels, RowUse};
+use run_notes::RunNote;
 use source_columns::NodeSources;
 pub(crate) use target::{admit_target_steps, target_state_index};
 use target::{FittedTarget, TargetSteps};
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use n4m::roles::{self, Estimator, FitInputs, ParamType, ParamValue, Params};
 use n4m::{Context, MatrixRef};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::methods::contracts::controller_specs::{
@@ -1856,8 +1859,7 @@ impl MethodsEstimatorController {
             } else {
                 None
             };
-        self.shared
-            .note_borrowed_fit(task, &method.info, features)?;
+        self.shared.note_borrowed_fit(task, &method.info, features);
         let apply = |dataset: &NumericView| -> Result<NumericView> {
             // A partition can have no row for this chain of a branch.
             if dataset.sample_ids.is_empty() && features.rows.whole().is_some() {
@@ -2647,6 +2649,12 @@ fn unsupported_phase(task: &NodeTask, phase: Phase) -> DagMlError {
 }
 
 impl RuntimeController for MethodsEstimatorController {
+    fn take_notes(&self) -> Result<Option<serde_json::Value>> {
+        RunNote::take()
+    }
+    fn record_notes(&self, notes: serde_json::Value) -> Result<()> {
+        self.shared.record_notes(notes)
+    }
     /// Native Methods splitter: one procedure call on the raw split rows with
     /// the declared method inputs; Methods owns the fold arithmetic.
     fn invoke_split(
@@ -7718,6 +7726,12 @@ fn join_columns(branches: &[Arc<FeatureSet>]) -> Result<FeatureSet> {
 }
 
 impl RuntimeController for MethodsFeatureJoinController {
+    fn take_notes(&self) -> Result<Option<serde_json::Value>> {
+        RunNote::take()
+    }
+    fn record_notes(&self, notes: serde_json::Value) -> Result<()> {
+        self.shared.record_notes(notes)
+    }
     fn controller_id(&self) -> &ControllerId {
         &self.id
     }

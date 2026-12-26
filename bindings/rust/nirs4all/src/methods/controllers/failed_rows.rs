@@ -29,9 +29,7 @@ impl SharedState {
             return Err(error);
         }
         let count = failed.len();
-        let mut known = self.failed_rows.lock();
-        let known = known.as_mut().map_err(|_| lock_poisoned("test rows"))?;
-        known.extend(failed);
+        RunNote::FailedRows(failed).add();
         // Not the failure of an operator: the search must not leave the variant out.
         Err(DagMlError::RuntimeValidation(format!(
             "`{node}` cannot compute {count} test rows"

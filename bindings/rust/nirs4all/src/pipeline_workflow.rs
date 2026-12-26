@@ -39,6 +39,7 @@ pub use crate::native_pipeline_contract::{
     validate_pipeline, NativePipelineRecipe, NativePipelineStep,
 };
 
+use crate::run_options::{with_options, RUN_OPTIONS};
 use crate::runs::RunError;
 
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
@@ -487,7 +488,19 @@ fn predictor_package(
 ///
 /// `pipelines` and `datasets` in place of `pipeline` and `dataset` run each recipe on each
 /// dataset, see [`crate::runs`].
+///
+/// `n_jobs` is the number of workers of the cross-validation, and `checkpoint` the file that
+/// keeps its finished folds: a run that stopped goes on from there. Neither changes a score.
 pub fn run_pipeline(
+    record: &Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, RunError> {
+    with_options(record, || run_record(record, source_id, library, run_id))
+}
+
+fn run_record(
     record: &Value,
     source_id: &str,
     library: &Path,
@@ -558,6 +571,10 @@ fn execute_native(
                 + usize::from(o.contains_key("prediction_names"))
                 + usize::from(o.contains_key("folds"))
                 + usize::from(o.contains_key("retrain_of"))
+                + RUN_OPTIONS
+                    .iter()
+                    .filter(|name| o.contains_key(**name))
+                    .count()
             || !o.contains_key("dataset")
             || !o.contains_key("pipeline")
     }) {

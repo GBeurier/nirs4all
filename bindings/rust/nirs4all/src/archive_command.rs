@@ -223,7 +223,15 @@ fn options(
             &["input", "output", "definition-yaml"]
         }
         "portable-pipeline-run" => &["input", "output", "methods-library", "definition-yaml"],
-        "pipeline-run" | "pipeline-predict" | "pipeline-retrain" => {
+        "pipeline-run" => &[
+            "input",
+            "output",
+            "source-id",
+            "methods-library",
+            "run-id",
+            "progress",
+        ],
+        "pipeline-predict" | "pipeline-retrain" => {
             &["input", "output", "source-id", "methods-library", "run-id"]
         }
         "workflow-run" => &[
@@ -389,6 +397,19 @@ fn named_values(
         }
     }
     Ok((command, values))
+}
+
+/// Write one line for each finished task: `nirs4all-task` and a JSON object.
+fn task_lines() -> crate::runs::RunWatcher {
+    crate::runs::RunWatcher {
+        on_task: std::sync::Arc::new(|event| {
+            if let Ok(event) = serde_json::to_string(event) {
+                // A caller that no longer reads the lines still wants the result.
+                let _ = writeln!(std::io::stderr(), "nirs4all-task {event}");
+            }
+        }),
+        stop: std::sync::Arc::new(|| false),
+    }
 }
 
 fn required<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<&'a OsString> {
@@ -1193,15 +1214,21 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 crate::multimodal_workflow::validate_multimodal(&record)?;
                 record
             }
-            "pipeline-run" => crate::pipeline_workflow::run_pipeline(
-                &record,
-                match values.contains_key("source-id") {
+            "pipeline-run" => {
+                let source = match values.contains_key("source-id") {
                     true => text_option(values, "source-id")?,
                     false => "",
-                },
-                Path::new(required(values, "methods-library")?),
-                text_option(values, "run-id")?,
-            )?,
+                };
+                let library = Path::new(required(values, "methods-library")?);
+                let run_id = text_option(values, "run-id")?;
+                let run =
+                    || crate::pipeline_workflow::run_pipeline(&record, source, library, run_id);
+                match values.get("progress") {
+                    Some(place) if place == "stderr" => crate::runs::watch(task_lines(), run)?,
+                    Some(_) => return Err("--progress takes `stderr`".into()),
+                    None => run()?,
+                }
+            }
             "pipeline-save" => {
                 let destination = Path::new(required(values, "destination")?);
                 let saved = crate::results::save_run(&record, destination)?;

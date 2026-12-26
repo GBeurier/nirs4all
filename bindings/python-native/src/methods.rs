@@ -2910,9 +2910,9 @@ impl dag_ml_core::RuntimeController for HostOperator {
     }
 }
 /// Execute the public IO-backed workflow without a CLI. `hosts` run the operators that
-/// Methods does not have, one for each language.
+/// Methods does not have, one for each language. `progress` receives each finished task.
 #[pyfunction]
-#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new()))]
+#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None))]
 fn run_pipeline_json(
     py: Python<'_>,
     request: &str,
@@ -2920,9 +2920,10 @@ fn run_pipeline_json(
     library: &str,
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
+    progress: Option<Py<PyAny>>,
 ) -> PyResult<String> {
     let record = parse_strict_json(request, "pipeline request")?;
-    let output = crate::host::run_with(py, hosts, || {
+    let output = crate::host::run_watched(py, hosts, progress, || {
         nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
     })?;
     serialize_json(&output)

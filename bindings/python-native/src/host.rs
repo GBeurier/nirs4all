@@ -1,10 +1,10 @@
 //! The Python carrier of a Core host: each frame is one call of a Python object, and its
 //! answer is the pair of the JSON fields and the block.
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use dag_ml_core::NumericMatrix;
 use nirs4all::methods::host::{with_hosts, Host, HostAnswer, HostCall, HostError};
-use nirs4all::runs::RunError;
+use nirs4all::runs::{watch, RunError, RunEvent, RunWatcher};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes};
 
@@ -35,6 +35,13 @@ pub(crate) fn number_buffer<'py>(
 }
 
 impl PythonHost {
+    fn of(object: Bound<'_, PyAny>) -> PyResult<Arc<dyn Host>> {
+        Ok(Arc::new(Self {
+            language: object.getattr("language")?.extract()?,
+            object: object.unbind(),
+        }))
+    }
+
     fn frame(&self, py: Python<'_>, call: &HostCall<'_>, fields: &str) -> PyResult<HostFrame> {
         let block = |matrix: Option<&NumericMatrix>| {
             let matrix = matrix.map(|matrix| number_buffer(py, &matrix.values));
@@ -73,6 +80,29 @@ impl Host for PythonHost {
         })?;
         HostAnswer::from_frame(&answer.0, answer.1.as_deref().unwrap_or_default())
     }
+
+    /// Python computes one call at a time, so each worker needs a host of its own.
+    fn worker(&self) -> Result<Option<Arc<dyn Host>>, HostError> {
+        let failed = |message: String| HostError {
+            message,
+            refused: false,
+        };
+        Python::attach(|py| {
+            let object = self.object.bind(py);
+            if !object.hasattr("worker")? {
+                return Ok(None);
+            }
+            object.call_method0("worker").and_then(Self::of).map(Some)
+        })
+        .map_err(|error: PyErr| failed(error.to_string()))?
+        .map(Some)
+        .ok_or_else(|| {
+            let language = &self.language;
+            failed(format!(
+                "the `{language}` host has no `worker` method: set `n_jobs` to 1"
+            ))
+        })
+    }
 }
 
 /// Run `workflow` without the GIL, with these hosts. The first one is the caller's.
@@ -81,7 +111,56 @@ pub(crate) fn run_with<T: Send>(
     hosts: Vec<Bound<'_, PyAny>>,
     workflow: impl FnOnce() -> Result<T, RunError> + Send,
 ) -> PyResult<T> {
-    attempt(py, hosts, workflow)?.map_err(|error| match error.unsupported {
+    outcome(attempt(py, hosts, workflow)?)
+}
+
+/// As `run_with`, for a run that `progress` follows. An error of `progress` and a signal,
+/// such as Ctrl-C, stop the run, and the caller receives them.
+pub(crate) fn run_watched<T: Send>(
+    py: Python<'_>,
+    hosts: Vec<Bound<'_, PyAny>>,
+    progress: Option<Py<PyAny>>,
+    workflow: impl FnOnce() -> Result<T, RunError> + Send,
+) -> PyResult<T> {
+    let raised = Arc::new(Mutex::new(None::<PyErr>));
+    let keep = |raised: &Mutex<Option<PyErr>>, outcome: PyResult<()>| {
+        if let Err(error) = outcome {
+            let mut raised = raised.lock().unwrap_or_else(PoisonError::into_inner);
+            raised.get_or_insert(error);
+        }
+    };
+    let (told, asked) = (Arc::clone(&raised), Arc::clone(&raised));
+    let watcher = RunWatcher {
+        on_task: Arc::new(move |event: &RunEvent<'_>| {
+            let Some(progress) = &progress else {
+                return;
+            };
+            let call = |py: Python<'_>| {
+                let event = pythonize::pythonize(py, event)?;
+                progress.bind(py).call1((event,)).map(drop)
+            };
+            keep(&told, Python::attach(call));
+        }),
+        stop: Arc::new(move || {
+            keep(&asked, Python::attach(|py| py.check_signals()));
+            let raised = asked.lock().unwrap_or_else(PoisonError::into_inner);
+            raised.is_some()
+        }),
+    };
+    let done = attempt(py, hosts, || watch(watcher, workflow))?;
+    let raised = raised.lock().unwrap_or_else(PoisonError::into_inner).take();
+    match (done, raised) {
+        (Err(stopped), Some(error)) if stopped.stopped => {
+            let note = error.value(py).call_method1("add_note", (stopped.message,));
+            note.and(Err(error))
+        }
+        (_, Some(error)) => Err(error),
+        (done, None) => outcome(done),
+    }
+}
+
+fn outcome<T>(done: Result<T, RunError>) -> PyResult<T> {
+    done.map_err(|error| match error.unsupported {
         true => UnsupportedRecipe::new_err(error.message),
         false => pyo3::exceptions::PyValueError::new_err(error.message),
     })
@@ -95,12 +174,7 @@ pub(crate) fn attempt<T: Send, E: Send>(
 ) -> PyResult<Result<T, E>> {
     let hosts = hosts
         .into_iter()
-        .map(|object| {
-            Ok::<_, PyErr>(Arc::new(PythonHost {
-                language: object.getattr("language")?.extract()?,
-                object: object.unbind(),
-            }) as Arc<dyn Host>)
-        })
+        .map(PythonHost::of)
         .collect::<PyResult<Vec<_>>>()?;
     Ok(py.detach(|| with_hosts(hosts, workflow)))
 }

@@ -25,6 +25,7 @@ from itertools import count
 from typing import Any
 from uuid import uuid4
 
+from ._host_worker import HostWorker
 from ._recipe import write_recipe
 
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
@@ -44,6 +45,17 @@ class SklearnHost:
         self._objects: dict[str, Any] = {}
         self._fitted: dict[int, Any] = {}
         self._handles = count(1)
+
+    def __getstate__(self) -> dict[str, Any]:
+        """The host without its fitted objects, for a worker process."""
+        return {key: value for key, value in self.__dict__.items() if key not in ("_fitted", "_handles")}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state, _fitted={}, _handles=count(1))
+
+    def worker(self) -> HostWorker:
+        """This host in its own process, for one worker of ``n_jobs``."""
+        return HostWorker(self)
 
     def recipe(self, value: Any) -> Any:
         """Write the classes and the objects of a recipe as references. Core refuses those that have no role."""

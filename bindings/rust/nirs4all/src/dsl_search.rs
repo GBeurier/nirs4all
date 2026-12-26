@@ -15,7 +15,7 @@ use dag_ml_core::{
     StructureSearchOutcome, STRUCTURE_PARAMETER,
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Startup trials of the samplers and the pruners, as in the Python SDK.
 const STARTUP_TRIALS: i32 = 10;
@@ -161,18 +161,18 @@ pub(super) fn search(
 }
 
 /// One new optimiser for each search of `finetune_params`, on the folds of its plan.
-pub(crate) fn scope_optimizer() -> impl FnMut(
+pub(crate) fn scope_optimizer() -> impl Fn(
     &DslTuningOptions,
     &ExecutionPlan,
     &NodeId,
 ) -> dag_ml_core::Result<Box<dyn HostHpoProposalSource>> {
-    let mut manifest = None;
+    let known = OnceLock::new();
     move |search, plan, node| {
-        if manifest.is_none() {
+        if known.get().is_none() {
             let json = n4m::roles::manifest_json().map_err(owner)?;
-            manifest = Some(N4mManifest::from_json(&json)?);
+            let _ = known.set(N4mManifest::from_json(&json)?);
         }
-        let manifest = manifest.as_ref().expect("read above");
+        let manifest = known.get().expect("read above");
         let model = plan.node_plans.get(node).map(|node| &node.params);
         let method = method(manifest, model)?;
         let paths = search.space.keys();

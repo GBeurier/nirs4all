@@ -30,6 +30,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "run_pipelines",
             "write_recipe",
             "SklearnHost",
+            "HostWorker",
             "inspect_onnx_linear",
             "predict_onnx_linear",
             "write_onnx_linear",

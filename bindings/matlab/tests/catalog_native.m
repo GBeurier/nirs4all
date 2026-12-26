@@ -12,6 +12,12 @@ for i = numel(ids):-1:1
     operands.metadata.weight.(ids{i}) = i;
 end
 model = nirs4all.runPipeline(dataset, recipe, 'operands', operands);
+kept = [tempname() '.jsonl'];
+for attempt = 1:2   % the second call takes its folds from the file
+    same = nirs4all.runPipeline(dataset, recipe, 'operands', operands, 'nJobs', 2, 'checkpoint', kept);
+    assert(isequal(same.outcome.score_set, model.outcome.score_set));
+end
+delete(kept);
 X = data.sources(1).array.values;
 [~, out] = model.predict(X(1,:), 'sampleIds', ids(1));
 assert(strcmp(jsondecode(out).outputs(1).predictions(1).sample_ids{1}, ids{1}));

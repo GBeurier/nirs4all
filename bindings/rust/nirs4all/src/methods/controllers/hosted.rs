@@ -4,8 +4,8 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::methods::host::{
-    host_session, Host, HostAction, HostAnswer, HostCall, HostError, HostRows, HostSession,
-    HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
+    host_session, Host, HostAction, HostAnswer, HostCall, HostError, HostRows, HostTask,
+    ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
 };
 
 /// Whether an artifact holds the state of an estimator, native or of a host.
@@ -36,7 +36,6 @@ impl HostTask {
 
 /// One host operator on one node: what each of its calls repeats.
 pub(super) struct HostNode {
-    session: Arc<HostSession>,
     host: Arc<dyn Host>,
     info: Arc<NativeMethod>,
     params: BTreeMap<String, serde_json::Value>,
@@ -70,14 +69,13 @@ impl HostNode {
         // Every language takes a seed of 31 bits.
         task.seed = task.seed.map(|seed| seed % (1 << 31));
         let id = &info.method_id;
-        let session = host_session()
-            .and_then(|session| Some((Arc::clone(session.host(id)?), session)))
+        let host = host_session()
+            .and_then(|session| session.host(id).cloned())
             .ok_or_else(|| {
                 DagMlError::RuntimeValidation(format!("`{id}` needs the host of its language"))
             });
-        let (host, session) = session?;
+        let host = host?;
         Ok(Some(Arc::new(Self {
-            session,
             host,
             info: Arc::clone(info),
             params,
@@ -123,15 +121,19 @@ impl HostNode {
         })?;
         if let Some(seed) = self.task.seed.filter(|_| !answer.seeded.is_empty()) {
             self.seeded.store(true, Ordering::SeqCst);
-            let session = &self.session;
-            session.note_seed(ReceivedSeed {
+            let seed = ReceivedSeed {
                 step: node_id.clone(),
                 variant_id: self.task.variant_id.clone(),
                 fold_id: fold_id.clone(),
                 operator: id.clone(),
                 received: answer.seeded.clone(),
                 seed,
-            });
+            };
+            // The folds are there before the run and its notes.
+            match host_session().filter(|_| action == HostAction::Split) {
+                Some(session) => session.note_seed(seed),
+                None => RunNote::Seed(seed).add(),
+            }
         }
         Ok(answer)
     }
