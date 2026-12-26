@@ -1,12 +1,14 @@
-"""The option `tuning` of `nirs4all.run`: a search of Core over the parameters of the steps."""
+"""The option `tuning` of `nirs4all.run`: a search of Core over the parameters and the choices of the steps.
+
+DAG-ML reads the names of `space` and the rows of `score_data`, and Core keeps the file of the trials. This module
+gives them the steps, the arrays and the options of the user.
+"""
 
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping
-from pathlib import Path
+from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import unquote, urlparse
 
 import numpy as np
 import pandas as pd
@@ -14,56 +16,65 @@ from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
 from sklearn.base import is_classifier
 
-#: The options of `tuning` that the recipe language has under the same name.
-SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "direction", "n_trials", "force_params", "space")
-#: The other options: the data, and the file that keeps the trials.
-READ = {*SEARCH, "score_data", "winner", "tuning_id", "storage", "study_name", "resume"}
+#: The options that the recipe language has under the same name.
+SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "direction", "n_trials", "phases", "force_params", "space")
+#: The options of the file of the trials.
+STUDY = ("storage", "study_name", "resume")
+#: What a group of rows can have, in the order of a tuple.
+ROWS = ("X", "y", "sample_ids", "groups", "metadata")
+#: How to read a group of rows in a dataset.
+SELECTION = {"dataset", "selector", "sample_id_column", "group_column", "metadata_columns", "sample_ids", "groups", "metadata"}
+#: What `winner` says beside its rows.
+WINNER = {"score", "metric", "dataset_name", "model_name", "task_type"}
 
 
 class Tuning:
-    """One search: its named steps, its rows and its options, as Core reads them."""
+    """One search, as Core reads it: its steps, its options, its rows and the file of its trials.
+
+    `rows` is None when the user gave a dataset without more rows, which `run` reads as always.
+    """
 
     def __init__(self, pipeline: Any, data: Any, tuning: Any) -> None:
-        from nirs4all.pipeline.dagml.pipeline_objective_compiler import _compile_linear_estimator, _LinearPipelineEstimator, _PassthroughTransformer
+        given = tuning.to_dict() if hasattr(tuning, "to_dict") else tuning
+        if not isinstance(given, Mapping):
+            raise TypeError("`tuning` is a mapping of options.")
+        given = {key: value for key, value in given.items() if value is not None and not (key == "n_jobs" and value == 1)}
+        winner = dict(given.get("winner") or {})
+        # `tuning_id` names the search in the workspace of the old engine. Core names it by the run.
+        _known(given, {*SEARCH, *STUDY, "score_data", "winner", "tuning_id"}, "tuning")
+        self.steps = _named(pipeline, winner.get("model_name"))
+        self.options = {key: given[key] for key in SEARCH if key in given}
+        self._winner_score = winner.pop("score", None)
+        parts = {"train": data, "score": given.get("score_data"), "test": {key: value for key, value in winner.items() if key not in WINNER}}
+        parts = {part: rows for part, rows in parts.items() if part == "train" or rows}
+        self.rows = self._record(parts) if len(parts) > 1 or _is_rows(data) else None
+        if given.get("resume") and "storage" not in given:
+            raise ValueError("`resume` needs `storage`, the folder of the trials to continue.")
+        self.checkpoint = {"search_checkpoint": {key: given[key] for key in STUDY if key in given}} if "storage" in given else {}
 
-        from .run import _coerce_public_tuning_payload, _load_tuning_sources, _tuning_spec_payload
+    def _record(self, given: dict[str, Any]) -> dict[str, Any]:
+        """The rows of all the parts as one dataset. The rows of `score_data` are training rows that no model learns from."""
+        from .core_run import _metadata, finite, target_values
 
-        self._options = _coerce_public_tuning_payload(tuning)
-        _tuning_spec_payload(self._options)
-        if other := sorted(key for key, value in self._options.items() if value is not None and key not in READ and not (key == "n_jobs" and value == 1)):
-            raise UnsupportedRecipe(f"Core does not take the option `{other[0]}` of `tuning` yet.")
-        if type(data).__name__ in ("DataProvider", "MultimodalSpectroDataset"):
-            raise UnsupportedRecipe("Core does not search on several sources from Python yet.")
-        data, self._options = _load_tuning_sources(data, self._options)
-        estimator = _compile_linear_estimator(pipeline)
-        named = isinstance(estimator, _LinearPipelineEstimator) or hasattr(estimator, "named_steps")
-        steps = estimator.steps if named else [("model", estimator)]
-        self._names = {name for name, _ in steps} | {"model"}
-        kept = [(name, step) for name, step in steps[:-1] if step != "passthrough" and not isinstance(step, _PassthroughTransformer)]
-        shown = (self._options.get("winner") or {}).get("model_name") or (steps[-1][0] if named else None)
-        self._last = steps[-1][0]
-        self.steps = [*({"name": name, "transform": step} for name, step in kept), {"model": steps[-1][1]} | ({"name": shown} if shown else {})]
-        self._winner_score: Any = None
-        self._classifier = is_classifier(steps[-1][1])
-        self._parts = self._rows(data, pipeline)
-
-    def _rows(self, data: Any, pipeline: Any) -> dict[str, tuple[Any, ...]]:
-        """`X`, `y`, the sample names, the groups and the metadata of each part of the data."""
-        from .run import _raw_array_tuning_dataset, _score_data_for_run, _winner_payload_for_run
-
-        parts = {"train": _raw_array_tuning_dataset(data, pipeline)}
-        if self._options.get("score_data") is not None:
-            x, y, _, ids, groups, metadata, extractor = _score_data_for_run(self._options, pipeline)
-            if extractor is not None:
-                raise UnsupportedRecipe("Core does not search with a conformal metric yet.")
-            parts["score"] = (x, y, ids, groups, metadata)
-        if (winner := self._options.get("winner")) is not None:
-            x, y, score, _, ids, *_, metadata = _winner_payload_for_run(winner, pipeline)
-            if x is None or y is None:
-                raise UnsupportedRecipe("Core gives the scores of `winner` itself: write its `X` and its `y_true`.")
-            self._winner_score = score
-            parts["test"] = (x, y, ids, None, metadata)
-        return parts
+        first = _dataset(given["train"])
+        parts = [_rows(part, rows, first) for part, rows in given.items()]
+        counts = [len(part["X"]) for part in parts]
+        names = [part["sample_ids"] or [f"{name}:{row}" for row in range(count)] for name, part, count in zip(given, parts, counts, strict=True)]
+        model = next(iter({key: self.steps[-1][key] for key in ("model", "step") if key in self.steps[-1]}.values()), None) if isinstance(self.steps[-1], Mapping) else self.steps[-1]
+        classifies = not isinstance(model, (type, str, Mapping, type(None))) and is_classifier(model)
+        targets = [np.asarray(part["y"]).reshape(len(part["y"]), -1) for part in parts]
+        tables = [pd.DataFrame(part["metadata"], index=range(count)) for part, count in zip(parts, counts, strict=True)]
+        record = io_dataset(
+            {"spectra": finite(np.concatenate([np.asarray(part["X"], dtype=float) for part in parts]))},
+            sample_ids=[name for part in names for name in part], name="dataset",
+            partitions=np.repeat(["test" if name == "test" else "train" for name in given], counts).tolist(),
+            groups=None if any(part["groups"] is None for part in parts) else [str(group) for part in parts for group in part["groups"]],
+            task_type="classification" if classifies else "regression", **target_values(np.concatenate(targets), classifies),
+            metadata=_metadata(tables, counts, np.arange(sum(counts))) or None, representations={"spectra": "tabular_numeric"},
+        )
+        if "score" in given:
+            self.options["score_sample_ids"] = names[list(given).index("score")]
+        return {"dataset": dict(record.to_dict())}
 
     def check(self, best_score: float) -> None:
         """Warn when the user gave a score of the winner that its predictions do not have."""
@@ -71,63 +82,67 @@ class Tuning:
         if given is not None and not np.isclose(float(given), best_score):
             warnings.warn(f"`winner` gives the score {float(given):.6g}, and the predictions of its `X` have {best_score:.6g}. The result has the second one.", UserWarning, stacklevel=3)
 
-    def path(self, name: str) -> str:
-        """A searched parameter in the recipe language: `<step>.<parameter>`, or the name of a step."""
-        head, _, inner = name.strip().replace("__", ".").partition(".")
-        if head not in self._names:
-            return "model." + name.strip().replace(".", "__")
-        if head == self._last:  # The recipe language names the last model so, whatever its own name is.
-            head = "model"
-        return f"{head}.{inner.replace('.', '__')}" if inner else head
 
-    def options(self) -> dict[str, Any]:
-        """The option `tuning` of the recipe."""
-        search = {key: self._options[key] for key in SEARCH if self._options.get(key) is not None}
-        for key in {"space", "force_params"} & set(search):
-            search[key] = {self.path(name): value for name, value in search[key].items()}
-        return search
+def _known(given: Mapping[str, Any], known: set[str], place: str) -> None:
+    if other := sorted(set(given) - known):
+        raise UnsupportedRecipe(f"Core does not take the option `{other[0]}` of `{place}`. It reads: {', '.join(sorted(known))}.")
 
-    def record(self) -> dict[str, Any]:
-        """The rows, with one validation fold for `score_data`, and the file of the trials."""
-        from .core_run import _metadata, finite, target_values
 
-        ids = {part: [f"{part}:{row}" for row in range(len(x))] if given is None else [str(name) for name in given] for part, (x, _, given, *_) in self._parts.items()}
-        partitions = ["test" if part == "test" else "train" for part in ids for _ in ids[part]]
-        y = target_values(np.concatenate([np.asarray(part[1]) for part in self._parts.values()]), self._classifier)
-        groups = [part[3] for part in self._parts.values()]
-        counts = [len(names) for names in ids.values()]
-        tables = [pd.DataFrame(part[4], index=range(count)) for part, count in zip(self._parts.values(), counts, strict=True)]
-        built = io_dataset(
-            {"spectra": finite(np.concatenate([np.asarray(part[0], dtype=float) for part in self._parts.values()]))},
-            sample_ids=[name for part in ids.values() for name in part], partitions=partitions, name="dataset",
-            groups=None if any(group is None for group in groups) else [str(name) for group in groups for name in group],
-            task_type="classification" if self._classifier else "regression", **y,
-            metadata=_metadata(tables, counts, np.arange(sum(counts))) or None, representations={"spectra": "tabular_numeric"},
-        )
-        record: dict[str, Any] = {"dataset": dict(built.to_dict())}
-        if "score" in ids:
-            record["folds"] = [{"fold_id": "score_data", "train_sample_ids": ids["train"], "validation_sample_ids": ids["score"]}]
-        if (storage := self._options.get("storage")) is not None:
-            record["search_checkpoint"] = str(self._trials_file(str(storage)))
-        return record
+def _named(pipeline: Any, shown: str | None) -> list[Any]:
+    """The steps of the user. A step of a scikit-learn pipeline is a name and an object. `shown` names the model."""
+    from .core_run import steps_of
 
-    def _trials_file(self, storage: str) -> Path:
-        """`storage` is a folder, and `study_name` the file in it. A search that does not resume starts a new file."""
-        address = urlparse(storage)
-        if address.scheme not in ("", "file"):
-            raise UnsupportedRecipe(f"Core keeps the trials of a search in a folder, and `{address.scheme}:` is not one.")
-        file = Path(unquote(address.path)) / f"{self._options.get('study_name') or 'study'}.json"
-        file.parent.mkdir(parents=True, exist_ok=True)
-        if not self._options.get("resume"):
-            file.unlink(missing_ok=True)
-        return file
+    steps = pipeline.steps if hasattr(pipeline, "named_steps") else steps_of(pipeline if isinstance(pipeline, (list, Mapping, str)) else [pipeline])
+    steps = [{"name": step[0], "step": step[1]} if isinstance(step, tuple) and len(step) == 2 and isinstance(step[0], str) else step for step in steps]
+    steps = [step for step in steps if not (isinstance(step, Mapping) and step.get("step", "") in (None, "passthrough"))]
+    if shown is not None:
+        last = steps[-1] if isinstance(steps[-1], Mapping) else {"step": steps[-1]}
+        if last.get("name", shown) != shown:
+            warnings.warn(f"`model_name` of `winner` is not used: the pipeline names its model `{last['name']}`.", UserWarning, stacklevel=4)
+        steps[-1] = {"name": shown, **last}
+    return steps
 
-    def rename(self, search: dict[str, Any]) -> None:
-        """Give the parameters of a finished search the names that the user wrote."""
-        user = {self.path(name): name for name in [*self._options["space"], *(self._options.get("force_params") or {})]}
 
-        def written(params: Mapping[str, Any]) -> dict[str, Any]:
-            return {user.get(name, name): value for name, value in params.items()}
+def _is_rows(data: Any) -> bool:
+    return isinstance(data, (tuple, list)) or isinstance(data, Mapping) and ("X" in data or "selector" in data)
 
-        search["params"] = written(search["params"])
-        search["trials"] = [{**trial, "params": written(trial["params"])} for trial in search["trials"]]
+
+def _dataset(data: Any) -> Any:
+    """The dataset of `{"dataset": ..., "selector": ...}`, or None for arrays."""
+    from .core_run import materialized
+
+    return materialized(data["dataset"]) if isinstance(data, Mapping) and "dataset" in data else None
+
+
+def _rows(part: str, data: Any, first: Any) -> dict[str, Any]:
+    """`X`, `y`, the names, the groups and the metadata of some rows, from arrays or from a dataset."""
+    from nirs4all.data.bands import align_new_data, dataset_bands
+
+    place = {"train": "dataset", "score": "tuning.score_data", "test": "tuning.winner"}[part]
+    if isinstance(data, (tuple, list)):
+        data = dict(zip(ROWS, data, strict=False)) if 2 <= len(data) <= len(ROWS) else {}
+    if not _is_rows(data):
+        raise ValueError(f"`{place}` takes arrays, as `(X, y)` or a mapping with `X` and `{'y_true' if part == 'test' else 'y'}`, or `{{'dataset': ..., 'selector': ...}}`.")
+    if part == "test" and "X" in data:
+        data = {("y" if key == "y_true" else key): value for key, value in data.items()}
+    if (dataset := _dataset(data)) is not None:
+        _known(data, SELECTION, place)
+        if first is not None and dataset is not first:
+            dataset = align_new_data(dataset_bands(first), dataset)
+        selector = dict(data["selector"])
+        columns = data.get("metadata_columns") or []
+        data = {
+            "X": dataset.x(selector, layout="2d", concat_source=True), "y": dataset.y({**selector, "y": "raw" if dataset.is_classification else "numeric"}),
+            **{name: dataset.metadata_column(data[column], selector) for name, column in (("sample_ids", "sample_id_column"), ("groups", "group_column")) if data.get(column)},
+            **({"metadata": dataset.metadata(selector, columns=[columns] if isinstance(columns, str) else list(columns)).to_dicts()} if columns else {}),
+            **{name: data[name] for name in ("sample_ids", "groups", "metadata") if data.get(name) is not None},
+        }
+    _known(data, set(ROWS), place)
+    if data.get("X") is None or data.get("y") is None:
+        raise UnsupportedRecipe(f"`{place}` needs its features `X` and its target `{'y_true' if part == 'test' else 'y'}`: Core computes the scores itself.")
+    names, groups = data.get("sample_ids"), data.get("groups")
+    return {**dict.fromkeys(ROWS), **data, "sample_ids": None if names is None else [str(name) for name in names], "groups": None if groups is None else _sequence(groups)}
+
+
+def _sequence(values: Any) -> Sequence[Any]:
+    return np.asarray(values, dtype=object).tolist()

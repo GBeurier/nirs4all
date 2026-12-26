@@ -109,8 +109,9 @@ def run_on_core(
     drawn = [chart_steps(steps) if charts else [] for steps in written]
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit) for pipeline in pipelines]
     if search is not None:
-        recipes[0] |= host.recipe({"tuning": search.options()})
-        records = [search.record()]
+        recipes[0] |= host.recipe({"tuning": search.options})
+    if search is not None and search.rows is not None:
+        records = [search.rows]
     else:
         text, splits = json.dumps(recipes), {_contains_split_step(steps) for steps in written}
         records = [item_of(one, text, splits) for data in datasets for one in _each(data)]
@@ -118,6 +119,7 @@ def run_on_core(
         repeated = any("rep_to_" in json.dumps(recipe) for recipe in recipes)
         if repeated or any(len(record["dataset"]["dataset"]["sources"]) > 1 for record in records):
             raise UnsupportedRecipe("Core does not write the model file of several sources, or of repetitions side by side, yet. Use save_artifacts=False.")
+    records = [{**record, **(search.checkpoint if search is not None else {})} for record in records]
     contents = [record.pop("content", None) for record in records]
     for position, record in enumerate(records):  # The results name a dataset, so two datasets have two names.
         inner = record["dataset"]["dataset"]
@@ -128,8 +130,6 @@ def run_on_core(
         manifest = run._record["results"]["manifest"]
         RUNS[manifest["run_id"]] = run
         CONTENTS[run] = contents[position // len(recipes)]
-        for found in manifest["run"]["searches"] if search is not None else []:
-            search.rename(found)
     result = RunResult(runs)
     if search is not None:
         search.check(result.best_score)

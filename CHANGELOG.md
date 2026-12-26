@@ -54,8 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A recipe without a splitter has a validation score, from two folds.
   - `tuning` is the search of Core. `searches` of the result gives its trials,
     and `tuning_best_params` the chosen values under the names that you wrote.
-    `score_data` is one validation fold, and the final model learns from its
-    rows too. The rows of `winner` are test rows, scored by Core. `storage` is
+    The workspace keeps these names too. The rows of `score_data` choose the
+    parameters, and the final model does not learn from them, as in 1.10. A
+    notice gives their number. The rows of `winner` are test rows, scored by Core. `storage` is
     a folder, and `study_name` the file of the trials in it.
   - `exclude` judges the spectra as the steps before it left them, also after
     `feature_augmentation`, `concat_transform`, a choice of transforms and in
