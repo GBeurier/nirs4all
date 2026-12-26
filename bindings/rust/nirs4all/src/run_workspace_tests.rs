@@ -186,3 +186,25 @@ fn a_folder_of_results_gets_one_experiment_for_each_run() {
         .is_file());
     assert!(!folder.join("run-several.1").join("model.n4a").exists());
 }
+
+#[test]
+fn programs_that_create_the_same_workspace_at_once_all_get_it() {
+    for _ in 0..20 {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("shared");
+        let start = Arc::new(std::sync::Barrier::new(8));
+        let programs = (0..8).map(|_| {
+            let (root, start) = (root.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                ensure(&root)
+            })
+        });
+        let programs = programs.collect::<Vec<_>>();
+        for program in programs {
+            program.join().unwrap().unwrap();
+        }
+        assert!(root.join(CATALOG).is_file() && root.join("objects").is_dir());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+    }
+}

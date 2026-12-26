@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- Programs that start at the same moment and name the same new workspace all get it. One of them failed.
 - The command line has what the other languages need to do what Python does: `pipeline-model` gives
   the final model of a row, `model-file`, `model-predict` and `model-retrain` read the `.n4a` file
   of a run or of one fit, and the request `notes` of `results-read` gives the warnings, the notices
