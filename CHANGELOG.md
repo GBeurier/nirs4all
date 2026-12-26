@@ -59,6 +59,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `encoder__n_components`.
   - `nirs4all.predict` takes a `SpectroDataset` with several sources, or files
     that give one, for a model of Core.
+  - Core reads new files by their wavelengths or names, in every use of a model:
+    `predict`, `explain`, `calibrate`, `robustness`, a transfer, `score_data` and
+    `winner`. Bands in another order are put back in place, more bands are left out
+    with a warning, and a missing band is refused by its name. An array is read by
+    position, with a warning. It must have the columns that the model learned: one
+    that still holds a band removed by `na_policy: remove_feature` is refused.
   - A `MultimodalDataset` with several rows for one of its
     `independent_unit_ids` stays with the Python engine, which counts each unit
     once in the fits and in the scores.
