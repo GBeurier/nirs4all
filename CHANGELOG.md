@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- An error of Methods on a row names its sample: `row 592 (sample lot3-12)`. For MSC and EMSC it
+  also says what makes a flat spectrum, and what to change.
 - A search can choose the steps of a scikit-learn `Pipeline`, and the parameters of the chosen
   ones with `when`: `est` as `PLSRegression()` or `Ridge()`, and `est__alpha` for `Ridge` only. A
   parameter whose condition is not met keeps the default of its operator.
