@@ -261,6 +261,15 @@ def test_a_stack_of_classifiers_equals_that_of_scikit_learn(names):
     np.testing.assert_allclose(block["values"], expected, rtol=0, atol=1e-9)
 
 
+def test_a_stacking_estimator_without_a_final_model_is_a_model():
+    stacking = StackingRegressor([("a", Ridge()), ("b", PLSRegression(2))])
+    assert not hasattr(stacking, "predict") and hasattr(stacking, "transform")
+    result = run_pipeline(RECORD, [stacking], host=SklearnHost())
+    np.testing.assert_allclose(predicted(result, X), clone(stacking).fit(X, Y).predict(X), rtol=0, atol=1e-9)
+    # A pipeline of transformers stays a transformer.
+    run_pipeline(RECORD, [make_pipeline(StandardScaler()), Ridge()], host=SklearnHost())
+
+
 def test_a_run_without_a_seed_is_repeated_and_says_the_seeds():
     recipe = [StandardScaler(), make_pipeline(PCA(2, svd_solver="randomized"), RandomForestRegressor(n_estimators=5))]
     first, second = (run_pipeline(RECORD, recipe, host=SklearnHost()) for _ in range(2))

@@ -579,6 +579,15 @@ fn default_folds_use_provider_order_and_the_caller_order_is_signed() {
     );
 }
 
+/// The validation rows of the two folds that alternate over the related rows.
+fn alternating(request: &TrainingRequest) -> Vec<Value> {
+    let folds = &json!(request)["campaign"]["split_invocation"]["fold_set"]["folds"];
+    let folds = folds.as_array().unwrap().iter();
+    folds
+        .map(|fold| fold["validation_sample_ids"].clone())
+        .collect()
+}
+
 #[test]
 fn group_origin_and_declared_fold_leakage_policy_stays_with_dag() {
     let mut facts = facts();
@@ -602,10 +611,13 @@ fn group_origin_and_declared_fold_leakage_policy_stays_with_dag() {
         true
     );
     facts.declared_folds.clear();
-    assert!(
-        native_pipeline_training_request(&facts, &recipe(), &manifests())
-            .unwrap_err()
-            .contains("explicit leakage-safe fold_ids")
+    let request = native_pipeline_training_request(&facts, &recipe(), &manifests()).unwrap();
+    assert_eq!(
+        alternating(&request),
+        [
+            json!(["train-06", "train-05", "train-02", "train-01"]),
+            json!(["train-04", "train-03"])
+        ]
     );
 
     let mut facts = self::facts();
@@ -627,10 +639,14 @@ fn group_origin_and_declared_fold_leakage_policy_stays_with_dag() {
         .validate_data_envelope_relations(&facts.envelope)
         .is_err());
     facts.declared_folds.clear();
-    assert!(
-        native_pipeline_training_request(&facts, &recipe(), &manifests())
-            .unwrap_err()
-            .contains("explicit leakage-safe fold_ids")
+    let request = native_pipeline_training_request(&facts, &recipe(), &manifests()).unwrap();
+    // The first row comes from the last one.
+    assert_eq!(
+        alternating(&request),
+        [
+            json!(["train-06", "train-04", "train-02", "train-01"]),
+            json!(["train-05", "train-03"])
+        ]
     );
 }
 
@@ -667,9 +683,14 @@ fn declared_groups_do_not_hide_a_unit() {
     assert_eq!(groups["train-06"], groups["train-01"]);
     assert_eq!(groups["train-05"], "g1");
     facts.declared_folds.clear();
-    assert!(build(&facts)
-        .unwrap_err()
-        .contains("explicit leakage-safe fold_ids"));
+    let request = native_pipeline_training_request(&facts, &recipe(), &manifests()).unwrap();
+    assert_eq!(
+        alternating(&request),
+        [
+            json!(["train-06", "train-04", "train-02", "train-01"]),
+            json!(["train-05", "train-03"])
+        ]
+    );
 }
 
 #[test]

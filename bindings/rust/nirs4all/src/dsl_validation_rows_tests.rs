@@ -291,3 +291,101 @@ fn the_rows_left_out_leave_every_field_of_the_record() {
     assert_eq!(*found.unwrap(), expected);
     assert_eq!(warnings, [HELD_ROWS]);
 }
+
+/// The first splitter reads the scaled spectra, and the second one the rows that it leaves.
+#[test]
+fn the_first_of_two_splitters_chooses_the_test_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let first = json!({"split": {"class": "n4m:splitters.kennard_stone",
+        "params": {"test_size": 0.25}}});
+    let with_first = |place: usize| {
+        let mut steps = split_ridge();
+        steps.as_array_mut().unwrap().insert(place, first.clone());
+        steps
+    };
+    let every = (0..12).map(|row| (row, "train")).collect::<Vec<_>>();
+    // One large column decides, unless the scaler comes first.
+    let dataset = |rows: &[(usize, &str)]| {
+        let mut data = dataset(rows);
+        let x = data["dataset"]["sources"][0]["array"]["values"].as_array_mut();
+        for row in x.unwrap() {
+            row[0] = json!(100.0 * row[0].as_f64().unwrap());
+        }
+        data
+    };
+    let mut chosen = Vec::new();
+    for (place, before) in [(1, json!([{"class": SCALE}])), (0, json!([]))] {
+        let mut alone = before;
+        alone.as_array_mut().unwrap().push(first.clone());
+        alone.as_array_mut().unwrap().push(ridge());
+        let held = oof(&run(alone, &dataset(&every)).unwrap()).remove(0);
+        let held = held.into_keys().collect::<BTreeSet<_>>();
+        assert_eq!(held.len(), 3);
+        let rows = every
+            .iter()
+            .map(|(row, _)| match held.contains(&name(*row)) {
+                true => (*row, "test"),
+                false => (*row, "train"),
+            });
+        let expected = dataset(&rows.collect::<Vec<_>>());
+        let found = run(with_first(place), &dataset(&every)).unwrap();
+        same(&found, &run(split_ridge(), &expected).unwrap());
+        assert!(learned(&found).is_disjoint(&held));
+        assert!(oof(&found)
+            .iter()
+            .all(|rows| rows.keys().all(|id| !held.contains(id))));
+        let told = found["results"].to_string();
+        assert!(
+            told.contains("3 of the 12 training rows are the test rows"),
+            "{told}"
+        );
+        // The file keeps the whole recipe.
+        let dsl = &found["config"]["pipeline"]["dsl"];
+        assert_eq!(dsl.as_array().unwrap().len(), 4, "{dsl}");
+        chosen.push(held);
+    }
+    assert_ne!(chosen[0], chosen[1]);
+
+    // A dataset with test rows needs no other ones.
+    let given = mixed(None, Some("test"));
+    let found = run(with_first(1), &given).unwrap();
+    same(&found, &run(split_ridge(), &given).unwrap());
+    assert!(said(&found)[0].contains("the dataset has its own"));
+
+    let folds = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    for (dsl, reason) in [
+        (json!([folds, first, ridge()]), "this one makes 3 folds"),
+        (
+            json!([first, ridge(), folds, ridge()]),
+            "write both before the models",
+        ),
+        (json!([first, first, folds, ridge()]), "no third one"),
+    ] {
+        let error = run(dsl, &dataset(&every)).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+/// The rows are the test rows of one model, and choose between two.
+#[test]
+fn the_only_fold_of_a_file_measures_one_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let one = json!({"model": {"class": RIDGE, "params": {"alpha": 0.25}}});
+    let split = json!({"split": {"folds": [{"train": [0, 1, 2, 3, 4, 5, 6], "val": [8, 9, 10]}]}});
+    let every = (0..12).map(|row| (row, "train")).collect::<Vec<_>>();
+    let parts = (0..11).filter(|row| *row != 7);
+    let parts = parts.map(|row| (row, if row < 7 { "train" } else { "test" }));
+    let expected = dataset(&parts.collect::<Vec<_>>());
+    let found = run(json!([split, one]), &dataset(&every)).unwrap();
+    same(&found, &run(json!([one]), &expected).unwrap());
+    assert_eq!(learned(&found), names(&[0, 1, 2, 3, 4, 5, 6]));
+
+    let found = run(json!([split, ridge()]), &dataset(&every)).unwrap();
+    for rows in oof(&found) {
+        assert_eq!(BTreeSet::from_iter(rows.into_keys()), names(&[8, 9, 10]));
+    }
+}

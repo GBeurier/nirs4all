@@ -626,7 +626,7 @@ fn the_guards_of_the_other_routes_hold() {
         "sklearn",
     );
 
-    // Two samples of one unit: no default folds, and no fold between them.
+    // Two samples of one unit: no fold between them.
     let mut units = data();
     let unit = (0..12)
         .map(|i| format!("u{}", if i < 2 { 0 } else { i }))
@@ -644,11 +644,15 @@ fn the_guards_of_the_other_routes_hold() {
     );
     let mut no_folds = units.clone();
     no_folds["fold_ids"] = json!(vec![Value::Null; 12]);
-    refused(
-        weighted.clone(),
-        &no_folds,
-        json!({}),
-        "keeps them together",
+    // Without folds, the units alternate.
+    let record = run(weighted.clone(), &no_folds).unwrap();
+    let mut declared = units.clone();
+    declared["fold_ids"] = json!((0..12_usize)
+        .map(|i| format!("f{}", i.saturating_sub(1) % 2))
+        .collect::<Vec<_>>());
+    assert_eq!(
+        oof(&record),
+        oof(&run(weighted.clone(), &declared).unwrap())
     );
     units["fold_ids"] = json!((0..12)
         .map(|i| format!("f{}", i.max(1) % 3))

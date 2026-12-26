@@ -5,15 +5,16 @@
 //! controller.
 use std::collections::BTreeMap;
 
-use dag_ml_core::runtime::{NodeResult, NumericMatrix, NumericView, RuntimeController};
+use dag_ml_core::runtime::{NumericMatrix, NumericView};
 use dag_ml_core::{
-    ControllerCapability, ControllerFitScope, ControllerId, ControllerManifest, DagMlError,
-    HostControllerSpec, ModelInputPortSpec, NodeKind, NodeTask, Result, RngPolicy,
+    manifest_kind_template, ControllerCapability, ControllerFitScope, ControllerManifest,
+    DagMlError, HostControllerSpec, ModelInputPortSpec, NodeKind, NodeTask, PortCardinality,
+    PortSpec, Result, RngPolicy,
 };
 
 use crate::methods::contracts::{n4m_controller_id, N4mRole};
 
-/// DAG-ML joins the predictions itself: it holds no state and calls no operator.
+/// It holds no state and calls no operator.
 pub(crate) const METHODS_RESIDUAL_FUSION_CONTROLLER: &str = "controller:n4m.residual_fusion";
 
 /// The port where the learner of a residual model reads its features.
@@ -47,7 +48,8 @@ pub(crate) fn admit_stacked_models(
     Ok(())
 }
 
-/// Declare the join of predictions.
+/// Declare the join of predictions: the table of a stack whose predictions are the features
+/// of the next steps. DAG-ML computes the other joins.
 pub(crate) fn admit_prediction_join(controllers: &mut Vec<ControllerManifest>) -> Result<()> {
     let mut fusion = HostControllerSpec::new(
         METHODS_RESIDUAL_FUSION_CONTROLLER,
@@ -56,30 +58,20 @@ pub(crate) fn admit_prediction_join(controllers: &mut Vec<ControllerManifest>) -
     );
     fusion.rng_policy = RngPolicy::ExternallyDeterministic;
     let mut fusion = fusion.derive()?;
+    // The table reads the rows and the targets of the dataset, or features beside the predictions.
+    let features = manifest_kind_template(&NodeKind::Transform);
+    for name in ["x", ORIGINAL] {
+        let ports = features.input_ports.iter().cloned();
+        fusion.input_ports.extend(ports.map(|port| PortSpec {
+            name: name.into(),
+            cardinality: PortCardinality::Optional,
+            ..port
+        }));
+    }
+    fusion.output_ports.extend(features.output_ports);
     fusion.fit_scope = ControllerFitScope::Stateless;
     controllers.push(fusion);
     Ok(())
-}
-
-pub(super) struct ResidualFusion(ControllerId);
-
-impl ResidualFusion {
-    pub(super) fn new() -> Result<Self> {
-        ControllerId::new(METHODS_RESIDUAL_FUSION_CONTROLLER).map(Self)
-    }
-}
-
-impl RuntimeController for ResidualFusion {
-    fn controller_id(&self) -> &ControllerId {
-        &self.0
-    }
-
-    fn invoke(&self, task: &NodeTask) -> Result<NodeResult> {
-        let node = &task.node_plan.node_id;
-        Err(DagMlError::RuntimeValidation(format!(
-            "`{node}` joins predictions in a way that DAG-ML does not compute"
-        )))
-    }
 }
 
 /// The input of a node: the learner of a residual model also reads its base, so
@@ -141,7 +133,9 @@ pub(crate) fn refuse_residual_targets(task: &NodeTask) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dag_ml_core::{data::InMemoryDataProvider, runtime::RuntimeControllerRegistry};
+    use dag_ml_core::{
+        data::InMemoryDataProvider, runtime::RuntimeControllerRegistry, ControllerId,
+    };
     use serde_json::json;
 
     fn task(controller: &str, kind: &str) -> NodeTask {

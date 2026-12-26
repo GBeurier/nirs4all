@@ -5,6 +5,10 @@ export class NativePipeline {
   #nativeJson; #options;
   constructor(nativeJson, options = {}) { this.#nativeJson = nativeJson; this.#options = { cli: options.cli, methodsLibrary: options.methodsLibrary }; }
   get config() { return JSON.parse(this.#nativeJson).config; }
+  /** The warnings, the notices, the seeds and the searches of the run. */
+  get run() { return JSON.parse(this.#nativeJson).results?.manifest.run; }
+  /** Where Core and Methods are, for the functions on this model. */
+  get options() { return { ...this.#options }; }
   get outcome() { return JSON.parse(this.#nativeJson).training_outcome; }
   // Preserve exact uint64 fingerprints/seed declarations by transporting native
   // JSON bytes. Parsed presentation views are never reserialized as a package.

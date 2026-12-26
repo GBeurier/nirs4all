@@ -20,4 +20,4 @@ recipe:
           - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
     - {merge: concat}
 expect:
-  outcome: {refused: 'a branch by metadata `site` has no group for 1 row(s): `nir-02` of `Brest`. The groups of the training rows are {"Albi", "Le Mans", "Sète"}'}
+  outcome: {refused: 'a branch by metadata `site` has no group for 1 row(s): `nir-02` of `Brest`. The groups of the training rows are `Albi`, `Le Mans`, `Sète`'}

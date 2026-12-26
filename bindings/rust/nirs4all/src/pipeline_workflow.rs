@@ -24,6 +24,8 @@ pub(crate) mod dsl_search;
 pub(crate) mod dsl_sources;
 #[path = "dsl_task.rs"]
 pub(crate) mod dsl_task;
+#[path = "dsl_test_split.rs"]
+mod dsl_test_split;
 #[path = "dsl_transfer.rs"]
 mod dsl_transfer;
 #[path = "dsl_units.rs"]
@@ -58,7 +60,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dag_ml_core::artifact_facets::{build_training_artifact_facets, ArtifactFacetExport};
-use dag_ml_core::{ControllerManifest, PortablePredictorPackage, TrainingOutcome, TrainingRequest};
+use dag_ml_core::{
+    ControllerManifest, GraphSpec, PortablePredictorPackage, TrainingOutcome, TrainingRequest,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -893,8 +897,15 @@ fn read_rows(
         ));
     }
     let config = &record["model"]["config"];
-    let campaign = &record["model"]["package"]["template"]["campaign"];
-    let signed = &campaign["metadata"]["raw_source_schema"];
+    let template = &record["model"]["package"]["template"];
+    let config = match config["sources"].is_array() {
+        true => {
+            let graph = GraphSpec::deserialize(&template["graph"]).map_err(|e| e.to_string())?;
+            &dsl_sources::with_unread(config.clone(), &graph)
+        }
+        false => config,
+    };
+    let signed = &template["campaign"]["metadata"]["raw_source_schema"];
     if from_dataset {
         dsl_sources::new_rows(config, signed, &record["dataset"])
     } else {

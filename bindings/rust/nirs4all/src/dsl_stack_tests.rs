@@ -403,6 +403,39 @@ fn the_final_model_leaves_out_the_rows_marked_in_its_own_fit() {
     }
 }
 
+/// A mean counts every model of its branches once: a model that another step follows, and one
+/// that learns from fewer rows. Each gives what it gives alone.
+#[test]
+fn a_mean_reads_every_model_of_its_branches() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let filter = json!({"exclude": {"class": "n4m:filters.y_outlier",
+        "params": {"method": "zscore", "threshold": 1.6}}});
+    let (snv, msc) = (json!({"class": SNV}), json!({"class": MSC}));
+    let branches = json!([[snv, pls(2), msc, ridge(0.5)], [filter, msc, pls(3)]]);
+    let mean = run(json!([{"branch": branches}, {"merge": "mean"}]), &data).unwrap();
+    let alone = [
+        json!([snv, pls(2)]),
+        json!([snv, msc, ridge(0.5)]),
+        json!([filter, msc, pls(3)]),
+    ];
+    let alone = alone.map(|dsl| run(dsl, &data).unwrap());
+    let oof = alone.each_ref().map(held_out);
+    let kept = held_out(&run(json!([msc, pls(3)]), &data).unwrap());
+    assert!((error(&kept, &data) - error(&oof[2], &data)).abs() > 1e-4);
+    let expected = |id: &String| oof.iter().map(|rows| rows[id]).sum::<f64>() / 3.0;
+    let rows = held_out(&mean);
+    assert_eq!(rows.len(), 36);
+    for (id, value) in &rows {
+        assert_near(*value, expected(id));
+    }
+    let new = alone.each_ref().map(|record| new_rows(record, &data));
+    let new = (0..4).map(|row| new.iter().map(|rows| rows[row]).sum::<f64>() / 3.0);
+    assert_rows(&new_rows(&mean, &data), &new.collect::<Vec<_>>());
+}
+
 /// The text order of the names (`b1`, `b10`, `b11`, `b2`) is not the written order.
 #[test]
 fn eleven_branches_keep_one_column_for_each_model() {
@@ -542,6 +575,92 @@ fn a_stack_reads_the_fold_models_for_new_rows() {
     }
 }
 
+/// A ridge with an intercept does not change when its features are centred, so the same stack
+/// with this step before its final model gives the same values, and reads the same fold models.
+#[test]
+fn the_steps_after_a_merge_read_the_fold_models_for_new_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let run_with = |rule: Option<&str>, centre: bool| {
+        let mut dsl = stack(ridge(0.5));
+        if let Some(rule) = rule {
+            dsl[1] = json!({"merge": {"predictions": "all", "test_aggregation": rule}});
+        }
+        if centre {
+            let step = json!({"class": SCALE, "params": {"with_std": false}});
+            dsl.as_array_mut().unwrap().insert(2, step);
+        }
+        let record = run(dsl, &data).unwrap();
+        let rows = held_out(&record).into_values().collect::<Vec<_>>();
+        (rows, new_rows(&record, &data))
+    };
+    let (_, last) = run_with(None, true);
+    for rule in ["mean", "weighted_mean", "best_fold"] {
+        let (plain, centred) = (run_with(Some(rule), false), run_with(Some(rule), true));
+        assert_rows(&plain.0, &centred.0);
+        assert_rows(&plain.1, &centred.1);
+        let apart = last.iter().zip(&centred.1).map(|(a, b)| (a - b).abs());
+        assert!(apart.fold(0.0, f64::max) > 1e-4, "{rule}");
+    }
+}
+
+/// The fold models keep their own parameters: `refit_params` changes the final branch models only,
+/// which a stack with this rule does not read, and a search chooses for each fold.
+#[test]
+fn the_fold_models_of_a_stack_keep_their_parameters() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let mut plain = stack(ridge(0.5));
+    plain[1] = json!({"merge": {"predictions": "all", "test_aggregation": "mean"}});
+    let mut other_refit = plain.clone();
+    other_refit[0]["branch"]["snv"][1]["refit_params"] = json!({"n_components": 1});
+    let mut searched = plain.clone();
+    searched[0]["branch"]["snv"][1]["finetune_params"] = json!({"n_trials": 3, "sampler": "grid",
+        "approach": "single", "model_params": {"n_components": [1, 2, 3]}});
+    let read = |dsl: Value| new_rows(&run(dsl, &data).unwrap(), &data);
+    assert_rows(&read(plain), &read(other_refit));
+    let record = run(searched, &data).unwrap();
+    let searches = record["training_outcome"]["fold_searches"].as_array();
+    let outer = searches.unwrap().iter().filter_map(|search| {
+        let fold = search["fold_id"].as_str().unwrap_or("final");
+        (!fold.contains("inner")).then(|| search["params"]["n_components"].clone())
+    });
+    // The three folds, then the final model. The values are those of scikit-learn.
+    assert_eq!(outer.collect::<Vec<_>>(), [1, 3, 1, 3]);
+    let expected = [
+        1.0293759904397861,
+        0.3188286469123708,
+        0.4832121287972843,
+        0.994076421008749,
+    ];
+    assert_rows(&new_rows(&record, &data), &expected);
+}
+
+/// The base and the learner of a residual model read these predictions too. The values are those
+/// of scikit-learn, with the inner folds of the final fit and the mean of the fold models.
+#[test]
+fn a_residual_model_reads_the_fold_models_for_new_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let mut dsl = stack(json!({"residual": {
+        "base": {"class": RIDGE, "params": {"alpha": 20.0, "scale_x": false}},
+        "learner": {"class": RIDGE, "params": {"alpha": 1.0, "scale_x": false}}, "gate": false}}));
+    dsl[1] = json!({"merge": {"predictions": "all", "test_aggregation": "mean"}});
+    let expected = [
+        1.11579639501508,
+        0.34166901741257105,
+        0.40027544487815647,
+        1.0561440005271063,
+    ];
+    assert_rows(&new_rows(&run(dsl, &data).unwrap(), &data), &expected);
+}
+
 #[test]
 fn each_final_model_of_a_recipe_has_its_rank() {
     if !crate::methods::test_runtime::available() {
@@ -593,6 +712,58 @@ fn classifiers_give_their_mean_and_one_model_for_each_group() {
     }
 }
 
+/// Two ways to write the same fits.
+#[test]
+fn a_short_form_gives_the_values_of_the_long_one() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let residual = |learner: Value, options: Value| {
+        let mut step = json!({"base": pls(1)["model"], "learner": learner["model"], "gate": false});
+        let step_options = step.as_object_mut().unwrap();
+        step_options.extend(options.as_object().unwrap().clone());
+        json!([{"residual": step}])
+    };
+    let trained = |alpha: f64| {
+        let mut step = ridge(0.5);
+        step["train_params"] = json!({"alpha": alpha});
+        stack(step)
+    };
+    let scale = json!({"class": SCALE});
+    let snv = json!({"class": SNV});
+    let merge = json!({"merge": "features"});
+    let options = json!({"train_params": {"alpha": 4.0}});
+    for (short, long) in [
+        // A branch without steps gives the features that enter the branches.
+        (
+            json!([scale, {"branch": [[], [snv]]}, merge, ridge(0.5)]),
+            json!([{"branch": [[scale], [scale, snv]]}, merge, ridge(0.5)]),
+        ),
+        // The parameters of a fit win over those of the model, also in a model that reads others.
+        (
+            residual(ridge(1.0), options),
+            residual(ridge(4.0), json!({})),
+        ),
+        (trained(9.0), stack(ridge(9.0))),
+    ] {
+        let data = spectra();
+        let [short, long] = [short, long].map(|dsl| held_out(&run(dsl, &data).unwrap()));
+        assert!(short.keys().eq(long.keys()));
+        let [short, long] = [short, long].map(|rows| rows.into_values().collect::<Vec<_>>());
+        assert_rows(&short, &long);
+    }
+    // A ridge follows the scale of its target, so the steps on it change nothing.
+    let model = json!({"model": {"class": "n4m:models.regularized.ridge",
+        "params": {"alpha": 1.0, "scale_x": false}}});
+    let steps = json!([scale, {"y_processing": scale}, model]);
+    assert_anchor(
+        "native.models.by_metadata",
+        json!([{"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}]),
+        "native_sites_40x28",
+        "native_sites_40x28.query",
+    );
+}
+
 #[test]
 fn stacks_that_cannot_run_are_refused_before_any_fit() {
     if !crate::methods::test_runtime::available() {
@@ -619,14 +790,22 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
     step.as_array_mut()
         .unwrap()
         .insert(2, json!({"class": SCALE}));
-    refused(step, "the final model reads the predictions directly");
+    step[1]["merge"] = json!("all");
+    refused(
+        step,
+        "comes just after the merge; put this step in the branches",
+    );
     let mut searched = plain.clone();
     searched[2]["model"]["finetune_params"] = json!({"n_trials": 2,
         "model_params": {"n_components": [1, 2]}});
     refused(searched, "finetune_params");
     let mut residual = plain.clone();
     residual[2] = json!({"residual": {"base": pls(1)["model"], "learner": pls(1)["model"]}});
-    refused(residual, "the final model reads the predictions directly");
+    residual[1]["merge"] = json!("all");
+    refused(
+        residual,
+        "a residual model cannot read the features and the predictions of the branches together",
+    );
 
     let mut one_row = data.clone();
     for row in 0..40 {

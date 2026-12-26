@@ -2,6 +2,57 @@
 
 ## [0.11.0] - Unreleased
 
+- The command line has what the other languages need to do what Python does: `pipeline-model` gives
+  the final model of a row, `model-file`, `model-predict` and `model-retrain` read the `.n4a` file
+  of a run or of one fit, and the request `notes` of `results-read` gives the warnings, the notices
+  and the failed recipes. Python reads its notes there too.
+- MATLAB, Octave and Node.js run several recipes (`runPipelines`), read the rows and the final model of each
+  one (`pipelineResults`, `pipelineModel`), and have `pipelineExplain`, `calibratePipeline`,
+  `predictIntervals`, `pipelineRobustness`, `changeSpectra`, `robustnessReport`, `loadModel`,
+  `transfer`, `trainedOn`, `trainingColumns`, `expandRecipe` and `recipeKeywords`. A model is written
+  to and read from a `.n4a` file.
+- These JavaScript functions also run on a page, in the WebAssembly engine, with the bytes of a `.n4a` file in
+  place of its path. A page refuses `pipelineExplain`, `pipelineSave`, `workspace`, `checkpoint`, `nJobs` and
+  the calibration that a `.n4a` file holds, and says why.
+- `docs/SDK_API_PARITY.md` has a line for each of these functions. A test refuses a name that a language
+  does not export.
+- A calibration request can leave out its options: coverage 0.9, `marginal` targets, and `error` for a
+  sample that is too small. Every language then has the values of Python.
+- A fitted model of one fit predicts a source of any name, and reads every row of a dataset as a new
+  row. Only a source named `spectra` worked, and the rows had to be in the partition `predict`.
+- **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
+  order of your query, as every other language. They sorted them by sample name. The field
+  `point_predictions` of a calibrated prediction is removed: read `point_prediction.values`.
+- A model of the user in Octave or in a JavaScript module gives a warning when its code changed since
+  the training, as a Python one. An operator of R is in a package, whose version is recorded.
+- `run_pipelines` of Python reads the only source of a dataset without its name, as `run_pipeline`.
+- A model in each list of a branch by source, without a merge or with `merge: auto` as the last
+  step, is one candidate for each source. The file of the winner reads its source alone: new rows
+  need neither the other sources nor a dataset record, and one matrix is enough.
+- Each group of a branch by metadata, and each source of a branch by source, has its own choice.
+  The choices are combined, and a notice gives the number of variants when it is large.
+- Rows with groups, repetitions, origins or independent units need no splitter. One model learns
+  from all training rows, and candidates are compared on two folds that alternate over the groups.
+- A recipe can have two splitters before its models. The first one chooses the test rows, when the
+  dataset has none, and the second one makes the folds of the others. The only fold of a file
+  gives the test rows of a recipe without choices. See "Which rows validate" in the
+  [contract](docs/native_pipeline_contract.md).
+- A model of several blocks, such as MB-PLS, reads one block for each source of the dataset, after
+  the steps of this source.
+- A model after a branch is copied into each branch, whatever the steps of the branches, also with
+  several sources. Before, only transforms of one source could precede it.
+- `finetune_params` can be in any model that reads features: in a branch, below a stack or a mean,
+  in a branch by metadata, or before another model. Each fit of this model has its own search, on
+  its own training rows, also inside the folds of a stack.
+- Steps can stand between `merge: predictions` and the final model: a scaler, a projection, several
+  models or a residual model read the predictions as features. They learn from predictions of rows
+  that the branch models did not see.
+- The `train_params` of a residual model and of the final model of a stack are used. Before, the fit
+  took the parameters of the model without a word.
+- A branch can be empty, `[[], [snv]]`: it gives the features that enter the branches. The model of
+  each group of a branch by metadata can follow a step on the target.
+- `merge: mean` counts every model of its branches once. A branch can have several models and can
+  `exclude` rows that its models do not learn from.
 - The reader of results gives every metric of nirs4all 1.10, computed from the stored predictions, and
   ranks and selects with each of them. A metric that needs probabilities is absent without them.
 - A run that has recipes with folds and recipes without ranks those with folds first. `rank_notice` says

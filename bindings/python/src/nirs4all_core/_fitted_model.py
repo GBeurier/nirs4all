@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import _dataset, _states
-from ._native_pipeline import NativePipeline, _hosts, _library, _record, _warned
+from . import _states
+from ._native_pipeline import NativePipeline, _cells, _hosts, _library, _record, _warned
 
 
 class FittedModel:
@@ -31,16 +31,20 @@ class FittedModel:
         return Path(path)
 
     def predict(self, x: Any = None, *, dataset: Any = None, sample_ids: Any = None, metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """The answer of `NativePipeline.predict`, for a matrix or for the rows ``predict`` of `dataset`."""
+        """The answer of `NativePipeline.predict`, for a matrix or for the rows of `dataset`."""
         from ._native import predict_model_json
 
         if (x is None) == (dataset is None):
             raise ValueError("Provide either x or dataset")
         if dataset is None:
             ids = [f"predict:{row}" for row in range(len(x))] if sample_ids is None else [str(name) for name in sample_ids]
-            dataset = _dataset.dataset({"spectra": x}, sample_ids=ids, partitions=["predict"] * len(ids), metadata=metadata, representations={"spectra": "tabular_numeric"})
+            rows = {"x": _cells(x), "sample_ids": ids}
+            if metadata is not None:
+                rows["metadata"] = {name: list(cells) for name, cells in metadata.items()}
+        else:
+            rows = {"dataset": _record(dataset)}
         library = _library(self._methods_library_path)
-        return _warned(json.loads(predict_model_json(self._archive, json.dumps(_record(dataset)), library, f"run:predict:{uuid4().hex}", self._hosts)))
+        return _warned(json.loads(predict_model_json(self._archive, json.dumps(rows), library, f"run:predict:{uuid4().hex}", self._hosts)))
 
     def retrain(self, data: Any) -> FittedModel:
         """Fit every step again, once, on all the rows of `data`."""

@@ -16,7 +16,7 @@ use crate::n4a::N4aMemoryBudget;
 use crate::n4a_file::open_n4a_file;
 use crate::n4a_owner_native::recipe_record;
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
-use crate::pipeline_workflow::dsl_sources::new_rows;
+use crate::pipeline_workflow::dsl_sources::{new_rows, with_unread};
 use crate::pipeline_workflow::FittedPipeline;
 
 /// Calibrate the model of a run on the rows of `dataset`, or apply `calibration` to them.
@@ -179,8 +179,9 @@ impl Points {
         dataset: &Value,
         run_id: &str,
     ) -> Result<(Self, Value), String> {
-        let config = &model["config"];
-        let signed = &pipeline.package().template.campaign.metadata;
+        let template = &pipeline.package().template;
+        let config = &with_unread(model["config"].clone(), &template.graph);
+        let signed = &template.campaign.metadata;
         let signed = signed.get("raw_source_schema").unwrap_or(&Value::Null);
         let rows = new_rows(config, signed, dataset)?;
         let warnings = rows.warnings.clone();

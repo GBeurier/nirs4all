@@ -299,8 +299,8 @@ fn bounded_workflow_config(package: &Value) -> Result<Value, String> {
     }
     let sample_ids: Vec<dag_ml_core::SampleId> =
         serde_json::from_value(folds["sample_ids"].clone()).map_err(|_| unsupported())?;
-    let expected =
-        crate::methods_contracts::canonical_folds(&sample_ids).map_err(|_| unsupported())?;
+    let expected = crate::methods_contracts::canonical_folds(&sample_ids, &Default::default());
+    let expected = expected.map_err(|_| unsupported())?;
     if folds["id"] != expected.id
         || split["id"] != expected.id
         || folds["folds"] != json!(expected.folds)

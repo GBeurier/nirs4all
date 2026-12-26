@@ -570,6 +570,128 @@ fn each_fold_searches_as_the_methods_optimiser_on_its_own_rows() {
     }
 }
 
+/// Each fit of a searched model against a plain run whose training rows are those of this fit.
+/// The searches of its final model use the folds of the recipe on these rows.
+#[test]
+fn a_model_below_other_models_searches_on_the_rows_of_each_fit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let splitter =
+        json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    let mut data = data();
+    for i in 0..12 {
+        let y = &mut data["dataset"]["y"]["values"][i];
+        *y = json!(y.as_f64().unwrap() + [-0.5, 0.5, 0.0, 0.5][i % 4]);
+    }
+    data["dataset"]["metadata"] =
+        json!({"site": (0..12).map(|i| ["A", "B"][i / 6]).collect::<Vec<_>>()});
+    let declared = data.clone();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let scale = json!({"class": SCALE});
+    let alphas = [0.01, 0.3, 3.0, 30.0];
+    let model = json!({"model": {"class": RIDGE, "params": {"scale_x": false}},
+        "finetune_params": {"engine": "n4m", "n_trials": 4, "sampler": "grid",
+            "model_params": {"alpha": alphas}}});
+    let pls = json!({"model": {"class": PLS, "params": {"n_components": 2}}});
+    let last = json!({"model": {"class": RIDGE, "params": {"alpha": 0.1}}});
+    let alone = json!([splitter, scale, model]);
+    // The parameters, and the scores of the trials.
+    let found = |search: &Value| {
+        let trials = search["trials"].as_array().unwrap().iter();
+        let scores = trials.map(|trial| trial["score"].as_f64().unwrap());
+        (search["params"].clone(), scores.collect::<Vec<_>>())
+    };
+    // Each value of the grid without a search, on data where only the rows of a fit train.
+    let on = |held: &[String]| {
+        let rows = without(&data, held);
+        let scores = alphas.map(|alpha| {
+            let mut fixed = model.clone();
+            fixed.as_object_mut().unwrap().remove("finetune_params");
+            fixed["model"]["params"]["alpha"] = json!(alpha);
+            let record = run(json!([splitter, scale, fixed]), &rows).unwrap();
+            fold_mean(&record, &rows, rmse)
+        });
+        let best = scores.iter().copied().fold(f64::INFINITY, f64::min);
+        let winner = scores.iter().position(|score| *score == best).unwrap();
+        (json!({"alpha": alphas[winner]}), scores.to_vec())
+    };
+
+    let branch = json!({"branch": [[scale, model], [pls]]});
+    let stack = json!([splitter, branch, {"merge": "predictions"}, last]);
+    let stack = run(stack, &data).unwrap();
+    let set = &stack["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+    let mut scopes = Vec::new();
+    let mut inside = Vec::new();
+    for fold in set.as_array().unwrap() {
+        let [train, held] = ["train_sample_ids", "validation_sample_ids"]
+            .map(|key| serde_json::from_value::<Vec<String>>(fold[key].clone()).unwrap());
+        scopes.push(held.clone());
+        // Two inner folds alternate over the training rows, in the order of their names.
+        let sorted = Vec::from_iter(BTreeSet::from_iter(train));
+        for start in [0, 1] {
+            let half = sorted.iter().skip(start).step_by(2).cloned();
+            inside.push(held.iter().cloned().chain(half).collect::<Vec<_>>());
+        }
+    }
+    scopes.extend(inside);
+    scopes.push(Vec::new());
+    assert_eq!(searches(&stack).len(), scopes.len());
+    let mut winners = BTreeSet::new();
+    for (search, held) in searches(&stack).iter().zip(&scopes) {
+        winners.insert(search["params"].to_string());
+        let (found, expected) = (found(search), on(held));
+        assert_eq!(found.0, expected.0, "{}", search["fold_id"]);
+        for (found, expected) in found.1.iter().zip(&expected.1) {
+            assert!((found - expected).abs() < 1e-12, "{found} {expected}");
+        }
+    }
+    assert!(winners.len() > 1);
+    let last = &stack["training_outcome"]["effective_plan"]["node_plans"];
+    let last = last
+        .as_object()
+        .unwrap()
+        .values()
+        .filter(|node| node["params"].get("scale_x").is_some());
+    let chosen = &searches(&stack).last().unwrap()["params"]["alpha"];
+    assert!(last
+        .into_iter()
+        .any(|node| &node["params"]["alpha"] == chosen));
+    predict(&stack);
+
+    // The mean has the searches of the model alone, and the mean of the two models.
+    let mean = run(json!([splitter, branch, {"merge": "mean"}]), &data).unwrap();
+    let single = run(alone.clone(), &data).unwrap();
+    let other = run(json!([splitter, pls]), &data).unwrap();
+    let of = |record: &Value| searches(record).iter().map(found).collect::<Vec<_>>();
+    assert_eq!(of(&mean), of(&single));
+    let [mean, single, other] = [mean, single, other].map(|record| stack::held_out(&record));
+    for (id, value) in &mean {
+        assert!((value - (single[id] + other[id]) / 2.0).abs() < 1e-9);
+    }
+
+    // One model for each site: its searches see the rows of the site.
+    let sites = json!([{"branch": {"by_metadata": "site", "steps": [model]}}, {"merge": "concat"}]);
+    let sites = run(sites, &declared).unwrap();
+    let names = &declared["dataset"]["sample_ids"].as_array().unwrap()[..];
+    let mut expected = Vec::new();
+    for other in [6..12, 0..6] {
+        let other = names[other]
+            .iter()
+            .map(|id| id.as_str().unwrap().to_string());
+        let record = run(
+            json!([model]),
+            &without(&declared, &other.collect::<Vec<_>>()),
+        )
+        .unwrap();
+        expected.extend(of(&record));
+    }
+    assert_eq!(of(&sites).len(), expected.len());
+    for one in of(&sites) {
+        assert!(expected.contains(&one), "{one:?}");
+    }
+}
+
 /// Neither the held-out rows of a fold nor the test rows are in its search.
 #[test]
 fn rows_outside_a_fold_change_none_of_its_trials() {
