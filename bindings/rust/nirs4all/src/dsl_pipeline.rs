@@ -928,6 +928,7 @@ fn fit_dsl_fields(
     }
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
+    warnings.extend(units.as_ref().and_then(super::dsl_aggregation::unnamed));
     chosen.task = match dataset.task_type.as_str() {
         "classification" => TrainingTask::Classification,
         _ => TrainingTask::Regression,

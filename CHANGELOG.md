@@ -19,6 +19,8 @@
   each new one, and an error that it raises stops the search. In Rust it is
   `RunWatcher::on_trial`.
 - A file of folds can be written in YAML.
+- `aggregate` takes a dataset where some rows name no sample: each of them is one sample in the
+  scores, and a warning counts them. It is still refused when no row names one.
 - A stored model is checked and opened once, and then predicts any number of batches.
   `predict_pipeline`, `explain_pipeline`, the robustness modes and the calibration of a
   model use this one path, so an explanation no longer opens the model for each batch. The

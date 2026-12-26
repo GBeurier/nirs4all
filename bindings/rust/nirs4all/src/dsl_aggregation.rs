@@ -18,6 +18,26 @@ pub(crate) struct Aggregate {
     exclude_outliers: bool,
 }
 
+/// The sample of a row that names none: nothing says that two such rows are one sample.
+fn alone(id: &str, by: &str) -> String {
+    format!("{id} without {by}")
+}
+
+/// A warning when some rows name no sample.
+pub(crate) fn unnamed(units: &AggregationUnits) -> Option<String> {
+    let rows = units.unit_by_sample.iter();
+    let count = rows
+        .filter(|(id, unit)| **unit == alone(id, &units.by))
+        .count();
+    (count > 0).then(|| {
+        format!(
+            "{count} of {} rows have no value in `{}`: in the scores of the samples, each of these rows is one sample",
+            units.unit_by_sample.len(),
+            units.by
+        )
+    })
+}
+
 impl Aggregate {
     /// The sample of each row of a dataset record that IO accepted.
     pub(crate) fn units(self, record: &Value) -> Result<AggregationUnits, String> {
@@ -49,14 +69,17 @@ impl Aggregate {
         let units = ids.zip(cells.iter().map(metadata_text)).collect::<Vec<_>>();
         let lost = units.iter().filter(|(_, unit)| unit.is_none());
         let lost = lost.map(|(id, _)| id.as_str()).collect::<Vec<_>>();
-        if !lost.is_empty() {
+        if lost.len() == units.len() {
             let shown = lost[..lost.len().min(10)].join(", ");
             return invalid(format!(
                 "{} row(s) have no value in `{by}`: {shown}; each row needs its sample",
                 lost.len()
             ));
         }
-        let units = units.into_iter().filter_map(|(id, unit)| Some((id, unit?)));
+        let units = units.into_iter().map(|(id, unit)| {
+            let unit = unit.unwrap_or_else(|| alone(&id, by));
+            (id, unit)
+        });
         Ok(AggregationUnits {
             by: by.into(),
             unit_by_sample: units.collect(),

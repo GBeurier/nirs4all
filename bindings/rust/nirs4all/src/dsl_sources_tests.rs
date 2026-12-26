@@ -172,8 +172,22 @@ fn a_list_of_wavelengths_for_each_source() {
         &fit(json!([step(json!([[1.5, 6.]])), ridge()]), &one).unwrap(),
         &plain,
     );
+    // A splitter that measures distances reads the columns that the step gives.
+    let split = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    let steps = |lists: Value| json!([step(lists), split, ridge()]);
+    let mut free = one.clone();
+    free["fold_ids"] = json!(vec![Value::Null; 12]);
+    same(
+        &fit(steps(json!([[1.5, 6.]])), &free).unwrap(),
+        &fit(steps(json!([1.5, 6.])), &free).unwrap(),
+    );
     let merge = json!({"merge": {"sources": "concat"}});
     for (steps, data, text) in [
+        (
+            steps(json!(lists)),
+            &data,
+            "the steps before it are no single chain",
+        ),
         (
             json!([step(json!([lists[0]])), ridge()]),
             &data,
