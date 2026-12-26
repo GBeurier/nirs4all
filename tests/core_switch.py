@@ -146,8 +146,8 @@ def _steps(steps: Any, host: Any, splits: list[Any]) -> list[Any]:
         if hasattr(step, "split") and hasattr(step, "get_n_splits") or "split" in keys and isinstance(step, dict):
             splits.append(step)
         else:
-            kept.append(host.recipe(step))
-    return kept
+            kept.append(step)
+    return list(host.recipe(kept))
 
 
 def _array(values: Any) -> dict[str, Any]:
