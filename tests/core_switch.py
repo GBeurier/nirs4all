@@ -1,5 +1,7 @@
 """Run the tests on Core: `NIRS4ALL_CORE_SWITCH=1 pytest ...` sends `nirs4all.run` to `run_pipeline_json`.
 
+`export` of its result writes the `.n4a` of Core, and `nirs4all.predict` and `nirs4all.retrain` read this file.
+
 Core gets the recipe as the user wrote it and calls `SklearnHost` for the operators of Python. A recipe that Core
 refuses fails its test: there is no way back to the Python engine. The end of the session counts the tests that pass
 through Core and orders the refusals. `NIRS4ALL_CORE_SWITCH_LOG` names a file that gets one JSON line for each run.
@@ -13,6 +15,8 @@ import os
 import re
 import uuid
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -32,22 +36,62 @@ class Switch:
         self.runs: dict[str, list[str]] = {}
         self.passed: set[str] = set()
 
-    def run(self, pipeline: Any = None, dataset: Any = None, **options: Any) -> Any:
-        from nirs4all_core import SklearnHost
-        from nirs4all_core.methods import run_pipeline_json
-
-        from nirs4all.pipeline.dagml.result import _scores_to_run_result
-
+    @contextmanager
+    def _on_core(self) -> Iterator[None]:
         try:
-            host = SklearnHost()
-            record, task = _record(pipeline, dataset, options, host)
-            library, run_id = os.environ["N4M_LIBRARY_PATH"], f"pipeline:{uuid.uuid4().hex}"
-            outcome = json.loads(run_pipeline_json(json.dumps(record), "spectra", library, run_id, [host]))["training_outcome"]
+            yield
         except Exception as error:
             self._note(f"{type(error).__name__}: {error}")
             pytest.fail(f"CORE {type(error).__name__}: {error}", pytrace=False)
         self._note("")
-        return _scores_to_run_result(outcome.get("score_set") or outcome.get("scores"), "dataset", "model", task_type=task)
+
+    def run(self, pipeline: Any = None, dataset: Any = None, **options: Any) -> Any:
+        from nirs4all_core import NativePipeline, SklearnHost
+        from nirs4all_core.methods import run_pipeline_json
+
+        with self._on_core():
+            host = SklearnHost()
+            record, task = _record(pipeline, dataset, options, host)
+            library, run_id = os.environ["N4M_LIBRARY_PATH"], f"pipeline:{uuid.uuid4().hex}"
+            made = json.loads(run_pipeline_json(json.dumps(record), "spectra", library, run_id, [host]))
+        return self._result(NativePipeline(made, None, library, host), task)
+
+    def _result(self, model: Any, task: str) -> Any:
+        from nirs4all.pipeline.dagml.result import _scores_to_run_result
+
+        result = _scores_to_run_result(model.outcome["score_set"], "dataset", "model", task_type=task)
+
+        def export(path: Any, format: str = "n4a", **options: Any) -> Any:
+            with self._on_core():
+                if format != "n4a" or options:
+                    raise Refused(f"export options {[format, *options]}")
+                return model.export(path)
+
+        vars(result)["export"] = export
+        return result
+
+    def predict(self, model: Any = None, data: Any = None, **options: Any) -> Any:
+        from nirs4all.api.result import PredictResult
+
+        with self._on_core():
+            answer = _open(model, options).predict(_rows(data))
+        block = answer["outputs"][0]["predictions"][0]
+        values = np.asarray(answer.get("labels") or block["values"])
+        scores = (answer.get("classification_probabilities") or [None])[0]
+        return PredictResult(
+            y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
+            y_proba=np.asarray(scores["values"]) if scores else None,
+            # Core gives the names of text classes. The others are numbers.
+            class_names=answer.get("class_labels") or [json.loads(label) for label in scores["class_labels"]] if scores else None,
+        )
+
+    def retrain(self, source: Any, data: Any, *, mode: str = "full", **options: Any) -> Any:
+        with self._on_core():
+            if mode != "full":
+                raise Refused(f"retrain with mode={mode!r}")
+            record, task = _record([], data, {}, None)
+            made = _open(source, options).retrain(record["dataset"])
+        return self._result(made, task)
 
     def _note(self, refusal: str) -> None:
         self.runs.setdefault(self.test, []).append(refusal)
@@ -70,6 +114,26 @@ class Switch:
         write(f"Core switch: {len(self.runs)} tests call nirs4all.run, Core runs all calls of {len(ran)}, and {len(ran & self.passed)} pass")
         for refusal, tests in refusals.most_common(40):
             write(f"  {tests:4d}  {refusal}")
+
+
+def _open(model: Any, options: dict[str, Any]) -> Any:
+    from nirs4all_core import NativePipeline, SklearnHost
+
+    if not isinstance(model, (str, os.PathLike)) or not str(model).endswith(".n4a"):
+        raise Refused("a model that is not a `.n4a` file")
+    if unknown := options.keys() - {"verbose", "save_charts", "save_artifacts", "plots_visible", "workspace_path", "name", "engine"}:
+        raise Refused(f"options {sorted(unknown)} with a `.n4a` file")
+    return NativePipeline.load(model, methods_library_path=os.environ["N4M_LIBRARY_PATH"], host=SklearnHost())
+
+
+def _rows(data: Any) -> Any:
+    if isinstance(data, dict) and data.keys() == {"X"}:
+        data = data["X"]
+    if isinstance(data, tuple) and len(data) == 1:
+        data, = data
+    if not isinstance(data, np.ndarray) or data.ndim != 2:
+        raise Refused(f"rows given as {type(data).__name__}")
+    return np.asarray(data, float)
 
 
 def _steps(steps: Any, host: Any, splits: list[Any]) -> list[Any]:
@@ -135,8 +199,13 @@ def _record(pipeline: Any, dataset: Any, options: dict[str, Any], host: Any) -> 
         raise Refused("no training rows with a target")
     y = np.asarray(y).reshape(len(x), -1)
     task = "classification" if "classif" in str(getattr(data, "task_type", "")) else "regression"
-    if task == "classification" and y.dtype.kind == "f" and (y == np.round(y)).all():
-        y = y.astype(int)
+    if task == "classification":
+        # The labels of the user, not their numbers: the model gives them back.
+        y = np.asarray(data.y({"partition": "train", "y": "raw"})).reshape(len(x), -1)
+        if all(isinstance(value, str) for value in y.flat):
+            y = y.astype(str)
+        elif (y == np.round(np.asarray(y, float))).all():
+            y = y.astype(int)
     names = ["y"] if y.shape[1] == 1 else [f"y{column}" for column in range(y.shape[1])]
     y = y[:, 0] if y.shape[1] == 1 else y
     ids, split = [f"s{row:05d}" for row in range(len(x))], []
@@ -163,11 +232,14 @@ def _record(pipeline: Any, dataset: Any, options: dict[str, Any], host: Any) -> 
 
 
 def install(config: pytest.Config) -> None:
-    """Replace `nirs4all.run` for this session."""
+    """Replace `nirs4all.run`, `predict` and `retrain` for this session."""
     import nirs4all
     import nirs4all.api
 
     switch = Switch()
     for module in (nirs4all, nirs4all.api, importlib.import_module("nirs4all.api.run")):
         vars(module)["run"] = switch.run
+    for name in ("predict", "retrain"):
+        for module in (nirs4all, nirs4all.api, importlib.import_module(f"nirs4all.api.{name}")):
+            vars(module)[name] = getattr(switch, name)
     config.pluginmanager.register(switch, "core-switch")
