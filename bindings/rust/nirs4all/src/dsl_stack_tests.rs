@@ -603,14 +603,22 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
     step.as_array_mut()
         .unwrap()
         .insert(2, json!({"class": SCALE}));
-    refused(step, "the final model reads the predictions directly");
+    step[1]["merge"] = json!("all");
+    refused(
+        step,
+        "comes just after the merge; put this step in the branches",
+    );
     let mut searched = plain.clone();
     searched[2]["model"]["finetune_params"] = json!({"n_trials": 2,
         "model_params": {"n_components": [1, 2]}});
     refused(searched, "finetune_params");
     let mut residual = plain.clone();
     residual[2] = json!({"residual": {"base": pls(1)["model"], "learner": pls(1)["model"]}});
-    refused(residual, "the final model reads the predictions directly");
+    residual[1]["merge"] = json!("all");
+    refused(
+        residual,
+        "a residual model cannot read the features and the predictions of the branches together",
+    );
 
     let mut one_row = data.clone();
     for row in 0..40 {

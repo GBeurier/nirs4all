@@ -20,6 +20,9 @@
 - `finetune_params` can be in any model that reads features: in a branch, below a stack or a mean,
   in a branch by metadata, or before another model. Each fit of this model has its own search, on
   its own training rows, also inside the folds of a stack.
+- Steps can stand between `merge: predictions` and the final model: a scaler, a projection, several
+  models or a residual model read the predictions as features. They learn from predictions of rows
+  that the branch models did not see.
 - `merge: mean` counts every model of its branches once. A branch can have several models and can
   `exclude` rows that its models do not learn from.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The

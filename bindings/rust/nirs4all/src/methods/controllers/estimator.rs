@@ -447,7 +447,7 @@ pub fn register_host_feature_store(
             shared: Arc::clone(&shared),
         }))?;
     }
-    registry.register(Box::new(super::residual::ResidualFusion::new()?))?;
+    registry.register(Box::new(stacked::PredictionJoin::new(shared.clone())?))?;
     registry.register(Box::new(MethodsFeatureJoinController {
         id: ControllerId::new(METHODS_FEATURE_JOIN_CONTROLLER)?,
         host_ports: graph
@@ -7936,6 +7936,37 @@ fn join_feature_datasets(branches: &[&NumericView]) -> Result<NumericView> {
     ))
 }
 
+impl SharedState {
+    /// The result of a join, which makes a table without a method or a fit.
+    pub(super) fn emit_table(
+        &self,
+        task: &NodeTask,
+        id: &ControllerId,
+        table: Arc<FeatureSet>,
+    ) -> Result<NodeResult> {
+        let handle = HandleRef {
+            handle: self.next_handle.fetch_add(1, Ordering::SeqCst) + 1,
+            kind: HandleKind::Data,
+            owner_controller: id.clone(),
+        };
+        self.features
+            .lock()
+            .map_err(|_| lock_poisoned("feature store"))?
+            .entry(FeatureScope::from_task(task))
+            .or_default()
+            .handles
+            .insert(handle.handle, (id.clone(), table));
+        MethodsEstimatorController::result_with_flags(
+            id,
+            task,
+            BTreeMap::from([("x_out".into(), handle)]),
+            Scores::default(),
+            None,
+            false,
+        )
+    }
+}
+
 /// Join the columns of branches that hold the same rows.
 fn join_columns(branches: &[Arc<FeatureSet>]) -> Result<FeatureSet> {
     let fit = join_feature_datasets(&branches.iter().map(|b| &b.fit).collect::<Vec<_>>())?;
@@ -8151,28 +8182,7 @@ impl RuntimeController for MethodsFeatureJoinController {
                 &serde_json::json!({"joined_columns":joined.fit.x.cols})
             )?)
         );
-        let handle = HandleRef {
-            handle: self.shared.next_handle.fetch_add(1, Ordering::SeqCst) + 1,
-            kind: HandleKind::Data,
-            owner_controller: self.id.clone(),
-        };
-        self.shared
-            .features
-            .lock()
-            .map_err(|_| lock_poisoned("feature store"))?
-            .entry(FeatureScope::from_task(task))
-            .or_default()
-            .handles
-            .insert(handle.handle, (self.id.clone(), Arc::new(joined)));
-        // Reuse the native result/lineage constructor; no method or fit is invoked.
-        let mut result = MethodsEstimatorController::result_with_flags(
-            &self.id,
-            task,
-            BTreeMap::from([("x_out".into(), handle)]),
-            Scores::default(),
-            None,
-            false,
-        )?;
+        let mut result = self.shared.emit_table(task, &self.id, Arc::new(joined))?;
         result.shape_deltas.push(dag_ml_core::ShapeDelta {
             node_id: task.node_plan.node_id.clone(),
             kind: dag_ml_core::ShapeDeltaKind::Feature,

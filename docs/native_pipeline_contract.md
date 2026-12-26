@@ -432,8 +432,12 @@ they come from models that did not see the row:
 - A model that no later step reads is a final model. `[PLS, Ridge]` has two, and each one has
   its own scores and rank. The best one is refitted, and is the model of the run.
 - A model of the branch that the merge does not read is not trained, and a notice names it.
-- Refused: a step between the merge and the model, a mean weighted over all branches, a stack
-  that reads a residual model, and `finetune_params` with several final models.
+- Steps can stand between `"predictions"` and the models. They read the table of the predictions
+  as features: `[..., {"merge": "predictions"}, scaler, model]`. A residual model can follow this
+  merge too, and its base and its learner read the same table.
+- Refused: a step between `"all"` and the model, `exclude` or an augmentation after a merge of
+  predictions, a mean weighted over all branches, a stack that reads a residual model, and
+  `finetune_params` of a model that reads the predictions of other models.
 
 ### Classes given by name
 
