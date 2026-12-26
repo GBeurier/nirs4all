@@ -76,17 +76,20 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
 
 def _read(data: Any) -> Any:
     """The dataset that `data` names. Arrays, with or without the names of their rows, stay as they are."""
-    arrays = isinstance(data, np.ndarray) or (isinstance(data, Mapping) and {"X", "schema"} & data.keys()) or (isinstance(data, tuple) and data and isinstance(data[0], np.ndarray))
+    if isinstance(data, Mapping):  # A list of matrices is one matrix for each source.
+        several = isinstance(data.get("X"), list) and any(np.ndim(source) > 1 for source in data["X"])
+        rows = "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"} and not several
+        return data if rows or "schema" in data else read_dataset(data)
+    arrays = isinstance(data, np.ndarray) or isinstance(data, tuple) and data and isinstance(data[0], np.ndarray)
     return data if arrays or isinstance(data, MultimodalDataset) else read_dataset(data)
 
 
 def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     """The matrix of new rows, with the names and the metadata that the user gave."""
     names = {}
-    several = isinstance(data, Mapping) and isinstance(data.get("X"), list) and any(np.ndim(source) > 1 for source in data["X"])
-    if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"} and not several:
+    if isinstance(data, Mapping):
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
-        data = np.asarray(data["X"]) if isinstance(data["X"], list) else data["X"]
+        data = data["X"]
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
     rows = np.asarray(data, dtype=float)

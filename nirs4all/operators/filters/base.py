@@ -359,10 +359,7 @@ class CompositeFilter(SampleFilter):
     @property
     def reads_metadata_only(self) -> bool:  # type: ignore[override]
         """Whether every filter reads the metadata alone."""
-        from .native import as_sample_filter
-
-        own = as_sample_filter(self)
-        return own is not None and bool(own.filters) and all(getattr(member, "reads_metadata_only", False) for member in own.filters)
+        return bool(self.filters) and all(getattr(member, "reads_metadata_only", False) is True for member in self.filters)
 
     def get_mask(self, X: np.ndarray, y: np.ndarray | None = None, metadata: Any = None) -> np.ndarray:
         """
