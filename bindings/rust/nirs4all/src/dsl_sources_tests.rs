@@ -561,3 +561,113 @@ fn a_source_can_lack_samples() {
     let error = error.unwrap_err();
     assert!(error.contains("no training sample of the fold"), "{error}");
 }
+
+/// A model on each source: one candidate for each, which reads its source alone.
+#[test]
+fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = two();
+    let alone = |index: usize| {
+        let mut data = data.clone();
+        let source = data["dataset"]["sources"][index].take();
+        data["dataset"]["sources"] = json!([source]);
+        data
+    };
+    let snv = json!({"class": SNV});
+    let dsl = json!([by_source(json!([snv, ridge()]))]);
+    let record = fit(dsl.clone(), &data).unwrap();
+    let finals = (0..2).map(|i| fit(json!([snv, ridge()]), &alone(i)).unwrap());
+    let finals = finals.collect::<Vec<_>>();
+    let error = |record: &Value| {
+        let y = data["dataset"]["y"]["values"].as_array().unwrap();
+        let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+        let target = |id: &String| y[ids.iter().position(|other| other == id).unwrap()].as_f64();
+        let all = oof(record);
+        assert_eq!(all[0].len(), 12);
+        let errors = all[0]
+            .iter()
+            .map(|(id, row)| (row[0] - target(id).unwrap()).powi(2));
+        errors.sum::<f64>()
+    };
+    let best = usize::from(error(&finals[1]) < error(&finals[0]));
+    assert_eq!(oof(&record), [oof(&finals[0]), oof(&finals[1])].concat());
+
+    // The file of the winner reads its source, in a dataset or as a matrix.
+    let expected = ask(&finals[best], &alone(best)).unwrap();
+    assert_eq!(ask(&record, &data).unwrap(), expected);
+    assert_eq!(ask(&record, &alone(best)).unwrap(), expected);
+    let source = &data["dataset"]["sources"][best];
+    let request = json!({
+        "model": record, "sample_ids": source["sample_ids"], "x": source["array"]["values"],
+    });
+    let given = predict_pipeline(&request, &library(), "one-source").unwrap();
+    let given = &given["outputs"][0]["predictions"][0];
+    let place = |id: &Value| {
+        let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+        ids.iter().position(|other| other == id).unwrap()
+    };
+    let ids = given["sample_ids"].as_array().unwrap().iter();
+    for (id, row) in ids.zip(given["values"].as_array().unwrap()) {
+        assert_eq!(*row, expected[place(id)]);
+    }
+    let other = ask(&record, &alone(1 - best)).unwrap_err();
+    assert!(other.contains("the model reads the source"), "{other}");
+
+    // `merge: auto` is the same recipe.
+    let merged = json!([dsl[0], {"merge": "auto"}]);
+    assert_eq!(oof(&fit(merged, &data).unwrap()), oof(&record));
+}
+
+/// The blocks are the columns that each source has after its own steps.
+#[test]
+fn a_model_of_several_blocks_reads_one_for_each_source() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = |blocks: Value| {
+        let params = json!({"n_components": 2});
+        let mut step = json!({"class": "n4m:models.multiblock.mb_pls", "params": params});
+        if !blocks.is_null() {
+            step["params"]["fit_inputs"] = json!({"blocks": blocks});
+        }
+        json!({"model": step})
+    };
+    let snv = json!({"class": SNV});
+    let (data, hand) = (two(), prepared());
+    let expected = fit(json!([model(json!([3, 4]))]), &hand).unwrap();
+    let found = fit(json!([snv, model(Value::Null)]), &data).unwrap();
+    same(&found, &expected);
+    assert_ne!(
+        oof(&found),
+        oof(&fit(json!([model(json!([7]))]), &hand).unwrap())
+    );
+    let (found, expected) = (ask(&found, &data).unwrap(), ask(&expected, &hand).unwrap());
+    for i in 0..12 {
+        let [a, b] = [&found, &expected].map(|values| values[i][0].as_f64().unwrap());
+        assert!((a - b).abs() < 1e-9, "{a} != {b}");
+    }
+    // A step that learns other columns gives a block for each source too.
+    let pca = json!({"class": "n4m:preprocessing.feature_selection.flexible_pca", "params": {"n_components": 2}});
+    let learned = fit(json!([pca, model(Value::Null)]), &data).unwrap();
+    let same_sizes = fit(json!([pca, model(json!([2, 2]))]), &data).unwrap();
+    assert_eq!(oof(&learned), oof(&same_sizes));
+    let joined = json!([{"merge": {"sources": "concat"}}, pca, model(Value::Null)]);
+    let error = fit(joined, &data).unwrap_err();
+    assert!(error.contains("apply the step to each source"), "{error}");
+}
+
+/// Every branch prepares the sources for its own copy of the model.
+#[test]
+fn a_model_after_a_branch_reads_the_steps_of_each_source() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let [snv, scale] = [SNV, SCALE].map(|class| json!({"class": class}));
+    let shared = json!([{"branch": {"a": [snv], "b": [scale, snv]}}, ridge()]);
+    let record = fit(shared, &two()).unwrap();
+    let alone = [json!([snv, ridge()]), json!([scale, snv, ridge()])];
+    let alone = alone.map(|steps| oof(&fit(steps, &two()).unwrap()).remove(0));
+    assert_eq!(oof(&record), alone);
+}

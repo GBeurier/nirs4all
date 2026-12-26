@@ -491,8 +491,9 @@ pub(super) fn predict_matrix(
     let campaign = &package.template.campaign;
     let recipe = StoredRecipe::of(campaign)?;
     let outcome = if matches!(recipe, StoredRecipe::Dsl(_)) {
-        use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows};
+        use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows, with_unread};
         let config = recipe.config(campaign, recipe.bindings(campaign)?.1);
+        let config = with_unread(config, &package.template.graph);
         let signed = campaign.metadata.get("raw_source_schema");
         let signed = signed.unwrap_or(&Value::Null);
         let rows = match rows {

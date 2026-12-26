@@ -420,6 +420,7 @@ def native_topology_search(data: Path, anchors: Path) -> None:
             ) if name != "native.tune.grid" else provenance("scikit-learn, every combination on the two folds"),
             "trials": trials,
             "best_trial": best,
+            **({"folds": [[IDS[i] for i in rows] for rows in held]} if name == "native.tune.topology" else {}),
             "selection": {"ranked_scores": [runs[best]["rmse"]]},
             "oof": runs[best]["average"],
             "replay": {"sample_ids": QUERY_IDS, "values": predictor(*proposals[best])(list(range(ROWS)), new).tolist()},

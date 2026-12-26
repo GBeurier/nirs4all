@@ -55,6 +55,9 @@ Core adds these rules:
 - `train_params` beside a model changes the parameters of every fit, and `refit_params`
   those of the final fit only. Example: `"refit_params": {"max_iter": 5000}`.
 - A method that requires `axis` reads the axis of the dataset when `fit_inputs` has none.
+- A model of several blocks, such as `models.multiblock.mb_pls`, reads one block for each
+  source, after the steps of this source. `{"fit_inputs": {"blocks": [50, 80]}}` gives the
+  number of columns of each block instead.
 - Every generated pipeline ends in a model for the task of the dataset. The
   dataset has one source.
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
@@ -441,14 +444,18 @@ they come from models that did not see the row:
 - A model that no later step reads is a final model. `[PLS, Ridge]` has two, and each one has
   its own scores and rank. The best one is refitted, and is the model of the run.
 - A model of the branch that the merge does not read is not trained, and a notice names it.
+- Steps can stand between `"predictions"` and the models. They read the table of the predictions
+  as features: `[..., {"merge": "predictions"}, scaler, model]`. A residual model can follow this
+  merge too, and its base and its learner read the same table.
 - New rows are read with the earlier models fitted on all the training rows. With
   `"test_aggregation"` in the merge, they are read with the models of the folds: `mean`,
   `weighted_mean` by their validation scores, or `best_fold` of each model. For example
   `{"merge": {"predictions": "all", "test_aggregation": "weighted_mean"}}`. The scores of the
   cross-validation do not change. The record and the `.n4a` file then hold these models too:
   each one is an entry of `refit_artifacts` and of the inspected state members with its `fold_id`.
-- Refused: a step between the merge and the model, a mean weighted over all branches, a stack
-  that reads a residual model, and `finetune_params` with several final models.
+- Refused: a step between `"all"` and the model, `exclude` or an augmentation after a merge of
+  predictions, a mean weighted over all branches, a stack that reads a residual model, and
+  `finetune_params` of a model that reads the predictions of other models.
 
 ### Classes given by name
 
@@ -899,6 +906,20 @@ partition `val`. A DSL recipe can have a splitter. The first of these that a run
    in the run when it has some.
 2. The rows `val`. They are one fold, and the final model does not learn from them.
 3. The folds of the dataset.
+
+Without any of them, two folds alternate over the training rows. Rows of one group, sample, unit
+or origin stay in one fold, and a fold file or a splitter must keep them together too.
+
+A recipe can also choose the test rows of a dataset that has none:
+
+- With two splitters before its models. The first one must split once, as Kennard-Stone does, and
+  reads the spectra after the steps before it. The rows that it holds out are the test rows. The
+  second one makes the folds of the others.
+- With a file or a list of one fold, when the recipe has no choice to make. The validation rows of
+  this fold are the test rows. When the recipe has choices, they choose.
+
+These test rows reach no fit and no choice, and a notice gives their number. When the dataset has
+its own test rows, the first of two splitters is not used, and a warning says so.
 
 A warning gives the number of folds, and of rows `val`, that a run does not use. Each recipe of a
 run is read apart. A recipe with `steps` and `candidates` reads no row of the partition `val`.

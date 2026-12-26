@@ -18,4 +18,4 @@ recipe:
     - {merge: features}
     - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
 expect:
-  outcome: {refused: 'the names of the branch must be the groups of the training rows; without steps: ["Sète"]; without training rows: ["Sete"]'}
+  outcome: {refused: 'the names of the branch must be the groups of the training rows; without steps: []; without training rows: ["Sete"]'}

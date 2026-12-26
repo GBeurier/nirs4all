@@ -2,6 +2,33 @@
 
 ## [0.11.0] - Unreleased
 
+- A model in each list of a branch by source, without a merge or with `merge: auto` as the last
+  step, is one candidate for each source. The file of the winner reads its source alone: new rows
+  need neither the other sources nor a dataset record, and one matrix is enough.
+- Each group of a branch by metadata, and each source of a branch by source, has its own choice.
+  The choices are combined, and a notice gives the number of variants when it is large.
+- Rows with groups, repetitions, origins or independent units need no splitter. One model learns
+  from all training rows, and candidates are compared on two folds that alternate over the groups.
+- A recipe can have two splitters before its models. The first one chooses the test rows, when the
+  dataset has none, and the second one makes the folds of the others. The only fold of a file
+  gives the test rows of a recipe without choices. See "Which rows validate" in the
+  [contract](docs/native_pipeline_contract.md).
+- A model of several blocks, such as MB-PLS, reads one block for each source of the dataset, after
+  the steps of this source.
+- A model after a branch is copied into each branch, whatever the steps of the branches, also with
+  several sources. Before, only transforms of one source could precede it.
+- `finetune_params` can be in any model that reads features: in a branch, below a stack or a mean,
+  in a branch by metadata, or before another model. Each fit of this model has its own search, on
+  its own training rows, also inside the folds of a stack.
+- Steps can stand between `merge: predictions` and the final model: a scaler, a projection, several
+  models or a residual model read the predictions as features. They learn from predictions of rows
+  that the branch models did not see.
+- The `train_params` of a residual model and of the final model of a stack are used. Before, the fit
+  took the parameters of the model without a word.
+- A branch can be empty, `[[], [snv]]`: it gives the features that enter the branches. The model of
+  each group of a branch by metadata can follow a step on the target.
+- `merge: mean` counts every model of its branches once. A branch can have several models and can
+  `exclude` rows that its models do not learn from.
 - The reader of results gives every metric of nirs4all 1.10, computed from the stored predictions, and
   ranks and selects with each of them. A metric that needs probabilities is absent without them.
 - A run that has recipes with folds and recipes without ranks those with folds first. `rank_notice` says

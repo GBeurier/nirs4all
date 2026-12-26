@@ -134,6 +134,36 @@ fn each_chain_learns_from_the_rows_of_its_group() {
     assert_eq!(oof(&retrained), oof(&record));
 }
 
+/// Each group chooses for itself. The choices of the groups are the ones of complete branches
+/// that name every group.
+#[test]
+fn each_group_has_its_own_choice() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = sites(SITES);
+    let (scale, snv) = (json!([{"class": SCALE}]), json!([{"class": SNV}]));
+    let choice = json!([{"_or_": [{"class": SCALE}, {"class": SNV}]}]);
+    let record = run(by_site(choice), &data).unwrap();
+    let all = oof(&record);
+    assert_eq!(all.len(), 8);
+    let mut alone = Vec::new();
+    for (index, chosen) in all.iter().enumerate() {
+        let own = |at: usize| if index >> at & 1 == 0 { &scale } else { &snv };
+        let named = json!({"A 1": own(2), "B": own(1), "Lot é": own(0)});
+        let one = run(by_site(named), &data).unwrap();
+        assert_eq!(*chosen, oof(&one)[0], "{index}");
+        alone.push(one);
+    }
+    let best = record["training_outcome"]["selected_variant_id"].as_str();
+    let variants = record["training_outcome"]["effective_plan"]["variants"].as_array();
+    let mut variants = variants.unwrap().iter();
+    let best = variants.position(|variant| variant["variant_id"].as_str() == best);
+    let rows = everything();
+    let ask = |record: &Value| ask(record, &data, &rows, labels(&rows)).unwrap();
+    assert_eq!(ask(&record), ask(&alone[best.unwrap()]));
+}
+
 /// The test rows take the chain of their group too.
 #[test]
 fn a_test_row_goes_to_its_group() {

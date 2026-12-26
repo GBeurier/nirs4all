@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use crate::methods::{fitted_method_id, is_estimator_artifact, READ_SOURCES};
 use crate::pipeline_workflow::dsl_sources::{same_content, JOINED};
 use dag_ml_core::{
-    joins_models, DslTrainingRecipe, NodeId, NodeKind, PortKind, PortablePredictorPackage,
-    DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA,
+    joins_models, DslTrainingRecipe, NodeId, NodeKind, PortKind, PortSpec,
+    PortablePredictorPackage, DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -63,7 +63,10 @@ pub(crate) fn validate(value: &Value, package: &PortablePredictorPackage) -> Res
     let mut fusions = std::collections::BTreeMap::new();
     let mut joins = BTreeSet::new();
     for node in &package.template.graph.nodes {
-        if node.kind == NodeKind::FeatureJoin {
+        // A join of the features of the branches, or of their predictions as features.
+        let gives_data = |port: &PortSpec| port.kind == PortKind::Data;
+        let is_join = matches!(node.kind, NodeKind::FeatureJoin | NodeKind::PredictionJoin);
+        if is_join && node.ports.outputs.iter().any(gives_data) {
             continue;
         }
         // DAG-ML adds the predictions of the two models of a residual model.
