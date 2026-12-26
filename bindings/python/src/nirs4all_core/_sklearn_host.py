@@ -173,6 +173,8 @@ class SklearnHost:
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         if role == "splitter":
             inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
+            # Those of scikit-learn only count the rows, so they can come after a transform.
+            inputs |= {"x": "none"} if cls.__module__.startswith("sklearn.model_selection") else {}
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}

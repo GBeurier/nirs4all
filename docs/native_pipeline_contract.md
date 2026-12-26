@@ -33,7 +33,8 @@ Core adds these rules:
 - An operator of Methods is written `n4m:<method_id>`. An operator of another library
   needs a [host](#operators-of-a-host-language); without one it is refused.
 - A splitter is written `{"split": {"class": "n4m:splitters.kennard_stone",
-  "params": {"test_size": 0.25}}}`, before every other step.
+  "params": {"test_size": 0.25}}}`, before every other step: it receives the raw spectra.
+  The splitters of scikit-learn read no spectra, so they can come after other steps.
 - With a splitter that gives one fold, the final model is refitted on the training
   rows of that fold. `refit_scope: full_train` in `split_invocation` is refused
   with such a splitter. It is accepted with several folds, where it is the default.

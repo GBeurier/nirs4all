@@ -15,7 +15,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.feature_selection import SelectKBest, f_regression
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import (
     GroupKFold,
     GroupShuffleSplit,
@@ -94,6 +94,11 @@ def test_a_splitter_of_scikit_learn_gives_the_folds():
     result = run_pipeline(record, [KFold(4, shuffle=True, random_state=3), Ridge()], host=SklearnHost())
     folds = KFold(4, shuffle=True, random_state=3).split(X)
     np.testing.assert_allclose(held_out(result), by_hand(Ridge, folds), rtol=0, atol=1e-9)
+    # Its place among the steps does not matter, because it reads no spectra.
+    scaled = [run_pipeline(record, steps, host=SklearnHost()) for steps in ([KFold(3), StandardScaler(), Ridge()], [StandardScaler(), KFold(3), Ridge()])]
+    np.testing.assert_array_equal(held_out(scaled[0]), held_out(scaled[1]))
+    with pytest.raises(ValueError, match="kennard_stone` chooses the folds from the raw spectra.* write `split` first"):
+        run_pipeline(record, [StandardScaler(), {"split": {"class": "n4m:splitters.kennard_stone"}}, Ridge()], host=SklearnHost())
     # The seed of the run reaches a splitter that has none.
     result = run_pipeline(record, [KFold(4, shuffle=True), Ridge(random_state=0)], host=SklearnHost())
     assert "`python:sklearn.model_selection.KFold` received 91 (random_state)" in seeds(result)[0]
@@ -237,6 +242,9 @@ def test_a_filter_written_in_python_removes_training_rows():
     folds = [([row for row in train if Y[row] <= 0.9 * Y[train].max()], held) for train, held in FOLDS]
     assert any(len(kept) < len(train) for (kept, _), (train, _) in zip(folds, FOLDS, strict=True))
     np.testing.assert_allclose(held_out(result), by_hand(Ridge, folds), rtol=0, atol=1e-9)
+    several = run_pipeline(RECORD, [{"exclude": [Largest(), Largest(share=0.5)]}, Ridge()], host=SklearnHost())
+    folds = [([row for row in train if Y[row] <= 0.5 * Y[train].max()], held) for train, held in FOLDS]
+    np.testing.assert_allclose(held_out(several), by_hand(Ridge, folds), rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize("splitter", [
@@ -254,10 +262,19 @@ def test_a_splitter_that_repeats_or_leaves_out_rows(splitter):
     names = [f"r{row}" for row in range(12)]
     expected = [(sorted(names[row] for row in train), sorted(names[row] for row in held)) for train, held in splitter.split(X, Y)]
     assert given == expected
-    absent = 12 - len({row for rows in splitter.split(X, Y) for part in rows for row in part})
+    kept = sorted({row for rows in splitter.split(X, Y) for part in rows for row in part})
     said = [warning for warning in result.outcome["warnings"] if "in no fold" in warning]
-    assert said == [f"{absent} of 12 training rows are in no fold of the splitter: only the final model learns from them"] * (absent > 0)
-    np.testing.assert_allclose(predicted(result, X), Ridge().fit(X, Y).predict(X), rtol=0, atol=1e-9)
+    absent = 12 - len(kept)
+    assert said == [f"{absent} of 12 training rows are in no fold, so the final model does not learn from them either"] * (absent > 0)
+    np.testing.assert_allclose(predicted(result, X), Ridge().fit(X[kept], Y[kept]).predict(X), rtol=0, atol=1e-9)
+
+
+def test_a_splitter_that_leaves_out_rows_tells_its_seed():
+    record = json.loads(json.dumps(RECORD))
+    record["fold_ids"] = [None] * 14
+    result = run_pipeline(record, [ShuffleSplit(2, train_size=4, test_size=2), Ridge()], host=SklearnHost())
+    assert any("rows are in no fold" in warning for warning in result.outcome["warnings"])
+    assert "`python:sklearn.model_selection.ShuffleSplit` received 91 (random_state)" in seeds(result)[0]
 
 
 def test_n4m_operators_are_written_for_core():
@@ -307,8 +324,7 @@ def test_a_stratified_splitter_reads_the_classes():
 
 
 def test_a_selector_learns_from_the_target_of_the_training_rows():
-    steps = [{"feature_selection": SelectKBest(f_regression, k=1)}, Ridge()]
-    result = run_pipeline(RECORD, steps, host=SklearnHost())
+    result = run_pipeline(RECORD, [SelectKBest(f_regression, k=1), Ridge()], host=SklearnHost())
     expected = by_hand(lambda: make_pipeline(SelectKBest(f_regression, k=1), Ridge()))
     np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
 
@@ -329,3 +345,15 @@ def test_the_best_pipelines_are_refitted():
     for n, model in zip(best, found, strict=True):
         np.testing.assert_allclose(predicted(model, X), np.ravel(PLSRegression(n).fit(X, Y).predict(X)), rtol=0, atol=1e-9)
     assert of(False).refits == []
+
+
+def test_a_target_cut_at_written_points_trains_a_classifier_of_python():
+    record = json.loads(json.dumps(RECORD))
+    edge = float(np.median(Y)) + 1e-6
+    cut = {"y_processing": {"class": "n4m:preprocessing.resampling.range_discretizer", "params": {"edges": [edge]}}}
+    result = run_pipeline(record, [cut, LogisticRegression()], host=SklearnHost())
+    classes = (Y >= edge).astype(int)
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        expected[held] = LogisticRegression().fit(X[train], classes[train]).predict(X[held])
+    np.testing.assert_array_equal(held_out(result), expected)

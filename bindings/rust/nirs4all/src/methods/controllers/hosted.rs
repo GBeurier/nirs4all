@@ -59,6 +59,7 @@ impl HostNode {
             METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
             METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
             "native_target_index",
+            COMBINED_FILTERS_PARAM,
         ] {
             params.remove(reserved);
         }

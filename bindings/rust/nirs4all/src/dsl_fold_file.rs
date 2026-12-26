@@ -30,6 +30,18 @@ pub(super) fn take_fold_file(dsl: &mut Value) -> Result<Option<FileFolds>, Strin
     Ok(None)
 }
 
+/// Remove the splitter of the recipe, whose folds are known.
+pub(super) fn take_splitter(dsl: &mut Value) {
+    for step in steps(dsl).into_iter().flatten() {
+        if step.get("split").is_some() {
+            *step = Value::Null;
+        }
+    }
+    if let Some(split) = dsl.get_mut("split_invocation") {
+        *split = Value::Null;
+    }
+}
+
 /// The folds by sample ID, as a request lists them. A row that does not train, for example
 /// without a target, stays out.
 pub(super) fn named_folds(

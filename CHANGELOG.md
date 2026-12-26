@@ -67,13 +67,16 @@
   group. Every splitter can be used: one that reads no groups, such as Kennard-Stone or the
   `KFold` of scikit-learn, receives the mean spectrum and the mean target of each group, or its
   most frequent class. Such a splitter was refused for data with groups.
+- A splitter of scikit-learn can come after other steps: it reads no spectra, so the folds
+  are the same. A splitter that reads them, such as Kennard-Stone, is written first.
 - `split` accepts a file of folds, such as `{"split": "folds.csv"}`, which IO reads. The
   numbers are those of the training rows, from 0.
 - `y_processing` accepts `n4m:preprocessing.resampling.range_discretizer`, which cuts a measured
   target into classes at the points that the recipe gives. The run is then a classification.
   Intervals that are learned from the rows differ in each fold: they stay refused, with a
   message that names the operator to use.
-- A splitter that leaves rows out of all its folds gives a warning with their number.
+- A splitter can leave training rows out of all its folds: the final model does not learn
+  from them either, as with folds given in a list, and a warning gives their number.
 - A test row without a target is predicted and left out of the test score. Before, one such
   row removed all the test rows. A test row that a step cannot compute, such as the
   logarithm of a negative value, does not stop the run any more: it has no prediction, and

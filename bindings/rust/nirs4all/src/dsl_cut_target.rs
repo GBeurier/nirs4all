@@ -2,7 +2,6 @@
 //! learn nothing from the data, so the cut comes before the run, which is a classification.
 use super::dsl_pipeline::written;
 use super::*;
-use nirs4all_io_core::materialize::{DatasetPackage, PayloadBlock};
 
 const CUT: &str = "n4m:preprocessing.resampling.range_discretizer";
 
@@ -47,31 +46,34 @@ pub(super) fn take_cut(dsl: &mut Value) -> Result<Option<Vec<f64>>, String> {
     Ok(Some(edges))
 }
 
-/// Replace the targets by the number of their interval.
-pub(super) fn cut_targets(dataset: &mut DatasetPackage, edges: &[f64]) -> Result<(), String> {
-    if dataset.task_type == "classification" {
+/// Replace the targets of a dataset record by the number of their interval.
+pub(super) fn cut_targets(record: &mut Value, edges: &[f64]) -> Result<(), String> {
+    fn numbers<'a>(cell: &'a mut Value, found: &mut Vec<&'a mut Value>) {
+        match cell {
+            Value::Array(cells) => cells.iter_mut().for_each(|cell| numbers(cell, found)),
+            Value::Number(_) => found.push(cell),
+            _ => {}
+        }
+    }
+    let data = &mut record["dataset"];
+    if data["task_type"] == "classification" {
         return Err(
             "`y_processing` cuts a target of numbers into classes, and the target of the \
-                    dataset already has classes: remove the step"
+             dataset already has classes: remove the step"
                 .into(),
         );
     }
-    let blocks = dataset.partitions.values_mut();
-    for (_, block) in blocks.flat_map(|part| &mut part.payloads) {
-        if let PayloadBlock::TargetTable(table) = block {
-            let cells = table.matrix.data.iter_mut().zip(&table.matrix.validity);
-            let mut cells = cells.filter(|cell| *cell.1).collect::<Vec<_>>();
-            let values = cells.iter().map(|cell| *cell.0).collect::<Vec<_>>();
-            if values.is_empty() {
-                continue;
-            }
-            let found =
-                crate::methods::interval_between(edges, &values).map_err(|e| e.to_string())?;
-            for (cell, class) in cells.iter_mut().zip(found) {
-                *cell.0 = class;
-            }
+    let mut cells = Vec::new();
+    numbers(&mut data["y"]["values"], &mut cells);
+    let values = cells.iter().filter_map(|cell| cell.as_f64());
+    let values = values.collect::<Vec<_>>();
+    if !values.is_empty() {
+        let found = crate::methods::interval_between(edges, &values).map_err(|e| e.to_string())?;
+        for (cell, class) in cells.into_iter().zip(found) {
+            *cell = (class as i64).into();
         }
     }
-    dataset.task_type = "classification".into();
+    data["y"]["dtype"] = "int64".into();
+    data["task_type"] = "classification".into();
     Ok(())
 }

@@ -294,6 +294,8 @@ impl NativePipelineRecipe {
                             .is_some(),
                         // The source gives its wavelengths; the fit refuses one without them.
                         "axis" => true,
+                        // Those of the dataset; the split refuses rows without them.
+                        "groups" if step.role == "splitter" => true,
                         _ => carrier.get(key).is_some(),
                     };
                     if !available {

@@ -244,6 +244,16 @@ impl<'a> Operators<'a> {
             }
         }
         let role = self.catalog.role(method_id, &operator.kind)?;
+        let reads_spectra = || {
+            let method = self.catalog.method(method_id)?;
+            Ok::<_, String>(method.inputs.get("x").is_none_or(|need| need != "none"))
+        };
+        if operator.split_after_steps && reads_spectra()? {
+            return Err(format!(
+                "`{method_id}` chooses the folds from the raw spectra, and steps come before it: \
+                 write `split` first"
+            ));
+        }
         if operator.kind == NodeKind::YTransform {
             if self.catalog.task == TrainingTask::Classification {
                 return Err("`y_processing` needs a regression target: the classes of a classification target have no unit to transform".into());
@@ -514,9 +524,14 @@ fn data_facts(
     })
 }
 
-/// Train a DSL recipe with CV/OOF selection and refit. Variant `i` of the
-/// outcome is pipeline `i` of the ordered expansion. A test row that a step cannot
-/// compute stops the attempt, mostly in its first fold, and the next one runs without it.
+/// The folds that a splitter gave, by sample ID, and the seed that it used.
+#[derive(Clone)]
+struct SplitterFolds {
+    folds: Value,
+    seed: Option<Value>,
+}
+
+/// Train a DSL recipe with CV/OOF selection and refit.
 pub(super) fn run_dsl_pipeline(
     record: &Value,
     source_id: &str,
@@ -543,8 +558,11 @@ pub(crate) enum DslFit {
 /// The states that a fit without folds loads, for the graph of its recipe.
 pub(crate) type KeepSteps<'a> = &'a dyn Fn(&GraphSpec) -> Result<UnscoredRetrain, String>;
 
-/// Run a recipe, or fit it once without folds when `keep` is there. A run that finds test
-/// rows which a step cannot compute starts again without them.
+/// Train a DSL recipe with CV/OOF selection and refit, or fit it once without folds when
+/// `keep` is there. Variant `i` of the outcome is pipeline `i` of the ordered expansion.
+/// A test row that a step cannot compute stops the attempt, mostly in its first fold, and
+/// the next one runs without it. Rows that a splitter leaves out of every fold also give a
+/// second attempt, which lists the folds, so the final model does not learn from them.
 pub(crate) fn fit_dsl_pipeline(
     record: &Value,
     source_id: &str,
@@ -553,11 +571,14 @@ pub(crate) fn fit_dsl_pipeline(
     keep: Option<KeepSteps<'_>>,
 ) -> Result<DslFit, String> {
     let failed = Arc::new(Mutex::new(FailedRows::new()));
+    let mut found = None;
     loop {
         let count = || failed.lock().map(|rows| rows.len());
-        let known = count().map_err(|e| e.to_string())?;
-        let run = fit_once(record, source_id, library, run_id, keep, &failed);
-        if count().map_err(|e| e.to_string())? == known {
+        let known = (count().map_err(|e| e.to_string())?, found.is_some());
+        let run = fit_once(
+            record, source_id, library, run_id, keep, &failed, &mut found,
+        );
+        if (count().map_err(|e| e.to_string())?, found.is_some()) == known {
             return run;
         }
     }
@@ -570,6 +591,7 @@ fn fit_once(
     run_id: &str,
     keep: Option<KeepSteps<'_>>,
     failed: &Arc<Mutex<FailedRows>>,
+    splitter: &mut Option<SplitterFolds>,
 ) -> Result<DslFit, String> {
     let mut record = record.clone();
     let mut hosted = BTreeMap::new();
@@ -591,7 +613,11 @@ fn fit_once(
     let dsl = &mut record["pipeline"]["dsl"];
     let cut = super::dsl_cut_target::take_cut(dsl)?;
     let fold_file = super::dsl_fold_file::take_fold_file(dsl)?;
-    let taken = cut.is_some() || fold_file.is_some();
+    let known = splitter.clone();
+    if known.is_some() {
+        super::dsl_fold_file::take_splitter(dsl);
+    }
+    let taken = cut.is_some() || fold_file.is_some() || known.is_some();
     if taken {
         input.pipeline.dsl = Deserialize::deserialize(&*dsl).map_err(|e| e.to_string())?;
     }
@@ -605,6 +631,11 @@ fn fit_once(
              for one PLS"
                 .into(),
         );
+    }
+    if let Some(edges) = &cut {
+        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        super::dsl_cut_target::cut_targets(&mut input.dataset, edges)?;
     }
     if input.search_checkpoint.is_some() && tuning.is_none() {
         return Err(
@@ -625,15 +656,10 @@ fn fit_once(
     let source_id = features.source_id.as_str();
     let joined = features.columns.iter().map(|source| source.name.clone());
     let joined = joined.collect::<Vec<_>>();
-    let (mut dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
+    let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
         &features.dataset,
         source_id,
     )?;
-    if let Some(edges) = &cut {
-        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
-            .map_err(|e| e.to_string())?;
-        super::dsl_cut_target::cut_targets(&mut dataset, edges)?;
-    }
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
     let task = match dataset.task_type.as_str() {
@@ -651,14 +677,17 @@ fn fit_once(
         let from_file = fold_file.as_ref().map(|folds| {
             let trained = provider.relations().records.iter();
             let trained = trained.map(|row| row.sample_id.as_str()).collect();
-            super::dsl_fold_file::named_folds(folds, &input.dataset["dataset"], &trained)
+            super::dsl_fold_file::named_folds(folds, &features.dataset["dataset"], &trained)
         });
         let from_file = from_file.transpose()?;
-        if from_file.is_some() && input.folds.is_some() {
-            return Err("the folds are given twice: in `folds` and in the file of `split`".into());
+        let of_split = from_file
+            .as_ref()
+            .or(known.as_ref().map(|known| &known.folds));
+        if of_split.is_some() && input.folds.is_some() {
+            return Err("the folds are given twice: in `folds` and in `split`".into());
         }
         let provider = provider
-            .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
+            .with_folds(of_split.or(input.folds.as_ref()))?
             .with_test_rows(failed)?
             .with_sources(&features.columns);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
@@ -723,7 +752,7 @@ fn fit_once(
     }
     check_terminal_role(&request, task)?;
     if taken {
-        // The run keeps the recipe with its cut or its fold file, which a new training needs.
+        // The run keeps the recipe as written, which a new training needs.
         input.pipeline.dsl = as_written;
         let recipe = input.pipeline.signed_value().map_err(|e| e.to_string())?;
         let metadata = &mut request.campaign.metadata;
@@ -754,10 +783,12 @@ fn fit_once(
     let schema = crate::n4a_owner_portable::raw_source_schema(&dataset, source_id)?;
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
-    request.campaign.metadata.insert(
-        crate::run_result::RANDOM_STATE.into(),
-        catalog.random_state(&request, &dsl),
-    );
+    let mut random_state = catalog.random_state(&request, &dsl);
+    if let Some(seed) = known.and_then(|known| known.seed) {
+        random_state["steps"]["split"] = seed;
+    }
+    let metadata = &mut request.campaign.metadata;
+    metadata.insert(crate::run_result::RANDOM_STATE.into(), random_state);
     if !joined.is_empty() {
         let columns = json!(features.columns);
         let metadata = &mut request.campaign.metadata;
@@ -816,14 +847,13 @@ fn fit_once(
                 let train = fold.train_sample_ids.iter();
                 train.chain(&fold.validation_sample_ids)
             });
-            let named = BTreeSet::from_iter(named).len();
-            let all = folds.sample_ids.len();
-            if named < all {
-                warnings.push(format!(
-                    "{} of {all} training rows are in no fold of the splitter: only the final \
-                     model learns from them",
-                    all - named
-                ));
+            if BTreeSet::from_iter(named).len() < folds.sample_ids.len() {
+                let drawn = &request.campaign.metadata[crate::run_result::RANDOM_STATE];
+                *splitter = Some(SplitterFolds {
+                    folds: json!(folds.folds),
+                    seed: drawn["steps"].get("split").cloned(),
+                });
+                return Err("the splitter leaves rows out of every fold".into());
             }
         }
     }

@@ -801,7 +801,15 @@ impl NodeMethod {
             !matches!(task.phase, Phase::FitCv | Phase::Refit),
         )
         .and_then(|mut method| {
-            method.host = HostNode::new(&method.info, &task.node_plan.params, HostTask::of(task))?;
+            let params = &task.node_plan.params;
+            method.host = HostNode::new(&method.info, params, HostTask::of(task))?;
+            if !method.combined.is_empty() {
+                let others = CombinedFilters::of(params)?.into_iter();
+                let others = others.flat_map(|others| others.filters);
+                for (filter, other) in method.combined.iter_mut().zip(others) {
+                    filter.host = HostNode::new(&filter.info, &other.params, HostTask::of(task))?;
+                }
+            }
             Ok(method)
         })
     }
@@ -2657,15 +2665,18 @@ impl RuntimeController for MethodsEstimatorController {
         // Grouped relations are split by group or not at all.
         // IO can represent independent samples as singleton groups. They
         // impose no extra constraint on a sample-level splitter.
-        let groups = task.group_codes.as_deref().filter(|codes| {
-            method.uses("groups") || codes.iter().collect::<BTreeSet<_>>().len() != codes.len()
-        });
-        if groups.is_none()
+        let codes = task.group_codes.as_deref();
+        let grouped = |codes: &&[i64]| codes.iter().collect::<BTreeSet<_>>().len() != codes.len();
+        if codes.filter(grouped).is_none()
             && declared.groups.is_none()
             && method.inputs.get("groups").is_some_and(|v| v == "required")
         {
-            return refuse("requires groups but the training relations carry none");
+            return refuse(
+                "requires groups, and no group of the training rows has two of them: name their \
+                 metadata column with `group_by` beside `split`",
+            );
         }
+        let groups = codes.filter(|codes| method.uses("groups") || grouped(codes));
         let binding = &task.data_binding;
         let request = dag_ml_core::NumericViewRequest {
             node_id: binding.node_id.clone(),
