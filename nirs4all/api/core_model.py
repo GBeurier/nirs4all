@@ -111,6 +111,10 @@ def rows_to_explain(model: NativePipeline | FittedModel, data: Any) -> tuple[np.
         record = record_of(dataset, new_rows=True)
         described = source_bands(dataset, new_rows=True)
         kept = training_columns(described, model) if isinstance(model, NativePipeline) else [np.arange(source["shape"][1]) for source in described]
+        if len(described) == 1 and isinstance(model, NativePipeline):
+            schema = model.to_dict()["package"]["template"]["campaign"]["metadata"].get("raw_source_schema") or {}
+            if not schema.get("axis_coordinates"):  # The training has no axis: the figures show the one of these rows.
+                described = source_bands(dataset)
         for source, bands, columns in zip(record["dataset"]["sources"], described, kept, strict=True):
             values = np.asarray(source["array"]["values"], dtype=float)[:, columns]
             taken = take_columns(bands, columns)
