@@ -140,7 +140,7 @@ def test_each_branch_fits_its_own_steps_inside_each_fold(tmp_path: Path, definit
     pipeline = [StandardScaler(), splitter, {"branch": branches}]
     with _run(pipeline, _dataset(x, y), tmp_path / "workspace") as result:
         for number, (steps, model) in enumerate(definitions):
-            branch = f"choice{number}"
+            branch = f"branch_{number}"
             test_folds = []
             for fold, (fit, held) in enumerate(folds):
                 fitted = _estimator(steps, model).fit(x[fit], y[fit])
