@@ -19,44 +19,14 @@ from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
 result = nirs4all.run(pipeline=[
-    "chart_y",  # Visualize y distribution before filtering
     {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.5)]},
-    "chart_y",  # Visualize y distribution after filtering
     roles.SNV(),
     {"split": KFold(n_splits=5)},
     {"model": PLSRegression(n_components=5)},
 ], dataset="my_dataset", name="filtered_pipeline")
 ```
 
-### Programmatic Usage
-
-```python
-from n4m import roles
-from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.data import SpectroDataset
-
-# Create or load dataset
-dataset = SpectroDataset("my_dataset")
-# ... add samples and targets ...
-
-# Create filter
-filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5))
-
-# Get training data
-selector = {"partition": "train"}
-X = dataset.x(selector, layout="2d", include_augmented=False)
-y = dataset.y(selector, include_augmented=False)
-sample_indices = dataset._indexer.x_indices(selector, include_augmented=False)
-
-# Fit and get mask
-filter_obj.fit(X, y)
-mask = filter_obj.get_mask(X, y)
-
-# Mark excluded samples
-exclude_indices = sample_indices[~mask].tolist()
-n_excluded = dataset._indexer.mark_excluded(exclude_indices, reason="iqr_outlier")
-print(f"Excluded {n_excluded} samples")
-```
+To see which rows a filter leaves out before a run, read [Compare Filters](#compare-filters).
 
 ## Available Filters
 
@@ -187,14 +157,13 @@ filter_custom = MetadataFilter(
 
 ```python
 from n4m import roles
-from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.filters import CompositeFilter
 
 # Combine multiple filters
 composite = CompositeFilter(
     filters=[
-        NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5)),
-        NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0)),
+        roles.YOutlierFilter(method="iqr", threshold=1.5),
+        roles.YOutlierFilter(method="zscore", threshold=3.0),
     ],
     mode="any"  # Exclude if ANY filter flags the sample
 )
@@ -215,7 +184,6 @@ pipeline = [
             roles.SpectralQualityFilter(max_nan_ratio=0.05),
         ],
         "mode": "any",  # Combination mode
-        "cascade_to_augmented": True,  # Also exclude augmented versions
     },
     # ... rest of pipeline
 ]
@@ -229,139 +197,22 @@ Write the options beside `exclude`, in the same step.
 |--------|------|---------|-------------|
 | `exclude` | filter or list | required | One filter, or a list of filters |
 | `mode` | str | "any" | How to combine filters: "any" or "all" |
-| `cascade_to_augmented` | bool | True | Exclude augmented samples from excluded bases |
 
-## Managing Exclusions
+## Compare Filters
 
-### Viewing Exclusion Status
-
-```python
-# Get exclusion summary
-summary = dataset._indexer.get_exclusion_summary()
-print(f"Total excluded: {summary['total_excluded']}")
-print(f"Exclusion rate: {summary['exclusion_rate']:.1%}")
-print(f"By reason: {summary['by_reason']}")
-print(f"By partition: {summary['by_partition']}")
-
-# Get excluded samples as DataFrame
-excluded_df = dataset._indexer.get_excluded_samples()
-print(excluded_df)
-
-# Get excluded samples for specific partition
-train_excluded = dataset._indexer.get_excluded_samples({"partition": "train"})
-```
-
-### Reverting Exclusions
-
-```python
-# Re-include specific samples
-n_included = dataset._indexer.mark_included([0, 1, 2])
-
-# Re-include all excluded samples
-n_reset = dataset._indexer.reset_exclusions()
-
-# Reset only train partition
-n_reset = dataset._indexer.reset_exclusions({"partition": "train"})
-```
-
-### Including Excluded Samples in Queries
-
-```python
-# By default, excluded samples are filtered out
-indices = dataset._indexer.x_indices({"partition": "train"})  # Excludes marked samples
-
-# Explicitly include excluded samples
-all_indices = dataset._indexer.x_indices(
-    {"partition": "train"},
-    include_excluded=True
-)
-```
-
-## Filtering Reports
-
-### Using FilteringReportGenerator
-
-```python
-import numpy as np
-from n4m import roles
-from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.filters import FilteringReportGenerator
-
-# Create report generator
-report_gen = FilteringReportGenerator(dataset)
-
-# Generate report for filters
-report = report_gen.create_report(
-    filters=[NativeRoleFilter(roles.YOutlierFilter(method="iqr")), NativeRoleFilter(roles.YOutlierFilter(method="zscore"))],
-    X=X_train,
-    y=y_train,
-    sample_indices=np.arange(len(X_train)),  # The number that the report shows for each row
-    mode="any",
-    partition="train",
-    dry_run=True,  # Don't actually mark samples
-)
-
-# Print report
-report.print_report(verbose=2)
-
-# Export as JSON
-json_report = report.to_json()
-with open("filtering_report.json", "w") as f:
-    f.write(json_report)
-```
-
-### Comparing Filters
+A filter gives a mask: `True` keeps the row. Compare several filters before you use them:
 
 ```python
 from n4m import roles
-from nirs4all.operators.filters.native import NativeRoleFilter
-# Compare how different filters would affect the data
-comparison = report_gen.compare_filters(
-    filters=[
-        NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5)),
-        NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0)),
-        NativeRoleFilter(roles.YOutlierFilter(method="mad", threshold=3.5)),
-    ],
-    X=X_train,
-    y=y_train,
-)
 
-print(f"Individual results: {comparison['individual']}")
-print(f"Overlap analysis: {comparison['overlap']}")
-print(f"Unique exclusions: {comparison['unique_exclusions']}")
-```
-
-## Visualization
-
-### Exclusion Charts
-
-Write the filters as a list and put the charts before the first preprocessing.
-
-```python
-from n4m import roles
-pipeline = [
-    {"exclude": [roles.YOutlierFilter(method="iqr")]},
-    # Color by inclusion status
-    {"exclusion_chart": {"color_by": "status"}},
-
-    # Color by target value
-    {"exclusion_chart": {"color_by": "y"}},
-
-    # Color by exclusion reason
-    {"exclusion_chart": {"color_by": "reason"}},
-]
-```
-
-### Including Excluded Samples in Existing Charts
-
-```python
-from n4m import roles
-pipeline = [
-    {"exclude": [roles.YOutlierFilter(method="iqr")]},
-    # Draw the excluded samples too
-    {"chart_y": {"include_excluded": True}},
-    {"chart_2d": {"include_excluded": True}},
-]
+filters = {
+    "iqr": roles.YOutlierFilter(method="iqr", threshold=1.5),
+    "zscore": roles.YOutlierFilter(method="zscore", threshold=3.0),
+    "mad": roles.YOutlierFilter(method="mad", threshold=3.5),
+}
+flagged = {name: set((~rule.fit(X_train, y_train).get_mask(X_train, y_train)).nonzero()[0].tolist()) for name, rule in filters.items()}
+for name, rows in flagged.items():
+    print(f"{name}: {len(rows)} rows out, {sorted(rows)[:10]}")
 ```
 
 ## Best Practices
@@ -372,52 +223,19 @@ Begin with lenient thresholds and tighten as needed:
 
 ```python
 from n4m import roles
-from nirs4all.operators.filters.native import NativeRoleFilter
 # Start with mild outlier detection
-filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=3.0))  # Very lenient
+filter_obj = roles.YOutlierFilter(method="iqr", threshold=3.0)  # Very lenient
 
 # After inspection, tighten if needed
-filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5))  # Standard
+filter_obj = roles.YOutlierFilter(method="iqr", threshold=1.5)  # Standard
 ```
 
-### 2. Use Dry Runs
+### 2. Look Before You Exclude
 
-Preview filtering effects before applying:
+Compute the mask, as in [Compare Filters](#compare-filters), or write `tag` in place of `exclude`: a tag marks
+the rows and keeps them in the training.
 
-```python
-report = report_gen.create_report(
-    filters=[...],
-    X=X_train,
-    y=y_train,
-    sample_indices=sample_indices,
-    dry_run=True  # Don't actually exclude
-)
-report.print_report()
-```
-
-### 3. Document Exclusion Reasons
-
-Always provide clear reasons:
-
-```python
-dataset._indexer.mark_excluded(
-    sample_indices,
-    reason="y_outlier_iqr_1.5"  # Clear, searchable reason
-)
-```
-
-### 4. Consider Augmented Samples
-
-When excluding base samples, their augmented versions should typically also be excluded to prevent data leakage:
-
-```python
-{
-    "exclude": [roles.YOutlierFilter(method="iqr")],
-    "cascade_to_augmented": True,  # Default and recommended
-}
-```
-
-### 5. Fit each threshold inside the training fold
+### 3. Fit each threshold inside the training fold
 
 Let the execution engine fit learned masks separately on each training
 partition. Keep validation and retained test rows out of threshold estimation.
@@ -425,7 +243,7 @@ Group repeated observations of a physical sample in the same fold.
 For a fixed quality rule on raw observations, use an ordered exclusion list
 so missing and nonfinite values reach the retention operation.
 
-### 6. Combine Multiple Criteria
+### 4. Combine Multiple Criteria
 
 Use composite filters for robust outlier detection:
 
@@ -481,17 +299,6 @@ All filters inherit from `SampleFilter` and provide:
 | `get_excluded_indices(X, y)` | Get indices of samples to exclude |
 | `get_kept_indices(X, y)` | Get indices of samples to keep |
 | `get_filter_stats(X, y)` | Get filtering statistics |
-| `transform(X)` | No-op (filtering happens at indexer level) |
-
-### Indexer Methods
-
-| Method | Description |
-|--------|-------------|
-| `mark_excluded(indices, reason, cascade)` | Mark samples as excluded |
-| `mark_included(indices, cascade)` | Remove exclusion flag |
-| `get_excluded_samples(selector)` | Get excluded samples DataFrame |
-| `get_exclusion_summary()` | Get summary statistics |
-| `reset_exclusions(selector)` | Reset all exclusions |
 
 ## See Also
 

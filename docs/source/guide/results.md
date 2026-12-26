@@ -127,7 +127,7 @@ print("CV winner:", result.cv_best)
 print("CV score:", result.cv_best_score)
 print("Final entry:", result.final)
 print("Final test score:", result.final_score)
-for entry in result.top(n=3, display_metrics=["rmse", "r2"]):
+for entry in result.top(n=3):
     print(entry)
 ```
 

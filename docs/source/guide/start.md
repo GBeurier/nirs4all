@@ -277,14 +277,14 @@ pipeline = [
     {"model": PLSRegression(n_components=2)},
 ]
 result = nirs4all.run(
-    pipeline, (X, y), engine="dag-ml", name="first-regression",
+    pipeline, (X, y), name="first-regression",
     random_state=17, refit=True, save_artifacts=True, save_charts=False,
 )
 try:
     print("Engine:", result.execution_engine)
     print("CV selection score:", result.cv_best_score)
     print("Refit test score:", result.final_score)
-    print(result.top(n=3, display_metrics=["rmse", "r2"]))
+    print(result.top(n=3))
 finally:
     result.close()
 ```

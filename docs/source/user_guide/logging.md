@@ -8,11 +8,10 @@ import nirs4all
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)
 ```
 
-A run prints one line at the start and one line at the end:
+A run prints what Core reports, such as the random state and the choices that the recipe leaves open:
 
 ```
-Training pipeline with engine='dag-ml'
-[OK] DAG-ML completed: cross-validation rmse=0.3810
+the recipe gives no random state; Core set it to 91
 ```
 
 The scores of all models are in the result, not in the messages. See
@@ -23,7 +22,7 @@ The scores of all models are in the result, not in the messages. See
 | `verbose` | What a run prints |
 |-------|----------|
 | 0 | Warnings and errors |
-| 1 | The start line and the end line too |
+| 1 | The messages of Core too |
 | 2 | The details too |
 
 The variable `NIRS4ALL_LOG_LEVEL` replaces `verbose`. Its values are `DEBUG`, `INFO`, `WARNING`

@@ -19,12 +19,10 @@ Read {doc}`nodes/tag` for the worked result figure, expected dimensions and exer
   "pipeline": [
     {
       "tag": {
-        "extreme_target": {
-          "class": "n4m:filters.y_outlier",
-          "params": {
-            "method": "iqr",
-            "threshold": 1.5
-          }
+        "class": "n4m:filters.y_outlier",
+        "params": {
+          "method": "iqr",
+          "threshold": 1.5
         }
       }
     }
@@ -39,11 +37,10 @@ Read {doc}`nodes/tag` for the worked result figure, expected dimensions and exer
 ```yaml
 pipeline:
 - tag:
-    extreme_target:
-      class: n4m:filters.y_outlier
-      params:
-        method: iqr
-        threshold: 1.5
+    class: n4m:filters.y_outlier
+    params:
+      method: iqr
+      threshold: 1.5
 ```
 :::
 
@@ -53,8 +50,7 @@ pipeline:
 ```python
 from n4m import roles
 
-pipeline = [{"tag": {"extreme_target": roles.YOutlierFilter(
-    method="iqr", threshold=1.5)}}]
+pipeline = [{"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)}]
 ```
 :::
 

@@ -77,7 +77,7 @@ All measurements of a sample must be in the training files, or all in the test f
 
 `train_x`, `train_y` and `train_m` are joined by position: row 1 with row 1. Sort the
 files in the same order before the run. To join files by a sample column, see
-{doc}`/user_guide/data/heterogeneous_repetitions`.
+{ref}`sources-aligned-by-sample`.
 
 ---
 

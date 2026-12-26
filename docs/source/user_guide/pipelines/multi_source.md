@@ -39,9 +39,51 @@ In these two forms, the sources are named `source_0`, `source_1`, and so on, in
 the order of the list. With `DatasetConfigs.from_io`, you can also use the `id` of
 each source in the specification, and a saved model finds its sources by their `id`, in
 any order. An `id` such as `source_1` still means the second source, so choose other names.
-Without an `id`, give the sources in the order of the training. To align the
-sources by sample identifier, or to mix spectra with images and series, build a
-`MultimodalDataset`: see {doc}`/user_guide/data/multimodal`.
+Without an `id`, give the sources in the order of the training.
+
+Core does not write the model file of several sources yet. Give
+`save_artifacts=False` to `run`: the scores and the predictions of the run stay
+complete, and the final model predicts while the result is open.
+
+(sources-aligned-by-sample)=
+### From arrays aligned by sample
+
+A `MultimodalDataset` joins the sources by the names of the samples, in any
+order. Its sources can also be images or series:
+
+```python
+import numpy as np
+from nirs4all_io import MultimodalDataset, TensorSource
+from sklearn.decomposition import PCA
+from sklearn.pipeline import make_pipeline
+from nirs4all.operators.models import MultimodalRegressor
+
+rng = np.random.default_rng(0)
+samples = [f"sample-{i:02d}" for i in range(40)]
+nir, markers = rng.normal(size=(40, 60)), rng.normal(size=(40, 4))
+data = MultimodalDataset(
+    {
+        "nir": TensorSource(nir, samples, representation_id="tabular_numeric"),
+        "markers": TensorSource(markers[::-1], samples[::-1], representation_id="tabular_numeric"),
+    },
+    sample_ids=samples,
+    y=nir[:, 10] + markers[:, 0],
+    target_names=["protein"],
+    task_type="regression",
+    partitions=["train"] * 30 + ["test"] * 10,
+)
+model = MultimodalRegressor(
+    {"nir": make_pipeline(StandardScaler(), PCA(5)), "markers": StandardScaler()},
+    Ridge(),
+)
+result = nirs4all.run([KFold(3), {"model": model}], data, save_artifacts=False)
+print(result.cv_best_score)
+```
+
+`MultimodalRegressor` gives one transform for each source, then one model on their
+columns side by side. `MultimodalClassifier` does the same for classes. They stand
+for the source branch, the merge and the model of the next section. `TensorPCA` of
+`nirs4all.operators.models` prepares images and series.
 
 ## Source Branches
 
@@ -160,6 +202,7 @@ def pipeline(model):
 result = nirs4all.run(
     [pipeline(PLSRegression(n_components=5)), pipeline(RandomForestRegressor(n_estimators=100, random_state=0))],
     {"X": [spectra, markers], "y": y},
+    save_artifacts=False,
 )
 for row in result.top(2, fold_id="avg"):
     print(row["model_name"], round(row["val_score"], 3))
@@ -192,7 +235,6 @@ All sources must have the same number of rows, in the same sample order.
 ## See Also
 
 - {doc}`/user_guide/data/loading_data` - Loading multi-source datasets
-- {doc}`/user_guide/data/multimodal` - Named sources, images, series and missing sources
 - {doc}`/user_guide/pipelines/branching` - Regular pipeline branching
 - {doc}`/reference/pipeline_syntax` - Complete pipeline syntax reference
 

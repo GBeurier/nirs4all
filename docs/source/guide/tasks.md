@@ -12,7 +12,7 @@ With the nirs4all Python library, call `nirs4all.run(pipeline, dataset, ...)`. F
 
 Use a **generator**, which expands choices without fitting. Two preprocessing choices and three component counts make six recipes. Inspect the list before launching 18 fold fits. See the {doc}`generator node </reference/nodes/generators>`.
 
-A candidate list handles a small comparison. **Tuning** asks an optimizer to propose settings within a budget. Resume restores a saved compatible search; changing data or search settings starts a different experiment. Begin with fixed alternatives before {doc}`structural tuning </user_guide/models/structural_hpo>`.
+A candidate list handles a small comparison. **Tuning** asks an optimizer to propose settings within a budget. Resume restores a saved compatible search; changing data or search settings starts a different experiment. Begin with fixed alternatives before {doc}`tuning </user_guide/models/hyperparameter_tuning>`.
 
 ## I have a saved model and new measurements
 
@@ -50,7 +50,6 @@ Open **results** or a **workspace**, without starting another fit. Compare held-
 | Recipe | Transform order, model, branch/merge | Defines the relation you learn |
 | Evaluation | Folds, metric and aggregation | Defines what a score means |
 | Search | Alternatives, budget, seed | Defines competing recipes |
-| Execution | Engine and installed runtime | Defines executable operations |
 | Storage | Workspace/export destination | Defines what can be inspected or reloaded |
 | Display | Figure visibility and labels | Helps interpretation |
 

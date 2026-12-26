@@ -143,11 +143,9 @@ For classification tasks, the primary metric is **balanced accuracy**
 | **Test balanced accuracy** | Balanced accuracy on held-out test set after refit |
 
 With disjoint validation folds, pooling is equivalent to concatenating the
-fold predictions. If a sample appears in several validation folds, DAG-ML
-scores it once in the pooled validation rows (`avg` and `w_avg`). When
-only class labels are available to DAG-ML, it votes across that sample's
-held-out predictions. In the repetition profile, `aggregate_method="vote"`
-keeps these validation rows aligned with their scores. Inspect the individual
+fold predictions. If a sample appears in several validation folds, it counts
+once in the pooled validation rows (`avg` and `w_avg`). For a model that gives
+only class labels, the classes vote. Inspect the individual
 fold rows for each occurrence and its probabilities, when available.
 
 Supported classification metrics: `balanced_accuracy`, `accuracy`, `f1_score`,
@@ -185,14 +183,10 @@ Machine learning terminology.
 | `test_average` | Ens_Test_Score |
 | `test_weighted_average` | W_Ens_Test_Score |
 
-Set via `report_naming`, or for one table with `result.report(naming="ml")`:
+Choose the words of a table with `naming`:
 
 ```python
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    report_naming="nirs",  # default; or "ml"
-)
+rows = result.report(naming="ml")  # The default is "nirs"
 ```
 
 ---
@@ -281,19 +275,9 @@ pipeline = [
 `refit_params` merges on top of `train_params`: unspecified keys inherit from
 `train_params`, specified keys override.
 
-A `warm_start` from the weights of a cross-validation fold works for
-`SGDRegressor` only. See {doc}`/user_guide/models/cv_weight_warm_start`.
-Other models refuse it.
-
 ---
 
-## What a Run Prints
-
-With `verbose=1`, a run with folds ends with one score, `result.cv_best_score`:
-
-```
-DAG-ML completed: cross-validation rmse=2.145049432532748
-```
+## Report of the Models
 
 `result.report()` gives one row for each model, the best cross-validation score first. Core
 computes it:

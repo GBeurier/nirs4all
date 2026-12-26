@@ -289,28 +289,13 @@ dataset = DatasetConfigs("spectra.csv", signal_type="reflectance")
 
 ## Task Type
 
-The model decides the task of a run:
-
-| Model | Learns | Default metric |
-| --- | --- | --- |
-| Regressor | The target values as measured | RMSE |
-| Classifier | The class labels | Balanced accuracy |
-| Classifier after bins in `y_processing` | The bins of the measured values | Balanced accuracy |
-| Network or AutoGluon | The task of the dataset | From that task |
-
-On two classes, `{"model": {"_or_": [PLSRegression(3), LogisticRegression()]}}`
-compares both models by balanced accuracy. The regressor learns 0 and 1 and
-predicts the nearest class, as PLS-DA does. On three classes or more, use a
-classifier such as `roles.PLSDA`.
-
-The dataset has a task of its own. By default, it is a classification when the
+The dataset decides the task of a run. By default, it is a classification when the
 targets are text, whole numbers with 2 to 100 distinct values, or a few distinct
-decimals between 0 and 1. It is a regression otherwise. A regressor on whole numbers, such as a moisture of 28, 29 or 31 %,
-still learns these values. For a network or AutoGluon on such targets, declare
-the regression. Declare it also for a multimodal dataset whose test rows hold a
+decimals between 0 and 1. It is a regression otherwise. For whole numbers that are quantities, such as a
+moisture of 28, 29 or 31 %, declare the regression: a regressor is refused on classes. Declare it also for a multimodal dataset whose test rows hold a
 value that no training row has.
 
-A regressor also reads numbers written as text, such as `"28.5"`. A cell that is
+A regression also reads numbers written as text, such as `"28.5"`. A cell that is
 no number, such as `<LOD`, `n.d.` or `1,234.5`, is then a
 [missing target](#handle-missing-values), and a warning names it. When the whole
 column is written as `1,234.5` or `1234,5`, a regression refuses it. A classifier
@@ -441,8 +426,7 @@ with TemporaryDirectory() as directory:
     dataset = DatasetConfigs.from_io(spec, repetition="specimen")
     pipeline = [{"split": GroupKFold(n_splits=2), "group_by": "batch"}, Ridge()]
     with nirs4all.run(
-        pipeline, dataset, workspace_path=project, engine="dag-ml",
-        save_artifacts=False, save_charts=False, verbose=0,
+        pipeline, dataset, workspace_path=project, save_charts=False, verbose=0,
     ):
         pass
 
@@ -464,12 +448,6 @@ Aggregate predictions from multiple measurements per sample:
 dataset = DatasetConfigs(
     "data/",
     aggregate="sample_id"      # Metadata column name
-)
-
-# Aggregate by target values
-dataset = DatasetConfigs(
-    "data/",
-    aggregate=True             # Group by y values
 )
 
 # With custom method

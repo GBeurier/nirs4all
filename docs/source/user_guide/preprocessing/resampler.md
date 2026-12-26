@@ -21,7 +21,7 @@ assert result.shape == (1, 100)
 
 Always use the same column permutation for the spectral data and their
 physical coordinates. Apply it to future spectra before calling `transform`.
-The pipeline controller obtains the axis from dataset headers. In a
+A run reads the axis from the headers of the dataset. In a
 multi-source pipeline, give it one target vector per source when grids differ.
 Keep the same unit on both sides. Fit separately on the training rows of
 each fold and carry the fitted axis into subsequent operations at full precision.

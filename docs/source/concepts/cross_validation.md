@@ -182,11 +182,9 @@ The `RunResult` object distinguishes between CV results and refit results:
 
 `result.best` prefers the selected refit entry when available and otherwise
 returns the best CV entry. Its `best_score` reads that entry's `test_score`;
-use `result.cv_best_score` for the CV validation score instead. The native
-pooled OOF report averages held-out predictions per physical sample before
-scoring unique samples. With overlapping validation folds, the explicit legacy
-lane's concatenation weights repeated samples repeatedly, so its pooled CV
-score can differ despite identical per-fold predictions.
+use `result.cv_best_score` for the CV validation score instead. When
+several folds validate a sample, the CV score uses the mean of its predictions,
+so that each sample counts once.
 
 `result.final` identifies the refit entry. Read its scored partition and
 metadata to distinguish held-out evaluation from training resubstitution;

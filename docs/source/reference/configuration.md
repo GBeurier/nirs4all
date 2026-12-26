@@ -8,7 +8,7 @@ The pipeline definition specifies the processing steps: preprocessing, cross-val
 
 ### Usage
 
-Pipeline definitions are passed directly to `nirs4all.run()` as a list, dict, or path to a YAML/JSON file. You do not need to instantiate `PipelineConfigs` manually.
+Pipeline definitions are passed directly to `nirs4all.run()` as a list, dict, or path to a YAML/JSON file.
 
 #### List of Steps (Recommended)
 

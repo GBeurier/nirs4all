@@ -6,14 +6,47 @@ with the rare cases and the reasons. Version 1.11 is not released yet.
 
 **Before you upgrade**, export the models you still need with 1.10: see [Saved work](#saved-work).
 
-## What stops at once, or in 1.12
+## What left the package
+
+Version 1.11 runs every recipe with Core. The Python engine of 1.10 is gone, with everything that only it used. A
+recipe, a dataset or an option that Core does not run raises `nirs4all.UnsupportedRecipe`, and the message says what
+to change. No other engine tries it.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `engine="legacy"`, `"native"` or `"dag-ml"`, and `NIRS4ALL_ENGINE` | Remove them. There is one engine |
+| `cache`, `project`, `max_generation_count`, `continue_on_error`, `report_naming`, `keep_datasets`, `gpu_devices` in `run` | Remove them. `workspace_path` is the folder of the workspace |
+| `PipelineRunner`, `PipelineOrchestrator`, `PipelineConfigs`, `nirs4all.pipeline` | `nirs4all.run(recipe, dataset)` |
+| `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
+| `nirs4all.pipeline.config.generator` | `nirs4all_core.generator`: `expand_spec`, `expand_spec_iter`, `expand_spec_with_choices`, `count_combinations`, `resolve_presets` |
+| `nirs4all.core.metrics.eval_multi` | `nirs4all_core.regression_diagnostics` and `classification_diagnostics` |
+| `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
+| `result.failed_variants` | `result.warnings` |
+| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
+| `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
+| `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
+| The pipeline diagram, the candlestick chart, the summary of branches | No replacement |
+| `MultimodalRegressor(source_weights=..., missing_source_policy=..., target_policy=...)` | No replacement: `MultimodalRegressor(transformers, model)` |
+| `repetition_spec`, `relations` and representations of several sources in a configuration | `nirs4all_io.MultimodalDataset`, which joins the sources by sample |
+| The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
+| The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
+| `value_mapping` and `min_samples` of a `by_metadata` branch | No replacement: write a metadata column with the wanted groups |
+| A list of filters, or a named filter without its branch, in `tag` | One `{"tag": {"name": filter}}` just before each `by_tag` branch |
+| `{"merge": {"sources": "stack"}}`, `"dict"`, and weights or a choice of sources | `{"merge": {"sources": "concat"}}` |
+| `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
+| `fit_on_all` | No replacement: every step learns from the training rows of its fold |
+| `sample`, `approach` in `finetune_params` | `sampler`, and no `approach` |
+| `row["id"]`, `row["branch_id"]`, `row["metadata"]` | `row["variant_id"]`, `row["branch_name"]`, and `sample_ids` to join your own columns |
+| `fold_id` `"0"`, `"1"` | `"fold0"`, `"fold1"` |
+
+A final model is made for the best variant only. `refit={"top_k": 3}` makes three.
+
+## What stops at once
 
 ### Classes that moved to n4m
 
-These methods now come from `n4m`, which is installed with nirs4all. For `StandardNormalVariate`, `SNV`, `MethodsSNV`,
-`SavitzkyGolay`, `IdentityTransformer`, `AOMPLSRegressor` and `POPPLSRegressor`, an old import still works in 1.11, with
-a warning that names the replacement, and stops in 1.12. Call `fit` before `transform`, also for SNV and
-Savitzky-Golay. For the other names, an old import gives an error that names the replacement.
+These methods now come from `n4m`, which is installed with nirs4all. An old import gives an `ImportError`. Call `fit`
+before `transform`, also for SNV and Savitzky-Golay.
 
 Write `from n4m import roles` at the top of your script, then copy the middle column:
 
@@ -25,7 +58,7 @@ Write `from n4m import roles` at the top of your script, then copy the middle co
 | `savgol(X)` | `roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp").fit_transform(X)` | yes |
 | `IdentityTransformer()` | `FunctionTransformer()`, from `sklearn.preprocessing` | yes |
 | `MethodsPLS(n_components=5)` | `roles.PLSRegression(n_components=5, scale_x=True)` | yes |
-| `from nirs4all.operators.models import AOMPLSRegressor, POPPLSRegressor` | `from n4m.model_selection.aom_search import AOMPLSRegressor, POPPLSRegressor` | with the [old settings](#new-default-settings) |
+| `from nirs4all.operators.models import AOMPLSRegressor, POPPLSRegressor` | `roles.AOMPLS()`, `roles.POPPLS()` | with the [old settings](#new-default-settings) |
 | `AOMRidgeRegressor()` | `roles.AOMRidgeSuperblock()`. For another `selection`: `AOMRidgeGlobal`, `AOMRidgeActiveSuperblock` or `AOMRidgeMKLSuperblock` | no |
 | `AOMRidgePLS()`, `AOMRidgePLSCV()` | `roles.AOMRidgePLSSuperblock(ridge_space="scores")`, and `block_scaling="none"` for the second | no |
 | `AOMMultiKernelRidge()` | `roles.AOMRidgeMKLSuperblock(block_scaling="trace")` | no |
@@ -39,8 +72,8 @@ and compare the scores. Six points need care:
 
 - Write `window_length`, `polyorder` and `mode` for `roles.SavitzkyGolay`. Its own defaults are 5, 2 and `"mirror"`,
   not those of 1.10.
-- `n4m.model_selection.AOMPLSRegressor`, without `aom_search`, is another algorithm. `AOMPLSAomlibRegressor` becomes
-  the `AOMPLSRegressor` of `aom_search` too, with `max_components` in place of `n_components`.
+- `AOMPLSAomlibRegressor` becomes `roles.AOMPLS` too, with `max_components` in place of `n_components`. `run` refuses
+  the classes of `n4m.model_selection`.
 - The AOM classes of `n4m.roles` take other arguments: `AOMRidgeBlender(outer_cv=4, inner_cv=4)` becomes
   `roles.AOMRidgeBlender(cv=4)`. Remove `use_pipeline_folds_for_aom` from `train_params`: these classes make their own
   folds. The table of {doc}`/reference/models` gives the arguments.
@@ -77,7 +110,7 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | `conformal_metrics(result, y_true=y)[0.9].observed_coverage` | `conformal_metrics(result, y)[0]["unit_coverage"]` |
 | `workspace_path="ws"`, `workspace_conformal_id="a"` | `save_workspace_calibrated_result("ws", calibration, conformal_id="a")` |
 | `load_workspace_calibrated_predict_result(...)` | `predict_calibrated(load_workspace_calibrated_result("ws", "a"), y_pred, ids)` |
-| `TuningCalibration(coverage=0.9)`, `result.calibrated` | `TuningCalibration(coverages=0.9)`, `result.prediction`, and `result.calibration` for the record |
+| `run(..., tuning=..., calibration=...)` | Run the search, then `calibrate(result, other_rows)` with rows that the search did not see |
 
 The model must not have seen the calibration samples. A result of a run and its `.n4a` file know their samples. They compare
 names: give them in a `sample_id` column of the metadata, for the run and for the calibration rows. For an estimator, give
@@ -107,7 +140,7 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 | a prediction that holds intervals | `calibration={"data": (X_cal, y_cal), "coverages": [0.9]}`, or the calibration inside the `.n4a` file |
 | `report.save_artifacts(...)`, `to_markdown()`, `save_html()`, `save_parquet()` | `robustness_rows(report)`, then the methods of pandas; `json.dump(report, file)` for the full report |
 | `robustness(..., workspace_path="ws", workspace_robustness_id="a")` | `save_workspace_robustness_report("ws", report, robustness_id="a")` |
-| `robustness_from_workspace_prediction(..., y_true=y)` | the same without `y_true`: the workspace has the measured values |
+| `robustness_from_workspace_prediction(...)` | `robustness("model.n4a", data)` with the model that the workspace exports |
 
 Two severities have another meaning. For `spectral_noise` it is a part of the standard deviation of each spectrum, and
 was an absolute value: divide by that standard deviation. A positive `spectral_shift` moves to higher columns: change
@@ -128,8 +161,6 @@ Core computes the report table, for all languages.
 | `result.top(1)[0].summary()` | `result.report()`: one dictionary for each model. `pandas.DataFrame(result.report())` prints it as a table |
 | `nirs4all.visualization.reports.TabReportManager` | `result.report()`, or `open_workspace(path).predictions().report()` |
 | `nirs4all.visualization.naming` | `names` in each row of `result.report()` |
-| `report_naming="auto"` | `report_naming="nirs"`. It gave the same names |
-| The line `DAG-ML completed: RMSECV=2.14` of a run | `DAG-ML completed: cross-validation rmse=2.14` |
 
 ### Charts
 
@@ -146,8 +177,8 @@ Import `chart` from `nirs4all.visualization`.
 | `aggregate="sample_id"` | `by_repetition="sample_id"` |
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
 | The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
-| `highlight_excluded` of `chart_2d`, `chart_3d` and `y_chart` | The step `exclusion_chart`. `include_excluded` stays |
-| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout |
+| The charts `spectral_distribution`, `augment_chart`, `augment_details_chart` and `exclusion_chart`, the options of the chart steps, and a chart after the step that changes its rows | `chart("spectra", dataset=...)` on the prepared rows |
+| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout, and options of 1.10 are refused |
 
 A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
 normalised scores. The charts are matplotlib figures only when you ask for them, or when the run has `plots_visible=True`.
@@ -167,9 +198,9 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `workspace filter`, `workspace stats` | `workspace-predictions`, `workspace-statistics`. There is no filter on the scores |
 | `Predictions.merge_stores`, `remove_run`, `PipelineLibrary` in Python | `open_workspace(path)` with `merge`, `remove_run`, `save_recipe`: see {doc}`/reference/storage` |
 | `workspace tuning`, `conformal` or `robustness` with `list` or `show` | `workspace-records`, `workspace-record` |
-| `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness_from_workspace_prediction` |
-| `robustness-report --format html` | `RobustnessReport.load_json(path).save_html(path)`, and the other `save_` methods |
-| `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | `nirs4all.robustness_summary_schema_json()`, `tuning_summary_schema_json()`, `inspect_tuning_space()` |
+| `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness` |
+| `robustness-report --format html` | `nirs4all.robustness_rows(report).to_html(path)` |
+| `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | Removed |
 | `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load` |
 | `workflow retrain`, `workflow export` | `n4a-retrain`, or `retrain` and `export` of `nirs4all_core` |
 | `results inspect`, `compare`, `predictions` and `export` | `experiment-open`, `results-read` |
@@ -197,13 +228,11 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | 1.10 | 1.11 |
 | --- | --- |
 | `y_processing` or `exclude` after the last model | Place it before the model |
-| `{"merge": "mean"}` of classifiers | `{"merge": "predictions"}` and a classifier, or `VotingClassifier` of scikit-learn. The mean of class numbers is not a class |
-| `{"merge": "all"}` and a model, without cross-validation | Add a splitter, such as `KFold(5)` |
 | A regressor and a classifier in one `_or_`, with three classes or more | Use classifiers only, such as `roles.PLSDA(n_components=3)` |
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |
 | Training and test files with other wavelengths | Give both files the same bands. For a file without a row of band names, declare `has_header: false` |
 | One targets file for both training and test rows | Give one file for each |
-| `scale_x` or `scale_y` in `AOMPLSRegressor`, `POPPLSRegressor`, `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
+| `scale_x` or `scale_y` in `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
 
 ### Dataset configurations
 
@@ -251,33 +280,28 @@ because it can select other parameters. There is nothing to do.
 ```python
 for model in (Ridge(), RandomForestRegressor(20, random_state=0)):
     print(nirs4all.run([KFold(3), model], data, **quiet).cv_best_score)
-# 1.10: 3.15504092 and 4.340   1.11: 3.15504098 and 4.318
+# 1.10: 3.15504092 and 4.340   1.11: 3.15504002 and 4.318
 ```
 
 ### Regression on whole numbers
 
 This concerns percent, days or grades, with 2 to 100 distinct values. Version 1.10 replaced them by their rank: 20, 25,
-30, 35 became 0, 1, 2, 3. The model and its error were in ranks.
+30, 35 became 0, 1, 2, 3. The model and its error were in ranks. Version 1.11 reads such targets as classes and
+refuses a regressor on them. Declare the regression with `task_type`, and the model learns the values.
 
 ```python
 grade = 5 * np.round(y / 5).astype(int)
-whole = {**data, "train_y": grade[:90], "test_y": grade[90:]}
+whole = {**data, "train_y": grade[:90], "test_y": grade[90:], "task_type": "regression"}
 print(nirs4all.run([KFold(3), PLSRegression(4)], whole, **quiet).cv_best_score)  # 1.10: 0.457   1.11: 2.287
 ```
 
 Train again, and do not compare the two errors. An old `.n4a` model still predicts ranks, and nothing in the file shows
-it. Targets that already are 0, 1, 2... do not change, nor do classifiers and data with `task_type="regression"`.
+it. Classifiers do not change.
 
-### Several models without cross-validation
+### Recipes without a splitter
 
-Version 1.10 chose the best model on the test rows, so its test score was too good. Now there is no winner:
-`result.best` is empty. Add a splitter. One model alone still gives its test score.
-
-```python
-models = [{"model": PLSRegression(k), "name": f"PLS{k}"} for k in (2, 4, 8)]
-print(nirs4all.run(models, data, **quiet).best_score)                            # 1.10: 1.158   1.11: nan
-print(nirs4all.run([KFold(3), *models], data, **quiet).best["model_name"])       # PLS4 in both versions
-```
+Version 1.10 chose the best model on the test rows, so its test score was too good. Core makes two folds of the
+training rows, chooses on them, and says so in `result.notices`. Write a splitter to choose the folds yourself.
 
 ### The first row of `result.top()`
 
@@ -299,14 +323,14 @@ Version 1.10 could return row 100 before row 99. The scores it printed were righ
 
 ```python
 result = nirs4all.run([KFold(3), PLSRegression(4)], data, **quiet)
-row = result.predictions.filter_predictions(partition="test", fold_id="avg", load_arrays=True)[0]
+row = result.predictions.filter_predictions(partition="test", fold_id="avg")[0]
 print(np.sqrt(np.mean((np.ravel(row["y_pred"]) - y[90:]) ** 2)))                 # 1.10: 8.70   1.11: 1.14
 ```
 
 ### Runs without a seed
 
-A run without `random_state` now uses seed 0. With a random forest on the data above, two runs gave 3.796 and 3.893, and
-now always 4.012. `np.random.seed()` before the run has no effect. Choose the seed with
+A run without `random_state` now uses seed 91, and `result.notices` says so. With a random forest on the data above, two
+runs gave 3.796 and 3.893, and now always 3.985. `np.random.seed()` before the run has no effect. Choose the seed with
 `nirs4all.run(..., random_state=7)`.
 
 ### Parameters chosen by `finetune_params`
@@ -349,7 +373,7 @@ yourself keeps its result, except with `RobustPLS`. The errors come from simulat
 
 | Method | New default | Error before → now | For the result of 1.10 |
 | --- | --- | --- | --- |
-| `AOMPLSRegressor`, `POPPLSRegressor`, `roles.AOMPLS`, `roles.POPPLS` | Up to 15 components, 5 folds, operators of the paper | 0.149 → 0.133 (`AOMPLS`) | See the code below |
+| `roles.AOMPLS`, `roles.POPPLS` | Up to 15 components, 5 folds, operators of the paper | 0.149 → 0.133 (`AOMPLS`) | See the code below |
 | `roles.AOMRidgePLSSuperblock`, `AOMPLSSuperblock`, `AOMChainRidgePLS` | Tries 1 to 15 components | – | `pls_components=(2,)` |
 | `roles.RandomSubspacePLS` | Half of the wavelengths in each model | 0.271 → 0.144 | `features_per_subspace=10` |
 | `roles.LWPLS` | Near samples weigh more | 0.375 → 0.317 | `lambda_in_similarity=0` |
@@ -362,11 +386,12 @@ yourself keeps its result, except with `RobustPLS`. The errors come from simulat
 | `roles.YOutlierFilter`, with `"zscore"` or `"mad"` | Threshold 3 or 3.5 | 12 % → 0.1 % of ordinary rows removed | `threshold=1.5` |
 
 ```python
-from n4m.model_selection.aom_search import AOMPLSRegressor
-# AOMPLSRegressor() and roles.AOMPLS() of 1.10. The same arguments work for POPPLSRegressor.
-as_in_1_10 = AOMPLSRegressor(max_components=3, cv=3, operators=[
-    "identity", ("detrend_poly", [1]), ("detrend_poly", [2]), ("savgol_smooth", [5, 2]), ("savgol_smooth", [7, 2]),
-    ("savgol_derivative", [7, 2, 1]), ("savgol_derivative", [11, 2, 2]), ("norris_williams", [5, 5, 1]), ("finite_difference", [1])])
+from n4m import roles
+
+# AOMPLS() of 1.10. The same arguments work for POPPLS.
+as_in_1_10 = roles.AOMPLS(max_components=3, cv=3, op_kinds=(0, 7, 7, 8, 8, 9, 9, 10, 15),
+                          param_offsets=(0, 0, 1, 2, 4, 6, 9, 12, 15, 16),
+                          op_params=(1, 2, 5, 2, 7, 2, 7, 2, 1, 11, 2, 2, 5, 5, 1, 1))
 ```
 
 ## Saved work
@@ -384,8 +409,7 @@ not changed. The shortest way on is to rename it, for example to `workspace-1.10
 3. **With 1.11**, work in a new directory, or give `workspace_path="project"`. The default is still `./workspace`.
 
 Loading a model of scikit-learn or Torch can run Python code. Do it only for a workspace that you, or people you trust,
-have written. Scripts that wrote into the old store
-themselves, with calls such as `save_artifact`: see {doc}`/developer/artifacts`.
+have written.
 
 ```python
 from nirs4all.workspace import open_workspace
@@ -400,15 +424,14 @@ assert np.allclose(stored.y_pred, nirs4all.predict("model.n4a", X[90:]).y_pred)
 
 ### Archives `.n4a`
 
-A file written by `result.export` of 1.10 predicts the same values in 1.11, and `nirs4all.retrain` keeps the default
-settings of 1.10. Two kinds are refused, with a message: means of classifiers, and AOM models other than
+A file written by `result.export` of 1.10 predicts the same values in 1.11. It only predicts: to train again, run the
+recipe with 1.11. Two kinds are refused, with a message: means of classifiers, and AOM models other than
 `AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`. Predict with 1.10, or train again. A model trained by
 one of the errors above keeps that error: train it again.
 
 ### Recipes in JSON or YAML
 
-A recipe that names an old class still runs, with the settings of 1.10, for `StandardNormalVariate`, `SavitzkyGolay`,
-`IdentityTransformer`, `AOMPLSRegressor` and `POPPLSRegressor`. A warning says what to write. Other old names are refused.
+A recipe that names an old class is refused. Write the class of the [table above](#classes-that-moved-to-n4m).
 
 A recipe has no version number. If it leaves out a parameter of an `n4m` method, it now gets the
 [new default](#new-default-settings). Write the value in the file to keep the old one.

@@ -175,7 +175,7 @@ A live runtime handle points to memory in its process. A saved fitted artifact p
 
 ```{dropdown} Advanced: masked targets and workspace validation
 
-Native masked regression projections explicitly preserve target names and observation masks. Classification labels have separate dtype/exact-representation requirements. Missing labels do not become invented target zeros; false mask cells are placeholders excluded from fitting/scoring. Read {doc}`/reference/multimodal_execution_matrix` before mixing partial targets with a model profile.
+Native masked regression projections explicitly preserve target names and observation masks. Classification labels have separate dtype/exact-representation requirements. Missing labels do not become invented target zeros; false mask cells are placeholders excluded from fitting/scoring.
 
 Core verifies the catalog and referenced objects when it opens or packs a native project. Unpack checks the native snapshot inventory before publishing the destination. Browser inspection checks the supplied inventory hashes and validates each supported experiment closure.
 ```

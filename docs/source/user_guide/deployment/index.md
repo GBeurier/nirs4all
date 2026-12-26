@@ -1,101 +1,40 @@
 # Deployment
 
-This section covers exporting trained models and using them in production.
-
 ```{toctree}
 :maxdepth: 2
 
-export_bundles
-prediction_model_reuse
 retrain_transfer
 ```
 
-## Overview
-
-Once you've trained a successful pipeline, NIRS4ALL makes it easy to deploy to production or share with collaborators.
-
-::::{grid} 2
-:gutter: 3
-
-:::{grid-item-card} 📦 Export Bundles
-:link: export_bundles
-:link-type: doc
-
-Package trained pipelines as standalone `.n4a` bundles.
-
-+++
-{bdg-primary}`Production`
-:::
-
-:::{grid-item-card} 🔄 Model Reuse
-:link: prediction_model_reuse
-:link-type: doc
-
-Load and use exported models for new predictions.
-
-+++
-{bdg-success}`Inference`
-:::
-
-:::{grid-item-card} 🔧 Transfer Learning
-:link: retrain_transfer
-:link-type: doc
-
-Adapt models to new instruments or sample types.
-
-+++
-{bdg-warning}`Adaptation`
-:::
-
-::::
-
-## Deployment Workflow
-
-```{mermaid}
-graph LR
-    A[Train Pipeline] --> B[Evaluate]
-    B --> C{Good?}
-    C -->|Yes| D[Export .n4a]
-    C -->|No| A
-    D --> E[Production Use]
-    D --> F[Share/Collaborate]
-```
-
-## Quick Example
-
-### Export a Model
-
 ```python
 import nirs4all
 
-# Train and get results
 result = nirs4all.run(pipeline, dataset="data/")
+result.export("best_model.n4a")
 
-# Export the best model
-result.export("exports/best_model.n4a")
+prediction = nirs4all.predict("best_model.n4a", "new_samples/")   # on any computer
 ```
 
-### Use an Exported Model
+| Page | Content |
+| --- | --- |
+| {doc}`/user_guide/predictions/exporting_models` | What a `.n4a` file holds, and which languages read it |
+| {doc}`/user_guide/predictions/making_predictions` | Predict with a file |
+| {doc}`retrain_transfer` | Train a saved model on new data |
+| {doc}`/reference/cli` | The same operations on the command line |
+
+## Predict in a service
+
+Load the model once, then predict each request:
 
 ```python
 import nirs4all
 
-# Load and predict
-predictions = nirs4all.predict(
-    model="exports/best_model.n4a",
-    data="new_samples/"
-)
+model = nirs4all.load_session("best_model.n4a")
+
+
+def answer(spectra):
+    return model.predict(spectra).to_list()
 ```
 
-## Bundle Contents
-
-A `.n4a` bundle contains:
-- Trained model weights
-- Preprocessing transformers (fitted)
-- Pipeline configuration
-- Metadata (training date, metrics, etc.)
-
-## See Also
-
-- {doc}`/reference/cli` - CLI commands for bundle management
-- {doc}`/reference/workspace` - Workspace and artifact structure
+Install in the service the version of nirs4all that wrote the file, and the libraries of its operators. Loading a file
+with Python operators can run code: give the service only your own files.

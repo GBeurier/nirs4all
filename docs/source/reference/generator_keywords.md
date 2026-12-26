@@ -8,9 +8,8 @@ The letter examples are expansion exercises, not importable operators.
 
 :::{note}
 These tabs show the same **workflow for the nirs4all Python library**. JSON and YAML are recipe
-files; Python can also use sklearn/nirs4all objects. R, Octave and WASM native
-pipeline facades do not execute this host-controller node directly.
-For a recipe that runs in those languages, use {doc}`/guide/languages`.
+files; Python can also use sklearn/nirs4all objects. R, Octave and
+the browser run the operators of `n4m`, and not those of scikit-learn. For a recipe that runs there, use {doc}`/guide/languages`.
 :::
 
 ```{figure} /assets/guide/generators.svg
@@ -72,7 +71,7 @@ _or_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['SNV', 'MSC', 'raw']}
 print(expand_spec(spec))
@@ -122,7 +121,7 @@ _range_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_range_': [2, 8, 2]}
 print(expand_spec(spec))
@@ -172,7 +171,7 @@ _log_range_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_log_range_': [0.001, 1.0, 4]}
 print(expand_spec(spec))
@@ -226,7 +225,7 @@ _seed_: 42
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_sample_': {'distribution': 'uniform', 'from': 0, 'to': 1, 'num': 3}, '_seed_': 42}
 print(expand_spec(spec))
@@ -293,7 +292,7 @@ _grid_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_grid_': {'alpha': [0.1, 1.0], 'fit_intercept': [True, False]}}
 print(expand_spec(spec))
@@ -355,7 +354,7 @@ _zip_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_zip_': {'window_length': [7, 11, 15], 'polyorder': [2, 3, 3]}}
 print(expand_spec(spec))
@@ -417,7 +416,7 @@ _cartesian_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_cartesian_': [{'_or_': ['SNV', 'MSC']}, {'_or_': ['smooth', 'derivative']}]}
 print(expand_spec(spec))
@@ -475,7 +474,7 @@ count: 2
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_chain_': [{'label': 'baseline'},
              {'label': 'normalized'},
@@ -543,7 +542,7 @@ pick: 2
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C'], 'pick': 2}
 print(expand_spec(spec))
@@ -595,7 +594,7 @@ arrange: 2
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C'], 'arrange': 2}
 print(expand_spec(spec))
@@ -649,7 +648,7 @@ then_pick: 2
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C'], 'arrange': 2, 'then_pick': 2}
 print(expand_spec(spec))
@@ -703,7 +702,7 @@ then_arrange: 2
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C'], 'pick': 2, 'then_arrange': 2}
 print(expand_spec(spec))
@@ -763,7 +762,7 @@ _seed_: 42
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C', 'D', 'E'], 'count': 2, '_seed_': 42}
 print(expand_spec(spec))
@@ -819,7 +818,7 @@ _seed_: 17
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'count': 2, '_seed_': 17}
 print(expand_spec(spec))
@@ -886,7 +885,7 @@ _seed_: 42
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'count': 2, '_weights_': [3, 1, 1, 1], '_seed_': 42}
 print(expand_spec(spec))
@@ -952,7 +951,7 @@ _mutex_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'pick': 2, '_mutex_': [['A', 'B']]}
 print(expand_spec(spec))
@@ -1015,7 +1014,7 @@ _requires_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'pick': 2, '_requires_': [['A', 'C']]}
 print(expand_spec(spec))
@@ -1084,7 +1083,7 @@ _exclude_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'pick': 2, '_exclude_': [['A', 'C'], ['B', 'D']]}
 print(expand_spec(spec))
@@ -1102,9 +1101,8 @@ print(expand_spec(spec))
 (generator-keyword-preset)=
 ### `_preset_`
 
-A preset gives a reusable name to a specification. Register it in the Python
-process, resolve the reference, then expand it. A recipe naming an unknown preset
-is not self-contained: share the preset definition as well.
+A preset gives a reusable name to a specification. `resolve_presets` replaces the
+name before the run, which refuses a name that it does not know.
 
 ::::{tab-set}
 :sync-group: language
@@ -1131,24 +1129,17 @@ _preset_: documented_components
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import (
-    expand_spec, register_preset, resolve_presets_recursive, unregister_preset,
-)
+from nirs4all_core.generator import expand_spec, resolve_presets
 
-register_preset("documented_components", {"_range_": [2, 4]}, overwrite=True)
-try:
-    resolved = resolve_presets_recursive({"_preset_": "documented_components"})
-    print(expand_spec(resolved))
-finally:
-    unregister_preset("documented_components")
+presets = {"documented_components": {"_range_": [2, 4]}}
+print(expand_spec(resolve_presets({"_preset_": "documented_components"}, presets)))
 ```
 :::
 
 ::::
 
 
-**Expanded result:** `[2, 3, 4]`. Resolve before expansion. Circular references
-are rejected. A preset exists only in the process that registered it.
+**Expanded result:** `[2, 3, 4]`. Circular references are refused.
 
 ## Advanced names with limited effects
 
@@ -1192,7 +1183,7 @@ _tags_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B'], '_tags_': ['scatter_search']}
 print(expand_spec(spec))
@@ -1247,7 +1238,7 @@ _metadata_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': ['A', 'B'], '_metadata_': {'purpose': 'baseline comparison'}}
 print(expand_spec(spec))
@@ -1313,7 +1304,7 @@ _or_:
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 spec = {'_or_': [{'class': 'sklearn.linear_model.Ridge', 'params': {'alpha': 0.1}},
           {'class': 'sklearn.ensemble.RandomForestRegressor',
@@ -1331,8 +1322,7 @@ mapping under `model` in an actual pipeline.
 ## Inspect before fitting
 
 Expansion is cheap relative to fitting, but enormous products can still consume
-memory. `PipelineConfigs` also checks a generation ceiling (default 10,000).
-Start by counting, expanding a small specimen, and reviewing the concrete recipes.
+memory. Start by counting, expanding a small specimen, and reviewing the concrete recipes.
 
 ::::{tab-set}
 :sync-group: language
@@ -1341,7 +1331,7 @@ Start by counting, expanding a small specimen, and reviewing the concrete recipe
 :sync: python
 
 ```python
-from nirs4all.pipeline.config.generator import (
+from nirs4all_core.generator import (
     count_combinations, expand_spec, expand_spec_iter,
 )
 
@@ -1363,11 +1353,10 @@ the `_grid_` example. Iteration changes storage behavior, not the experiment's
 meaning. Constraints can filter candidates; inspect actual expanded results
 rather than relying only on a theoretical count.
 
-Generator tools also provide `expand_spec_with_choices` for choice tracking,
-`batch_iter` for batches, and `to_dataframe`, `summarize_configs`, `diff_configs` and
-`print_expansion_tree` for inspection. They are documented in
-{doc}`/reference/combination_generator`.
+`expand_spec_with_choices` also gives the choices of each candidate. A `_grid_` or
+`_zip_` beside a Python class stays as it is in these functions, and the run
+expands it. `nirs4all recipe-check` counts the variants of a recipe file.
 
 Executable tutorials:
-[D01 generator syntax](https://github.com/nirs4all/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py),
-[D02 advanced generation](https://github.com/nirs4all/nirs4all/blob/main/examples/developer/02_generators/D02_generator_advanced.py).
+[D01 generator syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py),
+[D04 nested generators](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D04_nested_generators.py).

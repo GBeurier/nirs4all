@@ -378,4 +378,3 @@ After mastering explainability:
 
 - **Developer Examples**: Advanced pipelines, deep learning
 - **Transfer Learning**: Adapt models to new instruments
-- **Custom Controllers**: Extend NIRS4ALL functionality

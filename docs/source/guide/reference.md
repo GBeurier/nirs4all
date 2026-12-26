@@ -19,7 +19,7 @@
 | Make derived training measurements | {doc}`sample augmentation </reference/nodes/sample_augmentation>` | {doc}`/reference/augmentations` |
 | Retain extra feature views | {doc}`feature augmentation </reference/nodes/feature_augmentation>` | {doc}`/user_guide/preprocessing/overview` |
 | Concatenate transformed columns | {doc}`concat_transform </reference/nodes/concat_transform>` | {doc}`/reference/pipeline_keywords` |
-| Reshape related scans | {doc}`repetitions </reference/nodes/repetitions>` | {doc}`/user_guide/data/heterogeneous_repetitions` |
+| Reshape related scans | {doc}`repetitions </reference/nodes/repetitions>` | {doc}`/user_guide/data/aggregation` |
 | Add inspection figures | {doc}`charts </reference/nodes/charts>` | {doc}`/user_guide/visualization/prediction_charts` |
 | Choose transfer-oriented preprocessing | {doc}`auto-transfer </reference/nodes/auto_transfer_preproc>` | {doc}`/reference/pipeline_keywords` |
 | Learn a correction to a base predictor | {doc}`residual model </reference/nodes/residual>` | {doc}`/reference/models` |
@@ -29,14 +29,11 @@
 | Question | Worked guide/example | What to inspect |
 |---|---|---|
 | How do I load arrays, files or partitions? | {doc}`datasets`, {doc}`/user_guide/data/loading_data` | Rows, features, target and partitions |
-| How do I combine spectrum, image, series and metadata? | {doc}`/user_guide/data/methods_multimodal_u07` | Source encoders, aligned IDs and fusion |
-| What if a modality is missing? | {doc}`/user_guide/data/multimodal_late_partial` | Presence masks and supported fusion policy |
-| What if a target is missing? | {doc}`/user_guide/data/multimodal` | Observed-target masks and per-target fitting |
-| What if series have different lengths? | {doc}`/user_guide/data/multimodal` | Offsets, time coordinates and explicit encoder |
+| How do I combine spectra, images, series and tables? | {doc}`/user_guide/pipelines/multi_source` | One transform for each source, and sample names |
+| What if a target is missing? | {doc}`/user_guide/data/loading_data` | The rows without a target are predicted, not learned |
 | What if I have repeated scans? | {doc}`/user_guide/data/aggregation` | Specimen groups, origin IDs and scoring unit |
-| What combinations can my runtime execute? | {doc}`/reference/multimodal_execution_matrix` | Actual source/model/export combination |
 
-Executable source companions include [U07 multimodal](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U07_multimodal.py), [U08 targets](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U08_multimodal_targets.py), [U09 missing sources](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U09_multimodal_missing_sources.py), [U12 ragged series](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U12_multimodal_ragged_series.py), and [U13 late missing sources](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U13_multimodal_late_missing_sources.py).
+Runnable examples: [U03 several sources](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U03_multi_source.py) and [D04 merge of sources](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D04_merge_sources.py).
 
 ## Search, training and selection
 
@@ -44,9 +41,7 @@ Executable source companions include [U07 multimodal](https://github.com/GBeurie
 |---|---|---|
 | A small explicit comparison | {doc}`pipelines` | Generate separate candidate recipes |
 | Model-local parameter search | {doc}`/user_guide/models/hyperparameter_tuning` | Tune one model in its allowed training scope |
-| Native fold-safe PLS search | {doc}`/user_guide/models/native_pls_fold_hpo` | Keep fitted preprocessing inside training folds |
-| Structural search | {doc}`/user_guide/models/structural_hpo` | Compare chains, source subsets and fusion structures |
-| Durable native tuning and resume | {doc}`/user_guide/models/native_tuning_conformal` | Retain the real checkpoint/search identity |
+| Comparison of whole recipes | {doc}`/user_guide/pipelines/generators` | Choices of steps, models and branches |
 | Three training-parameter scopes | {ref}`three-training-parameter-scopes` | Trial controls, ordinary fitting and refit overrides |
 | Retraining or weight continuation | {doc}`/user_guide/deployment/retrain_transfer` | New fitting campaign versus model-specific continuation |
 | Exact tuning keyword spelling | {doc}`/reference/pipeline_keywords` | Nested fields, defaults and runtime availability |
@@ -64,15 +59,15 @@ Executable source companions include [U07 multimodal](https://github.com/GBeurie
 | A fixed-model robustness audit | {ref}`planned-robustness-campaigns` | Scenario, severity, reference data and metric changes |
 | Stored prediction queries | {doc}`/reference/predictions_api` | Run, candidate, fold, partition and sample IDs |
 | Workspace/session inspection | {doc}`results`, {doc}`interop` | Stored state versus open runtime resources |
-| Workspace/storage schema | {doc}`/reference/workspace`, {doc}`/reference/storage` | Actual producer format and selected-model links |
+| Content of a workspace | {doc}`/reference/storage` | Actual producer format and selected-model links |
 
 ## Deployment and language help
 
 - {doc}`languages`: one shared native recipe with actual Python/R/Octave/WASM calls.
 - {doc}`deployment`: export, cold reload, raw-input prediction and diagnosis.
 - {doc}`interop`: moving a supported native predictor or full workspace.
-- {doc}`/user_guide/deployment/export_bundles`: complete fitted bundle.
-- {doc}`/reference/public_interfaces`: Python functions and their requirements.
+- {doc}`/user_guide/predictions/exporting_models`: the `.n4a` file of a model.
+- {doc}`/api/module_api`: the Python functions.
 - {doc}`/reference/cli`: command groups, arguments and output files.
 
 A recipe, a fitted model, an optimizer checkpoint and a workspace contain different things. Use the loader corresponding to the producing API. Keep exact native package text when large signed integers are present.
@@ -90,11 +85,11 @@ A recipe, a fitted model, an optimizer checkpoint and a workspace contain differ
 | Correct values on wrong rows | Sample IDs across sources and output | Join by IDs and retain ordering |
 | Unexpected fit during prediction | Whether fitted state was loaded | Call the prediction API on the saved predictor |
 
-Further help: {doc}`/user_guide/troubleshooting/faq`, {doc}`/user_guide/troubleshooting/dataset_troubleshooting`, {doc}`/user_guide/troubleshooting/migration`.
+Further help: {doc}`/user_guide/troubleshooting/faq`, {doc}`/user_guide/troubleshooting/dataset_troubleshooting`, {doc}`/migration/python_1_11`.
 
 ```{dropdown} For validators, forms and advanced tools
 
 The documentation build emits the <a href="../_static/keyword-registry.json">keyword list</a> and <a href="../_static/tuning-summary.schema.json">tuning summary schema</a>.
 
-The list gives the name, the place, the status and a short text for each word of a recipe. A schema checks document structure; runtime checks additionally establish data identity, fitted state and supported execution. Consult {doc}`/reference/native_capability_preflight` for refusals.
+The list gives the name, the place, the status and a short text for each word of a recipe.
 ```

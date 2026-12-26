@@ -36,15 +36,14 @@ When you use generators to produce multiple variants, `result.top(n)` gives
 you the best N configurations:
 
 ```python
-for entry in result.top(5, fold_id="avg", display_metrics=["rmse", "r2"]):
-    print(entry["model_name"], entry["preprocessings"], entry["val_score"], entry["rmse"], entry["r2"])
+for entry in result.top(5, fold_id="avg"):
+    print(entry["model_name"], entry["preprocessings"], entry["val_score"], entry["scores"]["val"]["rmse"], entry["scores"]["val"]["r2"])
 ```
 
 `fold_id="avg"` keeps one row per configuration. Without it, the folds, the
 averages and the refit of one configuration are separate rows. `val_score` is
-the cross-validation score used for the ranking. The metrics listed in
-`display_metrics` are computed on the test partition, and are `None` when the
-dataset has no test samples.
+the cross-validation score used for the ranking. `scores` holds every metric of
+the partitions `train`, `val` and `test` that the row has.
 
 To list only the refitted models:
 
@@ -74,7 +73,7 @@ prediction, data passes through the same transforms (scaling, SNV, etc.) that
 were applied during training.
 :::
 
-See {doc}`/user_guide/deployment/export_bundles` for bundle formats and
+See {doc}`/user_guide/predictions/exporting_models` for bundle formats and
 compatibility details.
 
 ---
@@ -182,7 +181,7 @@ Sessions are particularly useful for:
 - **Iterative refinement** -- retrain on new batches without rebuilding the
   pipeline.
 
-See {doc}`/user_guide/predictions/session_api` for the complete Session API
+See {doc}`/reference/api/session` for the complete Session API
 reference.
 
 ---
@@ -221,7 +220,7 @@ prediction without the original training environment.
 - {doc}`pipelines` -- understand pipeline definition and step types.
 - {doc}`cross_validation` -- learn how `result.best` and `result.final`
   differ.
-- {doc}`/user_guide/deployment/export_bundles` -- bundle format and
+- {doc}`/user_guide/predictions/exporting_models` -- bundle format and
   compatibility.
-- {doc}`/user_guide/predictions/session_api` -- stateful workflow reference.
+- {doc}`/reference/api/session` -- stateful workflow reference.
 - {doc}`/user_guide/deployment/retrain_transfer` -- retraining patterns.

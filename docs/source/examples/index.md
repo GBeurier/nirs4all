@@ -89,7 +89,7 @@ Your first pipeline in 20 lines. Train a PLS model on NIRS data and get predicti
 
 Add preprocessing, feature augmentation, and visualization to your pipeline.
 
-**Topics**: SNV, derivatives, `PredictionAnalyzer`, comparing models
+**Topics**: SNV, derivatives, charts, comparing models
 :::
 
 :::{grid-item-card} 3️⃣ Flexible Data Inputs
@@ -210,14 +210,14 @@ Use sessions for stateful multi-step workflows with training, prediction, and re
 **Topics**: Session API, persistence, multi-run workflows
 :::
 
-:::{grid-item-card} 1️⃣2️⃣ Cache Performance
-★★★★☆ | ~6 minutes
+:::{grid-item-card} 1️⃣2️⃣ Parallel Branches
+★★★☆☆ | ~3 minutes
 
-[examples/developer/06_internals/D03_cache_performance.py](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py)
+[examples/developer/06_internals/D04_parallel_branches.py](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D04_parallel_branches.py)
 
-Measure the time, the memory and the scores of two identical runs.
+Fit several folds at the same time, and use several cores in one estimator.
 
-**Topics**: time and memory of a run, repeatable scores
+**Topics**: `n_jobs`, branches
 :::
 
 ::::
@@ -236,9 +236,9 @@ Perfect first examples for understanding nirs4all basics.
 | [U01: Hello World](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U01_hello_world.py) | ★☆☆☆☆ | Your first pipeline in 20 lines |
 | [U02: Basic Regression](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U02_basic_regression.py) | ★★☆☆☆ | Preprocessing, feature augmentation, visualization |
 | [U03: Basic Classification](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U03_basic_classification.py) | ★★☆☆☆ | Classification pipelines and confusion matrices |
-| [U04: Visualization](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U04_visualization.py) | ★★☆☆☆ | Heatmaps, candlestick charts, prediction analysis |
+| [U04: Visualization](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U04_visualization.py) | ★★☆☆☆ | Heatmaps and charts of the best models |
 
-**Key APIs**: `nirs4all.run()`, `PredictionAnalyzer`, `RunResult`
+**Key APIs**: `nirs4all.run()`, `chart`, `RunResult`
 
 ---
 
@@ -342,17 +342,15 @@ Advanced examples for extending nirs4all and building complex workflows.
 
 ### 🌿 Advanced Pipelines (7 examples)
 
-Branching, merging, separation, stacking, value mapping.
+Branching, merging, separation, stacking.
 
 | Example | Difficulty | Description |
 |---------|------------|-------------|
 | [D01: Branching Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D01_branching_basics.py) | ★★★☆☆ | Duplication and separation branches |
-| [D02: Branching Advanced](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D02_branching_advanced.py) | ★★★★☆ | BranchAnalyzer for statistical comparison |
 | [D03: Merge Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D03_merge_basics.py) | ★★★★☆ | Feature merge, prediction merge, concat merge |
 | [D04: Merge Sources](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D04_merge_sources.py) | ★★★★☆ | Multi-source branching and merging |
 | [D05: Meta Stacking](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D05_meta_stacking.py) | ★★★★★ | MetaModel, StackingConfig, multi-level stacking |
 | [D06: Separation Branches](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D06_separation_branches.py) | ★★★★☆ | by_tag, by_metadata, by_filter, by_source |
-| [D07: Value Mapping](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D07_value_mapping.py) | ★★★★☆ | Group metadata values for custom branching |
 
 **Key APIs**: `branch`, `merge`, `by_tag`, `by_metadata`, `by_source`, `MetaModel`, `StackingConfig`
 
@@ -365,8 +363,6 @@ Generator syntax, constraints, iteration and nesting.
 | Example | Difficulty | Description |
 |---------|------------|-------------|
 | [D01: Generator Syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py) | ★★★☆☆ | `_or_`, `_range_`, `pick`, `arrange` |
-| [D02: Generator Advanced](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D02_generator_advanced.py) | ★★★★☆ | `_mutex_`, `_requires_`, `_grid_`, `_zip_`, `_chain_`, `_sample_` |
-| [D03: Generator Iterators](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D03_generator_iterators.py) | ★★★★☆ | Lazy iteration, batch processing, variant inspection |
 | [D04: Nested Generators](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D04_nested_generators.py) | ★★★★★ | Hierarchical parameter spaces |
 
 **Key APIs**: `_or_`, `_range_`, `_grid_`, `_zip_`, generator constraints
@@ -418,15 +414,15 @@ Metadata branching, concat transform, repetition transform.
 
 ### 🔧 Internals (3 examples)
 
-Session API, custom controllers, cache optimization.
+Sessions, parallel fits, and a search sampler.
 
 | Example | Difficulty | Description |
 |---------|------------|-------------|
 | [D01: Session Workflow](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D01_session_workflow.py) | ★★★★☆ | Stateful workflows with save/load/persist |
-| [D02: Custom Controllers](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D02_custom_controllers.py) | ★★★★★ | Extend nirs4all with custom operator controllers |
-| [D03: Cache Performance](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py) | ★★★★☆ | Step caching, CoW snapshots, memory optimization |
+| [D04: Parallel Branches](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D04_parallel_branches.py) | ★★★☆☆ | Fits that run at the same time |
+| [D05: Ternary Search Sampler](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D05_ternary_search_sampler.py) | ★★★☆☆ | A short search for one integer parameter |
 
-**Key APIs**: `nirs4all.session()`, `@register_controller`, controller architecture
+**Key APIs**: `nirs4all.session()`, `n_jobs`, `finetune_params`
 
 ---
 
@@ -447,18 +443,16 @@ Comprehensive reference examples for advanced features.
 
 ### By Feature Type
 
-- **Caching**: [D03: Cache Performance](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py)
 - **Branching**: [D01: Branching Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D01_branching_basics.py), [D06: Separation Branches](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D06_separation_branches.py)
 - **Merging**: [D03: Merge Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D03_merge_basics.py), [D04: Merge Sources](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D04_merge_sources.py)
 - **Stacking**: [U03: Stacking Ensembles](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U03_stacking_ensembles.py), [D05: Meta Stacking](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D05_meta_stacking.py)
-- **Generators**: [D01: Generator Syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py), [D02: Generator Advanced](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D02_generator_advanced.py)
+- **Generators**: [D01: Generator Syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py)
 - **Session API**: [U03: Workspace Management](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U03_workspace_management.py), [D01: Session Workflow](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D01_session_workflow.py)
 - **Multi-Source**: [U03: Multi-Source](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U03_multi_source.py), [D04: Merge Sources](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D04_merge_sources.py)
 - **Aggregation**: [U04: Repetition Aggregation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U04_aggregation.py), [D03: Repetition Transform](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/05_advanced_features/D03_repetition_transform.py)
 - **Signal Types**: [U04: Signal Conversion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U04_signal_conversion.py)
 - **Outlier Filtering**: [U03: Sample Exclusion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py), [U06: Exclusion Strategies](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U06_exclusion_strategies.py)
 - **Deep Learning**: [D01-D04: Deep Learning Examples](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/03_deep_learning)
-- **Custom Controllers**: [D02: Custom Controllers](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D02_custom_controllers.py)
 
 ---
 

@@ -18,9 +18,8 @@ With action extend, raw plus two new views gives three views. A view-axis repres
 
 :::{note}
 These tabs show the same **workflow for the nirs4all Python library**. JSON and YAML are recipe
-files; Python can also use sklearn/nirs4all objects. R, Octave and WASM native
-pipeline facades do not execute this host-controller node directly.
-For a recipe that runs in those languages, use {doc}`/guide/languages`.
+files; Python can also use sklearn/nirs4all objects. R, Octave and
+the browser run the operators of `n4m`, and not those of scikit-learn. For a recipe that runs there, use {doc}`/guide/languages`.
 :::
 
 ::::{tab-set}
@@ -130,7 +129,7 @@ pipeline = [
     {"model": PLSRegression(n_components=3)},
 ]
 with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
+    result = nirs4all.run(pipeline, dataset, 
                          workspace_path=workspace, save_charts=False, verbose=0)
     print("CV validation score:", result.cv_best_score)
     print("Selected model test RMSE:", result.best_rmse)
@@ -145,7 +144,7 @@ with tempfile.TemporaryDirectory() as workspace:
 There are 48 observation identities, 31 feature positions and three views.
 The PLS matrix input flattens these equal-width views to 93 columns. A tensor
 model can preserve the view axis with an appropriate supported layout.
-The example selects the Python legacy controller and writes `action` explicitly.
+The example writes `action` explicitly.
 The number of model recipes depends on the search topology, not simply the view count.
 
 ## Enumerate action modes
@@ -309,5 +308,4 @@ The first example is one experiment with three views; this is three experiments.
 - A 3D layout does not teach a matrix-only estimator to accept tensors.
 
 Runnable [U02 tutorial](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U02_feature_augmentation.py).
-See {doc}`operator_step` for layouts and
-{doc}`/reference/multimodal_execution_matrix` for supported shapes.
+See {doc}`operator_step` for layouts.

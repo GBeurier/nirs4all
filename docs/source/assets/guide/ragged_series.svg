@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-labelledby="title description">
-<title id="title">Summarize different-length series into the same columns</title><desc id="description">SequenceSummary keeps one row per sample; statistics are computed separately within each series.</desc>
+<title id="title">Summarize different-length series into the same columns</title><desc id="description">RaggedSeriesEncoder keeps one row per sample; statistics are computed separately within each series.</desc>
 <defs><filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#243B53" flood-opacity=".07"/></filter><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto-start-reverse"><path d="M0,0 L8,4.5 L0,9" fill="none" stroke="#64788C" stroke-width="1.4"/></marker></defs>
 <style>text{font-family:Inter,DejaVu Sans,Arial,sans-serif;fill:#162C46}</style>
 <rect width="1200" height="720" rx="24" fill="#F3F6FA"/>
 <rect x="32" y="32" width="6" height="66" rx="3" fill="#1463A0"/>
 <text x="56" y="59" font-size="30" font-weight="700" text-anchor="start" style="fill:#162C46">Summarize different-length series into the same columns</text>
-<text x="56" y="94" font-size="19" font-weight="400" text-anchor="start" style="fill:#4C6278">SequenceSummary keeps one row per sample; statistics are computed separately within each series.</text>
+<text x="56" y="94" font-size="19" font-weight="400" text-anchor="start" style="fill:#4C6278">RaggedSeriesEncoder keeps one row per sample; statistics are computed separately within each series.</text>
 <rect x="40" y="164" width="500" height="176" rx="10" fill="white" stroke="#D9E2EC"/>
 <rect x="40" y="164" width="500" height="44" rx="10" fill="#EAF0F7" stroke="#D9E2EC"/>
 <text x="56" y="193" font-size="19" font-weight="600" text-anchor="start" style="fill:#162C46">Sample</text>

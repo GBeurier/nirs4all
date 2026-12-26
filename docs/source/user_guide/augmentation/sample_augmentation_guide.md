@@ -232,63 +232,11 @@ pipeline:
 | Medium (100-1000) | 1-3 |
 | Large (>1000) | 1-2 or balanced mode |
 
-## Dataset API
-
-### Python API
-
-```python
-# Augment the training samples manually. `transformed_data` holds one row per
-# synthetic sample: the `count` rows of the first sample, then of the second.
-dataset.augment_samples(
-    data=transformed_data,
-    processings=["raw"],
-    augmentation_id="unique_id",
-    selector={"partition": "train"},
-    count=2
-)
-
-# Synthetic rows train with their origin and are never validated.
-result = nirs4all.run([KFold(5), PLSRegression(10)], dataset)
-
-# Get data with/without augmented
-X_all = dataset.x({}, include_augmented=True)
-X_base = dataset.x({}, include_augmented=False)
-
-# Get augmented samples for origins
-aug_indices = dataset._indexer.get_augmented_for_origins([0, 1, 2])
-
-# Get origin for augmented sample
-origin_idx = dataset._indexer.get_origin_for_sample(10)
-```
-
 ## How It Works
 
-### Architecture
-
-```
-Base Samples (n samples)
-    ↓
-SampleAugmentationController
-    ↓ (delegates to)
-TransformerMixinController (applies transformations)
-    ↓
-Dataset.augment_samples() (stores with origin tracking)
-    ↓
-Augmented Dataset (n base + m augmented samples)
-    ↓
-Split Controller (uses only base samples for splitting)
-    ↓
-Training Folds (can access augmented samples)
-Validation Folds (only base samples, leak-free!)
-```
-
-### Leak Prevention
-
-The system prevents augmented samples from leaking into validation:
-
-1. **Origin Tracking**: Every augmented sample stores its origin sample index
-2. **Two-Phase Selection**: CV splits use `include_augmented=False`
-3. **Metadata Inheritance**: Augmented samples inherit all metadata from origins
+The splitter chooses its rows among the original samples. The copies of a sample then join the training rows of the
+folds where their sample trains. They never validate, and they never count in a score. Each copy keeps the
+metadata and the target of its sample.
 
 ### Memory Formula
 
@@ -300,11 +248,9 @@ Memory ≈ base_samples_size + (augmentation_count × features_size)
 
 | Error | Cause | Solution |
 |-------|-------|----------|
-| "Processing 'X' not found" | Wrong processing name | Check transformer output names |
 | High memory usage | Too many augmented samples | Reduce count or use max_factor |
 | Poor performance | Over-augmentation | Reduce count, try different transformers |
 | Inconsistent results | No random_state | Set random_state parameter |
-| Validation too optimistic | Data leakage | Verify CV splits use include_augmented=False |
 
 ## See Also
 

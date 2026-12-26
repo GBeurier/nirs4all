@@ -211,9 +211,9 @@ Any scikit-learn compatible model:
 
 ### How do I know if my task is regression or classification?
 
-The model decides. A regressor learns the measured values, whole numbers included,
-and a classifier learns the classes. Networks and AutoGluon follow the task of the
-dataset, which you can declare:
+The targets decide. Text and whole numbers with 2 to 100 distinct values are classes,
+other numbers are a regression. A model for the other task is refused. Declare the
+task when the whole numbers are quantities:
 ```python
 dataset = DatasetConfigs("data/", task_type="regression")
 ```
@@ -228,7 +228,7 @@ Use `finetune_params`:
     "model": PLSRegression(),
     "finetune_params": {
         "n_trials": 20,
-        "sample": "tpe",
+        "sampler": "tpe",
         "model_params": {
             "n_components": ('int', 1, 20),
         }
@@ -331,7 +331,7 @@ result.export("my_model.n4a")
 
 1. **Reduce cross-validation folds**: `n_splits=3` instead of `n_splits=10`
 2. **Use fewer trials**: Lower `n_trials` in `finetune_params`
-3. **Enable parallelization**: `n_jobs=-1` for sklearn models
+3. **Use several CPU cores**: `nirs4all.run(..., n_jobs=4)`, or `n_jobs=-1` in the scikit-learn models
 4. **Use GPU**: For neural networks
 5. **Reduce preprocessing combinations**: Fewer items in `feature_augmentation`
 
@@ -347,7 +347,7 @@ For large datasets, process in batches or reduce `n_splits`.
 
 ### Can I run pipelines in parallel?
 
-Sklearn models support `n_jobs=-1` for internal parallelization. Pipeline-level parallelism is planned for future releases.
+Yes. `nirs4all.run(..., n_jobs=4)` runs up to four fits at the same time, and the scores do not change.
 
 ---
 
@@ -459,5 +459,5 @@ Open an issue on GitHub with:
 
 - {doc}`/getting_started/installation` - Installation guide
 - {doc}`/getting_started/quickstart` - Quick start tutorial
-- {doc}`/user_guide/troubleshooting/migration` - Migration guides
+- {doc}`/migration/python_1_11` - Changes of version 1.11
 - {doc}`/user_guide/troubleshooting/dataset_troubleshooting` - Dataset troubleshooting

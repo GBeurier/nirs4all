@@ -11,13 +11,8 @@ This is the shortest useful NIRS4ALL workflow. A dataset is described in YAML or
 | Run training from YAML/JSON | Yes | No native `run` command yet | Via Python bridge/wrapper | Via Python bridge/wrapper | Via process/runtime wrapper |
 | Use native operators as objects | Yes | No | Through Python bridge | Through Python bridge | No native object API in this repo |
 | Export `.n4a` bundle | Yes | Workspace/artifact tooling only | Via Python bridge/wrapper | Via Python bridge/wrapper | Via process/runtime wrapper |
-| Select `dag-ml` training engine | `run(..., engine="dag-ml")` or `N4A_ENGINE=dag-ml` | Environment only for wrapped Python `run` | Same wrapped call | Same wrapped call | Same wrapped call |
 
 The portable part is the configuration pair below. Language wrappers should keep those files unchanged.
-
-`N4A_ENGINE=dag-ml` selects the training backend for `nirs4all.run`. Public
-helpers that do not yet provide a DAG-ML execution path refuse the environment
-selection with an error.
 
 ## 1. Describe the Dataset
 
@@ -70,8 +65,6 @@ Create `pipeline.yaml`:
 ```yaml
 pipeline:
   - class: sklearn.preprocessing.MinMaxScaler
-    params:
-      feature_range: [0, 1]
 
   - class: sklearn.model_selection.ShuffleSplit
     params:
@@ -91,10 +84,7 @@ The same config in JSON:
 {
   "pipeline": [
     {
-      "class": "sklearn.preprocessing.MinMaxScaler",
-      "params": {
-        "feature_range": [0, 1]
-      }
+      "class": "sklearn.preprocessing.MinMaxScaler"
     },
     {
       "class": "sklearn.model_selection.ShuffleSplit",
@@ -135,7 +125,7 @@ result = nirs4all.run(
 print(f"Best score: {result.best_score:.4f}")
 print(f"Best RMSE: {result.best_rmse:.4f}")
 
-bundle = result.export("exports/hello_world.n4a")
+bundle = result.export("hello_world.n4a")
 print(bundle)
 ```
 :::
@@ -156,7 +146,7 @@ result <- nirs4all$run(
 
 print(result$best_score)
 print(result$best_rmse)
-result$export("exports/hello_world.n4a")
+result$export("hello_world.n4a")
 ```
 :::
 
@@ -176,7 +166,7 @@ result = nirs4all.run(
 
 println(result.best_score)
 println(result.best_rmse)
-result.export("exports/hello_world.n4a")
+result.export("hello_world.n4a")
 ```
 :::
 
@@ -195,7 +185,7 @@ result = nirs4all.run(
 )
 print(result.best_score)
 print(result.best_rmse)
-result.export("exports/hello_world.n4a")
+result.export("hello_world.n4a")
 `;
 
 const run = spawnSync("python", ["-c", code], { stdio: "inherit" });
@@ -218,52 +208,18 @@ result = nirs4all.run(
     random_state=42,
 )
 print(result.best_score)
-result.export("exports/hello_world.n4a")
+result.export("hello_world.n4a")
 PY
 ```
 :::
 
 ::::
 
-## 4. Select the Runtime Engine
-
-The default engine is resolved by `nirs4all.run()`. To request the dag-ml backend for covered pipeline shapes:
+## 4. Export the fitted model
 
 ```python
-result = nirs4all.run(
-    pipeline="pipeline.yaml",
-    dataset="dataset.yaml",
-    engine="dag-ml",
-    random_state=42,
-)
+result.export("wheat_protein.n4a")
 ```
 
-Or set it for the process:
-
-```bash
-N4A_ENGINE=dag-ml python train.py
-```
-
-An unavailable backend or unsupported pipeline raises an error. The SDK
-does not retry the run with a different engine.
-
-### Export the fitted model
-
-```python
-result.export("exports/qualified-result.n4a")
-```
-
-Export requires the fitted state captured during training. An unsupported
-result raises an error without refitting. Use an explicit retraining call
-when you want a new fit.
-
-For a currently supported end-to-end portable workflow, use the strict Methods
-lane documented in {doc}`/api/module_api`; it retains the native Package and
-N4MM evidence needed for Archive V2/V3 export.
-
-## Next Clicks
-
-- {doc}`/reference/nodes/index` lists every pipeline node keyword and where to use it.
-- {doc}`/reference/nodes/merge` explains source, branch, prediction, and feature merges.
-- {doc}`/reference/nodes/generators` explains cartesian and parameter-search syntax.
-- {doc}`/reference/public_interfaces` lists the public Python API, CLI commands, and runtime switches.
+The file holds the prepared steps and the final model. {doc}`/user_guide/predictions/making_predictions` shows
+how to predict with it.

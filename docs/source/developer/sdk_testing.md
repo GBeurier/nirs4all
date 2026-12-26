@@ -17,8 +17,7 @@ The complete description, for all languages, is in the Core documentation:
 | A scikit-learn, PyTorch, TensorFlow or JAX model in a pipeline | Here, in `tests/integration/` |
 | The Python API: arguments, results, errors, files | Here, in `tests/unit/` or `tests/integration/` |
 
-Add a new test file to one of the selectors described in the
-[test README](https://github.com/GBeurier/nirs4all/blob/main/tests/README.md).
+The [test README](https://github.com/GBeurier/nirs4all/blob/main/tests/README.md) describes the folders.
 
 ## Tests shared with the other languages
 
@@ -38,7 +37,7 @@ from its archive in a new process.
   `tests/batteries/third_party.json` with the reason. An estimator that is not listed
   and does not run is a failure.
 
-## Test a third-party controller
+## Test an operator of another library
 
 The library itself is the reference. Fit it directly on the rows that the pipeline must
 use, then compare the predictions sample by sample. This example is a complete test:
@@ -65,12 +64,12 @@ def test_random_forest_equals_scikit_learn(tmp_path):
     result = nirs4all.run([folds, model()], data, workspace_path=tmp_path / "project", verbose=0, save_charts=False)
     rows = {
         (row["partition"], row["fold_id"]): row
-        for row in result.predictions.filter_predictions(load_arrays=True)
+        for row in result.predictions.filter_predictions()
     }
 
     # 1. Each fold: same rows, same predictions.
     for fold, (fit, validation) in enumerate(folds.split(x[:45])):
-        row = rows["val", str(fold)]
+        row = rows["val", f"fold{fold}"]
         order = np.asarray(row["sample_indices"])
         assert sorted(order) == sorted(validation)
         expected = model().fit(x[fit], y[fit]).predict(x[order])
@@ -104,10 +103,7 @@ that the test fails.
 ## Read a result
 
 - **Passed** means that every comparison was made and agrees.
-- **Skipped** means that nothing was proved. Without the `dag-ml-cli` program, about
-  400 comparison tests are skipped. The
-  [test README](https://github.com/GBeurier/nirs4all/blob/main/tests/README.md) explains
-  how to provide it.
+- **Skipped** means that nothing was proved. The output says why.
 - **Failed**: look first at the rows of each fold, then at the fold predictions, the
   score, the refit and the archive. The first difference is usually the cause.
 

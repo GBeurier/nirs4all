@@ -15,7 +15,7 @@ The **repetition** feature handles this by:
 
 Setting `repetition` automatically enables both behaviors. You only need a single parameter.
 
-`repetition` alone gives no weights: the model learns from every spectrum with weight 1, so a sample with more spectra counts more. See [Fit Influence](heterogeneous_repetitions.md#fit-influence) for equal weights.
+`repetition` alone gives no weights: the model learns from every spectrum with weight 1, so a sample with more spectra counts more.
 
 ## Quick Start
 
@@ -41,7 +41,7 @@ result = nirs4all.run(pipeline=[
 ], dataset=dataset, name="PLS", verbose=1)
 
 # One point for each physical sample
-chart("top_models", result, k=5, by_repetition=True).save("top_models.svg")
+chart("top_models", result, k=5, by_repetition="sample_id").save("top_models.svg")
 ```
 
 ## Setting Repetition
@@ -66,23 +66,19 @@ config = {
 dataset = DatasetConfigs(config)
 ```
 
-### Aggregate-Only (Without Fold Grouping)
+### Two Different Columns
 
-In rare cases you may want aggregation with a different column than fold grouping, or aggregation by target values:
+The predictions can be joined by another column than the one that keeps rows together in the folds:
 
 ```python
-# Aggregate by target values (y_true) — no fold grouping
-dataset = DatasetConfigs("path/to/data", aggregate=True)
-
-# Different columns for fold grouping and aggregation
 dataset = DatasetConfigs("path/to/data", repetition="sample_id", aggregate="batch_id")
 ```
 
 ## Results per Sample
 
 A run with `repetition` stores two sets of rows. The rows of a fold, such as
-`fold_id="0"`, are scored per spectrum. The rows ending in `_agg`, such as
-`fold_id="0_agg"`, are scored per sample, after the predictions of its spectra
+`fold_id="fold0"`, are scored per spectrum. The rows ending in `_agg`, such as
+`fold_id="fold0_agg"`, are scored per sample, after the predictions of its spectra
 are combined:
 
 ```python
@@ -105,34 +101,16 @@ result.top(5, rank_metric="rmse", by_repetition="sample_id")
 All scores of these rows are per sample. The final model has no `val_score` there: its
 validation score is the mean of the folds, per spectrum.
 
-`aggregate="sample_id"`, the name that the charts use, gives the same result.
-
-`aggregate=True` adds no `_agg` rows. Pass `by_repetition="y"` to `top`, or
-`default_aggregate="y"` to the analyzer.
-
 ## Visualization with Aggregation
 
-`by_repetition` of `chart` joins the predictions of the scans of a sample, as `Predictions.top` does:
+`by_repetition` of `chart` joins the predictions of the scans of a sample, as `result.top` does:
 
 ```python
 from nirs4all.visualization import chart
 
 chart("top_models", result, k=5)                            # One point for each spectrum
-chart("top_models", result, k=5, by_repetition=True)        # The repetition column of the dataset
-chart("top_models", result, k=5, by_repetition="batch_id")  # Another metadata column
+chart("top_models", result, k=5, by_repetition="sample_id")  # One point for each sample
 chart("score_heatmap", result, x="model", y="steps", by_repetition="sample_id")
-```
-
-The candlestick and branch charts of `PredictionAnalyzer` take the column as `aggregate`, or once for all of them as
-`default_aggregate`:
-
-```python
-from nirs4all.visualization import PredictionAnalyzer
-
-analyzer = PredictionAnalyzer(result.predictions, default_aggregate="sample_id")
-analyzer.plot_candlestick('model_name')
-analyzer.plot_candlestick('model_name', aggregate='')          # Without aggregation
-analyzer.plot_candlestick('model_name', aggregate='batch_id')  # Another column
 ```
 
 ## Multi-Dataset Configuration
@@ -246,8 +224,8 @@ for n in [5, 10, 15, 20]:
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, name="SoilPLS", verbose=1)
 
 # Analyze with aggregation
-chart("top_models", result, k=3, by_repetition=True).save("top_models.svg")
-chart("score_heatmap", result, x="model", y="steps", by_repetition=True).save("heatmap.svg")
+chart("top_models", result, k=3, by_repetition="sample_id").save("top_models.svg")
+chart("score_heatmap", result, x="model", y="steps", by_repetition="sample_id").save("heatmap.svg")
 ```
 
 ## Repetition Details

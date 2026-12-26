@@ -129,10 +129,10 @@ Cross-validation estimates behavior on observations held out from a fit. Refit p
 | `model.params` | Constructor configuration | `n_components: 5` or `alpha: 1.0` |
 | `train_params` | Framework-specific fitting options | Neural training epochs or batch size |
 | `finetune_params` | Search inside a model training scope | Model-local hyperparameter optimization |
-| `refit_params` | Refit-specific policy where supported | See the engine-specific refit reference |
+| `refit_params` | Parameters of the final fit only | More epochs |
 | `name` | Result/trace label | `PLS-5` |
 
-These fields are distinct contracts; support depends on the controller and engine. A Python sklearn estimator is a host learner. A native Methods PLS operator may solve the same task but has different serialization, export and runtime support. Installing a neural framework does not make its model portable to WASM.
+A scikit-learn estimator needs Python to train and to predict. A PLS of `n4m` solves the same task in every language. Installing a neural framework does not make its model portable to WASM.
 
 ## Capacity and output checks
 
@@ -275,7 +275,7 @@ X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
 y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = pipeline
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

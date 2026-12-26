@@ -33,84 +33,19 @@ Pipelines are defined in Python as lists, and can be saved/loaded from JSON or Y
 
 nirs4all accepts **multiple syntaxes** for maximum flexibility:
 - **Python objects** (class, instance, function)
-- **String references** (module paths, file paths, controller names)
+- **String references** (paths of classes, names of charts)
 - **Dictionaries** (explicit configuration with parameters)
 
-### Core Principle: Hash-Based Uniqueness
+### One step, several writings
 
-**The fundamental rule**: a class, an instance and a string path that give the **same object** serialize to the **same canonical form**, with the **same hash**. A dict with `class` stays a dict and has its own hash.
+These four steps are the same step:
 
-**Example - All these are equivalent**:
-```python
-# Syntax 1: Class
-StandardScaler
-
-# Syntax 2: Instance with defaults
-StandardScaler()
-
-# Syntax 3: Instance with explicit default value
-StandardScaler(with_mean=True)  # True is the default
-
-# Syntax 4: String path
-"sklearn.preprocessing.StandardScaler"
-```
-
-**All serialize to**:
-```json
-"sklearn.preprocessing._data.StandardScaler"
-```
-
-**Result**: Same hash → recognized as identical pipelines.
-
-**Counter-example - These are different**:
-```python
-# Different class
-StandardScaler  # vs  MinMaxScaler
-
-# Same class, different non-default params
-MinMaxScaler(feature_range=(0, 1))  # default
-# vs
-MinMaxScaler(feature_range=(0, 2))  # non-default
-```
-
-These produce **different serializations** and **different hashes**.
-
-**All syntaxes are normalized** during serialization to a canonical form for hash-based uniqueness:
-
-```python
-{
-    "class": "module.path.ClassName",
-    "params": {"param1": "value1"}
-}
-```
-
-Or simply (when all parameters are default):
-
-```json
-"module.path.ClassName"
-```
-
-**Critical principle**: **Same object = Same serialization = Same hash**
-
-This ensures:
-- ✅ **Hash-based uniqueness**: Identical configurations produce identical hashes
-- ✅ **Minimalism**: Only the non-default parameters of an instance are included
-- ✅ **Reproducibility**: Exact pipeline state can be restored
-
-**Example**: All these syntaxes produce the **same serialization**:
 ```python
 StandardScaler                                  # Class
-StandardScaler()                                # Instance with defaults
-StandardScaler(with_mean=True)                  # Instance with default value
-"sklearn.preprocessing.StandardScaler"          # String path
+StandardScaler()                                # Instance
+"sklearn.preprocessing.StandardScaler"          # Path of the class
+{"class": "sklearn.preprocessing.StandardScaler", "params": {}}
 ```
-
-All serialize to:
-```json
-"sklearn.preprocessing._data.StandardScaler"
-```
-
-Because they all create the **same object** with **default parameters**.
 
 ---
 
@@ -153,7 +88,7 @@ This creates **three pipelines**:
 - `pick`: Limit combinations (for feature augmentation)
 - `count`: Randomly sample N configurations
 
-Generators are **expanded** by `PipelineConfigs` before execution, producing multiple concrete pipelines.
+Core expands the generators before the first fit.
 
 ---
 
@@ -173,12 +108,7 @@ pipeline = [
 
 **Behavior**: nirs4all instantiates with **default parameters**.
 
-**Serializes to** (class path only, no params dict):
-```json
-"sklearn.preprocessing._data.StandardScaler"
-```
 
-**Hash**: Based on class path only (all defaults).
 
 ---
 
@@ -194,27 +124,12 @@ pipeline = [
 ]
 ```
 
-**Serializes to** (no params if all are defaults):
-```json
-"sklearn.preprocessing._data.MinMaxScaler"
-```
 
 **Example with non-default parameter**:
 ```python
 MinMaxScaler(feature_range=(0, 2))  # Non-default
 ```
 
-**Serializes to**:
-```json
-{
-    "class": "sklearn.preprocessing._data.MinMaxScaler",
-    "params": {
-        "feature_range": [0, 2]
-    }
-}
-```
-
-**Note**: Only **non-default** parameters are saved (via `_changed_kwargs()`). This ensures that `MinMaxScaler()`, `MinMaxScaler(feature_range=(0, 1))`, and the class `MinMaxScaler` all produce the **same serialization and hash**.
 
 ---
 
@@ -230,33 +145,21 @@ pipeline = [
 
 **Behavior**: Same as class reference - instantiated with defaults.
 
-**Serializes to** (identical to class reference):
-```json
-"sklearn.preprocessing._data.StandardScaler"
-```
 
-**Hash**: Same as using the class directly or an instance with default params.
-
-*(Note: Internal module path may differ from public API path)*
 
 ---
 
-### 4. String - Controller Name
+### 4. String - Chart
 
-**Syntax**: Short name for built-in nirs4all controllers.
+**Syntax**: The name of a chart.
 
 ```python
 pipeline = [
-    "chart_2d"  # Built-in visualization
+    "chart_2d"  # The spectra of the dataset
 ]
 ```
 
-**Behavior**: Resolves to a registered controller (here `DataChartController`).
-
-**Serializes to**:
-```json
-"chart_2d"
-```
+{doc}`/user_guide/visualization/in_pipeline_charts` lists the charts.
 
 ---
 
@@ -292,12 +195,6 @@ pipeline = [
 ]
 ```
 
-**Serializes to** (the dict is kept, with the internal module path):
-```json
-{
-    "class": "sklearn.preprocessing._data.StandardScaler"
-}
-```
 
 **With parameters**:
 ```python
@@ -312,18 +209,7 @@ pipeline = [
 ]
 ```
 
-**Serializes to** (same as input, with normalized class path):
-```json
-{
-    "class": "sklearn.model_selection._split.ShuffleSplit",
-    "params": {
-        "n_splits": 3,
-        "test_size": 0.25
-    }
-}
-```
 
-**Hash**: Based on the class path and all the parameters that you write. It differs from the hash of the class itself.
 
 ---
 
@@ -338,23 +224,6 @@ pipeline = [
 ]
 ```
 
-**Serializes to**:
-```json
-[
-    {
-        "y_processing": {
-            "class": "sklearn.preprocessing._data.MinMaxScaler"
-        }
-    },
-    {
-        "feature_augmentation": {
-            "class": "n4m.roles.Detrend"
-        }
-    }
-]
-```
-
-**Note**: Class wrapped in dict with `class` key during preprocessing (`_preprocess_steps()`).
 
 ---
 
@@ -378,27 +247,13 @@ pipeline = [
 ]
 ```
 
-**Serializes to**:
-```json
-{
-    "class": "sklearn.cross_decomposition._pls.PLSRegression",
-    "params": {
-        "n_components": 10
-    }
-}
-```
 
 **Note**: If all params are default, serializes to just the class string:
 ```python
 PLSRegression()  # All defaults
 ```
 
-Serializes to:
-```json
-"sklearn.cross_decomposition._pls.PLSRegression"
-```
 
-**Hash**: Based on class + non-default params.
 
 ---
 
@@ -415,29 +270,8 @@ pipeline = [
 ]
 ```
 
-**Serializes to**:
-```json
-{
-    "name": "PLS_10_components",
-    "model": {
-        "class": "sklearn.cross_decomposition._pls.PLSRegression",
-        "params": {
-            "n_components": 10
-        }
-    }
-}
-```
 
 **Purpose**: Custom naming for tracking specific models in results.
-
-**Hash behavior**: The `name` field **affects the hash** because it's part of the step configuration. This means:
-```python
-# These produce DIFFERENT hashes:
-{"model": PLSRegression(n_components=10), "name": "Model_A"}
-{"model": PLSRegression(n_components=10), "name": "Model_B"}
-```
-
-Even though the model is identical, different names create different pipeline variants (useful for comparing the same model with different training strategies).
 
 ---
 
@@ -458,17 +292,6 @@ pipeline = [
 ]
 ```
 
-**Serializes to**:
-```json
-{
-    "model": {
-        "class": "sklearn.cross_decomposition._pls.PLSRegression",
-        "params": {
-            "n_components": 10
-        }
-    }
-}
-```
 
 **With defaults only**:
 ```python
@@ -481,16 +304,7 @@ pipeline = [
 ]
 ```
 
-Serializes to:
-```json
-{
-    "model": {
-        "class": "sklearn.cross_decomposition._pls.PLSRegression"
-    }
-}
-```
 
-**Hash**: Based on the model class and all the parameters that you write.
 
 ---
 
@@ -506,13 +320,6 @@ pipeline = [
 ]
 ```
 
-**Serializes to**:
-```json
-{
-    "function": "nirs4all.operators.models.tensorflow.nicon.nicon",
-    "framework": "tensorflow"
-}
-```
 
 ---
 
@@ -556,20 +363,6 @@ pipeline = [
 ]
 ```
 
-**Serializes to**:
-```json
-{
-    "model": {
-        "function": "nirs4all.operators.models.tensorflow.nicon.nicon",
-        "framework": "tensorflow"
-    },
-    "train_params": {
-        "epochs": 250,
-        "batch_size": 32,
-        "verbose": 0
-    }
-}
-```
 
 ---
 
@@ -605,27 +398,6 @@ pipeline = [
 - `model_params`: Parameters passed to the **model builder function** (architecture)
 - `train_params`: Parameters for the **training loop** (epochs, batch size, optimizer settings)
 
-**Serializes to**:
-```json
-{
-    "name": "CustomNN",
-    "model": {
-        "function": "nirs4all.operators.models.pytorch.nicon.customizable_nicon",
-        "framework": "pytorch",
-        "params": {
-            "filters1": 32,
-            "filters2": 64,
-            "kernel_size1": 9,
-            "dropout_rate": 0.3
-        }
-    },
-    "train_params": {
-        "epochs": 250,
-        "batch_size": 32,
-        "lr": 0.001
-    }
-}
-```
 
 **💡 Tip**: This is useful when you know the optimal architecture and want to train without finetuning overhead.
 
@@ -643,9 +415,8 @@ pipeline = [
         "finetune_params": {
             "n_trials": 20,
             "verbose": 2,
-            "approach": "single",
             "eval_mode": "mean",
-            "sample": "grid",
+            "sampler": "grid",
             "model_params": {
                 'n_components': ('int', 1, 30),  # Tuple: (type, min, max)
             }
@@ -657,32 +428,12 @@ pipeline = [
 **Finetuning parameters**:
 - `n_trials`: Number of optimization trials
 - `verbose`: 0=silent, 1=basic, 2=detailed
-- `approach`: "single", "grouped", or "individual"
 - `eval_mode`: how the fold scores rank a trial: "mean" (default) or "best", the best single fold
-- `sample`: Optimizer strategy ("tpe", "random", "grid", "cmaes", "binary" or "auto")
+- `sampler`: How the search chooses the next trial ("tpe", "random", "sobol", "lhs", "grid", "ternary", "ga", "pso", "cmaes" or "gp_ei")
 - `model_params`: Dict of parameters to optimize
   - Value format: `(type, min, max)` for ranges
   - Or list `[value1, value2, ...]` for categorical
 
-**Serializes to**:
-```json
-{
-    "name": "PLS-Finetuned",
-    "model": "sklearn.cross_decomposition._pls.PLSRegression",
-    "finetune_params": {
-        "n_trials": 20,
-        "verbose": 2,
-        "approach": "single",
-        "eval_mode": "mean",
-        "sample": "grid",
-        "model_params": {
-            "n_components": ["int", 1, 30]
-        }
-    }
-}
-```
-
-**⚠️ Important**: Tuples like `('int', 1, 30)` are converted to **lists** `["int", 1, 30]` during serialization for YAML/JSON compatibility.
 
 ---
 
@@ -700,8 +451,7 @@ pipeline = [
         "finetune_params": {
             "n_trials": 30,
             "verbose": 2,
-            "sample": "tpe",
-            "approach": "single",
+            "sampler": "tpe",
             "model_params": {
                 "filters_1": [8, 16, 32, 64],      # Categorical choices
                 "filters_3": [8, 16, 32, 64]
@@ -1070,15 +820,13 @@ Pipelines can be defined in Python, JSON, or YAML.
 ### Python Format
 
 ```python
-from nirs4all.pipeline import PipelineConfigs
-
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5),
     PLSRegression(n_components=10)
 ]
 
-config = PipelineConfigs(pipeline, name="my_pipeline")
+result = nirs4all.run(pipeline, dataset, name="my_pipeline")
 ```
 
 ---
@@ -1091,16 +839,16 @@ config = PipelineConfigs(pipeline, name="my_pipeline")
 {
     "pipeline": [
         {
-            "class": "sklearn.preprocessing._data.MinMaxScaler"
+            "class": "sklearn.preprocessing.MinMaxScaler"
         },
         {
-            "class": "sklearn.model_selection._split.ShuffleSplit",
+            "class": "sklearn.model_selection.ShuffleSplit",
             "params": {
                 "n_splits": 5
             }
         },
         {
-            "class": "sklearn.cross_decomposition._pls.PLSRegression",
+            "class": "sklearn.cross_decomposition.PLSRegression",
             "params": {
                 "n_components": 10
             }
@@ -1109,9 +857,9 @@ config = PipelineConfigs(pipeline, name="my_pipeline")
 }
 ```
 
-**Load**:
+**Run**:
 ```python
-config = PipelineConfigs("pipeline.json", name="my_pipeline")
+result = nirs4all.run("pipeline.json", dataset, name="my_pipeline")
 ```
 
 ---
@@ -1122,20 +870,20 @@ config = PipelineConfigs("pipeline.json", name="my_pipeline")
 
 ```yaml
 pipeline:
-  - class: sklearn.preprocessing._data.MinMaxScaler
+  - class: sklearn.preprocessing.MinMaxScaler
 
-  - class: sklearn.model_selection._split.ShuffleSplit
+  - class: sklearn.model_selection.ShuffleSplit
     params:
       n_splits: 5
 
-  - class: sklearn.cross_decomposition._pls.PLSRegression
+  - class: sklearn.cross_decomposition.PLSRegression
     params:
       n_components: 10
 ```
 
-**Load**:
+**Run**:
 ```python
-config = PipelineConfigs("pipeline.yaml", name="my_pipeline")
+result = nirs4all.run("pipeline.yaml", dataset, name="my_pipeline")
 ```
 
 ---
@@ -1144,7 +892,7 @@ config = PipelineConfigs("pipeline.yaml", name="my_pipeline")
 
 ```yaml
 pipeline:
-  - class: sklearn.preprocessing._data.MinMaxScaler
+  - class: sklearn.preprocessing.MinMaxScaler
 
   - feature_augmentation:
       _or_:
@@ -1154,14 +902,14 @@ pipeline:
       pick: [1, 2]
       count: 5
 
-  - class: sklearn.model_selection._split.ShuffleSplit
+  - class: sklearn.model_selection.ShuffleSplit
     params:
       n_splits: 5
 
   - _range_: [1, 12, 2]
     param: n_components
     model:
-      class: sklearn.cross_decomposition._pls.PLSRegression
+      class: sklearn.cross_decomposition.PLSRegression
 ```
 
 **Note**: Tuples in Python become **lists** in JSON/YAML:
@@ -1171,202 +919,33 @@ pipeline:
 
 ## Syntax Reference Table
 
-| Syntax | Example | Use Case | Serializes To |
-|--------|---------|----------|---------------|
-| **Class** | `StandardScaler` | Default params | `"sklearn.preprocessing._data.StandardScaler"` |
-| **Instance (defaults)** | `StandardScaler()` | Default params | `"sklearn.preprocessing._data.StandardScaler"` (same as class) |
-| **Instance (default values)** | `MinMaxScaler(feature_range=(0,1))` | Explicit defaults | `"sklearn.preprocessing._data.MinMaxScaler"` (no params) |
-| **Instance (custom)** | `MinMaxScaler(feature_range=(0,2))` | Non-default params | `{"class": "...", "params": {"feature_range": [0, 2]}}` |
-| **String (module)** | `"sklearn.preprocessing.StandardScaler"` | Portable reference | `"sklearn.preprocessing._data.StandardScaler"` (same as class) |
-| **String (controller)** | `"chart_2d"` | Built-in operator | `"chart_2d"` |
-| **Dict (explicit, defaults)** | `{"class": "sklearn.preprocessing.StandardScaler"}` | Full control | `{"class": "sklearn.preprocessing._data.StandardScaler"}` |
-| **Dict (explicit, params)** | `{"class": "...", "params": {...}}` | Full control | `{"class": "...", "params": {...}}` (all the parameters given) |
-| **Dict (operator)** | `{"y_processing": MinMaxScaler}` | Special operator | `{"y_processing": {"class": "sklearn.preprocessing._data.MinMaxScaler"}}` |
-| **Model + Name** | `{"model": PLSRegression(), "name": "PLS-10"}` | Named model | `{"name": "...", "model": "..."}` or with params |
-| **Function** | `nicon` | NN builder | `{"function": "module.nicon", "framework": "..."}` |
-| **Model + Train** | `{"model": nicon, "train_params": {...}}` | NN with config | `{"model": {...}, "train_params": {...}}` |
-| **Model + Finetune** | `{"model": PLSRegression(), "finetune_params": {...}}` | HPO | `{"model": "...", "finetune_params": {...}}` or with params |
-| **Generator (_or_)** | `{"_or_": [A, B, C]}` | Alternatives | Expands to N pipelines |
-| **Generator (_range_)** | `{"_range_": [1, 10, 2], "param": "n", "model": ...}` | Param sweep | Expands to M pipelines |
-| **Generator + pick** | `{"_or_": [...], "pick": 2}` | Combinations | C(n, k) pipelines |
-| **Generator + count** | `{"_or_": [...], "count": 5}` | Random sample | 5 pipelines |
-| **Nested generator** | `{"_or_": [...], "pick": [1,2], "then_pick": 2}` | Sub-pipelines | Complex expansion |
-| **Branch** | `{"branch": [[A], [B]]}` | Parallel paths | Creates N branches |
-| **Branch (named)** | `{"branch": {"a": [A], "b": [B]}}` | Named parallel | Creates named branches |
-| **Merge features** | `{"merge": "features"}` | Combine X | Exits branch mode |
-| **Merge predictions** | `{"merge": "predictions"}` | Stack OOF preds | For stacking |
-| **Merge (dict)** | `{"merge": {"features": [0], "predictions": [{"branch": 1, "select": "best", "metric": "rmse"}]}}` | Fine control | Mixed merge |
-| **Source branch** | `{"branch": {"by_source": True, "steps": {"source_0": [A], "source_1": [B]}}}` | Per-source | Source-specific preprocessing |
-| **Merge sources** | `{"merge": {"sources": "concat"}}` | Combine sources | After a source branch |
-
-**Key principle**: a class, an instance and a string path of the same object (same class + same non-default params) → **same serialization** → **same hash**. A dict with `class` has its own hash.
-
----
-
-## Serialization Rules
-
-nirs4all normalizes all syntaxes to a canonical form for storage and reproducibility.
-
-### Rule 1: Classes → String Paths (When Defaults Only)
-
-**Input (all produce same object)**:
-```python
-from sklearn.preprocessing import StandardScaler
-
-# Syntax 1: Class
-StandardScaler
-
-# Syntax 2: Instance with defaults
-StandardScaler()
-
-# Syntax 3: String path
-"sklearn.preprocessing.StandardScaler"
-```
-
-**All serialize to the same canonical form**:
-```json
-"sklearn.preprocessing._data.StandardScaler"
-```
-
-**Hash**: Based on class path only (all produce identical hash). A dict `{"class": ...}` stays a dict and has another hash.
-
-**Note**: Uses **internal module path** (may differ from import path).
-
----
-
-### Rule 2: Instances → Dict with Params (Only Non-Defaults)
-
-**Input with non-default parameter**:
-```python
-MinMaxScaler(feature_range=(0, 2))  # (0, 2) is NOT default
-```
-
-**Serialized**:
-```json
-{
-    "class": "sklearn.preprocessing._data.MinMaxScaler",
-    "params": {
-        "feature_range": [0, 2]
-    }
-}
-```
-
-**Input with default parameter**:
-```python
-MinMaxScaler(feature_range=(0, 1))  # (0, 1) IS default
-```
-
-**Serialized** (no params, identical to class):
-```json
-"sklearn.preprocessing._data.MinMaxScaler"
-```
-
-**Key behavior**: Only **non-default** parameters are included (via `_changed_kwargs()`). This ensures:
-- `MinMaxScaler` (class)
-- `MinMaxScaler()` (instance, defaults)
-- `MinMaxScaler(feature_range=(0, 1))` (instance, explicit defaults)
-- `"sklearn.preprocessing.MinMaxScaler"` (string)
-
-All produce the **same serialization and hash**.
-
-**Hash**: Based on class path + JSON representation of non-default params.
-
----
-
-### Rule 3: Tuples → Lists
-
-**Reason**: YAML's `safe_load()` cannot deserialize Python-specific tuples.
-
-**Input**:
-```python
-{
-    "feature_range": (0, 1)
-}
-```
-
-**Serialized**:
-```json
-{
-    "feature_range": [0, 1]
-}
-```
-
-Hyperparameter range tuples `('int', min, max)` become lists too, and keep their meaning.
-
----
-
-### Rule 4: Functions → Dict with Function Key
-
-**Input**:
-```python
-from nirs4all.operators.models.tensorflow.nicon import nicon
-nicon
-```
-
-**Serialized**:
-```json
-{
-    "function": "nirs4all.operators.models.tensorflow.nicon.nicon",
-    "framework": "tensorflow"
-}
-```
-
----
-
-### Rule 5: Nested Dicts Recursively Serialized
-
-**Input**:
-```python
-{
-    "model": {
-        "class": "sklearn.cross_decomposition.PLSRegression",
-        "params": {"n_components": 10}
-    }
-}
-```
-
-**Serialized**:
-```json
-{
-    "model": {
-        "class": "sklearn.cross_decomposition._pls.PLSRegression",
-        "params": {
-            "n_components": 10
-        }
-    }
-}
-```
-
----
-
-### Rule 6: Special Keys Preserved
-
-Generator keys (`_or_`, `_range_`, `pick`, `count`) and operator keys (`y_processing`, `feature_augmentation`, etc.) are **preserved as-is**.
-
----
-
-### Rule 7: Minimal Serialization (Hash-Based Uniqueness)
-
-The `_changed_kwargs()` function compares current values to defaults:
-
-It reads the arguments of `__init__` and keeps those whose value differs from the default.
-
-**Example comparisons**:
-
-| Input | Default Value | Serialized Params | Serialized Form |
-|-------|---------------|-------------------|-----------------|
-| `MinMaxScaler` | N/A (class) | None | `"sklearn.preprocessing._data.MinMaxScaler"` |
-| `MinMaxScaler()` | All defaults | None | `"sklearn.preprocessing._data.MinMaxScaler"` |
-| `MinMaxScaler(feature_range=(0,1))` | `(0, 1)` | None (matches default) | `"sklearn.preprocessing._data.MinMaxScaler"` |
-| `MinMaxScaler(feature_range=(0,2))` | `(0, 1)` | `{"feature_range": [0, 2]}` | `{"class": "...", "params": {...}}` |
-| `PLSRegression()` | All defaults | None | `"sklearn.cross_decomposition._pls.PLSRegression"` |
-| `PLSRegression(n_components=2)` | `2` | None (matches default) | `"sklearn.cross_decomposition._pls.PLSRegression"` |
-| `PLSRegression(n_components=10)` | `2` | `{"n_components": 10}` | `{"class": "...", "params": {...}}` |
-
-**This keeps serialized pipelines minimal and ensures hash-based uniqueness**:
-- ✅ Same object (same class + same effective params) → Same serialization → Same hash
-- ✅ Different objects (different class OR different params) → Different serialization → Different hash
-- ✅ Configuration variations are properly detected
+| Syntax | Example | Use Case |
+|--------|---------|----------|
+| **Class** | `StandardScaler` | Default params |
+| **Instance (defaults)** | `StandardScaler()` | Default params |
+| **Instance (default values)** | `MinMaxScaler(feature_range=(0,1))` | Explicit defaults |
+| **Instance (custom)** | `MinMaxScaler(feature_range=(0,2))` | Non-default params |
+| **String (module)** | `"sklearn.preprocessing.StandardScaler"` | Portable reference |
+| **String (chart)** | `"chart_2d"` | Chart of the dataset |
+| **Dict (explicit, defaults)** | `{"class": "sklearn.preprocessing.StandardScaler"}` | Full control |
+| **Dict (explicit, params)** | `{"class": "...", "params": {...}}` | Full control |
+| **Dict (operator)** | `{"y_processing": MinMaxScaler}` | Special operator |
+| **Model + Name** | `{"model": PLSRegression(), "name": "PLS-10"}` | Named model |
+| **Function** | `nicon` | NN builder |
+| **Model + Train** | `{"model": nicon, "train_params": {...}}` | NN with config |
+| **Model + Finetune** | `{"model": PLSRegression(), "finetune_params": {...}}` | HPO |
+| **Generator (_or_)** | `{"_or_": [A, B, C]}` | Alternatives |
+| **Generator (_range_)** | `{"_range_": [1, 10, 2], "param": "n", "model": ...}` | Param sweep |
+| **Generator + pick** | `{"_or_": [...], "pick": 2}` | Combinations |
+| **Generator + count** | `{"_or_": [...], "count": 5}` | Random sample |
+| **Nested generator** | `{"_or_": [...], "pick": [1,2], "then_pick": 2}` | Sub-pipelines |
+| **Branch** | `{"branch": [[A], [B]]}` | Parallel paths |
+| **Branch (named)** | `{"branch": {"a": [A], "b": [B]}}` | Named parallel |
+| **Merge features** | `{"merge": "features"}` | Combine X |
+| **Merge predictions** | `{"merge": "predictions"}` | Stack OOF preds |
+| **Merge (dict)** | `{"merge": {"features": [0], "predictions": [{"branch": 1, "select": "best", "metric": "rmse"}]}}` | Fine control |
+| **Source branch** | `{"branch": {"by_source": True, "steps": {"source_0": [A], "source_1": [B]}}}` | Per-source |
+| **Merge sources** | `{"merge": {"sources": "concat"}}` | Combine sources |
 
 ---
 
@@ -1381,115 +960,23 @@ It reads the arguments of `__init__` and keeps those whose value differs from th
    - String: `"sklearn.preprocessing.StandardScaler"`
    - Dict: `{"class": "sklearn.preprocessing.StandardScaler"}`
 
-2. **Keep one form when you compare hashes** - a dict has another hash than the class or the instance
+2. **Use dicts for portability**: `{"class": "...", "params": {...}}` works in JSON/YAML files
 
-3. **Use dicts for portability**: `{"class": "...", "params": {...}}` works in JSON/YAML files
+3. **Name important models**: `{"model": PLSRegression(), "name": "PLS-Best"}`
 
-4. **Name important models**: `{"model": PLSRegression(), "name": "PLS-Best"}`
-
-5. **Use generators for experimentation**: `{"_or_": [...], "count": 10}`
-
-6. **Don't worry about defaults** - `_changed_kwargs()` handles it automatically:
-   - `PLSRegression()` and `PLSRegression(n_components=2)` → same serialization (2 is default)
-   - `PLSRegression(n_components=10)` → different serialization (10 is non-default)
+4. **Use generators for experimentation**: `{"_or_": [...], "count": 10}`
 
 ### ❌ Avoid
 
 1. **Mixing syntaxes unnecessarily**: Choose one style per project
-2. **Hardcoding internal paths**: Use public import paths when possible
-3. **Over-specifying generators**: `count` can explode with nested `_or_`
-4. **Forgetting YAML limits**: Tuples become lists (usually fine, but be aware)
-5. **Custom objects without serialization support**: Extend `serialize_component()` if needed
+2. **Paths of private modules**: Write the public import path
+3. **Large generators**: The number of variants multiplies with each nested `_or_`
 
 ---
 
 ## Examples
 
-### Example 1: Hash Equivalence - Same Object, Different Syntaxes
-
-All these pipeline definitions produce the **same hash**:
-
-```python
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
-from sklearn.cross_decomposition import PLSRegression
-
-# Pipeline A: Using classes and instances with defaults
-pipeline_a = [
-    StandardScaler,  # Class
-    PLSRegression()  # Instance with defaults (n_components=2 is default)
-]
-
-# Pipeline B: Using instances with explicit defaults
-pipeline_b = [
-    StandardScaler(),
-    PLSRegression(n_components=2)  # Explicit default
-]
-
-# Pipeline C: Using string paths
-pipeline_c = [
-    "sklearn.preprocessing.StandardScaler",
-    "sklearn.cross_decomposition.PLSRegression"
-]
-```
-
-**All serialize to**:
-```json
-[
-    "sklearn.preprocessing._data.StandardScaler",
-    "sklearn.cross_decomposition._pls.PLSRegression"
-]
-```
-
-**Hash**: `PipelineConfigs.get_hash(steps)` gives the same SHA-256 value for the 3 pipelines.
-
-`run` does not remove duplicates: a list of two identical pipelines runs twice.
-
----
-
-### Example 2: Hash Difference - Different Objects
-
-These pipelines produce **different hashes**:
-
-```python
-# Pipeline A: PLSRegression with default n_components
-pipeline_a = [
-    StandardScaler,
-    PLSRegression()  # n_components=2 (default)
-]
-
-# Pipeline B: PLSRegression with non-default n_components
-pipeline_b = [
-    StandardScaler,
-    PLSRegression(n_components=10)  # n_components=10 (non-default)
-]
-```
-
-**Pipeline A serializes to**:
-```json
-[
-    "sklearn.preprocessing._data.StandardScaler",
-    "sklearn.cross_decomposition._pls.PLSRegression"
-]
-```
-
-**Pipeline B serializes to**:
-```json
-[
-    "sklearn.preprocessing._data.StandardScaler",
-    {
-        "class": "sklearn.cross_decomposition._pls.PLSRegression",
-        "params": {
-            "n_components": 10
-        }
-    }
-]
-```
-
-**Hash**: Different hashes → recognized as different pipelines.
-
----
-
-### Example 3: Simple Regression Pipeline
+### Example 1: Simple Regression Pipeline
 
 ```python
 from sklearn.preprocessing import MinMaxScaler
@@ -1503,7 +990,7 @@ pipeline = [
 ]
 ```
 
-### Example 4: Multi-Model Comparison
+### Example 2: Multi-Model Comparison
 
 ```python
 pipeline = [
@@ -1515,7 +1002,7 @@ pipeline = [
 ]
 ```
 
-### Example 5: Preprocessing Exploration
+### Example 3: Preprocessing Exploration
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian
@@ -1529,7 +1016,7 @@ pipeline = [
 # Expands to 3 pipelines
 ```
 
-### Example 6: Hyperparameter Optimization
+### Example 4: Hyperparameter Optimization
 
 ```python
 pipeline = [
@@ -1542,8 +1029,7 @@ pipeline = [
         "finetune_params": {
             "n_trials": 50,
             "verbose": 2,
-            "approach": "single",
-            "sample": "tpe",
+            "sampler": "tpe",
             "model_params": {
                 'n_components': ('int', 1, 30)
             }
@@ -1552,7 +1038,7 @@ pipeline = [
 ]
 ```
 
-### Example 7: Complex Generator
+### Example 5: Complex Generator
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian
@@ -1575,7 +1061,7 @@ pipeline = [
 # Expands to 5 * 4 = 20 pipelines
 ```
 
-### Example 8: Neural Network with Training Config
+### Example 6: Neural Network with Training Config
 
 ```python
 from nirs4all.operators.models.tensorflow.nicon import customizable_nicon
@@ -1590,8 +1076,7 @@ pipeline = [
         "finetune_params": {
             "n_trials": 30,
             "verbose": 2,
-            "sample": "tpe",
-            "approach": "single",
+            "sampler": "tpe",
             "model_params": {
                 "filters_1": [8, 16, 32, 64],
                 "filters_2": [8, 16, 32, 64]
@@ -1615,26 +1100,17 @@ pipeline = [
 
 ### Error: "could not determine a constructor for the tag 'tag:yaml.org,2002:python/tuple'"
 
-**Cause**: Python tuples in pipeline config (e.g., `('int', 1, 30)`) cannot be deserialized by `yaml.safe_load()`.
+YAML has no tuple. Write a list: `{"n_components": ["int", 1, 30]}`. Some parameters of scikit-learn accept only a
+tuple. Write `{tuple: [...]}` for them, here in JSON:
 
-**Solution**: Write a list in the YAML file. nirs4all does it in the files that it saves.
-
-```python
-# Change from:
-{"n_components": ('int', 1, 30)}
-
-# To:
-{"n_components": ['int', 1, 30]}
+```json
+{"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": {"tuple": [0.1, 0.9]}}}
 ```
 
-### Error: "Configuration expansion would generate X configurations, exceeding the limit"
+### Too many variants
 
-**Cause**: Generator expansion creates too many pipelines (default limit: 10,000).
-
-**Solutions**:
-1. Add `count` parameter: `{"_or_": [...], "count": 100}`
-2. Increase limit: `PipelineConfigs(pipeline, max_generation_count=50000)`
-3. Simplify generator (reduce options or nesting)
+Each generator multiplies the number of variants. Keep a part of them with `count`, or use fewer choices:
+`{"_or_": [...], "count": 100}`.
 
 ### Error: "Failed to import module.ClassName"
 
@@ -1655,4 +1131,4 @@ pipeline = [
 - {doc}`/user_guide/pipelines/branching` - Pipeline branching guide
 - {doc}`/user_guide/pipelines/merging` - Branch and source merging guide
 - {doc}`/user_guide/pipelines/multi_source` - Multi-source data handling
-- {doc}`/developer/architecture` - Pipeline architecture overview
+- {doc}`/developer/architecture` - What each package does

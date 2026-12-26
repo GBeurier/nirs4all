@@ -2,40 +2,40 @@
 
 ## Locate the change
 
-Start with [Contributing](CONTRIBUTING.md), the [public API](docs/source/reference/public_interfaces.md)
-and [native migration](docs/source/migration/native_v1.md). Preserve existing
-edits and work on a topic branch from the requested base. Trace `nirs4all.run`
-and `nirs4all.session` through [catalog.py](nirs4all/api/catalog.py) for IO
-package requests. Python owns conversion and Python controllers. Core admits
-native recipes, DAG-ML schedules folds and Methods owns the numerical fit.
+Start with [Contributing](CONTRIBUTING.md) and the [architecture](docs/source/developer/architecture.md).
+Preserve existing edits and work on a topic branch from the requested base.
+[run.py](nirs4all/api/run.py) receives the recipe and the dataset, and
+[core_run.py](nirs4all/api/core_run.py) writes them for Core. Core runs the folds, the
+search and the selection, and calls [the hosts](nirs4all/hosts) to fit the operators of
+Python libraries. A change of a fold, a score or a file belongs to its owner, and not
+to this repository.
 
-With an IO dataset package containing a source named `spectra`, run
-`nirs4all.run({"steps": [{"method_id": "preprocessing.scatter.snv", "role": "transformer"}], "candidates": [{}]}, package, engine="native")`.
-Expect transformed blocks with sample IDs. A prediction without a model
-must fail. Requests for `legacy`, `dual` or fallback must also fail.
+`nirs4all.run([KFold(3), Ridge()], (X, y))` returns a `RunResult` with one validation row
+for each fold. A recipe that Core does not run raises `UnsupportedRecipe`, which names
+what to change. Nothing else may run it.
 
 ## Implement and verify
 
-Keep fits local to the training IDs of each fold. Compare ordered features,
-masks and predictions against the direct binding. Check held-out perturbations,
-mixed callback counts, cold replay and refusal of mismatched state. Preserve
-fixture origins and licenses. Follow [development](docs/development.md)
-and the [test guide](tests/README.md). With Python 3.11 or later and the
-compatible owner packages installed in a virtual environment, run
+Fit each operator on the training rows of its fold only. Compare the values with the
+library itself, for example with scikit-learn on the same rows, and check that a `.n4a`
+file predicts the same values. Preserve the origins and the licenses of the fixtures.
+Follow [development](docs/development.md) and the [test guide](tests/README.md). With
+Python 3.11 or later and the compatible owner packages installed in a virtual
+environment, run
 
 ```sh
 python -m pip install -e ".[dev]"
 python -m pip install -r requirements-test.txt
 ruff check .
 mypy nirs4all
-python -m pytest tests/regression/test_public_api_contract.py
+python -m pytest tests/regression
 python -m pytest tests/unit tests/integration
 (cd examples && ./run.sh)
 ```
 
-For catalog changes run the [Core comparison](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/catalog/README.md)
-with [the Python runner](tests/parity/catalog_runner.py) and the matching
-native library. For changes to trained selectors, also run the R peer scripts.
+For a change of an `n4m` operator in a recipe, run the
+[Core comparison](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/catalog/README.md)
+with [the Python runner](tests/parity/catalog_runner.py) and the matching library.
 
 ## Prepare and open the PR
 

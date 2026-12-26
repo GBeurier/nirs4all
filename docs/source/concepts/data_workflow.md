@@ -145,21 +145,14 @@ When you retrieve data from a `SpectroDataset`, you have fine-grained control:
 
 **Why so many controls?**
 
-Because a wrong default can leak information or break alignment. Controllers use these switches intentionally for each execution mode.
+Because a wrong default can leak information or break alignment. For example, to look at
+the rows that a model learns from:
 
-::::{admonition} Example: Split Controller
-:class: note
+- `include_augmented=True` keeps the synthetic rows
+- `include_excluded=False` leaves out the excluded rows
+- `partition="train"` leaves out the test rows
 
-When splitting data into train/test:
-- `include_augmented=False` (only base samples determine folds)
-- `include_excluded=False` (don't include flagged outliers)
-- `partition=None` (no partition filter yet)
-
-When training a model:
-- `include_augmented=True` (use augmented samples for training)
-- `include_excluded=False` (exclude flagged outliers)
-- `partition="train"` (only training partition)
-::::
+In a run, Core makes these choices.
 
 ## Layout Semantics
 
@@ -271,46 +264,21 @@ Available methods:
 
 Outlier-aware aggregation can be enabled to handle noisy replicates.
 
-## Fold Storage in Dataset
+## Folds
 
-Split controllers write **fold assignments** into the dataset. Model controllers then consume these fold definitions without recomputing split logic.
-
-This creates a clear separation:
-- **Split controller** decides folds
-- **Model controller** trains on folds
-
-**Benefits:**
-- Consistent fold definitions across pipeline variants
-- Reproducible splits across runs
-- Audit trail for fold assignments
-
-## DataSelector and Context Coupling
-
-Selection logic is carried through `DataSelector`, a dataclass inside `ExecutionContext`. Key fields:
-
-| Field | Purpose |
-| --- | --- |
-| `partition` | train, val, test |
-| `processing` | active processing chains |
-| `layout` | requested array shape |
-| `include_augmented` | augmented sample inclusion flag |
-| `include_excluded` | excluded sample inclusion flag |
-| `fold_id` | current fold identifier |
-| `branch_id` / `branch_name` | branch context |
-| `source_index` | specific feature source |
-
-This keeps step behavior deterministic and reduces hidden global assumptions.
+The splitter of the recipe gives the folds of a run, and every variant uses the same ones. A dataset can also
+declare its folds: see {doc}`/user_guide/data/loading_data`.
 
 ## Targets and Y-Processing
 
-Targets are handled **separately** from features. `y_processing` can transform targets, and these transformations are tracked as named processing states in context.
+Targets are handled **separately** from features. `y_processing` can transform targets.
 
 **Use case**: Scaling targets for neural network training, then inverse-transforming predictions back to original scale.
 
 **Benefits:**
 - Scaled target training
 - Inverse-consistent prediction logic
-- Chain persistence of target transforms
+- The saved model holds the target transforms
 
 ## Metadata Handling
 
@@ -363,18 +331,8 @@ Leakage prevention is **layered**, not a single control:
 1. **Split-first logic** — define folds before any model fitting
 2. **Explicit base-sample selection** — only base samples determine folds
 3. **Repetition-aware grouping** — keep repetitions together
-4. **Separate train vs test partition selectors** — controllers explicitly request partitions
+4. **Fits inside the folds** — each step learns from the training rows of its fold
 5. **Exclusion and tag-based filtering** — exclude outliers without deleting them
-
-## Data Retrieval Modes Matrix
-
-| Retrieval intent | Include augmented | Include excluded | Typical user |
-| --- | --- | --- | --- |
-| Split calculation | No | No | Splitter controller |
-| Transform all data | Usually Yes | Often Yes | Transform controller |
-| Train model | Often Yes | No | Model controller |
-| Diagnostics | Optional | Yes | Analysis/reporting |
-| Predict new data | Context-dependent | Usually No | Prediction flow |
 
 ## Data Logic Concept Map
 
@@ -388,11 +346,9 @@ flowchart LR
     C --> G[Metadata]
     D --> H[Selectors]
     H --> I[Partitioned Retrieval]
-    I --> J[Controllers]
-    J --> K[Mutated Processings]
-    J --> L[Fold Assignments]
+    I --> J[Core]
     J --> M[Predictions]
-    M --> N[Workspace Persistence]
+    M --> N[Workspace]
 ```
 
 ## Next Steps
@@ -400,13 +356,12 @@ flowchart LR
 Now that you understand how data flows, learn about:
 
 - **[Pipeline Workflow](pipeline_workflow.md)** — How execution orchestrates steps
-- **[Controllers Intro](../developer/controllers_intro.md)** — How controllers interact with datasets
 - **[Workspace Intro](workspace_intro.md)** — How data and results are persisted
 
 ```{seealso}
 **Related Examples:**
-- [U01: Flexible Inputs](../../examples/user/02_data_handling/U01_flexible_inputs.py) - All data input formats and SpectroDataset usage
-- [U03: Multi-Source](../../examples/user/02_data_handling/U03_multi_source.py) - Working with multi-source datasets
-- [U04: Repetition Aggregation](../../examples/user/05_cross_validation/U04_aggregation.py) - Handling repeated measurements
-- [U04: Signal Conversion](../../examples/user/03_preprocessing/U04_signal_conversion.py) - Signal type detection and conversion
+- [U01: Flexible Inputs](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U01_flexible_inputs.py) - All data input formats and SpectroDataset usage
+- [U03: Multi-Source](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U03_multi_source.py) - Working with multi-source datasets
+- [U04: Repetition Aggregation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U04_aggregation.py) - Handling repeated measurements
+- [U04: Signal Conversion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U04_signal_conversion.py) - Signal type detection and conversion
 ```

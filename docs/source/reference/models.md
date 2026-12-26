@@ -87,14 +87,14 @@ Use these operators with the nirs4all Python library. For recipes based on metho
 
 ## Adaptive PLS (Auto-Preprocessing)
 
-These models automatically select the best preprocessing operator for each PLS component. The regression estimators are the native `nirs4all-methods` (`n4m`) implementations; nirs4all does not keep a second Python implementation.
+These models automatically select the best preprocessing operator for each PLS component.
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `AOMPLSRegressor` | `max_components=15`, `operators=None`, `cv=5`, `fold_ids=None`, `center_x=None`, `center_y=None` | Native n4m Adaptive Operator-Mixture PLS -- selects preprocessing and component count by CV |
-| `POPPLSRegressor` | `max_components=15`, `operators=None`, `cv=5`, `fold_ids=None` | Native n4m Per-Operator-Per-component PLS -- selects a different operator per component |
+| `roles.AOMPLS` | `max_components=15`, `cv=5`, `center_x=True`, `center_y=True` | Chooses one operator and the number of components by cross-validation |
+| `roles.POPPLS` | `max_components=15`, `cv=5` | Chooses one operator for each component |
 
-Import them from `n4m.model_selection.aom_search`. `n4m.model_selection` exports another algorithm with the name `AOMPLSRegressor`. `operators=None` uses the compact bank of the AOM paper. `roles.AOMPLS` and `roles.POPPLS` are the same methods as pipeline nodes, with the bank given as arrays.
+`op_kinds`, `op_params` and `param_offsets` describe the operators to try. By default they are those of the AOM paper.
 
 ---
 
@@ -286,12 +286,9 @@ query-dependent local calibration. Local prediction can be substantially more
 expensive than a single global matrix multiplication. Check the fitted
 artifact's supported consumer profile before deploying such an estimator.
 
-**Multiblock and multimodal inputs.** MBPLS organizes feature blocks; typed
-multimodal adapters retain source and tensor structure through their declared
-contracts. Early feature fusion, multiblock estimation and late prediction
-fusion have different semantics. A model accepting a list of blocks does not
-automatically support every image, sequence or missing-source schema. See
-{doc}`/guide/datasets` and {doc}`/reference/multimodal_execution_matrix`.
+**Multiblock and multimodal inputs.** MBPLS organizes feature blocks;
+`MultimodalRegressor` prepares each source with its own transform. Early feature fusion, multiblock estimation and late prediction
+fusion have different semantics. See {doc}`/user_guide/pipelines/multi_source`.
 
 **Adaptive operator banks.** AOM/POP families learn preprocessing alongside
 latent components. AOM-Ridge variants search regularized calibrations;
@@ -426,84 +423,25 @@ domain constraints, and a supervised feature selector needs training-only y.
 Inspect the constructor and fit/predict contract under {doc}`/api/modules`.
 `U01_multi_model.py`, `U02_hyperparameter_tuning.py`,
 `U03_stacking_ensembles.py` and `U07_aom_panoply.py` connect those APIs to
-full pipelines. Missing optional dependencies should be resolved before a run;
-they are not a reason to silently switch execution engines.
+full pipelines.
 
-## Typed multimodal estimators
+## One model on several sources
 
-`MultimodalRegressor(transformers, model, ...)` and
-`MultimodalClassifier(transformers, model, ...)` fit private clones of an
-ordered mapping of source encoders and a prediction head. Each source keeps
-its original tensor or table representation until its encoder returns a
-numeric matrix. `fusion="early"` concatenates those matrices;
-`fusion="intermediate"` passes a list to a compatible head. Intermediate
-fusion therefore requires a model that accepts blocks, rather than an
-ordinary estimator expecting a single 2-D array.
+`MultimodalRegressor(transformers, model)` and `MultimodalClassifier(transformers, model)`
+give one transform for each named source, then one model on their columns side by
+side. In a recipe they stand for a source branch, a merge and a model, so each
+transform learns from the training rows of its fold.
 
-
-The spectral encoder and image encoder receive different shapes and produce
-row-aligned numeric features. Early fusion joins those columns before the
-Ridge head. The encoders and head are all fitted inside the supplied training
-population; flattening inside TensorPCA does not change sample identity.
-
-`TensorPCA(n_components=None, whiten=False, random_state=None)` learns a PCA
-basis after flattening the non-sample tensor dimensions. It records the exact
-input shape and rejects changed image dimensions at prediction. It accepts
-fixed-shape images or time tensors, not arbitrary ragged arrays. Its basis
-depends on training data even though it does not use y.
-
-Here is a standalone encoder/head experiment with synthetic, complete data.
-It demonstrates the estimator contract. Use the DAG workflow to add folds,
-evaluation and persistence; direct fitting is not a validation protocol.
-
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} Python
-:sync: python
-
-```python
-import numpy as np
-from sklearn.linear_model import Ridge
-from nirs4all.operators.models import MultimodalRegressor, TensorPCA
-from n4m import roles
-
-rng = np.random.default_rng(42)
-spectra = rng.normal(size=(30, 21))
-images = rng.normal(size=(30, 4, 4))
-y = spectra[:, 3] + images.mean(axis=(1, 2))
-model = MultimodalRegressor(
-    transformers={"nir": roles.SNV(), "image": TensorPCA(n_components=3)},
-    model=Ridge(alpha=1.0), fusion="early",
-)
-model.fit([spectra[:24], images[:24]], y[:24])
-predictions = model.predict([spectra[24:], images[24:]])
-assert predictions.shape == (6,)
-assert model.source_names_ == ("nir", "image")
-```
-:::
-::::
-
-| Contract | Meaning |
+| Argument | Meaning |
 |---|---|
-| Source order | Input blocks follow insertion order of `transformers`; source names are recorded during fit |
-| `source_weights` | Nonnegative factors multiply encoded source columns; zero is an ablation, not a missing-source declaration |
-| `missing_source_policy="error"` | Every source must be present |
-| `missing_source_policy="zero_with_indicator"` | Fit encoders only on present rows, use zero encoded features for absence, and append a presence column per source |
-| `source_masks` | Boolean vectors aligned to rows; True means the source is present |
-| Regression `target_policy="complete"` | One joint model with every target cell observed |
-| Regression `target_policy="per_target"` | A separate complete encoder/head chain for each target's observed rows; no target imputation |
-| `target_mask` | Boolean array with exactly y's shape; True means observed |
-| `backend="methods"` | A closed, qualified portable Methods multimodal profile; explicit IO source schemas are needed for direct fit |
+| `transformers` | The transform of each source by its name; `None` reads the source as it is |
+| `model` | The model |
+| `name` | The name of the model in the results |
 
-Nested parameters such as `transformers__image__n_components`,
-`model__alpha` and `source_weights__image` expose encoder/head/weight tuning.
-Do not change source order or representation between training and prediction.
-See `U07_multimodal.py`, `U08_multimodal_targets.py`,
-`U09_multimodal_missing_sources.py`, `U10_multimodal_late_tuning.py` and
-{doc}`/reference/multimodal_execution_matrix` for supported workflow profiles.
-Late fusion uses source-specific models and OOF evidence; it is a different
-workflow from choosing `fusion="intermediate"` on this estimator.
+`TensorPCA(n_components=None, whiten=False, random_state=None)` is a PCA of images
+or series of one shape. It refuses arrays of another shape at the prediction.
+
+{doc}`/user_guide/pipelines/multi_source` has a complete example.
 
 ## Principal component regression
 

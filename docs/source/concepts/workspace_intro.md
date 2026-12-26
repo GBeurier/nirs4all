@@ -95,5 +95,4 @@ workspace. See [Merge, remove, copy](../reference/storage.md#merge-remove-copy).
 ## Next steps
 
 - [Pipeline workflow](pipeline_workflow.md)
-- [Native workspaces and retained fits](../reference/workspace.md)
-- [Workspace API reference](../reference/storage.md)
+- [Workspace reference](../reference/storage.md)

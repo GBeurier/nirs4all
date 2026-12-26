@@ -1,87 +1,25 @@
 # Pipelines
 
-This section covers advanced pipeline patterns and techniques.
+Beyond a list of steps: branches, stacks, several sources and searches.
 
 ```{toctree}
 :maxdepth: 2
 
-writing_pipelines
 branching
 merging
 stacking
 multi_source
 generators
-cache_optimization
 ```
 
-## Overview
-
-NIRS4ALL pipelines are flexible and powerful. This section covers advanced patterns beyond basic sequential pipelines.
-
-::::{grid} 2
-:gutter: 3
-
-:::{grid-item-card} ✍️ Writing Pipelines
-:link: writing_pipelines
-:link-type: doc
-
-Complete guide to pipeline syntax and patterns.
-
-+++
-{bdg-primary}`Start Here`
-:::
-
-:::{grid-item-card} 🌿 Branching
-:link: branching
-:link-type: doc
-
-Create parallel paths with different preprocessing strategies.
-
-+++
-{bdg-success}`Parallel`
-:::
-
-:::{grid-item-card} 🔀 Merging
-:link: merging
-:link-type: doc
-
-Combine branch outputs: features, predictions, or both for stacking.
-
-+++
-{bdg-primary}`Combine`
-:::
-
-:::{grid-item-card} 📚 Stacking
-:link: stacking
-:link-type: doc
-
-Build meta-models that combine predictions from multiple base models.
-
-+++
-{bdg-warning}`Ensembles`
-:::
-
-:::{grid-item-card} 🔀 Multi-Source Pipelines
-:link: multi_source
-:link-type: doc
-
-Handle multiple data sources with one path for each source.
-
-+++
-{bdg-success}`Fusion`
-:::
-
-:::{grid-item-card} ⚡ Time and Memory
-:link: cache_optimization
-:link-type: doc
-
-Count the variants of a search and make it faster.
-
-+++
-{bdg-warning}`Performance`
-:::
-
-::::
+| Page | Content |
+| --- | --- |
+| {doc}`/reference/pipeline_syntax` | How to write each kind of step. Start here |
+| {doc}`branching` | Parallel paths with other preprocessings, or one path for each group of samples |
+| {doc}`merging` | Put the features or the predictions of the branches together |
+| {doc}`stacking` | A model that learns from the predictions of other models |
+| {doc}`multi_source` | One path for each source of data |
+| {doc}`generators` | Compare many variants of a recipe |
 
 ## Pipeline Patterns
 

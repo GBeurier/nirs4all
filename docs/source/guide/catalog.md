@@ -24,7 +24,7 @@ Detailed parsing, numerical and orchestration references belong to their upstrea
 ## Understand what a method changes
 
 An **operator** implements a numerical operation. A **node** places it in the
-workflow. A **controller** manages its data layout, fit scope and fitted state.
+workflow. nirs4all chooses the rows that it learns from, and saves its fitted state.
 For example, `roles.SNV()` is an operator used as a preprocessing node; wrapping a
 noise operator in `sample_augmentation` gives it training-only semantics.
 Moving the same operator into another container can change the resulting

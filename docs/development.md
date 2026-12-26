@@ -1,10 +1,9 @@
 # Developer documentation map
 
-The published `1.0.0` tag is the release baseline. Start with the
-[public interface contract](source/reference/public_interfaces.md), the
-[V1 migration guide](source/migration/native_v1.md), and the
-[developer guide](source/developer/index.md). Source and executable tests take
-precedence over historical plans.
+Start with the [architecture](source/developer/architecture.md), the
+[public functions](source/api/module_api.md) and the
+[developer guide](source/developer/index.md). Source and tests take precedence
+over old plans.
 
 Private implementation notes, specifications, reviews and AI handoffs are kept
 locally under `docs/_private/`, outside Git and the documentation build. The local

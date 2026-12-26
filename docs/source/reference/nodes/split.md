@@ -212,9 +212,9 @@ pipeline = [
 
 ::::
 
-This requires a `Sample_ID` metadata column and at least three independent groups. Repetition-aware DAG-ML workflows can also infer grouping from the dataset relation; inspect the resulting fold identities rather than assuming a row-level split.
+This requires a `Sample_ID` metadata column and at least three independent groups. A dataset that declares its repetitions keeps them together without `group_by`.
 
-Fold files carry sample IDs, not arbitrary positions after filtering or joins. The assignment CSV format has `sample_id,fold` columns: each unique fold value identifies that cohort's validation samples. Keep IDs stable across loading, exclusion, augmentation and replay. See `tests/integration/pipeline/test_fold_file_loading.py` in the source tree for supported CSV/JSON/YAML cases.
+Fold files carry sample IDs, not arbitrary positions after filtering or joins. The assignment CSV format has `sample_id,fold` columns: each unique fold value identifies that cohort's validation samples. Keep IDs stable across loading, exclusion, augmentation and replay.
 
 A file with one fold and a recipe without choices give a holdout: the model learns from the training rows and the validation rows measure it. When the recipe has choices, such as `_or_` or `_range_`, the validation rows choose the candidate, and the final model learns from all rows of the fold.
 
@@ -250,7 +250,7 @@ X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
 y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = pipeline
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

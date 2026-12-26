@@ -1,129 +1,33 @@
 # Analyzing Results
 
-After running a pipeline, you need to inspect, rank, filter, and visualize predictions to select the best model for deployment. This guide covers the `RunResult` API, store-level queries, and visualization with `PredictionAnalyzer`.
-
-## RunResult API
-
-`nirs4all.run()` returns a `RunResult` object that provides convenient accessors for all prediction data.
-
-### Score Properties
+## The best model
 
 ```python
 result = nirs4all.run(pipeline, dataset)
 
-# Quick access to best model's scores
-result.best_rmse        # Best validation RMSE (regression)
-result.best_r2          # Best validation R2 (regression)
-result.best_accuracy    # Best validation accuracy (classification)
-result.best_score       # Best model's primary test score
-```
-
-These properties look up the best prediction (ranked by validation score) and extract the corresponding metric. They return `float('nan')` if the metric is unavailable.
-
-### Best Prediction
-
-```python
-best = result.best  # Dict with all fields of the best prediction
-
-print(f"Model: {best.get('model_name')}")
-print(f"Preprocessing: {best.get('preprocessings')}")
-print(f"Val score: {best.get('val_score'):.4f}")
-print(f"Test score: {best.get('test_score'):.4f}")
-print(f"Metric: {best.get('metric')}")
-```
-
-### Top N Predictions
-
-```python
-# Top 5 models ranked by validation score (default)
-top5 = result.top(5)
-
-for pred in top5:
-    print(f"{pred.model_name}: val={pred.get('val_score'):.4f}")
-
-# Top 10 ranked by a specific metric
-top10 = result.top(10, rank_metric="rmse", rank_partition="val")
-
-# Top 3 with additional display metrics computed
-top3 = result.top(3, display_metrics=["rmse", "r2", "mae"])
-for pred in top3:
-    print(f"RMSE={pred.get('rmse'):.4f}, R2={pred.get('r2'):.4f}")
-```
-
-### Grouping
-
-You can get the top N predictions **per group** using the `group_by` parameter:
-
-```python
-# Top 3 per dataset
-top_per_ds = result.top(3, group_by="dataset")
-for pred in top_per_ds:
-    ds = pred["group_key"][0]
-    print(f"{ds}: {pred.model_name} - {pred.get('val_score'):.4f}")
-
-# Top 2 per model class (as grouped dict)
-grouped = result.top(2, group_by="model_classname", return_grouped=True)
-for group_key, preds in grouped.items():
-    print(f"\n{group_key[0]}:")
-    for p in preds:
-        print(f"  {p.get('val_score'):.4f}")
-
-# Multi-column grouping
-top_combo = result.top(2, group_by=["dataset", "model_name"])
-```
-
-### Filtering
-
-```python
-# Filter by dataset
-wheat_preds = result.filter(dataset_name="wheat")
-
-# Filter by model name
-pls_preds = result.filter(model_name="PLSRegression")
-
-# Filter by partition
-val_preds = result.filter(partition="val")
-
-# Filter by fold
-fold0_preds = result.filter(fold_id="0")
-
-# Filter by branch
-snv_preds = result.filter(branch_name="snv")
-
-# Combine filters
-filtered = result.filter(
-    dataset_name="wheat",
-    model_name="PLSRegression",
-    partition="val",
-)
-```
-
-### Dataset and Model Discovery
-
-```python
-# List all datasets in the results
-datasets = result.get_datasets()
-print(f"Datasets: {datasets}")
-
-# List all model names
-models = result.get_models()
-print(f"Models: {models}")
-```
-
-### Metadata
-
-```python
-# Total number of predictions
-print(f"Total predictions: {result.num_predictions}")
-
-# Summary string
+result.cv_best_score    # the cross-validation score that chose the model
+result.best_score       # the score of the final model on the test rows, nan without test rows
+result.best_rmse        # also best_r2 and best_accuracy
 print(result.summary())
+
+best = result.best      # the row of the final model
+print(best["model_name"], best["preprocessings"], best["metric"], best["test_score"])
 ```
 
-### Report table
+## The ranking
 
-`result.report()` gives one row for each model of each dataset, the best cross-validation score
-first. See {doc}`/user_guide/scoring_and_refit` for the names of the scores.
+```python
+for row in result.top(5):
+    print(row["model_name"], row["val_score"])
+
+result.top(5, rank_metric="r2")                  # another metric
+result.top(3, group_by="dataset")                # three for each dataset
+result.top(3, score_scope="refit")               # the final models, in the order of the validation score
+```
+
+The validation score ranks, also for the final models. A test score describes the chosen model and never chooses it.
+
+## One row for each model
 
 ```python
 import pandas as pd
@@ -132,172 +36,71 @@ table = pd.DataFrame(result.report())
 print(table[["dataset", "model_name", "cv_score", "test_score"]])
 ```
 
-### Validation
+See {doc}`/user_guide/scoring_and_refit` for the names of the scores.
 
-Check for common issues in the run result:
+## Select rows
 
 ```python
-# Raises ValueError if issues found
-result.validate()
-
-# Check without raising
-report = result.validate(raise_on_failure=False)
-if not report["valid"]:
-    for issue in report["issues"]:
-        print(f"Warning: {issue}")
+result.filter(partition="val", fold_id="fold0")
+result.filter(model_name="PLSRegression", partition="test")
+result.get_models(), result.get_datasets()
+result.per_dataset                               # one result for each dataset
+result.predictions.to_dataframe()                # all rows without their arrays, for pandas
 ```
 
-## Compare the Runs of a Workspace
+| Field | Content |
+| --- | --- |
+| `dataset`, `run_id` | The dataset and the run |
+| `variant_id`, `config_name` | The variant of the recipe |
+| `model_name`, `model_id` | The model, and its step in the recipe |
+| `branch_name` | The branch of the model, or `None` |
+| `preprocessings`, `steps` | The steps before the model, as text such as `SNV>PCA`, and with their parameters |
+| `partition`, `fold_id` | See {doc}`understanding_predictions` |
+| `metric`, `val_score`, `test_score`, `train_score` | The metric of the run and its value on each partition |
+| `scores` | All metrics of each partition |
+| `task_type` | `regression`, `binary_classification` or `multiclass_classification` |
+| `n_samples`, `n_features` | The rows of this partition and the columns of the dataset |
+| `y_true`, `y_pred`, `y_proba` | The measured values, the predictions, and the probabilities in the order of `class_names` |
+| `sample_ids`, `sample_indices` | The names and the numbers of the rows |
 
-The predictions of a workspace have the methods of `result.predictions`, over all its runs:
+Join the rows to your own table with `sample_ids` or `sample_indices`: validation rows come fold by fold.
 
-<!-- docs-test: skip, needs an existing workspace -->
+The parameters that a search found are in `result.tuning_best_params` and `result.searches`.
+
+## Charts
+
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all.visualization import chart
 
-with open_workspace("workspace") as workspace:
-    for run in workspace.find_runs(dataset="wheat"):
+chart("top_models", result, k=10).save("top_models.svg")
+chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
+chart("score_distribution", result, scope="cv").save("scores.png")
+```
+
+{doc}`/user_guide/visualization/prediction_charts` has the other charts and their options.
+
+## Compare the runs of a workspace
+
+```python
+from nirs4all.workspace import get_active_workspace, open_workspace
+
+with open_workspace(get_active_workspace()) as workspace:
+    for run in workspace.find_runs():
         print(run["name"], run["status"], run["completed_at"])
-
     predictions = workspace.predictions()
 
-# The 20 best models of one dataset, ranked by validation score
-top20 = predictions.top(20, dataset="wheat")
-
-# The rows of a partition, with their arrays
-rows = predictions.filter_predictions(dataset="wheat", partition="val")
-y_true, y_pred = rows[0]["y_true"], rows[0]["y_pred"]
-
-# A table for pandas
-summary = predictions.to_dataframe().groupby("model_name")["val_score"].agg(["min", "mean", "count"])
+best_of_all = predictions.top(20)
+table = predictions.to_dataframe()
+table[table["partition"] == "test"].to_csv("test_scores.csv")
 ```
-
-## Prediction Fields Reference
-
-Each row of `result.top()`, `result.filter()` and `result.predictions` has these fields.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `dataset`, `run_id`, `pipeline` | str | The dataset, the run and the recipe |
-| `variant_id`, `config_name` | str | The variant of the recipe |
-| `model_name`, `model_id` | str | The model, and its step in the recipe |
-| `branch_name` | str or None | The branch of the model |
-| `preprocessings` | str | The steps before the model, as `StandardScaler>PCA` |
-| `steps` | list of dict | The same steps with their parameters |
-| `fold_id` | str | The fold: its number, `avg`, `w_avg`, or `final` for the refitted model. The scores by sample end in `_agg` |
-| `partition` | str | `train`, `val` or `test` |
-| `metric` | str | The metric of the scores, as `rmse` |
-| `val_score`, `test_score`, `train_score` | float or None | The score of each partition |
-| `scores` | dict | All the metrics of each partition |
-| `task_type` | str | `regression` or `classification` |
-| `n_samples`, `n_features` | int | The rows of this partition, and the columns of the dataset |
-| `y_true`, `y_pred` | numpy array | The observed and the predicted values |
-| `y_proba` | numpy array | The class probabilities of a classifier. Their columns follow `class_names` |
-| `sample_indices` | list of int | The rows of the dataset |
-
-`load_arrays=False` leaves the arrays out. The parameters that a search found are in
-`result.tuning_best_params` and `result.searches`.
-
-Test rows are in the order of your test data. The `val` and `train` rows of an
-`avg` or `w_avg` entry come fold by fold. Use `sample_indices` to compare them
-with your own targets.
-
-## Visualization with PredictionAnalyzer
-
-`chart` draws the results of a run. {doc}`/user_guide/visualization/prediction_charts` has all its options.
-
-```python
-from nirs4all.visualization import PredictionAnalyzer, chart
-
-chart("top_models", result, k=10).save("figures/top_models.svg")       # The best models
-chart("confusion_matrix", result).save("figures/confusion.svg")        # For classification
-chart("score_distribution", result, scope="cv").save("figures/scores.png")
-chart("score_heatmap", result, x="model", y="steps").save("figures/heatmap.svg")
-```
-
-`PredictionAnalyzer` has the candlestick and branch charts:
-
-```python
-analyzer = PredictionAnalyzer(result.predictions)
-```
-
-### Candlestick Plot
-
-Distribution of scores per model with quartiles:
-
-```python
-fig = analyzer.plot_candlestick(
-    variable="model_name",
-    display_metric="rmse",
-)
-```
-
-### Branch Comparison
-
-For branching pipelines, compare performance across branches:
-
-```python
-fig = analyzer.plot_branch_comparison(
-    rank_metric="rmse",
-)
-
-fig = analyzer.plot_branch_boxplot(
-    rank_metric="rmse",
-)
-```
-
-### Aggregation
-
-When your dataset has multiple measurements per sample (e.g., 4 spectra per sample ID), you can aggregate predictions before visualization:
-
-```python
-chart("top_models", result, by_repetition="sample_id", repetition_method="mean")
-
-analyzer = PredictionAnalyzer(
-    result.predictions,
-    default_aggregate="sample_id",
-    default_aggregate_method="mean",
-)
-```
-
-### Saving Charts
-
-`chart(...).save(path)` writes an SVG or PNG file. The figures of `PredictionAnalyzer` stay in memory by default. Save
-them with an `output_dir` or `save=True`:
-
-```python
-analyzer = PredictionAnalyzer(
-    result.predictions,
-    output_dir="workspace/figures",
-)
-fig = analyzer.plot_candlestick("model_name")
-# Saved to workspace/figures/...
-```
-
-## Exporting Prediction Data
-
-`to_dataframe` gives a table with one row per model, fold and partition:
-
-<!-- docs-test: skip, needs an existing workspace -->
-```python
-from nirs4all.workspace import open_workspace
-
-with open_workspace("workspace") as workspace:
-    table = workspace.predictions().to_dataframe()
-table.to_csv("all_predictions.csv")
-table[table["partition"] == "test"].to_csv("test_results.csv")
-```
-
-The table holds scores and descriptions. `filter_predictions` gives the predicted values.
 
 ## See Also
 
-- [Understanding Predictions](understanding_predictions.md) -- Core concepts (chains, partitions, scores)
-- [Exporting Models](exporting_models.md) -- Export the best model for deployment
-- {doc}`/reference/predictions_api` -- Full API reference for PredictionResultsList
+- {doc}`understanding_predictions` - Partitions, folds and scores
+- {doc}`exporting_models` - Write a model to a file
+- {doc}`/reference/predictions_api` - All fields and methods
 
 ```{seealso}
-**Related Examples:**
-- [U04: Visualization](../../../examples/user/01_getting_started/U04_visualization.py) - PredictionAnalyzer methods and visualization options
-- [U02: Basic Regression](../../../examples/user/01_getting_started/U02_basic_regression.py) - Result analysis in complete workflow
+- [U02: Basic Regression](../../../examples/user/01_getting_started/U02_basic_regression.py)
+- [U04: Visualization](../../../examples/user/01_getting_started/U04_visualization.py)
 ```

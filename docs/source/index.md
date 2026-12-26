@@ -53,7 +53,7 @@ Previous Python guides, concepts, examples, developer documentation and detailed
 | Inspect results and saved workspaces | {doc}`guide/results` |
 | Save fitted state and predict in another process or language | {doc}`guide/deployment` |
 | Choose a language interface | {doc}`guide/languages` |
-| Contribute a controller, reader or binding | {doc}`guide/contributing` |
+| Contribute an operator, reader or binding | {doc}`guide/contributing` |
 | Check exact API names and options | {doc}`guide/reference` |
 
 ```{toctree}

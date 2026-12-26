@@ -34,7 +34,6 @@ from nirs4all.operators.models.tensorflow.nicon import nicon
 import nirs4all
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         roles.SNV(),
@@ -96,11 +95,8 @@ pipeline = [
 ]
 ```
 
-With `engine="dag-ml"`, the built-in neural factories and directly supplied
-PyTorch, Keras, or Flax models use the Python framework controllers for training
-and `.n4a` replay. PyTorch convolutional models receive their recorded
-channel-first input layout on replay. Multi-target regression predictions retain
-all output columns; class selection applies only to classification tasks.
+A model of PyTorch, Keras or Flax works in the same way: give the object or its factory. Its
+`.n4a` file holds the trained weights.
 
 ## Model Configuration
 
@@ -159,16 +155,9 @@ optimizer counted steps, also after `keras.models.load_model`. It cannot see
 this for a network that has only received weights (`set_weights`,
 `load_weights`).
 
-For TensorFlow pipelines, `custom_callbacks` and `cyclic_lr` are not currently
-portable training controls. A public legacy run serializes custom callback
-instances as strings, so Keras rejects them before fitting. With current Keras
-3, the legacy cyclic-rate callback runs but cannot assign its learning rate;
-the optimizer keeps its initial rate. DAG-ML rejects both controls explicitly.
-
-JSON callback settings such as `early_stopping`, `reduce_lr_on_plateau`,
-`reduce_lr_on_plateau_params`, and `best_model_memory` work in both the legacy
-and DAG-ML TensorFlow training paths. They apply to each CV fit and the final
-refit.
+For TensorFlow, `early_stopping`, `reduce_lr_on_plateau`, `reduce_lr_on_plateau_params` and
+`best_model_memory` control the training of each fold and of the final model. `custom_callbacks`
+and `cyclic_lr` are refused.
 
 ### Networks for classes
 
@@ -409,26 +398,16 @@ for pred in result.top(5):
 ### Cross-Framework Benchmark
 
 ```python
-from nirs4all.utils.backend import TF_AVAILABLE, TORCH_AVAILABLE, JAX_AVAILABLE
+from nirs4all.utils.backend import is_available
 
-results = {}
-
-if TF_AVAILABLE:
-    from nirs4all.operators.models.tensorflow.nicon import nicon as nicon_tf
-    # Run TensorFlow pipeline...
-
-if TORCH_AVAILABLE:
-    from nirs4all.operators.models.pytorch.nicon import nicon as nicon_pt
-    # Run PyTorch pipeline...
-
-if JAX_AVAILABLE:
-    from nirs4all.operators.models.jax.nicon import nicon as nicon_jax
-    # Run JAX pipeline...
+for library in ("tensorflow", "torch", "jax"):
+    if is_available(library):
+        print(f"{library} is installed")
 ```
 
 ## Hyperparameter Tuning for Neural Networks
 
-Use Optuna integration for automated architecture search:
+`finetune_params` also searches the architecture:
 
 ```python
 {

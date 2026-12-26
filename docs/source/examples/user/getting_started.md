@@ -64,8 +64,8 @@ print(f"Best RMSE: {result.best_rmse:.4f}")
 print(f"Best R²: {result.best_r2:.4f}")
 
 # Explore top predictions
-for pred in result.top(n=3, display_metrics=['rmse', 'r2']):
-    print(f"{pred['model_name']}: RMSE={pred['rmse']:.4f}, R²={pred['r2']:.4f}")
+for pred in result.top(n=3):
+    print(f"{pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
 ```
 
 ### The RunResult Object
@@ -74,7 +74,7 @@ The `result` object provides convenient accessors:
 
 | Accessor | Description |
 |----------|-------------|
-| `result.best_score` | Best model's primary score (MSE by default) |
+| `result.best_score` | Best model's primary score (RMSE for a regression) |
 | `result.best_rmse` | Best model's RMSE |
 | `result.best_r2` | Best model's R² |
 | `result.best` | Best prediction entry as a dictionary |
@@ -87,16 +87,16 @@ Each prediction returned by `result.top()` or `result.best` is a dictionary with
 
 ```python
 # Get top predictions
-for pred in result.top(n=3, display_metrics=['rmse', 'r2']):
+for pred in result.top(n=3):
     # Core identification
     print(f"Model: {pred['model_name']}")
     print(f"Dataset: {pred['dataset']}")
     print(f"Fold: {pred['fold_id']}")
     print(f"Preprocessing: {pred.get('preprocessings', 'none')}")
 
-    # Metrics (available when using display_metrics)
-    print(f"RMSE: {pred['rmse']:.4f}")
-    print(f"R²: {pred['r2']:.4f}")
+    # Metrics of the validation
+    print(f"RMSE: {pred['scores']['val']['rmse']:.4f}")
+    print(f"R²: {pred['scores']['val']['r2']:.4f}")
 
     # Scores by partition (primary metric)
     print(f"Train: {pred['train_score']:.6f}")
@@ -112,23 +112,22 @@ for pred in result.top(n=3, display_metrics=['rmse', 'r2']):
 | Field | Description |
 |-------|-------------|
 | `model_name` | Name of the model (e.g., "PLSRegression") |
-| `model_classname` | Class name of the model |
 | `dataset` | Dataset used for training |
 | `fold_id` | Cross-validation fold index |
 | `preprocessings` | Preprocessing steps applied |
 | `train_score` | Training score (primary metric) |
 | `val_score` | Validation score (primary metric) |
 | `test_score` | Test score (primary metric) |
-| `rmse`, `r2` | RMSE and R² (when using `display_metrics`) |
+| `scores` | All metrics by partition, for example `scores['test']['r2']` |
 | `n_samples`, `n_features` | Data shape information |
 | `task_type` | 'regression' or 'classification' |
-| `metric` | Primary metric name (e.g., 'mse') |
+| `metric` | Primary metric name (e.g., 'rmse') |
 
 ### Tips for Beginners
 
 1. **Start simple**: Begin with a basic pipeline and add complexity gradually
 2. **Use verbose=1**: See what's happening during training
-3. **Check top models**: Use `result.top(n=5, display_metrics=['rmse', 'r2'])` to compare performance
+3. **Check top models**: Use `result.top(n=5)` to compare performance
 4. **Explore predictions**: Each prediction entry contains detailed metrics and metadata
 
 ---
@@ -143,7 +142,7 @@ for pred in result.top(n=3, display_metrics=['rmse', 'r2']):
 
 - NIRS-specific preprocessing (SNV, Detrend, Derivatives, Gaussian)
 - Feature augmentation to explore preprocessing combinations
-- Using `PredictionAnalyzer` for result visualization
+- Charts of the results
 - Comparing models with different `n_components`
 
 ### NIRS Preprocessing Options
@@ -189,7 +188,7 @@ pipeline = [
 ### Visualization
 
 ```python
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
 
 # Compare top K models
 chart("top_models", result, k=3).save("top_models.svg")
@@ -198,7 +197,7 @@ chart("top_models", result, k=3).save("top_models.svg")
 chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
 
 # Performance distribution
-PredictionAnalyzer(result.predictions).plot_candlestick(variable="model_name")
+chart("score_distribution", result, scope="cv").save("scores.svg")
 ```
 
 ---
@@ -291,20 +290,8 @@ Create 2D comparisons between any two variables:
 # Model vs preprocessing
 chart("score_heatmap", result, x="model", y="steps")
 
-# Model vs dataset
-chart("score_heatmap", result, x="model", y="dataset", metric="r2")
-
 # Model vs fold
 chart("score_heatmap", result, x="model", y="fold", scope="cv")
-```
-
-#### Candlestick Charts
-
-Show performance distribution per category:
-
-```python
-analyzer.plot_candlestick(variable="model_name", display_metric='rmse')
-analyzer.plot_candlestick(variable="dataset_name", display_metric='r2')
 ```
 
 #### Score Distributions

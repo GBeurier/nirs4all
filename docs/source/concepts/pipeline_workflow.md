@@ -1,221 +1,55 @@
 # Pipeline Workflow
 
-The workflow layer turns **intent** into **controlled execution**. It takes your pipeline definition and datasets, expands variants from generators, executes steps with context-aware controller logic, and records outputs in a reproducible store.
-
-## Workflow Mission
-
-Transform a high-level pipeline definition into:
-1. **Expanded variants** from generators (`_or_`, `_range_`)
-2. **Controlled execution** with context-aware step logic
-3. **Traceable outputs** with fold/partition/branch context
-4. **Durable persistence** in workspace store
-
-## Primary Execution Stack
-
-`nirs4all.run()` checks the pipeline, dataset and requested profile before training.
-The general DAG profile handles supported Python pipelines. The native profile
-accepts specific portable contracts. Missing capabilities produce errors.
-
-| Component | Role |
-| --- | --- |
-| `nirs4all.api.run_selection` | Selects the execution profile before fitting |
-| `nirs4all.pipeline.dagml.public_batch` | Dispatches general pipeline and dataset combinations |
-| DAG-ML | Schedules folds, evaluates variants and records selection |
-| Methods or a host controller | Fits and applies the requested operations in the assigned scope |
-| `RunResult` | Exposes general DAG predictions and supported export operations |
-
-## End-to-End Training Flow
-
-A general DAG run with cross-validation and a final refit follows this sequence.
+This page follows a recipe from `nirs4all.run` to the result.
 
 ```mermaid
 sequenceDiagram
-    participant U as User
-    participant A as nirs4all.run
-    participant D as DAG-ML
-    participant C as Controller
-    U->>A: Pipeline and dataset
-    A->>D: Supported training request
-    loop Each candidate and fold
-        D->>C: Fit on training IDs and predict validation IDs
-        C-->>D: Predictions
+    participant U as You
+    participant C as Core
+    participant O as Operators
+    U->>C: recipe and dataset
+    C->>C: read the recipe, write its variants, check them
+    loop Each variant and each fold
+        C->>O: fit on the training rows of the fold
+        O-->>C: predictions of the validation rows
     end
-    D->>D: Score and select
-    D->>C: Refit the winner on all training IDs
-    C-->>D: Fitted state
-    D-->>A: Training result
-    A-->>U: RunResult
+    C->>C: score the variants and select one
+    C->>O: fit the selected variant on all training rows
+    C-->>U: RunResult
 ```
 
-## Pipeline Normalization Phase
+The operators of `n4m` run in the Methods library. Those of Python libraries, such as
+scikit-learn, run in your Python process. {doc}`/developer/architecture` says which package does what.
 
-Before execution, `PipelineConfigs` normalizes your pipeline definition. It accepts:
-- Lists of step objects
-- Dicts with pipeline keys
-- JSON/YAML file paths
+## 1. The recipe becomes variants
 
-**Generator expansion** happens here:
-- `_or_` (variant alternatives) → multiple pipeline configs
-- `_range_` (parameter sweeps) → grid of parameter values
-
-Each expanded variant receives a generated identity.
-
-::::{admonition} Example
-:class: note
+A recipe is a list of steps, a dictionary with the key `pipeline`, or the path of a JSON or YAML file.
+The generators, such as `_or_` and `_range_`, give one variant for each choice:
 
 ```python
 from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
+
 pipeline = [
     {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend()]},
     {"model": PLSRegression, "n_components": {"_range_": [5, 15, 5]}},
 ]
-
-# Expands to 9 variants:
-# SNV + PLS(5), SNV + PLS(10), SNV + PLS(15)
-# MSC + PLS(5), MSC + PLS(10), MSC + PLS(15)
-# Detrend + PLS(5), Detrend + PLS(10), Detrend + PLS(15)
-```
-::::
-
-## Dataset Normalization Phase
-
-Dataset inputs are normalized via `DatasetConfigs`, which handles:
-- Path-based loading (`"sample_data/regression.yaml"`)
-- Config parsing (dicts with loader settings)
-- Direct `SpectroDataset` instances
-
-## Orchestration Topology
-
-For general batch input the SDK pairs each pipeline entry with each dataset.
-Three datasets and twenty independent entries give sixty combinations.
-DAG-ML can also evaluate multiple variants within one request.
-
-## Context Initialization
-
-```{note}
-The following context, step processing and priority rules describe the Python
-controller registry. They are useful for reading controller code and older
-workflows. Registering a keyword alone does not enable it in a DAG request.
+# 9 variants: 3 transforms x 3 numbers of components
 ```
 
-The executor initializes an `ExecutionContext` containing:
+Core reads the whole recipe before the first fit. A recipe that it cannot run is refused with the key
+and the reason.
 
-| Component | Purpose |
-| --- | --- |
-| **DataSelector** | Immutable data selection parameters (partition, processing, layout, etc.) |
-| **PipelineState** | Mutable state (current step number, y_processing name, execution mode) |
-| **StepMetadata** | Controller coordination data (keyword, operator type) |
-| **Custom dict** | Controller-specific state (e.g., branch paths) |
-| **Aggregate column** | For prediction aggregation policy |
+A list of recipes with a list of datasets runs every pair. Three datasets and twenty recipes give
+sixty pairs.
 
-## RuntimeContext Role
+## 2. The folds
 
-`RuntimeContext` is the **infrastructure context**. It carries runtime services rather than data state:
+The splitter of the recipe gives the validation rows of each fold. In each fold, every step that learns
+something, such as a scaler, a PCA or a filter, learns from the training rows of this fold only. Copies made
+by `sample_augmentation` train with their original row, and never validate.
 
-| Service | Purpose |
-| --- | --- |
-| `store` | Stored runs of the Python engine |
-| `artifact_registry` | Artifact management during training |
-| `artifact_loader` / `artifact_provider` | For predict/explain modes |
-| `step_runner` | For executing sub-steps (e.g., inside branches) |
-| `run_id`, `pipeline_id`, `pipeline_uid`, `pipeline_name` | Identifiers |
-| `trace_recorder` | Recording execution traces |
-| `cache_config` / `step_cache` | Step-level caching |
-| `retrain_config` | Retrain mode control |
-| `phase` | Current execution phase (`CV` or `REFIT`) |
-
-This separates **data semantics** from **infrastructure wiring**.
-
-## Step Processing Pipeline
-
-Each step goes through three mini-phases:
-
-1. **Parse** — convert syntax into `ParsedStep`
-2. **Route** — select the best matching controller by priority
-3. **Execute** — apply controller logic with context and dataset
-
-::::{admonition} Example: Transform Step
-:class: note
-
-```python
-# Pipeline definition
-pipeline = [MinMaxScaler()]
-
-# Step processing:
-# 1. Parse: MinMaxScaler() → ParsedStep(operator=MinMaxScaler(), keyword=None)
-# 2. Route: Check all controllers → TransformerMixinController matches (priority 10)
-# 3. Execute: Controller calls fit_transform on training data, stores artifact
-```
-::::
-
-## Keyword Semantics
-
-Pipeline **keywords** influence controller matching. Key keywords:
-
-| Keyword | Purpose |
-| --- | --- |
-| `model` | Define model step |
-| `y_processing` | Target scaling |
-| `tag` | Mark samples (non-removal) |
-| `exclude` | Exclude samples from training |
-| `branch` | Parallel/separation branches |
-| `merge` | Combine branch outputs |
-| `_or_` | Generator for variant alternatives |
-| `_range_` | Parameter sweep generator |
-
-Additional internal keywords: `feature_augmentation`, `sample_augmentation`, `auto_transfer_preproc`, `concat_transform`.
-
-## Controller Routing Logic
-
-Routing is simple and deterministic:
-
-1. Evaluate all registered controllers
-2. Keep those whose `matches()` returns `True`
-3. Sort by numeric `priority` (lower wins)
-4. Instantiate the first match
-
-::::{admonition} Priority Strategy
-:class: tip
-
-Lower priority values win earlier. Use low priority for specific behaviors and higher priority for generic ones.
-
-**Example**: `TensorFlowModelController` (priority 4) wins over `SklearnModelController` (priority 6) for TensorFlow objects.
-::::
-
-## Execution Modes
-
-NIRS4ALL supports four execution modes:
-
-### Train Mode
-
-The richest lifecycle:
-- Split controllers define folds
-- Transform controllers fit and transform
-- Model controllers train and score
-- Predictions are stored with fold/partition context
-- Traces capture step-level artifact references
-
-### Predict Mode
-
-Replays persisted artifacts:
-- Training-only steps are skipped
-- Controllers load stored artifacts
-- Transformations replay in pipeline order
-- Model artifacts generate final predictions
-
-### Explain Mode
-
-Resembles predict mode but:
-- Collects explanation artifacts (SHAP values)
-- Generates SHAP charts
-- Returns feature importance
-
-### Refit Mode
-
-Retrains the winning configuration:
-- Runs after CV evaluation
-- Trains on full training partition (excluding holdout/test)
-- Produces deployment-ready final model
+Without a splitter, Core makes two folds and says so.
 
 ## Out-of-Fold (OOF) Training and Prediction Lifecycle
 
@@ -235,13 +69,7 @@ flowchart TD
     H --> I[Ranking, diagnostics, stacking features]
 ```
 
-**The OOF contract:**
-- Each row linked to sample identity
-- Fold identity persisted for auditability
-- Partition and branch context retained
-- Model/preprocessing signatures retained
-
-This allows:
+Each prediction keeps the name of its sample, its fold, its branch and its variant. This allows:
 - Fair variant comparison (no leakage)
 - Leak-safe meta-model features (for stacking)
 - Fold-specific instability diagnosis
@@ -260,169 +88,62 @@ When building a meta-model (stacking), base model predictions for meta-model tra
 - Honest generalization
 ::::
 
-## CV-to-Refit Lifecycle Pattern
+## 3. The selection
 
-A robust production pattern: **train across folds first, then retrain the winner on full training data**.
+Core ranks the variants on the pooled out-of-fold predictions. The test rows never take part. When some variants
+fail, the best one is chosen among the others, and a warning says how many failed.
 
-```mermaid
-sequenceDiagram
-    participant O as DAG-ML
-    participant CV as CV Execution
-    participant S as Selector/Ranker
-    participant R as Refit Executor
-    participant W as Workspace
+## 4. The final model
 
-    O->>CV: run all candidates on folds
-    CV->>W: store fold metrics + OOF predictions
-    CV-->>S: candidate score table
-    S-->>R: winner config id
-    R->>R: train winner on full training partition
-    R->>W: store refit artifact and deployment chain
-    W-->>O: both CV history and final model available
-```
+The selected variant is fitted once more, on all the training rows. This is the model that predicts the test
+rows, and the model of the `.n4a` file. The models of the folds are not kept. `refit=False` stops
+before this step: the run then gives scores, and no model.
 
-**Lifecycle steps:**
+- The cross-validation says which variant is better.
+- The final model is the one to use.
 
-1. **Phase A**: Run candidate pipelines with fold-based evaluation. Persist fold metrics and OOF predictions. Fold models are not saved.
-2. **Phase B**: Rank candidates by the pooled out-of-fold score. Select the winner with deterministic tie-break rules.
-3. **Phase C**: Refit only the winning configuration on the full training partition (excluding holdout/test).
-4. **Phase D**: Save the refitted model as the chain to export and replay, next to the CV scores and predictions.
+## 5. The result and the workspace
 
-**Why this matters:**
+`run` returns a {doc}`RunResult </user_guide/predictions/analyzing_results>` with one row for each model, variant, branch
+and fold. The workspace keeps the scores, the predictions and the final model:
+see {doc}`workspace_intro`.
 
-- **CV** answers model-selection quality
-- **Refit** answers deployment-readiness
+## Branches and merges
 
-Conflating them creates either under-trained deployment artifacts or biased selection.
+A branch step is one of two families:
 
-## Retrain and Transfer Workflow
-
-Retrain uses a **source model/chain** plus **new data**. Modes include:
-
-- **Full retrain** — retrain all steps from scratch
-- **Transfer-style reuse** — freeze preprocessing, retrain model
-
-For a supported captured Python predictor, use `nirs4all.retrain(..., engine="dag-ml")`.
-Continuing from model weights with `mode="finetune"` is unsupported.
-
-## Branching Workflow
-
-Branching enables **parallel subflows** in two families:
-
-### Duplication Branches
-
-All samples go to each branch (parallel preprocessing/modeling):
+- Every branch reads all the samples. Use it to compare chains, or to join them.
+- Each branch reads its own samples (`by_metadata`, `by_tag`, `by_filter`) or its own source (`by_source`).
 
 ```python
 from n4m import roles
-{"branch": [
-    [roles.SNV(), PLSRegression(10)],
-    [roles.MSC(), RandomForestRegressor()],
-]}
+from sklearn.ensemble import RandomForestRegressor
+
+every_sample = {"branch": [[roles.SNV(), PLSRegression(10)], [roles.MSC(), RandomForestRegressor()]]}
+one_site_each = [{"branch": {"by_metadata": "site", "steps": [roles.SNV(), PLSRegression(10)]}}, {"merge": "concat"}]
 ```
 
-**Use case**: Compare preprocessing chains, then merge for ranking.
-
-### Separation Branches
-
-Samples are partitioned across branches (by metadata):
-
-```python
-{"branch": {"by_metadata": "site", "steps": [roles.SNV(), PLSRegression(10)]}},
-{"merge": "concat"},
-```
-
-**Use case**: Subgroup-specific models (e.g., one model per site).
-
-Branch context is tracked in the execution context and becomes important for artifact and prediction resolution.
-
-## Merge Workflow
-
-Merge operations reconcile **branch outputs**. Strategies:
-
-| Strategy | Use case | Branch type |
+| `merge` | Use | Branches |
 | --- | --- | --- |
-| `predictions` | Use OOF predictions as stacking features | Duplication branches |
-| `features` | Use transformed features from branches | Duplication branches |
-| `concat` | Reassemble samples in original order | Separation branches |
+| `predictions` | The next model learns from the out-of-fold predictions | Every sample |
+| `features` | The next model reads the columns of all branches | Every sample |
+| `concat` | The rows of the branches come back in their order | Own samples |
 
-Merge logic must handle asymmetry (shape differences, model availability differences). Merging is one of the highest-complexity areas.
+{doc}`branching_and_merging` explains both.
 
-## Feature Augmentation Workflow
+## Use the model later
 
-Feature augmentation orchestrates **repeated preprocessing operations** in `extend`, `add`, or `replace` modes.
-
-- **Extend**: Add new processing chains (grow 3D array)
-- **Add**: Add derived features to existing processing
-- **Replace**: Overwrite existing processing
-
-This changes processing growth patterns and directly influences memory footprint.
-
-## Sample Augmentation Workflow
-
-Sample augmentation generates **synthetic variants** in:
-
-- **Standard count mode**: Fixed number of augmented samples per base sample
-- **Balancing-aware mode**: Based on labels or metadata (e.g., oversample minority class)
-
-Especially useful for imbalanced classification.
-
-## Trace and Chain Lifecycle
-
-**Execution trace** captures step outcomes and artifacts. The **chain builder** converts trace data into replayable chains containing:
-
-- Ordered steps
-- Model step index
-- Fold artifact references
-- Shared preprocessing references
-- Branch/source metadata
-
-Chains are **first-class deployment and replay units**.
-
-## Prediction Persistence Workflow
-
-Prediction rows are persisted with rich metadata:
-
-- `dataset_name`, `pipeline_id`, `pipeline_uid`, `pipeline_name`
-- `fold_id`, `partition`
-- `branch_id`, `branch_name`
-- `model_class`, `preprocessing_signature`
-- Scalar metrics (`rmse`, `r2`, `accuracy`, etc.)
-
-Array payloads (`y_true`, `y_pred`, `y_proba`) are stored in a dedicated array table.
-
-This split keeps scalar query paths efficient while preserving detailed replay capability.
-
-## Workflow State Transitions
-
-```mermaid
-stateDiagram-v2
-    [*] --> Normalized
-    Normalized --> RunningVariants
-    RunningVariants --> RunningSteps
-    RunningSteps --> Persisting
-    Persisting --> Completed
-    RunningSteps --> Failed
-    Persisting --> Failed
-    Failed --> [*]
-    Completed --> [*]
-```
-
-## Workflow Contracts
-
-Key contracts that controllers and the execution engine must uphold:
-
-1. **Step controllers** must return context updates consistently
-2. **Prediction mode** must never assume training-time fitting
-3. **Artifact naming and indexing** must remain deterministic for replay
-4. **Branch and fold semantics** must be preserved through persistence
-5. **Run metadata** must reflect actual execution conditions
+| Function | What it does |
+| --- | --- |
+| `nirs4all.predict` | Applies the fitted steps and the model to new rows. Nothing learns. |
+| `nirs4all.explain` | Gives the effect of each wavelength on the predictions |
+| `nirs4all.retrain(..., mode="full")` | Fits the selected recipe on new data |
+| `nirs4all.retrain(..., mode="transfer")` | Keeps the fitted transforms, and fits the model on new data |
 
 ## Next Steps
 
 Now that you understand how pipelines execute, explore:
 
-- **[Controllers Intro](../developer/controllers_intro.md)** — Learn how to extend execution behavior
 - **[Workspace Intro](workspace_intro.md)** — See how results are persisted
 - **[Data Workflow](data_workflow.md)** — Review how data flows through execution
 
@@ -430,6 +151,5 @@ Now that you understand how pipelines execute, explore:
 **Related Examples:**
 - [U01: Multi-Model](../../examples/user/04_models/U01_multi_model.py) - Generator syntax with `_or_` for model comparison
 - [D01: Generator Syntax](../../examples/developer/02_generators/D01_generator_syntax.py) - Complete generator syntax reference
-- [D02: Generator Advanced](../../examples/developer/02_generators/D02_generator_advanced.py) - Advanced generators with constraints
 - [D01: Branching Basics](../../examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Pipeline branching and merging
 ```

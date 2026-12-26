@@ -87,34 +87,25 @@ The name of a base model is its `name`, or its class when it has none.
 `nirs4all.operators.models.selection`. To select among the models of one branch,
 see [Pattern 2](#pattern-2-top-k-selection).
 
-### Coverage Strategies
+### The rows that the meta-model learns from
 
-The meta-model never learns from a missing prediction. DAG-ML computes the out-of-fold predictions of the base models with inner folds, which cover every row that the meta-model learns from. It drops no row and fills no value.
+The meta-model never learns from a missing prediction. The out-of-fold predictions of the base models come from inner folds, which cover every row that the meta-model learns from.
 
 There are always two inner folds, whatever the splitter of the recipe. The rows go to them in turn, by class for a classification, in the order of their row numbers sorted as text (0, 1, 10, 11, ...). They keep repetitions and groups together. If you declare the folds yourself, for example one plant in each fold, the outer score is right: no base model sees the plant that it predicts. But the inner folds mix the plants, so the meta-model weighs the base models for known plants. To separate the plants there too, name their column: `{"split": PredefinedSplit(folds), "group_by": "plant"}`.
 
-The outer folds can still leave training rows without validation. `ShuffleSplit(n_splits=5, test_size=0.2)` validates about two thirds of them. The cross-validation score then covers only these rows. The coverage strategy decides whether the run accepts this:
+The outer folds can still leave training rows without validation. `ShuffleSplit(n_splits=5, test_size=0.2)` validates about two thirds of them, and the cross-validation score then covers only these rows. Use a k-fold splitter to validate every row.
 
-| Strategy | Training rows that no outer fold validates |
-|----------|----------|
-| `CoverageStrategy.STRICT` (default) | Accepted, without a message |
-| `DROP_INCOMPLETE`, `IMPUTE_ZERO`, `IMPUTE_MEAN`, `IMPUTE_FOLD_MEAN` | The run stops when the validated share of the training rows is below `min_coverage_ratio` |
+On new samples, the meta-model reads the predictions of the base models fitted on all the training rows.
 
-These names describe an older method, and are kept for existing recipes. The last four strategies give the same numbers as `STRICT` when the run is accepted. To require that every training row is validated, use `DROP_INCOMPLETE` with `min_coverage_ratio=1.0`, or use a k-fold splitter.
+### Branches
 
-A `MetaModel` placed after `{"merge": "predictions"}` reads every branch, so `BranchScope.CURRENT_ONLY` and `BranchScope.ALL_BRANCHES` give the same result there. The run refuses other coverage strategies, test aggregations, `source_models` and `use_proba` in this form.
+A `MetaModel` at the end of a branch reads the models of its branch. After the branch step, it reads the models of every branch, and needs `BranchScope.ALL_BRANCHES`:
 
-### Test Aggregation
+```python
+from nirs4all.operators.models import BranchScope, MetaModel, StackingConfig
 
-The final meta-model learns from the out-of-fold predictions. On new samples, it reads the predictions of base models. This option selects these base models:
-
-| Enum | Base models used on the test set |
-|------|----------|
-| `TestAggregation.MEAN` (default) | Each base model is refitted on all training rows |
-| `TestAggregation.WEIGHTED_MEAN` | The fold models, averaged with weights from their validation scores |
-| `TestAggregation.BEST_FOLD` | The fold model with the best validation score |
-
-`MEAN` does not average the fold models, despite its name. No option gives their simple average.
+meta = MetaModel(Ridge(), stacking_config=StackingConfig(branch_scope=BranchScope.ALL_BRANCHES))
+```
 
 ## Configuration Reference
 
@@ -132,14 +123,11 @@ MetaModel(
 ### StackingConfig Parameters
 
 ```python
-from nirs4all.operators.models import StackingConfig, CoverageStrategy, TestAggregation, BranchScope
+from nirs4all.operators.models import BranchScope, StackingConfig
 
 config = StackingConfig(
-    coverage_strategy=CoverageStrategy.STRICT,    # Whether to check the outer coverage
-    test_aggregation=TestAggregation.MEAN,        # Base models for the test set
-    branch_scope=BranchScope.CURRENT_ONLY,        # ALL_BRANCHES is accepted after a merge
-    min_coverage_ratio=1.0,                       # Minimum validated share (not with STRICT)
-    allow_no_cv=False,                            # Accept a pipeline without a splitter
+    branch_scope=BranchScope.CURRENT_ONLY,  # The branches that the stack reads
+    allow_meta_sources=True,                # Whether a stack reads the stacks before it
 )
 ```
 
@@ -188,29 +176,7 @@ pipeline = [
 Without a `metric`, `select` ranks regressors by RMSE and classifiers by
 balanced accuracy.
 
-### Pattern 3: Minimum Coverage
-
-Stop the run when the outer folds validate less than 80% of the training rows:
-
-```python
-from nirs4all.operators.models import StackingConfig, CoverageStrategy, TestAggregation
-
-config = StackingConfig(
-    coverage_strategy=CoverageStrategy.DROP_INCOMPLETE,  # Check the outer coverage
-    test_aggregation=TestAggregation.WEIGHTED_MEAN,      # Weight by performance
-    min_coverage_ratio=0.8,                              # At least 80% validated
-)
-
-pipeline = [
-    MinMaxScaler(),
-    KFold(n_splits=5, shuffle=True, random_state=42),
-    PLSRegression(n_components=5),
-    RandomForestRegressor(n_estimators=50),
-    {"model": MetaModel(model=Ridge(), stacking_config=config)},
-]
-```
-
-### Pattern 4: Branch Stacking
+### Pattern 3: Branch Stacking
 
 Stack models from preprocessing branches:
 
@@ -283,8 +249,6 @@ pipeline = [
 ```
 
 With two classes, each base model gives one column, the probability of the second class. With three classes or more, it gives one column for each class. These are the columns of scikit-learn's `StackingClassifier`.
-
-`TestAggregation.WEIGHTED_MEAN` averages the outputs of the fold models. With three classes or more, it needs `use_proba=True` and base models with `predict_proba`. The run is refused otherwise, because the average of class numbers is not a class.
 
 With `use_proba=False`, each base model gives one column, the number of the predicted class in the sorted class names. With three classes or more, a linear last model reads these numbers as an order, so its result depends on the names. Prefer `use_proba=True`.
 
@@ -376,59 +340,20 @@ class MetaModel:
     use_proba : bool
         For classification: use probabilities instead of predictions
     stacking_config : StackingConfig
-        Configuration for coverage and aggregation strategies
+        The branches and the stacks that this one reads
     """
 ```
 
 ### StackingConfig
 
-```python
-@dataclass
-class StackingConfig:
-    """
-    Configuration for meta-model stacking behavior.
-
-    Attributes
-    ----------
-    coverage_strategy : CoverageStrategy
-        Whether to check the share of rows that the outer folds validate
-    test_aggregation : TestAggregation
-        Which base models give the test features
-    branch_scope : BranchScope
-        CURRENT_ONLY, or ALL_BRANCHES after {"merge": "predictions"}
-    min_coverage_ratio : float
-        Minimum share of training rows validated by the outer folds
-        (0.0-1.0). Keep 1.0 with STRICT, which does not check it.
-    allow_no_cv : bool
-        Accept a pipeline without a cross-validation splitter
-    """
-```
-
-### Enums
-
-```python
-class CoverageStrategy(Enum):
-    STRICT = "strict"                        # No check of the outer coverage
-    DROP_INCOMPLETE = "drop_incomplete"      # These four check min_coverage_ratio
-    IMPUTE_ZERO = "impute_zero"
-    IMPUTE_MEAN = "impute_mean"
-    IMPUTE_FOLD_MEAN = "impute_fold_mean"
-
-class TestAggregation(Enum):
-    MEAN = "mean"                  # Base models refitted on all training rows
-    WEIGHTED_MEAN = "weighted"     # Fold models, weighted by validation scores
-    BEST_FOLD = "best"             # The best fold model only
-
-class BranchScope(Enum):
-    CURRENT_ONLY = "current_only"  # The default, and the only value that a run accepts
-    ALL_BRANCHES = "all_branches"
-    SPECIFIED = "specified"
-```
+| Field | Meaning | Default |
+|-------|---------|---------|
+| `branch_scope` | `CURRENT_ONLY`, or `ALL_BRANCHES` after a branch step | `CURRENT_ONLY` |
+| `allow_meta_sources` | Whether a stack reads the stacks before it | `True` |
 
 ## See Also
 
 - {doc}`branching` - Pipeline branching for preprocessing variations
-- {doc}`writing_pipelines` - General pipeline usage
 - {doc}`/reference/pipeline_syntax` - Complete pipeline syntax reference
 
 ```{seealso}

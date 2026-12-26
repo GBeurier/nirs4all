@@ -110,7 +110,7 @@ Migration guides, common issues, and solutions.
 :link: python/index
 :link-type: doc
 
-Extended Python functions, operators, controllers, and common recipes.
+Python functions, your own operators, and common recipes.
 
 +++
 {bdg-primary}`Advanced`
@@ -121,7 +121,7 @@ Extended Python functions, operators, controllers, and common recipes.
 ## Additional Topics
 
 - {doc}`logging` - Configure logging for debugging and monitoring
-- {doc}`python/index` - Extended Python API, operators, controllers, and recipes
+- {doc}`python/index` - Python functions, your own operators, and recipes
 
 ## See Also
 

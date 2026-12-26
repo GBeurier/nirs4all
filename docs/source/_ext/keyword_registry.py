@@ -10,7 +10,7 @@ from docutils import nodes
 from sphinx.application import Sphinx
 from sphinx.util.docutils import SphinxDirective
 
-from nirs4all import get_keyword_registry, tuning_summary_schema_json
+from nirs4all import get_keyword_registry
 
 
 def _row(texts: list[str], *, literal_first: bool = True) -> nodes.row:
@@ -40,7 +40,7 @@ class KeywordEffectsDirective(SphinxDirective):
 
 
 def write_keyword_registry_static_artifact(app: Sphinx, exception: Exception | None) -> None:
-    """Publish the words of a recipe and the schema of a tuning summary as static files."""
+    """Publish the words of a recipe as a static file."""
 
     if exception is not None:
         return
@@ -48,7 +48,6 @@ def write_keyword_registry_static_artifact(app: Sphinx, exception: Exception | N
     static_dir.mkdir(parents=True, exist_ok=True)
     words = json.dumps(get_keyword_registry(), ensure_ascii=False, indent=2) + "\n"
     (static_dir / "keyword-registry.json").write_text(words, encoding="utf-8")
-    (static_dir / "tuning-summary.schema.json").write_text(tuning_summary_schema_json(indent=2), encoding="utf-8")
 
 
 def setup(app: Sphinx) -> dict[str, Any]:

@@ -1,851 +1,98 @@
-# Module-Level API
-
-The module-level API provides a simplified, ergonomic interface for nirs4all. These functions serve as the primary entry points for most users.
-
-## Overview
+# Functions of nirs4all
 
 ```python
 import nirs4all
 
-# Training
-result = nirs4all.run(pipeline, dataset)
-
-# Prediction
-predictions = nirs4all.predict(result.best, new_data)
-
-# Explanation
-explanations = nirs4all.explain(result.best, new_data)
-
-# Retraining
-new_result = nirs4all.retrain(result.best, new_dataset)
-
-# Session for multiple runs
-with nirs4all.session(verbose=1) as s:
-    result1 = nirs4all.run(pipeline1, data, session=s)
-    result2 = nirs4all.run(pipeline2, data, session=s)
+result = nirs4all.run(pipeline, dataset)                # train
+prediction = nirs4all.predict(result, X_new)            # predict
+explanation = nirs4all.explain(result, X_new, verbose=0)    # explain
+newer = nirs4all.retrain(result, (X_train, y_train))    # train the same recipe on new data
 ```
 
-## Functions
+`nirs4all` is the Python binding of nirs4all Core. Core runs the recipes, and the operators of Python libraries run
+here. A recipe, a dataset or an option that Core does not run raises `nirs4all.UnsupportedRecipe`, and the message says
+what to change.
 
-### nirs4all.run_multimodal()
+## Recipes
 
-Use this explicit Core CPU profile to fit independent native models on
-ordered IO sources. Supply an IO `Dataset` with sample IDs, partitions
-and fold labels, a native pipeline and one policy per source. Keep every
-group and repeated origin in the same partition and fold. For partially
-observed targets a true mask entry means observed. Each supervised model
-uses only its own observed training labels.
+| `pipeline` | Example |
+| --- | --- |
+| A list of steps | `[MinMaxScaler(), KFold(5), PLSRegression(10)]` |
+| A dictionary with this list | `{"pipeline": [...]}` |
+| A JSON or YAML file | `"recipe.yaml"` |
+| A list of recipes | `[recipe_1, recipe_2]`: each recipe runs on each dataset |
 
-Set `N4M_LIBRARY_PATH` as shown in {ref}`native-runtime-setup` before
-running either example. Alternatively, pass `methods_library_path=` to
-both `run_multimodal` and `NativeMultimodal.load` for subsequent prediction.
+{doc}`/reference/pipeline_syntax` describes the steps.
+
+## Datasets
+
+| `dataset` | Example |
+| --- | --- |
+| A folder, or a configuration file | `"sample_data/regression"` |
+| Arrays | `(X, y)`: training rows only |
+| Arrays with a test set | `{"train_x": X, "train_y": y, "test_x": X_test, "test_y": y_test}` |
+| Arrays with metadata | `{"X": X, "y": y, "metadata": {"site": sites}}` |
+| A `SpectroDataset` or a `DatasetConfigs` | `DatasetConfigs("data/", repetition="sample_id")` |
+| A `MultimodalDataset` of `nirs4all_io` | Several sources joined by sample |
+| A list of them | `["wheat/", "corn/"]` |
+
+{doc}`/user_guide/data/loading_data` describes the files.
+
+## Several recipes and datasets
 
 ```python
-import nirs4all
-
-model = nirs4all.run_multimodal(data, pipeline, policies, run_id="run:fruit")
-reports = [outcome["score_set"]["reports"] for outcome in model.outcomes]
-path = model.export("fruit.json")
-loaded = nirs4all.NativeMultimodal.load(path)
-replay = loaded.predict(target_free_data)
-retrained = loaded.retrain(new_training_data, run_id="run:fruit:2")
-```
-
-The JSON export contains the recipe, source contracts and fitted states.
-Provide compatible Methods on each host. Prediction requires the recorded
-source order and no targets. Only the explicit retraining call fits new
-models. The profile returns Core outcomes and replay records. The generic
-`nirs4all.run` estimator route retains its own target and fusion policies.
-
-Run the grouped classification example from the SDK checkout with an
-unused output path. It fits binary and three-class labels with independent
-masks, using spectra and variable-length series. It saves the model and
-predicts twelve new samples after reopening.
-
-```sh
-python examples/user/02_data_handling/U12_multimodal_ragged_series.py --native-classification --output fruit-demo
-```
-
-### nirs4all.fit_native_pipeline()
-
-Run the deliberately narrow, fully-native raw-array training lane. This is the
-portable alternative when the pipeline is one splitter plus one supported model
-and every training and prediction row has a stable identity.
-
-```python
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import KFold
-
-methods_library = "/opt/nirs4all/lib/libn4m.so"
-
-estimator = nirs4all.fit_native_pipeline(
-    [KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
-    X_train,
-    y_train,
-    sample_ids=[f"train-{i}" for i in range(len(X_train))],
-    methods_library_path=methods_library,
-)
-estimator.export_native_archive("model.n4a", archive_id="archive:demo.pls")
-prediction = estimator.predict_with_identity(
-    X_predict,
-    sample_ids=[f"predict-{i}" for i in range(len(X_predict))],
-)
-```
-
-The fit result retains the actual DAG-ML `TrainingResult`, `TrainingOutcome`,
-and Package V2. Export writes Archive V2 from those exact native objects
-without refitting. Unsupported
-pipeline shapes, implicit identities, non-finite arrays, absent native
-capabilities, and non-native probability decoding fail explicitly.
-``methods_library_path`` is an explicit deployment override. With
-``nirs4all[native]``, the compatible library from the installed
-``nirs4all-methods`` wheel is discovered automatically; the route never
-substitutes a Python backend.
-
-### Native full refit and Archive V3
-
-An in-memory `NativeMethodsRunResult` can produce one fresh full-refit child on
-a new, explicitly identified training cohort. The parent Package V2 remains the
-authority for the selected plan; the child Package V3 records only fresh REFIT
-evidence and its artifact. It never re-enters CV or SELECT and never invents a
-score for the new cohort.
-
-```python
-child = nirs4all.retrain(
-    result,
-    {"X": X_target, "y": y_target, "sample_ids": target_ids},
-    mode="full",
-    engine="native",
-)
-child.export("refit.n4a")  # Core Archive V3
-
-with nirs4all.load_session("refit.n4a", engine="native") as loaded:
-    prediction = nirs4all.predict(
-        data={"X": X_predict, "sample_ids": prediction_ids},
-        engine="native",
-        session=loaded,
-    )
-```
-
-This first retrain capability is intentionally narrow: it needs the in-memory,
-attested parent and `mode="full"`. Archive-parent retrain, transfer,
-fine-tuning, host-sidecars and implicit sample identities fail before native
-data execution. Archive V3 supports PREDICT only and carries no conformal
-presentation state.
-
-### Generic n4m role recipes and trained envelopes (version 8)
-
-Every `n4m.roles` estimator or procedure serializes as the language-neutral
-token `"n4m:<catalog method id>"` (with `params` when they differ from the
-native defaults), for example `{"class": "n4m:models.pls.cppls", "params":
-{"n_components": 3}}`. Pipeline JSON/YAML files may use these tokens as steps
-or inside `exclude`, `tag`, `model` and `sample_augmentation`; the R, JS/WASM
-and Rust n4m bindings resolve the same token from the native manifest.
-
-`PortableN4MRolePipeline` (the `nirs4all_core.N4mRolePipeline` wrapper over the
-native Methods role pipeline) fits such a recipe (sample filters, transformers
-and selectors, then one regressor or classifier) and exports every fitted step
-as its native N4ME state. Any n4m binding rebuilds the pipeline from those
-bytes and predicts identically:
-
-```python
-from nirs4all.pipeline.portable_n4m_roles import PortableN4MRolePipeline
-
-recipe = {"pipeline": [
-    {"class": "n4m:filters.y_outlier", "params": {"threshold": 2.0}},
-    "n4m:preprocessing.scatter.snv",
-    {"class": "n4m:models.pls.cppls", "params": {"n_components": 3}},
-]}
-fitted = PortableN4MRolePipeline.fit_recipe(recipe, X_train, y_train)
-fitted.to_json("trained-v8.json")
-replayed = PortableN4MRolePipeline.from_json("trained-v8.json")
-predictions = replayed.predict(X_validation)
-```
-
-The envelope (`nirs4all.n4m.trained_pipeline.v8`) holds the recipe, the input
-width, `feature_names` when the fit had column names and, per fitted step,
-`method_id`, the base64 N4ME bytes, their SHA-256 and `contains_training_rows`
-(plus `class_names` for classifiers trained on label names). Envelopes without
-`feature_names` / `contains_training_rows` still load. Filters act on training
-rows only and carry no state. The native pipeline checks the recipe (one final
-regressor or classifier), passes every target column to the steps that need
-`y`, refuses a DataFrame whose columns are renamed or reordered and, on import,
-states that contradict the recipe. A state that embeds training rows (kernel
-PLS, LW-PLS, ...) is written only with `to_json(..., allow_training_rows=True)`.
-
-### R/Python trained n4m recipe envelope
-
-For qualified n4m-only recipes, the R package `nirs4all` and the full Python
-package can exchange a bounded JSON envelope containing the recipe and
-hash-checked fitted native state. Earlier envelopes cover PLS regression,
-sparse PLS-DA, native selectors and qualified affine regressions. Version 6
-adds an explicit fitted N4MP preprocessing payload alongside N4MM model bytes:
-
-```python
-from nirs4all.pipeline.portable_n4m_trained import PortableN4MTrainedPipeline
-
-with PortableN4MTrainedPipeline.from_json("trained-in-r.json") as fitted:
-    predictions = fitted.predict(X_validation)
-    fresh = fitted.retrain(X_new_train, y_new_train)
-    fresh_predictions = fresh.predict(X_validation)
-
-with PortableN4MTrainedPipeline.fit_recipe(recipe, X_train, y_train) as fitted:
-    fitted.to_json("trained-in-python.json")  # importable by nirs4all R
-
-# Opt in to version 6 for a qualified linear native preprocessing chain.
-with PortableN4MTrainedPipeline.fit_recipe(
-    recipe, X_train, y_train, preprocessing="native_n4mp"
-) as fitted:
-    fitted.to_json("trained-v6-in-python.json")
-```
-
-Version 6 accepts only the qualified default SNV/MSC, bounded polynomial
-detrend and supported Savitzky–Golay settings before PLS or a qualified affine
-regressor. It verifies the native operator plan, input width, ordered feature
-names, payload hashes and model descriptor at import; prediction executes the
-fitted C++ state without learning from validation rows. R-produced version 6
-artifacts predict and retrain in Python; Python-produced RidgePLS and
-GroupSparsePLS artifacts predict in R. EMSC, branches, selectors and other
-unqualified preprocessing are rejected in version 6 because their semantics
-have not been established as equivalent to the generic native pipeline.
-
-Both bindings use Methods for preprocessing and native model prediction. Cross-language
-tests compare held-out predictions in both directions for plain, stateless,
-MSC/EMSC, embedded SNV/Savitzky-Golay and feature-merge branch profiles.
-The version-2 sparse PLS-DA envelope carries ordered text class labels and
-native N4MM affine class scores. `predict()` returns labels, while
-`predict_scores()` returns the raw score matrix and `predict_proba()` applies
-an **uncalibrated** softmax. Plain, SNV and MSC classifier profiles are tested
-R↔Python, including fresh retraining. An affine N4MM descriptor verifies
-dimensions and prediction semantics, but cannot independently attest the
-training algorithm, hyperparameters or class-name mapping declared by the
-manifest. Its SHA-256 checks are not digital signatures; load artifacts only
-from a trusted source.
-The native ABI exports and restores the MSC/EMSC references. Prediction fits no
-state on validation rows.
-`retrain` performs a fresh Methods fit; it does not reuse the imported model or
-training references. This envelope is **not** a DAG-ML Archive V2/V3 package:
-it has no DAG selection, OOF, sample-identity or refit provenance, and it does
-not cover non-n4m controllers or arbitrary n4m methods. Those require a later
-native artifact contract rather than silently placing host state in this wire.
-
-### nirs4all.run()
-
-Execute a training pipeline on a dataset.
-
-```python
-result = nirs4all.run(
-    pipeline,           # Pipeline definition (list, dict, path, or list of pipelines)
-    dataset,            # Dataset (path, arrays, config, or list of datasets)
-    name="",            # Pipeline name for logging
-    session=None,       # Optional Session for resource sharing
-    verbose=1,          # Verbosity level (0-3)
-    save_artifacts=True,  # Save model artifacts
-    save_charts=True,   # Save visualization charts
-    plots_visible=False,  # Show plots interactively
-    random_state=None,  # Seed of the run; None uses seed 0
-    engine=None,        # "dag-ml", "native", or None to choose from the inputs
-)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `pipeline` | `PipelineSpec` | Pipeline definition as list of steps, dict config, YAML path, `PipelineConfigs`, or **list of pipelines** |
-| `dataset` | `DatasetSpec` | Dataset as path, numpy arrays, tuple, dict, `DatasetConfigs`, or **list of datasets** |
-| `name` | `str` | Optional pipeline name for identification |
-| `session` | `Session` | Optional session for resource reuse |
-| `verbose` | `int` | Verbosity: 0=quiet, 1=info, 2=debug, 3=trace |
-| `save_artifacts` | `bool` | Whether to save model artifacts |
-| `save_charts` | `bool` | Whether to save charts |
-| `plots_visible` | `bool` | Whether to display plots interactively |
-| `random_state` | `int` | Seed of the run. Default: 0. `np.random.seed(...)` before the run has no effect |
-| `should_stop` | callable | Stops the run when it returns `True` |
-| `store_run_id` | `str` | Stores the results in a run that you opened in the workspace |
-
-**Returns:** `RunResult` containing predictions and convenience accessors.
-
-**Stop a run.** `should_stop` is a function without argument. The run calls it before
-it starts and between two tasks, for example between two fits. When it returns `True`,
-the run raises `DagRunCancelled`, a `RuntimeError`, and stores nothing. A fit that has
-started goes to its end first, so the run can stop later than you ask.
-
-```python
-import time
-
-import nirs4all
-from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import KFold
-
-deadline = time.monotonic() + 60  # seconds
-pipeline = [KFold(3), {"model": PLSRegression(), "n_components": {"_range_": [1, 20]}}]
-try:
-    result = nirs4all.run(pipeline, "sample_data/regression.yaml", should_stop=lambda: time.monotonic() > deadline)
-except DagRunCancelled:
-    print("Stopped after the time limit")
-```
-
-**Group several calls in one stored run.** `store_run_id` takes the ID of a run that
-you opened with `WorkspaceStore.begin_run()`. It also needs `workspace_path`. Each call
-adds its pipelines to this run and leaves it open. You close it with `complete_run()` or
-`fail_run()`. An ID that is unknown or already closed is refused.
-
-```python
-from nirs4all.workspace.store import WorkspaceStore
-
-with WorkspaceStore("trial") as workspace:
-    group = workspace.begin_run("wheat", config={}, datasets=[])
-for n_components in (5, 10):
-    nirs4all.run(
-        [KFold(3), PLSRegression(n_components)], "sample_data/regression.yaml",
-        workspace_path="trial", store_run_id=group,
-    )
-with WorkspaceStore("trial") as workspace:
-    workspace.complete_run(group, {})
-    print(workspace.list_pipelines(run_id=group).height)  # 2
-```
-
-#### Verified native Methods subset
-
-``engine="native"`` is currently a deliberately narrow, fail-closed route. It
-accepts a list containing one CV splitter and one supported Methods model, and
-a mapping with finite ``X``/``y`` arrays plus explicit stable ``sample_ids``.
-This profile returns ``NativeMethodsRunResult``. Native sessions own the exact
-pipeline object and can be
-used with both ``run(..., session=session)`` and ``predict(..., session=session)``.
-
-```python
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import KFold
-import nirs4all
-
-pipeline = [KFold(n_splits=2), {"model": PLSRegression(n_components=1)}]
-dataset = {"X": X_train, "y": y_train, "sample_ids": [f"train-{i}" for i in range(len(X_train))]}
-
-with nirs4all.session(pipeline, engine="native") as native:
-    result = nirs4all.run(pipeline, dataset, engine="native", session=native, save_charts=False)
-    prediction = nirs4all.predict(
-        data={"X": X_predict, "sample_ids": [f"predict-{i}" for i in range(len(X_predict))]},
-        session=native,
-        engine="native",
-    )
-    result.export("model.n4a")
-```
-
-A serialized native pipeline is loaded strictly before execution: a JSON-native
-step list, a mapping, a JSON/YAML string or a JSON/YAML file path. A mapping must
-hold exactly one `pipeline` or `steps` key. Root parameters such as `random_state`
-are refused, not dropped: pass them as explicit `run()` options. Generator
-keywords and unimportable step references are also refused. Live step lists are
-passed through unchanged. The canonical `.n4a` profile
-(`native_profile="nirs4all.n4a.container.v1"`) hands its recipe to Core as is.
-
-```python
-nirs4all.run("recipe.json", dataset, engine="native")  # file holds {"pipeline": [...]}
-nirs4all.run({"pipeline": steps, "random_state": 0}, dataset, engine="native")  # ValueError
-```
-
-##### Live Methods execution observation
-
-Before a strict native result is closed, `result.native_execution_claim` gives
-an immutable, audit-only description of the local callback-free
-`nirs4all_core.methods.execute_methods_training` call and
-`result.native_execution_is_live` reports whether its exact DAG-ML facade is
-still attached. This is deliberately process-local rather than a portable
-receipt: `result.close()`, `result.detach()`, or closing the owning native
-session invalidates the claim. The signed outcome and portable package are the
-durable evidence, so `result.export("model.n4a")` remains valid after that
-live observation has been released.
-
-The native tuning request is ``{"engine": "methods-hpo", "trials": N}``.
-It may additionally select ``sampler="random"|"tpe"`` and
-``pruner="none"|"median"``. It uses the DAG-ML Methods controller with the
-attested V1 PLS ``n_components`` search space; no Python objective, callback,
-intermediate score or optimizer-specific setting can be injected. A session
-can bind that same request once:
-
-```python
-with nirs4all.session(
-    pipeline,
-    engine="native",
-    tuning={"engine": "methods-hpo", "trials": 8, "sampler": "tpe", "pruner": "median"},
-) as native:
-    result = native.run(dataset)
-```
-
-An in-memory native session can also full-refit its already attested selected
-Methods variant on a new explicitly identified cohort:
-
-```python
-with nirs4all.session(pipeline, engine="native") as native:
-    native.run(dataset)
-    refitted = native.retrain(
-        {"X": X_next, "y": y_next, "sample_ids": [f"next-{i}" for i in range(len(X_next))]}
-    )
-```
-
-This is not transfer learning or finetuning: it preserves only the selected
-portable PLS recipe and its attested patch. Each supported full retrain writes
-the source outcome, request, plan, selected variant and seed into the signed
-outcome diagnostics of the new result; exporting that result preserves this
-parent-child lineage in the new native archive. Archive-based retraining,
-transfer/finetuning, calibration, generic branching/stacking and explanation
-remain explicit capability refusals for this profile.
-
-**Example - Single pipeline:**
-
-```python
-import nirs4all
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.cross_decomposition import PLSRegression
-
-result = nirs4all.run(
-    pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression.yaml",
-    name="QuickTest",
-    verbose=1
-)
-
-print(f"Best RMSE: {result.best_rmse:.4f}")
-print(f"Best R²: {result.best_r2:.4f}")
-```
-
-**Example - Multiple pipelines (batch execution):**
-
-```python
-# Define different strategies
-pipeline_pls = [MinMaxScaler(), PLSRegression(10)]
-pipeline_rf = [StandardScaler(), RandomForestRegressor()]
-
-# Run both independently
-result = nirs4all.run(
-    pipeline=[pipeline_pls, pipeline_rf],  # List of pipelines
-    dataset="sample_data/regression.yaml",
-    verbose=1
-)
-print(f"Total prediction rows: {result.num_predictions}")
-```
-
-**Example - Cartesian product (pipelines × datasets):**
-
-```python
-# 2 pipelines × 2 datasets = 4 runs
-result = nirs4all.run(
-    pipeline=[pipeline_pls, pipeline_rf],
-    dataset=["data/wheat", "data/corn"],
-    verbose=1
-)
-# Runs: PLS×wheat, PLS×corn, RF×wheat, RF×corn
-```
-
-### nirs4all.predict()
-
-Make predictions with a trained model.
-
-```python
-result = nirs4all.predict(
-    model,              # Trained model (prediction dict, bundle path, etc.)
-    data,               # New data for prediction
-    verbose=0,          # Verbosity level
-    all_predictions=False,  # Return all prediction entries
-    save_to_workspace=False,  # Publish prediction/evidence row to workspace
-)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `model` | `dict`, `str` or `Path` | Trained model as a prediction dict such as `result.best`, or a bundle path |
-| `data` | array, `dict`, path or dataset | New data for prediction |
-| `verbose` | `int` | Verbosity level |
-| `all_predictions` | `bool` | If True, return predictions from all CV folds/entries. A model that keeps the final model only returns its prediction, with a warning. |
-| `save_to_workspace` | `bool` | If True, publish the returned `PredictResult` through the workspace prediction store and add `workspace_prediction_id` to `result.metadata`. This writes prediction/evidence rows only; conformal artifacts remain owned by `save_workspace_calibrated_result(...)`. |
-
-**Returns:** `PredictResult` containing prediction values.
-
-**Example:**
-
-```python
-import nirs4all
-
-# From training result
-result = nirs4all.run(pipeline, train_data)
-predictions = nirs4all.predict(result.best, test_data)
-print(predictions.values)
-
-# From exported bundle
-predictions = nirs4all.predict("exports/model.n4a", new_data)
-df = predictions.to_dataframe()
-
-# Publish prediction evidence directly into a workspace
-published = nirs4all.predict(
-    "exports/model.n4a",
-    {"X": new_X},
-    workspace_path="workspace/",
-    save_to_workspace=True,
-    workspace_result_metadata={"robustness_evidence": {"predictor_bundle": "exports/model.n4a"}},
-)
-prediction_id = published.metadata["workspace_prediction_id"]
-```
-
-### nirs4all.calibrate()
-
-Prediction intervals with a known coverage, from labelled rows that the model never saw.
-
-```python
-calibration = nirs4all.calibrate("model.n4a", (X_cal, y_cal, cal_names), coverages=[0.9, 0.95])
-result = nirs4all.predict_calibrated(calibration, nirs4all.predict("model.n4a", {"X": X_new, "sample_ids": new_names}))
-result.interval(0.9)
-```
-
-**Returns:** the calibration record of Nirs4all Core, a dictionary. `calibrate_predictions` makes it from predictions
-alone, and `conformal_metrics` measures the coverage and the width on measured samples.
-
-### nirs4all.robustness()
-
-The errors of a model on changed spectra.
-
-```python
-report = nirs4all.robustness("model.n4a", (X_new, y_new, names), scenarios=[{"kind": "spectral_offset", "severity": 0.01}])
-nirs4all.robustness_rows(report)
-```
-
-**Returns:** the report of Nirs4all Core, a dictionary. {doc}`/user_guide/models/calibration_and_robustness` explains the options of both functions.
-
-### nirs4all.get_keyword_registry()
-
-Return the words that a recipe can hold. DAG-ML publishes them for
-every language. Each entry has a `name`, a `place`, a `status` and a `text`.
-
-```python
-words = nirs4all.get_keyword_registry()
-print(next(word["text"] for word in words if word["name"] == "_grid_"))
-```
-
-The command line writes the same list:
-
-```bash
-nirs4all recipe-keywords --output keyword-registry.json
-```
-
-The HTML documentation publishes it as `_static/keyword-registry.json`.
-
-### Native tuning helpers
-
-The native DAG-ML tuning subset can be driven through `run(tuning=...)` or the
-lower-level `tune_single_estimator(...)` helper. Typed helpers are exported from
-`nirs4all` for forms, bindings and scripts:
-
-- `NativeTuning`
-- `TUNING_ENGINES`
-- `TUNING_DIRECTIONS`
-- `TUNING_CONTRACT_KEYS`
-- `TUNING_RUNTIME_KEYS`
-- `TUNING_OPTIMIZER_PERSISTENCE_KEYS`
-- `TUNING_SPACE_SCHEMA_ID`
-- `inspect_tuning_space`
-- `get_tuning_space_schema()` and `tuning_space_schema_json()`
-- `OrderedSearchSpaceSpec`, `SearchSpaceParameter`, and `ParameterPatch`
-- `CONFORMAL_TUNING_SCORE_METRICS`
-- `FINETUNE_ENGINES`
-- `FINETUNE_APPROACHES`
-- `FINETUNE_EVAL_MODES`
-- `FINETUNE_OPTUNA_SAMPLERS`
-- `FINETUNE_OPTUNA_PRUNERS`
-- `FINETUNE_N4M_SAMPLERS`
-- `FINETUNE_N4M_PRUNERS`
-- `FINETUNE_DAGML_DETERMINISTIC_ENGINES`
-- `FINETUNE_DAGML_META_KEYS`
-- `FINETUNE_DAGML_SELECTION_METRICS`
-- `FINETUNE_DAGML_APPROACHES`
-- `FINETUNE_DAGML_EVAL_MODES`
-- `FINETUNE_ENGINE_ALIASES`
-- `FINETUNE_SAMPLER_KEY_ALIASES`
-- `FINETUNE_EVAL_MODE_ALIASES`
-- `TuningEngine`
-- `TuningDirection`
-- `FinetuneEngine`
-- `FinetuneSampler`
-- `FinetunePruner`
-- `FinetuneApproach`
-- `FinetuneEvalMode`
-- `TuningScoreData`
-- `TuningConformalScoreCalibration`
-- `TuningWinner`
-- `TuningCalibration`
-- `TunedSingleEstimatorConformalResult`
-- `TuningResult`
-- `TrialResult`
-
-`NativeTuning(..., force_params={...})` is part of the deterministic tuning
-contract. It enqueues an explicit first optimizer trial with public decoded
-parameter values whose keys must be present in `space`; changing it can change
-the selected predictor and therefore stale any previous calibration.
-
-With `calibration`, the return value is a `TunedSingleEstimatorConformalResult`: `run` is the tuned `RunResult`,
-`calibration` is the record of the calibration, and `prediction` is the `PredictResult` with the intervals.
-
-See {doc}`/user_guide/models/native_tuning_conformal` for the supported syntax,
-keywords, guarantee metadata and current fail-closed boundaries.
-
-### nirs4all.explain()
-
-Generate SHAP explanations for model predictions.
-
-```python
-result = nirs4all.explain(
-    model,              # Trained model
-    data,               # Data to explain
-    n_samples=None,     # Number of background samples for SHAP
-    explainer_type="auto",  # Method of the engine
-    verbose=1,          # Verbosity level
-)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `model` | `dict`, path or `RunResult` | Trained model |
-| `data` | array, `dict`, path or dataset | Data to explain |
-| `n_samples` | `int` | Number of background samples for SHAP |
-| `explainer_type` | `str` | "auto", "linear", "permutation", "kernel" or "exact" |
-| `engine` | `str` | Keyword option: "n4m" (default), "shap" or "lime"; see {doc}`/user_guide/visualization/shap` for every option |
-
-**Returns:** `ExplainResult` containing SHAP values and feature importance.
-
-**Example:**
-
-```python
-import nirs4all
-
-result = nirs4all.run(pipeline, data)
-explanations = nirs4all.explain(result.best, data, n_samples=100)
-
-print(explanations.top_features[:10])
-importance = explanations.get_feature_importance(top_n=20)
-```
-
-### nirs4all.retrain()
-
-For a recorded general DAG predictor, pass the selected prediction or its
-trusted exported archive and **new labelled data**. Full retraining fits
-preprocessing and the model again. Transfer keeps supported fitted
-preprocessing and trains a new model. Neither resumes optimizer state.
-
-```python
-import nirs4all
-
-result = nirs4all.run(pipeline, data_2023, engine="dag-ml")
-new_result = nirs4all.retrain(
-    source=result.best,
-    data=data_2024,
-    mode="full",
-    engine="dag-ml",
-)
-```
-
-The native Methods refit described above takes the native parent result
-and a dataset with explicit sample IDs. See the
-{doc}`retraining guide <../user_guide/deployment/retrain_transfer>` for source requirements.
-
-### nirs4all.session()
-
-Create an execution session for resource reuse.
-
-```python
-with nirs4all.session(
-    verbose=1,
-    save_artifacts=True,
-    engine="dag-ml",
-) as s:
-    # Multiple runs share configuration
-    result1 = nirs4all.run(pipeline1, data, session=s)
-    result2 = nirs4all.run(pipeline2, data, session=s)
-```
-
-**Parameters:**
-
-A general DAG session supplies defaults for `nirs4all.run()`. Explicit run options take precedence.
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `verbose` | `int` | Default verbosity for all runs |
-| `save_artifacts` | `bool` | Default artifact saving |
-| `workspace_path` | `Path` | Shared workspace directory |
-
-**Returns:** `Session` context manager.
-
-**Example:**
-
-```python
-import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import KFold
 
-# Compare multiple models efficiently
-with nirs4all.session(verbose=1, save_artifacts=True) as s:
-    for n_components in [5, 10, 15, 20]:
-        result = nirs4all.run(
-            pipeline=[PLSRegression(n_components=n_components)],
-            dataset="data",
-            name=f"PLS_{n_components}",
-            session=s
-        )
-        print(f"PLS({n_components}): RMSE = {result.best_rmse:.4f}")
+pls = [KFold(3), PLSRegression(5)]
+forest = [KFold(3), RandomForestRegressor(20, random_state=0)]
+result = nirs4all.run([pls, forest], [dataset, dataset], verbose=0)
+
+for run in result.runs:                                 # 2 recipes x 2 datasets
+    print(run.best["dataset"], run.best["model_name"], run.cv_best_score)
 ```
 
-## Result Classes
+## Train and use
 
-### RunResult
+```{eval-rst}
+.. autofunction:: nirs4all.api.run.run
+   :no-index:
 
-Result from `nirs4all.run()`. Wraps predictions with convenience accessors.
+.. autofunction:: nirs4all.api.predict.predict
+   :no-index:
 
-**Properties:**
+.. autofunction:: nirs4all.api.explain.explain
+   :no-index:
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `best` | `dict` | Best prediction entry |
-| `best_score` | `float` | Best model's primary test score |
-| `best_rmse` | `float` | Best RMSE (regression) |
-| `best_r2` | `float` | Best R² (regression) |
-| `best_accuracy` | `float` | Best accuracy (classification) |
-| `num_predictions` | `int` | Total prediction count |
-| `artifacts_path` | `Path` | Path to saved artifacts |
-| `predictions` | `Predictions` | Raw predictions object |
-| `per_dataset` | `dict` | Per-dataset details |
-
-**Methods:**
-
-| Method | Description |
-|--------|-------------|
-| `top(n=5)` | Get top N predictions |
-| `filter(**kwargs)` | Filter predictions by criteria |
-| `get_models()` | List unique model names |
-| `get_datasets()` | List unique dataset names |
-| `export(path)` | Export best model to bundle |
-| `summary()` | Get summary string |
-
-### PredictResult
-
-Result from `nirs4all.predict()`.
-
-**Properties:**
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `values` | `ndarray` | Prediction values (alias for y_pred) |
-| `y_pred` | `ndarray` | Raw prediction array |
-| `shape` | `tuple` | Shape of predictions |
-| `is_multioutput` | `bool` | True if multiple outputs |
-| `model_name` | `str` | Name of model used |
-
-**Methods:**
-
-| Method | Description |
-|--------|-------------|
-| `to_numpy()` | Get as numpy array |
-| `to_list()` | Get as Python list |
-| `to_dataframe()` | Get as pandas DataFrame |
-| `flatten()` | Get flattened 1D array |
-
-### ExplainResult
-
-Result from `nirs4all.explain()`.
-
-**Properties:**
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `values` | `ndarray` | Raw SHAP values |
-| `shap_values` | `Any` | SHAP Explanation object or array |
-| `shape` | `tuple` | Shape of SHAP values |
-| `mean_abs_shap` | `ndarray` | Mean |SHAP| per feature |
-| `top_features` | `list` | Features sorted by importance |
-| `feature_names` | `list` | Feature names |
-| `base_value` | `float` | Baseline prediction |
-| `explanation` | `dict \| None` | `nirs4all.explanation.v1` envelope recorded by the general lane |
-
-**Methods:**
-
-| Method | Description |
-|--------|-------------|
-| `get_feature_importance(top_n=None)` | Get importance ranking |
-| `get_sample_explanation(idx)` | Get explanation for single sample |
-| `to_dataframe()` | Get as pandas DataFrame |
-| `to_explanation_v1()` | Copy of the `nirs4all.explanation.v1` envelope (refused when none was recorded) |
-
-## Type Aliases
-
-### PipelineSpec
-
-Pipeline definition accepts multiple formats:
-
-```python
-# List of steps (most common)
-[MinMaxScaler(), PLSRegression(10)]
-
-# Dict configuration
-{"steps": [...], "name": "my_pipeline"}
-
-# Public wrapper alias
-{"pipeline": [...], "name": "my_pipeline"}
-
-# Path to YAML/JSON config
-"configs/my_pipeline.yaml"
-
-# PipelineConfigs object
-PipelineConfigs(steps, name="...")
-
-# List of pipelines (batch execution)
-[pipeline1, pipeline2, pipeline3]  # Each runs independently
+.. autofunction:: nirs4all.api.retrain.retrain
+   :no-index:
 ```
 
-### DatasetSpec
+`nirs4all.session` and `nirs4all.load_session` are on the page {doc}`/reference/api/session`, and the results on the
+page {doc}`/reference/predictions_api`.
 
-Dataset accepts multiple formats:
+## Intervals and robustness
 
-```python
-# Path to a dataset file or a data folder
-"sample_data/regression.yaml"
+`calibrate`, `calibrate_predictions`, `predict_calibrated`, `conformal_metrics`, `robustness` and `robustness_rows`: see
+{doc}`/user_guide/models/calibration_and_robustness`. The functions `save_workspace_calibrated_result`,
+`load_workspace_calibrated_result`, `save_workspace_robustness_report` and `load_workspace_robustness_report` keep the
+records in a workspace.
 
-# Numpy arrays
-(X, y)
-X  # Without target, for prediction only
+## Other functions
 
-# Dict with arrays
-{"X": X, "y": y, "metadata": meta}
-
-# SpectroDataset instance
-SpectroDataset(...)
-
-# DatasetConfigs object
-DatasetConfigs("path")
-
-# List of datasets (batch execution)
-["data/wheat", "data/corn"]  # Each dataset tested
-[dataset1, dataset2]  # List of SpectroDataset instances
-```
-
-### Batch Execution
-
-When you pass **lists** for both `pipeline` and `dataset`, `nirs4all.run()` executes the **cartesian product**:
-
-```python
-# 3 pipelines × 2 datasets = 6 runs
-result = nirs4all.run(
-    pipeline=[pipeline_a, pipeline_b, pipeline_c],
-    dataset=["data/wheat", "data/corn"]
-)
-```
-
-All results are collected into a single `RunResult` for unified analysis.
+| Function | Use |
+| --- | --- |
+| `get_keyword_registry()` | The words of the recipe language, each with a short text |
+| `inspect_n4a(path)` | The contents of a `.n4a` file, without loading a model |
+| `export_onnx_linear(estimator, ...)` | Write a linear model of scikit-learn for other programs |
+| `framework("pytorch")` | Mark a function that builds a network: see {doc}`/user_guide/models/deep_learning` |
+| `is_gpu_available()`, `is_tensorflow_available()` | What this computer has |
+| `generate_variants(choices)` | Combine lists of parameter values |
+| `run_multimodal(data, pipeline, policies)` | One model of Methods for each target, on several sources |
+| `save_experiment(...)`, `open_experiment(path)` | Keep a result in a folder of its own |
 
 ## See Also
 
-- [sklearn Integration](sklearn_integration.md) - NIRSPipeline for sklearn/SHAP
-- [Migration Guide](../user_guide/troubleshooting/migration.md) - Migrating from classic API
-- [Examples](https://github.com/gbeurier/nirs4all/tree/main/examples) - Example scripts
+- {doc}`sklearn_integration` - Use a trained model as a scikit-learn estimator
+- {doc}`/reference/cli` - The same operations on the command line

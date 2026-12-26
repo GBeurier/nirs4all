@@ -53,16 +53,16 @@ result = nirs4all.run([
     ShuffleSplit(n_splits=3),
 
     # Each model is trained and evaluated
-    {"model": PLSRegression(n_components=5)},
-    {"model": PLSRegression(n_components=10)},
-    {"model": PLSRegression(n_components=15)},
+    {"name": "PLS-5", "model": PLSRegression(n_components=5)},
+    {"name": "PLS-10", "model": PLSRegression(n_components=10)},
+    {"name": "PLS-15", "model": PLSRegression(n_components=15)},
     {"model": Ridge(alpha=1.0)},
     {"model": RandomForestRegressor(n_estimators=100)},
 ], "sample_data/regression.yaml", verbose=1)
 
 # Compare results
-for pred in result.top(n=5, display_metrics=['rmse', 'r2']):
-    print(f"{pred['model_name']}: RMSE={pred['rmse']:.4f}")
+for pred in result.top(n=5):
+    print(f"{pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}")
 ```
 
 ### Named Models
@@ -101,19 +101,12 @@ pipeline = [
 ```
 
 Move the selector before the merge to keep three features per source.
-The spelling `{"merge_sources": "concat"}` uses the same boundary. Each
-fold fits the transforms using only that fold's training observations and
-targets. A retained REFIT uses all calibration rows and preserves the
-order and original widths of the sources for prediction. With
-`refit=False`, the reported test average describes fold predictions.
-This route does not export a fitted fold ensemble.
+The spelling `{"merge_sources": "concat"}` means the same. Each fold fits the
+transforms on its own training rows, and the final model on all of them.
 
-For a model with `finetune_params`, DAG-ML scores each candidate on an
-inner validation split of the training rows. Each trial fits fresh
-source transforms and a fresh joined selector on the inner training rows.
-The winning parameters then apply to a new fit on the outer training rows.
-Use a complete, ordered source layout. A selector after concatenation
-receives a matrix and cannot request source blocks or a wavelength axis.
+For a model with `finetune_params`, each trial fits fresh transforms and a fresh
+selector on the inner training rows. The best parameters then apply to a new fit
+on the training rows of the fold.
 
 For scikit-learn `SequentialFeatureSelector` with integer `cv`, the
 library controls its inner folds on each outer training set. It does
@@ -122,13 +115,10 @@ procedure if the inner split must also keep repetitions together.
 
 ## Retain CPU AutoGluon and neural models in a workspace
 
-These Python host profiles are qualified on Linux CPU. Use a matching SDK
-and {ref}`native Core runtime <native-runtime-setup>` for training and replay. The project records the
-measured provider installation alongside the retained fit. Inspection is
-read-only and leaves fitted state unloaded. Cold prediction requires
-`trust_host_state=True` and verifies the recorded installation before
-loading state. Use it only with a trusted producer because loading
-Python model state can execute code. See {doc}`/reference/workspace`.
+The workspace keeps the final model of these libraries. Reading the state of a
+Python model can run code, so open a workspace or a `.n4a` file only from a source
+that you trust. {doc}`/reference/storage` explains how to take a model out of a
+workspace.
 
 ### AutoGluon LightGBM
 
@@ -167,17 +157,13 @@ step = {
         "num_gpus": 0,
     },
 }
-project = "ag-gbm-project"
 with nirs4all.run(
     [KFold(2, shuffle=True, random_state=4), step], dataset,
-    engine="dag-ml", workspace_path=project, save_artifacts=True, save_charts=False,
+    workspace_path="ag-gbm-project",
 ) as result:
-    (receipt,) = result.per_dataset.values()
-    run_id = receipt["run_id"]
+    result.export("ag-gbm.n4a")
 
-prediction = nirs4all.predict(
-    chain_id=run_id, workspace_path=project, data=X[:5], trust_host_state=True,
-)
+prediction = nirs4all.predict("ag-gbm.n4a", X[:5])
 ```
 
 ### TensorFlow/Keras and JAX/Flax
@@ -300,7 +286,7 @@ from sklearn.model_selection import GroupKFold
 pipeline = [
     # Keeps all samples from a group in same fold
     # Groups come from metadata column
-    {"split": GroupKFold(n_splits=5), "group": "subject_id"},
+    {"split": GroupKFold(n_splits=5), "group_by": "subject_id"},
     {"model": PLSRegression(n_components=10)}
 ]
 ```
@@ -322,7 +308,6 @@ result.num_predictions   # Total number of prediction entries
 # Top performers
 result.top(n=5)                                    # Top 5 by default metric
 result.top(n=5, rank_metric='r2')                  # Top 5 by R²
-result.top(n=5, display_metrics=['rmse', 'r2'])    # Include specific metrics
 
 # All prediction rows
 result.predictions       # Predictions object, see "Filtering Results"
@@ -333,11 +318,11 @@ result.predictions       # Predictions object, see "Filtering Results"
 Each prediction entry contains:
 
 ```python
-pred = result.top(n=1, display_metrics=['rmse', 'r2'])[0]
+pred = result.top(n=1)[0]
 print(pred['model_name'])      # "PLSRegression"
-print(pred['rmse'])            # 0.1234, only with display_metrics
-print(pred['r2'])              # 0.9876, only with display_metrics
-print(pred['fold_id'])         # "0", "1", …, "avg", "w_avg" or "final"
+print(pred['scores']['val']['rmse'])  # 0.1234
+print(pred['scores']['val']['r2'])    # 0.9876
+print(pred['fold_id'])         # "fold0", "fold1", …, "avg", "w_avg" or "final"
 print(pred['preprocessings'])  # "SNV>MinMaxScaler"
 print(pred['y_true'])          # numpy array
 print(pred['y_pred'])          # numpy array
@@ -350,7 +335,7 @@ print(pred['y_pred'])          # numpy array
 pls_preds = result.predictions.filter_predictions(model_name='PLSRegression')
 
 # Rows of one fold
-fold_0 = result.predictions.filter_predictions(fold_id='0')
+fold_0 = result.predictions.filter_predictions(fold_id='fold0')
 
 # Rows of the test partition
 test_preds = result.predictions.filter_predictions(partition='test')
@@ -483,13 +468,13 @@ Target scaling is automatically inverted when making predictions, so metrics are
 
 ```python
 # Export best model
-result.export("exports/my_model.n4a")
+result.export("my_model.n4a")
 ```
 
 ### Load and Use
 
 ```python
-predictions = nirs4all.predict("exports/my_model.n4a", X_new)
+predictions = nirs4all.predict("my_model.n4a", X_new)
 y_pred = predictions.y_pred
 ```
 
@@ -502,15 +487,15 @@ y_pred = predictions.y_pred
 
 result = nirs4all.run([
     ShuffleSplit(n_splits=5),
-    {"model": PLSRegression(n_components=5)},
-    {"model": PLSRegression(n_components=10)},
-    {"model": PLSRegression(n_components=15)},
-    {"model": PLSRegression(n_components=20)},
+    {"name": "PLS-5", "model": PLSRegression(n_components=5)},
+    {"name": "PLS-10", "model": PLSRegression(n_components=10)},
+    {"name": "PLS-15", "model": PLSRegression(n_components=15)},
+    {"name": "PLS-20", "model": PLSRegression(n_components=20)},
 ], dataset)
 
 # Find optimal
-for pred in result.top(n=5, display_metrics=['rmse']):
-    print(f"{pred['model_name']}: RMSE={pred['rmse']:.4f}")
+for pred in result.top(n=5, fold_id="avg"):
+    print(f"{pred['model_name']}: RMSE={pred['val_score']:.4f}")
 ```
 
 ### Random State for Reproducibility
@@ -523,13 +508,11 @@ pipeline = [
 ]
 ```
 
-### Place the splitter according to the intended selection
+### Place of the splitter
 
-Preprocessing can precede or follow the splitter. With a fixed random seed,
-ShuffleSplit selects the same rows in either order. For Kennard–Stone,
-put the splitter before SNV to select on raw spectra or after SNV to
-select on normalized spectra. Steps on both sides still preprocess the model
-inputs.
+Preprocessing can stand before or after a splitter that only reads the names or the classes of the rows, such as
+`ShuffleSplit`: with a seed, it chooses the same rows. A splitter that measures distances between
+spectra, such as Kennard-Stone, reads the raw spectra, and stands first:
 
 ```python
 from n4m import roles
@@ -537,15 +520,14 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import MinMaxScaler
 
 pipeline = [
-    roles.SNV(),
     roles.KennardStone(test_size=0.25),
+    roles.SNV(),
     MinMaxScaler(),
-    {"model": PLSRegression(n_components=10)},
+    {"name": "PLS-10", "model": PLSRegression(n_components=10)},
 ]
 ```
 
-Here, only normalized spectra determine the split. MinMaxScaler learns
-its parameters from the training rows of each fit. See
+SNV and MinMaxScaler learn their parameters from the training rows of each fit. See
 {doc}`execution order <../../concepts/pipelines>` for learned transforms
 used to design a split.
 
@@ -597,19 +579,18 @@ print(f"   Total predictions: {result.num_predictions}")
 print(f"   Best RMSE: {result.best_score:.4f}")
 
 print("\n🏆 Top 5 Models:")
-for i, pred in enumerate(result.top(n=5, display_metrics=['rmse', 'r2']), 1):
-    print(f"   {i}. {pred['model_name']}: RMSE={pred['rmse']:.4f}, R²={pred['r2']:.4f}")
+for i, pred in enumerate(result.top(n=5), 1):
+    print(f"   {i}. {pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
 
 # Export best model
-result.export("exports/best_model.n4a")
-print("\n✅ Best model exported to exports/best_model.n4a")
+result.export("best_model.n4a")
+print("\n✅ Best model exported to best_model.n4a")
 ```
 
 ## See Also
 
 - {doc}`/reference/pipeline_syntax` - Complete pipeline syntax
 - {doc}`/reference/metrics` - Available evaluation metrics
-- {doc}`/user_guide/pipelines/writing_pipelines` - Pipeline construction guide
 - {doc}`/user_guide/models/hyperparameter_tuning` - Automated tuning with Optuna
 
 ```{seealso}
