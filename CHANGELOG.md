@@ -23,8 +23,9 @@
   `_requires_wavelengths` receives the wavelengths in `nm`.
 - A parameter of Python such as `class_weight={0: 1, 1: 40}` keeps its number keys in the
   recipe, so its model can be trained again from an archive.
-- A training row without a target takes no part in a run with a splitter, and a warning counts
-  these rows. In Python, `y_true` of a test row without a target is NaN and no longer 0.
+- A training row without a target takes no part in a run with a splitter, and one without a
+  value for each target in no run with several targets. A warning counts these rows. In
+  Python, `y_true` of a test row without a target is NaN and no longer 0.
 - In Python, `RFE` or `KMeans` in `preprocessing`, or as a choice beside a transformer, is a
   step; before a model it is a second model, and a warning says so. The target gives the task
   of an own class that does not declare one.

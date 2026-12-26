@@ -16,8 +16,12 @@ pub(super) struct UnplacedRows {
     pub test: FailedRows,
 }
 
-/// The training rows without a value for a target, by sample ID.
-pub(super) fn unmeasured_rows(record: &Value) -> impl Iterator<Item = (String, String)> + '_ {
+/// The training rows without a value for a target, by sample ID. Without folds, a fit leaves out a
+/// row without any target by itself, but a model of several targets needs all of them.
+pub(super) fn unmeasured_rows(
+    record: &Value,
+    folds: bool,
+) -> impl Iterator<Item = (String, String)> + '_ {
     let data = &record["dataset"];
     let ids = data["sample_ids"].as_array().into_iter().flatten();
     let masks = data["target_mask"]["values"].as_array();
@@ -26,6 +30,7 @@ pub(super) fn unmeasured_rows(record: &Value) -> impl Iterator<Item = (String, S
     let rows = ids.zip(masks).enumerate();
     rows.filter_map(move |(row, (id, mask))| {
         let trains = parts.is_none_or(|parts| parts[row] == "train");
+        let several = matches!(mask, Value::Array(cells) if cells.len() > 1);
         let reason = match mask {
             Value::Array(cells) if cells.contains(&Value::Bool(true)) => {
                 "without a value for one of the targets"
@@ -36,7 +41,8 @@ pub(super) fn unmeasured_rows(record: &Value) -> impl Iterator<Item = (String, S
             Value::Array(cells) => cells.contains(&Value::Bool(false)),
             mask => *mask == Value::Bool(false),
         };
-        (trains && unknown).then(|| (id.as_str().unwrap_or_default().into(), reason.into()))
+        (trains && unknown && (folds || several))
+            .then(|| (id.as_str().unwrap_or_default().into(), reason.into()))
     })
 }
 

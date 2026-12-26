@@ -811,9 +811,7 @@ fn fit_once(
         || !written(&dsl, "split").is_empty()
         || !written(&dsl, "split_invocation").is_empty();
     let mut left_out = left_out.clone();
-    if splits {
-        left_out.extend(super::dsl_unplaced_rows::unmeasured_rows(dataset));
-    }
+    left_out.extend(super::dsl_unplaced_rows::unmeasured_rows(dataset, splits));
     let features = Features::of(dataset, read)?;
     if !features.columns.is_empty() && !written(&dsl, "target_source").is_empty() {
         return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());

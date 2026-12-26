@@ -623,7 +623,10 @@ fn a_merge_keeps_the_best_classifier_by_a_metric_of_its_probabilities() {
     let alone = models.each_ref().map(alone);
     for metric in ["roc_auc", "log_loss"] {
         let best = json!({"branch": 0, "select": "best", "metric": metric});
-        assert!(alone.contains(&held_out(&stack(json!(models), best))), "{metric}");
+        assert!(
+            alone.contains(&held_out(&stack(json!(models), best))),
+            "{metric}"
+        );
     }
 }
 

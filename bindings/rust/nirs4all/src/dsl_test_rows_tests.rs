@@ -122,6 +122,31 @@ fn test_rows_without_any_target_are_predicted_without_a_score() {
     stored(&none["results"]);
 }
 
+/// One target is left to the fit when there are no folds. Several targets need whole rows.
+#[test]
+fn the_rows_without_all_their_targets_are_named() {
+    use crate::pipeline_workflow::dsl_unplaced_rows::unmeasured_rows;
+    let record = |mask: Value| {
+        json!({"dataset": {"sample_ids": ["a", "b", "c", "d"], "target_mask": {"values": mask},
+            "partitions": {"values": ["train", "train", "train", "test"]}}})
+    };
+    let one = record(json!([true, false, true, false]));
+    let two = record(json!([
+        [true, true],
+        [true, false],
+        [false, false],
+        [false, true]
+    ]));
+    let ids = |record: &Value, folds: bool| {
+        let rows = unmeasured_rows(record, folds);
+        Vec::from_iter(rows.map(|(id, _)| id))
+    };
+    assert_eq!(ids(&one, true), ["b"]);
+    assert!(ids(&one, false).is_empty());
+    assert_eq!(ids(&two, true), ["b", "c"]);
+    assert_eq!(ids(&two, false), ["b", "c"]);
+}
+
 /// A splitter places the rows that have a target. The run equals the one without the others.
 #[test]
 fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
