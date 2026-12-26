@@ -48,8 +48,8 @@ class TensorFlowNetwork(Network):
                 named = {**options.get("compile", {}), **options}
                 options |= {key: value for key, value in {"loss": "sparse_categorical_crossentropy", "metrics": ["accuracy"]}.items() if key not in named}
         controller = TensorFlowModelController()
-        x, y = controller._prepare_data(x, y, {})
-        model = controller._train_model(network, x, y, **options, task_type=task)
+        prepared: tuple[Any, Any] = controller._prepare_data(x, y, {})
+        model = controller._train_model(network, *prepared, **options, task_type=task)
         self.logits = bool(getattr(model.loss, "from_logits", False))
         return model
 
