@@ -16,6 +16,8 @@ use dag_ml_results::{
 };
 use serde_json::{json, Map, Value};
 
+use crate::step_text::step_text;
+
 /// The label of the refitted model in `fold_id`.
 pub(crate) const REFIT: &str = "final";
 /// In the manifest of a run whose one fold is the validation rows of the dataset.
@@ -412,6 +414,8 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         let steps = graph.nodes.iter().map(|step| &step.id);
         let steps = steps.filter(|id| *id != node && before.contains(id));
         let own = graph.nodes.iter().find(|other| other.id == *node);
+        let name = |node: &NodeSpec| Some(operator(&node.id)?["name"].as_str()?.to_owned());
+        let text = own.map(|own| step_text(graph, own, &before, &name));
         let mut model = operator(node).unwrap_or_else(|| json!({"name": node}));
         if let Some(join) = own.filter(|own| joins_models(own)) {
             let joined = graph.edges.iter().filter(|e| e.target.node_id == *node);
@@ -420,6 +424,7 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
             model = json!({"name": join_name(join, &Vec::from_iter(joined))});
         }
         model["steps"] = steps.filter_map(operator).collect();
+        model["preprocessings"] = json!(text);
         model["branch"] = own.map_or(Value::Null, |own| branch_name(&own.metadata));
         // The model of a group trains and is exported with those of the other groups.
         let joins = |node: &&NodeSpec| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY);

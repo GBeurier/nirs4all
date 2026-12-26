@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- `preprocessings` of a row shows what is parallel: `detrend>[passthrough | snv | msc]>scale` for
+  the views of `feature_augmentation`, and the same for the sides of a branch. A step that is
+  copied for each view comes once, and a step on the target reads `y:scale`.
 - An error of Methods on a row names its sample: `row 592 (sample lot3-12)`. For MSC and EMSC it
   also says what makes a flat spectrum, and what to change.
 - A search can choose the steps of a scikit-learn `Pipeline`, and the parameters of the chosen
