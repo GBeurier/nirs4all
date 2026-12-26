@@ -84,8 +84,11 @@ nirs4all_load_model <- function(path) {
       (is.matrix(data$X) || is.data.frame(data$X))) matrix <- TRUE else if (matrix) data <- list(X = data)
   if (!matrix) return(list(dataset = .nirs4all_dataset_text(data)))
   X <- .nirs4all_matrix(data$X)
+  ids <- .nirs4all_prediction_ids(X, data$sample_ids)
+  # Core finds the bands of the training data by the names that a dataset has.
+  if (!is.null(colnames(X))) return(list(dataset = .nirs4all_dataset_text(list(X = X, sample_ids = ids, metadata = data$metadata))))
   metadata <- .nirs4all_columns(data$metadata, nrow(X))
-  list(x = .nirs4all_values(X), sample_ids = .nirs4all_quote(as.list(.nirs4all_prediction_ids(X, data$sample_ids))),
+  list(x = .nirs4all_values(X), sample_ids = .nirs4all_quote(as.list(ids)),
        metadata = if (length(metadata)) do.call(.nirs4all_object, lapply(metadata, .nirs4all_values)))
 }
 
@@ -94,7 +97,8 @@ nirs4all_load_model <- function(path) {
 #' Predict new rows
 #' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
 #' @param data The new rows: a matrix, `list(X = X, sample_ids = ids, metadata = columns)`, or a dataset as in
-#'   [nirs4all_run()]. Several sources need a dataset, and give it no target.
+#'   [nirs4all_run()]. Several sources need a dataset, and give it no target. Columns with names are matched to those of
+#'   the training data, in any order. Without names they are read by position.
 #' @param sample_ids The names of the rows of a matrix. By default `predict:1`, `predict:2`...
 #' @return A list: `y_pred`, a vector, or a matrix with one column for each target; `sample_ids`; `target_names`; and
 #'   for classes that have them the probabilities `y_proba`, with one column for each of `class_names`.

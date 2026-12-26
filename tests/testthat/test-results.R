@@ -168,3 +168,25 @@ test_that("the scans of a sample give one score", {
   expect_gt(length(by_plant), 0L)
   for (row in by_plant) expect_true(all(unlist(row$aggregation$unit_sizes) == 3L))
 })
+
+test_that("columns with names are matched to the bands of the training data", {
+  skip_without_core()
+  named <- function(X) structure(X, dimnames = list(NULL, 1000 + 1:5))
+  rows <- named(example$new)
+  run <- quiet_run(list(list(model = ridge())), nirs4all_dataset(named(example$X), example$y, example$ids, folds = example_folds))
+  fitted <- nirs4all_retrain(run, nirs4all_dataset(named(example$X), example$y, example$ids), mode = "transfer")
+  file <- tempfile(fileext = ".n4a")
+  on.exit(unlink(file))
+  nirs4all_export(run, file)
+  for (model in list(run, fitted, file)) {
+    expect_no_warning(expected <- nirs4all_predict(model, rows))
+    expect_identical(nirs4all_predict(model, rows[, 5:1])$y_pred, expected$y_pred)
+    expect_identical(nirs4all_predict(model, as.data.frame(rows[, 5:1]), sample_ids = letters[1:7])$sample_ids, letters[1:7])
+    expect_error(nirs4all_predict(model, rows[, 1:4]), "lacks 1 band")
+    expect_warning(without <- nirs4all_predict(model, example$new), "cannot check the bands")
+    expect_identical(without$y_pred, expected$y_pred)
+  }
+  listed <- nirs4all_inspect_n4a(file)
+  expect_type(listed, "list")
+  expect_match(nirs4all_native_json(listed), "sha256")
+})
