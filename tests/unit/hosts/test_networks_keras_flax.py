@@ -191,3 +191,21 @@ def test_logits_are_read_with_the_loss_of_the_network():
 def test_a_flax_network_has_one_optimizer():
     with pytest.raises(ValueError, match="trains with Adam"):
         run([{"model": flax_line, "params": {"optimizer": "SGD"}}])
+
+
+@pytest.mark.parametrize("model", FACTORIES)
+def test_the_rows_that_watch_do_not_train(model):
+    from nirs4all.hosts.jax import JaxNetwork
+    from nirs4all.hosts.tensorflow import TensorFlowNetwork
+
+    made, options = (TensorFlowNetwork, {"optimizer": "sgd"}) if model is keras_line else (JaxNetwork, {})
+    watch, y = np.arange(5), Y.copy()
+    y[watch] += 1000
+
+    def error(watch):
+        network = made(f"{__name__}.{model.__name__}", {"epochs": 100, "lr": 0.05, "batch_size": 64, **options})
+        network.seed = 1
+        network.fit(X, y, *([] if watch is None else [watch]))
+        return np.abs(np.ravel(network.predict(X)) - Y)[5:].max()
+
+    assert error(watch) < 5 < error(None)

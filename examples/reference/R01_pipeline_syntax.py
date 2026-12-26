@@ -332,7 +332,7 @@ model_finetune = {
     "finetune_params": {
         "n_trials": 20,
         "verbose": 2,
-        "approach": "single",           # "single" | "grouped" | "individual"
+        "approach": "single",           # "single" | "grouped"
         "eval_mode": "mean",            # "mean" | "best" | "robust_best"
         "sampler": "grid",              # "auto" | "grid" | "tpe" | "random" | "cmaes"
         "seed": 42,                     # Reproducible optimization

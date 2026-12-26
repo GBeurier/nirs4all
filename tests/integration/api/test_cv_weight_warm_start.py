@@ -84,13 +84,12 @@ def test_each_variant_starts_from_its_own_fold(tmp_path: Path) -> None:
         np.testing.assert_allclose(numbers, expected[alpha], rtol=1e-12)
 
 
+@pytest.mark.filterwarnings("ignore:Stochastic Optimizer")
 def test_a_perceptron_and_a_classifier_continue(tmp_path: Path) -> None:
-    network = MLPRegressor((4,), solver="sgd", learning_rate_init=0.01, max_iter=20, random_state=3, batch_size=30, shuffle=False, tol=0.0)
-    with pytest.warns(UserWarning), _run([SPLIT, {"model": network, "refit_params": _start(max_iter=5)}], tmp_path / "a") as result:
-        (tmp_path / "a").mkdir(exist_ok=True)
+    network = MLPRegressor(hidden_layer_sizes=(4,), solver="sgd", learning_rate_init=0.01, max_iter=20, random_state=3, batch_size=30, shuffle=False, tol=0.0)
+    with _run([SPLIT, {"model": network, "refit_params": _start(max_iter=5)}], tmp_path / "a") as result:
         numbers = _predicted(result, tmp_path / "a")
-    with pytest.warns(UserWarning):
-        final = clone(network).set_params(warm_start=True).fit(X[TRAIN[1]], Y[TRAIN[1]]).set_params(max_iter=5).fit(X, Y)
+    final = clone(network).set_params(warm_start=True).fit(X[TRAIN[1]], Y[TRAIN[1]]).set_params(max_iter=5).fit(X, Y)
     np.testing.assert_allclose(numbers, final.predict(NEW), rtol=1e-9)
 
     classes = np.where(Y > 0.25, 1, 0)

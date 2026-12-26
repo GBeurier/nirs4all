@@ -23,11 +23,10 @@ import numpy as np
 from nirs4all_core import SklearnHost
 from sklearn.utils.metaestimators import available_if
 
+#: The features and the targets of some rows.
+Rows = tuple[np.ndarray, np.ndarray]
 #: The parameter that holds the bytes of a network object.
 TEMPLATE = "template"
-#: The part of the training rows that watches the training, when `patience` comes without `validation_split`.
-WATCHED = 0.2
-NO_WATCH = "`patience` needs rows that watch the training: write a `validation_split` above 0, or remove `patience`."
 
 
 class Network:
@@ -60,8 +59,12 @@ class Network:
         #: A trained network whose weights the next fit starts from.
         self.start: Network | None = None
 
-    def fit(self, x: np.ndarray, y: np.ndarray) -> None:
-        """Train a new network on these rows. Whole numbers are classes."""
+    def fit(self, x: np.ndarray, y: np.ndarray, watch: np.ndarray | None = None) -> None:
+        """Train a new network on these rows. Whole numbers are classes.
+
+        `watch` has the positions of the rows that only watch the training, to stop it early. Core draws them from the
+        rows of the fit, for `validation_split` and `patience`.
+        """
         from nirs4all.core.task_type import TaskType
 
         task = TaskType.REGRESSION
@@ -74,7 +77,12 @@ class Network:
             network = self._new()
             if self.start is not None:
                 network = self._continued(network, self.start)
-            self.model = self._train(network, self._layout(network, x), y, task)
+            x, train = self._layout(network, x), np.ones(len(x), dtype=bool)
+            if watch is None:
+                self.model = self._train(network, (x, y), None, task)
+            else:
+                train[watch] = False
+                self.model = self._train(network, (x[train], y[train]), (x[watch], y[watch]), task)
         self.start = None
 
     def predict(self, x: np.ndarray) -> np.ndarray:
@@ -122,7 +130,8 @@ class Network:
         """The rows in the shape that the network reads."""
         return x.astype(np.float32).reshape(len(x), *self._shape())
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray, task: Any) -> Any:
+    def _train(self, network: Any, rows: Rows, watch: Rows | None, task: Any) -> Any:
+        """Train the network on `rows`, and stop it early with `watch`."""
         raise NotImplementedError
 
     def _values(self, x: np.ndarray) -> np.ndarray:
@@ -166,29 +175,6 @@ class Network:
         classes = {"num_classes": len(self.classes_)} if hasattr(self, "classes_") else {}
         return ModelFactory.prepare_and_call(imported(self.name), {**self.params, "input_shape": self._shape(), **classes})
 
-    def _watched(self, y: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
-        """The rows that train the network, and those that stop the training early.
-
-        Both are rows of this fit: Core never sends the rows that it scores. Without `patience` and `validation_split`,
-        all the rows train the network.
-        """
-        share, patience = self.options.get("validation_split"), self.options.get("patience")
-        rows = np.arange(len(y))
-        if share is None and patience is None:
-            return rows, None
-        if share == 0:
-            if patience is not None:
-                raise ValueError(NO_WATCH)
-            return rows, None
-        from sklearn.model_selection import train_test_split
-
-        share = WATCHED if share is None else share
-        counts = np.bincount(y) if hasattr(self, "classes_") else np.zeros(1)
-        # Each class on both sides, when it has enough rows.
-        by_class = counts.min() > 1 and min(share, 1 - share) * len(y) >= len(counts)
-        train, watch = train_test_split(rows, test_size=share, stratify=y if by_class else None)
-        return np.sort(train), np.sort(watch)
-
     @contextmanager
     def _generators(self) -> Iterator[None]:
         """The generators of the library with the seed of this fit. Those of the user come back after it."""
@@ -206,6 +192,8 @@ class NetworkHost(SklearnHost):
     """Runs the networks of one library for Core."""
 
     network: ClassVar[type[Network]]
+    #: The part of the rows that watches a training without `validation_split` and `patience`.
+    watched: ClassVar[float | None] = None
 
     def owns(self, operator: Any) -> bool:
         """Whether `operator` is a factory or a network of this library."""
@@ -236,7 +224,9 @@ class NetworkHost(SklearnHost):
         if found is None or not self.owns(found):
             return None
         library = f"{self.network.library} {metadata.version(self.network.library)}"
-        return {"roles": ["regressor", "classifier"], "capabilities": ["open_params", "predict_proba", "warm_start"], "inputs": {"y": "required"}, "params": [], "library": library}
+        params = [] if self.watched is None else [{"name": "validation_split", "type": "any", "default": self.watched}]
+        capabilities = ["open_params", "predict_proba", "warm_start", "watched_training"]
+        return {"roles": ["regressor", "classifier"], "capabilities": capabilities, "inputs": {"y": "required"}, "params": params, "library": library}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Network:
         return self.network(name, params)
