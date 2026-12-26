@@ -269,3 +269,21 @@ def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
         assert dsl["root_seed"] == seed and dsl["other"] == 1 and "random_state" not in dsl
     with pytest.raises(ValueError, match="either 'steps' or 'pipeline', not both"):
         core_run.recipe_of(core_run.read_recipe(write({"steps": steps, "pipeline": steps})), PythonHost())
+
+
+def test_the_group_of_an_io_specification_reaches_core():
+    """Without it, a splitter by group had no groups, and `KFold` separated them without a word."""
+    data = dataset(batch=[f"b{row // 3}" for row in range(30)])
+    data.set_identity_columns(group_id="batch")
+    assert core_run.record_of(data)["dataset"]["groups"]["values"] == [f"b{row // 3}" for row in range(30)]
+    with pytest.warns(UserWarning, match="KFold reads no groups"):
+        nirs4all.run([KFold(3), Ridge()], data, save_artifacts=False)
+
+
+def test_the_sources_of_a_dataset_keep_the_names_of_the_user():
+    data = SpectroDataset("two")
+    data.add_samples([X[:, :4], X[:, 4:]], {"partition": "train"})
+    data.add_targets(Y)
+    assert [source["name"] for source in core_run.record_of(data)["dataset"]["sources"]] == ["source_0", "source_1"]
+    data.source_ids = ["nir", "markers"]
+    assert [source["name"] for source in core_run.record_of(data)["dataset"]["sources"]] == ["nir", "markers"]

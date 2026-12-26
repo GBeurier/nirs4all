@@ -289,10 +289,10 @@ def item_of(data: Any, splits: Collection[bool] = (False,)) -> dict[str, Any]:
     options: dict[str, Any] = {"partitions": np.repeat(["train" if part == "val" else part for part in parts], counts)[order].tolist()}
     if (repetition := data.repetition) is not None:
         options["origin_ids"] = _labels(columns, repetition, options["partitions"], alone=ids)
-        if None in columns[repetition] and data._groups_column is None:  # They can be scans of one sample.
+        if None in columns[repetition] and data.groups_column is None:  # They can be scans of one sample.
             options["groups"] = [_unknown(repetition, part) if name is None else str(name) for name, part in zip(columns[repetition], options["partitions"], strict=True)]
-    if data._groups_column is not None:
-        options["groups"] = _labels(columns, data._groups_column, options["partitions"])
+    if data.groups_column is not None:
+        options["groups"] = _labels(columns, data.groups_column, options["partitions"])
     options |= _targets(data, parts, counts, order)
     sources, axes = _sources(data, parts, order)
     built = io_dataset(sources, sample_ids=ids, name=data.name, metadata=metadata or None, representations=dict.fromkeys(sources, "tabular_numeric"), **axes, **options)

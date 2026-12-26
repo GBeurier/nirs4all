@@ -361,9 +361,9 @@ In a dense table, declare the metadata columns in `sample_index`.
   together. A specimen ID that is unique per row becomes the row ID when it has
   only letters without accents, digits, `_`, `.` and `-`. Otherwise the row IDs
   are generated, and the metadata keep the names.
-- `group_id` names a group, such as a batch ID. Every splitter keeps the rows
-  of a group in one fold. If groups are in both the training and the test data,
-  a warning gives their number.
+- `group_id` names a group, such as a batch ID. A splitter that reads groups, such
+  as `GroupKFold`, keeps the rows of a group in one fold. `KFold` gives a warning:
+  write `"group_by": "batch"` beside it to keep the groups whole.
   `repetition_id` names optional scan metadata. Scan numbers can repeat
   across specimens.
 

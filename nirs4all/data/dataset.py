@@ -813,6 +813,11 @@ class SpectroDataset:
         self._identity_columns = columns
 
     @property
+    def groups_column(self) -> str | None:
+        """The metadata column of the groups that every fold keeps whole: the ``groups`` given with arrays, or the ``group_id`` of an IO specification."""
+        return self._groups_column or self._identity_columns.get("group_id")
+
+    @property
     def specimen_column(self) -> str | None:
         """The declared ``sample_id`` column when it names specimens, which can have several scans, and not rows.
 
