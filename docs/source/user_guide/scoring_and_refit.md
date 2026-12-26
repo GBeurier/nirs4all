@@ -281,9 +281,9 @@ pipeline = [
 `refit_params` merges on top of `train_params`: unspecified keys inherit from
 `train_params`, specified keys override.
 
-A `warm_start` from the weights of a cross-validation fold works for
-`SGDRegressor` only. See {doc}`/user_guide/models/cv_weight_warm_start`.
-Other models refuse it.
+With `"warm_start": True` and `"warm_start_fold": "fold1"`, the final fit of a
+network, or of a scikit-learn model that descends a gradient, starts from the weights
+of this fold. See {doc}`/user_guide/models/cv_weight_warm_start`. Other models refuse it.
 
 ---
 

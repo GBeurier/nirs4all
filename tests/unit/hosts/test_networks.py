@@ -74,13 +74,18 @@ def predicted(result, x=X):
     return np.array(result.predict(x)["outputs"][0]["predictions"][0]["values"])[:, 0]
 
 
-def descent(x, y, epochs, rate):
-    """Gradient descent on the mean squared error, from weights of 0, in the precision of the network."""
+def descent(x, y, epochs, rate, start=None):
+    """Gradient descent on the mean squared error, from weights of 0 or from those of `start`, in the precision of the network."""
     x, y = np.column_stack([x, np.ones(len(x))]).astype(np.float32), y.astype(np.float32)
-    weights = np.zeros(x.shape[1], dtype=np.float32)
+    weights = np.zeros(x.shape[1], dtype=np.float32) if start is None else start.weights.copy()
     for _ in range(epochs):
         weights -= np.float32(rate) * 2 / len(y) * x.T @ (x @ weights - y)
-    return lambda new: np.column_stack([new, np.ones(len(new))]) @ weights
+
+    def predict(new):
+        return np.column_stack([new, np.ones(len(new))]) @ weights
+
+    predict.weights = weights
+    return predict
 
 
 OPTIONS = {"epochs": 30, "verbose": 1, "batch_size": 64, "optimizer": "SGD", "lr": 0.05}
@@ -97,6 +102,25 @@ def test_a_network_learns_the_rows_of_each_fold(network):
     np.testing.assert_allclose(held_out(result), expected, atol=2e-5)
     scaler = StandardScaler().fit(X)
     np.testing.assert_allclose(predicted(result), descent(scaler.transform(X), Y, 30, 0.05)(scaler.transform(X)), atol=2e-5)
+
+
+@pytest.mark.parametrize("network", ["factory", "object"])
+def test_the_final_network_starts_from_the_weights_of_the_named_fold(network):
+    model = line if network == "factory" else line((1, 6), {})
+    step = {"model": model, "params": OPTIONS, "refit_params": {"warm_start": True, "warm_start_fold": "fold1", "epochs": 3}}
+    result, cold = run([step]), run([{**step, "refit_params": {"epochs": 3}}])
+    train = FOLDS[1][0]
+    fold = descent(X[train], Y[train], 30, 0.05)
+    np.testing.assert_allclose(predicted(result), descent(X, Y, 3, 0.05, start=fold)(X), atol=2e-5)
+    np.testing.assert_allclose(predicted(cold), descent(X, Y, 3, 0.05)(X), atol=2e-5)
+    np.testing.assert_array_equal(held_out(result), held_out(cold))  # Every fold starts from nothing.
+
+
+def test_a_fold_without_a_class_gives_no_start():
+    labels = np.where(np.arange(ROWS) % 3 == 0, 2, np.arange(ROWS) % 2)  # The class 2 is in the first fold only.
+    step = {"model": line, "params": {"epochs": 1, "outputs": 3}, "refit_params": {"warm_start": True, "warm_start_fold": "fold0"}}
+    with pytest.raises(ValueError, match="Choose a fold with every class"):
+        run([step], labels)
 
 
 def test_the_seed_of_each_fit_orders_its_batches():

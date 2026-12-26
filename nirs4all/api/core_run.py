@@ -125,7 +125,7 @@ def run_on_core(
         inner = record["dataset"]["dataset"]
         if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
             inner["name"] += f"_{position + 1}"
-    runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, **computing)
+    runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, trials=search and search.follow, **computing)
     for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
         manifest = run._record["results"]["manifest"]
         RUNS[manifest["run_id"]] = run
@@ -316,6 +316,8 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
     rows = np.concatenate([samples[part] for part in parts])
     order, counts = np.argsort(rows), [len(samples[part]) for part in parts]
     columns = _metadata([data.metadata({"partition": part}) for part in parts], counts, order)
+    for name in {data.repetition, data._groups_column} & set(columns):  # NumPy writes a missing name of a text array as "nan".
+        columns[name] = [None if value in ("nan", "NaN") else value for value in columns[name]]
     ids, metadata = _sample_ids(data, columns, len(order), recipe)
     options: dict[str, Any] = {"partitions": np.repeat(["train" if part == "val" else part for part in parts], counts)[order].tolist()}
     if (repetition := data.repetition) is not None:

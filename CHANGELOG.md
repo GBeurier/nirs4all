@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### More recipes in Core
+
+- `{"exclude": MetadataFilter(...)}` removes its rows before the folds, from the validation
+  too, and a warning counts them. The test rows stay.
+- `KBinsDiscretizer` in `y_processing` learns its points once, from all the training rows of the
+  run and never from the test rows. It learned them again in each fold.
+- `warm_start` in `refit_params` works for networks and for every scikit-learn model that descends
+  a gradient by samples, after other steps too. It was for `SGDRegressor` alone.
+- `progress_callback` of `tuning` receives the finished trials after each new one. The search
+  stops when it returns False.
+- The text `nan` in the column that names the samples or the groups is a missing name.
+
 ### Explanations and instrument transfer in Core
 
 - `nirs4all.explain` computes its values in Core with nirs4all-methods, for the complete

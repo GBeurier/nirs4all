@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import inspect
+import pickle
 import warnings
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -56,6 +57,8 @@ class Network:
                              f"{', '.join(sorted(self.training))}.")
         self.model: Any = None
         self.features = 0
+        #: A trained network whose weights the next fit starts from.
+        self.start: Network | None = None
 
     def fit(self, x: np.ndarray, y: np.ndarray) -> None:
         """Train a new network on these rows. Whole numbers are classes."""
@@ -69,7 +72,10 @@ class Network:
         import_module(self.framework_module)
         with self._generators():
             network = self._new()
+            if self.start is not None:
+                network = self._continued(network, self.start)
             self.model = self._train(network, self._layout(network, x), y, task)
+        self.start = None
 
     def predict(self, x: np.ndarray) -> np.ndarray:
         """The values, or the classes of the training rows."""
@@ -138,6 +144,14 @@ class Network:
 
     def _with_weights(self, network: Any, weights: Any) -> Any:
         raise NotImplementedError
+
+    def _continued(self, network: Any, start: Network) -> Any:
+        """The new network with the weights of a trained one."""
+        known, own = (getattr(one, "classes_", np.empty(0)).tolist() for one in (start, self))
+        if known != own:
+            raise ValueError(f"The fold of `warm_start_fold` has the classes {known}, and the final network learns {own}. Choose a fold with every class, or a splitter that keeps "
+                             "them in each fold, such as StratifiedKFold.")
+        return self._with_weights(network, start._weights())
 
     # Shared steps.
 
@@ -222,10 +236,14 @@ class NetworkHost(SklearnHost):
         if found is None or not self.owns(found):
             return None
         library = f"{self.network.library} {metadata.version(self.network.library)}"
-        return {"roles": ["regressor", "classifier"], "capabilities": ["open_params", "predict_proba"], "inputs": {"y": "required"}, "params": [], "library": library}
+        return {"roles": ["regressor", "classifier"], "capabilities": ["open_params", "predict_proba", "warm_start"], "inputs": {"y": "required"}, "params": [], "library": library}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Network:
         return self.network(name, params)
+
+    def _continued(self, made: Network, state: bytes) -> Network:
+        made.start = pickle.loads(state)
+        return made
 
 
 def imported(name: str) -> Any:
