@@ -221,8 +221,12 @@ impl Host for Toy {
             HostAction::Load => {
                 let values = call.state.unwrap().chunks_exact(8);
                 let model = values.map(|v| f64::from_le_bytes(v.try_into().unwrap()));
+                let model = model.collect::<Vec<_>>();
+                if call.operator == "lib.Nearest" {
+                    answer.classes = Some(model.chunks(2).map(|pair| pair[0] as i64).collect());
+                }
                 let handle = self.calls.lock().unwrap().len() as u64;
-                self.models.lock().unwrap().insert(handle, model.collect());
+                self.models.lock().unwrap().insert(handle, model);
                 answer.handle = Some(handle);
             }
             // A study that goes through the choices of each parameter from the last one.
