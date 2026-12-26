@@ -157,30 +157,6 @@ def learner152(inputs, num_filters, ratio):
 
     return out
 
-def classifier(inputs, class_number):
-    # Construct the Classifier Group
-    # inputs       : input vector
-    # class_number : number of output classes
-    out = tf.keras.layers.Dense(class_number, activation='softmax')(inputs)
-
-    return out
-
-def regressor(inputs, feature_number):
-    # Construct the Regressor Group
-    # inputs       : input vector
-    # feature_number : number of output features
-    out = tf.keras.layers.Dense(feature_number, activation='linear')(inputs)
-
-    return out
-
-def SqueezeExcite(x, ratio=16):
-    nb_chan = tf.keras.backend.int_shape(x)[-1]
-    y = tf.keras.layers.GlobalAveragePooling1D()(x)
-    y = tf.keras.layers.Dense(nb_chan // ratio, activation='relu')(y)
-    y = tf.keras.layers.Dense(nb_chan, activation='sigmoid')(y)
-    y = tf.keras.layers.Multiply()([x, y])
-
-    return y
 
 class SEResNet:
     def __init__(self, length, num_channel, num_filters, ratio=16, problem_type='Regression', output_nums=1,
@@ -260,18 +236,3 @@ class SEResNet:
         model = tf.keras.Model(inputs, outputs)
 
         return model
-
-if __name__ == '__main__':
-    # Configurations
-    length = 1024
-    model_name = 'SEResNet152'  # Modified DenseNet
-    model_width = 16  # Width of the Initial Layer, subsequent layers start from here
-    num_channel = 1  # Number of Channels in the Model
-    problem_type = 'Regression' # Classification or Regression
-    output_nums = 1  # Number of Class for Classification Problems, always '1' for Regression Problems
-    reduction_ratio = 4
-    # Build, Compile and Print Summary
-    Model = SEResNet(length, num_channel, model_width, ratio=reduction_ratio, problem_type=problem_type,
-                     output_nums=output_nums, pooling='avg', dropout_rate=False).SEResNet152()
-    Model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=0.0003), loss=tf.keras.losses.MeanAbsoluteError(), metrics=tf.keras.metrics.MeanSquaredError())
-    Model.summary()

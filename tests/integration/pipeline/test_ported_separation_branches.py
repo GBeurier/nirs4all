@@ -108,15 +108,17 @@ def _check_sources(case: tuple[Any, list[Any], tuple[Options, Options]], sources
     rows = _run(pipeline, _dataset(blocks, y), tmp_path, save_artifacts=False)
     folds = list(SPLITTER.split(np.arange(TRAIN)))
     everything = np.arange(TRAIN)
-    variants = {row["variant_id"] for row in rows}
-    matched, final = {}, set()
-    for variant, source in product(variants, range(2)):
+    matched: tuple[list[int], list[int]] = ([], [])
+    errors: tuple[dict[str, float], dict[str, float]] = ({}, {})
+    final: tuple[list[str], list[str]] = ([], [])
+    for variant, source in sorted({(row["variant_id"], int(row["branch_name"].removeprefix("source_"))) for row in rows}):
         mine = {(row["partition"], str(row["fold_id"])): row for row in rows
                 if row["branch_name"] == f"source_{source}" and row["variant_id"] == variant}
         scopes = [(("val", f"fold{fold}"), fit, validation) for fold, (fit, validation) in enumerate(folds)]
+        errors[source][variant] = mine["val", "avg"]["val_score"]
         if ("test", "final") in mine:
             scopes.append((("test", "final"), everything, np.arange(TRAIN, TOTAL)))
-            final.add(variant)
+            final[source].append(variant)
 
         def same(option: tuple[Any, ...], mine: dict[Any, Any] = mine, scopes: list[Any] = scopes, block: np.ndarray = blocks[source]) -> bool:
             for key, fit, ids in scopes:
@@ -130,10 +132,11 @@ def _check_sources(case: tuple[Any, list[Any], tuple[Options, Options]], sources
                 assert row[f"{key[0]}_score"] == pytest.approx(root_mean_squared_error(y[indices], points), abs=TOLERANCE)
             return True
 
-        matched[variant, source], = [index for index, option in enumerate(options[source]) if same(option)]
-    combinations = [(matched[variant, 0], matched[variant, 1]) for variant in variants]
-    assert sorted(combinations) == list(product(*(range(len(alternatives)) for alternatives in options)))
-    assert len(final) == 1, "one jointly selected variant is refitted for every source"
+        index, = [index for index, option in enumerate(options[source]) if same(option)]
+        matched[source].append(index)
+    for source, alternatives in enumerate(options):
+        assert sorted(matched[source]) == list(range(len(alternatives))), "each alternative of a source is one variant"
+        assert final[source] == [min(errors[source], key=errors[source].__getitem__)], "the best alternative of each source has the final model"
 
 
 @pytest.mark.parametrize("name", SUPPORTED)

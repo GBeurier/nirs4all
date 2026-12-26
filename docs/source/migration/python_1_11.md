@@ -46,7 +46,6 @@ to change. No other engine tries it.
 | `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()` and `str(dataset)`. `content_hash` has no replacement |
 | `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
 | `HeaderUnit`, `FeatureLayout`, `FeatureSource` | The texts `"nm"` and `"cm-1"`. The other two have no replacement |
-| A `by_source` branch with one model for each source and no merge | `{"merge": "mean"}` after it, or one run for each source |
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
 | `sample` in `finetune_params` | `sampler` |
@@ -56,8 +55,20 @@ to change. No other engine tries it.
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
 | `row["id"]`, `row["branch_id"]`, `row["metadata"]` | `row["variant_id"]`, `row["branch_name"]`, and `sample_ids` to join your own columns |
 | `fold_id` `"0"`, `"1"` | `"fold0"`, `"fold1"` |
+| `GroupedSplitterWrapper(KFold(5))` | `{"split": KFold(5), "group_by": "batch"}`. A group is the mean of its rows. The aggregations `"median"` and `"first"` have no replacement |
+| `VGG`, `Inception`, `ResNetv2` and `SEResNet` from `nirs4all.operators.models.tensorflow.legacy` | The same classes from `tensorflow.vgg`, `tensorflow.inception`, `tensorflow.resnet_v2` and `tensorflow.se_resnet` in `nirs4all.operators.models` |
+| `FCKPLS(n)`, `FractionalConvFeaturizer` | `StandardScaler()`, `roles.FCKStaticTransformer(kernel_size=15, alphas=[0, 0.5, 1, 1.5, 2], sigmas=[1], sigma=2, mode="constant")`, then `PLSRegression(n)`. Same predictions |
+| `FCKPLS(kernel_type="grunwald")` | No replacement. Its filters of the orders 0.5 and 1.5 had wrong signs |
+| `FCKPLS(backend="jax")` | Remove it: JAX only computed the convolutions |
+| `FlattenPreprocessing()` | Remove it: the views of `feature_augmentation` stand side by side. For a 3-D array, `X.reshape(len(X), -1)` |
+| `nicon_set()`, `decon_set()`, `small_set()` and the other functions of `nirs4all.operators.transforms.presets` | Write the list in the recipe: `{"_or_": [roles.SNV(), roles.MSC(), [roles.SNV(), roles.Detrend()]]}`. The lists stay in the tag `1.10.0` of the repository |
+| `copy` in `PyBaselineCorrection` | Remove it: `transform` never changes its input |
+| `reason` in `MetadataFilter`, `CompositeFilter` and `SampleFilter`, and `exclusion_reason` | Remove it. `tag_name` names the flag of a `tag` step, and the warning of a run counts the rows that `exclude` removes |
+| `get_excluded_indices`, `get_kept_indices`, `get_filter_stats` and `transform` of a filter | `mask = rule.fit(X, y).get_mask(X, y)`: `np.flatnonzero(~mask)`, `np.flatnonzero(mask)`, `mask.mean()` |
 
-A final model is made for the best variant only. `refit={"top_k": 3}` makes three.
+Each model that you write has a final model: models one after the other, and the model of each source of a `by_source`
+branch. Of the variants of one model (a sweep, a choice), only the best has one. `refit={"top_k": 3}` adds the three best
+of the whole recipe.
 
 ## What stops at once
 
@@ -193,6 +204,15 @@ Import `chart` from `nirs4all.visualization`.
 | `analyzer.plot_heatmap("model_name", "preprocessings")` | `chart("score_heatmap", result, x="model", y="steps")` |
 | `analyzer.plot_branch_heatmap(y_var="fold_id")` | `chart("score_heatmap", result, x="steps", y="fold", scope="cv")` |
 | `analyzer.plot_candlestick("model_name")` | `chart("candlestick", result, x="model", scope="cv")` |
+| `ShapAnalyzer().explain_model(model, X)` and its `plot_...` methods | `nirs4all.explain(result, X, visualizations=["spectral", "beeswarm", "waterfall"])` |
+| `ShapAnalyzer.plot_dependence(3)` | `shap.dependence_plot(3, explanation.values, X)` with the package `shap`, when each column is a group (`group_width=1`) |
+| `PreprocPCAEvaluator.fit(raw, {dataset: {name: X}})` | `fit(raw, {name: {dataset: X}})`: the preprocessing comes first |
+| `evaluator.plot_all_datasets_pca()`, `plot_pair(...)` | `chart("preprocessing_planes", evaluator)`. The datasets now share their components: before, each one was centred alone, so they always lay on each other |
+| `evaluator.plot_preservation_summary()` | `chart("preprocessing_measures", evaluator)` |
+| `evaluator.plot_distance_matrices()`, `plot_distance_reduction_ranking()`, `plot_cross_dataset_distances()`, `plot_cross_dataset_heatmap()` | `chart("dataset_distances", evaluator)`, and `evaluator.get_cross_dataset_summary()` for the ranking |
+| `evaluator.get_quality_metric_convergence()`, `plot_quality_metric_convergence()` | Removed. Their "raw" values were means over the preprocessed data |
+| The column `rv` of `evaluator.df_` | `cka`: the two were the same number |
+| The column `procrustes` of `evaluator.df_` | It reads the first two components, and no longer all of them |
 | `branch_summary` of a result, `PipelineDiagram` | `chart("branch_summary", result)`, `chart("pipeline_diagram", result)` |
 | `aggregate="sample_id"` | `by_repetition="sample_id"` |
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
@@ -320,6 +340,9 @@ it. Classifiers do not change.
 
 Version 1.10 chose the best model on the test rows, so its test score was too good. Core makes two folds of the
 training rows, chooses on them, and says so in `result.notices`. Write a splitter to choose the folds yourself.
+
+With `refit=False`, version 1.10 trained once on all the training rows. The run now keeps the scores of the two folds and
+makes no final model, as with a splitter. Remove `refit=False` to have a model of all the rows.
 
 ### The first row of `result.top()`
 

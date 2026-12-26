@@ -78,8 +78,6 @@ class MetaModel(BaseEstimator):
         >>> {"model": MetaModel(Ridge()), "finetune_params": {"model_params": {"alpha": (0.001, 100.0)}}}
     """
 
-    _webapp_meta = {"category": "meta", "tier": "advanced", "tags": ["meta", "stacking", "ensemble", "meta-learning"]}
-
     def __init__(
         self, model: Any = None, source_models: str | Sequence[str] = "all", use_proba: bool = False,
         stacking_config: StackingConfig | None = None, selector: SourceModelSelector | None = None, name: str | None = None,

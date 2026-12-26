@@ -88,7 +88,6 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 | `exclude` with several filters | Combine their flags using `mode` |
 | `mode: any` | Exclude if at least one criterion flags the row |
 | `mode: all` | Exclude only if every criterion flags the row |
-| `reason` of a `MetadataFilter` or `CompositeFilter` | Preserve an understandable diagnostic trail |
 
 | Flag A | Flag B | `any` excludes? | `all` excludes? |
 |---|---|---|---|

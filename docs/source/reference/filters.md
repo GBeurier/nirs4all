@@ -152,8 +152,7 @@ Filters samples based on metadata column values.
 | `values_to_exclude` | `None` | List of values that should be excluded |
 | `values_to_keep` | `None` | List of values that should be kept |
 | `exclude_missing` | `True` | Exclude samples without a value |
-| `reason` | `None` | Custom reason string for reports |
-| `tag_name` | `None` | Custom tag name |
+| `tag_name` | `None` | Name of the flag in a `tag` step |
 
 Usage examples (the callable condition is Python-only; value-list filters can be saved in recipes for the Python library):
 
@@ -191,8 +190,7 @@ Combines multiple filters with AND/OR logic.
 |-----------|---------|-------------|
 | `filters` | `None` | List of filters: `n4m` filters or `SampleFilter` instances |
 | `mode` | `"any"` | Combination logic: `"any"` (OR) or `"all"` (AND) |
-| `reason` | `None` | Custom reason string for reports |
-| `tag_name` | `None` | Custom tag name |
+| `tag_name` | `None` | Name of the flag in a `tag` step |
 
 ::::{tab-set}
 :sync-group: language

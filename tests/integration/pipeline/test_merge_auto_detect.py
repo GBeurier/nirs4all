@@ -103,8 +103,7 @@ class TestAutoMergeBySource:
         assert all(len(row["y_pred"]) == len(row["y_true"]) > 0 for row in weighted_rows)
 
     def test_merge_auto_without_cv(self, test_data_manager, tmp_path):
-        pass
-
+        """Without a splitter the run makes two folds of the training rows. They choose, never the test rows."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
         pipeline = [
             {"y_processing": MinMaxScaler()},
@@ -128,9 +127,11 @@ class TestAutoMergeBySource:
                 error = np.asarray(row["y_pred"]).ravel() - np.asarray(row["y_true"]).ravel()
                 assert np.isfinite(row["test_score"])
                 assert row["test_score"] == pytest.approx(np.sqrt(np.mean(error**2)))
-            # Test observations can evaluate each authored output, never choose between them.
-            assert np.isnan(result.cv_best_score) and np.isnan(result.best_rmse)
-            assert not result.best and not result.final
+            validated = result.predictions.filter_predictions(partition="val", fold_id="avg")
+            assert {row["branch_name"] for row in validated} == {"source_0", "source_1"}
+            chosen = min(validated, key=lambda row: row["val_score"])
+            assert result.cv_best_score == chosen["val_score"]
+            assert result.final["branch_name"] == chosen["branch_name"]
 
     def test_merge_true(self, test_data_manager):
         """{"merge": True} resolves to source concat for by_source."""

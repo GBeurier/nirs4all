@@ -8,9 +8,7 @@ from .multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
 from .residual import ResidualModel
 from .selection import AllPreviousModelsSelector, DiversitySelector, ExplicitModelSelector, SourceModelSelector, TopKByMetricSelector
 from .sklearn import (
-    FCKPLS,
     OKLMPLS,
-    FractionalConvFeaturizer,
     IdentityFeaturizer,
     PolynomialFeaturizer,
     RBFFeaturizer,
@@ -18,13 +16,11 @@ from .sklearn import (
 )
 
 __all__ = [
-    "FCKPLS",
     "OKLMPLS",
     "AllPreviousModelsSelector",
     "BranchScope",
     "DiversitySelector",
     "ExplicitModelSelector",
-    "FractionalConvFeaturizer",
     "IdentityFeaturizer",
     "MetaModel",
     "MultimodalClassifier",

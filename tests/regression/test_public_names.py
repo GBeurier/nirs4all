@@ -25,7 +25,7 @@ ARGUMENTS = {
     "explain": "model data * name verbose plots_visible n_samples explainer_type **shap_params",
 }
 RUN_OPTIONS = {
-    "checkpoint", "n_jobs", "plots_visible", "progress", "random_state", "refit", "results_path", "save_artifacts", "save_charts", "tuning", "verbose",
+    "checkpoint", "n_jobs", "plots_visible", "progress", "random_state", "refit", "results_path", "save_artifacts", "save_charts", "selection", "tuning", "verbose",
     "workspace_path",
 }
 

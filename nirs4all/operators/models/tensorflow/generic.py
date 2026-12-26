@@ -31,17 +31,17 @@ from tensorflow.keras.layers import (
     UpSampling1D,
 )
 
-from nirs4all.operators.models.tensorflow.legacy.inception_1d_cnn import Inception
-from nirs4all.operators.models.tensorflow.legacy.resnet_v2_1d_cnn import ResNetv2
-from nirs4all.operators.models.tensorflow.legacy.se_resnet_1d_cnn import SEResNet
-from nirs4all.operators.models.tensorflow.legacy.vgg_1d_cnn import VGG
+from nirs4all.operators.models.tensorflow.inception import Inception
+from nirs4all.operators.models.tensorflow.resnet_v2 import ResNetv2
+from nirs4all.operators.models.tensorflow.se_resnet import SEResNet
+from nirs4all.operators.models.tensorflow.vgg import VGG
 from nirs4all.utils import framework
 
 
 @framework('tensorflow')
 def UNet_NIRS(input_shape, params):
     """
-    Builds the legacy VGG11 NIRS model (the historical function name is retained).
+    Builds a VGG11 network for spectra.
 
     Parameters:
         input_shape (tuple): Shape of the input data.
@@ -57,8 +57,6 @@ def UNet_NIRS(input_shape, params):
     output_nums = params.get('output_nums', 1)
     dropout_rate = params.get('dropout_rate', False)
 
-    # Assuming VGG class is imported or defined elsewhere
-    # Replace VGG with appropriate model or define it here
     model = VGG(
         length,
         num_channel,
@@ -520,8 +518,6 @@ def SEResNet_model(input_shape, params):
     dropout_rate = params.get('dropout_rate', False)
     pooling = params.get('pooling', 'avg')
 
-    # Assuming SEResNet class is defined or imported
-    # Replace SEResNet with appropriate model or define it here
     model = SEResNet(
         length,
         num_channel,
@@ -554,7 +550,6 @@ def ResNetV2_model(input_shape, params):
     pooling = params.get('pooling', 'avg')
     dropout_rate = params.get('dropout_rate', False)
 
-    # Assuming ResNetv2 class is defined or imported
     model = ResNetv2(
         length,
         num_channel,
@@ -768,7 +763,6 @@ def inception1D(input_shape, params):
     problem_type = params.get('problem_type', 'Regression')
     output_number = params.get('output_number', 1)
 
-    # Assuming Inception class is defined elsewhere, replace with proper Inception implementation
     Regression_Model = Inception(
         length, num_channel, model_width, problem_type=problem_type, output_nums=output_number
     ).Inception_v3()

@@ -53,8 +53,6 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
         # The sources go to the steps that read them, by their names, and their columns by their bands.
         record = dict(data) if isinstance(data, Mapping) else record_of(data)
         names = {"sample_ids": record["dataset"]["sample_ids"]}
-        if isinstance(model, FittedModel):  # It reads this partition.
-            record["dataset"] = {**record["dataset"], "partitions": {"dtype": "<U7", "shape": [len(names["sample_ids"])], "values": ["predict"] * len(names["sample_ids"])}}
         answer = model.predict(dataset=record)
     else:
         rows, names = _rows(data)
@@ -63,7 +61,7 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     if "sample_ids" in names and len(block["sample_ids"]) < len(names["sample_ids"]):  # `rep_to_sources` and `rep_to_pp` join the scans of a sample.
         names = {"sample_ids": block["sample_ids"]}
     values = np.asarray(block["values"])
-    if values.shape[1] == 1 and answer.get("labels"):  # Core names the classes of one target. Those of several stay numbers, as in the rows of a result.
+    if answer.get("labels"):
         values = np.asarray(answer["labels"])
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(

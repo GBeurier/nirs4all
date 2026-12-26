@@ -42,7 +42,7 @@ Different models have different strengths:
 |--------|--------|-----------|
 | **Linear** | PLS, Ridge, Lasso, ElasticNet | Handles collinearity, interpretable |
 | **AOM models** | AOM-PLS, POP-PLS, AOM-Ridge, AOM-Ridge Blender, AOM chains | Choose their preprocessing by an inner cross-validation |
-| **Specialized PLS** | OPLS, MBPLS, LWPLS, FCKPLS | Domain-specific PLS extensions |
+| **Specialized PLS** | OPLS, MBPLS, LWPLS | Domain-specific PLS extensions |
 | **Tree-based** | RandomForest, GradientBoosting, ExtraTrees | Handles non-linearity, feature importance |
 | **Other** | SVR, KNeighbors | Local patterns, non-parametric |
 

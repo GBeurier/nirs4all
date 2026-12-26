@@ -17,19 +17,6 @@ def Conv_1D_Block(x, model_width, kernel, strides=1, padding="same"):
 
     return x
 
-def classifier(inputs, class_number):
-    # Construct the Classifier Group
-    # inputs       : input vector
-    # class_number : number of output classes
-    out = tf.keras.layers.Dense(class_number, activation='softmax')(inputs)
-    return out
-
-def regressor(inputs, feature_number):
-    # Construct the Regressor Group
-    # inputs         : input vector
-    # feature_number : number of output features
-    out = tf.keras.layers.Dense(feature_number, activation='linear')(inputs)
-    return out
 
 def Inceptionv1_Module(inputs, filterB1_1, filterB2_1, filterB2_2, filterB3_1, filterB3_2, filterB4_1, i):
     # Inception Block i
