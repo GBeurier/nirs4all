@@ -17,4 +17,4 @@ recipe:
     - {merge: features}
     - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
 expect:
-  outcome: {refused: 'a branch by metadata `site` has no group for 1 row(s): `nir-02` of `Brest`. The groups of the training rows are {"Albi", "Le Mans", "Sète"}'}
+  outcome: {refused: 'a branch by metadata `site` has no group for 1 row(s): `nir-02` of `Brest`. The groups of the training rows are `Albi`, `Le Mans`, `Sète`'}

@@ -148,11 +148,11 @@ fn each_group_has_its_own_choice() {
     let all = oof(&record);
     assert_eq!(all.len(), 8);
     let mut alone = Vec::new();
-    for index in 0..8 {
+    for (index, chosen) in all.iter().enumerate() {
         let own = |at: usize| if index >> at & 1 == 0 { &scale } else { &snv };
         let named = json!({"A 1": own(2), "B": own(1), "Lot é": own(0)});
         let one = run(by_site(named), &data).unwrap();
-        assert_eq!(all[index], oof(&one)[0], "{index}");
+        assert_eq!(*chosen, oof(&one)[0], "{index}");
         alone.push(one);
     }
     let best = record["training_outcome"]["selected_variant_id"].as_str();
