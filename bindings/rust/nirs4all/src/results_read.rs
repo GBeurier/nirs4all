@@ -99,6 +99,9 @@ enum Request {
     },
     /// The best row of each model name, with the one of its refitted model.
     Models,
+    /// One answer: `warnings`, and in `notices` what Core set because the recipe did not and
+    /// what limits the ranking of `best`. A text that several runs give appears once.
+    Notes,
     /// One answer: whether each run has predictions, and scores that are numbers.
     Validate,
 }
@@ -235,7 +238,7 @@ pub(crate) fn results_view(results: &Value) -> Result<NativeResultsView, String>
 }
 
 /// Answer one request on a result, or on a list of results: `query`, `top`, `best`,
-/// `report`, `models` or `validate`.
+/// `report`, `models`, `notes` or `validate`.
 pub fn read_results(results: &Value, request: &Value) -> Result<Vec<Value>, String> {
     ResultsReader::new(results)?.read(request)
 }
@@ -283,6 +286,7 @@ impl ResultsReader {
             Request::Best { filters, metric } => Ok(vec![best(views, filters, metric)?]),
             Request::Report { naming } => report(views, naming),
             Request::Models => models(views),
+            Request::Notes => Ok(vec![notes(views)]),
             Request::Validate => Ok(vec![validate(views)]),
         }
     }
@@ -346,6 +350,27 @@ fn models(views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
         })
     });
     Ok(shown.collect())
+}
+
+fn notes(views: &[NativeResultsView]) -> Value {
+    let texts = |name: &str| {
+        let mut texts: Vec<Value> = Vec::new();
+        let given = views.iter().map(|view| &view.manifest["run"][name]);
+        for text in given.filter_map(Value::as_array).flatten() {
+            if !texts.contains(text) {
+                texts.push(text.clone());
+            }
+        }
+        texts
+    };
+    let mut notices = texts("notices");
+    // The recipes can have different metrics, so none of them is the best.
+    let mixed = best(views, Filters::default(), None)
+        .map_or_else(Value::from, |mut best| best["cv"]["rank_notice"].take());
+    if !mixed.is_null() {
+        notices.push(mixed);
+    }
+    json!({"warnings": texts("warnings"), "notices": notices})
 }
 
 fn validate(views: &[NativeResultsView]) -> Value {

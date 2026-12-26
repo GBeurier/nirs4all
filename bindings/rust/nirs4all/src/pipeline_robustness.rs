@@ -633,6 +633,9 @@ pub fn robustness_datasets(request: &str, library: &Path) -> Result<Value, Strin
         datasets: Vec<Value>,
         scenario: Scenario,
         sources: Option<Vec<String>>,
+        /// Each dataset as a JSON text, for a language whose values do not keep every record.
+        #[serde(default)]
+        as_text: bool,
     }
     let mut request: Request = serde_json::from_str(request).map_err(text)?;
     request.scenario.name();
@@ -640,5 +643,9 @@ pub fn robustness_datasets(request: &str, library: &Path) -> Result<Value, Strin
     let changed = request
         .scenario
         .apply(&datasets, request.sources.as_deref())?;
+    let changed = match request.as_text {
+        true => Value::from_iter(changed.iter().map(Value::to_string)),
+        false => json!(changed),
+    };
     Ok(json!({"scenario": request.scenario, "datasets": changed}))
 }

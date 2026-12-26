@@ -139,10 +139,22 @@ const COMMANDS: [(&str, &[&str], &str); 20] = [
 ];
 
 /// Commands of the other modules that a person uses too.
-const OTHERS: [(&str, &str); 19] = [
+const OTHERS: [(&str, &str); 22] = [
     ("pipeline-run", "Run a recipe on a dataset"),
     ("pipeline-predict", "Predict with the record of a run"),
     ("pipeline-retrain", "Fit the recipe of a run on new data"),
+    (
+        "pipeline-model",
+        "Give the final model of a row of the results",
+    ),
+    (
+        "model-predict",
+        "Predict with the .n4a file of a recipe, or of a transfer",
+    ),
+    (
+        "model-retrain",
+        "Fit a model again on new data, whole or after its fitted steps",
+    ),
     ("recipe-keywords", "List the words that a recipe can hold"),
     ("generate", "Generate the variants of a set of choices"),
     ("workflow-run", "Compare PLS models and save the best one"),

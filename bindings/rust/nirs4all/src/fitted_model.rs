@@ -73,6 +73,80 @@ pub fn retrain_model(
     retrain_n4a_native(container, request)
 }
 
+/// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a
+/// run. `rows` has the record `dataset`, whose rows are all read, or `x`, `sample_ids` and `metadata`.
+pub fn predict_rows(
+    container: &OwnedN4a,
+    rows: &Value,
+    library: &Path,
+    run_id: &str,
+) -> ActionResult<Value> {
+    let refused = |text: &str| NativeActionError::Record(text.into());
+    let fields = rows.as_object();
+    let given = |name: &str| fields.is_some_and(|fields| fields.contains_key(name));
+    let record = match (given("dataset"), given("x")) {
+        (true, false) if fields.is_some_and(|fields| fields.len() == 1) => {
+            // Every row is new, whatever its partition.
+            let mut record = rows["dataset"].clone();
+            let count = record["dataset"]["sample_ids"].as_array().map_or(0, Vec::len);
+            record["dataset"]["partitions"] = predicted(count);
+            record
+        }
+        (false, true) => matrix_dataset(container, rows)?,
+        _ => {
+            let text = "give `dataset`, or `x` with `sample_ids` and `metadata`";
+            return Err(refused(text));
+        }
+    };
+    let record = serde_json::to_vec(&record).map_err(FacetRefusal::from)?;
+    let answer = predict_model(container, &record, library, run_id)?.answer_json();
+    answer.map_err(|error| refused(&error))
+}
+
+fn predicted(rows: usize) -> Value {
+    json!({"dtype": "<U7", "shape": [rows], "values": vec!["predict"; rows]})
+}
+
+/// The record of a matrix for the only source of a model. Its columns have no names, so the
+/// reader of the dataset warns when the model knows its bands.
+fn matrix_dataset(container: &OwnedN4a, rows: &Value) -> ActionResult<Value> {
+    let refused = |text: &str| NativeActionError::Record(text.into());
+    let stored = read_stored_training(container, container.memory_budget())?;
+    if stored.source_id.is_empty() {
+        let text = "this model reads several sources; give `dataset`, with each source by its name";
+        return Err(refused(text));
+    }
+    let ids = rows["sample_ids"].as_array();
+    let ids = ids.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;
+    let x = rows["x"].as_array();
+    let x = x.ok_or_else(|| refused("`x` is a list of rows"))?;
+    let width = x.first().and_then(Value::as_array).map_or(0, Vec::len);
+    let trained = stored.fit.plan().campaign.metadata.get("raw_source_schema");
+    let trained = |name: &str, other: Value| match trained.map(|schema| &schema[name]) {
+        Some(value) if !value.is_null() => value.clone(),
+        _ => other,
+    };
+    let mut dataset = json!({
+        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows",
+        "sample_ids": ids, "task_type": "regression", "groups": null, "y": null, "target_names": [],
+        "sources": [{
+            "name": stored.source_id, "sample_ids": ids, "feature_names": null,
+            "representation_id": trained("representation_id", json!("tabular_numeric")),
+            "axes": trained("axes", json!(["sample", "feature"])),
+            "axis_units": {}, "axis_coordinates": {},
+            "array": {"dtype": "float64", "shape": [x.len(), width], "values": x},
+        }],
+        "partitions": predicted(ids.len()),
+    });
+    if let Some(metadata) = rows.get("metadata") {
+        dataset["metadata"] = metadata.clone();
+    }
+    Ok(json!({
+        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
+        "fold_ids": vec![Value::Null; ids.len()], "dataset": dataset,
+    }))
+}
+
 /// Predict the rows of `record` with the model of an archive, scored or not.
 pub fn predict_model(
     container: &OwnedN4a,
@@ -80,10 +154,11 @@ pub fn predict_model(
     library: &Path,
     run_id: &str,
 ) -> ActionResult<ModelPrediction> {
+    let source_id = read_stored_training(container, container.memory_budget())?.source_id;
     let request = NativeActionRequest {
         entrypoint: "predict-external",
         input: NativeInput::External(record),
-        source_id: "spectra",
+        source_id: &source_id,
         partition: "predict",
         schema_policy: NativeSchemaPolicy::AllowUnavailable,
         request_id: &format!("request:{run_id}"),

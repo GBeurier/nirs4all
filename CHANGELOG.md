@@ -2,6 +2,13 @@
 
 ## [0.11.0] - Unreleased
 
+- The command line has what the other languages need to do what Python does: `pipeline-model` gives
+  the final model of a row, `model-file`, `model-predict` and `model-retrain` read the `.n4a` file
+  of a run or of one fit, and the request `notes` of `results-read` gives the warnings, the notices
+  and the failed recipes. Python reads its notes there too.
+- A fitted model of one fit predicts a source of any name, and reads every row of a dataset as a new
+  row. Only a source named `spectra` worked, and the rows had to be in the partition `predict`.
+- `run_pipelines` of Python reads the only source of a dataset without its name, as `run_pipeline`.
 - A fitted state stays bytes from the controller to the archive. The record of a run has version 2:
   its field `states` has each state once, in base64, where the outcome and the package repeated it
   as lists of numbers. Rust and Python keep the bytes beside the JSON (`run_states::beside`, the

@@ -38,6 +38,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 #[cfg(not(target_arch = "wasm32"))]
+mod models;
+#[cfg(not(target_arch = "wasm32"))]
 mod project;
 mod roles;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -52,7 +54,7 @@ fn options(
         command = "help".into();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(allowed) = project::options(&command) {
+    if let Some(allowed) = project::options(&command).or_else(|| models::options(&command)) {
         return named_values(command, allowed, args);
     }
     if !matches!(
@@ -788,6 +790,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if project::options(command).is_some() {
         return project::execute(command, values);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if models::options(command).is_some() {
+        return models::execute(command, values);
+    }
     if command == "multimodal-predictor-check" {
         check_multimodal_predictor(&read_json_transport(Path::new(required(values, "input")?))?)?;
         return emit_json(values, &json!({"valid":true}));
@@ -1200,7 +1206,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if command == "results-read" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let input: Value = serde_json::from_str(&input)?;
-        let rows = crate::results_read::read_results(&input["results"], &input["request"])?;
+        let rows = match input.get("model") {
+            Some(run) => crate::read_run::read_run(run, &input["request"])?,
+            None => crate::results_read::read_results(&input["results"], &input["request"])?,
+        };
         return emit_json(values, &json!({"rows": rows}));
     }
     if let ("pipeline-load", Some(path)) = (command, values.get("archive")) {
@@ -1357,10 +1366,14 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         if command.ends_with("-run") || command.ends_with("-retrain") {
             // The hosts show the error stream of a command that worked.
             let targets = result["target_models"].as_array().into_iter().flatten();
+            let runs = result["runs"].as_array().into_iter().flatten();
             let warnings = targets
                 .map(|target| &target["model"])
+                .chain(runs)
                 .chain([&result])
-                .filter_map(|model| model["training_outcome"]["warnings"].as_array())
+                .map(|model| &model["training_outcome"]["warnings"])
+                .chain([&result["warnings"]])
+                .filter_map(Value::as_array)
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect::<std::collections::BTreeSet<_>>();

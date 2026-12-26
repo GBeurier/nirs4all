@@ -247,13 +247,29 @@ fn trained_schema<'a>(
 /// The columns of each source of `given` that hold the bands of a training, in its order, and
 /// the warnings. The training is a `model`, or the sources `trained` of a dataset. The sources
 /// need no values: `name`, `axes`, `shape`, `feature_names`, `axis_units`, `axis_coordinates`.
+/// Both can also be the record of a dataset.
 pub fn training_columns(request: &Value) -> Result<Value, String> {
-    let given = request["given"].as_array();
-    let given = given.ok_or("`given` is a list of sources")?;
+    let described = |data: &Value| {
+        let sources = data["dataset"]["sources"].as_array();
+        let sources = sources.map(|sources| {
+            Value::from_iter(sources.iter().map(|source| {
+                json!({
+                    "name": source["name"], "axes": source["axes"],
+                    "shape": source["array"]["shape"], "feature_names": source["feature_names"],
+                    "axis_units": source["axis_units"],
+                    "axis_coordinates": source["axis_coordinates"],
+                })
+            }))
+        });
+        sources.unwrap_or_else(|| data.clone())
+    };
+    let given = described(&request["given"]);
+    let given = given.as_array();
+    let given = given.ok_or("`given` is a dataset or the list of its sources")?;
     let model = request.get("model");
     let config = match model {
         Some(model) => model["config"].clone(),
-        None => json!({"sources": request["trained"]}),
+        None => json!({"sources": described(&request["trained"])}),
     };
     let campaign = model.map(|model| &model["package"]["template"]["campaign"]);
     let signed = campaign.map_or(&Value::Null, |c| &c["metadata"]["raw_source_schema"]);
