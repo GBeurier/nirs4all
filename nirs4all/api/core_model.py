@@ -63,7 +63,7 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     if "sample_ids" in names and len(block["sample_ids"]) < len(names["sample_ids"]):  # `rep_to_sources` and `rep_to_pp` join the scans of a sample.
         names = {"sample_ids": block["sample_ids"]}
     values = np.asarray(block["values"])
-    if values.shape[1] == 1 and answer.get("labels"):  # Core names the classes of one target. Those of several stay numbers, as in the rows of a result.
+    if answer.get("labels"):
         values = np.asarray(answer["labels"])
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(
