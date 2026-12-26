@@ -7,8 +7,8 @@ use dag_ml_core::{
     compile_training_request_with, joins_models, ControllerId, DagMlError, DslOperatorBinding,
     DslSearchedParameter, DslTrainingRecipe, DslTuningDomain, DslTuningRangeKind, GraphSpec,
     NodeKind, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
-    TrainingDataFacts, TrainingTargetFacts, TrainingTask, DSL_SURVIVORS_METADATA_KEY,
-    DSL_TRAINING_RECIPE_METADATA_KEY,
+    TrainingDataFacts, TrainingRecipeRefusal, TrainingTargetFacts, TrainingTask,
+    DSL_SURVIVORS_METADATA_KEY, DSL_TRAINING_RECIPE_METADATA_KEY,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -16,15 +16,17 @@ use serde_json::json;
 use super::dsl_aggregation::Aggregate;
 use super::dsl_repetitions::{applied_step, one_row_per_sample, REPETITIONS};
 use super::dsl_sources::Features;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::methods::host;
 use crate::methods_contracts::{
-    FailedRows, N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
+    FailedRows, N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts, NativeParam,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
+use crate::runs::RunError;
 
 /// Fit inputs of one operator, under `params`, as `NativePipelineStep` names them.
 const FIT_INPUTS: &str = "fit_inputs";
@@ -47,7 +49,6 @@ pub(super) fn is_dsl_recipe(record: &Value) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    dataset: Value,
     pipeline: DslTrainingRecipe,
     operands: Option<crate::methods::MethodsDatasetOperands>,
     folds: Option<Value>,
@@ -195,12 +196,22 @@ impl<'a> Operators<'a> {
 
     fn admit(&mut self, operator: DslOperatorBinding<'_>) -> dag_ml_core::Result<()> {
         let path = operator.path.to_string();
-        self.bind(operator)
-            .map_err(|detail| DagMlError::ControllerValidation(format!("{path}: {detail}")))
+        self.bind(operator).map_err(|error| {
+            if error.unsupported {
+                DagMlError::TrainingRecipeRefused(Box::new(TrainingRecipeRefusal {
+                    path,
+                    key: "class".into(),
+                    detail: error.message,
+                    unsupported: true,
+                }))
+            } else {
+                DagMlError::ControllerValidation(format!("{path}: {error}"))
+            }
+        })
     }
 
     /// Replace the DSL parameters by the controller parameters of the step.
-    fn bind(&mut self, operator: DslOperatorBinding<'_>) -> Result<(), String> {
+    fn bind(&mut self, operator: DslOperatorBinding<'_>) -> Result<(), RunError> {
         let params = operator.params;
         let hosted = |reference: &str| self.catalog.method(reference).is_ok();
         let method_id = operator
@@ -224,9 +235,7 @@ impl<'a> Operators<'a> {
             })?;
         for reserved in RESERVED {
             if params.contains_key(reserved) {
-                return Err(format!(
-                    "`{reserved}` is written by Core; use `{FIT_INPUTS}`"
-                ));
+                return Err(format!("`{reserved}` is written by Core; use `{FIT_INPUTS}`").into());
             }
         }
         let role = self.catalog.role(method_id, &operator.kind)?;
@@ -238,14 +247,15 @@ impl<'a> Operators<'a> {
             return Err(format!(
                 "`{method_id}` chooses the folds from the raw spectra, and steps come before it: \
                  write `split` first"
-            ));
+            )
+            .into());
         }
         if operator.kind == NodeKind::YTransform {
             if self.catalog.task == TrainingTask::Classification {
                 return Err("`y_processing` needs a regression target: the classes of a classification target have no unit to transform".into());
             }
             if params.contains_key(FIT_INPUTS) {
-                return Err(format!("`{FIT_INPUTS}` has no use in `y_processing`: the step learns from the target alone"));
+                return Err(format!("`{FIT_INPUTS}` has no use in `y_processing`: the step learns from the target alone").into());
             }
             self.target_step = true;
         }
@@ -256,7 +266,8 @@ impl<'a> Operators<'a> {
                  \"n4m:preprocessing.resampling.range_discretizer\", \"params\": {{\"edges\": [10, 12]}}}}}}. \
                  Intervals that are learned from the rows differ in each fold, so their classes have no \
                  common meaning"
-            ));
+            )
+            .into());
         }
         // The name of a column stands for its values.
         if let Some(Value::Object(inputs)) = params.get_mut(FIT_INPUTS) {
@@ -270,10 +281,16 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             write_searched(operator.searched, method, params)?;
         }
+        let mut fit_inputs = take(params, FIT_INPUTS)?.unwrap_or_default();
+        if self.catalog.method(method_id)?.inputs.get("axis") == Some(&"required".to_string()) {
+            // The dataset has one axis to give.
+            BTreeMap::entry(&mut fit_inputs, "axis".to_string())
+                .or_insert_with(|| json!({"source": true}));
+        }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
             role: role.into(),
-            fit_inputs: take(params, FIT_INPUTS)?.unwrap_or_default(),
+            fit_inputs,
             allow_training_rows_in_artifact: take(params, ALLOW_TRAINING_ROWS)?.unwrap_or_default(),
             augmentation_policy: operator.augmentation_policy.cloned(),
             params: std::mem::take(params),
@@ -339,7 +356,16 @@ fn write_searched(
         // `<outer>__<inner>` is in the value of the parameter `<outer>`.
         let outer = name.split_once("__").map(|(outer, _)| outer);
         let own = method.param(name);
-        let Some(param) = own.or_else(|| method.param(outer?)) else {
+        let inside = outer.is_some() && method.capabilities.contains("nested_parameters");
+        let nested = inside.then(|| NativeParam {
+            name: name.into(),
+            required: false,
+            param_type: "any".into(),
+            choices: Vec::new(),
+            default: None,
+        });
+        let param = own.or_else(|| method.param(outer?)).or(nested.as_ref());
+        let Some(param) = param else {
             continue;
         };
         let fits = |value: &Value| {
@@ -404,14 +430,14 @@ fn check_augmentations(
     graph: &GraphSpec,
     catalog: &Catalog,
     facts: &NativeLinearPipelineFacts,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, RunError> {
     let mut warnings = Vec::new();
     for node in &graph.nodes {
         let step = SampleAugmentation::of(&node.params).map_err(|e| e.to_string())?;
         let Some(step) = step else { continue };
         let refused = |detail: &str| {
             let step = step.step + 1;
-            Err(format!("sample_augmentation, step {step}: {detail}"))
+            format!("sample_augmentation, step {step}: {detail}")
         };
         let others = step.augmenters.iter().map(|other| &other.params);
         for params in std::iter::once(&node.params).chain(others) {
@@ -422,13 +448,13 @@ fn check_augmentations(
             let y = method.inputs.get("y").filter(|_| native);
             let alone = step.augmenters.is_empty() && step.balance.is_none();
             if !alone && y.is_some_and(|y| y != "none") {
-                return refused(&format!("`{id}` mixes the targets of two rows; use it alone in its step and without `balance`"));
+                return Err(refused(&format!("`{id}` mixes the targets of two rows; use it alone in its step and without `balance`")).into());
             }
         }
         let regression = catalog.task == TrainingTask::Regression;
         match step.balance.as_deref() {
             Some("y") if facts.target_names.len() != 1 => {
-                return refused("`balance: y` needs one target column; the data has several. Balance by a metadata column, or use `count`");
+                return Err(refused("`balance: y` needs one target column; the data has several. Balance by a metadata column, or use `count`").into());
             }
             Some("y") if !regression && step.intervals.is_some() => {
                 let step = step.step + 1;
@@ -438,7 +464,7 @@ fn check_augmentations(
                 let rows = &facts.relations.records;
                 let text = |row: &SampleRelation| row.metadata.get(column)?.as_str().map(drop);
                 if rows.iter().any(|row| text(row).is_none()) {
-                    return refused(&format!("`balance: {column}` needs this metadata column, with one text for each row"));
+                    return Err(refused(&format!("`balance: {column}` needs this metadata column, with one text for each row")).into());
                 }
             }
             _ => {}
@@ -449,9 +475,9 @@ fn check_augmentations(
             next.extend(edges.map(|edge| &edge.target.node_id));
             let node = graph.nodes.iter().find(|node| &node.id == id);
             if node.is_some_and(|node| node.metadata.contains_key("dsl_branch_view_plan")) {
-                return refused(
+                return Err(RunError::unsupported(refused(
                     "copies cannot go through a branch by filter, tag or metadata; write the step after the merge",
-                );
+                )));
             }
         }
     }
@@ -533,8 +559,32 @@ pub(super) fn run_dsl_pipeline(
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, String> {
-    match fit_dsl_pipeline(record, source_id, library, run_id, None)? {
+) -> Result<Value, RunError> {
+    let (dataset, fields) = split_record(record)?;
+    run_dsl_fields(dataset, fields, source_id, library, run_id)
+}
+
+/// The dataset of a record, and the other fields. The numbers are read where they are: a
+/// copy can take longer than a fit.
+fn split_record(record: &Value) -> Result<(&Value, Value), String> {
+    let dataset = record
+        .get("dataset")
+        .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
+    let fields = record.as_object().into_iter().flatten();
+    let fields = fields.filter(|(name, _)| *name != "dataset");
+    let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
+    Ok((dataset, fields.collect()))
+}
+
+/// Run the recipe of these fields on this dataset.
+pub(crate) fn run_dsl_fields(
+    dataset: &Value,
+    recipe: Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, RunError> {
+    match fit_dsl_fields(dataset, &recipe, source_id, library, run_id, None)? {
         DslFit::Scored(run) => Ok(*run),
         DslFit::Unscored(..) => unreachable!("only a retrain fits without folds"),
     }
@@ -565,14 +615,27 @@ pub(crate) fn fit_dsl_pipeline(
     library: &Path,
     run_id: &str,
     keep: Option<KeepSteps<'_>>,
-) -> Result<DslFit, String> {
+) -> Result<DslFit, RunError> {
+    let (dataset, fields) = split_record(record)?;
+    fit_dsl_fields(dataset, &fields, source_id, library, run_id, keep)
+}
+
+fn fit_dsl_fields(
+    dataset: &Value,
+    recipe: &Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+    keep: Option<KeepSteps<'_>>,
+) -> Result<DslFit, RunError> {
     let failed = Arc::new(Mutex::new(FailedRows::new()));
     let mut found = None;
     loop {
         let count = || failed.lock().map(|rows| rows.len());
         let known = (count().map_err(|e| e.to_string())?, found.is_some());
+        let recipe = recipe.clone();
         let run = fit_once(
-            record, source_id, library, run_id, keep, &failed, &mut found,
+            dataset, recipe, source_id, library, run_id, keep, &failed, &mut found,
         );
         if (count().map_err(|e| e.to_string())?, found.is_some()) == known {
             return run;
@@ -580,19 +643,20 @@ pub(crate) fn fit_dsl_pipeline(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fit_once(
-    record: &Value,
+    dataset: &Value,
+    mut recipe: Value,
     source_id: &str,
     library: &Path,
     run_id: &str,
     keep: Option<KeepSteps<'_>>,
     failed: &Arc<Mutex<FailedRows>>,
     splitter: &mut Option<SplitterFolds>,
-) -> Result<DslFit, String> {
-    let mut record = record.clone();
+) -> Result<DslFit, RunError> {
     let mut hosted = BTreeMap::new();
     if let Some(session) = host::host_session() {
-        let pipeline = &mut record["pipeline"];
+        let pipeline = &mut recipe["pipeline"];
         host::bind_references(&mut pipeline["dsl"], &session, &mut hosted)?;
         // The name of a step alone has operators as choices, and a parameter has values.
         let space = pipeline.pointer_mut("/tuning/space");
@@ -601,12 +665,15 @@ fn fit_once(
             host::bind_references(choices, &session, &mut hosted)?;
         }
     }
-    let mut input: Input = Deserialize::deserialize(&record)
+    let mut input: Input = Deserialize::deserialize(&recipe)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
     let groups = input.pipeline.split_groups().map_err(|e| e.to_string())?;
-    super::dsl_groups::declare_groups(&mut input.dataset, &groups)?;
+    let mut given = Cow::Borrowed(dataset);
+    if !groups.is_empty() {
+        super::dsl_groups::declare_groups(given.to_mut(), &groups)?;
+    }
     let as_written = input.pipeline.dsl.clone();
-    let dsl = &mut record["pipeline"]["dsl"];
+    let dsl = &mut recipe["pipeline"]["dsl"];
     let cut = super::dsl_cut_target::take_cut(dsl)?;
     let fold_file = super::dsl_fold_file::take_fold_file(dsl)?;
     let known = splitter.clone();
@@ -622,33 +689,32 @@ fn fit_once(
     let dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
     let finetune = written(&dsl, "finetune_params");
     if cfg!(target_arch = "wasm32") && (tuning.is_some() || finetune.iter().any(|v| !v.is_null())) {
-        return Err(
+        return Err(RunError::unsupported(
             "the browser engine does not search yet; use Node.js, or `tuneBrowser` \
-             for one PLS"
-                .into(),
-        );
+             for one PLS",
+        ));
     }
     if let Some(edges) = &cut {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
             .map_err(|e| e.to_string())?;
-        super::dsl_cut_target::cut_targets(&mut input.dataset, edges)?;
+        super::dsl_cut_target::cut_targets(given.to_mut(), edges)?;
     }
     if input.search_checkpoint.is_some() && tuning.is_none() {
         return Err(
             "`search_checkpoint` keeps the trials of `tuning`, and this recipe has none".into(),
         );
     }
-    let repetitions = one_row_per_sample(&input.dataset, &dsl, source_id, None)?;
+    let repetitions = one_row_per_sample(&given, &dsl, source_id, None)?;
     let (dataset, read) = match &repetitions {
         Some(repetitions) => (&repetitions.record, ""),
-        None => (&input.dataset, source_id),
+        None => (&*given, source_id),
     };
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
     let features = Features::of(dataset, read)?;
     if !features.columns.is_empty() && !written(&dsl, "target_source").is_empty() {
         return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());
     }
-    let given_source_id = source_id;
+    let asked_source_id = source_id;
     let source_id = features.source_id.as_str();
     let joined = features.columns.iter().map(|source| source.name.clone());
     let joined = joined.collect::<Vec<_>>();
@@ -706,7 +772,7 @@ fn fit_once(
             &data,
             &mut |operator| operators.admit(operator),
         )
-        .map_err(|e| e.to_string())
+        .map_err(RunError::from)
     };
 
     // The operators name the target that they predict and the operands that
@@ -720,10 +786,9 @@ fn fit_once(
     if let Some(supplied) = &input.operands {
         let unused = operators.seen.unused_operands(supplied)?;
         if !unused.is_empty() {
-            return Err(format!(
-                "no pipeline step reads the operands {}",
-                unused.join(", ")
-            ));
+            return Err(
+                format!("no pipeline step reads the operands {}", unused.join(", ")).into(),
+            );
         }
     }
     let operands = bind_reference_source(
@@ -905,8 +970,13 @@ fn fit_once(
             others: &others,
             failed_rows: &failed.lock().map_err(|e| e.to_string())?.clone(),
             class_names: class_names.unwrap_or_default(),
+            seed_notice: host::host_session().and_then(|session| session.notice()),
         },
     )?;
+    if let Some(session) = host::host_session() {
+        // The seed of a fit derives from the seed of the run, its step, variant and fold.
+        results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
+    }
     if let Some(units) = &units {
         results.aggregate(units).map_err(|e| e.to_string())?;
     }
@@ -916,7 +986,7 @@ fn fit_once(
         config["sources"] = json!(features.schemas);
     }
     if let Some(made) = &repetitions {
-        config["source_id"] = json!(given_source_id);
+        config["source_id"] = json!(asked_source_id);
         config["repetitions"] = json!(made.count);
         if joined.is_empty() {
             let record = nirs4all_io_core::public_dataset::normalize_dataset(&made.record)?;

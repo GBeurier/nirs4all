@@ -20,8 +20,10 @@ pub(super) struct Results {
 /// Read the answer of a pipeline run or of an opened experiment.
 pub(super) fn read(result: &Value) -> Result<Results> {
     let outcome = &result["training_outcome"];
-    let mut source = result.clone();
-    if outcome.is_object() {
+    // The answer of a run holds the table that its experiment stores, with the test rows.
+    let table = &result["results"];
+    let mut source = if table.is_object() { table } else { result }.clone();
+    if outcome.is_object() && !table.is_object() {
         let parsed = TrainingOutcome::from_json(&outcome.to_string()).map_err(|e| e.to_string())?;
         let kind = &outcome["outputs"][0]["binding"]["prediction_kind"];
         let class = kind.as_str().is_some_and(|kind| kind.starts_with("class"));

@@ -58,7 +58,8 @@ fn by_hand(scans: usize) -> Value {
 fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let record = json!({"dataset": data, "pipeline": recipe});
-    run_pipeline(&record, "", &library(), "repetition-test")
+    let run = run_pipeline(&record, "", &library(), "repetition-test");
+    run.map_err(String::from)
 }
 
 fn ask(record: &Value, data: &Value) -> Result<Value, String> {
@@ -251,7 +252,7 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
         let mut data = data.clone();
         data["dataset"]["metadata"]["note"] = json!(vec![Value::Null; 36]);
         let error = run(aggregate, &data).unwrap_err();
-        assert!(error.contains(text), "{error}");
+        assert!(error.to_string().contains(text), "{error}");
     };
     refused(
         json!({"column": "tree"}),

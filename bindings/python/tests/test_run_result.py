@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import Predictions, RunResult, native_workspace, open_experiment, run_pipeline
+from nirs4all_core import Predictions, RunResult, chart, native_workspace, open_experiment, run_pipeline, run_pipelines
 
 RIDGE = "n4m:models.regularized.ridge"
 
@@ -53,6 +53,19 @@ class RunResultTest(unittest.TestCase):
         recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"root_seed": 5, "pipeline": dsl}}
         cls.result = RunResult(run_pipeline(data(), recipe, run_id="run:names"))
 
+    def test_a_chart_of_the_result_shows_its_test_rows(self):
+        """The points of each partition come from one model, that of a fold."""
+        (panel,) = chart("observed_predicted", result=self.result)["panels"]
+        points = {series["color"]["category"]: sorted(series["y"]) for series in panel["series"]}
+
+        def models(partition, category):
+            rows = self.result.filter_predictions(partition=partition)
+            return {(row["variant_id"], row["fold_id"]) for row in rows if sorted(row["y_pred"].ravel().tolist()) == points[category]}
+
+        self.assertEqual(len(points["test"]), 4)
+        self.assertEqual(len(models("test", "test")), 1)
+        self.assertEqual(models("test", "test"), models("val", "validation"))
+
     def test_the_best_model_and_its_scores(self):
         result = self.result
         test = result.filter_predictions(partition="test", fold_id="final")
@@ -75,6 +88,29 @@ class RunResultTest(unittest.TestCase):
         self.assertEqual(len(result.report()), 2)
         self.assertEqual((result.random_state["seed"], result.random_state["set_by"]), (5, "user"))
         self.assertEqual((result.warnings, result.notices), ([], []))
+        self.assertEqual((result.run_id, result.execution_engine), ("run:names", "dag-ml"))
+        self.assertEqual(result.validate(), {"valid": True, "issues": [], "nan_count": 0, "total_count": result.num_predictions})
+        self.assertIn(f"rmse: {result.best_rmse:.4f}", result.summary())
+        self.assertEqual(len(result.predictions.to_dataframe()), result.num_predictions)
+
+    def test_several_recipes_on_several_datasets(self):
+        other = data()
+        other["dataset"]["name"] = "barley"
+        other["dataset"]["y"]["values"] = [10 * value for value in other["dataset"]["y"]["values"]]
+        recipes = [{"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"id": name, "root_seed": 5, "pipeline": [{"model": {"class": RIDGE, "params": {"alpha": alpha}}}]}} for name, alpha in (("strong", 100.0), ("weak", 0.1))]
+        with RunResult(run_pipelines([{"dataset": data()}, {"dataset": other}], recipes, run_id="run:all")) as result:
+            self.assertEqual([run["results"]["manifest"]["run_id"] for run in (item.to_dict() for item in result.pipelines)], [f"run:all.{number}" for number in range(1, 5)])
+            rows = {(row["dataset"], row["pipeline"]): rmse(row) for row in result.top(None)}
+            self.assertEqual(len(rows), 4)
+            self.assertAlmostEqual(result.cv_best_score, min(rows.values()), places=12)
+            self.assertEqual((result.best["dataset"], result.best["pipeline"]), min(rows, key=rows.get))
+            self.assertEqual(list(result.per_dataset), ["wheat", "barley"])
+            barley = result.per_dataset["barley"]
+            self.assertEqual(barley.best["pipeline"], "weak")
+            alone = RunResult(run_pipeline(other, recipes[1]))
+            self.assertAlmostEqual(barley.best_score, alone.best_score, places=12)
+            self.assertGreater(barley.best_score, result.best_score)
+        self.assertEqual(result.num_predictions, 0)
 
     def test_predict_retrain_and_a_workspace(self):
         x = np.asarray(data()["dataset"]["sources"][0]["array"]["values"])[[5, 11, 17, 23]]

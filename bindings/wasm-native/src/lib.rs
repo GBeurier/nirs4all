@@ -1666,3 +1666,6 @@ pub(crate) use bridge::*;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/run_result.rs"]
 mod run_result;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/runs.rs"]
+mod runs;

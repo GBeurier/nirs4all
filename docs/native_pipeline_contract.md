@@ -49,6 +49,7 @@ Core adds these rules:
   is refused.
 - `train_params` beside a model changes the parameters of every fit, and `refit_params`
   those of the final fit only. Example: `"refit_params": {"max_iter": 5000}`.
+- A method that requires `axis` reads the axis of the dataset when `fit_inputs` has none.
 - Every generated pipeline ends in a model for the task of the dataset. The
   dataset has one source.
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
@@ -492,6 +493,51 @@ and one member for each fitted state. It has no row of the dataset, but it has t
 predictions of the run. `n4a-retrain` runs the recipe again on the new rows, with its
 folds and its selection. `--mode transfer` keeps the fitted steps before the model: see
 [native n4a actions](n4a_native_actions.md).
+
+## Several recipes and several datasets
+
+One request runs each recipe on each dataset. It has `datasets` and `pipelines` in place of
+`dataset` and `pipeline`, and goes to the same function (`run_pipeline`) and the same command
+(`pipeline-run`):
+
+```json
+{
+  "datasets": [{"dataset": {"schema": "nirs4all.dataset.v1"}}, {"dataset": {"schema": "nirs4all.dataset.v1"}}],
+  "pipelines": [{"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"id": "ridge", "pipeline": []}}]
+}
+```
+
+An item of `datasets` can also have `folds` and `operands`. The answer is
+`{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...]}`: the complete record of
+each pair, the recipes of the first dataset first. The run IDs are the one of the request with
+`.1`, `.2` and so on. The first pair that fails stops the request, and its error names the pair:
+`pipelines[1] on datasets[0]: ...`. Give two datasets two names, and each recipe an `id`: the
+rows of the results show them as `dataset` and `pipeline`.
+
+`results-read` accepts the `results` of one run, or the list of those of several runs:
+
+| Request | Answer |
+| --- | --- |
+| `{"name": "query", "filters": {}}` | The rows that have every given value |
+| `{"name": "top", "n": 5}` | The best rows by the validation score |
+| `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
+| `{"name": "report"}` | The table of the models |
+
+The test scores take no part in `best`. Runs with different selection metrics have no common
+ranking: give `metric`, or the `dataset` to rank.
+
+In Python:
+
+```python
+from nirs4all_core import RunResult, run_pipelines
+
+result = RunResult(run_pipelines([{"dataset": wheat}, {"dataset": barley}], [ridge, pls]))
+result.best_rmse
+result.per_dataset["barley"].best_rmse
+```
+
+A recipe that is correct but that this version does not run has a refusal of its own kind:
+`RunError::unsupported` in Rust, `UnsupportedRecipe` in Python.
 
 ## Operators of a host language
 

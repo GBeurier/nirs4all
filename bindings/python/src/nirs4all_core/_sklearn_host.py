@@ -25,6 +25,8 @@ from itertools import count
 from typing import Any
 from uuid import uuid4
 
+from ._recipe import write_recipe
+
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
 
 
@@ -39,28 +41,17 @@ class SklearnHost:
         self._handles = count(1)
 
     def recipe(self, value: Any) -> Any:
-        """Write the classes and the objects of a recipe as references. Core refuses those that have no role.
+        """Write the classes and the objects of a recipe as references. Core refuses those that have no role."""
+        return write_recipe(value, self.reference)
 
-        An operator with a method ``recipe_steps`` stands for several steps, and writes them itself.
-        """
-        if isinstance(value, Mapping):
-            # Each choice of a generator is a list of steps.
-            value = {key: [item if _writes_steps(item) is None else _steps([item]) for item in items] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
-            return {key: self.recipe(_search(item) if key in ("finetune_params", "tuning") else item) for key, item in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in _steps(value)]
-        if hasattr(value, "tolist"):
-            return value.tolist()
-        cls = value if isinstance(value, type) else type(value)
-        if method := _methods_id(cls):
-            if cls is value:
-                return f"n4m:{method}"
-            defaults, params = _defaults(cls), value.get_params(deep=False)
-            return {"class": f"n4m:{method}", "params": {key: self.recipe(item) for key, item in params.items() if item is not defaults[key]}}
-        if cls is value:
+    def owns(self, operator: Any) -> bool:
+        """Whether this host runs the class or the object `operator`."""
+        return _role(operator) is not None
+
+    def reference(self, value: Any) -> Any:
+        """The name of a class, or of an object with its parameters."""
+        if isinstance(value, type):
             return f"python:{self._name(value)}"
-        if value is None or isinstance(value, (str, int, float)):
-            return value
         try:
             return self._operator(value)
         except TypeError:
@@ -175,6 +166,7 @@ class SklearnHost:
         cls = found if isinstance(found, type) else type(found)
         bases = {base.__name__ for base in cls.__mro__}
         capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
+        capabilities += ["nested_parameters"] if "_BaseComposition" in bases else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         if role == "splitter":
             inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
@@ -232,22 +224,6 @@ class SklearnHost:
         return {key: self._read(value) for key, value in item.items()}
 
 
-def _search(options: Any) -> Any:
-    """The options of a search, with its ranges written as objects."""
-    if not isinstance(options, Mapping):
-        return options
-    return {key: _ranges(item) if key in ("model_params", "train_params", "space") else item for key, item in options.items()}
-
-
-def _ranges(values: Any) -> Any:
-    """A tuple of two numbers is a range, and JSON has lists only."""
-    if isinstance(values, Mapping):
-        return {key: _ranges(item) for key, item in values.items()}
-    if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
-        return {"type": "int" if all(type(item) is int for item in values) else "float", "low": values[0], "high": values[1]}
-    return values
-
-
 def _digest(value: Any) -> str:
     """Two objects that differ never have one name, in this session or in another."""
     try:
@@ -267,26 +243,6 @@ def _library_of(cls: type) -> str | None:
     return f"{names[0]} {metadata.version(names[0])}" if names else None
 
 
-def _writes_steps(step: Any) -> Any:
-    """The operator of a step that stands for several steps, or None."""
-    operator = step.get("model", step.get("residual")) if isinstance(step, Mapping) else step
-    return operator if hasattr(operator, "recipe_steps") and not isinstance(operator, type) else None
-
-
-def _steps(value: Any) -> list[Any]:
-    steps: list[Any] = []
-    for step in value:
-        operator = _writes_steps(step)
-        if operator is not None:
-            steps = operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
-        elif steps and isinstance(steps[-1], Mapping) and "merge" in steps[-1] and _role(step) in ("classifier", "regressor"):
-            # The name of a class does not say that it is a model, and a merge can ask for one.
-            steps = [*steps, {"model": step}]
-        else:
-            steps = [*steps, step]
-    return steps
-
-
 def _role(operator: Any) -> str | None:
     if hasattr(operator, "split") and hasattr(operator, "get_n_splits"):
         return "splitter"
@@ -301,11 +257,6 @@ def _role(operator: Any) -> str | None:
     cls = operator if isinstance(operator, type) else type(operator)
     known = any(base.__name__ == "ClassifierMixin" for base in cls.__mro__)
     return "classifier" if known or (cls is not operator and is_classifier(operator)) else "regressor"
-
-
-def _methods_id(cls: type) -> str | None:
-    """The operator of a class of `n4m.roles`. Core runs it without this host."""
-    return getattr(cls, "_method_id", None) if cls.__module__.partition(".")[0] == "n4m" else None
 
 
 def _defaults(cls: type) -> dict[str, Any]:

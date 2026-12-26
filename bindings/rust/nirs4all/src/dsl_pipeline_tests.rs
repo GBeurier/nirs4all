@@ -60,7 +60,7 @@ fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Value, String> {
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    run_pipeline(&record, "spectra", &library(), "dsl-test")
+    Ok(run_pipeline(&record, "spectra", &library(), "dsl-test")?)
 }
 
 fn run(dsl: Value, data: &Value) -> Result<Value, String> {
@@ -670,7 +670,7 @@ fn listed(held: &[&[usize]], outside: &[usize]) -> Value {
 }
 
 /// The same scaled ridge through `steps` and through a DSL recipe.
-fn run_listed(folds: &Value, data: &Value) -> [Result<Value, String>; 2] {
+fn run_listed(folds: &Value, data: &Value) -> [Result<Value, RunError>; 2] {
     let steps = json!({
         "steps": [
             {"method_id": "preprocessing.scaling.standard_scale", "role": "transformer"},
@@ -835,7 +835,7 @@ fn listed_folds_that_break_a_rule_are_refused() {
     let refused = |folds: &Value, data: &Value, expected: &str| {
         for run in run_listed(folds, data) {
             let error = run.unwrap_err();
-            assert!(error.contains(expected), "{error} lacks {expected}");
+            assert!(error.message.contains(expected), "{error} lacks {expected}");
         }
     };
     let clean = no_labels(data());
@@ -909,7 +909,7 @@ fn listed_folds_that_break_a_rule_are_refused() {
     ] {
         let record = json!({"dataset": clean, key: recipe, "folds": folds});
         let error = run_pipeline(&record, "spectra", &library(), "folds-refused").unwrap_err();
-        assert!(error.contains(expected), "{error} lacks {expected}");
+        assert!(error.message.contains(expected), "{error} lacks {expected}");
     }
 
     // One fold label validates every row and trains on none.
@@ -923,7 +923,7 @@ fn listed_folds_that_break_a_rule_are_refused() {
     ] {
         let record = json!({"dataset": label, key: recipe});
         let error = run_pipeline(&record, "spectra", &library(), "label-refused").unwrap_err();
-        assert!(error.contains(expected), "{error} lacks {expected}");
+        assert!(error.message.contains(expected), "{error} lacks {expected}");
     }
 }
 
@@ -1233,7 +1233,7 @@ fn a_run_records_the_default_seed_and_the_constraints_without_effect() {
     };
     let told = warnings(&run(steps(json!({"_mutex_": [["snw", "msc"]]})), &data()).unwrap());
     let has = |text: &str| told.iter().any(|warning| warning.contains(text));
-    assert!(has("the seed 0 is used"), "{told:?}");
+    assert!(has("the seed 91 is used"), "{told:?}");
     assert!(has("_mutex_[0][0]: 'snw' not in choices"), "{told:?}");
     let seeded = warnings(&run(steps(json!({"_seed_": 4})), &data()).unwrap());
     assert!(!seeded.iter().any(|warning| warning.contains("seed")));

@@ -5,7 +5,8 @@ use crate::run_result::tests::{data, numbers, ridges, rmse, stored};
 fn run(dsl: Value, refit: Value) -> Result<Value, String> {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": refit});
     let record = json!({"dataset": data(), "pipeline": recipe});
-    run_pipeline(&record, "spectra", &library(), "run:refit-test")
+    let run = run_pipeline(&record, "spectra", &library(), "run:refit-test");
+    run.map_err(String::from)
 }
 
 fn finals(record: &Value) -> Vec<Value> {

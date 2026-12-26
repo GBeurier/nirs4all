@@ -7,8 +7,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ._run_result import RunResult
+
 
 def _record(value: Any) -> Any:
+    if isinstance(value, RunResult):
+        return _record(value.pipeline)
     if hasattr(value, "to_dict"):
         return value.to_dict()
     return getattr(value, "view", value)

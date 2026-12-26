@@ -39,6 +39,8 @@ pub use crate::native_pipeline_contract::{
     validate_pipeline, NativePipelineRecipe, NativePipelineStep,
 };
 
+use crate::runs::RunError;
+
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::bind_reference_source;
 use crate::n4a_owner_portable::{
@@ -482,20 +484,33 @@ fn predictor_package(
 /// The JSON transport is a DAG Package V2, distinct from a Core .n4a archive.
 /// An empty `source_id` is the only source of the dataset; a DSL recipe then reads
 /// every source.
+///
+/// `pipelines` and `datasets` in place of `pipeline` and `dataset` run each recipe on each
+/// dataset, see [`crate::runs`].
 pub fn run_pipeline(
     record: &Value,
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, String> {
+) -> Result<Value, RunError> {
+    if record.get("pipelines").is_some() {
+        return crate::runs::run_pairs(record, source_id, library, run_id);
+    }
     if record.get("stack").is_some() {
-        return run_stack(record, &named_source(record, source_id)?, library, run_id);
+        return Ok(run_stack(
+            record,
+            &named_source(record, source_id)?,
+            library,
+            run_id,
+        )?);
     }
     if dsl_pipeline::is_dsl_recipe(record) {
         return dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id);
     }
     let source_id = &named_source(record, source_id)?;
-    run_pipeline_with_contract(record, source_id, library, run_id, None)
+    Ok(run_pipeline_with_contract(
+        record, source_id, library, run_id, None,
+    )?)
 }
 
 /// The source of a recipe that reads one.
@@ -888,12 +903,12 @@ mod operand_tests {
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         data["dataset"]["sources"][0]["feature_names"] =
             json!(["f0", "f1", "f2", "f3", "f4", "f5", "f6"]);
-        run_pipeline(
+        Ok(run_pipeline(
             &json!({"dataset":data,"operands":operands,"pipeline":{"steps":steps,"candidates":[{}]}}),
             "spectra",
             Path::new(&library),
             "operand-test",
-        )
+        )?)
     }
 
     #[test]
