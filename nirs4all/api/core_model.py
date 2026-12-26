@@ -66,9 +66,10 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
 def _rows(data: Any) -> dict[str, Any]:
     """The features `x` of new rows, with the names and the metadata that the user gave. Several sources are a `dataset`, whose steps read them by name."""
     names = {}
-    if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"}:
+    several = isinstance(data, Mapping) and isinstance(data.get("X"), list) and any(np.ndim(source) > 1 for source in data["X"])
+    if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"} and not several:
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
-        data = data["X"]
+        data = np.asarray(data["X"]) if isinstance(data["X"], list) else data["X"]
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
     if not isinstance(data, np.ndarray):

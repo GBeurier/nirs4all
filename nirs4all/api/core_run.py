@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import warnings
 from collections.abc import Collection, Mapping, Sequence
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
@@ -95,7 +96,6 @@ def run_on_core(
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [{**_root(pipeline), "pipeline": _named_columns(steps_of(pipeline), datasets)} for pipeline in pipelines]
     written = [steps_of(pipeline) for pipeline in pipelines]
-    _refuse_branches(written)
     for data in datasets:
         if isinstance(data, MultimodalDataset):
             _refuse_sources(data, written)
@@ -327,33 +327,10 @@ def _refuse_sources(data: MultimodalDataset, recipes: Sequence[Sequence[Any]]) -
             raise UnsupportedRecipe("The samples have groups: give a splitter that keeps each group in one fold, as `GroupKFold`.")
         if units is not None and len(set(units)) < len(units) and not any(isinstance(step, Mapping) and {"rep_to_sources", "rep_to_pp"} & set(step) for step in steps):
             raise UnsupportedRecipe("Core counts each row once, and `independent_unit_ids` asks to count each unit once.")
-
-
-def _refuse_branches(recipes: Sequence[Sequence[Any]]) -> None:
-    """Refuse the branches by source that Core does not run yet."""
-    for steps in recipes:
-        for step, after in zip(steps, [*steps[1:], {}], strict=True):
-            step = step if isinstance(step, Mapping) else {"model": step}
-            if getattr(step.get("model"), "backend", None) == "methods":
-                raise UnsupportedRecipe("Core runs the steps of Methods itself: write them in a branch by source, and not `backend='methods'`.")
-            branch, merge = step.get("branch"), after if isinstance(after, Mapping) else {}
-            if not isinstance(branch, Mapping) or not branch.get("by_source"):
-                continue
-            if not {"merge", "merge_sources"} & set(merge):
-                raise UnsupportedRecipe("A branch by source needs a merge after it.")
-            joins = merge.get("merge", "features")
-            if (joins in ("auto", "concat", "features") or isinstance(joins, Mapping) and "sources" in joins) and _lane_models(branch):
-                raise UnsupportedRecipe("The sources have their own models, and the merge joins features: write `{'merge': 'mean'}` for the mean of the models.")
-            if merge.get("merge") == "predictions" and branch.get("missing_source_policy") == "zero_with_indicator":
+        for step, after in pairwise(steps):
+            branch = step.get("branch") if isinstance(step, Mapping) else None
+            if isinstance(branch, Mapping) and branch.get("missing_source_policy") == "zero_with_indicator" and isinstance(after, Mapping) and after.get("merge") == "predictions":
                 raise UnsupportedRecipe("Core has no prediction of a model for a sample without its source: join the features of the sources, with one model after them.")
-
-
-def _lane_models(branch: Mapping[str, Any]) -> bool:
-    """Whether a source ends with its own model."""
-    lanes = branch.get("steps") or []
-    lanes = lanes.values() if isinstance(lanes, Mapping) else [lanes]
-    lasts = [lane[-1] if isinstance(lane, (list, tuple)) and lane else lane for lane in lanes]
-    return any(isinstance(last, Mapping) and "model" in last or hasattr(last, "predict") for last in lasts)
 
 
 def _named_columns(steps: list[Any], datasets: Sequence[Any]) -> list[Any]:
