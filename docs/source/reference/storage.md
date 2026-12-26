@@ -55,8 +55,9 @@ or Torch needs Python: open only the files of people you trust, because loading 
 
 ## Named recipes
 
-A recipe has a name in the workspace, with an optional category, tags and a description. Write its steps in words, as in a
-file: a list of Python objects is refused. `from_run` takes the recipe of a run, which can have been written with objects.
+A recipe has a name in the workspace, with an optional category, tags and a description. The workspace
+writes Python objects in words, as in a file. An object without words, such as one whose settings are not in the
+arguments of its class, is refused with the number of its step. `from_run` takes the recipe of a run.
 
 ```python
 with open_workspace("trial") as workspace:
@@ -65,7 +66,7 @@ with open_workspace("trial") as workspace:
                           category="regression", tags=["nir"], description="The starting point of the lab")
     workspace.save_recipe("best", from_run=run_id)           # the recipe of a stored run
     names = [recipe["recipe_id"] for recipe in workspace.find_recipes(tags=["nir"])]
-    recipe = workspace.recipe("snv-pls")["pipeline"]["dsl"]  # the steps
+    recipe = workspace.recipe("snv-pls")["pipeline"]
     workspace.remove_recipe("best")
 
 nirs4all.run(recipe, data)

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Recipes and messages
+
+- `finetune_params` on a `MetaModel` searches the parameters of its model in each fold.
+- `nirs4all.run` takes a recipe in the form of the workspace, `{"schema": ..., "dsl": ...}`, and
+  `save_recipe` takes Python objects.
+- `{"model": {"_or_": [MetaModel(...), MetaModel(...)]}}` runs, with or without a merge before it.
+- `MultimodalRegressor` and `MultimodalClassifier` take a transform with a sparse result, as `OneHotEncoder()`.
+
 ### Metrics and forms of 1.10
 
 - Each row of a result has every metric of 1.10, and `top`, `report`, the charts and the new option

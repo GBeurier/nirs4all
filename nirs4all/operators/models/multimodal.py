@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any, Self
 
 import numpy as np
+from scipy.sparse import issparse
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone
 from sklearn.decomposition import PCA
 from sklearn.pipeline import Pipeline
@@ -159,7 +160,8 @@ class _Multimodal(BaseEstimator):
         for name, transformer in self.transformers_.items():
             block, rows = blocks[name], self._present(name, blocks, masks)
             if rows.any():
-                found = np.asarray(block[rows] if transformer is None else transformer.transform(block[rows]), dtype=float)
+                made = block[rows] if transformer is None else transformer.transform(block[rows])
+                found = np.asarray(made.toarray() if issparse(made) else made, dtype=float)
                 self.widths_[name] = found.shape[1]
             else:
                 found = np.zeros((0, self.widths_[name]))
