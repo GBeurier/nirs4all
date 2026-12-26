@@ -155,6 +155,13 @@ pub struct NativeParam {
 }
 
 impl N4mManifestMethod {
+    /// What wrote a state of this operator: its library, and the digest of the code of the user.
+    pub(crate) fn writer(&self) -> Option<String> {
+        let code = self.code.iter().map(|code| format!("own code {code}"));
+        let parts = Vec::from_iter(self.library.iter().cloned().chain(code));
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
     pub(crate) fn check_domain_mode(
         &self,
         params: &BTreeMap<String, serde_json::Value>,
