@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from .networks import Network, NetworkHost, has_base
+from .networks import Network, NetworkHost, Rows, has_base
 
 
 class JaxNetwork(Network):
@@ -22,7 +22,7 @@ class JaxNetwork(Network):
     def is_model(cls: type) -> bool:
         return has_base(cls, "flax", "Module")
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray, task: Any) -> Any:
+    def _train(self, network: Any, rows: Rows, watch: Rows | None, task: Any) -> Any:
         from nirs4all.controllers.models.jax.data_prep import JaxDataPreparation
         from nirs4all.controllers.models.jax_model import JaxModelController
 
@@ -30,8 +30,7 @@ class JaxNetwork(Network):
         if str(options.pop("optimizer", "adam")).lower() != "adam":
             raise ValueError(f"A JAX network trains with Adam. Remove `optimizer: {self.options['optimizer']!r}`, and write its learning rate as `lr`.")
         options["lr"] = options.pop("learning_rate", options.get("lr", 0.001))
-        train, watch = self._watched(y)
-        blocks = [JaxDataPreparation.prepare_data(x[rows], y[rows]) for rows in (train, watch) if rows is not None]
+        blocks = [JaxDataPreparation.prepare_data(*part) for part in (rows, watch) if part is not None]
         return JaxModelController()._train_model(network, *(part for block in blocks for part in block), **options, task_type=task)
 
     def _values(self, x: np.ndarray) -> np.ndarray:

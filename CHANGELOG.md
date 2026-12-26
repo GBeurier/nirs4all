@@ -80,8 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `patience` stops the training of a PyTorch or JAX network early. In 1.10 it
     changed nothing. With `patience` or `validation_split`, a part of the rows
     of each fit (a fifth, unless `validation_split` says otherwise) watches the
-    training and the best weights come back. These rows are never those that
-    give a score. Without the two, all the rows train the network, as before.
+    training and the best weights come back. DAG-ML draws them with the seed of
+    the fit, by class for a classifier, and keeps the rows of one sample or
+    group on the same side. These rows are never those that give a score. Without the two, all the rows train the network, as before.
   - The archive holds the recipe of the network and its weights.
   - A binary classifier with two outputs trains in Keras without a written loss.
 

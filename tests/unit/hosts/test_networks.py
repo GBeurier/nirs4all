@@ -162,24 +162,21 @@ def test_no_scored_row_reaches_a_fit(options):
         assert read == {tuple(row) for row in X[list(train)].astype(np.float32)}
 
 
-def test_patience_stops_the_training_on_rows_of_the_fit():
+def test_the_rows_that_watch_stop_the_training():
+    """Core draws them from the rows of the fit. The network stops with the weights that suit them best."""
     from nirs4all.hosts.pytorch import TorchNetwork
 
-    def epochs(**options):
-        network = TorchNetwork(f"{__name__}.line", {**OPTIONS, "epochs": 200, "lr": 0.5, **options})
+    def largest(watch):
+        network = TorchNetwork(f"{__name__}.line", {**OPTIONS, "epochs": 200, "lr": 0.5, "patience": 3})
         network.seed = 1
-        network.fit(X, Y)
-        train, watch = network._watched(Y) if options else (np.arange(ROWS), None)
-        return network, train, watch
+        network.fit(X, Y, *([] if watch is None else [watch]))
+        return np.abs(network.predict(X)).max()
 
-    network, train, watch = epochs(patience=3)
-    assert len(watch) == 5 and not set(train) & set(watch) and len(train) + len(watch) == ROWS
     # The step is too long: the errors grow at each epoch, unless the best weights come back.
-    assert np.abs(network.predict(X)).max() < 100
-    network, _, watch = epochs()
-    assert watch is None and not np.abs(network.predict(X)).max() < 100
+    assert largest(np.arange(5)) < 100
+    assert not largest(None) < 100
     with pytest.raises(ValueError, match="`patience` needs rows"):
-        epochs(patience=3, validation_split=0)
+        run([{"model": line, "params": {"epochs": 2, "patience": 3, "validation_split": 0}}])
 
 
 @pytest.mark.parametrize("labels", [CLASSES, np.where(CLASSES == 7, "ripe", "green")], ids=["numbers", "text"])
