@@ -13,6 +13,32 @@ classdef NativePipeline
             self.nativeJson = nativeJson; self.config = record.config;
             self.outcome = record.training_outcome; self.coreCli = cli; self.methodsLibrary = library;
         end
+        function [result, nativeJson] = ask(self, what, X, varargin)
+            p = inputParser; addParameter(p, 'sampleIds', {}); addParameter(p, 'metadata', []);
+            addParameter(p, 'dataset', []); addParameter(p, 'explain', []);
+            addParameter(p, 'methodsLibrary', self.methodsLibrary);
+            parse(p, varargin{:}); options = p.Results;
+            if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIBRARY_PATH'); end
+            if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIB_PATH'); end
+            if ~isempty(options.dataset)
+                if ~isempty(X) || ~isempty(options.sampleIds) || ~isempty(options.metadata)
+                    error('nirs4all:Pipeline', 'dataset holds the rows, the sample names and the metadata');
+                end
+                record = ['{"model":' self.nativeJson ',"dataset":' nirs4all.datasetJSON(options.dataset)];
+            else
+                if isempty(options.sampleIds), options.sampleIds = arrayfun(@(i) sprintf('predict:%d', i), 0:size(X,1)-1, 'UniformOutput', false); end
+                record = ['{"model":' self.nativeJson ',"x":' nirs4all.featuresJSON(X) ',"sample_ids":' nirs4all.sampleIdsJSON(options.sampleIds)];
+            end
+            if ~isempty(options.metadata)
+                record = [record ',"metadata":' nirs4all.nativeObjectJSON(options.metadata)];
+            end
+            if ~isempty(options.explain)
+                record = [record ',"options":' nirs4all.nativeObjectJSON(options.explain)];
+            end
+            record = [record '}'];
+            [~, id] = fileparts(tempname());
+            [result, nativeJson] = nirs4all.workflowCli(self.coreCli, ['pipeline-' what], record, struct('methods_library', options.methodsLibrary, 'run_id', ['run:matlab:' what ':' id]));
+        end
     end
     methods (Static)
         function self = fit(recipe, dataset, varargin)
@@ -85,27 +111,13 @@ classdef NativePipeline
             %   branch by metadata reads: a struct with one cell array of text for each column.
             %   The option 'dataset' gives the rows with their sources, names and metadata,
             %   with [] for X. A model that reads several sources needs it.
-            p = inputParser; addParameter(p, 'sampleIds', {}); addParameter(p, 'metadata', []);
-            addParameter(p, 'dataset', []);
-            addParameter(p, 'methodsLibrary', self.methodsLibrary);
-            parse(p, varargin{:}); options = p.Results;
-            if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIBRARY_PATH'); end
-            if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIB_PATH'); end
-            if ~isempty(options.dataset)
-                if ~isempty(X) || ~isempty(options.sampleIds) || ~isempty(options.metadata)
-                    error('nirs4all:Pipeline', 'dataset holds the rows, the sample names and the metadata');
-                end
-                record = ['{"model":' self.nativeJson ',"dataset":' nirs4all.datasetJSON(options.dataset)];
-            else
-                if isempty(options.sampleIds), options.sampleIds = arrayfun(@(i) sprintf('predict:%d', i), 0:size(X,1)-1, 'UniformOutput', false); end
-                record = ['{"model":' self.nativeJson ',"x":' nirs4all.featuresJSON(X) ',"sample_ids":' nirs4all.sampleIdsJSON(options.sampleIds)];
-            end
-            if ~isempty(options.metadata)
-                record = [record ',"metadata":' nirs4all.nativeObjectJSON(options.metadata)];
-            end
-            record = [record '}'];
-            [~, id] = fileparts(tempname());
-            [result, nativeJson] = nirs4all.workflowCli(self.coreCli, 'pipeline-predict', record, struct('methods_library', options.methodsLibrary, 'run_id', ['run:matlab:predict:' id]));
+            [result, nativeJson] = self.ask('predict', X, varargin{:});
+        end
+        function [result, nativeJson] = explain(self, X, varargin)
+            %EXPLAIN Give the SHAP values of the predictions, as a nirs4all.explanation.v1 record.
+            %   The rows are given as for predict. The option 'explain' is a struct with
+            %   method, baseline, group_width and the other options of the explanation.
+            [result, nativeJson] = self.ask('explain', X, varargin{:});
         end
         function path = export(self, path)
             nirs4all.workflowCli(self.coreCli, 'pipeline-export', self.nativeJson, struct('destination', path));

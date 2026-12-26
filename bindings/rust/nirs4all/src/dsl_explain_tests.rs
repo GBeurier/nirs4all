@@ -1,0 +1,306 @@
+//! Explanations of the fitted recipes. Methods checks its explainers; here a line whose
+//! slope is known, or two explainers that must agree, check what they are asked.
+use super::*;
+use crate::pipeline_workflow::explain_pipeline;
+
+const RIDGE_STEP: &str =
+    r#"{"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 0.5}}}"#;
+
+fn step(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn explain(record: &Value, data: &Value, options: Value) -> Result<Value, String> {
+    let request = json!({"model": record, "dataset": data, "options": options});
+    explain_pipeline(&request, &library(), "explain")
+}
+
+type Table = Vec<Vec<f64>>;
+
+fn read<T: serde::de::DeserializeOwned>(value: &Value) -> T {
+    serde_json::from_value(value.clone()).unwrap()
+}
+
+/// The attributions of one output, `[row][group]`, after the check of their sum.
+fn attributions(answer: &Value, output: usize) -> Table {
+    let all: Vec<Table> = read(&answer["attributions"]);
+    let (expected, prediction): (Table, Table) =
+        (read(&answer["expected_value"]), read(&answer["prediction"]));
+    let rows = all.iter().zip(expected.iter().zip(&prediction));
+    rows.map(|(groups, (expected, prediction))| {
+        let own = groups.iter().map(|group| group[output]).collect::<Vec<_>>();
+        let sum = own.iter().sum::<f64>() + expected[output];
+        assert!(
+            (sum - prediction[output]).abs() < 1e-8,
+            "{sum} {}",
+            prediction[output]
+        );
+        own
+    })
+    .collect()
+}
+
+fn same(left: &Table, right: &Table, tolerance: f64) {
+    assert_eq!(left.len(), right.len());
+    for (left, right) in left.iter().zip(right) {
+        assert_eq!(left.len(), right.len());
+        for (a, b) in left.iter().zip(right) {
+            assert!((a - b).abs() < tolerance, "{a} {b}");
+        }
+    }
+}
+
+fn rows(data: &Value) -> Table {
+    read(&data["dataset"]["sources"][0]["array"]["values"])
+}
+
+/// `lib.Line` reads the first column only: its value is the slope times the distance to the
+/// mean of the background, and the other columns have nothing.
+#[test]
+fn a_host_line_gives_its_slope() {
+    let (data, toy) = (data(), toy("toy"));
+    let record = hosted(&toy, json!([LINE]), &data, json!({})).unwrap();
+    let x = rows(&data);
+    for (method, kind) in [
+        ("auto", "permutation_shap"),
+        ("exact", "exact_shap"),
+        ("kernel", "kernel_shap"),
+    ] {
+        let options =
+            json!({"method": method, "background_indices": [2, 5, 7], "sample_indices": [9, 0]});
+        let answer = with_toys(&[&toy], || explain(&record, &data, options)).unwrap();
+        assert_eq!(
+            (&answer["kind"], &answer["rows"]["sample_indices"]),
+            (&json!(kind), &json!([9, 0]))
+        );
+        assert_eq!(
+            answer["rows"]["sample_ids"][1],
+            data["dataset"]["sample_ids"][0]
+        );
+        assert_eq!(answer["feature_names"][3], "f3");
+        let prediction: Table = read(&answer["prediction"]);
+        let slope = (prediction[0][0] - prediction[1][0]) / (x[9][0] - x[0][0]);
+        let center = (x[2][0] + x[5][0] + x[7][0]) / 3.0;
+        let expected = [9, 0].map(|row| {
+            let mut own = vec![0.0; 7];
+            own[0] = slope * (x[row][0] - center);
+            own
+        });
+        same(&attributions(&answer, 0), &expected.to_vec(), 1e-10);
+    }
+    let refused = with_toys(&[&toy], || {
+        explain(&record, &data, json!({"method": "linear"}))
+    });
+    let refused = refused.unwrap_err();
+    assert!(
+        refused.contains("toy:lib.Line") && refused.contains("permutation"),
+        "{refused}"
+    );
+}
+
+/// The coefficients of affine steps, also on the target, agree with the permutations.
+#[test]
+fn an_affine_pipeline_is_explained_by_its_coefficients() {
+    let data = data();
+    let scale = json!({"class": SCALE});
+    let both = json!({"branch": [[scale], [{"class": SAVGOL, "params": {"window_length": 5, "polyorder": 2}}]]});
+    for steps in [
+        json!([scale, step(RIDGE_STEP)]),
+        json!([{"y_processing": scale}, {"model": {"class": PLS, "params": {"n_components": 2}}}]),
+        json!([both, {"merge": "features"}, step(RIDGE_STEP)]),
+    ] {
+        let record = run(steps, &data).unwrap();
+        let line = explain(&record, &data, json!({})).unwrap();
+        assert_eq!(
+            (&line["kind"], &line["exactness"]),
+            (&json!("linear_shap"), &json!("exact"))
+        );
+        assert_eq!(line["groups"].as_array().unwrap().len(), 7);
+        let drawn = explain(&record, &data, json!({"method": "permutation"})).unwrap();
+        same(&attributions(&line, 0), &attributions(&drawn, 0), 1e-7);
+        same(
+            &read(&line["expected_value"]),
+            &read(&drawn["expected_value"]),
+            1e-7,
+        );
+        // A group has the sum of its columns.
+        let grouped = explain(&record, &data, json!({"group_ranges": [[1, 4]]})).unwrap();
+        let sources = grouped["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| group["source"].as_str().unwrap());
+        assert_eq!(
+            sources.collect::<Vec<_>>(),
+            ["remainder", "ranges", "remainder", "remainder", "remainder"]
+        );
+        let summed = attributions(&line, 0);
+        let summed = summed
+            .iter()
+            .map(|row| vec![row[0], row[1..4].iter().sum(), row[4], row[5], row[6]]);
+        same(&attributions(&grouped, 0), &summed.collect(), 1e-8);
+    }
+}
+
+#[test]
+fn a_pipeline_that_is_not_affine_says_which_step() {
+    let data = data();
+    let record = run(json!([{"class": SNV}, step(RIDGE_STEP)]), &data).unwrap();
+    let ask = |method: &str| {
+        let options = json!({"method": method, "sample_indices": [1, 8], "n_background": 4,
+            "n_permutations": 60});
+        explain(&record, &data, options)
+    };
+    let (exact, drawn) = (ask("exact").unwrap(), ask("auto").unwrap());
+    let kind = (&drawn["kind"], &drawn["exactness"]);
+    assert_eq!(kind, (&json!("permutation_shap"), &json!("sampled")));
+    let values = attributions(&exact, 0);
+    let largest = values
+        .concat()
+        .into_iter()
+        .map(f64::abs)
+        .fold(0.0, f64::max);
+    same(&values, &attributions(&drawn, 0), 0.1 * largest);
+    assert_eq!(drawn, ask("auto").unwrap());
+    let refused = ask("linear").unwrap_err();
+    assert!(refused.contains("scatter.snv"), "{refused}");
+}
+
+/// The probabilities are explained, one output for each class, under the names of the classes.
+#[test]
+fn a_classifier_explains_its_probabilities() {
+    let (mut data, toy) = (data(), toy("toy"));
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["y"] = json!({"dtype": "<U5", "shape": [12],
+        "values": (0..12).map(|row| if row < 6 { "wheat" } else { "maize" }).collect::<Vec<_>>()});
+    let record = hosted(&toy, json!(["lib.Nearest"]), &data, json!({})).unwrap();
+    let options = json!({"method": "exact", "output": "wheat"});
+    let answer = with_toys(&[&toy], || explain(&record, &data, options)).unwrap();
+    assert_eq!(answer["output_labels"], json!(["maize", "wheat"]));
+    assert_eq!(
+        answer["output"],
+        json!({"index": 1, "label": "wheat", "space": "class_probability"})
+    );
+    let (maize, wheat) = (attributions(&answer, 0), attributions(&answer, 1));
+    let opposite = maize
+        .iter()
+        .map(|row| row.iter().map(|value| -value).collect());
+    same(&wheat, &opposite.collect(), 1e-12);
+    let refused = with_toys(&[&toy], || {
+        explain(&record, &data, json!({"output": "barley"}))
+    });
+    assert!(refused.unwrap_err().contains("wheat"));
+}
+
+/// A changed row keeps the group of the row that it comes from.
+#[test]
+fn a_branch_by_metadata_explains_each_row_in_its_group() {
+    let mut data = data();
+    let site = (0..12).map(|row| ["A", "B"][row % 2]).collect::<Vec<_>>();
+    data["dataset"]["metadata"] = json!({"site": site, "unread": (0..12).collect::<Vec<_>>()});
+    let by_site = json!({"branch": {"by_metadata": "site", "steps": {"A": [{"class": SNV}], "B": [{"class": SCALE}]}}});
+    let record = run(
+        json!([by_site, {"merge": "features"}, step(RIDGE_STEP)]),
+        &data,
+    )
+    .unwrap();
+    let answer = explain(&record, &data, json!({"method": "exact"})).unwrap();
+    attributions(&answer, 0);
+    let replay = predict_pipeline(
+        &json!({"model": record, "dataset": data}),
+        &library(),
+        "replay",
+    )
+    .unwrap();
+    let block = &replay["outputs"][0]["predictions"][0];
+    let ids: Vec<String> = read(&block["sample_ids"]);
+    let known = ids
+        .iter()
+        .zip(read::<Table>(&block["values"]))
+        .collect::<BTreeMap<_, _>>();
+    let prediction: Table = read(&answer["prediction"]);
+    for (id, value) in read::<Vec<String>>(&answer["rows"]["sample_ids"])
+        .iter()
+        .zip(prediction)
+    {
+        assert!((known[id][0] - value[0]).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn a_wrong_option_says_what_to_change() {
+    let data = data();
+    let record = run(json!([step(RIDGE_STEP)]), &data).unwrap();
+    for (options, words) in [
+        (json!({"explainer": "tree"}), "explainer"),
+        (json!({"method": "tree"}), "permutation"),
+        (json!({"sample_indices": [12]}), "12 rows"),
+        (json!({"background_indices": []}), "background_indices"),
+        (
+            json!({"group_width": 2, "group_ranges": [[0, 2]]}),
+            "not both",
+        ),
+        (json!({"group_ranges": [[0, 3], [2, 5]]}), "shares columns"),
+        (json!({"group_ranges": [[5, 9]]}), "7 columns"),
+        (json!({"feature_names": ["a"]}), "1 names for 7"),
+        (json!({"output": 1}), "no output 1"),
+        (
+            json!({"method": "linear", "baseline": "interpolate"}),
+            "interpolate",
+        ),
+        (json!({"n_background": 0}), "n_background"),
+    ] {
+        let error = explain(&record, &data, options.clone()).unwrap_err();
+        assert!(error.contains(words), "{options}: {error}");
+    }
+}
+
+/// The command reads the model of a `.n4a` file.
+#[test]
+fn the_command_explains_an_archive() {
+    let data = data();
+    let record = run(json!([step(RIDGE_STEP)]), &data).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name);
+    let sealed = crate::n4a_owner_native::recipe_archive(&record, Default::default()).unwrap();
+    crate::results::publish_archive(&sealed, &path("model.n4a")).unwrap();
+    let request = json!({"dataset": data, "options": {"group_width": 3}});
+    std::fs::write(path("input.json"), request.to_string()).unwrap();
+    let mut command: Vec<std::ffi::OsString> = vec!["pipeline-explain".into()];
+    for (name, value) in [
+        ("--input", path("input.json")),
+        ("--archive", path("model.n4a")),
+        ("--output", path("output.json")),
+        ("--methods-library", library()),
+        ("--run-id", "explain".into()),
+    ] {
+        command.extend([name.into(), value.into()]);
+    }
+    crate::archive_command::execute_archive_command(command).unwrap();
+    let answer: Value =
+        serde_json::from_slice(&std::fs::read(path("output.json")).unwrap()).unwrap();
+    assert_eq!(
+        answer,
+        explain(&record, &data, json!({"group_width": 3})).unwrap()
+    );
+    let groups = answer["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[2]["label"], "f6");
+}
+
+/// Columns without a name have the one of their position on the axis.
+#[test]
+fn a_group_is_named_by_its_wavelengths() {
+    let (mut data, record) = (data(), run(json!([step(RIDGE_STEP)]), &data()).unwrap());
+    let source = &mut data["dataset"]["sources"][0];
+    let axis = source["axes"][1].as_str().unwrap().to_owned();
+    source["feature_names"] = Value::Null;
+    source["axis_units"] = json!({&axis: "nm"});
+    source["axis_coordinates"] =
+        json!({&axis: [1100.0, 1102.5, 1105.0, 1107.5, 1110.0, 1112.5, 1115.0]});
+    let answer = explain(&record, &data, json!({"group_width": 4})).unwrap();
+    let labels = answer["groups"].as_array().unwrap().iter();
+    let labels = Vec::from_iter(labels.map(|group| &group["label"]));
+    assert_eq!(labels, ["1100–1107.5", "1110–1115"]);
+    assert_eq!(answer["axis"]["kind"], "wavelength");
+}

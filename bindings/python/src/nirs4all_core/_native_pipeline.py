@@ -27,7 +27,7 @@ def _library(value: str | Path | None) -> str:
 def _warned(replay: dict[str, Any]) -> dict[str, Any]:
     """Show the warnings of a prediction, such as another version of the library of a model."""
     for text in replay.get("warnings") or []:
-        warnings.warn(text, stacklevel=3)
+        warnings.warn(text, stacklevel=4)
     return replay
 
 
@@ -96,38 +96,63 @@ class NativePipeline:
         `dataset` gives the rows with their sources, names and metadata. A model that reads
         several sources needs it.
         """
+        record = self._rows(x, dataset, sample_ids, metadata)
+        return self._ask("predict", record, methods_library_path, cli)
+
+    def explain(
+        self,
+        x: Any = None,
+        *,
+        dataset: Any = None,
+        sample_ids: Any = None,
+        metadata: Mapping[str, Sequence[str]] | None = None,
+        methods_library_path: str | Path | None = None,
+        cli: str | Path | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        """Explain how much each group of columns moves the prediction of each row.
+
+        The numbers are SHAP values of Methods, from the predictions of the complete pipeline,
+        and the answer is a ``nirs4all.explanation.v1`` record. The rows are given as for
+        `predict`. The options are ``method`` (``auto``, ``linear``, ``permutation``,
+        ``kernel`` or ``exact``), ``baseline`` (``background``, ``mean`` or ``interpolate``),
+        ``n_background``, ``background_indices``, ``sample_indices``, ``group_width`` or
+        ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``seed``, ``output`` and
+        ``feature_names``.
+        """
+        record = self._rows(x, dataset, sample_ids, metadata) | {"options": options}
+        return self._ask("explain", record, methods_library_path, cli)
+
+    def _rows(self, x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:
         if (x is None) == (dataset is None):
             raise ValueError("Provide either x or dataset")
         if dataset is not None:
             if sample_ids is not None or metadata is not None:
                 raise ValueError("dataset holds the sample names and the metadata")
-            record = {"model": self.to_dict(), "dataset": _dataset(dataset).to_dict()}
-        else:
-            rows = x.tolist() if hasattr(x, "tolist") else x
-            ids = (
-                list(sample_ids)
-                if sample_ids is not None
-                else [f"predict:{i}" for i in range(len(rows))]
-            )
-            record = {"model": self.to_dict(), "x": rows, "sample_ids": ids}
-            if metadata is not None:
-                record["metadata"] = {name: list(metadata[name]) for name in metadata}
-        if self._hosts:
-            from ._native import predict_pipeline_json
+            return {"model": self._record, "dataset": _record(dataset)}
+        rows = x.tolist() if hasattr(x, "tolist") else x
+        ids = (
+            list(sample_ids)
+            if sample_ids is not None
+            else [f"predict:{i}" for i in range(len(rows))]
+        )
+        record = {"model": self._record, "x": rows, "sample_ids": ids}
+        if metadata is not None:
+            record["metadata"] = {name: list(metadata[name]) for name in metadata}
+        return record
 
-            library = _library(methods_library_path or self._methods_library_path)
-            run_id = "run:predict:" + uuid4().hex
-            return _warned(json.loads(predict_pipeline_json(json.dumps(record), library, run_id, self._hosts)))
+    def _ask(
+        self, what: str, record: dict[str, Any], library: str | Path | None, cli: str | Path | None
+    ) -> dict[str, Any]:
+        """The answer of Core, in this process when the model has operators of a host."""
+        library, run_id = _library(library or self._methods_library_path), f"run:{what}:{uuid4().hex}"
+        if self._hosts:
+            from . import _native
+
+            ask = getattr(_native, f"{what}_pipeline_json")
+            return _warned(json.loads(ask(json.dumps(record), library, run_id, self._hosts)))
         return _warned(
-            _invoke(
-                cli or self._cli,
-                "pipeline-predict",
-                record,
-                methods_library=_library(
-                    methods_library_path or self._methods_library_path
-                ),
-                run_id="run:predict:" + uuid4().hex,
-            )
+            _invoke(cli or self._cli, f"pipeline-{what}", record, methods_library=library, run_id=run_id)
         )
 
     def retrain(self, data: Any, **options: Any) -> NativePipeline:

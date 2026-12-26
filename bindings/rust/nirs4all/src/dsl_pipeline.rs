@@ -632,6 +632,8 @@ fn fit_dsl_fields(
             host::bind_references(choices, &session, &mut hosted)?;
         }
     }
+    let steps = &mut recipe["pipeline"]["dsl"];
+    let transfer = super::dsl_transfer::choose(steps, dataset, source_id, library)?;
     let mut input: Input = Deserialize::deserialize(&recipe)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
     let groups = input.pipeline.split_groups().map_err(|e| e.to_string())?;
@@ -641,6 +643,9 @@ fn fit_dsl_fields(
             .map_err(|reason| format!("`group_by`: {reason}"))?;
     }
     let mut warnings = Vec::from_iter(crate::generation::seed_draws(&mut input.pipeline)?);
+    if let Some(transfer) = &transfer {
+        warnings.extend(transfer.warnings.clone());
+    }
     let tuning = input.pipeline.tuning.as_ref();
     let dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
@@ -811,6 +816,9 @@ fn fit_dsl_fields(
     let random_state = catalog.random_state(&request, needs.seeded);
     let metadata = &mut request.campaign.metadata;
     metadata.insert(crate::run_result::RANDOM_STATE.into(), random_state);
+    if let Some(transfer) = transfer {
+        metadata.insert(crate::run_result::TRANSFER_CHOICE.into(), transfer.record);
+    }
     if !joined.is_empty() {
         let columns = json!(features.columns);
         let metadata = &mut request.campaign.metadata;

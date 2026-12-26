@@ -1,0 +1,825 @@
+//! Explanation of a fitted pipeline: how much each group of columns of a row moves its
+//! prediction. The numbers come from Methods (`diagnostics.explain.*`), which asks for
+//! predictions of changed rows. The complete stored pipeline gives them, whether its
+//! operators belong to Methods or to a host, so every model is explained on the columns
+//! that the user knows. No target is read.
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use dag_ml_core::PortablePredictorPackage;
+use n4m::explain::{linear_shap, model_agnostic_shap, ShapBaseline, ShapMethod, ShapOptions};
+use n4m::{Context, Matrix, MatrixRef};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use super::dsl_sources::{Columns, NewRows};
+use super::{predict_package, read_rows, validate_pipeline};
+use crate::methods::{n4m_controller_id, N4mRole};
+
+/// Columns of a group when the user gives no group and a method cannot take each column.
+const GROUP_WIDTH: usize = 20;
+/// Methods enumerates every coalition of at most this many groups.
+const EXACT_GROUPS: usize = 16;
+/// Relative difference that an affine pipeline can have with its own coefficients.
+const AFFINE_TOLERANCE: f64 = 1e-6;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Method {
+    /// `linear` for a pipeline whose operators are all affine, else `permutation`.
+    #[default]
+    Auto,
+    Linear,
+    Permutation,
+    Kernel,
+    Exact,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Baseline {
+    #[default]
+    Background,
+    Mean,
+    Interpolate,
+}
+
+impl Baseline {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Background => "background",
+            Self::Mean => "mean",
+            Self::Interpolate => "interpolate",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Output {
+    Index(usize),
+    Name(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Options {
+    method: Method,
+    baseline: Baseline,
+    /// Rows of the data to explain, all of them by default.
+    sample_indices: Option<Vec<usize>>,
+    /// Rows of the data that the background is drawn from, all of them by default.
+    background_indices: Option<Vec<usize>>,
+    n_background: usize,
+    n_permutations: i64,
+    n_coalitions: i64,
+    seed: u64,
+    group_width: Option<usize>,
+    /// Ranges of columns, the end excluded. Each column outside is a group of its own.
+    group_ranges: Option<Vec<(usize, usize)>>,
+    /// The target or the class that the summary is about, by number or by name.
+    output: Option<Output>,
+    feature_names: Option<Vec<String>>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            method: Method::Auto,
+            baseline: Baseline::Background,
+            sample_indices: None,
+            background_indices: None,
+            n_background: 100,
+            n_permutations: 10,
+            n_coalitions: 0,
+            seed: dag_ml_core::DEFAULT_ROOT_SEED,
+            group_width: None,
+            group_ranges: None,
+            output: None,
+            feature_names: None,
+        }
+    }
+}
+
+/// What the pipeline answers for some rows, in their order.
+struct Predicted {
+    values: Matrix,
+    labels: Vec<Option<String>>,
+    space: &'static str,
+    /// The values are numbers of classes.
+    classes: bool,
+}
+
+struct Model<'a> {
+    package: &'a PortablePredictorPackage,
+    library: &'a Path,
+    run_id: &'a str,
+}
+
+impl Model<'_> {
+    /// `metadata` holds one value for each column that a branch reads, the same for all rows.
+    fn predict(
+        &self,
+        x: Vec<Vec<f64>>,
+        metadata: &Map<String, Value>,
+    ) -> Result<Predicted, String> {
+        let count = x.len();
+        let repeated = |(name, value): (&String, &Value)| (name.clone(), json!(vec![value; count]));
+        let rows = NewRows {
+            sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
+            x,
+            metadata: match metadata.is_empty() {
+                true => Value::Null,
+                false => Value::Object(metadata.iter().map(repeated).collect()),
+            },
+            warnings: Vec::new(),
+            columns: Columns::default(),
+        };
+        let outcome = predict_package(self.package, rows, self.library, self.run_id)?;
+        let names = self.package.output_bindings[0].class_labels.concat();
+        let mut classes = false;
+        let (ids, values, labels, space) = if let Some(block) =
+            outcome.classification_probabilities.first()
+        {
+            let label = |class: &f64| match names.get(*class as usize) {
+                Some(name) => name.clone(),
+                None => class.to_string(),
+            };
+            let labels = block.class_labels.iter().map(label).map(Some).collect();
+            (
+                &block.sample_ids,
+                &block.values,
+                labels,
+                "class_probability",
+            )
+        } else {
+            let block = outcome
+                .outputs
+                .first()
+                .and_then(|output| output.predictions.first());
+            let block = block.ok_or("the model gives no prediction to explain")?;
+            if !names.is_empty() {
+                return Err("this classifier gives the name of a class and no probability, so nothing can be explained; end the pipeline with a classifier that has probabilities".into());
+            }
+            let classifier = n4m_controller_id(N4mRole::Classifier);
+            let states = &self.package.execution_bundle.refit_artifacts;
+            classes = states.iter().any(|state| {
+                state.node_id == block.producer_node
+                    && Some(state.artifact.controller_id.as_str()) == classifier
+            });
+            let labels = block.target_names.iter().cloned().map(Some).collect();
+            (&block.sample_ids, &block.values, labels, "target")
+        };
+        let width = values.first().map_or(0, Vec::len);
+        let mut ordered = vec![None; count];
+        for (id, row) in ids.iter().zip(values) {
+            let row_of = id
+                .as_str()
+                .strip_prefix("explain:")
+                .and_then(|n| n.parse::<usize>().ok());
+            let slot = row_of.and_then(|row| ordered.get_mut(row));
+            *slot.ok_or("the model answers for a row that it was not given")? = Some(row);
+        }
+        let mut data = Vec::with_capacity(count * width);
+        for row in ordered {
+            data.extend(row.ok_or("the model gives no prediction for a row to explain")?);
+        }
+        let mut labels: Vec<Option<String>> = labels;
+        labels.resize(width, None);
+        Ok(Predicted {
+            values: Matrix {
+                data,
+                rows: count,
+                cols: width,
+            },
+            labels,
+            space,
+            classes,
+        })
+    }
+}
+
+/// One group of columns, all of them side by side.
+struct Group {
+    start: usize,
+    end: usize,
+    source: &'static str,
+}
+
+/// Groups of `width` columns that never join two sources.
+fn fixed(width: usize, starts: &[usize], columns: usize) -> Vec<Group> {
+    let mut groups = Vec::new();
+    for (at, first) in starts.iter().enumerate() {
+        let last = starts.get(at + 1).copied().unwrap_or(columns);
+        for start in (*first..last).step_by(width) {
+            let end = (start + width).min(last);
+            let source = if width == 1 {
+                "per_feature"
+            } else {
+                "fixed_width"
+            };
+            groups.push(Group { start, end, source });
+        }
+    }
+    groups
+}
+
+fn ranges(ranges: &[(usize, usize)], columns: usize) -> Result<Vec<Group>, String> {
+    let mut taken = vec![false; columns];
+    let mut groups = Vec::new();
+    for &(start, end) in ranges {
+        if start >= end || end > columns {
+            return Err(format!(
+                "`group_ranges`: [{start}, {end}] is not a range of the {columns} columns; the end is not in the group"
+            ));
+        }
+        if taken[start..end].contains(&true) {
+            return Err(format!(
+                "`group_ranges`: [{start}, {end}] shares columns with another range"
+            ));
+        }
+        taken[start..end].fill(true);
+        groups.push(Group {
+            start,
+            end,
+            source: "ranges",
+        });
+    }
+    let alone = (0..columns).filter(|column| !taken[*column]);
+    groups.extend(alone.map(|start| Group {
+        start,
+        end: start + 1,
+        source: "remainder",
+    }));
+    groups.sort_by_key(|group| group.start);
+    Ok(groups)
+}
+
+/// `count` of `rows`, drawn without replacement with the seed, in the order of the data.
+fn draw(rows: &[usize], count: usize, seed: u64) -> Vec<usize> {
+    let key = |row: &usize| Sha256::digest(format!("{seed}:{row}"));
+    let mut drawn = rows.to_vec();
+    drawn.sort_by_cached_key(key);
+    drawn.truncate(count);
+    drawn.sort_unstable();
+    drawn
+}
+
+fn checked_rows(name: &str, rows: Option<&Vec<usize>>, count: usize) -> Result<Vec<usize>, String> {
+    let Some(rows) = rows else {
+        return Ok((0..count).collect());
+    };
+    if let Some(row) = rows.iter().find(|row| **row >= count) {
+        return Err(format!(
+            "`{name}`: there is no row {row}; the data has {count} rows, from 0"
+        ));
+    }
+    if rows.is_empty() || rows.iter().collect::<BTreeSet<_>>().len() != rows.len() {
+        return Err(format!(
+            "`{name}` must name at least one row, and each row once"
+        ));
+    }
+    Ok(rows.clone())
+}
+
+/// The metadata columns that a branch of the recipe reads.
+fn read_metadata(package: &PortablePredictorPackage) -> Result<BTreeSet<String>, String> {
+    let nodes = &package.effective_plan.graph_plan.graph.nodes;
+    let views = nodes
+        .iter()
+        .filter_map(|node| node.metadata.get("dsl_branch_view_plan"));
+    let mut columns = BTreeSet::new();
+    for view in views {
+        let view: dag_ml_core::BranchViewPlan =
+            serde_json::from_value(view.clone()).map_err(|error| error.to_string())?;
+        columns.extend(view.selector.metadata.into_keys());
+    }
+    Ok(columns)
+}
+
+fn table(rows: &[Vec<f64>], columns: usize) -> Matrix {
+    Matrix {
+        data: rows.concat(),
+        rows: rows.len(),
+        cols: columns,
+    }
+}
+
+/// What a method of Methods answers, `[row][group][output]`, row-major.
+struct Attributed {
+    kind: &'static str,
+    attributions: Vec<f64>,
+    std_error: Option<Vec<f64>>,
+    expected: Matrix,
+    prediction: Matrix,
+}
+
+/// The coefficients, the constant and the mean row of the background.
+type AffineForm = (Matrix, Vec<f64>, Vec<f64>);
+
+/// The coefficients `B` and the constant `c` of a pipeline that predicts `x B + c`, from
+/// its own predictions: one of the mean row, then one for each column moved inside or
+/// near the range of the data. None when the rows do not follow them.
+fn affine_form(
+    model: &Model<'_>,
+    x: &[Vec<f64>],
+    background: &[Vec<f64>],
+    metadata: &Map<String, Value>,
+) -> Result<Option<AffineForm>, String> {
+    let columns = x[0].len();
+    let count = background.len() as f64;
+    let mean = |column: usize| background.iter().map(|row| row[column]).sum::<f64>() / count;
+    let center = (0..columns).map(mean).collect::<Vec<_>>();
+    let known = || x.iter().chain(background);
+    let step = |column: usize| {
+        let far = |best: f64, row: &Vec<f64>| {
+            let distance = row[column] - center[column];
+            if distance.abs() > best.abs() {
+                distance
+            } else {
+                best
+            }
+        };
+        match known().fold(0.0, far) {
+            0.0 => center[column].abs().max(1.0),
+            distance => distance,
+        }
+    };
+    let at_center = model.predict(vec![center.clone()], metadata)?.values;
+    let outputs = at_center.cols;
+    let mut coefficients = Matrix {
+        data: Vec::with_capacity(columns * outputs),
+        rows: columns,
+        cols: outputs,
+    };
+    let every = (0..columns).collect::<Vec<_>>();
+    for batch in every.chunks(ShapOptions::default().max_batch_rows) {
+        let moved = |column: &usize| {
+            let mut row = center.clone();
+            row[*column] += step(*column);
+            row
+        };
+        let probes = batch.iter().map(moved).collect::<Vec<_>>();
+        let steps = batch
+            .iter()
+            .zip(&probes)
+            .map(|(column, row)| row[*column] - center[*column]);
+        let steps = steps.collect::<Vec<_>>();
+        let predicted = model.predict(probes, metadata)?.values;
+        for (row, step) in predicted.data.chunks(outputs).zip(steps) {
+            let slopes = row
+                .iter()
+                .zip(&at_center.data)
+                .map(|(value, base)| (value - base) / step);
+            coefficients.data.extend(slopes);
+        }
+    }
+    let line = |row: &[f64], output: usize| {
+        let terms = row.iter().zip(&center).enumerate();
+        let terms = terms.map(|(column, (value, mean))| {
+            (value - mean) * coefficients.data[column * outputs + output]
+        });
+        at_center.data[output] + terms.sum::<f64>()
+    };
+    let rows = known().cloned().collect::<Vec<_>>();
+    let predicted = model.predict(rows, metadata)?.values;
+    for output in 0..outputs {
+        let values = predicted.data.iter().skip(output).step_by(outputs);
+        let scale = values
+            .clone()
+            .fold(1.0, |scale: f64, value| scale.max(value.abs()));
+        let follows = |(row, value): (&Vec<f64>, &f64)| {
+            (line(row, output) - value).abs() <= AFFINE_TOLERANCE * scale
+        };
+        if !known().zip(values).all(follows) {
+            return Ok(None);
+        }
+    }
+    let zero = vec![0.0; columns];
+    let constant = (0..outputs).map(|output| line(&zero, output)).collect();
+    Ok(Some((coefficients, constant, center)))
+}
+
+fn native(error: n4m::Error) -> String {
+    error.message
+}
+
+/// Explain rows with a stored model: `model` and the rows as `predict_pipeline` takes
+/// them, and `options`. The answer is a `nirs4all.explanation.v1` record.
+pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
+    let options = record.get("options").cloned().unwrap_or(json!({}));
+    let options: Options =
+        serde_json::from_value(options).map_err(|error| format!("`options`: {error}"))?;
+    // Methods is loaded once in a process, so the library of the user comes first.
+    let _runtime =
+        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
+    let package = validate_pipeline(&record["model"])?;
+    let rows = read_rows(record, "pipeline-explain", &["options"])?;
+    let columns = rows.x.first().map_or(0, Vec::len);
+    if columns == 0 || rows.x.iter().any(|row| row.len() != columns) {
+        return Err("give at least one row to explain, and as many columns in every row".into());
+    }
+    let mut warnings = rows.warnings.clone();
+    let explained = checked_rows(
+        "sample_indices",
+        options.sample_indices.as_ref(),
+        rows.x.len(),
+    )?;
+    let population = checked_rows(
+        "background_indices",
+        options.background_indices.as_ref(),
+        rows.x.len(),
+    )?;
+    if options.n_background == 0 || options.n_permutations < 1 || options.n_coalitions < 0 {
+        return Err(
+            "`n_background` and `n_permutations` start at 1, and `n_coalitions` at 0".into(),
+        );
+    }
+    let background = draw(&population, options.n_background, options.seed);
+    if background.len() == 1 && !matches!(options.baseline, Baseline::Interpolate) {
+        warnings
+            .push("the background is 1 row, so each value is a difference with this row".into());
+    }
+    let pick = |rows_of: &[usize]| {
+        rows_of
+            .iter()
+            .map(|row| rows.x[*row].clone())
+            .collect::<Vec<_>>()
+    };
+    let background_x = pick(&background);
+
+    let model = Model {
+        package: &package,
+        library,
+        run_id,
+    };
+    // The rows that a branch reads apart are explained apart: a changed row keeps the
+    // metadata of the row that it comes from.
+    let reads = read_metadata(&package)?;
+    let mut parts: Vec<(Map<String, Value>, Vec<usize>)> = Vec::new();
+    for (position, row) in explained.iter().enumerate() {
+        let cell =
+            |name: &String| Some((name.clone(), rows.metadata.get(name)?.get(*row)?.clone()));
+        let metadata: Map<_, _> = reads.iter().filter_map(cell).collect();
+        match parts.iter_mut().find(|part| part.0 == metadata) {
+            Some(part) => part.1.push(position),
+            None => parts.push((metadata, vec![position])),
+        }
+    }
+
+    let not_affine = crate::methods::not_affine(&package).map_err(|error| error.to_string())?;
+    let mut affine = Vec::new();
+    if matches!(options.method, Method::Auto | Method::Linear) && not_affine.is_none() {
+        let form = affine_form(&model, &pick(&explained), &background_x, &parts[0].0)?;
+        affine.extend(form);
+    }
+    if options.method == Method::Linear && affine.is_empty() {
+        let reason = not_affine
+            .unwrap_or_else(|| "its predictions do not follow a line on these rows".into());
+        return Err(format!(
+            "`linear` explains a pipeline of affine steps only, and this one is not: {reason}; use `permutation`, or `auto` that chooses"
+        ));
+    }
+    let method = match options.method {
+        Method::Auto if !affine.is_empty() => Method::Linear,
+        Method::Auto => Method::Permutation,
+        method => method,
+    };
+    if method == Method::Linear
+        && !matches!(options.baseline, Baseline::Background | Baseline::Mean)
+    {
+        return Err("`linear` compares with the mean of the background; use `permutation` for the `interpolate` baseline".into());
+    }
+
+    let starts = &rows.columns.starts;
+    let starts = if starts.is_empty() { &[0][..] } else { starts };
+    let groups = match (&options.group_width, &options.group_ranges) {
+        (Some(_), Some(_)) => return Err("give `group_width` or `group_ranges`, not both".into()),
+        (Some(0), None) => return Err("`group_width` starts at 1".into()),
+        (Some(width), None) => fixed(*width, starts, columns),
+        (None, Some(given)) => ranges(given, columns)?,
+        (None, None) => {
+            let width = match method {
+                Method::Linear => 1,
+                Method::Exact if columns > EXACT_GROUPS => columns.div_ceil(EXACT_GROUPS),
+                Method::Exact => 1,
+                _ if columns > GROUP_WIDTH => GROUP_WIDTH,
+                _ => 1,
+            };
+            if width > 1 {
+                warnings.push(format!(
+                    "the {columns} columns are explained by groups of {width}; set `group_width` or `group_ranges` for other groups"
+                ));
+            }
+            fixed(width, starts, columns)
+        }
+    };
+    if method == Method::Exact && groups.len() > EXACT_GROUPS {
+        return Err(format!(
+            "`exact` tries every combination of at most {EXACT_GROUPS} groups, and there are {}; set a larger `group_width`, or use `permutation`",
+            groups.len()
+        ));
+    }
+    let mut codes = vec![0_i64; columns];
+    for (code, group) in groups.iter().enumerate() {
+        codes[group.start..group.end].fill(code as i64);
+    }
+    let grouped = (groups.len() < columns).then_some((codes.as_slice(), groups.len()));
+
+    let context = Context::new().map_err(native)?;
+    let shown = model.predict(vec![rows.x[explained[0]].clone()], &parts[0].0)?;
+    let outputs = shown.values.cols;
+    if shown.classes {
+        warnings.push("this classifier has no probabilities: the values explain the number of the predicted class".into());
+    }
+    let block = groups.len() * outputs;
+    let mut attributions = vec![0.0; explained.len() * block];
+    let mut errors: Option<Vec<f64>> = None;
+    let mut expected = vec![0.0; explained.len() * outputs];
+    let mut prediction = expected.clone();
+    let mut kind = "";
+    for (metadata, positions) in &parts {
+        let own = positions
+            .iter()
+            .map(|at| rows.x[explained[*at]].clone())
+            .collect::<Vec<_>>();
+        let own = table(&own, columns);
+        let answer = if let Some((coefficients, constant, center)) = affine.first() {
+            let answer = linear_shap(
+                &context,
+                own.as_ref(),
+                coefficients.as_ref(),
+                center,
+                Some(constant),
+                grouped,
+            );
+            let answer = answer.map_err(native)?;
+            Attributed {
+                kind: "linear_shap",
+                attributions: answer.attributions,
+                std_error: None,
+                expected: answer.expected,
+                prediction: answer.predictions,
+            }
+        } else {
+            sampled(
+                &model,
+                &context,
+                &own,
+                &table(&background_x, columns),
+                grouped,
+                metadata,
+                method,
+                &options,
+                outputs,
+            )?
+        };
+        kind = answer.kind;
+        for (from, to) in positions.iter().enumerate() {
+            let copy = |target: &mut [f64], source: &[f64], width: usize| {
+                target[to * width..(to + 1) * width]
+                    .copy_from_slice(&source[from * width..(from + 1) * width]);
+            };
+            copy(&mut attributions, &answer.attributions, block);
+            copy(&mut expected, &answer.expected.data, outputs);
+            copy(&mut prediction, &answer.prediction.data, outputs);
+            if let Some(own) = &answer.std_error {
+                let every = errors.get_or_insert_with(|| vec![0.0; explained.len() * block]);
+                copy(every, own, block);
+            }
+        }
+    }
+
+    let output = match &options.output {
+        None => 0,
+        Some(Output::Index(index)) if *index < outputs => *index,
+        Some(Output::Name(name)) if shown.labels.contains(&Some(name.clone())) => shown
+            .labels
+            .iter()
+            .position(|label| label.as_ref() == Some(name))
+            .unwrap_or_default(),
+        Some(other) => {
+            let other = match other {
+                Output::Index(index) => index.to_string(),
+                Output::Name(name) => name.clone(),
+            };
+            return Err(format!(
+                "`output`: the model has no output {other}; it has {outputs}, from 0: {}",
+                json!(shown.labels)
+            ));
+        }
+    };
+    let names = options
+        .feature_names
+        .as_ref()
+        .unwrap_or(&rows.columns.names)
+        .clone();
+    let names = match names.len() {
+        0 => (0..columns).map(|column| format!("x{column}")).collect(),
+        count if count == columns => names,
+        count => {
+            return Err(format!(
+                "`feature_names` has {count} names for {columns} columns"
+            ))
+        }
+    };
+    let axis = axis(&rows.columns, columns);
+    let described = groups.iter().map(|group| {
+        let (first, last) = (&names[group.start], &names[group.end - 1]);
+        let label = if group.end - group.start == 1 {
+            first.clone()
+        } else {
+            format!("{first}\u{2013}{last}")
+        };
+        json!({"label": label, "feature_start": group.start, "feature_end": group.end,
+            "axis_start": axis["values"][group.start], "axis_end": axis["values"][group.end - 1],
+            "source": group.source})
+    });
+    let gap = (0..explained.len() * outputs).map(|at| {
+        let (row, output) = (at / outputs, at % outputs);
+        let own = attributions[row * block..(row + 1) * block]
+            .iter()
+            .skip(output)
+            .step_by(outputs);
+        (own.sum::<f64>() + expected[at] - prediction[at]).abs()
+    });
+    let gap = gap.fold(0.0, f64::max);
+    let summary = |of: fn(f64) -> f64| {
+        let mean = |group: usize| {
+            let values = attributions
+                .iter()
+                .skip(group * outputs + output)
+                .step_by(block);
+            values.map(|value| of(*value)).sum::<f64>() / explained.len() as f64
+        };
+        (0..groups.len()).map(mean).collect::<Vec<_>>()
+    };
+    let nested = |values: &[f64]| {
+        let row = |row: &[f64]| row.chunks(outputs).map(<[f64]>::to_vec).collect::<Vec<_>>();
+        // A number that is not finite, such as the error of one draw, is null.
+        json!(values.chunks(block).map(row).collect::<Vec<_>>())
+    };
+    let flat = |values: &[f64]| json!(values.chunks(outputs).collect::<Vec<_>>());
+    let identity = crate::methods_runtime_attestation()
+        .map_err(|error| error.to_string())?
+        .runtime;
+    let (major, minor, patch) = identity.abi_version;
+    let complete = method == Method::Kernel && enumerates(options.n_coalitions, groups.len());
+    let exact = complete || matches!(method, Method::Linear | Method::Exact);
+    let mut settings = BTreeMap::from([
+        (
+            "baseline",
+            json!(if method == Method::Linear {
+                "mean"
+            } else {
+                options.baseline.name()
+            }),
+        ),
+        ("n_background", json!(background.len())),
+        ("background_selection", json!("seeded_without_replacement")),
+        ("seed", json!(options.seed)),
+    ]);
+    match method {
+        Method::Permutation => settings.insert("n_permutations", json!(options.n_permutations)),
+        Method::Kernel => settings.insert("n_coalitions", json!(options.n_coalitions)),
+        _ => None,
+    };
+    if let Some(width) = groups
+        .iter()
+        .filter(|group| group.source == "fixed_width")
+        .map(|g| g.end - g.start)
+        .max()
+    {
+        settings.insert("group_width", json!(width));
+    }
+    let sample_ids = explained
+        .iter()
+        .map(|row| &rows.sample_ids[*row])
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "schema": "nirs4all.explanation.v1",
+        "kind": kind,
+        "engine": {"name": "nirs4all-methods", "version": identity.version, "abi": format!("{major}.{minor}.{patch}")},
+        "exactness": if exact { "exact" } else { "sampled" },
+        "additive": true,
+        "group_aggregation": match (grouped.is_some(), method) {
+            (false, _) => "none",
+            (_, Method::Linear) => "sum_of_feature_values",
+            _ => "group_game",
+        },
+        "attribution_space": "raw_input",
+        "output": {"index": output, "label": shown.labels[output], "space": shown.space},
+        "output_labels": shown.labels,
+        "axis": axis,
+        "feature_names": names,
+        "groups": described.collect::<Vec<_>>(),
+        "rows": {"count": explained.len(), "sample_indices": explained, "sample_ids": sample_ids},
+        "background": {"sample_indices": background},
+        "attributions": nested(&attributions),
+        "std_error": errors.as_deref().map(nested),
+        "expected_value": flat(&expected),
+        "prediction": flat(&prediction),
+        "additivity_max_abs_error": gap,
+        "settings": settings,
+        "summary": {"output_index": output, "mean_abs": summary(f64::abs), "mean_signed": summary(|value| value)},
+        "warnings": warnings,
+    }))
+}
+
+/// Whether the budget of `kernel` holds every coalition, as Methods documents it.
+fn enumerates(coalitions: i64, groups: usize) -> bool {
+    let budget = match coalitions {
+        0 => 2 * groups as u64 + 2048,
+        given => given as u64,
+    };
+    groups <= 52 && budget >= (1_u64 << groups) - 2
+}
+
+/// The recorded wavelengths or wavenumbers, else the numbers of the columns.
+fn axis(columns: &Columns, count: usize) -> Value {
+    let recorded = columns
+        .axis
+        .as_deref()
+        .filter(|(_, values)| values.len() == count);
+    let kind = recorded.and_then(|(unit, _)| match unit.as_str() {
+        "nm" => Some("wavelength"),
+        "cm-1" => Some("wavenumber"),
+        _ => None,
+    });
+    match (recorded, kind) {
+        (Some((unit, values)), Some(kind)) => json!({"values": values, "unit": unit, "kind": kind}),
+        _ => {
+            json!({"values": (0..count).map(|at| at as f64).collect::<Vec<_>>(), "unit": null, "kind": "feature_index"})
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sampled(
+    model: &Model<'_>,
+    context: &Context,
+    x: &Matrix,
+    background: &Matrix,
+    grouping: Option<(&[i64], usize)>,
+    metadata: &Map<String, Value>,
+    method: Method,
+    options: &Options,
+    outputs: usize,
+) -> Result<Attributed, String> {
+    let (method, kind) = match method {
+        Method::Exact => (ShapMethod::Exact, "exact_shap"),
+        Method::Kernel => (ShapMethod::Kernel, "kernel_shap"),
+        _ => (ShapMethod::Permutation, "permutation_shap"),
+    };
+    let baseline = match options.baseline {
+        Baseline::Background => ShapBaseline::Background,
+        Baseline::Mean => ShapBaseline::Mean,
+        Baseline::Interpolate => ShapBaseline::Interpolate,
+    };
+    let settings = ShapOptions {
+        method,
+        baseline,
+        n_outputs: outputs,
+        n_permutations: options.n_permutations,
+        n_coalitions: options.n_coalitions,
+        seed: options.seed,
+        ..ShapOptions::default()
+    };
+    let empty = MatrixRef::row_major(&[], 0, x.cols).map_err(native)?;
+    let background = match options.baseline {
+        Baseline::Interpolate => empty,
+        _ => background.as_ref(),
+    };
+    // The session of Methods carries an error of its own kind.
+    let mut refused = None;
+    let answer = model_agnostic_shap(
+        context,
+        x.as_ref(),
+        background,
+        grouping,
+        settings,
+        |batch| {
+            let rows = batch.data.chunks(batch.cols).map(<[f64]>::to_vec).collect();
+            model
+                .predict(rows, metadata)
+                .map(|predicted| predicted.values)
+                .map_err(|message| {
+                    refused = Some(message.clone());
+                    n4m::Error {
+                        kind: n4m::ErrorKind::Unknown,
+                        status: -1,
+                        message,
+                    }
+                })
+        },
+    );
+    let answer = answer.map_err(|error| refused.unwrap_or(error.message))?;
+    Ok(Attributed {
+        kind,
+        attributions: answer.attributions,
+        std_error: answer.std_error,
+        expected: answer.expected,
+        prediction: answer.predictions,
+    })
+}

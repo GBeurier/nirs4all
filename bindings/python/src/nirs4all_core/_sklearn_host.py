@@ -30,6 +30,8 @@ from ._host_worker import HostWorker
 from ._recipe import write_recipe
 
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
+# Each column of their answer is a sum of columns, with a constant. `SelectorMixin` keeps columns.
+_AFFINE_TRANSFORMS = {"StandardScaler", "MinMaxScaler", "MaxAbsScaler", "RobustScaler", "PCA", "TruncatedSVD", "SelectorMixin"}
 
 
 class SklearnHost:
@@ -195,6 +197,9 @@ class SklearnHost:
         capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
         capabilities += ["open_params"] if "_BaseComposition" in bases else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
+        # An explanation reads the coefficients of these steps, and checks them on its rows.
+        capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
+        capabilities += ["affine"] if role == "regressor" and bases & {"LinearModel", "_PLS"} else []
         if role == "splitter":
             inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
             # Those of scikit-learn only count the rows, so they can come after a transform.

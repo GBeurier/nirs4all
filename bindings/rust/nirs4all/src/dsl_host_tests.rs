@@ -11,6 +11,8 @@ use dag_ml_core::runtime::NumericMatrix;
 
 #[path = "recipe_archive_tests.rs"]
 mod archive;
+#[path = "dsl_explain_tests.rs"]
+mod explain;
 #[path = "dsl_jobs_tests.rs"]
 mod jobs;
 

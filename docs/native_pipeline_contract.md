@@ -310,6 +310,44 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
 - A choice inside the branch is refused. Choices after the merge, or between complete
   recipes, run. A residual model can follow the merge.
 
+### Steps for the spectra of another instrument
+
+The training rows come from one instrument and the test rows from another one.
+`auto_transfer_preproc` compares candidate steps, and the best one takes its place:
+
+```yaml
+pipeline:
+  - auto_transfer_preproc:
+      preprocessing_spec:
+        - {class: "n4m:preprocessing.scatter.snv"}
+        - [{class: "n4m:preprocessing.scatter.msc"}, {class: "n4m:preprocessing.scaling.standard_scale"}]
+      top_k: 1
+  - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 5}}}
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator |
+| `depth`, `keep` | 1, 5 | `depth: 2` also compares chains of two of the `keep` best candidates |
+| `top_k` | 1 | The number of chains that go to the recipe. With 2 or more, its folds compare them |
+| `merge` | `false` | Give these `top_k` chains side by side to one model, in place of comparing them |
+| `n_components` | 10 | The principal components of the measures |
+| `weights` | `centroid` 0.4, `covariance` 0.3, `spread` 0.2, `evr` 0.1 | The part of each measure in the rank |
+
+- Each candidate learns from the spectra of the training rows and transforms both sets.
+  `utilities.transfer_metrics` of Methods then measures how far the two sets are from each
+  other, before and after. No step at all is always a candidate.
+- The choice reads spectra only, never a target. It is made once, before the folds, so it
+  sees the spectra of all training rows, and those of the test rows. The scores of the folds
+  do not repeat it.
+- The model keeps the chosen steps: a later training on other rows does not choose again.
+  `results.manifest.run.transfer_choice` gives the measures and the rank of each chain.
+- Only plain steps can stand before it, and they are applied first. A candidate that needs
+  the target is refused.
+- The command `transfer-choice --input request.json --methods-library LIB` compares the
+  candidates without a run. The request has `dataset` and `options`, and the answer also has
+  `pipeline`, the steps to write in a recipe.
+
 ### One model for each group
 
 A model at the end of the steps gives one model to each group, and the branch ends the
@@ -743,6 +781,41 @@ recipe-specific fit inputs as `operands=` in Python or `{ operands }` in
 Node's options. Retraining takes fresh operands when the recipe needs them.
 Both façades refuse requests that supply a stack together with a linear
 pipeline. The Core CLI validates the stack recipe and its fit inputs.
+
+## Explain a model
+
+`explain_pipeline` gives the SHAP values of the predictions of a model, for each row and each
+group of columns. Methods computes them (`diagnostics.explain`) from the predictions of the
+complete pipeline, so every model has them, native or of a host language.
+
+```python
+model = core.run_pipeline(data, recipe)
+record = model.explain(X, group_width=10)
+```
+
+In JavaScript it is `model.explain(X, { explain: { group_width: 10 } })`, in Octave
+`model.explain(X, 'explain', struct('group_width', 10))`, and in Rust and on the command line
+`pipeline-explain` takes `model` and the rows as `pipeline-predict`, with `options`. The option
+`--archive model.n4a` replaces `model`.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `method` | `auto` | `linear` for a pipeline whose steps are all affine, else `permutation`. `kernel` and `exact` (16 groups at most) are the other ones |
+| `baseline` | `background` | What replaces the hidden columns: the background rows, their `mean`, or a line between the visible neighbours (`interpolate`) |
+| `n_background`, `background_indices` | 100 | The number of background rows, drawn with `seed` among all rows or among the ones that you name |
+| `sample_indices` | all | The rows to explain |
+| `group_width`, `group_ranges` | see below | The columns that move together |
+| `n_permutations`, `n_coalitions`, `seed` | 10, automatic, 91 | The draws of `permutation` and `kernel` |
+| `output` | the first | The target or the class that the summary is about, by its index or its name. The values are given for all of them |
+
+- The answer has the schema `nirs4all.explanation.v1`. The values of a row and its base value
+  add up to its prediction.
+- `linear` is exact and gives one value for each column. The sampled methods read groups of 20
+  columns when there are more than 20 columns, and a warning says so. A group never holds
+  columns of two sources.
+- A classifier is explained by the probability of a class. A target is explained in its unit.
+- Explaining rows does not need their targets. The background comes from the given rows, so
+  give enough of them, or rows like those of the training.
 
 ## Data rules and export
 

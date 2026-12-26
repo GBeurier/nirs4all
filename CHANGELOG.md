@@ -2,6 +2,14 @@
 
 ## [0.11.0] - Unreleased
 
+- `explain_pipeline`, the command `pipeline-explain` and `NativePipeline.explain` in Python,
+  Octave and Node.js give the SHAP values of the predictions of any model, native or of a host
+  language, or of a `.n4a` file. Methods computes them. A pipeline whose steps are all affine
+  gets exact values for each column, and another one gets sampled values for groups of columns.
+- A recipe accepts `auto_transfer_preproc`: it compares steps by how close they bring the
+  spectra of the test rows, from another instrument, to those of the training rows, and the
+  best one takes its place. The choice is made once and reads no target. The command
+  `transfer-choice` makes the same comparison without a run.
 - Core describes and draws charts: `observed_predicted`, `residuals`, `top_models`,
   `confusion_matrix`, `score_heatmap`, `score_distribution`, `spectra`, `folds` and `targets`.
   A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can

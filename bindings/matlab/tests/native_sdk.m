@@ -82,6 +82,11 @@ unnamed = model.predict(unseen);
 assert(isequal(unnamed.outputs(1).predictions(1).sample_ids(:).', {'predict:0', 'predict:1', 'predict:2', 'predict:3'}));
 one = model.predict(unseen(4, :), 'sampleIds', 'b');
 assert(isequal(one.outputs(1).predictions(1).values, block.values(4)));
+% The values of a row add up to the distance between its prediction and the one of the background.
+explained = model.explain(unseen, 'explain', struct('n_permutations', 2, 'group_width', 7));
+assert(max(abs(explained.prediction(:) - unnamed.outputs(1).predictions(1).values(:))) < 1e-9);
+moved = explained.prediction(:) - explained.expected_value(:);
+assert(max(abs(sum(reshape(explained.attributions, size(unseen, 1), []), 2) - moved)) < 1e-9);
 refuses(@() model.predict(unseen, 'sampleIds', 1:4), 'nirs4all:SampleIds');
 refuses(@() model.predict(unseen(:, 1:6), 'sampleIds', names), 'nirs4all:NativeWorkflow');
 end

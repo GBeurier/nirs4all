@@ -112,7 +112,7 @@ its intervals is marked `invalidated`: the coverage is then a measure, not a pro
 
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
-| SHAP values of a pipeline | `nirs4all.explain` | — | — | — |
+| SHAP values of the predictions of a pipeline or an archive (command `pipeline-explain`) | `nirs4all.explain`, `NativePipeline.explain` | — | `NativePipeline.explain` | `NativePipeline.explain` in Node.js |
 | Linear SHAP values from the coefficients of a model (`diagnostics.explain.linear_shap`) | `nirs4all.explain` | `nirs4all_run_numerical_procedure` | `runNumericalProcedure` | `runBrowserNumericalProcedure` |
 
 The JavaScript package `@nirs4all/methods` has explanation functions for its own

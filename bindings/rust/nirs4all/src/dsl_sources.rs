@@ -73,12 +73,23 @@ fn axis(source: &Value) -> Option<Arc<(String, Vec<f64>)>> {
     Some(Arc::new((unit.into(), coordinates.collect::<Option<_>>()?)))
 }
 
+/// What the columns of new rows are, for an explanation. Empty when only numbers were given.
+#[derive(Default)]
+pub(crate) struct Columns {
+    pub names: Vec<String>,
+    /// The unit and the coordinates of one source.
+    pub axis: Option<Arc<(String, Vec<f64>)>>,
+    /// The first column of each source.
+    pub starts: Vec<usize>,
+}
+
 /// New rows for a stored model.
 pub(crate) struct NewRows {
     pub sample_ids: Vec<String>,
     pub x: Vec<Vec<f64>>,
     pub metadata: Value,
     pub warnings: Vec<String>,
+    pub columns: Columns,
 }
 
 /// The rows of `dataset`, with the sources that the model of `config` read, in its order.
@@ -141,8 +152,42 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
             }
         }
     }
+    let mut columns = Columns {
+        axis: sources
+            .first()
+            .filter(|_| sources.len() == 1)
+            .and_then(axis),
+        ..Columns::default()
+    };
+    let mut start = 0;
+    for source in &sources {
+        columns.starts.push(start);
+        start += io::source_width(source)?;
+    }
     let joined = io::join_sources(&record)?;
     let raw = &joined["dataset"];
+    let names = raw["sources"][0]["feature_names"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    // IO puts the name of the source before the one of the column.
+    let own = |name: &str| match sources.as_slice() {
+        [source] => {
+            let source = source["name"].as_str().unwrap_or_default();
+            let own = name
+                .strip_prefix(source)
+                .and_then(|name| name.strip_prefix(':'));
+            own.unwrap_or(name).to_owned()
+        }
+        _ => name.to_owned(),
+    };
+    columns.names = match &columns.axis {
+        // Columns without a name have the one of their position.
+        Some(axis) if sources[0]["feature_names"].is_null() => {
+            axis.1.iter().map(f64::to_string).collect()
+        }
+        _ => names.filter_map(Value::as_str).map(own).collect(),
+    };
     let read = |value: &Value| value.clone();
     Ok(NewRows {
         sample_ids: serde_json::from_value(read(&raw["sample_ids"])).map_err(|e| e.to_string())?,
@@ -150,5 +195,6 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
             .map_err(|e| e.to_string())?,
         metadata: read(&raw["metadata"]),
         warnings: warnings.unwrap_or_default(),
+        columns,
     })
 }

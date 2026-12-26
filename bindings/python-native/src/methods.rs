@@ -2969,6 +2969,25 @@ fn predict_pipeline_json(
     serialize_json(&output)
 }
 
+/// Explain the predictions of a stored pipeline, whose operators can belong to `hosts`.
+#[pyfunction]
+#[pyo3(signature = (request, library, run_id, hosts=Vec::new()))]
+fn explain_pipeline_json(
+    py: Python<'_>,
+    request: &str,
+    library: &str,
+    run_id: &str,
+    hosts: Vec<Bound<'_, PyAny>>,
+) -> PyResult<String> {
+    let record = parse_strict_json(request, "pipeline explanation")?;
+    let output = crate::host::run_with(py, hosts, || {
+        let answer =
+            nirs4all::pipeline_workflow::explain_pipeline(&record, library.as_ref(), run_id);
+        Ok(answer?)
+    })?;
+    serialize_json(&output)
+}
+
 /// Gather the requested population in Core before invoking the structured operation.
 #[pyfunction]
 fn run_numerical_procedure_json(py: Python<'_>, request: &str, library: &str) -> PyResult<String> {
@@ -3160,6 +3179,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let unsupported = module.py().get_type::<crate::host::UnsupportedRecipe>();
     module.add("UnsupportedRecipe", unsupported)?;
     module.add_function(wrap_pyfunction!(predict_pipeline_json, module)?)?;
+    module.add_function(wrap_pyfunction!(explain_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(generated_sample_ids_json, module)?)?;
     module.add_class::<TrainingResult>()?;

@@ -19,6 +19,8 @@ pub(crate) const REFIT: &str = "final";
 const AVERAGES: [&str; 2] = ["avg", "w_avg"];
 /// Signed campaign entry: the seed of the run, who set it, and the seed of each step.
 pub(crate) const RANDOM_STATE: &str = "random_state";
+/// What `auto_transfer_preproc` compared, in the signed metadata of the pipeline.
+pub(crate) const TRANSFER_CHOICE: &str = "transfer_choice";
 
 /// What a run knows beside its signed outcome.
 pub(crate) struct RunFacts<'a> {
@@ -524,6 +526,9 @@ pub(crate) fn run_results(
             },
         },
     });
+    if let Some(choice) = metadata.get(TRANSFER_CHOICE) {
+        manifest["run"][TRANSFER_CHOICE] = choice.clone();
+    }
     let members = std::iter::once(outcome).chain(facts.others);
     let failed = members.flat_map(|member| &member.test_rows_without_prediction);
     let failed = failed.collect::<BTreeMap<_, _>>();

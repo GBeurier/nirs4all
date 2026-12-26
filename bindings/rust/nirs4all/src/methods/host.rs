@@ -182,7 +182,9 @@ pub struct HostOperator {
     /// then `Transform` for each copy number, with its own seed.
     pub roles: Vec<N4mRole>,
     /// `inverse_transform`, `column_aligned`, and `open_params` for an operator that reads
-    /// parameters which it cannot list, so that a search may name any of them.
+    /// parameters which it cannot list, so that a search may name any of them. `affine` says
+    /// that a model, and `affine_transform` that a transformer, answers `x B + c`: an
+    /// explanation then reads its coefficients.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required` or `optional`, for `y`, `sample_weight` and `groups`.
