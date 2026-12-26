@@ -119,6 +119,8 @@ export declare class BrowserNativePipeline {
   /** `sources` holds the schema of each source, when the pipeline reads several. */
   readonly config: { source_id: string; sources?: Record<string, unknown>[] } & ({ pipeline: BrowserNativeRecipe } | { stack: BrowserStackRecipe });
   readonly outcome: Record<string, unknown>;
+  /** The record of the run, with its scores. */
+  toNativeJSON(): string;
   export(): string;
   predict(value: BrowserNativeDatasetRecord, options?: BrowserRuntimeOptions): Promise<Record<string, unknown>>;
   retrain(value: BrowserNativeDatasetRecord, options?: BrowserRuntimeOptions): Promise<BrowserNativePipeline>;

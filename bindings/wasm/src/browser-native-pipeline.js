@@ -53,15 +53,16 @@ export async function runBrowserPipeline(value, options = {}) {
   const request = config.slice(0, -1) + former + ',"dataset":' + exactJson(dataset) + '}';
   const text = await executeBrowserMethods('train', request, { ...options, sourceId, schema });
   if (JSON.parse(text).schema === 'nirs4all.native-operation.v1') return parseExact(text);
-  const model = await loadBrowserPipeline(text);
+  // `refit: false` gives scores and no model, which Core does not load as a model.
+  const model = pipeline?.refit === false ? scoresOnly(text, await loadArchiveV2Native()) : await loadBrowserPipeline(text);
   for (const warning of model.outcome.warnings) console.warn(warning);
   return model;
 }
 
 export class BrowserNativePipeline {
-  constructor(token, text, fragments, view) {
+  constructor(token, text, fragments, view, refuse) {
     if (token !== models) throw new TypeError('Use runBrowserPipeline/loadBrowserPipeline');
-    models.set(this, { text, fragments, view });
+    models.set(this, { text, fragments, view, refuse });
   }
   get config() {
     return parseExact(models.get(this).fragments.config_json);
@@ -69,8 +70,14 @@ export class BrowserNativePipeline {
   get outcome() {
     return parseExact(models.get(this).fragments.training_outcome_json);
   }
-  export() {
+  /** The record of the run, with its scores. `export` gives the same text for a model that can predict. */
+  toNativeJSON() {
     return models.get(this).text;
+  }
+  export() {
+    const { text, refuse } = models.get(this);
+    refuse?.();
+    return text;
   }
   predict(value, options = {}) {
     return predictBrowserPipeline(this, value, options);
@@ -101,8 +108,17 @@ export async function loadBrowserPipeline(text) {
   return new BrowserNativePipeline(models, text, fragments, nativeResultView(fragments.training_outcome_json, native));
 }
 
+/** A run without a final model. Core says why it cannot predict or be saved. */
+function scoresOnly(text, native) {
+  const record = parseExact(text);
+  const [config_json, training_outcome_json] = [record.config, record.training_outcome].map((part) => exactJson(part, true));
+  const refuse = () => native.native_pipeline_fragments_json(text);
+  return new BrowserNativePipeline(models, text, { config_json, training_outcome_json }, nativeResultView(training_outcome_json, native), refuse);
+}
+
 export async function predictBrowserPipeline(model, value, options = {}) {
   if (!models.has(model)) throw new TypeError('Expected a BrowserNativePipeline');
+  models.get(model).refuse?.();
   const [io, native] = await Promise.all([ioPeer(options), loadArchiveV2Native()]);
   const { text, fragments } = models.get(model);
   const { source_id, sources } = model.config,
