@@ -35,7 +35,8 @@ pub(crate) struct RunFacts<'a> {
     /// Every row of the dataset, in its order.
     pub rows: &'a SampleRelationSet,
     pub feature_count: usize,
-    /// The refits of the pipelines ranked second, third and so on.
+    /// The refits of the other pipelines: those of `top_k`, and the best variant of each other
+    /// model that the recipe writes.
     pub others: &'a [TrainingOutcome],
     /// The metadata columns of the dataset, with one value for each row.
     pub metadata: &'a Value,

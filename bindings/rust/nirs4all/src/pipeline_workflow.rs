@@ -548,7 +548,8 @@ fn execute_provider_training(
     Ok((training, package))
 }
 
-/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th.
+/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th
+/// and of the best variant of each model that a recipe writes.
 fn execute_ranked_training(
     provider: &DatasetPackageMethodsProvider,
     library: &Path,

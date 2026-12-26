@@ -2,6 +2,10 @@
 
 ## [0.11.0] - Unreleased
 
+- Each model that a recipe writes has a final model and a test score: models one after the other,
+  in the branches of a branch without a merge, or in each source. They are the `other_refits` of a
+  run. The variants of a choice have one for the best variant, or for the `top_k` best pipelines.
+  `predict` and the file of the run use the model with the best validation score.
 - A model in each list of a branch by source, without a merge or with `merge: auto` as the last
   step, is one candidate for each source. The file of the winner reads its source alone: new rows
   need neither the other sources nor a dataset record, and one matrix is enough.
