@@ -81,7 +81,7 @@ shapes of `x` and `y`, the `sample_ids`, and what the operator asked for: `group
 | `action` | Answer |
 | --- | --- |
 | `describe` | `operator`: `roles`, `capabilities`, `inputs`, `params`, `library`; `null` for an unknown one. With a role in the task, the program also checks `params` |
-| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed |
+| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed; `components`, `{"model", "asked", "found"}`, for a PLS whose rows have fewer components than it was asked for |
 | `predict`, `transform`, `predict_proba` | `shape` and a block of numbers |
 | `export` | a block: the bytes of the fitted model |
 | `load` | as `fit`, from the bytes of `export` |

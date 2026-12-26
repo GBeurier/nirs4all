@@ -79,6 +79,27 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
 }
 
 /// The average row over the folds of one model, without arrays.
+/// The PCA gives three columns to the PLS, and the ridge reads the seven of the dataset.
+#[test]
+fn a_row_has_the_number_of_columns_that_its_model_reads() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let pca = json!({"class": "n4m:preprocessing.feature_selection.flexible_pca", "params": {"n_components": 3}});
+    let pls =
+        json!({"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2}}});
+    let ridge = json!({"model": {"class": "n4m:models.regularized.ridge"}});
+    let results = run(json!([{"branch": [[pca, pls], [ridge]]}]), &data())["results"].clone();
+    let found = rows(&results, json!({}));
+    let found = found.iter().map(|row| {
+        let model = row["model_name"].as_str().unwrap().to_owned();
+        (model, row["n_features"].as_u64())
+    });
+    let expected = [("pls_regression", 3), ("ridge", 7)];
+    let expected = expected.map(|(name, columns)| (name.to_owned(), Some(columns)));
+    assert_eq!(found.collect::<BTreeSet<_>>(), BTreeSet::from(expected));
+}
+
 fn average_row(model: &str, score: Option<f64>) -> Value {
     json!({
         "dataset": "d", "config_name": model, "variant_id": model, "model_name": model,

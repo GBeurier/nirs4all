@@ -333,6 +333,17 @@ impl<'a> Classes<'a> {
     }
 }
 
+/// The columns that each model read, by variant, node and fold.
+pub(crate) fn widths(widths: Vec<crate::methods::ModelWidth>) -> Value {
+    let mut found = json!({});
+    for width in widths {
+        let variant = width.variant.as_ref().map_or("", |id| id.as_str());
+        let fold = width.fold.as_ref().map_or(REFIT, |id| id.as_str());
+        found[variant][width.node.as_str()][shown_name(fold)] = json!(width.columns);
+    }
+    found
+}
+
 /// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
 /// of a generator is no branch.
 pub(crate) fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {

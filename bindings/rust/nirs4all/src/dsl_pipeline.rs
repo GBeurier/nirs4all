@@ -1396,6 +1396,7 @@ fn fit_dsl_fields(
         .into_iter()
         .flatten();
     results.manifest["run"]["shapes"] = json!(shapes.collect::<BTreeMap<_, _>>());
+    results.manifest["run"]["widths"] = crate::run_result::widths(shown.widths());
     if !charts.is_empty() {
         results.manifest["run"]["charts"] = json!(charts);
     }

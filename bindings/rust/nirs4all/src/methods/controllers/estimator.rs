@@ -65,8 +65,8 @@ pub(crate) use affine::not_affine;
 pub(crate) use apply_steps::apply_steps;
 pub(crate) use balance::interval_between;
 use group_split::GroupRows;
+use hosted::{fit_place, Fitted, HostNode};
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
-use hosted::{Fitted, HostNode};
 use missing_sources::Present;
 use missing_values::refuse_missing;
 use nearest_class::NearestClass;
@@ -74,8 +74,8 @@ pub(crate) use nearest_class::NEAREST_CLASS;
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
 use row_branch::{RowBranch, RowLabels, RowUse};
-use run_notes::RunNote;
-pub(crate) use shown_rows::ShownSteps;
+use run_notes::{FewerFits, RunNote};
+pub(crate) use shown_rows::{ModelWidth, ShownSteps};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use shown_rows::{StepCopy, StepRows};
 use source_columns::NodeSources;
@@ -416,6 +416,7 @@ pub fn register_host_feature_store(
         node_sources: graph.map(NodeSources::of).unwrap_or_default(),
         borrowed_fits: Mutex::default(),
         left_out: Mutex::default(),
+        components: Mutex::default(),
         starts: Mutex::default(),
         shown: OnceLock::new(),
     });
@@ -819,6 +820,8 @@ struct SharedState {
     borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
     /// The fits whose `predict_proba` gives no probabilities, by class of the model.
     left_out: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// The models of components that found fewer, by name and number found.
+    components: Mutex<BTreeMap<(String, usize), FewerFits>>,
     /// The state of the fold that the final fit of a node and variant starts from.
     starts: Mutex<Starts>,
     /// What the charts of the recipe show.
@@ -2578,6 +2581,7 @@ impl MethodsEstimatorController {
         if group_model && task.phase == Phase::Predict && features.fit.sample_ids.is_empty() {
             return self.result(task, method, outputs, Scores::default(), None);
         }
+        self.shared.note_width(task, features);
         let whole = features.rows.whole().filter(|_| group_model).cloned();
         let selected;
         let features = if let Some(index) = method.target_index {
@@ -3504,6 +3508,7 @@ mod tests {
             node_sources: NodeSources::default(),
             borrowed_fits: Mutex::default(),
             left_out: Mutex::default(),
+            components: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
         let second_run = RunId::new("run:second").unwrap();

@@ -387,6 +387,24 @@ pub(crate) fn model<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) 
     &view.manifest["run"]["models"][node(row).unwrap_or_default()]
 }
 
+/// The columns that the model of the row read. `null` for a join of models, which reads their
+/// predictions, and for an average over folds whose models read different numbers of columns.
+fn width(view: &NativeResultsView, row: &NativePredictionRow) -> Value {
+    let widths = &view.manifest["run"]["widths"][row.variant_id.as_str()];
+    let widths = &widths[node(row).unwrap_or_default()];
+    if let Some(own) = widths.get(row.source_fold()) {
+        return own.clone();
+    }
+    let folds = widths.as_object().into_iter().flatten();
+    let mut folds = folds.filter(|(fold, _)| *fold != REFIT && !fold.contains('.'));
+    let first = folds.next().map(|(_, columns)| columns);
+    let first = first.filter(|_| row.source_fold() != REFIT);
+    first
+        .filter(|first| folds.all(|(_, columns)| columns == *first))
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// The target values of a row: the class values behind its class numbers.
 fn class_values(manifest: &Value, numbers: &[f64]) -> Vec<f64> {
     let Some(values) = manifest["run"]["class_values"].as_array() else {
@@ -428,8 +446,7 @@ fn shown(
     fields.insert("params".into(), made["params"].clone());
     fields.insert("branch_name".into(), made["branch"].clone());
     fields.insert("best_params".into(), chosen(view, row).clone());
-    let width = &view.manifest["run"]["feature_count"];
-    fields.insert("n_features".into(), width.clone());
+    fields.insert("n_features".into(), width(view, row));
     fields.insert("n_samples".into(), json!(row.y_pred_shape.first()));
     fields.insert("run_id".into(), view.manifest["run_id"].clone());
     let recipe = view.manifest["run"]["pipeline"].clone();

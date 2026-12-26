@@ -220,7 +220,7 @@ class SklearnHost:
         several = known is None or any(np.ndim(label) for label in known)
         classes = None if several else [int(label) for label in known]
         points = [[float(point) for point in edges[1:-1]] for edges in getattr(fitted, "bin_edges_", ())]
-        return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None}
+        return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted)}
 
     def _find(self, name: str) -> Any:
         """The object or the class of a reference, or None."""
@@ -327,6 +327,19 @@ class SklearnHost:
         if item.keys() == {"dict"} and isinstance(item["dict"], list):
             return {self._read(key): self._read(value) for key, value in item["dict"]}
         return {key: self._read(value) for key, value in item.items()}
+
+
+def _fewer_components(fitted: Any) -> dict[str, Any] | None:
+    """A fitted PLS whose last components have scores of zero but for rounding: the rows have fewer components."""
+    import numpy as np
+
+    model = getattr(fitted, "_final_estimator", fitted)
+    scores = getattr(model, "x_scores_", None)
+    if np.ndim(scores) != 2:
+        return None
+    size = np.linalg.norm(scores, axis=0)
+    found = int((size > 1e-12 * size.max()).sum())
+    return {"model": type(model).__name__, "asked": size.size, "found": found} if found < size.size else None
 
 
 def _sources(x: Any, sources: list[dict[str, Any]], apart: bool) -> tuple[Any, dict[str, Any]]:
