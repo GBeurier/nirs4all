@@ -44,7 +44,7 @@ def _run(dataset, tmp_path, *, hpo=False, meta_hpo=False):
 def test_meta_hpo_is_not_silently_ignored_or_fitted_on_precomputed_oof(tmp_path, monkeypatch):
     monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("meta HPO was rejected after preprocessing fit"))
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("meta HPO was rejected after model fit"))
-    with pytest.raises(Exception, match="a search inside each fold needs one model"):
+    with pytest.raises(Exception, match="the model reads the predictions of other models"):
         _run(_data(), tmp_path, meta_hpo=True)
 
 
