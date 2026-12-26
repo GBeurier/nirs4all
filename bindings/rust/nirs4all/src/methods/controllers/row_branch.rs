@@ -90,7 +90,7 @@ impl FeatureSet {
 #[derive(Clone, PartialEq)]
 enum RowKey {
     Kept(bool),
-    Value { column: String, value: String },
+    Value { column: String, values: Vec<String> },
 }
 
 /// One node of a chain: the name of its branch and the rows that it takes.
@@ -120,13 +120,15 @@ pub(super) fn row_branches(graph: &GraphSpec) -> Result<BTreeMap<NodeId, RowBran
                 )))
             }
             ([], Some((column, value)))
-                if plain
-                    && metadata.len() == 1
-                    && !(value.is_null() || value.is_array() || value.is_object()) =>
+                if plain && metadata.len() == 1 && !(value.is_null() || value.is_object()) =>
             {
+                let values = match value {
+                    serde_json::Value::Array(values) => values.as_slice(),
+                    value => std::slice::from_ref(value),
+                };
                 RowKey::Value {
                     column: column.clone(),
-                    value: value.cell_text().unwrap_or_default(),
+                    values: values.iter().filter_map(CellText::cell_text).collect(),
                 }
             }
             _ => {
@@ -169,8 +171,9 @@ fn row_labels(
     let mut labels = RowLabels::new();
     let mut groups = BTreeMap::<&String, BTreeSet<&str>>::new();
     for branch in branches.values() {
-        if let RowKey::Value { column, value } = &branch.key {
-            groups.entry(column).or_default().insert(value);
+        if let RowKey::Value { column, values } = &branch.key {
+            let values = values.iter().map(String::as_str);
+            groups.entry(column).or_default().extend(values);
         }
     }
     for (column, groups) in groups {
@@ -243,7 +246,8 @@ impl SharedState {
             }
             return Ok(features);
         }
-        if features.fit_scoring.is_some() {
+        let raw = features.fit_scoring.as_ref();
+        if raw.is_some_and(|raw| raw.sample_ids != features.fit.sample_ids) {
             let reason = "cannot follow copies of training rows, which an augmentation made or the dataset has";
             return Err(branch.key.invalid(reason.into()));
         }
@@ -251,14 +255,15 @@ impl SharedState {
         let takes = |id: &SampleId| match (&branch.key, &features.rows) {
             (RowKey::Kept(kept), RowUse::Marked(marks)) => Ok(marks[id] == *kept),
             (RowKey::Kept(_), _) => Err(invalid("needs the marks of its filter".into())),
-            (RowKey::Value { column, value }, _) => {
+            (RowKey::Value { column, values }, _) => {
                 let label = labels.get(column).and_then(|labels| labels.get(id));
                 let lost = || invalid_by(column, format!("has no relation for the row `{id}`"));
-                Ok(label.ok_or_else(lost)?.as_ref() == Some(value))
+                let label = label.ok_or_else(lost)?;
+                Ok(label.as_ref().is_some_and(|label| values.contains(label)))
             }
         };
-        let mut views = Vec::with_capacity(3);
-        for rows in features.views() {
+        let mut views = Vec::with_capacity(4);
+        for rows in features.views().into_iter().chain([raw]) {
             let take = rows.map(|rows| {
                 rows.sample_ids
                     .iter()
@@ -270,6 +275,7 @@ impl SharedState {
                     .map(|(rows, take)| keep_rows(rows, &take)),
             );
         }
+        let taken = views.pop().flatten();
         let (test, validation) = (views.pop().flatten(), views.pop().flatten());
         let fit = views.pop().flatten();
         let own = fit.filter(|rows| task.phase == Phase::Predict || !rows.sample_ids.is_empty());
@@ -278,12 +284,13 @@ impl SharedState {
             key: branch.key.clone(),
             borrowed: own.is_none(),
         });
+        let fit_scoring = own.as_ref().map_or_else(|| raw.cloned(), |_| taken);
         Ok(Arc::new(FeatureSet {
             layout: features.layout.clone(),
             fit: own.unwrap_or_else(|| features.fit.clone()),
             validation,
             test,
-            fit_scoring: None,
+            fit_scoring,
             mixed_targets: features.mixed_targets,
             rows,
         }))
@@ -295,7 +302,8 @@ impl SharedState {
         let RowUse::Part(part) = &features.rows else {
             return Ok(false);
         };
-        if let (true, RowKey::Value { value, .. }) = (part.borrowed, &part.key) {
+        if let (true, RowKey::Value { values, .. }) = (part.borrowed, &part.key) {
+            let value = values.join("`, `");
             let fit = task.fold_id.as_ref().map_or("the refit", |id| id.as_str());
             return Err(part.key.invalid(format!("fits one model for each group, and `{value}` keeps no training row in {fit} after the steps before the branch")));
         }
@@ -316,7 +324,9 @@ impl SharedState {
             let fit = task.fold_id.as_ref().map_or("refit", |id| id.as_str());
             let source = match &branch.key {
                 RowKey::Kept(_) => "that the filter sends to it".to_string(),
-                RowKey::Value { column, value } => format!("with the `{column}` `{value}`"),
+                RowKey::Value { column, values } => {
+                    format!("with the `{column}` `{}`", values.join("`, `"))
+                }
             };
             let name = &branch.name;
             let note = RunNote::BorrowedFit {
@@ -486,7 +496,7 @@ impl MethodsEstimatorController {
 
 /// Put the rows of the chains back in the order of the input of the branch. `None`
 /// when the inputs are not the chains of a branch that separates the rows.
-pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>> {
+pub(super) fn join_rows<'a>(inputs: &'a [Arc<FeatureSet>]) -> Result<Option<FeatureSet>> {
     let mut chains = Vec::with_capacity(inputs.len());
     for input in inputs {
         if let RowUse::Part(part) = &input.rows {
@@ -522,7 +532,7 @@ pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>
     let named = |key: &RowKey| match key {
         RowKey::Kept(true) => "the branch of the kept rows".to_string(),
         RowKey::Kept(false) => "the branch of the flagged rows".to_string(),
-        RowKey::Value { value, .. } => format!("the group `{value}`"),
+        RowKey::Value { values, .. } => format!("the group `{}`", values.join("`, `")),
     };
     chains.sort_by_key(|(part, _)| part.key == RowKey::Kept(false));
     // To predict, a chain can have no row: its number of columns is then unknown.
@@ -548,16 +558,21 @@ pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>
         Some((_, cols, layout)) => (cols, layout),
         None => (whole.fit.x.cols, chains[chains.len() - 1].1.layout.clone()),
     };
+    // The last partition holds the training rows as their score reads them.
+    let view = |set: &'a FeatureSet, partition: usize| match set.views().get(partition) {
+        Some(rows) => *rows,
+        None => set.fit_scoring.as_ref().or(Some(&set.fit)),
+    };
     let place = |partition: usize| {
-        let Some(all) = whole.views()[partition] else {
+        let Some(all) = view(whole, partition) else {
             return Ok(None);
         };
         // The training rows of a chain that has none are the rows of the others.
         let own = chains
             .iter()
-            .filter(|(part, _)| partition > 0 || !part.borrowed);
+            .filter(|(part, _)| matches!(partition, 1 | 2) || !part.borrowed);
         let mut rows = own
-            .filter_map(|(_, chain)| chain.views()[partition])
+            .filter_map(|(_, chain)| view(chain, partition))
             .map(|rows| {
                 rows.sample_ids
                     .iter()
@@ -588,8 +603,11 @@ pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>
         fit: place(0)?.expect("a feature set has training rows"),
         validation: place(1)?,
         test: place(2)?,
+        fit_scoring: match chains.iter().any(|(_, chain)| chain.fit_scoring.is_some()) {
+            true => place(3)?,
+            false => None,
+        },
         layout,
-        fit_scoring: None,
         mixed_targets: whole.mixed_targets,
         rows: RowUse::Every,
     }))

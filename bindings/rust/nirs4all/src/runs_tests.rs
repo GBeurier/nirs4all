@@ -219,6 +219,46 @@ fn a_recipe_without_folds_says_which_folds_core_made() {
 }
 
 #[test]
+fn a_recipe_that_fails_in_cross_validation_leaves_the_others() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let ridge = recipe("ridge", "n4m:models.regularized.ridge");
+    let mut large = recipe("large", "n4m:models.pls.pls_regression");
+    large["dsl"]["pipeline"][1]["model"]["params"] = json!({"n_components": 50});
+    let datasets = json!([{"dataset": data()}, {"dataset": data()}]);
+    let record = json!({"datasets": datasets, "pipelines": [large, ridge]});
+    let record = run(record).unwrap();
+    let runs = record["runs"].as_array().unwrap();
+    let ids = runs.iter().map(|run| &run["results"]["manifest"]["run_id"]);
+    assert_eq!(ids.collect::<Vec<_>>(), ["run:many.2", "run:many.4"]);
+    let failed = record["failed"].as_array().unwrap();
+    let places = failed
+        .iter()
+        .map(|pair| (&pair["dataset"], &pair["pipeline"]));
+    let expected = [(&json!(0), &json!(0)), (&json!(1), &json!(0))];
+    assert_eq!(places.collect::<Vec<_>>(), expected);
+    let message = failed[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("pipelines[0] on datasets[0]: "),
+        "{message}"
+    );
+    assert!(message.contains("pls_regression"), "{message}");
+    let warning = record["warnings"][0].as_str().unwrap();
+    let start =
+        "2 of 4 recipes failed and are not in the comparison: pipelines[0] on datasets[0] (";
+    assert!(warning.starts_with(start), "{warning}");
+    assert!(
+        warning.contains(failed[0]["error"].as_str().unwrap()),
+        "{warning}"
+    );
+
+    // The first error is the one of the call when nothing worked.
+    let record = json!({"datasets": [{"dataset": data()}], "pipelines": [large]});
+    assert_eq!(run(record).unwrap_err().message, message);
+}
+
+#[test]
 fn an_error_says_whether_the_recipe_is_wrong_or_not_supported_yet() {
     if !crate::methods::test_runtime::available() {
         return;

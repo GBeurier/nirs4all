@@ -10,7 +10,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from ._native_pipeline import NativePipeline
+from ._native_pipeline import NativePipeline, PipelineRuns
 from ._workflow import _invoke
 
 _ARRAYS = ("y_true", "y_pred", "y_proba")
@@ -41,7 +41,7 @@ def _shaped(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _by_sample(column: bool | str | None, method: str = "mean", exclude_outliers: bool = False) -> dict[str, Any] | None:
+def _by_sample(column: bool | str | None, method: str | None = None, exclude_outliers: bool | None = None) -> dict[str, Any] | None:
     """The request for one prediction for the rows of each sample."""
     if not column:
         return None
@@ -114,8 +114,8 @@ class Predictions:
         stack_inputs: bool = False,
         aggregated: bool = False,
         by_repetition: bool | str | None = None,
-        repetition_method: str = "mean",
-        repetition_exclude_outliers: bool = False,
+        repetition_method: str | None = None,
+        repetition_exclude_outliers: bool | None = None,
         load_arrays: bool = True,
         **filters: str,
     ) -> list[dict[str, Any]]:
@@ -129,7 +129,7 @@ class Predictions:
         `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
         makes these scores now: `True` joins the repetitions that the dataset declares, and a
         name joins the rows with one value in this metadata column. `repetition_method` is
-        `mean`, `median` or `vote`.
+        `mean`, `median` or `vote`: by default the one that the dataset declares, or the mean.
         """
         return self._ask(
             "top",
@@ -203,6 +203,9 @@ class RunResult:
 
     def __init__(self, pipelines: NativePipeline | Iterable[NativePipeline]) -> None:
         self.pipelines = [pipelines] if isinstance(pipelines, NativePipeline) else list(pipelines)
+        #: The recipes that failed in cross-validation, whose scores are absent: see `PipelineRuns.failed`.
+        self.failed_recipes = pipelines.failed if isinstance(pipelines, PipelineRuns) else []
+        self._failures = pipelines.warnings if isinstance(pipelines, PipelineRuns) else []
         # `_record` and not `to_dict`: a copy of every array would serve nothing.
         self._runs = {run._record["results"]["manifest"]["run_id"]: run for run in self.pipelines}
         self.predictions = Predictions([run._record["results"] for run in self.pipelines], self.pipelines[0]._cli, self._runs)
@@ -228,6 +231,8 @@ class RunResult:
     @property
     def pipeline(self) -> NativePipeline:
         """The run of `best`."""
+        if not self.pipelines:
+            raise ValueError("This result is closed: it has no model and no prediction any more. Predict or export before `close()`, and inside the `with` block.")
         return self.pipelines[0] if len(self.pipelines) == 1 else self._runs[self.best["run_id"]]
 
     @property
@@ -354,14 +359,15 @@ class RunResult:
 
     @property
     def warnings(self) -> list[str]:
-        """What the user should know, also about the ranking of `best`."""
-        mixed = self.cv_best.get("rank_warning")
-        return self._notes("warnings") + ([mixed] if mixed else [])
+        return self._failures + self._notes("warnings")
 
     @property
     def notices(self) -> list[str]:
         """What Core set because the recipe did not, and what limits the ranking of `best`."""
-        mixed = self.cv_best.get("rank_notice")
+        try:
+            mixed = self.cv_best.get("rank_notice")
+        except ValueError as error:  # The recipes have different metrics, so none of them is the best.
+            mixed = str(error)
         return self._notes("notices") + ([mixed] if mixed else [])
 
     @property
@@ -410,14 +416,16 @@ class RunResult:
         return RunResult(self.pipeline.retrain(data, **options))
 
     def model_of(self, row: Mapping[str, Any]) -> NativePipeline:
-        """The final model of the pipeline that `row` names."""
+        """The final model of the pipeline that `row` names. The model of a group comes with those of the other groups."""
         for run in self.pipelines:
-            if run._record["results"]["manifest"]["run_id"] != row["run_id"]:
+            manifest = run._record["results"]["manifest"]
+            if manifest["run_id"] != row["run_id"]:
                 continue
+            wanted = manifest["run"]["models"].get(row["model_id"], {}).get("group_of", row["model_id"])
             for model in run.refits:
                 outcome = model._record["training_outcome"]
                 output = outcome["outputs"][0]["binding"]["node_id"]
-                if (outcome["selected_variant_id"], output) == (row["variant_id"], row["model_id"]):
+                if (outcome["selected_variant_id"], output) == (row["variant_id"], wanted):
                     return model
         raise ValueError(
             f"`{row['model_name']}` of this row has no final model of its own. A run refits its best pipeline, "

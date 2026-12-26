@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
-use crate::run_result::{HELD_OUT, REFIT};
+use crate::run_result::{shown_name, HELD_OUT, REFIT};
 
 /// The fields of a row whose size grows with its samples.
 pub(crate) const ARRAYS: [&str; 8] = [
@@ -110,10 +110,10 @@ pub struct BySample {
     /// The metadata column that names the sample of each row. Without it, the repetitions
     /// that the dataset declares.
     column: Option<String>,
-    #[serde(default)]
-    method: RowReduction,
-    #[serde(default)]
-    exclude_outliers: bool,
+    /// Without it, the method that the run declares in `aggregate`, or the mean.
+    method: Option<RowReduction>,
+    /// Without it, the choice of the run.
+    exclude_outliers: Option<bool>,
 }
 
 impl BySample {
@@ -137,6 +137,10 @@ impl BySample {
                 }
             ))
         })?;
+        let declared = view.predictions.iter();
+        let declared = declared.filter_map(|row| row.aggregation.as_ref());
+        let mut declared = declared.map(|by| (by.method, by.exclude_outliers));
+        let (method, exclude_outliers) = declared.next().unwrap_or_default();
         let mut view = view.clone();
         view.predictions.retain(|row| row.aggregation.is_none());
         let mut unit_by_sample = BTreeMap::new();
@@ -156,8 +160,8 @@ impl BySample {
         let units = AggregationUnits {
             by: by.into(),
             unit_by_sample,
-            method: self.method,
-            exclude_outliers: self.exclude_outliers,
+            method: self.method.unwrap_or(method),
+            exclude_outliers: self.exclude_outliers.unwrap_or(exclude_outliers),
         };
         view.aggregate(&units).map_err(|error| error.to_string())?;
         view.add_further_scores();
@@ -389,6 +393,18 @@ fn class_values(manifest: &Value, numbers: &[f64]) -> Vec<f64> {
     numbers.iter().filter_map(value).collect()
 }
 
+/// The parameters that a search of the recipe chose for the model of the row, with the names
+/// of the recipe: the search of its fold, or that of the final model.
+fn chosen<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) -> &'a Value {
+    let searches = view.manifest["run"]["searches"].as_array();
+    let fold = (row.source_fold() != REFIT).then_some(row.source_fold());
+    let search = searches.into_iter().flatten().find(|search| {
+        search["fold_id"].as_str().map(shown_name).as_deref() == fold
+            && (search["node_id"].is_null() || search["node_id"].as_str() == node(row))
+    });
+    search.map_or(&Value::Null, |search| &search["params"])
+}
+
 /// One row for a reader: class values instead of class numbers, the group and the
 /// repetition of each sample.
 fn shown(
@@ -406,7 +422,9 @@ fn shown(
     let steps = steps.collect::<Vec<_>>().join(">");
     fields.insert("preprocessings".into(), json!(steps));
     fields.insert("steps".into(), made["steps"].clone());
+    fields.insert("params".into(), made["params"].clone());
     fields.insert("branch_name".into(), made["branch"].clone());
+    fields.insert("best_params".into(), chosen(view, row).clone());
     let width = &view.manifest["run"]["feature_count"];
     fields.insert("n_features".into(), width.clone());
     fields.insert("n_samples".into(), json!(row.y_pred_shape.first()));
@@ -511,6 +529,31 @@ fn other_rows(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<Str
     })
 }
 
+/// The notice for runs on one dataset that were validated on other numbers of rows, as with
+/// declared validation rows in one recipe and folds in another.
+fn uneven(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String> {
+    let mut runs = BTreeMap::<_, i64>::new();
+    for (view, row) in rows {
+        let count = runs.entry((&row.dataset, std::ptr::from_ref(*view)));
+        let count = count.or_default();
+        *count = row
+            .y_pred_shape
+            .first()
+            .map_or(*count, |own| (*count).max(*own));
+    }
+    runs.keys().find_map(|(dataset, _)| {
+        let own = runs.iter().filter(|((other, _), _)| other == dataset);
+        let counts = own.map(|(_, count)| *count).collect::<BTreeSet<_>>();
+        let (least, most) = (counts.first()?, counts.last()?);
+        (least < most).then(|| {
+            format!(
+                "the recipes on `{dataset}` have from {least} to {most} validation rows, so their \
+                 scores do not compare the models alone: give all of them the same splitter"
+            )
+        })
+    })
+}
+
 fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for view in views {
@@ -567,14 +610,17 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
              rank inside each one with `group_by` `dataset`"
         )
     });
-    let warning = (ranking.partition == "val").then(|| other_rows(&rows));
-    let warning = warning.flatten();
+    let apart = (ranking.partition == "val").then(|| other_rows(&rows));
+    let apart = apart.flatten();
+    let folds_first = apart.is_some();
+    let notice = notice.or(apart);
+    let notice = notice.or_else(|| (ranking.scope == RankScope::Cv).then(|| uneven(&rows))?);
     // A stable sort keeps the order of the run between equal scores.
     rows.sort_by(|left, right| {
         let scores = compare(ascending, score(left.1), score(right.1));
-        match &warning {
-            Some(_) => held_out(left.0).cmp(&held_out(right.0)).then(scores),
-            None => scores,
+        match folds_first {
+            true => held_out(left.0).cmp(&held_out(right.0)).then(scores),
+            false => scores,
         }
     });
     let mut seen = BTreeMap::<Vec<String>, usize>::new();
@@ -598,9 +644,6 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         value["rank_partition"] = json!(ranking.partition);
         if let Some(notice) = &notice {
             value["rank_notice"] = json!(notice);
-        }
-        if let Some(warning) = &warning {
-            value["rank_warning"] = json!(warning);
         }
         best.push(value);
     }

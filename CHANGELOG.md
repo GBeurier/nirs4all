@@ -2,6 +2,24 @@
 
 ## [0.11.0] - Unreleased
 
+- The reader of results gives every metric of nirs4all 1.10, computed from the stored predictions, and
+  ranks and selects with each of them. A metric that needs probabilities is absent without them.
+- A run that has recipes with folds and recipes without ranks those with folds first. `rank_notice` says
+  why: the scores come from different rows.
+- `group_by` joins the groups that share a sample, and a warning counts them. A row of a sample never
+  validates a model that learned from another row of it.
+- `fit_inputs: {"target_partition": "<name>"}` gives the rows of a partition with a name of the user to a
+  transfer method. They are in no fold and in no score.
+- A transfer on a file of several sources predicts. It stopped with `facet mismatch`.
+- A classifier whose probabilities are not finite in one partition keeps none, with a warning.
+- A merge of sources can stack them: a host operator reads an array of sources x columns.
+- A regressor on the numbers of classes says in a notice what its scores are.
+- `pipeline-export` writes `.n4a`, or the JSON record in a `.json` file. A name without a suffix gets
+  `.n4a`, and `.pkl`, `.joblib`, `.onnx` and `.n4a.py` are refused. The command `pipeline-archive` is
+  removed. The MATLAB and JavaScript `export` give the written path.
+- `NativePipeline.classes` has the classes of a trained or loaded model, names or numbers.
+- A member of an `Enum` is written by its name in a recipe, so a search tries it.
+- `allow_training_rows_in_artifact` beside a model that does not read it is refused.
 - A fitted model records the code of the operators that are in no library, such as a class of your
   script. When this code changed since the training, a prediction gives a warning that names the
   operator. Before, only another major version of a library gave one.
@@ -28,6 +46,30 @@
 - The numbers of a fold file count every row of the dataset, not the training rows. Up to one row in
   ten that the dataset does not have is left out with a warning; more are refused.
 - A classifier runs when its training rows have one class, and a warning says so.
+- A model now learns from what `fit_transform` gives for the training rows, when the
+  `fit_transform` of a transformer of the host differs from `fit` and `transform`. This is the
+  case of `TargetEncoder`, whose training values come from folds of its own. Before, the model
+  learned from values that had seen the target of their own row. The rows to validate, to test
+  and to predict still go through `transform`. In the host protocol, the answer of `fit` can
+  hold these rows.
+- A stack or another predictor of scikit-learn with a `transform` is a model when it stands bare
+  in a recipe. A parameter whose default is infinite no longer stops the run.
+- An object of the host without `get_params`, whose attribute is not its argument, as
+  `self.alpha = 2 * alpha`, is kept whole. Before, its copy received the attribute as the argument.
+- A model of the host whose `fit` or `predict` names `sample_ids` or `groups` receives those of
+  its rows, and a search of scikit-learn whose `cv` reads groups receives them too.
+- A warning gives the number of samples or groups that have rows on the two sides of the inner
+  folds of an operator, such as `StackingRegressor(cv=5)`. Another one counts the groups that
+  have rows in the training part and in the test part.
+- When an operator of one recipe fails in the cross-validation of a call with several recipes or
+  datasets, the others go on. The answer lists the failed ones in `failed`, and `warnings` says
+  so. In Python, see `failed_recipes` of `RunResult`. The call fails when no recipe worked. The
+  run IDs now have the number of the pair in the call.
+- A ranking by sample uses the method that the run declares in `aggregate`, or the mean. Before,
+  it always used the mean.
+- A ranking of recipes that were validated on different numbers of rows has a `rank_notice`.
+- Each row of a result has `params`, the parameters of its model, and `best_params`, those that
+  the search of its fold, or of the final model, chose.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
   n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without

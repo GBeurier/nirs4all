@@ -83,7 +83,7 @@ fn shown_fold(key: &ScoreReportKey) -> String {
     shown_name(fold(key).unwrap_or(REFIT))
 }
 
-fn shown_name(name: &str) -> String {
+pub(crate) fn shown_name(name: &str) -> String {
     let generated = name.strip_prefix("fold:");
     let Some(name) = generated.and_then(|name| name.rsplit(':').next()) else {
         return name.into();
