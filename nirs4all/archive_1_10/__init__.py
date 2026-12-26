@@ -6,6 +6,7 @@ writes and reads the files of nirs4all 1.11 and later.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import zlib
@@ -57,6 +58,8 @@ def _load(path: str | Path) -> tuple[Any, dict[str, Any]]:
             raise ValueError(f"nirs4all {version or 'before 1.10'} wrote `{path}`, and this version reads the files of 1.10 and of 1.11 or later. Predict with the version that wrote it, or train again.")
         members = [name for name in file.namelist() if name.startswith("artifacts/") and name.endswith(".joblib")]
         packed = file.read(members[0])
+    if manifest.get("artifact_integrity", {}).get(members[0]) != f"sha256:{hashlib.sha256(packed).hexdigest()}":
+        raise ValueError(f"The fitted model of `{path}` is not the one that nirs4all wrote: the file was changed or damaged. Take the original file again.")
     model = _Reader(str(path), io.BytesIO(zlib.decompress(packed) if packed[:1] == b"x" else packed), ensure_native_byte_order=True).load()
     if not isinstance(model, Model):
         raise ValueError(f"`{path}` has a `{type(model).__name__}`, which this version does not read. Predict with nirs4all 1.10, or train again.")
