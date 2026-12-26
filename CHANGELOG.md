@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `nirs4all.predict` and `nirs4all.retrain` take this result, the row of its
     final model, or the `.n4a` file of its `export`. A transfer gives a model
     without scores, which `predict` takes and `export` writes.
+  - `n_jobs` computes the folds with several workers, and `-1` takes one for
+    each processor. The scores do not depend on it. `checkpoint` names a file
+    that keeps the finished folds, and the same call goes on from there after
+    a stop. `progress` receives each finished task, and an error that it
+    raises stops the run. The Python engine does not take these options.
 - `nirs4all.hosts.PythonHost` gives each operator to the Python library that
   runs it: PyTorch, TensorFlow, JAX, AutoGluon, then scikit-learn. A network is a factory
   with the decorator `framework`, or an object of its library.
