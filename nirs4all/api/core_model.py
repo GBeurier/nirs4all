@@ -16,7 +16,7 @@ from nirs4all_io import MultimodalDataset
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 
-from .core_run import CONTENTS, is_empty, materialized, methods_library, record_of
+from .core_run import is_empty, materialized, methods_library, record_of
 from .result import PredictResult
 
 
@@ -122,8 +122,7 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     scores, and gives the model.
     """
     _refuse(options)
-    source = data if isinstance(data, MultimodalDataset) else materialized(data)
-    record = record_of(source)
+    record = record_of(data)
     if mode not in ("full", "transfer"):
         raise ValueError(f"mode='{mode}' is not available. Use 'full', or 'transfer' to keep the fitted steps before the model.")
     if mode == "full" and new_model is not None:
@@ -132,9 +131,7 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
         return transfer(model, record, new_model, methods_library_path=methods_library(), host=PythonHost())
     if isinstance(model, FittedModel):
         return model.retrain(record)
-    again = model.retrain(record)
-    CONTENTS[again] = None if isinstance(source, MultimodalDataset) else source.content_hash()
-    return RunResult(again)
+    return RunResult(model.retrain(record))
 
 
 def _refuse(options: Mapping[str, Any]) -> None:

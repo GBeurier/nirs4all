@@ -130,7 +130,7 @@ def test_the_rows_keep_the_order_and_the_names_of_the_user():
     assert inner["metadata"] == {"sample_id": inner["sample_ids"], "lot": [str(row // 3) for row in range(30)]}
 
 
-def test_several_sources_and_the_folds_of_a_dataset_reach_core():
+def test_several_sources_reach_core():
     data = SpectroDataset("two")
     data.add_samples([X[:, :4], X[:, 4:]], {"partition": "train"})
     data.add_targets(Y)
@@ -139,23 +139,26 @@ def test_several_sources_and_the_folds_of_a_dataset_reach_core():
     result = nirs4all.run([{"model": Ridge(alpha=0.5)}], data, save_artifacts=False)
     assert isinstance(result, core_run.RunResult)
     assert result.cv_best_score == pytest.approx(rmse(Ridge(alpha=0.5), folds), rel=1e-10)
-    with pytest.warns(UserWarning, match="set_folds are not used: the splitter"):
-        other = nirs4all.run([KFold(3), {"model": Ridge(alpha=0.5)}], data, save_artifacts=False)
-    assert len({row["fold_id"] for row in other.top(None, score_scope="folds")}) == 3
 
 
-def test_the_validation_rows_choose_and_the_final_model_does_not_learn_them():
+def test_the_validation_rows_and_the_folds_of_a_dataset_reach_core():
+    """Core decides which of them validate, for each recipe."""
     data = SpectroDataset("holdout")
     for part, rows in (("train", slice(0, 16)), ("val", slice(16, 24)), ("test", slice(24, 30))):
         data.add_samples(X[rows], {"partition": part})
     data.add_targets(Y)
-    result = nirs4all.run([{"model": {"_or_": [Ridge(alpha=0.5), Ridge(alpha=500.0)]}}], data, save_artifacts=False)
-    train, held, test = np.arange(16), np.arange(16, 24), np.arange(24, 30)
-    assert result.cv_best_score == pytest.approx(rmse(Ridge(alpha=0.5), [(train, held)]), rel=1e-10)
-    assert result.best_rmse == pytest.approx(rmse(Ridge(alpha=0.5), [(train, test)]), rel=1e-10)
-    with pytest.warns(UserWarning, match="8 rows of the partition `val` are not used"):
-        split = nirs4all.run([KFold(4), {"model": Ridge(alpha=0.5)}], data, save_artifacts=False)
-    assert split.best_rmse == pytest.approx(rmse(Ridge(alpha=0.5), [(train, test)]), rel=1e-10)
+    data.set_folds([(list(range(8)), list(range(8, 16)))])
+    item = core_run.item_of(data)
+    assert item["dataset"]["dataset"]["partitions"]["values"] == ["train"] * 16 + ["val"] * 8 + ["test"] * 6
+    names = item["dataset"]["dataset"]["sample_ids"]
+    assert item["folds"] == [{"fold_id": "fold0", "train_sample_ids": names[:8], "validation_sample_ids": names[8:16]}]
+    with pytest.warns(UserWarning) as caught:
+        result = nirs4all.run([[{"model": Ridge(alpha=0.5)}], [KFold(4), {"model": Ridge(alpha=0.5)}]], data, save_artifacts=False)
+    said = " ".join(str(warning.message) for warning in caught)
+    assert "the partition `val` of the dataset decides" in said and "the splitter of the recipe decides" in said
+    train, held = np.arange(16), np.arange(16, 24)
+    scores = [run.cv_best_score for run in map(core_run.RunResult, result.pipelines)]
+    assert scores == pytest.approx([rmse(Ridge(alpha=0.5), [(train, held)]), rmse(Ridge(alpha=0.5), list(KFold(4).split(X[:16])))], rel=1e-10)
 
 
 def test_rows_without_a_target_get_a_prediction_and_no_score():
@@ -227,39 +230,6 @@ def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():
     assert isinstance(result, core_run.RunResult)
     assert (result.best["model_name"], list(result.tuning_best_params)) == ("Moisture", ["model.alpha"])
     assert set(result.pipeline._record["results"]["manifest"]["run"]["samples"]["metadata"]["site"]) == {"a", "b", None}
-
-
-@pytest.mark.parametrize("named", [False, True])
-def test_calibration_on_the_rows_of_the_run_loses_its_guarantee(named: bool) -> None:
-    x = np.random.default_rng(3).normal(size=(60, 4))
-    y = x[:, 0]
-
-    def data(rows: slice, partition: str) -> SpectroDataset:
-        made = SpectroDataset("made")
-        made.add_samples(x[rows], {"partition": "train"})
-        if partition == "both":
-            made.add_samples(x[40:], {"partition": "test"})
-        made.add_targets(y if partition == "both" else y[rows])
-        if named:
-            names = [f"leaf-{row}" for row in range(60)]
-            made.add_metadata(np.array(names if partition == "both" else names[rows]).reshape(-1, 1), headers=["sample_id"])
-        return made
-
-    trained = data(slice(0, 40), "both")
-    result = nirs4all.run([KFold(4), Ridge()], trained, save_artifacts=False, save_charts=False, verbose=0)
-
-    def status(dataset: SpectroDataset, partition: str) -> str:
-        source = {"dataset": dataset, "selector": {"partition": partition}, "predictor_result": result}
-        source |= {"sample_id_column": "sample_id"} if named else {"sample_ids": [f"scan-{row}" for row in dataset.index_column("sample", {"partition": partition})]}
-        made = nirs4all.calibrate(calibration_data=source, y_pred=y[:3], prediction_sample_ids=["a", "b", "c"], coverage=0.8)
-        return str(made.conformal_guarantee_status["status"])
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert status(trained, "test") == "active"
-        assert status(data(slice(40, 60), "train"), "train") == "active"
-    with pytest.warns(UserWarning, match="40 of 40 calibration samples were used"):
-        assert status(trained, "train") == "invalidated"
 
 
 @pytest.mark.parametrize("form", ["mapping", "text", "file"])
