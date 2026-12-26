@@ -440,10 +440,10 @@ fn a_model_of_text_classes_gives_the_names_back() {
         &labels(old(), &codes.map(|code| code as i64)),
     );
     let (none, expected) = answer(&numbers.container);
-    assert!(none.is_empty());
+    assert!(none.concat().is_empty());
     let source = train(steps(), json!([{}]), &text(old(), &codes, &names));
     let (found, replay) = answer(&source.container);
-    assert_eq!(found, names);
+    assert_eq!(found, [names]);
     assert_eq!(values_of(&replay), values_of(&expected));
     let probabilities =
         |replay: &Value| replay["classification_probabilities"][0]["values"].clone();
@@ -457,12 +457,12 @@ fn a_model_of_text_classes_gives_the_names_back() {
     );
     let moved = transfer(&source.container, &three).container;
     let (found, _) = answer(&moved);
-    assert_eq!(found, ["orge", "riz", "\u{e9}peautre"]);
+    assert_eq!(found, [["orge", "riz", "\u{e9}peautre"]]);
     // The moved model has no folds: a full retrain reads its recipe and new names.
     let again = retrain(&moved, &text(old(), &codes, &names), "full", None).unwrap();
     assert!(again.outcome.is_none());
     let (found, replay) = answer(&again.container);
-    assert_eq!(found, names);
+    assert_eq!(found, [names]);
     assert_eq!(values_of(&replay), values_of(&expected));
     // Integer classes after a model of names: the numbers are the classes again.
     let made = retrain(
@@ -472,7 +472,7 @@ fn a_model_of_text_classes_gives_the_names_back() {
         None,
     )
     .unwrap();
-    assert!(answer(&made.container).0.is_empty());
+    assert!(answer(&made.container).0.concat().is_empty());
 }
 
 /// A model saved without folds, whose output has a name of its own.

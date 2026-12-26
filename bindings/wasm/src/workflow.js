@@ -129,6 +129,14 @@ function envelope(dag, hash, sourceId, dense, raw) {
 // `inputSampleIds` is part of a saved configuration, which can be passed as it is.
 const runOptions = ['sourceId', 'components', 'preprocessing', 'folds', 'seed', 'runId', 'dagMl', 'methods', 'io', 'inputSampleIds'];
 
+/** Name the provider's rows where a V1 PREDICT view leaves them open. The JS
+ * controllers require explicit IDs. Explicit selections stay unchanged. */
+export function bindReplayRows(task, sampleIds) {
+  if (task.operation || task.phase !== 'PREDICT') return task;
+  return { ...task, data_views: Object.fromEntries(Object.entries(task.data_views).map(([key, view]) =>
+    [key, view.partition === 'predict' && view.sample_ids === null ? { ...view, sample_ids: [...sampleIds] } : view])) };
+}
+
 /** Native CV -> OOF selection -> full-data refit, with no caller-authored manifests. */
 export async function run(value, options = {}) {
   knownOptions(options, runOptions);
@@ -243,24 +251,20 @@ async function replayWorkflow(model, value, options, calibration, details) {
   const operators = Object.fromEntries(nodes.filter(node => pkg.predictor_node_ids.includes(node.id)).map(node => [node.id, node.operator]));
   const nativeController = controller(deps, operators, targetNames, sourceId, dense);
   try {
-    const trainingIds = pkg.effective_plan.fold_set.sample_ids;
     const identity = pkg.data_identities[0];
-    // Reconstruct only the archived structural envelope from native-signed
-    // identities and the native training fold cohort. No training values enter.
+    // Same V1 envelope as the native hosts: it describes the current rows and
+    // leaves their order to the provider, so results follow the query.
     const cohort = envelope(dag, hash, sourceId, dense, raw);
-    const trainEnvelope = { ...cohort, schema_fingerprint: identity.schema_fingerprint, plan_fingerprint: identity.plan_fingerprint,
-      relation_fingerprint: identity.relation_fingerprint, data_content_fingerprint: identity.data_content_fingerprint,
-      target_content_fingerprint: identity.target_content_fingerprint, coordinator_relations: { records: trainingIds.map(id => ({
-        observation_id: `obs:${id}`, sample_id: id, target_id: `target:${id}`, source_id: sourceId, group_id: null,
-        origin_sample_id: null, is_augmented: false,
-      })) } };
-    const predictEnvelope = JSON.parse(dag.attach_predict_cohort_to_envelope_json(json(trainEnvelope), json({ role: calibration ? 'external_test' : 'inference', target_names: targetNames,
-      data_content_fingerprint: cohort.data_content_fingerprint, target_content_fingerprint: calibration ? cohort.target_content_fingerprint : null, relations: cohort.coordinator_relations })));
+    const predictEnvelope = { ...cohort, schema_fingerprint: identity.schema_fingerprint, plan_fingerprint: identity.plan_fingerprint, predict_cohort: null };
     const replayRequest = dag.sign_training_replay_request_json(json({ schema_version: 1, request_id: 'replay:workflow',
       source_outcome_fingerprint: pkg.training_outcome.outcome_fingerprint, phase: 'PREDICT', data_envelope_keys: ['model:pls.x'],
       output_binding_ids: [output.binding_id], request_fingerprint: '0'.repeat(64) }));
     const replayJson = dag.replay_training_package_json(packageJson, replayRequest, json({ 'model:pls.x': predictEnvelope }),
-      json([nativeController.manifest(dag)]), 'outcome:workflow:predict', 'run:workflow:predict', nativeController.callback);
+      json([nativeController.manifest(dag)]), 'outcome:workflow:predict', 'run:workflow:predict',
+      (id, text) => {
+        const task = JSON.parse(text), bound = bindReplayRows(task, dense.sample_ids);
+        return nativeController.callback(id, bound === task ? text : json(bound));
+      });
     const replay = JSON.parse(replayJson);
     return calibration || details ? { replay, replayJson, request: replayRequest, packageJson, relations: cohort.coordinator_relations,
       truth: calibration ? { sample_ids: [...dense.sample_ids], values: dense.y.map(y => [y]),

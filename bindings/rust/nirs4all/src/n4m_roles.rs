@@ -254,6 +254,21 @@ pub(crate) fn recipe_step(ctx: &Context, token: &Value) -> Result<(String, Param
     Ok((info.method_id, params))
 }
 
+/// Whether the method reads the axis of the source.
+pub(crate) fn uses_axis(info: &MethodInfo) -> bool {
+    info.input(roles::FitInput::Axis) != roles::InputRequirement::None
+}
+
+/// The entries of a result that hold one number.
+pub(crate) fn scalars(result: &roles::MethodResult) -> Result<Vec<(String, f64)>, String> {
+    let entries = result.entries().map_err(native)?;
+    let scalars = entries
+        .iter()
+        .filter(|entry| entry.kind == roles::ResultEntryKind::Scalar);
+    let read = scalars.map(|entry| Ok((entry.name.clone(), result.scalar(&entry.name)?)));
+    read.collect::<Result<_, n4m::Error>>().map_err(native)
+}
+
 /// Native parameters of `info` from a JSON map, typed by the manifest.
 pub(crate) fn n4m_params(
     ctx: &Context,

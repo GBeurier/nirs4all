@@ -162,6 +162,15 @@ fn shape<S: Serializer>(matrix: &Option<&NumericMatrix>, serializer: S) -> Resul
         .serialize(serializer)
 }
 
+/// A model with more components than its training rows have. The others are rounding errors.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FewerComponents {
+    pub model: String,
+    pub asked: usize,
+    pub found: usize,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HostAnswer {
@@ -174,6 +183,8 @@ pub struct HostAnswer {
     pub result: Option<Value>,
     /// What received `task.seed`: parameters, or a global generator of the library.
     pub seeded: Vec<String>,
+    /// For the `Fit` of a model of components, when its rows have fewer than it was asked for.
+    pub components: Option<FewerComponents>,
     /// Rows and columns of the block, when it holds numbers.
     pub shape: Option<[usize; 2]>,
     /// Block of numbers.

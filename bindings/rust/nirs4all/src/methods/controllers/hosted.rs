@@ -22,6 +22,14 @@ pub(crate) fn fitted_method_id(artifact: &ArtifactRef) -> Option<&str> {
     }
 }
 
+/// Where a fit of the run is, for a warning.
+pub(super) fn fit_place(fold: Option<&str>) -> String {
+    let number = |id: &str| id.rsplit(':').next().unwrap_or(id).to_owned();
+    fold.map_or("in the final model".into(), |id| {
+        format!("in fold {}", number(id))
+    })
+}
+
 impl HostTask {
     pub(super) fn of(task: &NodeTask, role: N4mRole) -> Self {
         Self {
@@ -135,6 +143,10 @@ impl HostNode {
             answer
                 .seeded
                 .push(dag_ml_core::VALIDATION_SPLIT_PARAM.into());
+        }
+        if let Some(model) = answer.components.clone() {
+            let place = fit_place(fold_id.as_deref());
+            RunNote::Components { model, place }.add();
         }
         if let Some(seed) = self.task.seed.filter(|_| !answer.seeded.is_empty()) {
             self.seeded.store(true, Ordering::SeqCst);

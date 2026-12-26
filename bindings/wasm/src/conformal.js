@@ -1,5 +1,5 @@
 // Core transports; DAG-ML owns calibration, interval calculations and lineage.
-import { Workflow, workflowDependencies, workflowReplay, workflowHashes, workflowEnvelope } from './workflow.js';
+import { Workflow, workflowDependencies, workflowReplay, workflowHashes, workflowEnvelope, bindReplayRows } from './workflow.js';
 import { loadArchiveV2Native, readPortableArchiveV2, replayMethodsArchiveV2, calibrateNativePackage } from './archive-v2.js';
 import { ownerAsync } from './host-options.js';
 import { invoke } from './native-cli.js';
@@ -157,13 +157,7 @@ async function nativeMethodsCalibrationReplay(bytes, record, pkg, packageJson, a
     const inputs = Object.entries(task.artifact_inputs);
     if (inputs.length !== 1 || !handles.has(task.input_handles[inputs[0][0]]?.handle)
         || inputs[0][1].artifact.content_fingerprint !== artifact.artifact.content_fingerprint) throw new TypeError('Frozen calibration handle/artifact differs');
-    // V1 PREDICT may leave row selection to the provider. Materialize that
-    // selector from this invocation's executed cohort before the JS helper,
-    // whose contract requires explicit IDs. Preserve every explicit selection.
-    const featureTask = { ...task, data_views: Object.fromEntries(Object.entries(task.data_views).map(([key, view]) =>
-      [key, view.partition === 'predict' && view.sample_ids === null
-        ? { ...view, sample_ids: [...native.sampleIds] } : view])) };
-    const features = adapter._features(featureTask, 'predict');
+    const features = adapter._features(bindReplayRows(task, native.sampleIds), 'predict');
     const model = { predict(matrix) {
       const indices = features.sampleIds.map(sample => positions.get(sample));
       const expectedX = indices.flatMap(index => source.array.values[index]);

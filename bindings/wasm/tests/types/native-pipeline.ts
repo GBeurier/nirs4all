@@ -13,3 +13,17 @@ export function fitListedFolds(data: unknown, recipe: NativePipelineRecipe) {
   void runPipeline(data, recipe, { folds: [{ fold_id: 'a', validation_sample_ids: ['s2'] }] });
   return runPipeline(data, recipe, { folds: [fold, { ...fold, fold_id: 'b' }] });
 }
+
+import { calibratePipeline, loadModel, pipelineModel, pipelineResults, pipelineRobustness, runPipelines, transfer } from 'nirs4all';
+
+export async function functions(data: unknown): Promise<number> {
+  const runs = await runPipelines([{ dataset: data }], [{ schema: 'dag-ml.pipeline-dsl.v1', dsl: {} }], { nJobs: 2 });
+  const [row] = await pipelineResults(runs, 'top', { n: 1 });
+  const model = await pipelineModel(runs, row);
+  const calibration = await calibratePipeline(model, data, { coverages: 0.8, groupBy: 'site' });
+  await pipelineRobustness(model, data, [{ kind: 'spectral_noise', severity: 0.1 }], { calibration });
+  await transfer(model, data, { newModel: { model: { class: 'n4m:models.regularized.ridge' } } });
+  // @ts-expect-error An unknown change of the spectra.
+  await pipelineRobustness(model, data, [{ kind: 'noise', severity: 0.1 }]);
+  return (await loadModel('model.n4a')) === null ? 0 : runs.failed.length;
+}

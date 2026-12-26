@@ -46,7 +46,7 @@ pub enum ParamValue {
     DoubleArray(Vec<f64>),
 }
 #[derive(Default, Clone)]
-pub struct Params(BTreeMap<String, Value>);
+pub struct Params(pub(super) BTreeMap<String, Value>);
 impl Params {
     pub fn new(_: &Context, _: &str) -> Transport<Self> {
         Ok(Self::default())

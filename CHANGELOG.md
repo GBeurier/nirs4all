@@ -12,6 +12,50 @@
   edits the rows and the target of a dataset record.
 - An explanation can use `lime` and `occlusion`, with `lime_kernel_width` and `lime_ridge`, in every
   language. Before, a recipe had the SHAP methods only.
+- Each model that a recipe writes has a final model and a test score: models one after the other,
+  in the branches of a branch without a merge, or in each source. They are the `other_refits` of a
+  run. The variants of a choice have one for the best variant, or for the `top_k` best pipelines.
+  `predict` and the file of the run use the model with the best validation score.
+- One model for each group trains when a fold has no training row of a group: the other rows give
+  the scores, the group has its final model, and a warning gives the number of rows that no fold
+  predicts. A recipe scored on fewer rows than another one on the same dataset is not ranked:
+  `rank_warning` of the rows of a ranking names it.
+- `models` of a result gives the final model of each model name, not only that of the best one.
+- `repetition` beside a dataset names the metadata column with the sample of each row. The training
+  rows without a name in it can be scans of one sample: they stay together in each fold, and a
+  warning counts them.
+- A classifier of several targets gives one list of class names for each target: `class_names` of
+  the rows, `classes` of a model, and `class_labels` beside the names in `labels` of a prediction.
+  With text classes, it gave numbers without their names.
+- `n_features` of a row is the number of columns that its model read, not that of the dataset. It is
+  null for a join of models, and for an average of folds that read different numbers of columns.
+- A PLS of scikit-learn that is asked for more components than its rows have gives a warning with the
+  number found and the fits. Its predictions can be very wrong, and nothing said so.
+- Programs that start at the same moment and name the same new workspace all get it. One of them failed.
+- The command line has what the other languages need to do what Python does: `pipeline-model` gives
+  the final model of a row, `model-file`, `model-predict` and `model-retrain` read the `.n4a` file
+  of a run or of one fit, and the request `notes` of `results-read` gives the warnings, the notices
+  and the failed recipes. Python reads its notes there too.
+- MATLAB, Octave and Node.js run several recipes (`runPipelines`), read the rows and the final model of each
+  one (`pipelineResults`, `pipelineModel`), and have `pipelineExplain`, `calibratePipeline`,
+  `predictIntervals`, `pipelineRobustness`, `changeSpectra`, `robustnessReport`, `loadModel`,
+  `transfer`, `trainedOn`, `trainingColumns`, `expandRecipe` and `recipeKeywords`. A model is written
+  to and read from a `.n4a` file.
+- These JavaScript functions also run on a page, in the WebAssembly engine, with the bytes of a `.n4a` file in
+  place of its path. A page refuses `pipelineExplain`, `pipelineSave`, `workspace`, `checkpoint`, `nJobs` and
+  the calibration that a `.n4a` file holds, and says why.
+- `docs/SDK_API_PARITY.md` has a line for each of these functions. A test refuses a name that a language
+  does not export.
+- A calibration request can leave out its options: coverage 0.9, `marginal` targets, and `error` for a
+  sample that is too small. Every language then has the values of Python.
+- A fitted model of one fit predicts a source of any name, and reads every row of a dataset as a new
+  row. Only a source named `spectra` worked, and the rows had to be in the partition `predict`.
+- **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
+  order of your query, as every other language. They sorted them by sample name. The field
+  `point_predictions` of a calibrated prediction is removed: read `point_prediction.values`.
+- A model of the user in Octave or in a JavaScript module gives a warning when its code changed since
+  the training, as a Python one. An operator of R is in a package, whose version is recorded.
+- `run_pipelines` of Python reads the only source of a dataset without its name, as `run_pipeline`.
 - A model in each list of a branch by source, without a merge or with `merge: auto` as the last
   step, is one candidate for each source. The file of the winner reads its source alone: new rows
   need neither the other sources nor a dataset record, and one matrix is enough.
@@ -68,6 +112,10 @@
   the final fit, with one panel for each source and each open branch, and the winner of a choice before
   it. `include_excluded` and `highlight_excluded` show the rows that `exclude` removed. The record of
   a run has the pictures in `charts`. They never change a fit, a fold or a score.
+- `charts::compare_preprocessings` in Rust and `compare_preprocessings` in Python compare datasets
+  before and after some preprocessings: explained variance, CKA, trustworthiness, Procrustes and
+  Grassmann measures of Methods, and the distances between the datasets. The charts
+  `preprocessing_planes`, `preprocessing_measures` and `dataset_distances` draw the answer.
 - New charts: `spectral_distribution`, `exclusion_chart`, `candlestick`, `branch_summary` and
   `pipeline_diagram`, and the steps `augment_chart` and `augment_details_chart`. The manifest of a run
   has the rows and columns that leave each step in the final fit, in `run.shapes`.

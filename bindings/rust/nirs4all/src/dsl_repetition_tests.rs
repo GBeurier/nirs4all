@@ -405,3 +405,44 @@ fn a_scenario_changes_each_scan() {
         assert!(moved(2) > 1e-6, "{mode}: {report}");
     }
 }
+
+/// Rows without the name of their sample can be scans of one sample: a splitter keeps them
+/// together, and the groups of the dataset decide when it has some.
+#[test]
+fn the_rows_without_a_sample_name_stay_in_one_part_of_each_fold() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let unnamed = [0, 4, 9];
+    let name = |i: usize| (!unnamed.contains(&i)).then(|| format!("leaf{}", i / 2));
+    data["dataset"]["metadata"] = json!({"leaf": (0..12).map(name).collect::<Vec<_>>()});
+    let origin = |i: usize| name(i).unwrap_or_else(|| format!("{} alone", row(i)));
+    data["origin_ids"] = json!((0..12).map(origin).collect::<Vec<_>>());
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let split = json!({"split": {"class": "n4m:splitters.spxy_g_fold", "params": {"n_splits": 3, "fit_inputs": {"groups": {"relations": true}}}}});
+    let fit = |data: &Value| {
+        let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, ridge()]});
+        let record = json!({"dataset": data, "pipeline": recipe, "repetition": "leaf"});
+        run_pipeline(&record, "", &library(), "unnamed-test").unwrap()
+    };
+    let told = |record: &Value| {
+        let mut all = warnings(record).into_iter();
+        all.find(|text| text.contains("have no label in 'leaf'"))
+            .unwrap()
+    };
+    let record = fit(&data);
+    assert!(
+        told(&record).starts_with("3 of 12 training rows") && told(&record).contains("one block")
+    );
+    let of = |record: &Value, i: usize| {
+        oof(record)
+            .iter()
+            .position(|fold| fold.contains_key(&row(i)))
+    };
+    assert_eq!(of(&record, 0), of(&record, 4));
+    assert_eq!(of(&record, 0), of(&record, 9));
+    let groups = (0..12).map(|i| format!("g{}", i / 2)).collect::<Vec<_>>();
+    data["dataset"]["groups"] = json!({"dtype": "<U2", "shape": [12], "values": groups});
+    assert!(told(&fit(&data)).contains("the groups of the dataset decide"));
+}

@@ -9,7 +9,7 @@ use dag_ml_core::{
     joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
     PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
-    GROUP_MODELS_METADATA_KEY,
+    GROUP_MODELS_METADATA_KEY, UNPREDICTED_ROWS,
 };
 use dag_ml_results::{
     NativePredictionRow, NativeResultsView, ScoreLink, ScoreLinks, ScorePurpose,
@@ -21,6 +21,9 @@ use serde_json::{json, Map, Value};
 pub(crate) const REFIT: &str = "final";
 /// In the manifest of a run whose one fold is the validation rows of the dataset.
 pub(crate) const HELD_OUT: &str = "held_out";
+/// The names of the classes of each target, for a classification of several targets. The rows
+/// hold the numbers of the classes that have names.
+pub(crate) const TARGET_CLASS_NAMES: &str = "target_class_names";
 const AVERAGES: [&str; 2] = ["avg", "w_avg"];
 /// Signed campaign entry: the seed of the run, who set it, and the seed of each step.
 pub(crate) const RANDOM_STATE: &str = "random_state";
@@ -36,12 +39,13 @@ pub(crate) struct RunFacts<'a> {
     /// Every row of the dataset, in its order.
     pub rows: &'a SampleRelationSet,
     pub feature_count: usize,
-    /// The refits of the pipelines ranked second, third and so on.
+    /// The refits of the other pipelines: those of `top_k`, and the best variant of each other
+    /// model that the recipe writes.
     pub others: &'a [TrainingOutcome],
     /// The metadata columns of the dataset, with one value for each row.
     pub metadata: &'a Value,
-    /// Class names by class number, empty when the numbers are the classes.
-    pub class_names: &'a [String],
+    /// The class names of each target by class number, empty when the numbers are the classes.
+    pub class_names: Vec<&'a [String]>,
     /// The seeds that the operators of a host received. The outcome has it as a warning.
     pub seed_notice: Option<String>,
     /// Other facts of the run that the user should know.
@@ -328,6 +332,17 @@ impl<'a> Classes<'a> {
         }
         axis
     }
+}
+
+/// The columns that each model read, by variant, node and fold.
+pub(crate) fn widths(widths: Vec<crate::methods::ModelWidth>) -> Value {
+    let mut found = json!({});
+    for width in widths {
+        let variant = width.variant.as_ref().map_or("", |id| id.as_str());
+        let fold = width.fold.as_ref().map_or(REFIT, |id| id.as_str());
+        found[variant][width.node.as_str()][shown_name(fold)] = json!(width.columns);
+    }
+    found
 }
 
 /// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
@@ -622,6 +637,9 @@ pub(crate) fn run_results(
     if let Some(models) = outcome.diagnostics.get(FINAL_MODEL_OF_FOLD) {
         manifest["run"][FINAL_MODEL_OF_FOLD] = models.clone();
     }
+    if let Some(rows) = outcome.diagnostics.get(UNPREDICTED_ROWS) {
+        manifest["run"][UNPREDICTED_ROWS] = rows.clone();
+    }
     let members = std::iter::once(outcome).chain(facts.others);
     let failed = members.flat_map(|member| &member.test_rows_without_prediction);
     let failed = failed.collect::<BTreeMap<_, _>>();
@@ -636,11 +654,27 @@ pub(crate) fn run_results(
         let axes = axes.collect::<BTreeMap<_, _>>().into_iter();
         let axes = axes.map(|(model, key)| {
             let tested = reports.keys().any(|k| scope(k) == model && tested(k));
-            classes.axis(key, tested, facts.class_names)
+            classes.axis(key, tested, facts.class_names[0])
         });
         manifest["classification_axes"] = axes.collect();
         // The rows hold class numbers. These are the target values that they stand for.
         manifest["run"]["class_values"] = json!(classes.values);
+    } else if facts.class_names.len() > 1 {
+        // The targets have no common axis, so each one has its own list.
+        let numbers = metadata
+            .get(crate::pipeline_workflow::dsl_pipeline::CLASS_VALUES)
+            .and_then(Value::as_array);
+        let numbers = |target: usize| numbers?.get(target)?.as_array();
+        let names = facts.class_names.iter().enumerate();
+        let text = |number: &Value| match number.as_f64() {
+            Some(whole) if whole.fract() == 0.0 => (whole as i64).to_string(),
+            _ => number.to_string(),
+        };
+        let names = names.map(|(target, names)| match numbers(target) {
+            Some(numbers) if names.is_empty() => numbers.iter().map(text).collect(),
+            _ => names.to_vec(),
+        });
+        manifest["run"][TARGET_CLASS_NAMES] = json!(names.collect::<Vec<_>>());
     }
     let policy = &outcome.effective_plan.campaign.aggregation_policy;
     if policy.grouping_key.is_some() {

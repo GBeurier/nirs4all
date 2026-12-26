@@ -219,6 +219,12 @@ impl Points {
         let named = answer.get("labels").and(answer["class_labels"].as_array());
         let read = &answer["classification_probabilities"][0];
         if kind == Some("class_label") {
+            let targets = block["target_names"].as_array().map_or(1, Vec::len);
+            if targets > 1 {
+                return Err(format!(
+                    "the model predicts the classes of {targets} targets, and this reads one: train a model for one target"
+                ));
+            }
             let class = |row: &Value| match (named, row[0].as_f64()) {
                 (Some(names), Some(class)) => names[class as usize].clone(),
                 _ => whole(&row[0]),

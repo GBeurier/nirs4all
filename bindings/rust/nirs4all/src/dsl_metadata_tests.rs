@@ -594,7 +594,47 @@ fn the_models_of_the_groups_share_the_scale_of_the_target() {
     }
 }
 
-/// Neither a fold, nor a filter, nor a new row can ask a model of another group.
+/// The third fold validates all the rows of `C`, so no fold has a model for them. The final
+/// model of `C` learns from its four rows, and the score reads the eight others.
+#[test]
+fn a_group_that_no_fold_can_predict_has_a_final_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut absent = ["A"; 12];
+    for i in [2, 5, 8, 11] {
+        absent[i] = "C";
+    }
+    let record = run(group_models(&[json!({"class": SCALE})]), &sites(absent)).unwrap();
+    let told = warnings(&record);
+    let told = told
+        .iter()
+        .find(|text| text.contains("cannot be predicted"));
+    assert!(told.unwrap().starts_with(
+        "4 training rows cannot be predicted in cross-validation, of the `site` `C`: "
+    ));
+    assert_eq!(record["results"]["manifest"]["run"]["unpredicted_rows"], 4);
+    let rows = record["results"]["predictions"].as_array().unwrap();
+    let of = |partition: &str, fold: &str, branch: Value| {
+        let mut found = rows.iter().filter(|row| {
+            row["partition"] == partition
+                && row["fold_id"] == fold
+                && record["results"]["manifest"]["run"]["models"][row["score_links"]
+                    [if partition == "val" { "val" } else { "train" }]["report"]["producer_node"]
+                    .as_str()
+                    .unwrap()]["branch"]
+                    == branch
+        });
+        found
+            .next()
+            .map(|row| row["sample_indices"].as_array().unwrap().len())
+    };
+    assert_eq!(of("val", "avg", Value::Null), Some(8));
+    assert_eq!(of("val", "avg", json!("C")), None);
+    assert_eq!(of("train", "final", json!("C")), Some(4));
+}
+
+/// Neither a filter nor a new row can ask a model of another group.
 #[test]
 fn a_group_without_its_own_model_is_refused() {
     if !crate::methods::test_runtime::available() {
@@ -602,14 +642,6 @@ fn a_group_without_its_own_model_is_refused() {
     }
     let text = |error: String, text: &str| assert!(error.contains(text), "{error}");
     let models = group_models(&[json!({"class": SCALE})]);
-    let mut absent = ["A"; 12];
-    for i in [2, 5, 8, 11] {
-        absent[i] = "C";
-    }
-    text(
-        run(models.clone(), &sites(absent)).unwrap_err(),
-        "1 fold has no training row for 'C' (fold:declared:2: 4 validation rows). Use folds that keep each group in training",
-    );
     let mut classes = sites(SITES);
     classes["dataset"]["y"] =
         json!({"dtype": "int64", "shape": [12], "values": [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]});

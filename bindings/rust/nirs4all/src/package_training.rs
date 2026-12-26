@@ -16,7 +16,8 @@ pub(crate) fn execute_dataset_package_methods_training(
     Ok(outcome)
 }
 
-/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th.
+/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th
+/// and of the best variant of each model that a recipe writes.
 pub(crate) fn execute_ranked_training(
     provider: &DatasetPackageMethodsProvider,
     training_request: &TrainingRequest,

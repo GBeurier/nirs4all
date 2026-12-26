@@ -31,12 +31,3 @@ expect:
   cross_host:
     fields: []
     numeric_atol: 0.0
-hosts:
-  node:
-    difference:
-      rows: sorted by sample ID
-      reason: "The JavaScript workflow returns the rows sorted by sample ID, as published (9b3c0ef). The values are those of the other hosts"
-  browser:
-    difference:
-      rows: sorted by sample ID
-      reason: "The JavaScript workflow returns the rows sorted by sample ID, as published (9b3c0ef). The values are those of the other hosts"

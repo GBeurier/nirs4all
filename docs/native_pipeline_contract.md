@@ -494,6 +494,8 @@ A prediction of such a model has two more keys:
 | `class_labels` | The name of each class number, from 0. It is also the order of the probability columns |
 
 The other values of the answer stay numbers: `1` is the second name of `class_labels`.
+With several targets, `labels` has one list of names for each row, and `class_labels` one list
+for each target. `class_names` of a result row has the same form.
 When the classes are numbers, there is no `labels`, and `class_labels` has these numbers beside
 the probabilities.
 In the example, `class_labels` is `["Oat", "wheat", "épeautre"]`: the names of the
@@ -615,7 +617,7 @@ One request runs each recipe on each dataset. It has `datasets` and `pipelines` 
 }
 ```
 
-An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `operands`. The answer is
+An item of `datasets` can also have `folds`, `refit_scope`, `aggregate`, `repetition` and `operands`. The answer is
 `{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...], "failed": [...], "warnings": [...]}`.
 `runs` has the complete record of each pair, the recipes of the first dataset first. The run IDs are
 the one of the request with the number of the pair: `.1`, `.2` and so on. When an operator fails in
@@ -636,6 +638,7 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 | `{"name": "report"}` | The table of the models |
 | `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
 | `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
+| `{"name": "notes"}` | `warnings`, `notices` and `failed`, of the runs and of the request |
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
@@ -650,6 +653,10 @@ recipe has a splitter and another one uses the declared validation rows.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
+
+A request with `model`, the answer of `pipeline-run`, in place of `results` reads the runs that it
+holds, one or several. `notes` needs it. `pipeline-model` takes the same `model`, and a `row` of
+these answers, and gives the record of the model of that row. Without `row`, it is the best model.
 
 In Python:
 
@@ -892,6 +899,14 @@ only the test rows repeat a unit, the fits have nothing to weigh, and every meth
 unit of each row, and a reader shows the scores by unit. `balance` and an augmentation that
 mixes targets are refused with units, and so is a second `sample_weight`.
 
+### Rows without the name of their sample
+
+`repetition`, beside `dataset`, is the metadata column that gives the `origin_ids`. A row without
+a name has an `origin_ids` value of its own, so it is one sample in the scores. As such rows can
+be scans of one sample, the training rows without a name stay in one part of each fold, and a
+warning gives their number. The `groups` of the dataset, or `group_by`, decide instead when
+the run has them.
+
 ### Scores by sample
 
 To train on the rows as they are and read the scores by sample, give `aggregate` beside
@@ -920,7 +935,8 @@ A recipe can also choose the test rows of a dataset that has none:
   reads the spectra after the steps before it. The rows that it holds out are the test rows. The
   second one makes the folds of the others.
 - With a file or a list of one fold, when the recipe has no choice to make. The validation rows of
-  this fold are the test rows. When the recipe has choices, they choose.
+  this fold are the test rows, and the final model learns from the other ones. When the recipe has
+  choices, they choose. With `refit: false` there is no final model: they validate the only fit.
 
 These test rows reach no fit and no choice, and a notice gives their number. When the dataset has
 its own test rows, the first of two splitters is not used, and a warning says so.

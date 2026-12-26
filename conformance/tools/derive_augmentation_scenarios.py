@@ -99,14 +99,14 @@ class Batch:
 
 
 class Case:
-    def __init__(self, record, query, held=None, refit=None, groups=None):
+    def __init__(self, record, query, held=None, groups=None):
         raw = record["dataset"]
         self.ids, self.x = raw["sample_ids"], np.array(raw["sources"][0]["array"]["values"])
         self.y, self.query = np.array(raw["y"]["values"]), query
         train = [i for i, part in enumerate(raw["partitions"]["values"]) if part == "train"]
         folds = record["fold_ids"]
         self.held = held or [[i for i in train if folds[i] == name] for name in sorted({folds[i] for i in train})]
-        self.train, self.refit = train, refit or train
+        self.train = train
         self.group = dict(zip(self.ids, self.y.tolist() if groups is None else groups, strict=True))
 
     def rows(self, steps, fit, copy_the_copies=False):
@@ -135,7 +135,7 @@ class Case:
             values, made = predict([i for i in self.train if i not in valid], self.x[valid])
             oof.update({self.ids[i]: float(v) for i, v in zip(valid, values, strict=True)})
             generated[min(self.ids[i] for i in valid)] = made
-        replay, generated["refit"] = predict(self.refit, np.array(self.query["x"]))
+        replay, generated["refit"] = predict(self.train, np.array(self.query["x"]))
         rows = [i for valid in self.held for i in valid]
         truth, values = self.y[rows], np.array([oof[self.ids[i]] for i in rows])
         score = class_scores(truth, values)["balanced_accuracy"] if model is lda else np.sqrt(np.mean((values - truth) ** 2))
@@ -230,7 +230,7 @@ def main() -> None:
     x, y, ids, _, parts = spectra(load("portable_dense_40x28"))
     train = [i for i in range(40) if parts[i] == "train"]
     chosen = [train[k] for k in kennard_stone(x[train], len(train) - math.ceil(0.3 * len(train)))]
-    split = Case(load("native_spectra_no_folds"), query, [[i for i in train if i not in chosen]], chosen)
+    split = Case(load("native_spectra_no_folds"), query, [[i for i in train if i not in chosen]])
     twice = Step([GAUSS], 2, seed=42)
     anchor(anchors / "native.augmentation.splitter.json", split, [twice, snv], {"no copy": none, "after the SNV": ([snv, twice], {})}, holdout=True)
 

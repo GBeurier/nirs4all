@@ -26,7 +26,7 @@ from ._capabilities import (
     execution_profiles,
     runtime_surfaces,
 )
-from ._charts import chart, draw_chart
+from ._charts import chart, compare_preprocessings, draw_chart
 from ._conformal import (
     CalibratedWorkflow,
     apply_calibration,
@@ -168,6 +168,7 @@ __all__ = [
     "dag_ml_data",
     "dataset",
     "datasets",
+    "compare_preprocessings",
     "draw_chart",
     "execution_engine_exports",
     "execution_profiles",

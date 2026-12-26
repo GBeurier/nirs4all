@@ -288,10 +288,10 @@ fn an_error_says_whether_the_recipe_is_wrong_or_not_supported_yet() {
     let mut wrong = ridge.clone();
     wrong["dsl"]["pipeline"][1]["model"]["params"] = json!({"alfa": 1.0});
     let unknown = recipe("unknown", "n4m:models.no_such_model");
-    let mut two_splits = ridge.clone();
-    let split = json!({"split": "n4m:splitters.kennard_stone"});
-    two_splits["dsl"]["pipeline"] = json!([split, split, ridge["dsl"]["pipeline"][1]]);
-    for (recipe, unsupported) in [(two_splits, true), (wrong, false), (unknown, false)] {
+    // More variants than a run can hold.
+    let mut large = ridge.clone();
+    large["dsl"]["pipeline"][1]["model"]["params"] = json!({"alpha": {"_range_": [1, 20_000]}});
+    for (recipe, unsupported) in [(large, true), (wrong, false), (unknown, false)] {
         let error = run(json!({"dataset": data(), "pipeline": recipe})).unwrap_err();
         assert_eq!(error.unsupported, unsupported, "{error}");
         // The kind stays when the recipe is one of several.

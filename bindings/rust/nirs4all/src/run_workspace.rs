@@ -24,7 +24,15 @@ pub(crate) fn ensure(root: &Path) -> Result<(), String> {
     let operation = json!({
         "name": "create", "project_id": "workspace", "allow_existing_directory": true
     });
-    call(root, operation).map(drop)
+    let created = call(root, operation).map(drop);
+    // Another program can create the same workspace at this moment. Its catalog comes last.
+    for _ in 0..20 {
+        if created.is_ok() || root.join(CATALOG).is_file() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    created
 }
 
 fn save(root: &Path, record: &Value) -> Result<(), String> {

@@ -90,8 +90,8 @@ impl FittedPipeline {
         let blocks = predicted.outputs.iter().flat_map(|o| &o.predictions);
         let sample_ids = blocks.flat_map(|block| &block.sample_ids);
         let sample_ids: Vec<_> = sample_ids.map(ToString::to_string).collect();
-        let labels = self.package().output_bindings[0].class_labels.concat();
-        let names = class_names(&answer, &sample_ids, &labels)?;
+        let labels = &self.package().output_bindings[0].class_labels;
+        let names = class_names(&answer, &sample_ids, labels)?;
         answer.as_object_mut().unwrap().extend(names);
         Ok(answer)
     }

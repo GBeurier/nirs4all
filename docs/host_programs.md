@@ -52,8 +52,10 @@ the call. The command line has no such host, so write `python:` there.
 | `javascript:` | `./models.js#ridge` | a regression model: `{fit(x, y, params, seed), predict(state, x)}`. `Math.random` takes no seed: make the random numbers from `seed` |
 
 The result says what ran each step, in `manifest.run.operators` (`RunResult.operators` in
-Python): the operator, its library with the version, the path of the program and the version
-of the language.
+Python, `model$run$operators` in R, `model.run.operators` in MATLAB/Octave and JavaScript): the
+operator, its library with the version, the path of the program and the version of the language.
+An operator that you wrote in a file has a digest of its code in place of a library version. A
+later prediction with other code gives a warning.
 
 A fitted model goes in the `.n4a` as bytes of its library. To predict with this file, any
 language needs the same program again. Open only the files that you trust: the state of a
@@ -82,7 +84,7 @@ wavenumbers are in `nm`).
 | `action` | Answer |
 | --- | --- |
 | `describe` | `operator`: `roles`, `capabilities`, `inputs`, `params`, `library`; `null` for an unknown one. With a role in the task, the program also checks `params` |
-| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed |
+| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed; `components`, `{"model", "asked", "found"}`, for a PLS whose rows have fewer components than it was asked for |
 | `predict`, `transform`, `predict_proba` | `shape` and a block of numbers |
 | `export` | a block: the bytes of the fitted model |
 | `load` | as `fit`, from the bytes of `export` |

@@ -205,6 +205,7 @@ export function bindOperations(methods, native, options, inspectState) {
       if (!entry) throw new Error('Missing Methods result ' + name);
       return entry.value;
     },
+    scalars: (entries) => JSON.stringify(entries.filter((e) => e.kind === 'scalar').map((e) => [e.name, e.value])),
     outputs: (entries) => n4mProcedureOutputsJson(wireOutputs(entries)),
     ridge: (x, y, lambda, scaleX) => owned((ctx) => ridge(methods, ctx, x, y, lambda, scaleX)),
     n4mm: (model) => model.toN4mm(),

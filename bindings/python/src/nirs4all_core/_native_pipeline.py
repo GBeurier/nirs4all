@@ -84,13 +84,15 @@ class NativePipeline:
 
     @property
     def classes(self) -> list[Any]:
-        """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression."""
+        """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression,
+        and one list for each target when there are several."""
         package = self._record["package"] or {}
         for output in package.get("output_bindings", [])[-1:]:
-            if output["class_labels"][-1]:
-                return list(output["class_labels"][-1])
-            numbers = package["template"]["campaign"]["metadata"].get("class_values", [[]])[-1]
-            return [int(number) if float(number).is_integer() else number for number in numbers]
+            named = output["class_labels"]
+            numbers = package["template"]["campaign"]["metadata"].get("class_values", [[] for _ in named])
+            whole = [[int(number) if float(number).is_integer() else number for number in values] for values in numbers]
+            classes = [list(names) or values for names, values in zip(named, whole, strict=True)]
+            return classes[0] if len(classes) == 1 else classes
         return []
 
     @property
@@ -277,7 +279,7 @@ def run_pipelines(
     datasets: Sequence[Mapping[str, Any]],
     pipelines: Sequence[Any],
     *,
-    source_id: str = "spectra",
+    source_id: str = "",
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
     host: Any = None,
@@ -293,7 +295,7 @@ def run_pipelines(
     An item of ``datasets`` has a ``dataset``, and optional ``operands``, ``folds``, ``score_data`` and
     ``test_data``, as `run_pipeline` takes them. The answer has the runs of the first dataset first.
     A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
-    ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
+    ``source_id``, ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
     ``results_path`` names a folder that gets one experiment for each run, with its scores, its
     predictions and its model: see `open_experiment`.
