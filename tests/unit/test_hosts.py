@@ -20,7 +20,7 @@ class Networks:
     def owns(self, operator):
         return operator is Network or isinstance(operator, Network)
 
-    def reference(self, operator):
+    def reference(self, operator, role=None):
         return f"python:{__name__}.Network"
 
     def __call__(self, fields, x, y, state):

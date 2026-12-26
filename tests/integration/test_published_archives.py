@@ -16,7 +16,6 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 
 ROOT = Path(__file__).parents[1] / "fixtures" / "published_archives"
-EXAMPLES = Path(__file__).parents[2] / "examples" / "user"
 
 
 def _load(path: Path) -> Any:
@@ -28,6 +27,7 @@ def _load(path: Path) -> Any:
 
 
 make = _load(ROOT / "make_archives.py")
+cohorts = _load(ROOT / "cohorts.py")
 
 
 def _expected(version: str, name: str) -> np.ndarray:
@@ -62,7 +62,7 @@ def test_the_models_of_n4m_in_1_10_predict(name: str) -> None:
 
 
 def test_a_multimodal_archive_of_1_10_predicts_the_same_values() -> None:
-    rows = _load(EXAMPLES / "02_data_handling" / "U07_multimodal.py").make_cohort(29, prediction=True)
+    rows = cohorts.four_modalities(29, prediction=True)
     result = nirs4all.predict(ROOT / "1.10.0" / "multimodal_early_fusion.n4a", rows)
     _assert_same(result.y_pred, _expected("1.10.0", "multimodal_early_fusion/y_pred"))
 
@@ -70,7 +70,7 @@ def test_a_multimodal_archive_of_1_10_predicts_the_same_values() -> None:
 @pytest.mark.torch
 def test_a_torch_stack_of_1_10_predicts_the_same_values() -> None:
     pytest.importorskip("torch")
-    rows = _load(EXAMPLES / "04_models" / "U24_structural_hpo_torch.py").make_dataset(29, prediction=True)
+    rows = cohorts.four_small_sources(29, prediction=True)
     result = nirs4all.predict(ROOT / "1.10.0" / "torch_late_fusion.n4a", rows)
     _assert_same(result.y_pred[:, None], _expected("1.10.0", "torch_late_fusion/y_pred"))
 
