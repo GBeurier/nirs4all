@@ -73,11 +73,18 @@ def test_sweep_beside_a_target_or_class_step(sweep, data, tmp_path):
     np.testing.assert_allclose(sorted(actual), sorted(expected), rtol=1e-5)
 
 
-@pytest.mark.parametrize("sweep", ["target_grid", "class_grid"])
-def test_step_sweep_in_a_branch_of_a_stack_is_refused(sweep, data, tmp_path):
-    branches = {"branch": [[STEP_SWEEPS[sweep][0], {"model": SVR()}], [{"model": Ridge()}]]}
-    with pytest.raises(ValueError, match="_grid_.*Give one recipe for each value"):
-        nirs4all.run([FOLDS, branches, {"merge": "predictions"}, {"model": Ridge()}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
+@pytest.mark.parametrize(("sweep", "alone"), [
+    ("class_grid", [{"class": "sklearn.decomposition.PCA", "params": {"whiten": True, "n_components": n}} for n in (1, 3)]),
+    ("target_grid", [{"y_processing": MinMaxScaler(feature_range, clip=True)} for feature_range in RANGES]),
+], ids=["class_grid", "target_grid"])
+def test_step_sweep_in_a_branch_of_a_stack_scores_as_one_recipe_for_each_value(sweep, alone, data, tmp_path):
+    def scores(step):
+        branches = {"branch": [[step, {"model": SVR()}], [{"model": Ridge()}]]}
+        result = nirs4all.run([FOLDS, branches, {"merge": "predictions"}, {"model": Ridge()}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
+        return [row["val_score"] for row in result.top(None)]
+
+    expected = [score for step in alone for score in scores(step)]
+    np.testing.assert_allclose(sorted(scores(STEP_SWEEPS[sweep][0])), sorted(expected), rtol=1e-9)
 
 
 @pytest.mark.parametrize("keywords", [SWEEPS["zip"][0], {"_grid_": {"alpha": [0.1, 5.0]}}])

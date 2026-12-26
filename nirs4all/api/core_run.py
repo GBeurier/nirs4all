@@ -19,6 +19,7 @@ from weakref import WeakKeyDictionary, WeakValueDictionary
 import n4m
 import numpy as np
 import pandas as pd
+import yaml
 from nirs4all_core import NativePipeline, RunResult, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
@@ -194,9 +195,16 @@ def steps_of(pipeline: Any) -> list[Any]:
 
 def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True) -> dict[str, Any]:
     """Write a recipe of the user in the language of DAG-ML."""
+    steps = steps_of(pipeline)
+    if isinstance(pipeline, (str, Path)):  # The steps are read, so the file or the text is correct.
+        text = Path(pipeline).read_text(encoding="utf-8") if str(pipeline).lower().endswith((".json", ".yaml", ".yml")) else str(pipeline)
+        pipeline = yaml.safe_load(text)
+    if isinstance(pipeline, Mapping) and {"pipeline", "steps"} <= pipeline.keys():
+        raise ValueError("A recipe has either 'steps' or 'pipeline', not both: they hold the same list of steps.")
     root = {key: value for key, value in pipeline.items() if key not in ("pipeline", "steps", "name")} if isinstance(pipeline, Mapping) else {}
-    seed = root.pop("random_state", None) if random_state is None else random_state
-    dsl = {**host.recipe(root), "pipeline": host.recipe([step for step in steps_of(pipeline) if not _is_chart(step)])}
+    written = root.pop("random_state", None)
+    seed = written if random_state is None else random_state
+    dsl = {**host.recipe(root), "pipeline": host.recipe([step for step in steps if not _is_chart(step)])}
     dsl |= {"id": name} if name else {}
     dsl |= {"root_seed": seed} if seed is not None else {}
     return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False}
@@ -297,9 +305,9 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
     ids, metadata = _sample_ids(data, columns, len(order), recipe)
     options: dict[str, Any] = {"partitions": np.repeat(["train" if part == "val" else part for part in parts], counts)[order].tolist()}
     if (repetition := data.repetition) is not None:
-        options["origin_ids"] = _column(columns, repetition)
+        options["origin_ids"] = _labels(columns, repetition, options["partitions"])
     if data._groups_column is not None:
-        options["groups"] = _column(columns, data._groups_column)
+        options["groups"] = _labels(columns, data._groups_column, options["partitions"])
     options |= _targets(data, parts, counts, order)
     sources, axes = _sources(data, parts, order)
     built = io_dataset(sources, sample_ids=ids, name=data.name, metadata=metadata or None, representations=dict.fromkeys(sources, "tabular_numeric"), **axes, **options)
@@ -383,11 +391,14 @@ def _targets(data: SpectroDataset, parts: list[str], counts: list[int], order: n
     """The targets and the task. A partition can have no target at all."""
     classes = data.is_classification
     task = {"task_type": "classification" if classes else "regression"}
-    blocks = [np.asarray(data.y({"partition": part, "y": "raw" if classes else "numeric"})) for part in parts]
+    blocks = [np.asarray(data.y({"partition": part, "y": "raw"})) for part in parts]
     if not (known := [block for block in blocks if len(block)]):
         return task
     if any(len(block) not in (0, count) for block, count in zip(blocks, counts, strict=True)):
         raise UnsupportedRecipe("Core does not read a dataset that already has augmented or excluded rows.")
+    if not classes:  # Numbers written as text. A warning names each cell that is no number.
+        before = {"test": counts[parts.index("train")] if "train" in parts else 0}
+        blocks = [data._targets._read_measurements(block, before.get(part, 0)) if len(block) else block for part, block in zip(parts, blocks, strict=True)]
     blocks = [block if len(block) else np.full((count, *known[0].shape[1:]), None) for block, count in zip(blocks, counts, strict=True)]
     return task | target_values(np.concatenate(blocks)[order], classes)
 
@@ -404,13 +415,24 @@ def target_values(y: np.ndarray, classification: bool) -> dict[str, Any]:
     if not classification:
         return {"y": y.astype(float), **names, **mask}
     numbers = y.dtype.kind in "biuf" and bool((y == np.round(y)).all())
+    if numbers and len(y) and np.abs(y.astype(float)).max() > 2**53:
+        raise ValueError("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text.")
     return {"y": y.astype(int) if numbers else np.asarray(y.tolist(), dtype=str), **names, **mask}
 
 
-def _column(columns: dict[str, list[str | None]], name: str) -> list[str]:
+def _labels(columns: dict[str, list[str | None]], name: str, partitions: list[str]) -> list[str]:
+    """The sample or the group of each row. The rows of a partition without a label are one block, and a warning says so."""
     if name not in columns:
         raise ValueError(f"The dataset has no metadata column `{name}`. Its columns: {', '.join(columns) or 'none'}.")
-    return [str(value) for value in columns[name]]
+    cells = list(zip(columns[name], partitions, strict=True))
+    training = [value is None for value, part in cells if part == "train"]
+    if any(training):
+        warnings.warn(
+            f"{sum(training)} of {len(training)} training rows have no label in {name!r}, so their sample or group is unknown. The folds keep them "
+            "together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows.",
+            UserWarning, stacklevel=3,
+        )
+    return [f"{part} rows without {name}" if value is None else value for value, part in cells]
 
 
 def _metadata(tables: list[DataFrame], counts: list[int], order: np.ndarray) -> dict[str, list[str | None]]:

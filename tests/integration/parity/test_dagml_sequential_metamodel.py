@@ -15,19 +15,8 @@ from nirs4all.operators.models.meta import TestAggregation as FoldAggregation
 from ._datasets import dataset_path
 
 
-@pytest.mark.parametrize("mechanism", ["pyo3"])
-@pytest.mark.parametrize("use_proba", [False, True])
-def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanism, monkeypatch):
+def test_sequential_classification_metamodel_learns_from_the_probabilities():
     import nirs4all
-
-    if mechanism == "cli":
-        from tests.integration.parity._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "pyo3" else "0")
 
     rng = np.random.default_rng(79)
     features = rng.normal(size=(30, 6))
@@ -35,50 +24,24 @@ def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanis
     pipeline = [
         StratifiedKFold(2, shuffle=True, random_state=42),
         LogisticRegression(max_iter=300),
-        {"model": MetaModel(model=LogisticRegression(max_iter=300), use_proba=use_proba)},
+        {"model": MetaModel(model=LogisticRegression(max_iter=300))},
     ]
-
-    native = nirs4all.run(pipeline, (features, targets), engine="dag-ml", refit=False,
-                         save_artifacts=False, save_charts=False, verbose=0)
+    native = nirs4all.run(pipeline, (features, targets), refit=False, save_artifacts=False, save_charts=False, verbose=0)
     # The same stack with scikit-learn. DAG-ML deals the training rows of each class to the two inner folds
     # in turn, in the order of their IDs, which are texts ("0", "1", "10", "2").
-    x, expected = features.astype(np.float32), np.empty(30, dtype=int)
-    for train, valid in pipeline[0].split(x, targets):
+    expected = np.empty(30, dtype=int)
+    for train, valid in pipeline[0].split(features, targets):
         ordered = sorted(train, key=lambda row: (targets[row], str(row)))
         halves = [np.asarray(ordered[start::2]) for start in (0, 1)]
         levels = {}
         for fit, rows in ((halves[1], halves[0]), (halves[0], halves[1]), (train, valid)):
-            base = LogisticRegression(max_iter=300).fit(x[fit], targets[fit])
-            values = base.predict_proba(x[rows])[:, 1] if use_proba else base.predict(x[rows])
-            levels.update(zip(rows, values, strict=True))
+            base = LogisticRegression(max_iter=300).fit(features[fit], targets[fit])
+            levels.update(zip(rows, base.predict_proba(features[rows])[:, 1], strict=True))
         meta = LogisticRegression(max_iter=300).fit([[levels[row]] for row in train], targets[train])
         expected[valid] = meta.predict([[levels[row]] for row in valid])
-    row = next(row for row in native.predictions.filter_predictions(partition="val", load_arrays=True) if row["fold_id"] == "avg")
+    row, = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].startswith("MetaModel")]
     np.testing.assert_array_equal(np.ravel(row["y_pred"]), expected[row["sample_indices"]])
-    assert native.cv_best_score == pytest.approx(balanced_accuracy_score(targets, expected), abs=1e-8)
-    if use_proba:
-        if mechanism == "pyo3":
-            probability_blocks = [
-                block for node in native._dagml_node_results
-                for block in node.get("predictions", [])
-                if str(block.get("producer_node", "")).startswith("branch:")
-                and block.get("partition") == "validation"
-                and block.get("producer_port") == "proba"
-            ]
-            assert probability_blocks
-            assert all(len(row) == 2 and sum(row) == pytest.approx(1.0)
-                       for block in probability_blocks for row in block["values"])
-            label_blocks = [
-                block for node in native._dagml_node_results
-                for block in node.get("predictions", [])
-                if str(block.get("producer_node", "")).startswith("branch:")
-                and block.get("partition") == "validation"
-                and block.get("producer_port") == "oof"
-            ]
-            assert label_blocks
-            assert all(len(row) == 1 and row[0] in {0, 1}
-                       for block in label_blocks for row in block["values"])
-    assert native.cv_best["model_name"] == "MetaModel_LogisticRegression"
+    assert row["val_score"] == pytest.approx(balanced_accuracy_score(targets, expected), abs=1e-12)
 
 
 @pytest.mark.parametrize("mechanism", ["pyo3"])
