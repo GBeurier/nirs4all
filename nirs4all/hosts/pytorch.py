@@ -23,6 +23,10 @@ LOSSES = {"mse": "MSELoss", "mae": "L1Loss", "crossentropy": "CrossEntropyLoss"}
 class TorchNetwork(Network):
     """A `torch.nn.Module`, on the processor or on the GPU."""
 
+    def __init__(self, name: str, params: Mapping[str, Any]) -> None:
+        self.table = params.get("force_layout") == "2d"
+        super().__init__(name, {key: value for key, value in params.items() if key != "force_layout"})
+
     framework = "pytorch"
     framework_module = "torch"
     library = "torch"
@@ -53,8 +57,8 @@ class TorchNetwork(Network):
     def _layout(self, network: Any, x: np.ndarray) -> np.ndarray:
         import torch
 
-        # A convolution reads channels. The other network objects read a table.
-        channels = self.template is None or any(isinstance(layer, torch.nn.Conv1d) for layer in network.modules())
+        # A convolution reads channels. The other network objects read a table, as those of a step with `force_layout: 2d`.
+        channels = not self.table and (self.template is None or any(isinstance(layer, torch.nn.Conv1d) for layer in network.modules()))
         return super()._layout(network, x) if channels else x.astype(np.float32)
 
     def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
@@ -320,3 +324,4 @@ class TorchHost(NetworkHost):
     """Runs the PyTorch networks of a recipe."""
 
     network = TorchNetwork
+    options = ("force_layout",)
