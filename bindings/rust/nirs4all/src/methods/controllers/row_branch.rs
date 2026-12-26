@@ -19,6 +19,7 @@ use dag_ml_core::{
 pub(super) type RowLabels = BTreeMap<String, BTreeMap<SampleId, String>>;
 
 /// What a feature set is in a branch that separates the rows.
+#[derive(Clone)]
 pub(super) enum RowUse {
     /// All the rows of the task, without marks.
     Every,

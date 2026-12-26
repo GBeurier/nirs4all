@@ -2,6 +2,15 @@
 
 ## [0.11.0] - Unreleased
 
+- A recipe reads images, series of one length and tables with words. An operator of the host
+  gets each one in its form, as the first step of its source, or as a model with the capability
+  `reads_sources`, which takes all the sources apart. `HostRows.sources` gives their columns,
+  shapes and words. The steps of Methods refuse them by name.
+- A sample can lack a source when the recipe says what this gives:
+  `missing_source_policy: zero_with_indicator` in the merge of the sources or in a branch by
+  source. A step learns from the samples that have its source. A missing row then gives zeros,
+  and one column for each source tells the model which rows are real. A warning counts them.
+  Without the setting, the refusal names the source and the samples.
 - `explain_pipeline`, the command `pipeline-explain` and `NativePipeline.explain` in Python,
   Octave and Node.js give the SHAP values of the predictions of any model, native or of a host
   language, or of a `.n4a` file. Methods computes them. A pipeline whose steps are all affine

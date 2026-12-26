@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::methods::SourceColumns;
-use dag_ml_core::{GraphSpec, NodeId, PortKind, DSL_SOURCES_METADATA_KEY};
+use dag_ml_core::{GraphSpec, NodeId, NodeKind, PortKind, DSL_SOURCES_METADATA_KEY};
 
 /// The source that each data input takes, and the sources that an augmentation changes one by
 /// one.
@@ -46,27 +46,32 @@ impl SharedState {
         features: Arc<FeatureSet>,
     ) -> Result<Arc<FeatureSet>> {
         let input = (task.node_plan.node_id.clone(), port.to_string());
-        match self.node_sources.inputs.get(&input) {
-            Some(name) => one_source(&features, name),
-            None => Ok(features),
+        let features = match self.node_sources.inputs.get(&input) {
+            Some(name) => one_source(&features, name)?,
+            None => features,
+        };
+        match task.node_plan.kind {
+            NodeKind::Transform | NodeKind::FeatureJoin => Ok(features),
+            _ => missing_sources::complete(&task.node_plan.node_id, features),
         }
     }
 
-    /// The features of each source that an augmentation changes alone. One entry holds every
-    /// column.
+    /// The features of each source that an augmentation changes alone, without its presence.
+    /// One entry holds every column.
     pub(super) fn sources_apart(
         &self,
         node: &NodeId,
         features: &Arc<FeatureSet>,
         whole: bool,
     ) -> Result<Vec<Arc<FeatureSet>>> {
-        match self.node_sources.apart.get(node) {
-            Some(names) if !whole => names
-                .iter()
-                .map(|name| one_source(features, name))
-                .collect(),
-            _ => Ok(vec![Arc::clone(features)]),
-        }
+        let names = self.node_sources.apart.get(node);
+        let alone = names.into_iter().flatten();
+        let alone = alone.map(|name| missing_sources::complete(node, one_source(features, name)?));
+        let alone = alone.collect::<Result<Vec<_>>>()?;
+        Ok(match alone.is_empty() || whole {
+            true => vec![Arc::clone(features)],
+            false => alone,
+        })
     }
 }
 
@@ -125,12 +130,16 @@ pub(super) fn joined(branches: &[Arc<FeatureSet>]) -> Vec<SourceColumns> {
             // The views of one source repeat its coordinates.
             Some(last) => {
                 last.columns += columns;
+                last.presence |= source.presence;
                 last.axis = None;
+                last.form = last.form.take().or_else(|| source.form.clone());
             }
             None => sources.push(SourceColumns {
                 name: source.name.clone(),
                 columns,
                 axis: branch.layout.derived_axis.clone(),
+                presence: source.presence,
+                form: source.form.clone(),
             }),
         }
     }

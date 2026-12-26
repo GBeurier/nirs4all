@@ -37,6 +37,8 @@ mod failed_rows;
 mod group_split;
 #[path = "hosted.rs"]
 mod hosted;
+#[path = "missing_sources.rs"]
+mod missing_sources;
 #[path = "projection.rs"]
 mod projection;
 #[path = "row_branch.rs"]
@@ -45,6 +47,8 @@ mod row_branch;
 mod run_notes;
 #[path = "source_columns.rs"]
 mod source_columns;
+#[path = "source_forms.rs"]
+mod source_forms;
 #[path = "stacked.rs"]
 mod stacked;
 #[path = "target.rs"]
@@ -57,6 +61,7 @@ pub(crate) use balance::interval_between;
 use group_split::GroupRows;
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
 use hosted::{Fitted, HostNode};
+use missing_sources::Present;
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
 use row_branch::{RowBranch, RowLabels, RowUse};
@@ -1447,6 +1452,7 @@ impl StepAugmenter {
         }
         let node = HostNode::new(&self.info, &params, task)?;
         let node = node.expect("the operator is of a host");
+        node.reads(&features.layout)?;
         let every = pick_rows(&features.fit, &(0..originals).collect::<Vec<_>>());
         let layout = &features.layout;
         let fitted = node.fit(layout.host_rows(&self.info, &self.declared, &every, None)?)?;
@@ -1827,9 +1833,12 @@ impl MethodsEstimatorController {
         &self,
         task: &NodeTask,
         method: &NodeMethod,
-        features: &FeatureSet,
+        features: &Arc<FeatureSet>,
     ) -> Result<NodeResult> {
         let context = Context::new().map_err(|error| native_error("context_create", error))?;
+        let present = Present::of(task, features)?;
+        let features = present.as_ref().map_or(&**features, |rows| &rows.features);
+        method.reads(task, features)?;
         let (estimator, artifact) = match task.phase {
             Phase::FitCv | Phase::Refit => {
                 let estimator = match self.kept(task).first() {
@@ -1867,8 +1876,9 @@ impl MethodsEstimatorController {
             };
         self.shared.note_borrowed_fit(task, &method.info, features);
         let apply = |dataset: &NumericView| -> Result<NumericView> {
-            // A partition can have no row for this chain of a branch.
-            if dataset.sample_ids.is_empty() && features.rows.whole().is_some() {
+            // A partition can have no row for this chain of a branch, or in this source.
+            let some_rows = features.rows.whole().is_some() || present.is_some();
+            if dataset.sample_ids.is_empty() && some_rows {
                 return Ok(dataset.clone());
             }
             let transformed = if let (Some(pipeline), Some(spec)) =
@@ -1896,9 +1906,9 @@ impl MethodsEstimatorController {
         // transforms the raw scoring view and the prediction rows.
         let fit = apply(&features.fit)?;
         let mut scores = Scores::default();
-        let output = Arc::new(FeatureSet {
+        let mut output = FeatureSet {
             layout: match &estimator {
-                _ if fit.sample_ids.is_empty() => features.layout.clone(),
+                _ if fit.sample_ids.is_empty() => features.layout.stepped(),
                 Fitted::Native(estimator) => features.layout.transformed(
                     &method.info,
                     method.declared.axis.as_ref(),
@@ -1922,7 +1932,22 @@ impl MethodsEstimatorController {
             fit_scoring: features.fit_scoring.as_ref().map(apply).transpose()?,
             mixed_targets: features.mixed_targets,
             rows: features.rows.after_transform(),
-        });
+        };
+        if let Some(present) = &present {
+            let mut width = output.fit.x.cols;
+            if output.fit.sample_ids.is_empty() {
+                // None of the new samples has this source: one made row gives the width.
+                let x = NumericMatrix {
+                    values: (1..=width).map(|value| value as f64).collect(),
+                    rows: 1,
+                    cols: width,
+                };
+                let id = SampleId::new("width")?;
+                width = estimator.transform(&context, &x, &[id])?.cols;
+            }
+            output = present.put_back(output, width);
+        }
+        let output = Arc::new(output);
         let outputs = BTreeMap::from([("x_out".to_string(), self.emit_features(task, output)?)]);
         self.result(task, method, outputs, scores, artifact)
     }
@@ -2145,6 +2170,11 @@ impl MethodsEstimatorController {
                 let mut mixing = mixes.then(Vec::new);
                 // Each source is changed alone, with the same draws. A mix takes whole rows.
                 let sources = self.shared.sources_apart(node_id, features, mixes)?;
+                if augmenters.iter().any(|augmenter| augmenter.host.is_none()) {
+                    source_forms::refuse_forms(node_id, &features.layout, "is of Methods")?;
+                }
+                let presence = features.layout.sources.iter().any(|source| source.presence);
+                let presence = presence && sources.len() > 1;
                 for run in &runs {
                     let augmenter = &augmenters[run.augmenter];
                     let seed = step.as_ref().map(|_| run.seed);
@@ -2173,6 +2203,7 @@ impl MethodsEstimatorController {
                     for row in 0..run.origins.len() {
                         for x in &parts {
                             values.extend(&x.values[row * x.cols..(row + 1) * x.cols]);
+                            values.extend(presence.then_some(1.0));
                         }
                     }
                     if let (Some(mixing), Some(result)) = (&mut mixing, &made) {
@@ -2757,8 +2788,15 @@ impl RuntimeController for MethodsEstimatorController {
             role: Some(N4mRole::Splitter.as_str()),
             ..HostTask::default()
         };
+        let layout = self.shared.layout(binding, rows)?;
+        if method.inputs.get("x").is_none_or(|needed| needed != "none") {
+            source_forms::refuse_forms(
+                &binding.node_id,
+                &layout,
+                "can choose the folds from the features",
+            )?;
+        }
         if let Some(host) = HostNode::new(&method, &task.params, scope)? {
-            let layout = self.shared.layout(binding, rows)?;
             return answer(host.split(layout.host_rows(&method, &declared, rows, groups)?)?);
         }
         let context = Context::new().map_err(|e| native_error("context_create", e))?;
@@ -2766,7 +2804,7 @@ impl RuntimeController for MethodsEstimatorController {
         params.remove(ESTIMATOR_METHOD_PARAM);
         params.remove(METHODS_ESTIMATOR_FIT_INPUTS_PARAM);
         let params = method.procedure_params(&context, &params)?;
-        let folds = self.shared.layout(binding, rows)?.invoke(
+        let folds = layout.invoke(
             &method,
             &declared,
             rows,
@@ -2898,6 +2936,9 @@ impl RuntimeController for MethodsEstimatorController {
             return Err(DagMlError::RuntimeValidation(
                 "mixed-parent operands need an explicit inheritance policy".into(),
             ));
+        }
+        if !matches!(self.role, N4mRole::Transformer | N4mRole::Selector) {
+            method.reads(task, &features)?;
         }
         let result = match self.role {
             N4mRole::Transformer | N4mRole::Selector => self.transform(task, &method, &features),
@@ -7871,6 +7912,7 @@ impl RuntimeController for MethodsFeatureJoinController {
             drop(store);
             branches.push(self.shared.take_source(task, &input.input, data)?);
         }
+        missing_sources::presence_once(&mut branches);
         // Inside a chain of a branch of rows, a join has the columns of the same rows.
         let rows = match self.shared.takes_rows(task) {
             true => None,

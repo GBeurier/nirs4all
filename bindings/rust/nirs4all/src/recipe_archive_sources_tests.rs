@@ -1,5 +1,8 @@
 //! The `.n4a` of a model that reads several sources, or the repetitions of each sample.
-use super::super::super::{repetitions::scanned, sources::two};
+use super::super::super::{
+    repetitions::scanned,
+    sources::{filled, incomplete, two},
+};
 use super::*;
 
 const MSC: &str = "n4m:preprocessing.scatter.msc";
@@ -211,4 +214,188 @@ fn a_workspace_predicts_a_dataset_of_several_sources() {
         let error = call(ask).unwrap_err();
         assert!(error.contains("give `dataset`"), "{error}");
     }
+}
+
+#[test]
+fn an_archive_keeps_the_setting_of_the_missing_rows() {
+    let data = incomplete(&[1, 4]);
+    let steps = json!([CENTER, filled(), {"model": LINE}]);
+    let record = trained(&steps, &data);
+    let archive = sealed(&record);
+    let host = toy("toy");
+    let replay = |archive: &OwnedN4a, data: &Value| with_toys(&[&host], || replayed(archive, data));
+    let (values, warnings) = replay(&archive, &data).unwrap();
+    assert_eq!(values, in_the_run(&record));
+    assert!(
+        warnings[0].contains("no row for 2 of 12 samples"),
+        "{warnings:?}"
+    );
+    assert!(replay(&archive, &two()).unwrap().1.is_empty());
+    for mode in [RetrainMode::Full, RetrainMode::Transfer { new_model: None }] {
+        let made = with_toys(&[&host], || again(&archive, &data, mode)).unwrap();
+        assert_eq!(replay(&made.container, &data).unwrap().0, values);
+    }
+}
+
+const READ: &str = "toy:lib.Read";
+const FUSION: &str = "toy:lib.Fusion";
+
+/// `measured` with an image and a table of numbers and words, or with the numbers that
+/// `lib.Read` makes of them.
+fn formed(read: bool) -> Value {
+    let mut data = measured();
+    let ids = data["dataset"]["sample_ids"].clone();
+    let image = |i: usize| [i as f64, (i * i % 7) as f64, 1.0, (i % 3) as f64];
+    let site = |i: usize| (i as f64 / 2.0, i % 4 == 1);
+    let (image, site) = match read {
+        true => (
+            Value::from_iter((0..12).map(|i| json!([image(i).iter().sum::<f64>()]))),
+            Value::from_iter((0..12).map(|i| json!([site(i).0, f64::from(site(i).1)]))),
+        ),
+        false => (
+            Value::from_iter((0..12).map(|i| json!([image(i)[..2], image(i)[2..]]))),
+            Value::from_iter(
+                (0..12).map(|i| json!([site(i).0, if site(i).1 { "clay" } else { "silt" }])),
+            ),
+        ),
+    };
+    let source = |name: &str, kind: &str, axes: Value, dtype: &str, shape: Value, values: Value| {
+        json!({"name": name, "sample_ids": ids, "representation_id": kind, "axes": axes,
+            "feature_names": null, "axis_units": {}, "axis_coordinates": {},
+            "array": {"dtype": dtype, "shape": shape, "values": values}})
+    };
+    let added = match read {
+        true => ["image", "site"].map(|name| {
+            let (columns, values) = if name == "image" {
+                (1, &image)
+            } else {
+                (2, &site)
+            };
+            let axes = json!(["sample", "feature"]);
+            source(
+                name,
+                "tabular_numeric",
+                axes,
+                "float64",
+                json!([12, columns]),
+                values.clone(),
+            )
+        }),
+        false => [
+            source(
+                "image",
+                "gray_image",
+                json!(["sample", "height", "width"]),
+                "float64",
+                json!([12, 2, 2]),
+                image,
+            ),
+            source(
+                "site",
+                "tabular_mixed",
+                json!(["sample", "column"]),
+                "object",
+                json!([12, 2]),
+                site,
+            ),
+        ],
+    };
+    data["dataset"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .extend(added);
+    data
+}
+
+fn steps_by_source(image: &str) -> Value {
+    json!({"branch": {"by_source": true, "steps": {
+        "swir": [MSC], "nir": [], "image": [image], "site": [READ]}}})
+}
+
+#[test]
+fn a_host_reads_images_and_words_in_their_form() {
+    let (data, numbers) = (formed(false), formed(true));
+    let steps = model(&[steps_by_source(READ), json!({"merge": "features"})]);
+    let plain = json!({"branch": {"by_source": true, "steps": {
+        "swir": [MSC], "nir": [], "image": [], "site": []}}});
+    let plain = model(&[plain, json!({"merge": "features"})]);
+    let record = trained(&steps, &data);
+    let expected = trained(&plain, &numbers);
+    assert_eq!(oof(&record), oof(&expected));
+
+    // New rows bring their own words, one that the training did not have too.
+    let mut new = data.clone();
+    new["dataset"]["sources"][3]["array"]["values"][0][1] = json!("peat");
+    new["dataset"]["sources"][3]["array"]["values"][1][1] = json!(null);
+    let mut other = numbers.clone();
+    for row in [0, 1] {
+        other["dataset"]["sources"][3]["array"]["values"][row][1] = json!(0.0);
+    }
+    let values = asked(&expected, &other).unwrap();
+    assert_eq!(asked(&record, &new).unwrap(), values);
+    let archive = sealed(&record);
+    let replay = with_toys(&[&toy("toy")], || replayed(&archive, &new));
+    assert_eq!(replay.unwrap().0, values);
+
+    let mut wide = data.clone();
+    wide["dataset"]["sources"][0] = data["dataset"]["sources"][2].clone();
+    wide["dataset"]["sources"][0]["name"] = json!("swir");
+    let error = asked(&record, &wide).unwrap_err();
+    assert!(
+        error.contains("has 2 x 2 columns; the model was trained on 3"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_model_of_a_host_takes_its_sources_apart() {
+    let data = formed(false);
+    let host = toy("toy");
+    let record = json!({
+        "dataset": data,
+        "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": FUSION}]},
+    });
+    with_toys(&[&host], || run_pipeline(&record, "", &library(), "fusion")).unwrap();
+    for action in ["fit", "predict"] {
+        let sources = calls(&host, action)[0]["rows"]["sources"].clone();
+        let names = sources
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|source| &source["name"]);
+        assert_eq!(names.collect::<Vec<_>>(), ["swir", "nir", "image", "site"]);
+        assert_eq!(sources[2]["shape"], json!([2, 2]));
+        assert_eq!(sources[3]["words"][0], json!([]));
+        assert!(sources[3]["words"][1].to_string().contains("clay"));
+    }
+}
+
+#[test]
+fn numbers_only_steps_refuse_images_and_words() {
+    let data = formed(false);
+    let refused = |steps: Value, text: &str| {
+        let record = json!({
+            "dataset": data,
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
+        });
+        let run = with_toys(&[&toy("toy")], || {
+            run_pipeline(&record, "", &library(), "forms")
+        });
+        let error = run.unwrap_err().to_string();
+        assert!(error.contains(text), "{error}");
+    };
+    let image = "the source `image` has an array of 2 x 2 values for each sample";
+    let merge = json!({"merge": "features"});
+    refused(model(&[steps_by_source(MSC), merge.clone()]), image);
+    refused(model(&[]), image);
+    refused(
+        json!([{"model": LINE}]),
+        "takes the columns of several sources as one matrix",
+    );
+    let mut raw = steps_by_source(READ);
+    raw["branch"]["steps"]["site"] = json!([]);
+    refused(
+        model(&[raw, merge]),
+        "the source `site` has a table with words or empty cells for each sample",
+    );
 }

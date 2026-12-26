@@ -343,7 +343,7 @@ class RunResult:
     def __repr__(self) -> str:
         return f"RunResult(predictions={self.num_predictions}, best_score={self.best_score:.4f})"
 
-    def predict(self, x: Any, **options: Any) -> dict[str, Any]:
+    def predict(self, x: Any = None, **options: Any) -> dict[str, Any]:
         return self.pipeline.predict(x, **options)
 
     def explain(self, x: Any = None, **options: Any) -> dict[str, Any]:

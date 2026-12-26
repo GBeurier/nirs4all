@@ -351,6 +351,11 @@ impl FeatureStore {
             super::super::residual::feature_port(task),
             false,
         )?;
+        super::source_forms::refuse_forms(
+            &task.node_plan.node_id,
+            &input.layout,
+            "runs in a host that takes one matrix",
+        )?;
         let input = self.0.stacked(task, input)?;
         if input.mixed_targets
             || input.fit_scoring.as_ref().is_some_and(|raw| {

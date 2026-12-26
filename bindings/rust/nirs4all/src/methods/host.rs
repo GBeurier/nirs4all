@@ -118,6 +118,24 @@ pub struct HostRows<'a> {
     pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
     /// Unit and position of each column.
     pub axis: Option<(String, Vec<f64>)>,
+    /// What the columns of `x` are, in every call with rows, for an operator with the
+    /// capability `reads_sources` and for a source that is not a row of numbers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<HostSource<'a>>,
+}
+
+/// The columns of one source.
+#[derive(Serialize)]
+pub struct HostSource<'a> {
+    pub name: &'a str,
+    pub columns: usize,
+    /// The last column is 1 for the samples that the source has, and 0 for the others.
+    pub presence: bool,
+    /// The lengths of the axes of one sample. The last axis changes first.
+    pub shape: Option<&'a [usize]>,
+    /// For a table: for each column, the JSON text of each cell that is not a number, or
+    /// nothing when no cell of the column has one.
+    pub words: Option<Vec<Vec<Option<&'a str>>>>,
 }
 
 fn shape<S: Serializer>(matrix: &Option<&NumericMatrix>, serializer: S) -> Result<S::Ok, S::Error> {
@@ -184,7 +202,8 @@ pub struct HostOperator {
     /// `inverse_transform`, `column_aligned`, and `open_params` for an operator that reads
     /// parameters which it cannot list, so that a search may name any of them. `affine` says
     /// that a model, and `affine_transform` that a transformer, answers `x B + c`: an
-    /// explanation then reads its coefficients.
+    /// explanation then reads its coefficients. `reads_sources`: the operator takes each source
+    /// apart, in the form that it has.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required` or `optional`, for `y`, `sample_weight` and `groups`.

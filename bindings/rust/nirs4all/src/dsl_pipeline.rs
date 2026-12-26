@@ -512,6 +512,7 @@ fn data_facts(
         feature_set_id: facts.feature_set_id.clone(),
         source_ids: vec![facts.source_id.clone()],
         joined_sources: Vec::new(),
+        presence_columns: false,
         repetition_step: None,
         targets: facts
             .target_names
@@ -683,7 +684,8 @@ fn fit_dsl_fields(
         None => (&*given, source_id),
     };
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
-    let features = Features::of(dataset, read)?;
+    let features = Features::of(dataset, read, needs.fills_missing_sources)?;
+    warnings.extend(features.warnings.clone());
     if !features.columns.is_empty() && needs.reads_target_source {
         return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());
     }
@@ -731,7 +733,10 @@ fn fit_dsl_fields(
                    facts: &_,
                    targets: &[String]| {
         let mut data = data_facts(facts, task, targets)?;
-        data.joined_sources.clone_from(&joined);
+        if joined.len() > 1 {
+            data.joined_sources.clone_from(&joined);
+        }
+        data.presence_columns = features.columns.iter().any(|source| source.presence);
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
         if let (true, Some(target)) = (catalog.stacks_classes, targets.first()) {
@@ -823,6 +828,9 @@ fn fit_dsl_fields(
     let mut read = json!({"source_id": source_id});
     if !joined.is_empty() {
         read = json!({"source_id": "", "sources": features.schemas});
+        if needs.fills_missing_sources {
+            read["presence"] = json!(true);
+        }
     }
     if let Some(made) = &repetitions {
         read["source_id"] = json!(asked_source_id);

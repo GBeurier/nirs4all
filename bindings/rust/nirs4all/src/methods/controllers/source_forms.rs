@@ -1,0 +1,96 @@
+//! Sources that are not rows of numbers: images, series and tables with words. The matrix has
+//! their cells in one row for each sample ([`SourceForm`]). Only an operator of a host reads
+//! them, and the host gives them their form back.
+
+use super::*;
+use crate::methods::host::HostSource;
+use crate::methods::SourceForm;
+use dag_ml_core::NodeId;
+
+/// The capability of a host operator that takes several sources apart.
+const READS_SOURCES: &str = "reads_sources";
+
+impl NodeMethod {
+    /// Tell the host what the columns of `features` are, or refuse them for this step.
+    pub(super) fn reads(&self, task: &NodeTask, features: &FeatureSet) -> Result<()> {
+        for method in self.filters() {
+            match &method.host {
+                Some(host) => host.reads(&features.layout)?,
+                None => refuse_forms(&task.node_plan.node_id, &features.layout, "is of Methods")?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Refuse a step that reads rows of numbers only.
+pub(super) fn refuse_forms(node: &NodeId, layout: &Layout, why: &str) -> Result<()> {
+    let Some((source, form)) = first_form(layout) else {
+        return Ok(());
+    };
+    let form = match form {
+        SourceForm::Tensor(shape) => {
+            let shape = shape.iter().map(ToString::to_string);
+            format!(
+                "an array of {} values",
+                shape.collect::<Vec<_>>().join(" x ")
+            )
+        }
+        SourceForm::Table(_) => "a table with words or empty cells".into(),
+    };
+    Err(DagMlError::RuntimeValidation(format!(
+        "the source `{source}` has {form} for each sample, and `{node}` {why}, which reads rows of numbers: in a branch by source, give this source first a step of the host language that makes numbers of it"
+    )))
+}
+
+fn first_form(layout: &Layout) -> Option<(&str, &SourceForm)> {
+    let mut sources = layout.sources.iter();
+    sources.find_map(|source| Some((source.name.as_str(), source.form.as_ref()?)))
+}
+
+impl HostNode {
+    pub(super) fn reads(&self, layout: &Layout) -> Result<()> {
+        let apart = self.info.capabilities.contains(READS_SOURCES);
+        if !apart {
+            if layout.sources.len() > 1 {
+                let node = NodeId::new(&self.task.node_id)?;
+                refuse_forms(
+                    &node,
+                    layout,
+                    "takes the columns of several sources as one matrix",
+                )?;
+            }
+            if first_form(layout).is_none() {
+                return Ok(());
+            }
+        }
+        let _ = self.read.set(layout.clone());
+        Ok(())
+    }
+
+    /// The sources of these rows. Empty for a step that reads one matrix.
+    pub(super) fn sources<'a>(&'a self, sample_ids: &[SampleId]) -> Vec<HostSource<'a>> {
+        let Some(layout) = self.read.get() else {
+            return Vec::new();
+        };
+        let of = |source: &'a crate::methods::SourceColumns| HostSource {
+            name: &source.name,
+            columns: source.columns,
+            presence: source.presence,
+            shape: match &source.form {
+                Some(SourceForm::Tensor(shape)) => Some(shape),
+                _ => None,
+            },
+            words: match &source.form {
+                Some(SourceForm::Table(names)) => Some(
+                    names
+                        .iter()
+                        .map(|name| layout.words(name, sample_ids))
+                        .collect(),
+                ),
+                _ => None,
+            },
+        };
+        layout.sources.iter().map(of).collect()
+    }
+}

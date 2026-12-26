@@ -249,7 +249,7 @@ mod facet_methods {
                 let plan = &package.effective_plan;
                 let signed = &plan.campaign.metadata;
                 let graph = signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
-                let operands = crate::methods::source_operands(signed, envelopes.keys())?;
+                let operands = crate::methods::source_operands(signed, &envelopes)?;
                 crate::methods::register_methods_for_graph(
                     &mut controllers,
                     runtime,

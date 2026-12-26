@@ -345,7 +345,7 @@ fn rows_as_read<'a>(
     }
     let record = match schemas.as_slice() {
         [_] => read.record,
-        _ => io::join_sources(&read.record).map_err(NativeActionError::Record)?,
+        _ => read.joined().map_err(NativeActionError::Record)?,
     };
     Ok((Cow::Owned(record), read.warnings))
 }

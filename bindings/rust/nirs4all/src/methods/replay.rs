@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::{
     methods_native_controller_ids, register_methods, register_methods_for_graph,
     validate_methods_bundle_controls, MethodsDatasetOperands, MethodsNativeRegressionController,
-    MethodsOperandBindings, MethodsRuntime, SourceColumns, METHODS_BROWSER_CONTROLLER,
+    MethodsOperandBindings, MethodsRuntime, SourceColumns, SourceForm, METHODS_BROWSER_CONTROLLER,
     METHODS_FEATURE_JOIN_CONTROLLER, METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS,
     N4M_TARGET_CONTROLLER,
 };
@@ -28,7 +28,9 @@ use dag_ml_core::runtime::{
 };
 use dag_ml_core::training::{LoadedPredictor, PortablePredictorPackage};
 use dag_ml_core::training_runtime::PortableRefitPackageV3;
-use dag_ml_core::{ControllerId, DagMlError, HandleRef, Phase, Result, RunId, SampleId};
+use dag_ml_core::{
+    ControllerId, DagMlError, HandleRef, Phase, Result, RunId, SampleId, SampleRelationSet,
+};
 
 /// Complete, callback-free input for one durable Package V2 Methods replay.
 ///
@@ -120,7 +122,7 @@ pub fn execute_loaded_methods_predictor_replay(
         input.runtime.clone(),
     )))?;
     let metadata = &input.package.template.campaign.metadata;
-    let operands = source_operands(metadata, input.data_envelopes.keys())?;
+    let operands = source_operands(metadata, input.data_envelopes)?;
     let store = register_methods_for_graph(
         &mut controllers,
         input.runtime,
@@ -128,13 +130,8 @@ pub fn execute_loaded_methods_predictor_replay(
         Some(&input.package.effective_plan.graph_plan.graph),
     )?;
     // The bindings of one recipe share one source, thus the same relations.
-    let mut rows = Vec::new();
-    for envelope in input.data_envelopes.values() {
-        let test = envelope.predict_cohort.as_ref();
-        let relations = test.map(|test| &test.relations);
-        rows.extend(relations.or(envelope.coordinator_relations.as_ref()));
-    }
-    store.bind_rows(&rows)?;
+    let rows = input.data_envelopes.values().filter_map(new_relations);
+    store.bind_rows(&rows.collect::<Vec<_>>())?;
     let predictor = LoadedPredictor::new(input.package.clone(), BTreeMap::new())?;
     execute_loaded_predictor_replay(LoadedPredictorReplayInput {
         predictor: &predictor,
@@ -149,20 +146,37 @@ pub fn execute_loaded_methods_predictor_replay(
     })
 }
 
-/// The columns of each signed source, for the inputs of `keys`. Empty for one source.
-pub(crate) fn source_operands<'a>(
+/// The relations of the rows that an envelope brings to a prediction.
+fn new_relations(envelope: &ExternalDataPlanEnvelope) -> Option<&SampleRelationSet> {
+    let new = envelope.predict_cohort.as_ref();
+    let new = new.map(|new| &new.relations);
+    new.or(envelope.coordinator_relations.as_ref())
+}
+
+/// The columns of each signed source, for each input, with the words of its tables. Empty for
+/// one row of numbers.
+pub(crate) fn source_operands(
     metadata: &BTreeMap<String, serde_json::Value>,
-    keys: impl Iterator<Item = &'a String>,
+    envelopes: &BTreeMap<String, ExternalDataPlanEnvelope>,
 ) -> Result<MethodsOperandBindings> {
     let sources = SourceColumns::signed(metadata)?;
     if sources.is_empty() {
         return Ok(MethodsOperandBindings::new());
     }
-    let data = std::sync::Arc::new(MethodsDatasetOperands {
-        sources,
-        ..MethodsDatasetOperands::default()
-    });
-    Ok(keys.map(|key| (key.clone(), data.clone())).collect())
+    let table = |source: &SourceColumns| matches!(source.form, Some(SourceForm::Table(_)));
+    let table = sources.iter().any(table);
+    let bind = |(key, envelope): (&String, &ExternalDataPlanEnvelope)| {
+        let mut data = MethodsDatasetOperands {
+            sources: sources.clone(),
+            ..MethodsDatasetOperands::default()
+        };
+        // The words of the new rows.
+        if let Some(rows) = new_relations(envelope).filter(|_| table) {
+            data.prepare(rows)?;
+        }
+        Ok((key.clone(), std::sync::Arc::new(data)))
+    };
+    envelopes.iter().map(bind).collect()
 }
 
 /// Execute one Methods-only Package V3 full-refit PREDICT replay.
