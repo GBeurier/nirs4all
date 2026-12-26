@@ -98,7 +98,6 @@ class SklearnHost:
 
         call = json.loads(fields)
         action, name, rows, fitted = call["action"], call["operator"], call["rows"], self._fitted.get(call["handle"])
-        classifies = call["task"]["role"] == "classifier"
         if action == "open_study":
             from ._optuna_host import OptunaStudy
 
@@ -114,6 +113,7 @@ class SklearnHost:
             return "{}", None
         if action == "export":
             return "{}", pickle.dumps(fitted)
+        classifies = call["task"]["role"] == "classifier"
         if action == "load":
             return self._keep(pickle.loads(state or b""), [], classifies)
         x = np.frombuffer(x, dtype="=f8").reshape(rows["x"])
