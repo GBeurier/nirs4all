@@ -568,9 +568,14 @@ class SpectroDataset:
         self.independent_unit_ids = column
 
     @property
+    def sample_name_column(self) -> str | None:
+        """The declared `sample_id` column."""
+        return self._identity.get("sample_id")
+
+    @property
     def specimen_column(self) -> str | None:
         """The declared `sample_id` column when it names specimens, which can have several scans, and not rows."""
-        column = self._identity.get("sample_id")
+        column = self.sample_name_column
         if column is None or column == self._identity.get("observation_id"):
             return None
         rows = pd.DataFrame({"part": self._rows["partition"], "name": self._metadata[column]}).iloc[: len(self._metadata)]

@@ -16,11 +16,26 @@ def _measurements():
     return x, y
 
 
-@pytest.mark.parametrize("model", [MetaModel(Ridge()), ResidualModel(base=Ridge(), learner=Ridge())])
-def test_declared_validation_cannot_be_consumed_as_stacking_input(tmp_path, model):
+def test_a_meta_model_alone_has_no_predictions_to_read(tmp_path):
     x, y = _measurements()
-    with pytest.raises(ValueError, match=r"run/unsupported_shape.*inner folds independent"):
-        nirs4all.run([{"model": model}], (x, y, {"train": 24, "val": [24, 25]}), workspace_path=tmp_path, verbose=0)
+    with pytest.raises(ValueError, match="no model comes before this merge"):
+        nirs4all.run([{"model": MetaModel(Ridge())}], (x, y, {"train": 24, "val": [24, 25]}), workspace_path=tmp_path, verbose=0)
+
+
+def test_a_residual_model_never_learns_from_the_declared_validation(tmp_path):
+    """Its inner folds are made of the training rows. 1.10 refused this recipe."""
+    x, y = _measurements()
+    predicted = []
+    for number, shift in enumerate((0, 1000)):
+        changed = y.copy()
+        changed[[24, 25]] += shift
+        recipe = [{"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)}]
+        result = nirs4all.run(recipe, (x, changed, {"train": 24, "val": [24, 25]}), workspace_path=tmp_path / str(number), verbose=0)
+        rows = result.predictions.filter_predictions(partition="val", fold_id="fold0")
+        (validation,) = (row for row in rows if row["model_id"] == result.final["model_id"])
+        assert sorted(validation["sample_indices"]) == [24, 25]
+        predicted.append(np.ravel(validation["y_pred"]))
+    np.testing.assert_array_equal(*predicted)
 
 
 @pytest.mark.parametrize(("split", "steps", "reason"), [

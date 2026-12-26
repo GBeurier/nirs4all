@@ -23,6 +23,8 @@ pytestmark = [pytest.mark.parity, pytest.mark.slow]
 
 #: The target of the regressions goes from 0 to 140.
 CLOSE = 0.1
+#: 1.10 refused them too: a filter that reads the target cannot choose the branch of a new row.
+REFUSED = ["branch_separation_by_tag", "branch_separation_by_filter"]
 #: Recipes whose numbers changed on purpose, with the reason.
 CHANGED = {
     "baseline_savgol_rf_kfold": "a forest splits other values with numbers of 64 bits; Core equals scikit-learn",
@@ -53,7 +55,7 @@ def _points(row: dict[str, Any]) -> dict[int, float]:
     return dict(zip(np.asarray(row["sample_indices"]).tolist(), np.asarray(row["y_pred"], float).ravel(), strict=True))
 
 
-@pytest.mark.parametrize("case", all_cases(), ids=lambda case: case.name)
+@pytest.mark.parametrize("case", [case for case in all_cases() if case.name not in REFUSED], ids=lambda case: case.name)
 def test_a_recipe_runs_and_predicts_as_before(case: PipelineCase) -> None:
     result = _run(case, save_artifacts=False)
     assert np.isfinite(result.cv_best_score if result.cv_best else result.final_score)
@@ -90,7 +92,7 @@ def test_a_file_trains_again_from_zero(tmp_path: Path) -> None:
     np.testing.assert_allclose(nirs4all.predict(again, data).values, nirs4all.predict(result, data).values, rtol=1e-9)
 
 
-@pytest.mark.parametrize("name", ["branch_separation_by_tag", "branch_separation_by_filter"])
+@pytest.mark.parametrize("name", REFUSED)
 def test_a_filter_on_the_target_does_not_choose_the_model_of_new_rows(name: str) -> None:
     """The branch of a new row would depend on the value to predict. One chain for both branches needs no choice."""
     case = get(name)

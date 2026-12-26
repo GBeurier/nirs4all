@@ -107,7 +107,9 @@ class _Multimodal(BaseEstimator):
             raise ValueError(f"`source_weights` names `{unknown[0]}`, which `transformers` does not have.")
         blocks, y = self._blocks(X), np.asarray(y)
         if sample_weight is not None and not self.takes_sample_weights:
-            raise ValueError("A transform or the model of this estimator takes no sample weights.")
+            parts = [part for part in (*self.transformers.values(), self.model) if not _takes_weights(part)]
+            named = ", ".join(sorted({f"`{type(part).__name__}`" for part in parts})) or "an early network"
+            raise ValueError(f"These rows have weights, as the rows of an independent unit have, and {named} takes no `sample_weight`. Use a transform and a model that take it.")
         if sample_weight is not None and source_masks and not all(np.all(mask) for mask in source_masks.values()):
             raise ValueError("Weighted rows need every source: some samples lack one.")
         self.transformers_: dict[str, Any] = {}
