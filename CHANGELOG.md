@@ -2,6 +2,16 @@
 
 ## [0.11.0] - Unreleased
 
+- A stack of one model for each source runs when some samples lack a source, with
+  `missing_source_policy: zero_with_indicator`. Each model learns from the samples that have its source.
+- `exclude`, `tag` and a branch by filter, tag or metadata can follow an augmentation: a copy follows the
+  row that it comes from. A mix of two rows, as Mixup makes, is refused there.
+- The request `classes` of `results-read` gives the classes of the final model in the order of its
+  probabilities. Every language reads them there.
+- `group_features` and `group_target` beside `group_by` say what one row for each group is.
+- `sample_indices` count the rows of the dataset when a run leaves rows out. They counted the rows that remain.
+- A model that cannot learn from the few rows of an inner fold says to write `inner_cv`.
+
 - The command line has what the other languages need to do what Python does: `pipeline-model` gives
   the final model of a row, `model-file`, `model-predict` and `model-retrain` read the `.n4a` file
   of a run or of one fit, and the request `notes` of `results-read` gives the warnings, the notices
