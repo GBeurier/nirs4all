@@ -297,17 +297,16 @@ fn candidates(
     scope: RankScope,
     aggregated: bool,
 ) -> Vec<&NativePredictionRow> {
-    let fold = |row: &NativePredictionRow| row.fold_id.trim_end_matches("_agg").to_owned();
-    let whole = |row: &NativePredictionRow| ["avg", "macro"].contains(&fold(row).as_str());
+    let whole = |row: &NativePredictionRow| ["avg", "macro"].contains(&row.source_fold());
     let of = |row: &NativePredictionRow| (row.variant_id.clone(), node(row).map(str::to_owned));
     let level = |row: &&NativePredictionRow| row.aggregation.is_some() == aggregated;
     let rows = || view.predictions.iter().filter(level);
     let averaged = rows().filter(|row| whole(row) && row.partition == "val");
     let averaged: BTreeSet<_> = averaged.map(of).collect();
-    let tested = rows().filter(|row| fold(row) == REFIT && row.partition == "test");
+    let tested = rows().filter(|row| row.source_fold() == REFIT && row.partition == "test");
     let tested: BTreeSet<_> = tested.map(of).collect();
     let single = |row: &NativePredictionRow| {
-        row.partition == "val" && ![REFIT, "w_avg"].contains(&fold(row).as_str()) && !whole(row)
+        row.partition == "val" && ![REFIT, "w_avg"].contains(&row.source_fold()) && !whole(row)
     };
     rows()
         .filter(|row| match scope {
@@ -315,7 +314,8 @@ fn candidates(
             RankScope::Cv if row.partition != "val" => false,
             RankScope::Cv => whole(row) || (single(row) && !averaged.contains(&of(row))),
             RankScope::Refit => {
-                fold(row) == REFIT && (row.partition == "test" || !tested.contains(&of(row)))
+                row.source_fold() == REFIT
+                    && (row.partition == "test" || !tested.contains(&of(row)))
             }
         })
         .collect()

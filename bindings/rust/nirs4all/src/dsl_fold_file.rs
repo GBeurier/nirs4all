@@ -8,46 +8,19 @@ use std::collections::BTreeSet;
 /// Training and validation rows of each fold.
 pub(super) type FileFolds = Vec<(Vec<i64>, Vec<i64>)>;
 
-/// The steps of a recipe that is a list, or has the list in `pipeline`.
-pub(super) fn steps(dsl: &mut Value) -> Option<&mut Vec<Value>> {
-    if dsl.is_array() {
-        return dsl.as_array_mut();
-    }
-    dsl.get_mut("pipeline")?.as_array_mut()
-}
-
 /// The browser has no files: the dataset gives the folds.
 #[cfg(target_arch = "wasm32")]
-pub(super) fn take_fold_file(_: &mut Value) -> Result<Option<FileFolds>, String> {
+pub(super) fn fold_file(_: Option<&Value>) -> Result<Option<FileFolds>, String> {
     Ok(None)
 }
 
-/// Read the fold file of the recipe. An empty step keeps the place of the others.
+/// Read the fold file that the splitter step of the recipe names.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn take_fold_file(dsl: &mut Value) -> Result<Option<FileFolds>, String> {
-    for step in steps(dsl).into_iter().flatten() {
-        let Some(path) = step.get("split").and_then(Value::as_str).map(Path::new) else {
-            continue;
-        };
-        if fold_file_format(path).is_some() {
-            let folds = parse_fold_file(path, "auto").map_err(|e| e.to_string())?;
-            *step = Value::Null;
-            return Ok(Some(folds));
-        }
-    }
-    Ok(None)
-}
-
-/// Remove the splitter of the recipe, whose folds are known.
-pub(super) fn take_splitter(dsl: &mut Value) {
-    for step in steps(dsl).into_iter().flatten() {
-        if step.get("split").is_some() {
-            *step = Value::Null;
-        }
-    }
-    if let Some(split) = dsl.get_mut("split_invocation") {
-        *split = Value::Null;
-    }
+pub(super) fn fold_file(step: Option<&Value>) -> Result<Option<FileFolds>, String> {
+    let path = step.and_then(|step| step["split"].as_str()).map(Path::new);
+    let path = path.filter(|path| fold_file_format(path).is_some());
+    let folds = path.map(|path| parse_fold_file(path, "auto").map_err(|e| e.to_string()));
+    folds.transpose()
 }
 
 /// The folds by sample ID, as a request lists them. A row that does not train, for example

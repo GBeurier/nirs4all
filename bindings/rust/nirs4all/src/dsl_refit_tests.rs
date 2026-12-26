@@ -117,11 +117,11 @@ fn a_ranked_refit_needs_several_pipelines_of_a_sweep() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let record = run(ridges(), json!([{"top_k": 5, "ranking": "rmsecv"}])).unwrap();
+    let record = run(ridges(), json!({"top_k": 5})).unwrap();
     assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
     let warnings = record["results"]["manifest"]["run"]["warnings"].to_string();
     assert!(warnings.contains("the 5 best pipelines, but the cross-validation ranks 2"));
-    let refusal = run(ridges(), json!({"ranking": "mean_val"})).unwrap_err();
+    let refusal = run(ridges(), json!({"ranking": "rmsecv"})).unwrap_err();
     assert!(
         refusal.contains("`selection` chooses its metric"),
         "{refusal}"

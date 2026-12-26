@@ -4,7 +4,7 @@ use super::*;
 use crate::n4a::{write_n4a_owned, N4aMember, N4aMemberBytes, N4aMemberInput, N4aWriteRequest};
 use crate::n4a_native_package::read_native_package;
 use crate::native_pipeline_contract::{validate_pipeline, DSL_PIPELINE_SCHEMA};
-use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, written, DslFit};
+use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
 use crate::pipeline_workflow::run_pipeline;
 use dag_ml_core::{
     DslTrainingRecipe, GraphSpec, NodeKind, PortablePredictorPackage, DSL_TRAINING_RECIPE_SCHEMA,
@@ -114,14 +114,6 @@ pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Value> {
     Ok(record)
 }
 
-/// The nodes of the winner start with this in the graph of a recipe with generators.
-fn winner(stored: &StoredTraining) -> Option<(usize, String)> {
-    let states = stored.fit.states();
-    let id = states.first()?.0.node_id.as_str();
-    let index = id.strip_prefix("gen:sweep:c")?.split_once(':')?.0;
-    Some((index.parse().ok()?, format!("gen:sweep:c{index}:")))
-}
-
 /// The pipeline of the winner, with its model or `new_model`.
 fn winning_recipe(
     stored: &StoredTraining,
@@ -129,8 +121,10 @@ fn winning_recipe(
     new_model: Option<&Value>,
 ) -> Result<DslTrainingRecipe, String> {
     let recipe = DslTrainingRecipe::deserialize(recipe).map_err(|e| e.to_string())?;
-    let index = winner(stored).map_or(0, |(index, _)| index);
-    let mut recipe = recipe.pipeline(index).map_err(|e| e.to_string())?;
+    let trained = &stored.fit.plan().graph_plan.graph;
+    let trained = DslTrainingRecipe::trained_pipeline(trained);
+    let recipe = trained.and_then(|index| recipe.pipeline(index));
+    let mut recipe = recipe.map_err(|e| e.to_string())?;
     let mut dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
     if let Some(model) = new_model {
         let steps = match &mut dsl {
@@ -150,11 +144,7 @@ fn winning_recipe(
             "new_model replaces the model at the end of the recipe: write it as `{\"model\": ...}`",
         )? = model.clone();
         recipe.tuning = None;
-    } else if recipe.tuning.is_some()
-        || written(&dsl, "finetune_params")
-            .iter()
-            .any(|v| !v.is_null())
-    {
+    } else if recipe.host_needs().map_err(|e| e.to_string())?.searches {
         return Err("a transfer fits a model with fixed parameters, and this recipe searches them: give new_model with the parameters to use, or use mode full to search again".into());
     }
     recipe.dsl = serde_json::from_value(dsl).map_err(|e| e.to_string())?;
@@ -169,14 +159,11 @@ fn kept_states(stored: &StoredTraining, graph: &GraphSpec) -> Result<UnscoredRet
     if models.count() > 1 {
         return Err("a transfer fits one model, and this recipe has several that learn from each other or share the rows: use mode full".into());
     }
-    let prefix = winner(stored).map_or_else(String::new, |(_, prefix)| prefix);
-    let nodes = stored.fit.plan().graph_plan.graph.nodes.iter();
-    let nodes = nodes.filter(|node| node.id.as_str().starts_with(&prefix));
-    let nodes = nodes.collect::<Vec<_>>();
+    let nodes = &stored.fit.plan().graph_plan.graph.nodes;
     let mut kept = crate::methods::KeptStates::new();
     for (record, state) in stored.fit.states() {
         let at = nodes.iter().position(|node| node.id == record.node_id);
-        let pair = at.and_then(|at| Some((nodes[at], graph.nodes.get(at)?)));
+        let pair = at.and_then(|at| Some((&nodes[at], graph.nodes.get(at)?)));
         let pair = pair.filter(|_| nodes.len() == graph.nodes.len());
         let Some((old, new)) = pair.filter(|(old, new)| old.kind == new.kind) else {
             return Err(format!(
