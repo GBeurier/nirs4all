@@ -102,7 +102,7 @@ of the whole recipe.
 
 | 1.10 | 1.11 |
 | --- | --- |
-| `MetaModel(finetune_space=...)` | `[..., {"merge": "predictions"}, {"model": Ridge(), "alpha": {"_or_": [0.1, 1, 10]}}]`. A search by trials (`finetune_params`) of a stack is refused |
+| `MetaModel(finetune_space=...)` | `{"model": MetaModel(Ridge()), "finetune_params": {"n_trials": 20, "model_params": {"alpha": (0.001, 100.0)}}}`. Each fold searches on the out-of-fold predictions of its own training rows |
 | `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
 | `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
 | `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` and `"winner": {"X": ..., "y_true": ...}` in `tuning` |

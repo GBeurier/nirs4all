@@ -8,7 +8,7 @@ Example:
     >>> from sklearn.cross_decomposition import PLSRegression
     >>> from sklearn.preprocessing import MinMaxScaler
     >>>
-    >>> result = nirs4all.run([MinMaxScaler(), PLSRegression(10)], "sample_data/regression")
+    >>> result = nirs4all.run([MinMaxScaler(), PLSRegression(10)], "sample_data/regression.yaml")
     >>> result.best_rmse
     >>> result.export("model.n4a")
     >>> nirs4all.predict("model.n4a", new_spectra)

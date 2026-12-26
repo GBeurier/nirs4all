@@ -151,12 +151,19 @@ def _each(data: Any) -> list[Any]:
 
 
 def read_recipe(pipeline: Any) -> Any:
-    """The recipe of a JSON or YAML file, or of such a text. Another recipe comes back as it is."""
+    """The recipe of a JSON or YAML file, or of such a text, and the one that a workspace keeps. Another recipe comes back as it is."""
+    if isinstance(pipeline, Mapping) and "dsl" in pipeline:
+        if (schema := pipeline.get("schema", SCHEMA)) != SCHEMA:
+            raise ValueError(f"The recipe has the schema {schema!r}, and this version reads {SCHEMA!r}.")
+        beside = {key: value for key, value in pipeline.items() if key not in ("schema", "dsl")}
+        return {**_root(pipeline["dsl"]), "pipeline": steps_of(pipeline["dsl"]), **beside}
     if not isinstance(pipeline, (str, Path)):
         return pipeline
     read = load_pipeline_definition(pipeline)
     if not isinstance(read.source, dict):
         return read.pipeline
+    if "dsl" in read.source:
+        return read_recipe(read.source)
     root = {key: value for key, value in read.source.items() if key != "_comment"}
     return {**root, "pipeline" if "pipeline" in root else "steps": read.pipeline}
 
@@ -192,13 +199,16 @@ def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | N
     """Write a recipe of the user in the language of DAG-ML."""
     root = _root(pipeline)
     written, own = root.pop("random_state", None), root.pop("selection", None)
+    beside = {key: root.pop(key) for key in ("tuning", "generation") if root.get(key) is not None}
+    kept = root.pop("refit", None)
+    refit = kept if refit is True and kept is not None else refit
     selection = own if selection is None else selection
     seed = written if random_state is None else random_state
     dsl = {**host.recipe(root), "pipeline": host.recipe(steps_of(pipeline))}
     dsl |= {"id": name} if name else {}
     dsl |= {"root_seed": seed} if seed is not None else {}
     ranking = {} if selection is None else {"selection": dict(selection)}
-    return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False, **ranking}
+    return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False, **ranking, **host.recipe(beside)}
 
 
 def names_in(run: NativePipeline, data: SpectroDataset) -> dict[Any, str] | None:
