@@ -15,7 +15,7 @@ from nirs4all_core import NativePipeline, SklearnHost, run_pipeline, write_recip
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier, StackingRegressor
 from sklearn.feature_selection import RFE, SelectFromModel, SelectKBest, f_regression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import (
@@ -233,6 +233,15 @@ def test_a_stack_of_classifiers_equals_that_of_scikit_learn(names):
     named = [(str(place), model) for place, model in enumerate(bases)]
     expected = StackingClassifier(named, last, cv=folds, stack_method="predict_proba").fit(x, y).predict_proba(new)
     np.testing.assert_allclose(block["values"], expected, rtol=0, atol=1e-9)
+
+
+def test_a_stacking_estimator_without_a_final_model_is_a_model():
+    stacking = StackingRegressor([("a", Ridge()), ("b", PLSRegression(2))])
+    assert not hasattr(stacking, "predict") and hasattr(stacking, "transform")
+    result = run_pipeline(RECORD, [stacking], host=SklearnHost())
+    np.testing.assert_allclose(predicted(result, X), clone(stacking).fit(X, Y).predict(X), rtol=0, atol=1e-9)
+    # A pipeline of transformers stays a transformer.
+    run_pipeline(RECORD, [make_pipeline(StandardScaler()), Ridge()], host=SklearnHost())
 
 
 def test_a_run_without_a_seed_is_repeated_and_says_the_seeds():

@@ -380,11 +380,13 @@ def _role(operator: Any) -> str | None:
         return "sample_filter"
     if not hasattr(operator, "fit") or not (hasattr(operator, "predict") or hasattr(operator, "transform")):
         return None
-    if not hasattr(operator, "predict"):
+    cls = operator if isinstance(operator, type) else type(operator)
+    # `StackingRegressor` without a final model has no `predict` before its fit.
+    says_it = any(base.__name__ in ("ClassifierMixin", "RegressorMixin") for base in cls.__mro__)
+    if not hasattr(operator, "predict") and not (says_it and hasattr(cls, "predict")):
         return "transformer"
     from sklearn.base import is_classifier, is_regressor
 
-    cls = operator if isinstance(operator, type) else type(operator)
     # An object without a base class of scikit-learn has no tags, and scikit-learn stops on it.
     says = cls is not operator and (hasattr(operator, "__sklearn_tags__") or hasattr(operator, "_estimator_type"))
     for role, declares in (("classifier", is_classifier), ("regressor", is_regressor)):
