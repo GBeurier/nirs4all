@@ -99,9 +99,9 @@ def test_the_archive_names_the_library_and_other_programs_read_it(tmp_path):
     expected = f"`python:sklearn.linear_model.Ridge` of scikit-learn {sklearn.__version__}.* needs a `python` host that has it"
     with pytest.raises((RuntimeError, ValueError), match=expected):
         model.predict(X)
-    # An export never replaces a file.
-    with pytest.raises(RuntimeError):
-        result.export(path)
+    # A second export replaces the file.
+    result.export(path)
+    assert inspect_n4a_bytes(path.read_bytes())["training"] == view["training"]
 
 
 class Library(SklearnHost):

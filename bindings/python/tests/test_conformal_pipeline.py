@@ -109,7 +109,7 @@ def test_validation_rows_that_chose_the_model_do_not_calibrate(data, alphas, gua
     recipe = [{"split": {"class": "n4m:splitters.kennard_stone"}},
               {"model": {"class": NATIVE["class"], "params": {"scale_x": False, "alpha": {"_or_": alphas}}}}]
     result = core.run_pipeline(whole, recipe)
-    measured = core.RunResult(result).filter_predictions(partition="val", fold_id="avg")[0]["sample_ids"]
+    measured = core.RunResult(result).filter(partition="val", fold_id="avg")[0]["sample_ids"]
     held = record("t", *data["train"])
     held["dataset"]["partitions"]["values"] = ["test" if name in measured else "train" for name in held["origin_ids"]]
     with warnings.catch_warnings():
