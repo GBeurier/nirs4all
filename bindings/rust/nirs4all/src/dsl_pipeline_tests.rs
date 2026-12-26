@@ -582,7 +582,7 @@ fn the_guards_of_the_other_routes_hold() {
         json!([{"model": {"class": RIDGE}, "fit_inputs": {"y": {"target": "response"}}}]),
         &data(),
         json!({}),
-        "fit_inputs",
+        "unknown target response",
     );
     refused(
         model(json!({"native_target_index": 0})),
