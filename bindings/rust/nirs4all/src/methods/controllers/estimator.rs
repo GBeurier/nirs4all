@@ -63,7 +63,7 @@ use crate::methods::{FitDeclarations, MethodsDatasetOperands};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use affine::not_affine;
 pub(crate) use apply_steps::apply_steps;
-pub(crate) use balance::interval_between;
+pub(crate) use balance::bin_points;
 use group_split::GroupRows;
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
 use hosted::{Fitted, HostNode};

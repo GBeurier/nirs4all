@@ -55,9 +55,11 @@ impl<'a> Cut<'a> {
     ) -> Result<(Vec<Vec<f64>>, Option<String>), String> {
         let Some(method) = self.learns else {
             let edges = self.params.get("edges").cloned().unwrap_or_default();
-            let edges = serde_json::from_value(edges).map_err(|_| {
-                "`y_processing`: write the points of the cut in `edges`, a list of numbers"
-            })?;
+            let edges = serde_json::from_value(edges).ok();
+            let edges = edges.filter(|edges: &Vec<f64>| edges.is_sorted_by(|a, b| a < b));
+            let edges = edges.ok_or(
+                "`y_processing`: write the points of the cut in `edges`, a list of numbers that rise",
+            )?;
             return Ok((vec![edges], None));
         };
         refuse_classes(record)?;
@@ -127,50 +129,32 @@ fn learn(
     params: &BTreeMap<String, Value>,
     training: &[f64],
 ) -> Result<Vec<f64>, String> {
-    let (classes, mut points) = if method.capabilities.contains(DISCRETIZER) {
-        let ids = (0..training.len()).map(|row| SampleId::new(format!("target:{row}")));
-        let ids = ids.collect::<Result<Vec<_>, _>>();
-        let ids = ids.map_err(|e| e.to_string())?;
-        let x = NumericMatrix {
-            rows: training.len(),
-            cols: 1,
-            values: training.to_vec(),
-        };
-        let rows = || HostRows {
-            x: Some(&x),
-            sample_ids: &ids,
-            ..HostRows::default()
-        };
-        let cut = HostRun::fit(&method.method_id, "transformer", params, rows())?;
-        let classes = cut.ask(HostAction::Transform, rows())?;
-        if (classes.rows, classes.cols) != (training.len(), 1) {
-            return Err(format!(
-                "`{}` in `y_processing` needs one class number for each row: write `encode: ordinal`",
-                method.method_id
-            ));
-        }
-        let points = cut.learned().and_then(|points| points.get(0)).cloned();
-        let points = serde_json::from_value(points.unwrap_or_default());
-        (classes.values, points.map_err(|e| e.to_string())?)
-    } else {
-        let learned = method.learned_intervals(params, training);
-        learned.map_err(|e| e.to_string())?
-    };
-    // A point can be the value of a row. Its last digits must not move the row.
-    for (index, point) in points.iter_mut().enumerate() {
-        let rows = training.iter().zip(&classes);
-        let (below, above) = rows.partition::<Vec<_>, _>(|(_, class)| **class <= index as f64);
-        let below = below.iter().map(|(value, _)| **value);
-        let above = above.iter().map(|(value, _)| **value);
-        let (below, above) = (below.reduce(f64::max), above.reduce(f64::min));
-        if let (Some(below), Some(above)) = (below, above) {
-            if *point <= below || *point > above {
-                *point = above;
-            }
-        }
+    if !method.capabilities.contains(DISCRETIZER) {
+        let points = method.cut_points(params, training);
+        return points.map_err(|error| error.to_string());
     }
-    points.dedup();
-    Ok(points)
+    let ids = (0..training.len()).map(|row| SampleId::new(format!("target:{row}")));
+    let ids = ids.collect::<Result<Vec<_>, _>>();
+    let ids = ids.map_err(|e| e.to_string())?;
+    let x = NumericMatrix {
+        rows: training.len(),
+        cols: 1,
+        values: training.to_vec(),
+    };
+    let rows = || HostRows {
+        x: Some(&x),
+        sample_ids: &ids,
+        ..HostRows::default()
+    };
+    let cut = HostRun::fit(&method.method_id, "transformer", params, rows())?;
+    if cut.ask(HostAction::Transform, rows())?.cols != 1 {
+        return Err(format!(
+            "`{}` in `y_processing` needs one class number for each row: write `encode: ordinal`",
+            method.method_id
+        ));
+    }
+    let points = cut.learned().and_then(|points| points.get(0)).cloned();
+    serde_json::from_value(points.unwrap_or_default()).map_err(|error| error.to_string())
 }
 
 fn refuse_classes(record: &Value) -> Result<(), String> {
@@ -229,9 +213,8 @@ pub(crate) fn cut_targets(record: &mut Value, points: &[Vec<f64>]) -> Result<(),
         if values.is_empty() {
             continue;
         }
-        let found = crate::methods::interval_between(edges, &values).map_err(|e| e.to_string())?;
-        for (cell, class) in cells.into_iter().zip(found) {
-            *cell = (class as i64).into();
+        for (cell, value) in cells.into_iter().zip(values) {
+            *cell = edges.partition_point(|point| *point <= value).into();
         }
     }
     data["y"]["dtype"] = "int64".into();
