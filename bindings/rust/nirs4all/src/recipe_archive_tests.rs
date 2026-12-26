@@ -382,11 +382,11 @@ fn a_second_save_replaces_the_experiment_and_no_other_folder() {
     let place = folder.path().join("experiment");
     let save = |record: &Value, place: &std::path::Path| crate::results::save_run(record, place);
     save(&record, &place).unwrap();
-    record["results"]["manifest"]["run_id"] = json!("second");
+    record["results"]["manifest"]["run"]["completed_at"] = json!("second");
     let saved = save(&record, &place).unwrap();
     assert!(saved.model_archive.unwrap().is_file());
-    let index = std::fs::read_to_string(place.join("experiment.json")).unwrap();
-    assert!(index.contains("second"), "{index}");
+    let manifest = std::fs::read_to_string(place.join("results/manifest.json")).unwrap();
+    assert!(manifest.contains("second"), "{manifest}");
     let other = folder.path().join("photos");
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("a.txt"), "a").unwrap();
