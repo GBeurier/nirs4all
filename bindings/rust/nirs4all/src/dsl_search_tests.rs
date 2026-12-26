@@ -1093,6 +1093,52 @@ fn score_rows_choose_the_parameters_of_a_model_that_never_sees_them() {
     assert_eq!(predict(&record), predict(&fixed[best]));
     let notices = record["results"]["manifest"]["run"]["notices"].to_string();
     assert!(notices.contains("4 rows scored the trials"), "{notices}");
+
+    // The same rows in two datasets, and the test rows in a third one.
+    let part = |rows: std::ops::Range<usize>| {
+        let mut part = data.clone();
+        let of = &data["dataset"];
+        let cut = |values: &Value| json!(values.as_array().unwrap()[rows.clone()]);
+        let array = |all: &Value| {
+            let mut array = all.clone();
+            array["values"] = cut(&all["values"]);
+            array["shape"][0] = json!(rows.len());
+            array
+        };
+        for key in ["origin_ids", "fold_ids"] {
+            part[key] = cut(&data[key]);
+        }
+        let own = &mut part["dataset"];
+        for key in ["y", "partitions", "groups", "target_mask"] {
+            if of[key].is_object() {
+                own[key] = array(&of[key]);
+            }
+        }
+        own["partitions"]["values"] = json!(vec!["train"; rows.len()]);
+        own["sample_ids"] = cut(&of["sample_ids"]);
+        own["sources"][0]["sample_ids"] = own["sample_ids"].clone();
+        own["sources"][0]["array"] = array(&of["sources"][0]["array"]);
+        part
+    };
+    let parts = of_test(&data);
+    let tuning = json!({"sampler": "grid", "space": {"alpha": [0.125, 800.0]}});
+    let more = json!({"score_data": part(0..4), "test_data": part(parts..ids.len())});
+    let apart = tuned(&steps(1.0), &tuning, &part(4..parts), &more).unwrap();
+    assert_eq!(predict(&apart), predict(&record));
+    let error = run_with(steps(1.0), &part(4..parts), more).unwrap_err();
+    assert!(
+        error.contains("`score_data` scores the trials of `tuning`"),
+        "{error}"
+    );
+}
+
+/// The place of the first test row.
+fn of_test(data: &Value) -> usize {
+    let parts = data["dataset"]["partitions"]["values"].as_array().unwrap();
+    parts
+        .iter()
+        .position(|part| part == "test")
+        .unwrap_or(parts.len())
 }
 
 #[test]

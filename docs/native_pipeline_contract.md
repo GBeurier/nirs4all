@@ -222,6 +222,10 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   parameter of the model, as `alpha`. The results keep the written name.
 - `score_sample_ids` in `tuning` names the training rows that score the trials. No model
   learns from them, the final one included, and a notice of the run gives their number.
+- `score_data` beside `pipeline` is a dataset with these rows, when they are not in the first
+  one, and `test_data` is a dataset with test rows. Both have the sources of the first dataset
+  and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
+  only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
 - A retrain searches again on the new rows, with the same seed.
 - The browser engine refuses `tuning`. Each pipeline has one model: a stack is refused.
 

@@ -11,6 +11,8 @@ mod dsl_fold_file;
 mod dsl_groups;
 #[path = "dsl_metadata_filter.rs"]
 mod dsl_metadata_filter;
+#[path = "dsl_more_rows.rs"]
+mod dsl_more_rows;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]

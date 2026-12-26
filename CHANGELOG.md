@@ -6,6 +6,8 @@
   fold, fits its model once: the model of the fold is the final model. This holds when both fits read
   the same rows, parameters and seed, and `run.final_model_of_fold` of the manifest names the fold and
   the models. A model that uses the seed of its fit has a second fit, as before.
+- `score_data` of a request, in Python, JavaScript and MATLAB, is a dataset with the rows that score
+  the trials of `tuning`, and `test_data` is one with test rows. IO joins them to the dataset.
 - The steps of a host receive wavelengths and wavenumbers in nm. IO converts the units of an axis and
   edits the rows and the target of a dataset record.
 - An explanation can use `lime` and `occlusion`, with `lime_kernel_width` and `lime_ridge`, in every

@@ -57,7 +57,7 @@ export async function runPipeline(value, recipe, options = {}) {
     throw new TypeError('Provide exactly one pipeline or stack recipe');
   }
   const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
-  const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
+  const recordOf = (given) => io.dataset(typeof given?.toJSON === 'function' ? given.toJSON() : given).toJSON();
   const request = isStack ? { stack: recipe.stack } : { pipeline: recipe ?? null };
   if (options.operands !== undefined) request.operands = options.operands;
   if (options.folds !== undefined) request.folds = options.folds;
@@ -67,7 +67,8 @@ export async function runPipeline(value, recipe, options = {}) {
   if (options.checkpoint !== undefined) request.checkpoint = options.checkpoint;
   if (options.workspace !== undefined) request.workspace = options.workspace;
   // A rounded integer would train another recipe; dataset cells are real numbers.
-  const payload = exactJson(request, true).slice(0, -1) + ',"dataset":' + exactJson(record) + '}';
+  const payload = exactJson(request, true).slice(0, -1) + Object.entries({ dataset: value, score_data: options.scoreData, test_data: options.testData })
+    .filter(([, given]) => given !== undefined).map(([name, given]) => `,"${name}":${exactJson(recordOf(given))}`).join('') + '}';
   const native = await invoke('pipeline-run', payload, options, {
     source_id: options.sourceId ?? '', methods_library: library(options), run_id: options.runId ?? `run:pipeline:${crypto.randomUUID()}`,
     progress: options.progress && 'stderr',

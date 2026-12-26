@@ -827,6 +827,9 @@ fn fit_dsl_fields(
     run_id: &str,
     purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
+    let mut warnings = Vec::new();
+    let joined = super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+    let dataset = joined.as_ref().unwrap_or(dataset);
     let written = dataset;
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
@@ -848,7 +851,6 @@ fn fit_dsl_fields(
     input.pipeline = input.pipeline.without_charts();
     input.pipeline.charts = charts;
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
-    let mut warnings = Vec::new();
     let mut given = super::dsl_validation_rows::read(
         &needs,
         dataset,

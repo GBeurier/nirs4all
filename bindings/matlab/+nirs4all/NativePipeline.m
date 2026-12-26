@@ -49,6 +49,7 @@ classdef NativePipeline
             p = inputParser;
             addParameter(p, 'operands', []);
             addParameter(p, 'predictionNames', {});
+            addParameter(p, 'scoreData', []); addParameter(p, 'testData', []);
             addParameter(p, 'searchCheckpoint', '');
             addParameter(p, 'nJobs', []); addParameter(p, 'checkpoint', '');
             addParameter(p, 'workspace', '');
@@ -74,6 +75,12 @@ classdef NativePipeline
                 folds = options.folds;
                 if isstruct(folds), folds = num2cell(folds); end % one fold is still a list
                 record = [record ',"folds":' jsonencode(folds)];
+            end
+            if ~isempty(options.scoreData)
+                record = [record ',"score_data":' nirs4all.datasetJSON(options.scoreData)];
+            end
+            if ~isempty(options.testData)
+                record = [record ',"test_data":' nirs4all.datasetJSON(options.testData)];
             end
             if ~isempty(options.searchCheckpoint)
                 record = [record ',"search_checkpoint":' jsonencode(options.searchCheckpoint)];
