@@ -240,6 +240,13 @@ fn a_row_without_a_group_is_refused_in_training_and_in_prediction() {
         run(steps.clone(), &data).unwrap_err(),
         "`site`: 1 row(s) have no value",
     );
+    let mut other = data.clone();
+    let named = json!({"farm": SITES, "batch": vec![1; 12]});
+    other["dataset"]["metadata"] = named;
+    text(
+        run(steps.clone(), &other).unwrap_err(),
+        "no metadata column `site`; they have `batch`, `farm`",
+    );
     let without = super::data();
     text(
         run(steps, &without).unwrap_err(),
