@@ -20,7 +20,7 @@ pytestmark = pytest.mark.sklearn
 RECIPES = {
     "joined": [KFold(3), {"merge_sources": "concat"}, Ridge()],
     "by_source": [
-        KFold(3), {"branch": {"by_source": True, "steps": {"source_0": [StandardScaler()], "source_1": [MinMaxScaler()]}}},
+        KFold(3), {"branch": {"by_source": True, "steps": {"nir": [StandardScaler()], "snp": [MinMaxScaler()]}}},
         {"merge": {"sources": "concat"}}, Ridge(),
     ],
 }
@@ -77,22 +77,10 @@ def test_a_retraining_reads_the_sources_by_name(model: tuple[str, Path, str], tm
     np.testing.assert_allclose(np.ravel(predicted), _by_hand(recipe, 1, 2), atol=1e-4)
 
 
-def test_a_name_at_another_place_beside_an_unknown_one_is_refused(model: tuple[str, Path, str]) -> None:
-    with pytest.raises(ValueError, match=r"trained on the sources \['nir', 'snp'\], and the new data has \['mir', 'nir'\]"):
-        nirs4all.predict(model[1], _dataset(1, names=("mir", "nir")))
-
-
-def test_one_other_name_gives_a_warning(model: tuple[str, Path, str]) -> None:
-    with pytest.warns(UserWarning, match=r"the new data has \['nir', 'mir'\]. The sources are read by position"):
-        predicted = nirs4all.predict(model[1], _dataset(1, names=("nir", "mir"))).y_pred
-    np.testing.assert_allclose(np.ravel(predicted), _by_hand(model[0], 0, 1), atol=1e-4)
-
-
-@pytest.mark.parametrize("names", [(), ("test_x_0", "test_x_1")])
-@pytest.mark.filterwarnings("error:The model was trained on the sources")
-def test_data_without_names_of_its_own_is_read_by_position(model: tuple[str, Path, str], names: tuple[str, ...]) -> None:
-    predicted = nirs4all.predict(model[1], _dataset(1, names=names)).y_pred
-    np.testing.assert_allclose(np.ravel(predicted), _by_hand(model[0], 0, 1), atol=1e-4)
+@pytest.mark.parametrize("names", [("mir", "nir"), ("nir", "mir"), ()], ids=["moved", "other", "none"])
+def test_sources_without_the_names_of_the_model_are_refused(model: tuple[str, Path, str], names: tuple[str, ...]) -> None:
+    with pytest.raises(ValueError, match=r'reads the source "(nir|snp)", and the dataset has none with this name'):
+        nirs4all.predict(model[1], _dataset(1, names=names))
 
 
 def test_files_without_an_id_are_read_in_their_order(tmp_path: Path) -> None:

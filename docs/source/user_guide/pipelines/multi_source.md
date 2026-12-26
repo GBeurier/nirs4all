@@ -36,10 +36,9 @@ Row *i* of every file describes the same sample. The sources can have different
 numbers of features and different headers.
 
 In these two forms, the sources are named `source_0`, `source_1`, and so on, in
-the order of the list. With `DatasetConfigs.from_io`, you can also use the `id` of
-each source in the specification, and a saved model finds its sources by their `id`, in
-any order. An `id` such as `source_1` still means the second source, so choose other names.
-Without an `id`, give the sources in the order of the training.
+the order of the list, so give them in the order of the training when you predict. With
+`DatasetConfigs.from_io`, the name of a source is its `id` in the specification. Write this
+name in the recipe. A saved model then finds its sources by their names, in any order.
 
 (sources-aligned-by-sample)=
 ### From arrays aligned by sample

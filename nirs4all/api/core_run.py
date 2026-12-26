@@ -418,6 +418,8 @@ def _sources(data: SpectroDataset, parts: list[str], order: np.ndarray) -> tuple
     blocks = [data.x({"partition": part}, layout="2d", concat_source=False) for part in parts]
     blocks = [block if isinstance(block, list) else [block] for block in blocks]
     names = ["spectra"] if len(blocks[0]) == 1 else [f"source_{number}" for number in range(len(blocks[0]))]
+    if len(names) > 1 and len(data.source_ids) == len(names):  # A fitted model finds a source by the name that the user gave.
+        names = data.source_ids
     sources, units, coordinates = {}, {}, {}
     for number, name in enumerate(names):
         x = np.concatenate([np.asarray(block[number], dtype=float) for block in blocks])

@@ -1,4 +1,4 @@
-"""A recipe names a source by its id in the IO specification or by its position, with the same results."""
+"""A recipe names a source by its id in the IO specification."""
 
 from __future__ import annotations
 
@@ -19,22 +19,10 @@ from tests._core_reads import predict_stored
 
 pytestmark = pytest.mark.sklearn
 
-POSITIONS, IDS = ("source_0", "source_1"), ("nir", "snp")
 
-
-def _by_source(names: Any, first: list[Any], second: list[Any]) -> dict[str, Any]:
-    return {"branch": {"by_source": True, "steps": dict(zip(names, (first, second), strict=True))}}
-
-
-RECIPES = {
-    "stacked": lambda names: [KFold(3), _by_source(names, [StandardScaler(), Ridge()], [MinMaxScaler(), Ridge(3.0)]), {"merge": "predictions"}, {"model": Ridge()}],
-    "prepared": lambda names: [KFold(3), _by_source(names, [StandardScaler()], [MinMaxScaler()]), {"merge": {"sources": {"sources": list(names)}}}, Ridge()],
-    "merged": lambda names: [KFold(3), {"merge_sources": {"strategy": "concat", "sources": list(names)}}, Ridge()],
-    "branches": lambda names: [KFold(3), {"branch": {
-        "a": [_by_source(names, [StandardScaler()], [MinMaxScaler()]), {"merge": {"sources": "concat"}}, Ridge()],
-        "b": [_by_source(names, [MinMaxScaler()], [StandardScaler()]), {"merge": {"sources": "concat"}}, Ridge()],
-    }}],
-}
+def _recipe(names: tuple[str, str]) -> list[Any]:
+    lanes = dict(zip(names, ([StandardScaler(), Ridge()], [MinMaxScaler(), Ridge(3.0)]), strict=True))
+    return [KFold(3), {"branch": {"by_source": True, "steps": lanes}}, {"merge": "predictions"}, {"model": Ridge()}]
 
 
 def _dataset(folder: Path, seed: int) -> DatasetConfigs:
@@ -54,32 +42,15 @@ def _dataset(folder: Path, seed: int) -> DatasetConfigs:
     })
 
 
-def _rows(result: Any) -> list[Any]:
-    keys = ("config_name", "branch_name", "partition", "fold_id", "val_score", "y_pred")
-    return [[np.asarray(row[key]).tolist() if key == "y_pred" else row.get(key) for key in keys] for row in result.predictions.filter_predictions()]
+def test_a_recipe_reads_the_sources_by_their_id(tmp_path: Path) -> None:
+    data = _dataset(tmp_path / "data", 0).get_dataset_at(0)
+    named = nirs4all.run(_recipe(("nir", "snp")), data, workspace_path=tmp_path / "named", verbose=0)
+    data.source_ids = []
+    counted = nirs4all.run(_recipe(("source_0", "source_1")), data, workspace_path=tmp_path / "counted", verbose=0)
+    assert named.cv_best_score == counted.cv_best_score
 
 
-@pytest.mark.parametrize("recipe", RECIPES)
-def test_ids_and_positions_give_the_same_run_file_and_workspace(recipe: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    data, new = _dataset(tmp_path / "data", 0), _dataset(tmp_path / "new", 1)
-    outcomes = []
-    for names in (POSITIONS, IDS):
-        workspace, archive = tmp_path / names[0], tmp_path / f"{names[0]}.n4a"
-        with nirs4all.run(RECIPES[recipe](names), data, workspace_path=workspace, save_charts=False, verbose=0) as result:
-            rows, run_id = _rows(result), result.final["run_id"]
-            result.export(archive)
-        reopened = predict_stored(workspace, run_id, new).y_pred
-        from_file = nirs4all.predict(archive, new).y_pred
-        np.testing.assert_array_equal(reopened, from_file)
-        with nirs4all.retrain(archive, new, save_charts=False, verbose=0) as retrained:
-            assert not np.array_equal(_rows(retrained)[0][-1], rows[0][-1])
-            with zipfile.ZipFile(archive) as members:
-                outcomes.append((rows, np.asarray(from_file).tolist(), _rows(retrained), json.loads(members.read("train_pipeline.json"))))
-    assert outcomes[0] == outcomes[1]
-
-
-@pytest.mark.parametrize("names", [("nir", "typo"), ("nir", "source_0")], ids=["unknown", "twice"])
-def test_a_wrong_name_is_refused_with_the_accepted_names(names: tuple[str, str], tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"nir \(or source_0\), snp \(or source_1\)"):
-        nirs4all.run(RECIPES["stacked"](names), _dataset(tmp_path / "data", 0), workspace_path=tmp_path / "workspace", verbose=0)
+@pytest.mark.parametrize("names", [("nir", "typo"), ("source_0", "source_1")], ids=["unknown", "positions"])
+def test_a_wrong_name_is_refused_with_the_names_of_the_dataset(names: tuple[str, str], tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match='names of the branch must be the sources of the dataset; without steps: .*"snp"'):
+        nirs4all.run(_recipe(names), _dataset(tmp_path / "data", 0), workspace_path=tmp_path / "workspace", verbose=0)

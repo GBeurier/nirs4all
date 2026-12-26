@@ -744,9 +744,9 @@ libraries. These parts left it:
 - `nirs4all dataset validate` accepts `sources:` and `variations:` files that `run`
   accepts. It stopped with `Expected dict for train_x_params, got list`. It also
   warns about a key that a run ignores, such as a key with a typing error.
-- With `DatasetConfigs.from_io`, a recipe can name a source by its `id` in the specification
-  (`nir`, `snp`), in `by_source` branches and in merges of sources. `source_0` and `source_1`
-  still work and give the same results. A wrong name is refused with the accepted names.
+- With `DatasetConfigs.from_io`, the `id` of a source in the specification (`nir`, `snp`) is its
+  name in a `by_source` branch. `source_0` and `source_1` name the sources that have no `id`.
+  A wrong name is refused with the names of the dataset.
 
 - **Recheck a dataset with a mapping under `aggregation`**, such as `{"group_by": "sample_id", "method": "mean"}`.
   It had no effect, as in SDK 1.10.0: one example gave an RMSECV of 1.226 in place of 1.243. It is now refused.
@@ -1674,9 +1674,8 @@ refused now get a message that says what to write instead.
   another order.** A saved model held the positions of its sources only. New data with `snp`
   before `nir` gave wrong predictions without a message when the widths fit: up to 25.0 away
   in one example. With `DatasetConfigs.from_io`, the model now stores the `id` of each source.
-  `predict`, `explain` and `retrain` put the sources in the order of the training. When only
-  some names are the same, a warning says so, and a name at another place is refused. Arrays,
-  files without an `id`, and models saved before this version are read by position, as before.
+  `predict` and `retrain` find the sources by name, and refuse data that lacks one of them.
+  Arrays, files without an `id`, and models saved before this version are read by position, as before.
 - `predict` on another number of columns than the training data gives both numbers for every
   recipe, also after `feature_augmentation`, `concat_transform`, a stack or an `n4m` step. A
   model file of 1.10 gives them when its first step knows its number of columns.
