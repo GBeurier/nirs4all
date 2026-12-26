@@ -6,6 +6,21 @@
   in the branches of a branch without a merge, or in each source. They are the `other_refits` of a
   run. The variants of a choice have one for the best variant, or for the `top_k` best pipelines.
   `predict` and the file of the run use the model with the best validation score.
+- One model for each group trains when a fold has no training row of a group: the other rows give
+  the scores, the group has its final model, and a warning gives the number of rows that no fold
+  predicts. A recipe scored on fewer rows than another one on the same dataset is not ranked:
+  `rank_warning` of the rows of a ranking names it.
+- `models` of a result gives the final model of each model name, not only that of the best one.
+- `repetition` beside a dataset names the metadata column with the sample of each row. The training
+  rows without a name in it can be scans of one sample: they stay together in each fold, and a
+  warning counts them.
+- A classifier of several targets gives one list of class names for each target: `class_names` of
+  the rows, `classes` of a model, and `class_labels` beside the names in `labels` of a prediction.
+  With text classes, it gave numbers without their names.
+- `n_features` of a row is the number of columns that its model read, not that of the dataset. It is
+  null for a join of models, and for an average of folds that read different numbers of columns.
+- A PLS of scikit-learn that is asked for more components than its rows have gives a warning with the
+  number found and the fits. Its predictions can be very wrong, and nothing said so.
 - A model in each list of a branch by source, without a merge or with `merge: auto` as the last
   step, is one candidate for each source. The file of the winner reads its source alone: new rows
   need neither the other sources nor a dataset record, and one matrix is enough.
