@@ -8,7 +8,7 @@ import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, cross_val_score
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -176,6 +176,13 @@ def test_the_best_models_are_refitted(tmp_path):
     models = {"model": {"_or_": [Ridge(alpha=alpha) for alpha in (0.1, 1.0, 100.0)]}}
     result = nirs4all.run([KFold(3), models], (X, Y, PARTS), refit={"top_k": 2}, save_artifacts=False, results_path=tmp_path / "out")
     assert len(result.pipeline.refits) == 2
+    second = result.top(2)[1]
+    scores = {alpha: -cross_val_score(Ridge(alpha=alpha), X[:24], Y[:24], cv=KFold(3), scoring="neg_root_mean_squared_error").mean() for alpha in (0.1, 1.0, 100.0)}
+    expected = Ridge(alpha=sorted(scores, key=scores.__getitem__)[1]).fit(X[:24], Y[:24]).predict(X[:3])
+    for source in (second, result.export(tmp_path / "second.n4a", source=second)):
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(source, X[:3]).y_pred), expected, rtol=1e-8)
+    with pytest.raises(ValueError, match="has no final model of its own"):
+        result.export(tmp_path / "third.n4a", source=result.top(3)[2])
     (folder,) = (tmp_path / "out").iterdir()
     assert (folder / "model.n4a").exists()
     scores_only = nirs4all.run([KFold(3), models], (X, Y, PARTS), refit=None, results_path=tmp_path / "out", workspace_path=tmp_path / "ws")
@@ -197,11 +204,12 @@ def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():
     tuning = {
         "engine": "n4m", "sampler": "grid", "n_trials": 2, "metric": "rmse", "space": {"model.alpha": [0.1, 50.0]},
         "score_data": {"X": X[16:24], "y": Y[16:24], "metadata": {"site": ["a"] * 8}},
-        "winner": {"X": X[24:], "y_true": Y[24:], "score": 123.0},
+        "winner": {"X": X[24:], "y_true": Y[24:], "score": 123.0, "model_name": "Moisture"},
     }
     with pytest.warns(UserWarning, match="`winner` gives the score 123"):
         result = nirs4all.run([Ridge()], {"X": X[:16], "y": Y[:16], "metadata": [{"site": "b"}] * 16}, tuning=tuning, save_artifacts=False)
     assert isinstance(result, core_run.RunResult)
+    assert (result.best["model_name"], list(result.tuning_best_params)) == ("Moisture", ["model.alpha"])
     assert set(result.pipeline._record["results"]["manifest"]["run"]["samples"]["metadata"]["site"]) == {"a", "b", None}
 
 

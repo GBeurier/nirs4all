@@ -40,7 +40,9 @@ class Tuning:
         steps = estimator.steps if named else [("model", estimator)]
         self._names = {name for name, _ in steps} | {"model"}
         kept = [(name, step) for name, step in steps[:-1] if step != "passthrough" and not isinstance(step, _PassthroughTransformer)]
-        self.steps = [*({"name": name, "transform": step} for name, step in kept), {"name": steps[-1][0], "model": steps[-1][1]}]
+        shown = (self._options.get("winner") or {}).get("model_name") or (steps[-1][0] if named else None)
+        self._last = steps[-1][0]
+        self.steps = [*({"name": name, "transform": step} for name, step in kept), {"model": steps[-1][1]} | ({"name": shown} if shown else {})]
         self._winner_score: Any = None
         self._classifier = is_classifier(steps[-1][1])
         self._parts = self._rows(data, pipeline)
@@ -74,6 +76,8 @@ class Tuning:
         head, _, inner = name.strip().replace("__", ".").partition(".")
         if head not in self._names:
             return "model." + name.strip().replace(".", "__")
+        if head == self._last:  # The recipe language names the last model so, whatever its own name is.
+            head = "model"
         return f"{head}.{inner.replace('.', '__')}" if inner else head
 
     def options(self) -> dict[str, Any]:

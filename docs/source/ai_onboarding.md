@@ -423,6 +423,7 @@ Predictions.save_predictions_to_csv(
 bundle_path = result.export("exports/best_model.n4a")
 print(bundle_path)
 
+# With refit={"top_k": 3} in run, each of the three best pipelines has a final model.
 top3 = result.top(3, rank_metric="rmse")
 result.export("exports/runner_up.n4a", source=top3[1])
 ```

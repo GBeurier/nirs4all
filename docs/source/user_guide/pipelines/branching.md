@@ -111,8 +111,8 @@ The PLSRegression trains on:
 - Branch 0: SNV→PCA features
 - Branch 1: MSC→Detrend features
 
-Each branch gives its own model, and each of these models can be exported:
-`result.export(path, source=row)`. Put every other step inside the branches.
+Each branch gives its own model. The run refits the best one, or two of them with
+`refit={"top_k": 2}`, and `result.export(path, source=row)` writes the model of a row. Put every other step inside the branches.
 `run` refuses a preprocessing step between the branch and the model, and a second
 model.
 

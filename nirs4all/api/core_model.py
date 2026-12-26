@@ -41,10 +41,10 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline | None:
     if row["run_id"] not in RUNS:
         raise ValueError("The run of this row is closed. Pass the result, or the `.n4a` file that `result.export` writes.")
     run = RUNS[row["run_id"]]
-    kept = RunResult(run).final or {}
-    if any(row[name] != kept.get(name) for name in ("variant_id", "model_id")):
-        raise ValueError(f"The run keeps `{kept.get('model_name')}`, the model that it selected and refitted. Pass `result.best`, or run the recipe of `{row['model_name']}` alone.")
-    return run
+    final = RunResult(run).final or {}
+    if all(row[name] == final.get(name) for name in ("variant_id", "model_id")):
+        return run
+    return RunResult(run).model_of(row)
 
 
 def samples_used(model: NativePipeline, data: SpectroDataset) -> set[int] | None:
