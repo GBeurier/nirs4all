@@ -20,10 +20,16 @@ import numpy as np
 import sklearn
 from derive_metadata_scenarios import msc, pls, rmse, scale, snv
 from derive_registry_scenarios import record, source, spectra, write
+from sklearn.linear_model import Ridge
 
 PACK = Path(__file__).resolve().parents[1]
 # The scans of a sample are close: a mistake moves the RMSE by 3e-4 or more, and the tolerance is 1e-10.
 MARGIN = 2e-4
+PROVENANCE = {
+    "kind": "independent-reference",
+    "source": "tools/derive_source_scenarios.py: steps of each block in NumPy, model of scikit-learn",
+    "numpy": np.__version__, "scikit_learn": sklearn.__version__,
+}
 
 
 def predict(blocks, chains, y, rows, new):
@@ -85,17 +91,44 @@ class Case:
         wrong = {name: self.run(*other)["rmse"] for name, other in wrong.items()}
         assert all(abs(result["rmse"] - other) > MARGIN for other in wrong.values()), (path.name, result["rmse"], wrong)
         write(path, {
-            "provenance": {
-                "kind": "independent-reference",
-                "source": "tools/derive_source_scenarios.py: steps of each block in NumPy, model of scikit-learn",
-                "numpy": np.__version__, "scikit_learn": sklearn.__version__,
-            },
+            "provenance": PROVENANCE,
             "selection": {"ranked_scores": [result["rmse"]], "selected_patch": {}},
             "oof": result["oof"],
             "other_scores": wrong,
             "replay": {"sample_ids": self.new_ids, "values": result["replay"]},
         }, 1)
         print("   ", result["rmse"], wrong)
+
+
+def stack_present(case, blocks, chains, new):
+    """One PLS on each block, which learns from the rows that the block has, then a ridge on their
+    predictions. A row that the block lacks has the prediction 0 beside a column that says it."""
+    has = lambda table: ~np.isnan(table[:, 0])
+
+    def table(rows, asked):
+        columns = []
+        for block, chain, query in zip(blocks, chains, asked, strict=True):
+            kept, there = rows[has(block[rows])], has(query)
+            made = np.zeros(len(query))
+            made[there] = predict([block], [chain], case.y, kept, [query[there]])
+            columns += [made, there]
+        return np.column_stack(columns).astype(float)
+
+    def of(rows, asked, folds):
+        learned = np.zeros((len(case.y), 2 * len(blocks)))
+        for fit, out in folds:
+            learned[out] = table(fit, [block[out] for block in blocks])
+        return Ridge(0.5).fit(learned[rows], case.y[rows]).predict(table(rows, asked))
+
+    def halves(rows):
+        rows = np.array(sorted(rows, key=lambda row: case.ids[row]))
+        return [(rows[1 - k :: 2], rows[k::2]) for k in (0, 1)]
+
+    held, oof = case.folds[case.train], np.zeros(len(case.y))
+    declared = [(case.train[held != label], case.train[held == label]) for label in sorted(set(held))]
+    for fit, out in declared:
+        oof[out] = of(fit, [block[out] for block in blocks], halves(fit))
+    return oof[case.train], of(case.train, new, declared)
 
 
 def sources(data: Path, anchors: Path) -> None:
@@ -172,6 +205,19 @@ def sources(data: Path, anchors: Path) -> None:
     wrong = {"every_row_present": (blocks, chains, new), "mean_row": (filled[0], chains, filled[1])}
     case.anchor(anchors / "native.sources.missing_rows.json", partial, wrong)
     del case.predict
+
+    oof, replay = stack_present(case, *partial)
+    score = rmse(oof - case.y[case.train])
+    wrong = {"every_row_present": rmse(stack_present(case, blocks, chains, new)[0] - case.y[case.train])}
+    assert abs(score - wrong["every_row_present"]) > MARGIN
+    write(anchors / "native.merge.predictions.missing_rows.json", {
+        "provenance": PROVENANCE,
+        "selection": {"ranked_scores": [score], "selected_patch": {}},
+        "oof": dict(zip(case.ids[case.train].tolist(), oof.tolist(), strict=True)),
+        "other_scores": wrong,
+        "replay": {"sample_ids": new_ids, "values": replay.tolist()},
+    }, 1)
+    print("   ", score, wrong)
 
 
 def bands(data: Path, anchors: Path) -> None:

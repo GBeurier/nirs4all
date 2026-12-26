@@ -109,6 +109,22 @@ fn a_splitter_wins_over_the_folds_and_the_validation_rows_of_the_dataset() {
         [HELD_ROWS, folds].map(String::from).into()
     );
     assert_eq!(learned(&found), names(&TRAIN));
+    // The results number the rows of the dataset, with those that the run leaves out.
+    let mut labelled = given;
+    labelled["dataset"]["metadata"] = json!({"place": (0..12).collect::<Vec<_>>()});
+    let results = &run(split_ridge(), &labelled).unwrap()["results"];
+    for row in results["predictions"].as_array().unwrap() {
+        let rows = row["sample_indices"].as_array().unwrap().iter();
+        let rows = Vec::from_iter(rows.map(|row| row.as_u64().unwrap() as usize));
+        let named = rows.iter().map(|row| json!(name(*row)));
+        assert_eq!(row["sample_ids"], named.collect::<Value>());
+        assert_eq!(row["partition"] == "test", rows == TEST);
+    }
+    let places = &results["manifest"]["run"]["samples"]["metadata"]["place"];
+    for (row, place) in places.as_array().unwrap().iter().enumerate() {
+        let read = !HELD.contains(&row);
+        assert_eq!(*place, json!(read.then_some(row)));
+    }
     // Without test rows, they are the test rows.
     let found = run(split_ridge(), &with_folds(mixed(Some("val"), None))).unwrap();
     let plain = run(split_ridge(), &mixed(Some("test"), None)).unwrap();

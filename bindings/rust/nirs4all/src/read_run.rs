@@ -12,10 +12,49 @@ fn records(answer: &Value) -> Vec<&Value> {
     }
 }
 
+/// The classes of the final model of `run`, in the order of its probabilities: names, or numbers.
+/// A regression has none. A model of several targets gives one list for each.
+fn classes(run: &Value) -> Vec<Value> {
+    let package = &run["package"];
+    let output = package["output_bindings"]
+        .as_array()
+        .and_then(|all| all.last());
+    let names = output.and_then(|output| output["class_labels"].as_array());
+    let numbers = &package["template"]["campaign"]["metadata"]["class_values"];
+    let whole = |number: &Value| match number.as_f64() {
+        Some(value) if value.fract() == 0.0 && value.abs() < 2f64.powi(53) => json!(value as i64),
+        _ => number.clone(),
+    };
+    let of_target = |(target, names): (usize, &Value)| match names.as_array() {
+        Some(names) if !names.is_empty() => names.clone(),
+        _ => numbers[target]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(whole)
+            .collect(),
+    };
+    let targets = names.into_iter().flatten().enumerate().map(of_target);
+    let mut targets: Vec<Vec<Value>> = targets.collect();
+    match targets.len() {
+        0 => Vec::new(),
+        1 => targets.remove(0),
+        _ => targets.into_iter().map(Value::from).collect(),
+    }
+}
+
 /// The answer of [`read_results`] for `answer`, one run or several. `notes` also has the recipes
-/// that failed beside the others, in `failed`, and says it first in `warnings`.
+/// that failed beside the others, in `failed`, and says it first in `warnings`. `classes` are
+/// those of the final model.
 pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
     let records = records(answer);
+    if request["name"] == "classes" {
+        let found = match records.as_slice() {
+            [run] => classes(run),
+            _ => classes(&final_model(answer, None)?),
+        };
+        return Ok(vec![json!({ "classes": found })]);
+    }
     if records.iter().any(|run| run["results"].is_null()) {
         return Err(
             "only a run of a recipe in the DAG-ML DSL has results: write `schema` and `dsl`".into(),

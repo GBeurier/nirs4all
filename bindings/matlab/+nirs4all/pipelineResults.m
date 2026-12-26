@@ -3,7 +3,8 @@ function result = pipelineResults(object, name, request)
 %   NAME is 'top' (the best rows by the validation score, by default), 'best' (the selected
 %   model), 'query' (the rows with the values of 'filters'), 'report' (the table of the
 %   models), 'models' (the best row of each model name), 'notes' (the warnings, the notices
-%   and the failed recipes) or 'validate' (the scores that are not numbers).
+%   and the failed recipes), 'validate' (the scores that are not numbers) or 'classes' (the
+%   classes of the final model in the order of its probabilities: a cell array of names, or numbers).
 %   REQUEST is a struct with n, metric, partition, scope ('cv', 'folds' or 'refit'), group_by,
 %   ascending, aggregate, arrays, filters or naming.
 %   A row has its scores, params, best_params, rank_notice, and y_true, y_pred and y_proba by
@@ -25,6 +26,10 @@ switch name
         for part = fieldnames(result).', result.(part{1}) = shaped(result.(part{1})); end
     case 'validate'
         result = rows{1};
+    case 'classes'
+        result = rows{1}.classes;
+        if ischar(result), result = {result}; end
+        result = result(:).';
     case 'notes'
         result = rows{1};
         result.warnings = texts(result.warnings); result.notices = texts(result.notices);

@@ -198,7 +198,8 @@ impl MethodsPredictor {
             let operands = source_operands(&self.sources, &cohort.envelopes)?;
             self.store.bind_operands(operands)?;
         }
-        let provider = MethodsPortableReplayProvider::new(cohort.envelopes.clone(), cohort.inputs)?;
+        let provider = MethodsPortableReplayProvider::new(cohort.envelopes.clone(), cohort.inputs)?
+            .with_sources(&self.sources);
         let batch = PredictorBatch {
             request: &cohort.request,
             run_id,
@@ -300,7 +301,10 @@ pub fn execute_loaded_methods_portable_refit_replay_v3(
         inputs
             .map(|(key, rows)| (key.clone(), Arc::new(rows.clone())))
             .collect(),
-    )?;
+    )?
+    .with_sources(&SourceColumns::signed(
+        &input.package.outcome.effective_plan.campaign.metadata,
+    )?);
     let mut controllers = input.supplemental_controllers;
     register_methods(&mut controllers, input.runtime)?;
     for node in input.package.outcome.effective_plan.node_plans.values() {
@@ -328,9 +332,16 @@ pub(crate) struct MethodsPortableReplayProvider {
     inner: InMemoryDataProvider,
     inputs: BTreeMap<String, Arc<NumericView>>,
     cohort_sample_ids: BTreeMap<String, Vec<SampleId>>,
+    /// The sources whose columns stand side by side in each input.
+    sources: Vec<SourceColumns>,
 }
 
 impl MethodsPortableReplayProvider {
+    pub(crate) fn with_sources(mut self, sources: &[SourceColumns]) -> Self {
+        self.sources = sources.to_vec();
+        self
+    }
+
     pub(crate) fn new(
         envelopes: BTreeMap<String, ExternalDataPlanEnvelope>,
         inputs: BTreeMap<String, Arc<NumericView>>,
@@ -372,6 +383,7 @@ impl MethodsPortableReplayProvider {
             inner,
             inputs,
             cohort_sample_ids,
+            sources: Vec::new(),
         })
     }
 
@@ -436,6 +448,32 @@ impl RuntimeDataProvider for MethodsPortableReplayProvider {
         phase: Phase,
     ) -> Result<Option<dag_ml_core::data::PredictCohort>> {
         self.inner.predict_cohort(binding, phase)
+    }
+
+    /// The column of the presence of a source is its last one.
+    fn source_presence(
+        &self,
+        binding: &dag_ml_core::data::DataBinding,
+        _phase: Phase,
+        source: &str,
+    ) -> Result<Option<Vec<(SampleId, bool)>>> {
+        let key = data_binding_requirement_key(&binding.node_id, &binding.input_name);
+        let before = self.sources.iter().position(|one| one.name == source);
+        let (Some(rows), Some(place)) = (self.inputs.get(&key), before) else {
+            return Ok(None);
+        };
+        let read = &self.sources[..=place];
+        let column = read.iter().map(|one| one.columns).sum::<usize>();
+        let ids = self.cohort_sample_ids.get(&key).unwrap_or(&rows.sample_ids);
+        let places = Self::positions(rows, ids)?;
+        let places = places.unwrap_or_else(|| (0..ids.len()).collect());
+        let present = |row: usize| rows.x.values[row * rows.x.cols + column - 1] != 0.0;
+        let presence = ids.iter().zip(places);
+        Ok(Some(
+            presence
+                .map(|(id, row)| (id.clone(), present(row)))
+                .collect(),
+        ))
     }
 
     fn numeric_view_capability(&self) -> Result<()> {

@@ -50,6 +50,16 @@ test('the results of several recipes have their failures, parameters and notices
   assert.equal((await core.pipelineModel(all, all.runIds[0])).outcome.selected_variant_id, wanted.best_variant);
 });
 
+test('a run gives the classes of its final model', native, async (t) => {
+  quiet(t);
+  assert.deepEqual(await core.pipelineResults(await runs(), 'classes'), []);
+  const data = JSON.parse(await readFile(new URL('../../../conformance/scenarios/data/native_spectra_text_classes.json', import.meta.url), 'utf8'));
+  const model = { class: 'n4m:models.classification.pls_logistic', params: { n_components: 1 } };
+  const run = await core.pipelineModel(await core.runPipelines([{ dataset: data }], [{ schema: 'dag-ml.pipeline-dsl.v1', dsl: { id: 'classes', pipeline: [{ model }] } }]));
+  const names = [...new Set(data.dataset.y.values)];
+  assert.deepEqual((await core.pipelineResults(run, 'classes')).sort(), names.sort());
+});
+
 test('each final model predicts, and its record and its archive predict the same', native, async (t) => {
   quiet(t);
   const best = await bestModel(), second = await core.pipelineModel(await runs(), (await core.pipelineResults(await runs()))[1]);
