@@ -287,3 +287,20 @@ fn the_command_explains_an_archive() {
     assert_eq!(groups.len(), 3);
     assert_eq!(groups[2]["label"], "f6");
 }
+
+/// Columns without a name have the one of their position on the axis.
+#[test]
+fn a_group_is_named_by_its_wavelengths() {
+    let (mut data, record) = (data(), run(json!([step(RIDGE_STEP)]), &data()).unwrap());
+    let source = &mut data["dataset"]["sources"][0];
+    let axis = source["axes"][1].as_str().unwrap().to_owned();
+    source["feature_names"] = Value::Null;
+    source["axis_units"] = json!({&axis: "nm"});
+    source["axis_coordinates"] =
+        json!({&axis: [1100.0, 1102.5, 1105.0, 1107.5, 1110.0, 1112.5, 1115.0]});
+    let answer = explain(&record, &data, json!({"group_width": 4})).unwrap();
+    let labels = answer["groups"].as_array().unwrap().iter();
+    let labels = Vec::from_iter(labels.map(|group| &group["label"]));
+    assert_eq!(labels, ["1100–1107.5", "1110–1115"]);
+    assert_eq!(answer["axis"]["kind"], "wavelength");
+}

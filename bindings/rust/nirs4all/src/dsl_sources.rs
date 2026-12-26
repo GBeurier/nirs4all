@@ -245,7 +245,13 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
         }
         _ => name.to_owned(),
     };
-    columns.names = names.filter_map(Value::as_str).map(own).collect();
+    columns.names = match &columns.axis {
+        // Columns without a name have the one of their position.
+        Some(axis) if sources[0]["feature_names"].is_null() => {
+            axis.1.iter().map(f64::to_string).collect()
+        }
+        _ => names.filter_map(Value::as_str).map(own).collect(),
+    };
     let read = |value: &Value| value.clone();
     Ok(NewRows {
         sample_ids: serde_json::from_value(read(&raw["sample_ids"])).map_err(|e| e.to_string())?,

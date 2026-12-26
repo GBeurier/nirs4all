@@ -277,3 +277,37 @@ fn a_source_that_cannot_be_joined_is_refused() {
         "{error}"
     );
 }
+
+/// A scaler works column by column, so two sources have the values of the same columns in one
+/// source. A group of columns never joins two sources.
+#[test]
+fn an_explanation_reads_each_source() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (joined, apart) = (data(), two());
+    let explained = |data: &Value, options: Value| {
+        let model = fit(json!([{"class": SCALE}, ridge()]), data).unwrap();
+        let request = json!({"model": model, "dataset": data, "options": options});
+        crate::pipeline_workflow::explain_pipeline(&request, &library(), "explain").unwrap()
+    };
+    let flat = |answer: &Value| {
+        let rows: Vec<Vec<Vec<f64>>> =
+            serde_json::from_value(answer["attributions"].clone()).unwrap();
+        Vec::from_iter(rows.into_iter().flatten().flatten())
+    };
+    for method in ["linear", "permutation"] {
+        let one = explained(&joined, json!({"method": method}));
+        let several = explained(&apart, json!({"method": method}));
+        assert_eq!(several["rows"]["sample_ids"], one["rows"]["sample_ids"]);
+        let (one, several) = (flat(&one), flat(&several));
+        assert_eq!((one.len(), several.len()), (12 * 7, 12 * 7));
+        for (one, several) in one.iter().zip(&several) {
+            assert!((one - several).abs() < 1e-7, "{one} {several}");
+        }
+    }
+    let grouped = explained(&apart, json!({"group_width": 3}));
+    let ends = grouped["groups"].as_array().unwrap().iter();
+    let ends = Vec::from_iter(ends.map(|group| group["feature_end"].as_u64().unwrap()));
+    assert_eq!(ends, [3, 6, 7]);
+}
