@@ -5,7 +5,6 @@ import pytest
 from n4m import roles
 from sklearn.base import clone, is_classifier, is_regressor
 
-from nirs4all.operators.models.sklearn.fckpls import FCKPLS
 from nirs4all.operators.models.sklearn.oklmpls import OKLMPLS
 from nirs4all.operators.models.sklearn.tabpfn_nirs import TabPFNNIRSRegressor
 
@@ -15,7 +14,7 @@ from nirs4all.operators.models.sklearn.tabpfn_nirs import TabPFNNIRSRegressor
     roles.MBPLS(), roles.PLSRegression(solver="nipals", sparse_alpha=0.1), roles.LWPLS(n_neighbors=5),
     roles.RobustPLS(), roles.ExponentialPLS(), roles.KOPLS(), roles.KernelPLS(),
     roles.PLSRegression(solver="kernel_algorithm", kernel_variant="ikpls1"),
-    OKLMPLS(), FCKPLS(), TabPFNNIRSRegressor(),
+    OKLMPLS(), TabPFNNIRSRegressor(),
 ])
 def test_estimator_dispatch_and_clone_preserve_kind(model):
     classifier = isinstance(model, (roles.PLSDA, roles.OPLSDA))

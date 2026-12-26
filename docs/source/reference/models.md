@@ -231,11 +231,23 @@ Import these from `nirs4all.operators.models`.
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `OKLMPLS` | `n_components=5`, `featurizer=None` | Online Kernel Learning Machine PLS -- adaptive kernel PLS with pluggable featurizers |
-| `FCKPLS` | `n_components=10` | Fractional Convolution Kernel PLS |
 
 Available featurizers for `OKLMPLS`: `IdentityFeaturizer`, `PolynomialFeaturizer`, `RBFFeaturizer`.
 
-Available featurizers for `FCKPLS`: `FractionalConvFeaturizer`.
+A PLS on fractional convolutions, which 1.10 called `FCKPLS`, is a recipe of three steps:
+
+```python
+from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.preprocessing import StandardScaler
+
+pipeline = [
+    StandardScaler(),
+    # Five filters, from a smoothing (0) to a second derivative (2), on 15 points.
+    roles.FCKStaticTransformer(kernel_size=15, alphas=[0, 0.5, 1, 1.5, 2], sigmas=[1], sigma=2, mode="constant"),
+    {"model": PLSRegression(n_components=10)},
+]
+```
 
 ---
 
@@ -281,7 +293,7 @@ The number must be valid in every training fold, including internal CV.
 
 **Nonlinearity and locality.** In KernelPLS and KOPLS, the kernel `gamma`,
 degree and regularization assumptions influence the geometry. OKLMPLS uses a
-featurizer, FCKPLS uses fractional convolution features, and LWPLS fits a
+featurizer, and LWPLS fits a
 query-dependent local calibration. Local prediction can be substantially more
 expensive than a single global matrix multiplication. Check the fitted
 artifact's supported consumer profile before deploying such an estimator.
