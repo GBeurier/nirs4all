@@ -71,7 +71,7 @@ def _observe(result: Any) -> list[dict[str, Any]]:
             continue
         proba, labels = np.asarray(row["y_proba"], float), np.asarray(row["y_pred"], float).reshape(len(index), -1)
         rows.append({
-            "partition": row["partition"], "fold": str(row["fold_id"]), "index": index, "labels": labels,
+            "variant": row["variant_id"], "partition": row["partition"], "fold": str(row["fold_id"]), "index": index, "labels": labels,
             "values": proba.reshape(len(index), -1) if proba.size else labels, "has_values": bool(proba.size) or row["task_type"] == "regression", "truth": np.asarray(row["y_true"], float).reshape(len(index), -1),
             "scores": {name: row[f"{name}_score"] for name in ("train", "val", "test")},
         })
@@ -79,17 +79,18 @@ def _observe(result: Any) -> list[dict[str, Any]]:
 
 
 def _variants(rows: list[dict[str, Any]], folds: int) -> list[dict[tuple[str, str], dict[str, Any]]]:
-    """Group the rows by variant; each variant starts with the first row of a repeated key."""
-    groups: list[dict[tuple[str, str], dict[str, Any]]] = [{}]
+    """Group the rows by variant. The one that has the final model comes first."""
+    groups: dict[str, dict[tuple[str, str], dict[str, Any]]] = {row["variant"]: {} for row in rows if row["fold"] == "final"}
     for row in rows:
-        if row["fold"] == "final":
-            continue
-        key = (row["partition"], row["fold"])
-        if key in groups[-1]:
-            groups.append({})
-        groups[-1][key] = row
-    assert all(sum(p == "val" and f.removeprefix("fold").isdigit() for p, f in group) == folds for group in groups)
-    return groups
+        if row["fold"] != "final":
+            groups.setdefault(row["variant"], {})[row["partition"], row["fold"]] = row
+    assert all(sum(p == "val" and f.removeprefix("fold").isdigit() for p, f in group) == folds for group in groups.values())
+    return list(groups.values())
+
+
+def _of_training_rows(model: Predict) -> Predict:
+    """The final model of a stack reads predictions of models that did not see the row, so its training rows do too."""
+    return getattr(model, "of_training_rows", model)
 
 
 def _errors(
@@ -142,24 +143,24 @@ def _errors(
             same(group["val", fold], held, models[number], "validation")
             if abs(group["val", fold]["scores"]["val"] - scores[number]) > tol * 10:
                 bad.add("fold score")
-            for part, members in (("train", np.concatenate([train, train + copies]) if copies else train), ("test", test)):
+            for part, members, model in (("train", np.concatenate([train, train + copies]) if copies else train, _of_training_rows(models[number])), ("test", test, models[number])):
                 if (part, fold) in group:
-                    same(group[part, fold], members, models[number], part)
-                    if abs(group[part, fold]["scores"][part] - _score(task, y[members], models[number](members))) > tol * 10:
+                    same(group[part, fold], members, model, part)
+                    if abs(group[part, fold]["scores"][part] - _score(task, y[members], model(members))) > tol * 10:
                         bad.add(f"{part} score")
         if ("test", "avg") in group:
             average = _mean if group["test", "avg"]["has_values"] else _vote
             same(group["test", "avg"], test, lambda index, models=models, average=average: average([model(index) for model in models]), "test average")
     if left:
         bad.add("variants")
-    # The selected variant comes first. Exact ties follow the variant identifier, so any of the best candidates is valid.
+    # Exact ties follow the variant identifier, so any of the best candidates is valid.
     if sign * totals[matched[0]] > min(sign * total for total in totals) + 1e-12:
         bad.add("winner")
     refit = candidates[matched[0]](pool)
     for row in (row for row in rows if row["fold"] == "final"):
-        members = pool if row["partition"] == "train" else test
-        same(row, members, refit, f"refit {row['partition']}")
-        if abs(row["scores"][row["partition"]] - _score(task, y[members], refit(members))) > tol * 10:
+        members, model = (pool, _of_training_rows(refit)) if row["partition"] == "train" else (test, refit)
+        same(row, members, model, f"refit {row['partition']}")
+        if abs(row["scores"][row["partition"]] - _score(task, y[members], model(members))) > tol * 10:
             bad.add("refit score")
     return bad
 
@@ -341,12 +342,12 @@ def _tuned_fusion(case: dict[str, Any], result: Any, rows: list[dict[str, Any]])
     folds, _ = _group_folds(case)
     trials = result.searches[0]["trials"]
     for trial in trials:
-        fit = _early_fusion(case, trial["params"]["model.alpha"])
+        fit = _early_fusion(case, trial["params"]["model__alpha"])
         scores = [_score("regression", case["y"][held], fit(train)(held)) for train, held in folds]
         np.testing.assert_allclose(trial["score"], np.mean(scores), rtol=1e-8)
     best = min(trials, key=lambda trial: trial["score"])
-    assert result.tuning_best_params == best.params and result.tuning_best_value == best.value
-    return [_early_fusion(case, best["params"]["model.alpha"])]
+    assert result.tuning_best_params == best["params"] and result.tuning_best_value == best["score"]
+    return [_early_fusion(case, best["params"]["model__alpha"])]
 
 
 def _run_structural(case: dict[str, Any], workspace: Path, order: Rows | None = None, single: bool = False) -> Any:
@@ -378,8 +379,8 @@ def _structural_winner(case: dict[str, Any], result: Any, rows: list[dict[str, A
     folds, _ = _group_folds(case, "cba")
     recipes = []
     for trial in result.searches[0]["trials"]:
-        assert len(trial.params) == 1
-        options = [_recipe(case, trial.params, scaled) for scaled in (False, True)]
+        assert len(trial["params"]) == 1
+        options = [_recipe(case, trial["params"], scaled) for scaled in (False, True)]
         values = [np.mean([_score("regression", case["y"][held], fit(train)(held)) for train, held in folds]) for fit in options]
         nearest = int(np.argmin(np.abs(np.array(values) - trial["score"])))
         np.testing.assert_allclose(trial["score"], values[nearest], rtol=1e-6)
@@ -403,8 +404,8 @@ def _late_fusion(case: dict[str, Any]) -> Fit:
 
         def predict(index: Rows) -> np.ndarray:
             inputs = scaler.transform(block[index])
-            # Class labels by default; the policy for absent sources documents one probability column per class.
-            columns = model.predict_proba(inputs) if classes and masked else model.predict(inputs).reshape(len(index), -1)
+            # The two probabilities add to one, so the final model reads one of them, as in scikit-learn.
+            columns = model.predict_proba(inputs)[:, 1:] if classes else model.predict(inputs).reshape(len(index), -1)
             return np.hstack([np.where(mask[index, None], columns, 0.0), *([mask[index, None].astype(float)] if masked else [])])
 
         return predict
@@ -417,7 +418,13 @@ def _late_fusion(case: dict[str, Any]) -> Fit:
         nested = np.vstack([features(np.setdiff1d(train, rows), rows) for rows in held])
         rows = np.concatenate(held)
         meta = (LogisticRegression() if classes else Ridge(0.5)).fit(nested, y[rows])
-        return lambda index: meta.predict_proba(features(train, index)) if classes else meta.predict(features(train, index)).reshape(len(index), -1)
+        output = meta.predict_proba if classes else lambda inputs: meta.predict(inputs).reshape(len(inputs), -1)
+
+        def predict(index: Rows) -> np.ndarray:
+            return output(features(train, index))
+
+        predict.of_training_rows = lambda index: output(nested)[np.argsort(rows)][np.searchsorted(np.sort(rows), index)]
+        return predict
 
     return fit
 
@@ -796,11 +803,16 @@ def test_oracle_detects_deliberate_errors(name: str, tmp_path: Path) -> None:
         find(data, "test", "fold0")["values"] = find(data, "test", "fold1")["values"].copy()
 
     def reverse_variants(data: list[dict[str, Any]]) -> None:
-        held = [row for row in data if row["partition"] == "val"]
-        size = len(held) // 3
-        values = [row["values"].copy() for start in (2, 1, 0) for row in held[start * size:(start + 1) * size]]
-        for row, value in zip(held, values, strict=True):
-            row["values"] = value
+        best, *others = (group for group in _variants(data, len(folds)))
+        for key in best:
+            if key[0] == "val":
+                rows_of_key = [best[key], others[0][key], others[1][key]]
+                for row, value in zip(rows_of_key, [row["values"].copy() for row in reversed(rows_of_key)], strict=True):
+                    row["values"] = value
+
+    def drop_variant(data: list[dict[str, Any]]) -> None:
+        lost = next(row["variant"] for row in data if row["variant"] != find(data, "test", "final")["variant"])
+        data[:] = [row for row in data if row["variant"] != lost]
 
     alterations: dict[str, tuple[Callable[[list[dict[str, Any]]], Any], str]] = {
         "two validation rows exchanged": (lambda data: swap(find(data, "val", "fold0")), "validation"),
@@ -814,7 +826,7 @@ def test_oracle_detects_deliberate_errors(name: str, tmp_path: Path) -> None:
         "wrong target": (lambda data: find(data, "val", "fold0")["truth"].__iadd__(1), "validation targets"),
         "average without one fold": (lambda data: find(data, "test", "avg").__setitem__("values", find(data, "test", "fold0")["values"].copy()), "test average"),
         "losing variant selected": (reverse_variants, "winner"),
-        "variant missing": (lambda data: data.__delitem__(slice(-5, None)), "variants"),
+        "variant missing": (drop_variant, "variants"),
     }
     for label, (alter, wanted) in alterations.items():
         altered = copy.deepcopy(rows)
