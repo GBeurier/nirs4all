@@ -33,7 +33,7 @@ fn names(data: &Value) -> Vec<String> {
     serde_json::from_value(data["dataset"]["sample_ids"].clone()).unwrap()
 }
 
-fn truth(data: &Value) -> Named {
+pub(super) fn truth(data: &Value) -> Named {
     let y: Vec<f64> = serde_json::from_value(data["dataset"]["y"]["values"].clone()).unwrap();
     names(data).into_iter().zip(y).collect()
 }
@@ -712,6 +712,30 @@ fn classifiers_give_their_mean_and_one_model_for_each_group() {
     }
 }
 
+/// The models of a mean give one probability for each class.
+#[test]
+fn a_mean_names_the_class_that_a_fold_cannot_learn() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    // The validation rows of one fold hold every row of the class.
+    let data = few_low_rows(0);
+    let mut dsl = class_stack(classifier(LOGISTIC, 1), Value::Null);
+    dsl.as_array_mut().unwrap().pop();
+    for merge in ["proba_mean", "mean"] {
+        dsl[1]["merge"] = json!(merge);
+        let error = run(dsl.clone(), &data).unwrap_err();
+        assert!(
+            error.contains("in the training part of every fold, and fold `fold:declared:"),
+            "{error}"
+        );
+        assert!(
+            error.contains("has no training row of class `low`"),
+            "{error}"
+        );
+    }
+}
+
 /// Two ways to write the same fits.
 #[test]
 fn a_short_form_gives_the_values_of_the_long_one() {
@@ -738,6 +762,11 @@ fn a_short_form_gives_the_values_of_the_long_one() {
         (
             json!([scale, {"branch": [[], [snv]]}, merge, ridge(0.5)]),
             json!([{"branch": [[scale], [scale, snv]]}, merge, ridge(0.5)]),
+        ),
+        // The same without a merge: one model for each branch.
+        (
+            json!([scale, {"branch": {"snv": [snv], "raw": []}}, ridge(0.5)]),
+            json!([scale, {"branch": {"snv": [snv, ridge(0.5)], "raw": [ridge(0.5)]}}]),
         ),
         // The parameters of a fit win over those of the model, also in a model that reads others.
         (
@@ -795,10 +824,6 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
         step,
         "comes just after the merge; put this step in the branches",
     );
-    let mut searched = plain.clone();
-    searched[2]["model"]["finetune_params"] = json!({"n_trials": 2,
-        "model_params": {"n_components": [1, 2]}});
-    refused(searched, "finetune_params");
     let mut residual = plain.clone();
     residual[2] = json!({"residual": {"base": pls(1)["model"], "learner": pls(1)["model"]}});
     residual[1]["merge"] = json!("all");

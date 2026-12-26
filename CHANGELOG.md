@@ -2,6 +2,13 @@
 
 ## [0.11.0] - Unreleased
 
+- `explain` warns when the hidden columns make spectra that no row looks like, as after SNV or a
+  derivative: it gives the range of the predictions there and on the rows. The values are the same.
+- The notice of `auto_transfer_preproc` names the chosen steps, also when the choice is no step.
+- A warning gives each class that only test rows have, with the number of these rows. A notice counts
+  the copies of `sample_augmentation` and of `copy_of`, which train and are not scored.
+- Python: `save_recipe` writes the objects of a recipe in words, as a run does, or names the step
+  that has no words. `{"model": {"_or_": [...]}}` takes operators that stand for several steps.
 - `Resampler` and `SpliceCorrection` run on spectra whose axis has no declared unit: they read the
   positions in the names of the columns, and a notice says that their parameters are in the same
   unit. A method that needs a physical unit, such as `ToATR`, is refused as before.

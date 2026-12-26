@@ -224,11 +224,42 @@ impl Model<'_> {
     }
 }
 
-/// The predictions that Methods asks for, with the reason of a refusal in `refused`: the
-/// errors of Methods have a kind of their own.
+/// The lowest and the highest prediction of each output.
+type Range = Vec<(f64, f64)>;
+
+fn widen(range: &mut Range, predicted: &Matrix) {
+    range.resize(predicted.cols, (f64::INFINITY, f64::NEG_INFINITY));
+    for row in predicted.data.chunks(predicted.cols.max(1)) {
+        for ((low, high), value) in range.iter_mut().zip(row) {
+            (*low, *high) = (low.min(*value), high.max(*value));
+        }
+    }
+}
+
+/// Hiding a group makes spectra with steps at its ends. A model with a derivative can answer
+/// far from every row for them, which gives large values of opposite signs.
+fn unlike_rows(changed: (f64, f64), own: (f64, f64)) -> Option<String> {
+    let margin = (own.1 - own.0) / 2.0;
+    let far = changed.0 < own.0 - margin || changed.1 > own.1 + margin;
+    (margin > 0.0 && far).then(|| {
+        format!(
+            "hiding some columns makes spectra that look like none of your rows: the model predicts from {} to {} for them, and from {} to {} for your rows. Neighbouring groups can have large values of opposite signs: read them together, and compare with wider groups or another `baseline`",
+            rounded(changed.0), rounded(changed.1), rounded(own.0), rounded(own.1)
+        )
+    })
+}
+
+/// A number with three digits, for a sentence.
+fn rounded(value: f64) -> f64 {
+    format!("{value:.2e}").parse().unwrap_or(value)
+}
+
+/// The predictions that Methods asks for, whose range goes to `range`, with the reason of a
+/// refusal in `refused`: the errors of Methods have a kind of their own.
 fn answers<'a, 'm>(
     model: &'a mut Model<'m>,
     metadata: &'a Map<String, Value>,
+    range: &'a mut Range,
     refused: &'a mut Option<String>,
 ) -> impl FnMut(&Matrix) -> Result<Matrix, n4m::Error> + use<'a, 'm> {
     |batch| {
@@ -240,7 +271,10 @@ fn answers<'a, 'm>(
         };
         let predicted = model.predict(rows, metadata);
         predicted
-            .map(|predicted| predicted.values)
+            .map(|predicted| {
+                widen(range, &predicted.values);
+                predicted.values
+            })
             .map_err(|message| {
                 *refused = Some(message.clone());
                 n4m::Error {
@@ -456,7 +490,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             table(&background_x, columns).as_ref(),
             AFFINE_TOLERANCE,
             ShapOptions::default().max_batch_rows,
-            answers(&mut model, &parts[0].0, &mut refused),
+            answers(&mut model, &parts[0].0, &mut Range::new(), &mut refused),
         );
         affine = form.map_err(|error| refused.unwrap_or(error.message))?;
     }
@@ -518,6 +552,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let mut expected = vec![0.0; explained.len() * outputs];
     let mut prediction = expected.clone();
     let mut kind = "";
+    let (mut changed, mut own_range) = (Range::new(), Range::new());
     for (metadata, positions) in &parts {
         let own = positions
             .iter()
@@ -542,6 +577,8 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
                 prediction: answer.predictions,
             }
         } else {
+            let known = model.predict(numbers(&background_x), metadata)?;
+            widen(&mut own_range, &known.values);
             sampled(
                 &mut model,
                 &context,
@@ -552,9 +589,11 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
                 method,
                 &options,
                 outputs,
+                &mut changed,
             )?
         };
         kind = answer.kind;
+        widen(&mut own_range, &answer.prediction);
         for (from, to) in positions.iter().enumerate() {
             let copy = |target: &mut [f64], source: &[f64], width: usize| {
                 target[to * width..(to + 1) * width]
@@ -589,6 +628,9 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             ));
         }
     };
+    if let Some(changed) = changed.get(output).filter(|_| shown.space == "target") {
+        warnings.extend(unlike_rows(*changed, own_range[output]));
+    }
     let names = options
         .feature_names
         .as_ref()
@@ -752,6 +794,7 @@ fn sampled(
     method: Method,
     options: &Options,
     outputs: usize,
+    range: &mut Range,
 ) -> Result<Attributed, String> {
     let method = method.sampled().unwrap_or_default();
     let kind = match method {
@@ -798,7 +841,7 @@ fn sampled(
         background,
         grouping,
         settings,
-        answers(model, metadata, &mut refused),
+        answers(model, metadata, range, &mut refused),
     );
     let answer = answer.map_err(|error| refused.unwrap_or(error.message))?;
     Ok(Attributed {

@@ -94,9 +94,36 @@ def _expanded(value: Any) -> list[Any]:
     """The steps, each operator that stands for several steps replaced by them."""
     steps: list[Any] = []
     for step in value:
-        operator = _writer(step)
-        steps = [*steps, step] if operator is None else operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
+        choices = _written_choices(step)
+        steps = _with_step(steps, step) if choices is None else _with_choices(steps, *choices)
     return steps
+
+
+def _with_step(steps: list[Any], step: Any) -> list[Any]:
+    operator = _writer(step)
+    return [*steps, step] if operator is None else operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
+
+
+def _written_choices(step: Any) -> tuple[Mapping[str, Any], list[Any]] | None:
+    """The generator `_or_` of a step or of its `model`, and its choices as steps, when one of them stands for several steps."""
+    options = step.get("model", step) if isinstance(step, Mapping) else None
+    choices = options.get("_or_") if isinstance(options, Mapping) else None
+    if not isinstance(choices, list):
+        return None
+    if options is not step:
+        choices = [{**step, "model": choice} for choice in choices]
+    return (options, choices) if any(map(_writer, choices)) else None
+
+
+def _with_choices(steps: list[Any], generator: Mapping[str, Any], choices: list[Any]) -> list[Any]:
+    """The steps, then one choice between what each of these steps stands for. A merge of predictions goes with the model that reads it."""
+    written = [[*steps, *choice] if isinstance(choice, list) else _with_step(steps, choice) for choice in choices]
+    shared = 0
+    while shared < len(steps) and all(len(one) > shared and one[shared] is steps[shared] for one in written):
+        shared += 1
+    if shared and isinstance(steps[shared - 1], Mapping) and "prediction" in str(steps[shared - 1].get("merge", "")):
+        shared -= 1
+    return [*steps[:shared], {**generator, "_or_": [one[shared:] for one in written]}]
 
 
 def n4m_reference(value: Any) -> Any:

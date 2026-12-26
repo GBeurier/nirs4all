@@ -84,6 +84,7 @@ struct Catalog {
     task: TrainingTask,
     /// A classifier learns from the class probabilities of others.
     stacks_classes: bool,
+    averages_classes: bool,
     /// A regressor predicts one of two classes.
     nearest_class: bool,
 }
@@ -146,6 +147,7 @@ impl Catalog {
             controllers,
             task,
             stacks_classes: needs.stacks && classes,
+            averages_classes: needs.averages && classes,
             nearest_class,
         })
     }
@@ -561,14 +563,19 @@ fn write_searched(
     Ok(())
 }
 
-/// Refuse, before any fit, copies that the data or the next steps do not allow.
+const COPIES_TRAIN: &str = "A copy trains where its row trains, and no score counts it";
+
+/// Refuse, before any fit, copies that the data or the next steps do not allow, and count the
+/// others for the user.
 fn check_augmentations(
     graph: &GraphSpec,
     catalog: &Catalog,
     facts: &NativeLinearPipelineFacts,
     weigh_units: bool,
+    notices: &mut Vec<String>,
 ) -> Result<Vec<String>, RunError> {
     let mut warnings = Vec::new();
+    let rows = facts.relations.records.len();
     for node in &graph.nodes {
         let step = SampleAugmentation::of(&node.params).map_err(|e| e.to_string())?;
         let Some(step) = step else { continue };
@@ -591,6 +598,15 @@ fn check_augmentations(
         if weigh_units && step.balance.is_some() {
             return Err(refused("`balance` makes copies so that some rows count more, and each independent unit counts once, whatever its copies: use `count`, or leave `independent_unit_ids` out").into());
         }
+        let copies = match (&step.balance, step.count.unwrap_or(1)) {
+            (Some(by), _) => format!("copies that balance `{by}`"),
+            (None, 1) => format!("1 copy of each of the {rows} training rows"),
+            (None, count) => format!("{count} copies of each of the {rows} training rows"),
+        };
+        notices.push(format!(
+            "sample_augmentation, step {}: adds {copies}. {COPIES_TRAIN}",
+            step.step + 1
+        ));
         let regression = catalog.task == TrainingTask::Regression;
         match step.balance.as_deref() {
             Some("y") if facts.target_names.len() != 1 => {
@@ -1141,6 +1157,9 @@ fn fit_dsl_fields(
         }
         if let (true, [target]) = (catalog.stacks_classes, targets) {
             data.sample_classes = provider.classes(target)?;
+        } else if let (true, [target]) = (catalog.averages_classes, targets) {
+            // A mean trains without the rows that have no class.
+            data.sample_classes = provider.classes(target).unwrap_or_default();
         }
         compile_training_request_with_charts(
             &input.pipeline,
@@ -1244,7 +1263,13 @@ fn fit_dsl_fields(
         &catalog,
         &facts,
         operators.weigh_units,
+        &mut notices,
     )?);
+    let copies = provider.operands.copies.len();
+    if copies > 0 {
+        let what = ["copies of training rows", "copy of a training row"][usize::from(copies == 1)];
+        notices.push(format!("the dataset has {copies} {what}. {COPIES_TRAIN}"));
+    }
     check_probabilities(&request, &catalog)?;
     notices.extend(super::dsl_sources::positions_without_unit(
         &request.graph,
@@ -1297,8 +1322,8 @@ fn fit_dsl_fields(
     metadata.insert(crate::run_result::RANDOM_STATE.into(), random_state);
     if let Some(transfer) = transfer {
         notices.push(format!(
-            "`auto_transfer_preproc` chose its steps from the spectra of the training rows and of the {} test rows, without any target",
-            transfer.record["n_test"]
+            "`auto_transfer_preproc` chose {} from the spectra of the training rows and of the {} test rows, without any target",
+            transfer.chosen, transfer.record["n_test"]
         ));
         metadata.insert(crate::run_result::TRANSFER_CHOICE.into(), transfer.record);
     }
