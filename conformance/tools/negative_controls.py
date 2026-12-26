@@ -670,7 +670,7 @@ CONTROLS = [
     ("native.ridge.candidates", "Unexpected refusal", c_refusal, ["outcome.run"]),
     ("portable.pls.range_sweep", "Portable split order changed", c_split_order, ["split.train"]),
     ("portable.pls.range_sweep", "Wrong winner, prediction + 1e-6", c_winner, ["selection.winner", "variants[2].values"]),
-    ("native.pending.merge_all", "Pending gap silently closed", c_gap_closed, ["pending.refusal"]),
+    ("native.pending.rep_to_pp", "Pending gap silently closed", c_gap_closed, ["pending.refusal"]),
     ("portable.ks.snv_ks_scaler_pls3", "Declared IDs rotated", c_rotate_ids, ["identities.sample_ids", "split.train"]),
     ("portable.ks.snv_ks_scaler_pls3_validation_labels", "Validation target + 1e-6", c_targets, ["split.targets"]),
     ("portable.ks.snv_ks_pls10", "Split geometry prefix dropped", c_splitter, ["portable.splitter"]),

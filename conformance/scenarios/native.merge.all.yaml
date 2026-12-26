@@ -1,0 +1,32 @@
+schema: nirs4all.test-scenario.v0
+id: native.merge.all
+title: "A model that learns from the features of two branches and from their predictions"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_stack_scenarios.py"
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        snv: [{class: "n4m:preprocessing.scatter.snv"}, {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 3, solver: nipals, scale_x: true, scale_y: true}}}]
+        msc: [{class: "n4m:preprocessing.scatter.msc"}, {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}]
+    - {merge: all}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}}
+# The columns are the SNV spectra, the MSC spectra, then one prediction for each branch.
+expect:
+  outcome: run
+  anchor: anchors/native.merge.all.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

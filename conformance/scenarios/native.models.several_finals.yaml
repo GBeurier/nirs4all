@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.models.several_finals
+title: "A model and a stack that reads two others by name: each one has its rank, and the best one is refitted"
+families: [T02, T05]
+origin:
+  kind: new
+  ref: "tools/derive_stack_scenarios.py"
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 1, solver: nipals, scale_x: true, scale_y: true}}, name: small}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}, name: middle}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 3, solver: nipals, scale_x: true, scale_y: true}}, name: large}
+    - {merge: {predictions: [{select: [small, large]}]}}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}}
+# No later step reads `middle`: it is a final model, as the stack is.
+expect:
+  outcome: run
+  anchor: anchors/native.models.several_finals.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

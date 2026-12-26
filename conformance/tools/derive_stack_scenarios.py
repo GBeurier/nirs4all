@@ -139,10 +139,27 @@ def pls(n):
 
 
 class Stack:
-    """The final model learns from what the branches say of rows that they did not see."""
+    """The final model learns from what the branches say of rows that they did not see.
 
-    def __init__(self, branches, final):
-        self.branches, self.final = branches, final
+    `features` are steps whose output the final model also reads, before the predictions. With
+    `best`, it reads the branch model with the smallest error on the inner folds, then the rest."""
+
+    def __init__(self, branches, final, features=(), best=0):
+        self.branches, self.final, self.features, self.best = branches, final, features, best
+
+
+class Mean:
+    """The mean of what several models give: numbers, or the probabilities of the classes."""
+
+    def __init__(self, models):
+        self.models = models
+
+
+class BySite:
+    """One model for each site, fitted on the rows of the site alone."""
+
+    def __init__(self, model, sites, new_sites):
+        self.model, self.sites, self.new_sites = model, sites, new_sites
 
 
 class Case:
@@ -168,6 +185,17 @@ class Case:
 
     def output(self, model, rows, new, inner, folds=None):
         """What one branch, or the whole recipe, gives for `new`: probabilities or numbers."""
+        if isinstance(model, Mean):
+            return np.mean([self.output(part, rows, new, inner, folds) for part in model.models], axis=0)
+        if isinstance(model, BySite):
+            held = {tuple(row): site for row, site in zip(self.x, model.sites, strict=True)}
+            asked = model.new_sites if len(new) == len(model.new_sites) else np.array([held[tuple(row)] for row in new])
+            out = np.empty((len(new), len(np.unique(self.y[self.train]))))
+            for site in np.unique(asked):
+                own = rows[model.sites[rows] == site]
+                assert len(np.unique(self.y[own])) == out.shape[1], "each site has every class"
+                out[asked == site] = self.output(model.model, own, new[asked == site], inner)
+            return out
         if not isinstance(model, Stack):
             fitted = clone(model).fit(self.x[rows], self.y[rows])
             return fitted.predict_proba(new) if self.text else fitted.predict(new).reshape(len(new), 1)
@@ -180,8 +208,15 @@ class Case:
         held = {}
         for fit, out in folds or inner(rows):
             held.update(zip(out, table(fit, self.x[out]), strict=True))
-        final = clone(model.final).fit(np.array([held[row] for row in rows]), self.y[rows])
-        new = table(rows, new, folds)
+        held, predicted = np.array([held[row] for row in rows]), table(rows, new, folds)
+        if model.best:
+            errors = np.square(held[:, : model.best] - self.y[rows, None]).sum(0)
+            keep = [int(errors.argmin()), *range(model.best, held.shape[1])]
+            held, predicted = held[:, keep], predicted[:, keep]
+        steps = [clone(step).fit(self.x[rows]) for step in model.features]
+        held = np.hstack([*(step.transform(self.x[rows]) for step in steps), held])
+        new = np.hstack([*(step.transform(new) for step in steps), predicted])
+        final = clone(model.final).fit(held, self.y[rows])
         return final.predict_proba(new) if self.text else final.predict(new).reshape(len(new), 1)
 
     def scikit_learn(self, stack, new):
@@ -190,7 +225,7 @@ class Case:
         folds = [([place[r] for r in fit], [place[r] for r in out]) for fit, out in self.declared()]
         kind, options = (StackingClassifier, {"stack_method": "predict_proba"}) if self.text else (StackingRegressor, {})
         named = [(f"branch{i}", branch) for i, branch in enumerate(stack.branches)]
-        fitted = kind(named, stack.final, cv=folds, **options).fit(self.x[self.train], self.y[self.train])
+        fitted = kind(named, stack.final, cv=folds, passthrough=bool(stack.features), **options).fit(self.x[self.train], self.y[self.train])
         return fitted.predict_proba(new) if self.text else fitted.predict(new).reshape(len(new), 1)
 
     def run(self, stack, new, inner=None):
@@ -208,16 +243,15 @@ class Case:
         return float(np.sqrt(np.mean(np.square(held[:, 0] - truth))))
 
 
-def anchor(path, data, query, stack, inside=None):
-    """`inside` is the stack of one level that is compared with scikit-learn, by default `stack`."""
-    case, new = Case(data), np.array(query["x"])
-    held, replay = case.run(stack, new)
-    leak = case.score(case.run(stack, new, lambda rows: [(rows, rows)])[0])
-    score = case.score(held)
-    assert abs(score - leak) > MARGIN, (path.name, score, leak)
-    single = inside or stack
-    gap = float(np.abs(case.scikit_learn(single, new) - case.run(single, new)[1]).max())
-    assert gap < 1e-9, (path.name, gap)
+class AsIs(TransformerMixin, BaseEstimator):
+    def fit(self, x, y=None):
+        return self
+
+    def transform(self, x):
+        return x
+
+
+def write_anchor(path, case, query, ranked, held, replay, wrong):
     names = case.ids[case.train].tolist()
 
     def values(output):
@@ -230,16 +264,47 @@ def anchor(path, data, query, stack, inside=None):
             "numpy": np.__version__, "scikit_learn": sklearn.__version__,
         },
         **({"names": np.unique(case.y[case.train]).tolist()} if case.text else {}),
-        "selection": {"ranked_scores": [score]},
+        "selection": {"ranked_scores": ranked},
         "oof": dict(zip(names, values(held), strict=True)),
         **({"probabilities": dict(zip(names, held.tolist(), strict=True))} if case.text else {}),
-        "other_scores": {"learns_from_rows_that_the_branches_trained_on": leak},
+        **({"other_scores": wrong} if wrong else {}),
         "replay": {
             "sample_ids": query["sample_ids"], "values": values(replay),
             **({"probabilities": dict(zip(query["sample_ids"], replay.tolist(), strict=True))} if case.text else {}),
         },
     }, 1)
-    print("   ", score, leak, "scikit-learn", gap)
+
+
+def anchor(path, data, query, stack, inside=None, others=None):
+    """`inside` is the stack of one level that is compared with scikit-learn, by default `stack`.
+    `others` are recipes that must give another score."""
+    case, new = Case(data), np.array(query["x"])
+    held, replay = case.run(stack, new)
+    leak = case.score(case.run(stack, new, lambda rows: [(rows, rows)])[0])
+    score = case.score(held)
+    assert abs(score - leak) > MARGIN, (path.name, score, leak)
+    single = inside or stack
+    gap = float(np.abs(case.scikit_learn(single, new) - case.run(single, new)[1]).max())
+    assert gap < 1e-9, (path.name, gap)
+    wrong = {key: case.score(case.run(other, new)[0]) for key, other in (others or {}).items()}
+    assert all(abs(score - other) > MARGIN for other in wrong.values()), (path.name, score, wrong)
+    write_anchor(path, case, query, [score], held, replay, {"learns_from_rows_that_the_branches_trained_on": leak, **wrong})
+    print("   ", path.name, score, leak, wrong, "scikit-learn", gap)
+
+
+def plain_anchor(path, data, query, models, others=None):
+    """Recipes that end in models without a stack, ranked by their score. The best one is refitted."""
+    case, new = Case(data), np.array(query["x"])
+    runs = [case.run(model, new) for model in models]
+    scores = [case.score(held) for held, _ in runs]
+    order = np.argsort(scores, kind="stable")[:: -1 if case.text else 1]
+    ranked = [scores[at] for at in order]
+    assert len(ranked) < 2 or abs(ranked[0] - ranked[1]) > MARGIN, (path.name, ranked)
+    held, replay = runs[order[0]]
+    wrong = {key: case.score(case.run(model, new)[0]) for key, model in (others or {}).items()}
+    assert all(abs(ranked[0] - other) > MARGIN for other in wrong.values()), (path.name, ranked, wrong)
+    write_anchor(path, case, query, ranked, held, replay, wrong)
+    print("   ", path.name, ranked, wrong)
 
 
 def main() -> None:
@@ -260,6 +325,27 @@ def main() -> None:
     inside = Stack([make_pipeline(Snv(), pls(1)), make_pipeline(Msc(), pls(2))], Ridge(0.5))
     nested = Stack([inside, make_pipeline(Msc(), pls(2))], Ridge(0.5))
     anchor(out / "anchors" / "native.merge.predictions.nested.json", read("native_spectra_40x28.json"), query, nested, inside)
+
+    spectra = read("native_spectra_40x28.json")
+    three = [make_pipeline(Snv(), pls(1)), make_pipeline(Snv(), pls(3)), make_pipeline(Msc(), pls(2))]
+    ends = [three[1], three[2]]
+    one_level = Stack(ends, Ridge(0.5), [AsIs()])
+    anchor(out / "anchors" / "native.merge.all.json", spectra, query, Stack(ends, Ridge(0.5), [Snv(), Msc()]), one_level,
+           {"predictions_only": Stack(ends, Ridge(0.5)), "features_before_the_branch": one_level})
+    anchor(out / "anchors" / "native.merge.predictions.selectors.json", spectra, query, Stack(three, Ridge(0.5), best=2),
+           Stack(three, Ridge(0.5)), {"every_model": Stack(three, Ridge(0.5)), "first_model": Stack(three[::2], Ridge(0.5))})
+    small, middle, large = (make_pipeline(Snv(), pls(n)) for n in (1, 2, 3))
+    plain_anchor(out / "anchors" / "native.models.several_finals.json", spectra, query, [middle, Stack([small, large], Ridge(0.5))])
+    votes = [make_pipeline(Snv(), logistic(1)), make_pipeline(Msc(), logistic(2))]
+    plain_anchor(out / "anchors" / "native.merge.proba_mean.json", data, query, [Mean(votes)], {"first_branch": votes[0], "second_branch": votes[1]})
+    sites, asked = read("native_sites_40x28.json"), read("native_sites_40x28.query.json")
+    numbers, site = np.array(sites["dataset"]["y"]["values"]), np.array(sites["dataset"]["metadata"]["site"])
+    middle = {name: np.median(numbers[site == name]) for name in np.unique(site)}
+    classes = ["low" if number < middle[name] else "high" for number, name in zip(numbers, site, strict=True)]
+    sites["dataset"] |= {"task_type": "classification", "y": {"dtype": "<U4", "shape": [len(classes)], "values": classes}}
+    write(out / "data" / "native_sites_40x28.classes.json", sites)
+    plain_anchor(out / "anchors" / "native.models.by_metadata.classes.json", sites, asked,
+                 [BySite(logistic(1), site, np.array(asked["metadata"]["site"]))], {"one_model_for_all_rows": logistic(1)})
 
 
 if __name__ == "__main__":
