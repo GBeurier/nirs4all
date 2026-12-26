@@ -327,6 +327,10 @@ def main() -> None:
     anchor(out / "anchors" / "native.merge.predictions.nested.json", read("native_spectra_40x28.json"), query, nested, inside)
 
     spectra = read("native_spectra_40x28.json")
+    one, two, four = (make_pipeline(Msc(), pls(n)) for n in (1, 2, 4))
+    first = Stack([one, two], Ridge(0.5))
+    anchor(out / "anchors" / "native.stack.two_levels.json", spectra, query, Stack([one, two, four, first], Ridge(0.1)), first,
+           others={"without_the_first_stack": Stack([one, two, four], Ridge(0.1))})
     three = [make_pipeline(Snv(), pls(1)), make_pipeline(Snv(), pls(3)), make_pipeline(Msc(), pls(2))]
     ends = [three[1], three[2]]
     one_level = Stack(ends, Ridge(0.5), [AsIs()])
