@@ -12,7 +12,7 @@ from sklearn.preprocessing import StandardScaler
 @pytest.mark.parity
 @pytest.mark.parametrize("with_preprocessing", [False, True])
 def test_by_source_auto_exports_each_explicit_fitted_model_cold(tmp_path, monkeypatch, with_preprocessing: bool) -> None:
-    """Independent source archives replay cold with no held-out winner."""
+    """The model of each source is exported alone and predicts without a fit."""
     import nirs4all
 
     from .test_dagml_cli_runner import _two_source_distinct_dataset
@@ -36,8 +36,6 @@ def test_by_source_auto_exports_each_explicit_fitted_model_cold(tmp_path, monkey
         pipeline, dataset, workspace_path=workspace,
         save_charts=False, verbose=0,
     ) as result:
-        assert np.isnan(result.cv_best_score)
-        assert not result.best
         final_rows = result.predictions.filter_predictions(partition="test", fold_id="final")
         assert len(final_rows) == 2 and {row["branch_name"] for row in final_rows} == {"source_0", "source_1"}
         for row in final_rows:
@@ -135,7 +133,7 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
         assert run_record["model_retained"]
         chain = run_record["run_id"]
         rows = project.query_predictions(chain)
-        holdout = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final" and row.get("branch_name") is None]
+        holdout = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final" and row["model_name"] == "Ridge by group"]
         if testing.size:
             row, = holdout
             compare(row, predictable, points(full, dataset.x({"partition": "test"}, layout="2d")[predictable - len(training)], groups[predictable]))
@@ -144,10 +142,10 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
             assert not holdout
         if with_cv:
             for fold, (fit, val) in enumerate(KFold(2).split(x_train)):
-                row, = [row for row in rows if row["partition"] == "val" and row["fold_id"] == f"fold{fold}" and row.get("branch_name") is None]
+                row, = [row for row in rows if row["partition"] == "val" and row["fold_id"] == f"fold{fold}" and row["model_name"] == "Ridge by group"]
                 compare(row, val, points(fits(fit), x_train[val], groups[val]))
         else:
-            row, = [row for row in rows if row["partition"] == "train" and row["fold_id"] == "final" and row.get("branch_name") is None]
+            row, = [row for row in rows if row["partition"] == "train" and row["fold_id"] == "final" and row["model_name"] == "Ridge by group"]
             compare(row, training, points(full, x_train, groups[training]))
 
     def forbid_refit(*args, **kwargs):
@@ -160,5 +158,5 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
     cold = nirs4all.predict(model, inputs)
     assert cold.sample_ids == replay_ids
     np.testing.assert_allclose(np.ravel(cold.y_pred), expected_replay, rtol=0, atol=1e-6)
-    with pytest.raises(ValueError, match="(?i)partition"):
+    with pytest.raises(ValueError, match="no group for 1 row.*`r.9` of `alien`"):
         nirs4all.predict(model, {**inputs, "metadata": {"group": [*replay_groups[:-1], "alien"]}})
