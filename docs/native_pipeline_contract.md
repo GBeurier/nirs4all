@@ -441,6 +441,12 @@ they come from models that did not see the row:
 - A model that no later step reads is a final model. `[PLS, Ridge]` has two, and each one has
   its own scores and rank. The best one is refitted, and is the model of the run.
 - A model of the branch that the merge does not read is not trained, and a notice names it.
+- New rows are read with the earlier models fitted on all the training rows. With
+  `"test_aggregation"` in the merge, they are read with the models of the folds: `mean`,
+  `weighted_mean` by their validation scores, or `best_fold` of each model. For example
+  `{"merge": {"predictions": "all", "test_aggregation": "weighted_mean"}}`. The scores of the
+  cross-validation do not change. The record and the `.n4a` file then hold these models too:
+  each one is an entry of `refit_artifacts` and of the inspected state members with its `fold_id`.
 - Refused: a step between the merge and the model, a mean weighted over all branches, a stack
   that reads a residual model, and `finetune_params` with several final models.
 
@@ -566,6 +572,24 @@ and one member for each fitted state. It has no row of the dataset, but it has t
 predictions of the run. `n4a-retrain` runs the recipe again on the new rows, with its
 folds and its selection. `--mode transfer` keeps the fitted steps before the model: see
 [native n4a actions](n4a_native_actions.md).
+
+### The fitted states of a record
+
+The record of a run has version 2. Its field `states` has each fitted state once, by the SHA-256
+of its bytes, and `training_outcome` and `package` name the states by this digest:
+
+- In a JSON text or file, a state is base64.
+- In Rust and Python, the states stay bytes beside the JSON. `run_states::beside` gives Core the
+  states of the records in a request, and returns the ones of the records in the answer. A record
+  then has `null` in place of each text. `NativePipeline` in Python does this itself, and
+  `to_dict` gives the record with base64.
+- In a `.n4a` file, a state is a binary member. The view that `inspect` gives names the states
+  and does not repeat their bytes.
+
+The signatures of the outcome and of the package cover the digest and the size of each state, and
+Core checks the bytes against them when it reads a record. Records of version 1 of the schemas
+`nirs4all.native-pipeline.v1` and `nirs4all.native-stack.v1`, which release 1.10 wrote, have their
+states as lists of numbers, and are still read.
 
 ## Several recipes and several datasets
 

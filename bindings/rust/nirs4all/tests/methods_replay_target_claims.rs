@@ -48,7 +48,7 @@ impl RuntimeController for Controller {
     fn hydrate_artifact_payload(
         &self,
         _: &ArtifactMaterializationRequest,
-        _: &[u8],
+        _: &StateBytes,
     ) -> Result<HandleRef> {
         self.counts.hydrate.fetch_add(1, Ordering::SeqCst);
         Err(callback_error())

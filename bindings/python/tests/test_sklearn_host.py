@@ -917,7 +917,7 @@ def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():
     assert len(told(run_pipeline(record, [search(3)], host=SklearnHost()))) == 1
 
 
-class Doubled:
+class TwiceItsArgument:
     """No `get_params`, and an attribute that is not the argument."""
 
     def __init__(self, alpha=1.0):
@@ -932,5 +932,5 @@ class Doubled:
 
 
 def test_an_attribute_that_is_not_the_argument_is_kept():
-    result = run_pipeline(RECORD, [Doubled()], host=SklearnHost())
+    result = run_pipeline(RECORD, [TwiceItsArgument()], host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(lambda: Ridge(2.0)), rtol=1e-9)

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from base64 import b64decode, b64encode
 from pathlib import Path
 
 import numpy as np
@@ -173,10 +174,8 @@ class NativePipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "signed training recipe"):
             NativePipeline.load(bad)
         bad = model.to_dict()
-        artifact = next(
-            iter(bad["package"]["execution_bundle"]["raw_artifact_payloads"])
-        )
-        bad["package"]["execution_bundle"]["raw_artifact_payloads"][artifact][0] ^= 1
+        name, state = next(iter(bad["states"].items()))
+        bad["states"][name] = b64encode(b"?" + b64decode(state)[1:]).decode("ascii")
         with self.assertRaises(RuntimeError):
             NativePipeline.load(bad)
 

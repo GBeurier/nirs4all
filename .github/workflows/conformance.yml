@@ -114,10 +114,12 @@ jobs:
       - name: Install Linux tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends octave r-base-dev r-cran-digest r-cran-jsonlite r-cran-yaml golang-go
+          sudo apt-get install -y --no-install-recommends octave r-base-dev r-cran-digest r-cran-jsonlite r-cran-pls r-cran-yaml golang-go
           python -m venv "$RUNNER_TEMP/venv"
           {
             echo "PYTHON=$RUNNER_TEMP/venv/bin/python"
+            echo "NIRS4ALL_HOST_PYTHON=$RUNNER_TEMP/venv/bin/python"
+            echo "NIRS4ALL_HOST_R=$(command -v Rscript)"
             echo "NODE_CLIENT=$RUNNER_TEMP/node"
             echo "R_LIBS_USER=$RUNNER_TEMP/rlib"
             echo "NIRS4ALL_SDK=$PWD/clients/sdk"

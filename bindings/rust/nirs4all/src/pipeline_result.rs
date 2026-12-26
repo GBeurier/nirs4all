@@ -2,7 +2,7 @@
 use super::NativePipelineRecipe;
 use dag_ml_core::{
     plan::SplitInvocation, runtime::AugmentationMix, FoldId, Phase, PortablePredictorPackage,
-    ProcedureOutput, SampleId, TrainingOutcome,
+    ProcedureOutput, SampleId, StatesBeside, TrainingOutcome,
 };
 use serde::Serialize;
 
@@ -21,8 +21,13 @@ pub enum NativePipelineRun {
     Predictor {
         schema_version: u32,
         config: PipelineConfig,
+        #[serde(serialize_with = "crate::run_states::serialize_part")]
         training_outcome: Box<TrainingOutcome>,
+        #[serde(serialize_with = "crate::run_states::serialize_part")]
         package: Box<PortablePredictorPackage>,
+        /// The fitted states of both, by their SHA-256.
+        #[serde(serialize_with = "crate::run_states::serialize_states")]
+        states: StatesBeside,
     },
     #[serde(rename = "nirs4all.native-operation.v1")]
     Operation {

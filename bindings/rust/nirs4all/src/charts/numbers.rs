@@ -32,6 +32,51 @@ pub(super) fn mean(values: &[f64]) -> Result<f64> {
     Ok(column("n4m:diagnostics.group_means", json!({}), values, groups)?[0])
 }
 
+pub(super) struct Summary {
+    pub count: usize,
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+    /// Of a sample: the sum of squares over `count - 1`.
+    pub deviation: f64,
+    pub quartiles: [f64; 3],
+}
+
+/// The summary of these values, or none without a value.
+pub(super) fn summary(values: &[f64]) -> Result<Option<Summary>> {
+    if values.is_empty() {
+        return Ok(None);
+    }
+    let made = n4m::Context::new().and_then(|ctx| n4m::preflight::summary(&ctx, values, None));
+    let [count, min, max, mean, deviation, low, median, high] =
+        made.map_err(|error| format!("this chart needs the Methods library: {error}"))?;
+    Ok(Some(Summary {
+        count: count as usize,
+        min,
+        max,
+        mean,
+        deviation,
+        quartiles: [low, median, high],
+    }))
+}
+
+/// The place of each row on the first two principal components, and the share of the variance
+/// that each one explains.
+pub(super) fn principal_plane(x: &[f64], rows: usize) -> Result<(Vec<[f64; 2]>, [f64; 2])> {
+    let cols = x.len() / rows.max(1);
+    if rows < 3 || cols < 2 {
+        return Err("this chart needs three training rows and two columns".into());
+    }
+    let pca = n4m::Context::new().and_then(|ctx| {
+        let x = n4m::MatrixRef::row_major(x, rows, cols)?;
+        n4m::preflight::pca(&ctx, x, 2)
+    });
+    let pca = pca.map_err(|error| error.to_string())?;
+    let scores = pca.scores.data.chunks(2).map(|row| [row[0], row[1]]);
+    let share = |at: usize| pca.eigenvalues[at] / pca.full_moments[0];
+    Ok((scores.collect(), [share(0), share(1)]))
+}
+
 /// Equal intervals over the range of all `sets`: the centres, the width, and the number of
 /// values of each set in each interval.
 pub(super) fn bins(sets: &[Vec<f64>], count: usize) -> Result<(Vec<f64>, f64, Vec<Vec<f64>>)> {

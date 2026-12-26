@@ -1,9 +1,11 @@
 //! Models of a DAG-ML recipe outside their run: their file, their training on new rows and
 //! their predictions.
 use super::*;
+use dag_ml_core::StateBytes;
 use nirs4all::n4a_owner_native::{
     host_model, predict_model, retrain_model, ModelFile, ModelSource,
 };
+use pyo3::pybacked::PyBackedBytes;
 
 fn refused(detail: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(detail.to_string())
@@ -23,9 +25,10 @@ fn model_file(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Option<&'sta
 }
 
 /// Train `model`, the record of a run as JSON or the bytes of an archive, on `record`. The
-/// answer is the archive of the new model, and what the fit warns of.
+/// answer is the archive of the new model, and what the fit warns of. `states` are the fitted
+/// states of the record of a run, whose JSON has `null` for each one.
 #[pyfunction]
-#[pyo3(signature = (model, record, mode, new_model, library, run_id, hosts = Vec::new()))]
+#[pyo3(signature = (model, record, mode, new_model, library, run_id, hosts = Vec::new(), states = Vec::new()))]
 #[allow(clippy::too_many_arguments)]
 fn retrain_model_archive<'py>(
     py: Python<'py>,
@@ -36,6 +39,7 @@ fn retrain_model_archive<'py>(
     library: &str,
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
+    states: Vec<PyBackedBytes>,
 ) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
     let budget = memory_budget(None);
     let (run, archive) = match model.cast::<PyBytes>() {
@@ -48,17 +52,19 @@ fn retrain_model_archive<'py>(
             None,
         ),
     };
-    let made = host::attempt(py, hosts, || {
+    let states = states.into_iter().map(StateBytes::from_owner).collect();
+    let train = || {
         let source = match (&run, &archive) {
             (Some(run), _) => ModelSource::Run(run),
             (_, Some(archive)) => ModelSource::Archive(archive),
             _ => unreachable!("one of the two"),
         };
         let mode = RetrainMode::parse(mode, new_model, budget).map_err(|e| e.to_string())?;
-        retrain_model(source, record.as_bytes(), mode, library.as_ref(), run_id)
-            .map_err(|error| error.to_string())
-    })?
-    .map_err(refused)?;
+        let trained = retrain_model(source, record.as_bytes(), mode, library.as_ref(), run_id);
+        trained.map_err(|error| error.to_string())
+    };
+    let train = || nirs4all::run_states::beside(states, train).0;
+    let made = host::attempt(py, hosts, train)?.map_err(refused)?;
     let archive = made.container.into_archive_bytes();
     let bytes = materialize(py, &archive, archive.len() as u64, budget)?;
     Ok((bytes, made.warnings))
@@ -85,10 +91,17 @@ fn predict_model_json(
 }
 
 /// The object of the host that is the fitted model of a run, as this host stored it.
+/// `states` are as for `retrain_model_archive`.
 #[pyfunction]
-fn host_model_state<'py>(py: Python<'py>, run: &str) -> PyResult<Bound<'py, PyBytes>> {
+fn host_model_state<'py>(
+    py: Python<'py>,
+    run: &str,
+    states: Vec<PyBackedBytes>,
+) -> PyResult<Bound<'py, PyBytes>> {
     let run = serde_json::from_str(run).map_err(refused)?;
-    Ok(PyBytes::new(py, &host_model(&run).map_err(refused)?))
+    let states = states.into_iter().map(StateBytes::from_owner).collect();
+    let (state, _) = nirs4all::run_states::beside(states, || host_model(&run));
+    Ok(PyBytes::new(py, &state.map_err(refused)?))
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

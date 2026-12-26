@@ -183,10 +183,7 @@ class SklearnHost:
                     known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
                 # Core sends the rows that watch a training to an operator with `watched_training`.
                 watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
-                known |= {"groups": _groups(fitted, rows)} if _splits_by_group(fitted) else {}
-                named = {"sample_ids": rows["sample_ids"], "groups": rows["groups"] and np.asarray(rows["groups"])}
-                known |= {key: item for key, item in named.items() if item is not None and _takes(fitted, action, key)}
-                given = {**weight, **known, **masks, **watch}
+                given = {**weight, **known, **masks, **watch, **_named(fitted, action, rows)}
                 if call["task"]["role"] == "transformer" and _has_own_fit_transform(fitted):
                     block = fitted.fit_transform(x, *([] if y is None else [y]), **given)
                     block = block[0] if isinstance(block, tuple) else block  # A PLS adds the scores of the target.
@@ -199,8 +196,7 @@ class SklearnHost:
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
-                named = {"sample_ids": rows["sample_ids"]} if _takes(fitted, action, "sample_ids") else {}
-                block = getattr(fitted, action)(x, **masks, **named)
+                block = getattr(fitted, action)(x, **masks, **_named(fitted, action, rows))
         if action == "split":
             return json.dumps({"folds": folds, "seeded": seeded}), None
         kept = self._keep(fitted, seeded, classifies) if action == "fit" else {"seeded": seeded}
@@ -269,7 +265,6 @@ class SklearnHost:
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight", "groups") if name in reads}
-            inputs |= {"groups": "optional"} if "BaseSearchCV" in bases else {}
             if getattr(found, "takes_sample_weights", True) is False:  # An object that holds a part without weights.
                 inputs.pop("sample_weight", None)
             # A fit such as `fit(self, features, labels)` takes the target under another name.
@@ -424,11 +419,34 @@ def _reads_groups(splitter: Any) -> bool:
     return any(base.__name__ == "GroupsConsumerMixin" for base in type(splitter).__mro__)
 
 
-def _takes(operator: Any, action: str, name: str) -> bool:
-    """Whether a call of the operator takes this input of the rows. A `Pipeline` predicts with its last step."""
-    while action == "predict" and hasattr(operator, "steps"):
+def _splits_by_group(operator: Any) -> bool:
+    """Whether a search keeps the groups together in its own folds, as ``GridSearchCV(cv=GroupKFold(3))``."""
+    return "BaseSearchCV" in {base.__name__ for base in type(operator).__mro__} and _reads_groups(getattr(operator, "cv", None))
+
+
+def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
+    """The group of each training row, for a model that keeps them together."""
+    import numpy as np
+
+    groups = np.asarray(rows.get("groups") or [])
+    if len(np.unique(groups)) == len(groups):
+        raise ValueError(f"the folds inside {type(operator).__name__} keep the groups together, and no group of the training rows has two of them: give the groups to the dataset, or another `cv`")
+    return groups
+
+
+def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
+    """The names of the samples and, in a fit, the groups, when the call has an argument for them. A `Pipeline` predicts with its last step."""
+    import numpy as np
+
+    while action.startswith("predict") and isinstance(getattr(operator, "steps", None), list):
         operator = operator.steps[-1][1]
-    return name in inspect.signature(getattr(operator, action)).parameters
+    takes = inspect.signature(getattr(operator, action)).parameters
+    given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes else {}
+    if action == "fit" and _splits_by_group(operator):
+        given["groups"] = _groups(operator, rows)
+    elif action == "fit" and "groups" in takes and rows["groups"] is not None:
+        given["groups"] = np.asarray(rows["groups"])
+    return given
 
 
 def _inner_folds(operator: Any) -> list[str]:
@@ -458,21 +476,6 @@ def _is_stateless(found: Any) -> bool:
         return not get_tags(found() if isinstance(found, type) else found).requires_fit
     except Exception:  # noqa: BLE001 A class with a required parameter, or without tags, says nothing.
         return False
-
-
-def _splits_by_group(operator: Any) -> bool:
-    """Whether the operator makes folds of its own that keep the groups together, as ``GridSearchCV(cv=GroupKFold(3))``."""
-    return _reads_groups(getattr(operator, "cv", None))
-
-
-def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
-    """The group of each training row, for a model that keeps them together."""
-    import numpy as np
-
-    groups = np.asarray(rows.get("groups") or [])
-    if len(np.unique(groups)) == len(groups):
-        raise ValueError(f"the folds inside {type(operator).__name__} keep the groups together, and no group of the training rows has two of them: give the groups to the dataset, or another `cv`")
-    return groups
 
 
 def _wavelengths(axis: tuple[str, list[float]] | None) -> Any:

@@ -113,7 +113,7 @@ fn an_archive_of_several_sources_predicts_and_retrains() {
         let moved = with_toys(&[&host], || again(&archive, &new, transfer())).unwrap();
         let kept = |archive: &OwnedN4a| {
             let mut kept = states(archive).0;
-            kept.sort();
+            kept.sort_by_key(|(_, state)| state.sha256().to_owned());
             kept
         };
         assert_eq!(kept(&moved.container), kept(&archive), "{steps}");

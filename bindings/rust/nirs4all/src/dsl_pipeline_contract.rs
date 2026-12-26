@@ -118,7 +118,7 @@ pub(crate) fn validate(value: &Value, package: &PortablePredictorPackage) -> Res
         let states = &package.execution_bundle.refit_artifacts;
         let mut on_target = states
             .iter()
-            .filter(|state| state.node_id == refit.node_id)
+            .filter(|state| (&state.node_id, &state.fold_id) == (&refit.node_id, &refit.fold_id))
             .filter_map(|state| {
                 let index = crate::methods::target_state_index(&state.artifact)?;
                 Some((index, fitted_method_id(&state.artifact)))
@@ -128,7 +128,7 @@ pub(crate) fn validate(value: &Value, package: &PortablePredictorPackage) -> Res
         let on_target = on_target.iter().map(|(_, method)| *method);
         if !is_estimator_artifact(artifact)
             || !predictors.contains(&refit.node_id)
-            || !fitted.insert(&refit.node_id)
+            || !fitted.insert((&refit.node_id, &refit.fold_id))
             || fitted_method_id(artifact) != methods.get(&refit.node_id).copied()
             || !on_target.eq(target_steps(&refit.node_id))
         {
@@ -138,7 +138,11 @@ pub(crate) fn validate(value: &Value, package: &PortablePredictorPackage) -> Res
             ));
         }
     }
-    let is_fitted = |id: &str| fitted.iter().any(|node| node.as_str() == id);
+    let is_fitted = |id: &str| {
+        fitted
+            .iter()
+            .any(|(node, fold)| node.as_str() == id && fold.is_none())
+    };
     if package.output_bindings.iter().any(|output| {
         if joins.contains(&output.node_id) {
             let models = edges

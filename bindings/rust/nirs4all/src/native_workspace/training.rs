@@ -179,8 +179,10 @@ pub(super) fn import(
         ("package", model),
         ("score_set", score),
     ] {
-        publish(root, proof.original_bytes(), proof.raw_sha256())?;
-        members[name] = json!({"sha256":proof.raw_sha256(), "content_type":proof.content_type()});
+        let json = proof.complete_json()?;
+        let hash = super::digest(&json);
+        publish(root, &json, &hash)?;
+        members[name] = json!({"sha256":hash, "content_type":proof.content_type()});
     }
     // Only the selected variant. Preserve DAG order, levels, ports, truth
     // masks and weighted averages without copying fitted state into the view.
@@ -195,7 +197,7 @@ pub(super) fn import(
     members["observations"] =
         json!({"sha256":hash,"content_type":"nirs4all.selected-observations.v1"});
     let mut entry = json!({
-        "run_id": run_id, "profile": PROFILE, "sha256": model.raw_sha256(),
+        "run_id": run_id, "profile": PROFILE, "sha256": members["package"]["sha256"],
         "members": members, "outcome_id": outcome.outcome_id,
         "package_id": package.package_id, "package_fingerprint": package.package_fingerprint,
         "outcome_fingerprint": outcome.outcome_fingerprint,

@@ -13,8 +13,8 @@ recipe:
   schema: dag-ml.pipeline-dsl.v1
   generation: {profile: ordered-python-v1, seed: 42}
   dsl:
-    - {class: sklearn.preprocessing.StandardScaler}
-    - {model: {class: sklearn.naive_bayes.GaussianNB}}
+    - {class: "python:sklearn.preprocessing.StandardScaler"}
+    - {model: {class: "python:sklearn.naive_bayes.GaussianNB"}}
 # The class numbers are 2, 5 and 9.
 expect:
   outcome: run
@@ -25,12 +25,3 @@ expect:
   probabilities: {atol: 1.0e-9}
   fit_scope: {folds: declared}
   replay: {atol: 0.0, probabilities: 1.0e-9}
-hosts:
-  r:
-    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
-  octave:
-    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
-  node:
-    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
-  rust:
-    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}

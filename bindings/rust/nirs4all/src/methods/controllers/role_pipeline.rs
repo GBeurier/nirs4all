@@ -8,7 +8,7 @@ use crate::methods::{N4mManifestMethod as MethodInfo, N4mRole};
 use dag_ml_core::runtime::*;
 use dag_ml_core::{
     ArtifactId, ControllerId, DagMlError, LineageId, Phase, PredictionLevel, PredictionUnitId,
-    Result,
+    Result, StateBytes,
 };
 use dag_ml_core::{PredictionBlock, PredictionPartition, RegressionTargetBlock};
 #[cfg(not(target_arch = "wasm32"))]
@@ -512,8 +512,8 @@ pub struct MethodsNativeRegressionController {
     /// Classifier only: `RolePipeline::classes()` of the latest fit per node,
     /// phase and fold, taken once by the owner classification bank.
     fitted_classes: FittedClasses,
-    exported: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
-    hydrated: Mutex<BTreeMap<u64, Vec<u8>>>,
+    exported: Mutex<BTreeMap<ArtifactId, StateBytes>>,
+    hydrated: Mutex<BTreeMap<u64, StateBytes>>,
 }
 impl MethodsNativeRegressionController {
     pub fn new(runtime: MethodsRuntime) -> Self {
@@ -673,7 +673,7 @@ impl MethodsNativeRegressionController {
         self.exported
             .lock()
             .map_err(failure)?
-            .insert(artifact.id.clone(), bytes);
+            .insert(artifact.id.clone(), bytes.into());
         Ok((artifact, self.handle(HandleKind::Model)))
     }
 }
@@ -1050,7 +1050,7 @@ impl RuntimeController for MethodsNativeRegressionController {
             lineage,
         })
     }
-    fn export_artifact_payload(&self, id: &ArtifactId) -> Result<Option<Vec<u8>>> {
+    fn export_artifact_payload(&self, id: &ArtifactId) -> Result<Option<StateBytes>> {
         Ok(self.exported.lock().map_err(failure)?.remove(id))
     }
     fn take_fitted_class_domain(
@@ -1068,11 +1068,11 @@ impl RuntimeController for MethodsNativeRegressionController {
     fn hydrate_artifact_payload(
         &self,
         request: &ArtifactMaterializationRequest,
-        payload: &[u8],
+        payload: &StateBytes,
     ) -> Result<HandleRef> {
         let a = &request.artifact;
         a.validate()?;
-        let raw = format!("{:x}", Sha256::digest(payload));
+        let raw = payload.sha256();
         if request.controller_id != self.id
             || a.controller_id != self.id
             || a.kind != "methods_role_pipeline"
@@ -1083,14 +1083,15 @@ impl RuntimeController for MethodsNativeRegressionController {
             || a.abi_min_minor.is_some()
             || a.native_predictor_descriptor.is_some()
             || a.native_estimator_descriptor.is_some()
-            || a.content_fingerprint.as_deref() != Some(raw.as_str())
+            || a.content_fingerprint.as_deref() != Some(raw)
             || a.size_bytes != Some(payload.len() as u64)
             || a.uri.as_deref() != Some(format!("artifacts/{raw}.json").as_str())
         {
             return Err(failure("RAW identity/hash/relative path mismatch"));
         }
         let native = self.browser.then(|| native_form(payload)).transpose()?;
-        let payload = native.as_deref().unwrap_or(payload);
+        let payload = native.map_or_else(|| payload.clone(), StateBytes::from);
+        let payload = &payload;
         let saved = Payload::read_for(payload, self.terminal())?;
         if saved.schema != self.payload_schema()
             || saved.node_id != request.node_id.as_str()
@@ -1103,7 +1104,7 @@ impl RuntimeController for MethodsNativeRegressionController {
         self.hydrated
             .lock()
             .map_err(failure)?
-            .insert(handle.handle, payload.to_vec());
+            .insert(handle.handle, payload.clone());
         Ok(handle)
     }
     fn release_hydrated_artifact_payload(&self, handle: &HandleRef) -> Result<()> {
@@ -1414,8 +1415,8 @@ mod tests {
         let rt = runtime();
         let controller = MethodsNativeRegressionController::new(rt);
         let (saved, _) = witness(true, false);
-        let bytes = serde_json::to_vec(&saved).unwrap();
-        let raw = format!("{:x}", Sha256::digest(&bytes));
+        let bytes = StateBytes::from(serde_json::to_vec(&saved).unwrap());
+        let raw = bytes.sha256().to_owned();
         let mut request = ArtifactMaterializationRequest {
             run_id: RunId::new("run:replay").unwrap(),
             bundle_id: BundleId::new("bundle:replay").unwrap(),

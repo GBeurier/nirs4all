@@ -2,9 +2,10 @@
 use std::collections::BTreeMap;
 
 use super::data::natural;
-use super::numbers::{bins, mean, quantiles};
+use super::numbers::{bins, mean, quantiles, summary, Summary};
 use super::predictions::{in_scope, larger_is_better, place_of, steps, Results};
 use super::*;
+use crate::results_read::model;
 
 /// One stored score with the names that a heatmap can use as its axes.
 struct Score {
@@ -18,7 +19,7 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
     let rows = &results.view.predictions;
     let mut all = Vec::new();
     let mut add = |names: [&str; 6],
-                   steps: Option<String>,
+                   more: Vec<(&'static str, String)>,
                    context: bool,
                    value: Option<f64>,
                    ranked: bool| {
@@ -37,7 +38,7 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
             ];
             let keys = ["dataset", "variant", "model", "config", "fold", "partition"];
             let names = keys.into_iter().zip(names.map(str::to_owned));
-            let names = names.chain(steps.map(|steps| ("steps", steps))).collect();
+            let names = names.chain(more).collect();
             all.push((Score { names, value }, context));
         }
     };
@@ -52,9 +53,12 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
             fold,
             partition,
         ];
+        let steps = steps(&results.view, row).map(|steps| ("steps", steps));
+        let branch = model(&results.view, row)["branch"].as_str();
+        let branch = branch.map(|branch| ("branch", branch.to_owned()));
         add(
             names,
-            steps(&results.view, row),
+            steps.into_iter().chain(branch).collect(),
             !row.refit_context.is_empty(),
             score(partition),
             score(rank).is_some(),
@@ -64,7 +68,7 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
     for ([variant, producer, fold, partition], metrics) in &results.reports {
         if partition != "train_pool" {
             let names = [dataset, variant, producer, variant, fold, partition];
-            add(names, None, false, metrics[&metric].as_f64(), true);
+            add(names, vec![], false, metrics[&metric].as_f64(), true);
         }
     }
     let partitions = match o.partition.as_deref() {
@@ -245,4 +249,139 @@ pub(super) fn distribution(results: &Results, o: &ChartOptions) -> Result<Chart>
         ],
     };
     Ok(figure(title, 1, vec![panel]))
+}
+
+/// The scores of each value of `by`, in the order of their names.
+fn by_name(
+    results: &Results,
+    o: &ChartOptions,
+    by: &str,
+) -> Result<(Vec<(String, Summary)>, String)> {
+    let (scores, shown) = scores(results, o, [by, ""])?;
+    let mut sets: BTreeMap<_, Vec<f64>> = BTreeMap::new();
+    for score in &scores {
+        if let Some(name) = score.names.get(by) {
+            let key = (natural(name), name.as_str());
+            sets.entry(key).or_default().push(score.value);
+        }
+    }
+    let mut named = Vec::new();
+    for ((_, name), values) in sets {
+        named.extend(summary(&values)?.map(|summary| (name.to_owned(), summary)));
+    }
+    Ok((named, shown))
+}
+
+/// The range, the quartiles and the mean of the scores of each value of a variable.
+pub(super) fn candlestick(results: &Results, o: &ChartOptions) -> Result<Chart> {
+    let (metric, by) = (results.metric(o), o.x.as_deref().unwrap_or("model"));
+    let (named, shown) = by_name(results, o, by)?;
+    if named.is_empty() {
+        return Err(format!(
+            "this result has no `{by}` to compare the scores by"
+        ));
+    }
+    let at = |place: usize| place as f64;
+    let quartile = |side: usize| named.iter().map(move |(_, own)| own.quartiles[side]);
+    let boxes = Marks::Bars {
+        x: (0..named.len()).map(at).collect(),
+        width: 0.5,
+        base: quartile(0).collect(),
+        height: quartile(2)
+            .zip(quartile(0))
+            .map(|(high, low)| high - low)
+            .collect(),
+    };
+    let line = |x: [f64; 2], y: [f64; 2]| Marks::Lines {
+        x: x.to_vec(),
+        y: vec![y.map(Some).to_vec()],
+        dashed: false,
+    };
+    let mut marks = Vec::new();
+    for (place, (_, own)) in named.iter().enumerate() {
+        let place = at(place);
+        marks.push(series(
+            line([place; 2], [own.min, own.max]),
+            "range",
+            vec![],
+        ));
+    }
+    marks.push(series(boxes, "quartiles", vec![]));
+    for (place, (_, own)) in named.iter().enumerate() {
+        let sides = [at(place) - 0.25, at(place) + 0.25];
+        marks.push(series(line(sides, [own.mean; 2]), "mean", vec![]));
+    }
+    let names = named
+        .iter()
+        .map(|(name, own)| format!("{name} (n={})", own.count));
+    let panel = Panel {
+        title: String::new(),
+        x: axis(by, Some(names.collect())),
+        y: axis(&metric, None),
+        color_scale: None,
+        series: marks,
+    };
+    Ok(figure(
+        format!("{metric} by {by} [{shown}]"),
+        1,
+        vec![panel],
+    ))
+}
+
+/// A table of the scores of each branch.
+pub(super) fn branches(results: &Results, o: &ChartOptions) -> Result<Chart> {
+    let metric = results.metric(o);
+    let larger = larger_is_better(&metric)?;
+    let (named, shown) = by_name(results, o, "branch")?;
+    if named.is_empty() {
+        return Err("no model of this run is in a branch".into());
+    }
+    let columns = ["scores", "mean", "deviation", "min", "max"];
+    let (mut texts, mut values) = (Vec::new(), Vec::new());
+    for (_, own) in &named {
+        let score = |value: f64| match value.is_finite() {
+            true => format!("{value:.4}"),
+            false => String::new(),
+        };
+        let deviation = if own.count > 1 {
+            own.deviation
+        } else {
+            f64::NAN
+        };
+        texts.push(vec![
+            own.count.to_string(),
+            score(own.mean),
+            score(deviation),
+            score(own.min),
+            score(own.max),
+        ]);
+        values.extend([None, Some(own.mean), None, Some(own.min), Some(own.max)]);
+    }
+    let (low, high) = range(values.iter().copied().flatten()).ok_or("no score")?;
+    let (low, high) = if larger { (low, high) } else { (high, low) };
+    let rows = named.into_iter().map(|(name, _)| name).collect();
+    let panel = Panel {
+        title: String::new(),
+        x: axis("", Some(columns.map(str::to_owned).to_vec())),
+        y: Axis {
+            reversed: true,
+            ..axis("branch", Some(rows))
+        },
+        color_scale: Some(ColorScale {
+            label: metric.clone(),
+            palette: Palette::RedYellowGreen,
+            low,
+            high,
+        }),
+        series: vec![Series {
+            marks: Marks::Cells { texts },
+            color: Color::Values(values),
+            names: Vec::new(),
+        }],
+    };
+    Ok(figure(
+        format!("{metric} of each branch [{shown}]"),
+        1,
+        vec![panel],
+    ))
 }

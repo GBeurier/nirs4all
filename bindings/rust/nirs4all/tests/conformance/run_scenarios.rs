@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use nirs4all::io::core::public_dataset::dense_dataset_package;
 use nirs4all::methods::configure_methods_runtime_for_source;
+use nirs4all::methods::host::with_hosts;
 use nirs4all::multimodal_workflow::{predict_multimodal, run_multimodal};
 use nirs4all::n4a_native_package::load_native_predictor_package;
 use nirs4all::pipeline_workflow::{predict_pipeline, run_pipeline};
@@ -580,7 +581,8 @@ fn main() -> Result<()> {
             library,
         };
         // A public API refusal is an observation.
-        let (status, message, [fit, replay, retrain]) = match scenario.observe() {
+        let observed = with_hosts(Vec::new(), || scenario.observe());
+        let (status, message, [fit, replay, retrain]) = match observed {
             Ok(observed) => ("ok", String::new(), observed),
             Err(refusal) => ("refused", refusal.to_string(), Observed::default()),
         };

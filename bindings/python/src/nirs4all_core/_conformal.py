@@ -141,7 +141,7 @@ def _on_dataset(model: Any, data: Any, partition: str | None, host: Any, cli: An
     if isinstance(pipeline, NativePipeline):
         if archive is not None:
             raise ValueError("export the model to a .n4a file, and give this file with `archive`")
-        request["model"], source = pipeline.to_dict(), None
+        request["model"], source = pipeline._record, None
         host, cli, library = host or pipeline._hosts, cli or pipeline._cli, library or pipeline._methods_library_path
     else:
         source = Path(pipeline).resolve()

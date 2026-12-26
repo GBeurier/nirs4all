@@ -205,9 +205,12 @@ pub fn run_stack(
     dsl_units::count_once(&mut request, &provider)?;
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;
-    Ok(
-        json!({"schema":"nirs4all.native-stack.v1","schema_version":1,"config":{"stack":input.stack,"source_id":source_id},"training_outcome":training,"package":package}),
-    )
+    Ok(crate::run_states::trained_record(
+        "nirs4all.native-stack.v1",
+        json!({"stack": input.stack, "source_id": source_id}),
+        &training,
+        Some(&package),
+    ))
 }
 
 /// Export an eligible stack as a single native predictor. Prediction through

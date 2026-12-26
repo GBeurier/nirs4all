@@ -20,6 +20,36 @@
 - `NativePipeline.classes` has the classes of a trained or loaded model, names or numbers.
 - A member of an `Enum` is written by its name in a recipe, so a search tries it.
 - `allow_training_rows_in_artifact` beside a model that does not read it is refused.
+- A recipe can name operators of several languages, as `python:sklearn.linear_model.Ridge` and
+  `r:mixOmics::pls`, whatever the language that starts the run. Core starts the program that
+  `NIRS4ALL_HOST_PYTHON`, `NIRS4ALL_HOST_R`, `NIRS4ALL_HOST_OCTAVE` or `NIRS4ALL_HOST_JAVASCRIPT`
+  names, or the `HostProgram` of the call in Rust and Python, and sends it binary frames. A
+  language without a program is refused before any fit. The fitted models go in the `.n4a`, and
+  `manifest.run.operators` of the results names the library, the program and the versions of each
+  step. See "Operators of several languages in one recipe" in `docs/host_programs.md`.
+- A chart step can stand after any step. It shows the rows and columns that the next step receives in
+  the final fit, with one panel for each source and each open branch, and the winner of a choice before
+  it. `include_excluded` and `highlight_excluded` show the rows that `exclude` removed. The record of
+  a run has the pictures in `charts`. They never change a fit, a fold or a score.
+- New charts: `spectral_distribution`, `exclusion_chart`, `candlestick`, `branch_summary` and
+  `pipeline_diagram`, and the steps `augment_chart` and `augment_details_chart`. The manifest of a run
+  has the rows and columns that leave each step in the final fit, in `run.shapes`.
+- A chart with `scope: cv` leaves out the folds inside a fold, which only prepare the inputs of a
+  stack. It joined their scores with those of the outer folds.
+- New commands: `dataset-diff` lists the places where two dataset files are read differently, and
+  `robustness-report` writes a robustness report as a page in Markdown or HTML. `workspace-predictions`
+  takes `--min-score` and `--max-score`. Python: `robustness_rows` gives the rows of a report.
+- A fitted state stays bytes from the controller to the archive. The record of a run has version 2:
+  its field `states` has each state once, in base64, where the outcome and the package repeated it
+  as lists of numbers. Rust and Python keep the bytes beside the JSON (`run_states::beside`, the
+  parameter `states` of the native functions of Python), and a `.n4a` file has them only as binary
+  members. Runs, exports, saves and predictions with a large model take a fraction of the time, of
+  the memory and of the disk. Files of 1.10 still predict and retrain. See "The fitted states of a
+  record" in `docs/native_pipeline_contract.md`.
+- A stack can read new rows with the models of the folds: `"test_aggregation"` in its merge is
+  `mean`, `weighted_mean` or `best_fold`. The `.n4a` file holds these models, predicts with them,
+  and names the fold of each one in its inventory. See "Stacks and final models" in
+  `docs/native_pipeline_contract.md`.
 - A fitted model records the code of the operators that are in no library, such as a class of your
   script. When this code changed since the training, a prediction gives a warning that names the
   operator. Before, only another major version of a library gave one.
@@ -36,7 +66,8 @@
   features" in the [contract](docs/native_pipeline_contract.md).
 - The scikit-learn host gives the target to a transformer whatever name its `fit` has for it, the
   names of the samples to a `fit` or a `predict` with the argument `sample_ids`, and the groups to
-  a model with grouped folds of its own, such as `GridSearchCV(cv=GroupKFold(3))`. Probabilities
+  a `fit` with the argument `groups` or a search that keeps them together in its own folds, such as
+  `GridSearchCV(cv=GroupKFold(3))`. Probabilities
   computed in single precision are kept: their sum misses one by a rounding.
 - A model is explained on rows with missing values: a missing cell moves as the others do and
   reaches the model as missing. Only the baseline `background` takes them.

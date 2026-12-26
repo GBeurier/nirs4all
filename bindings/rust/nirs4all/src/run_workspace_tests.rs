@@ -37,8 +37,9 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     let root = temp.path().join("new").join("project");
     let mut request = json!({"datasets": [{"dataset": data()}],
         "pipelines": [recipe("good", 2), recipe("bad", 500)], "workspace": root});
-    let error = run(&request, "run:pair").unwrap_err();
-    assert!(!error.unsupported, "{error}");
+    let answer = run(&request, "run:pair").unwrap();
+    assert_eq!(answer["runs"].as_array().unwrap().len(), 1);
+    let message = answer["failed"][0]["message"].as_str().unwrap();
 
     let runs = command(&root, "workspace-runs", &[]).unwrap();
     let shown = |field: &str| {
@@ -54,7 +55,7 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
         assert!(date("completed_at").ends_with('Z'));
         assert_eq!(run["datasets"], runs[0]["datasets"]);
     }
-    assert!(error.message.ends_with(runs[1]["error"].as_str().unwrap()));
+    assert!(message.ends_with(runs[1]["error"].as_str().unwrap()));
     // A failed run is in no ranking.
     let best = command(&root, "workspace-best", &[]).unwrap();
     assert_eq!(best.as_array().unwrap().len(), 1);
