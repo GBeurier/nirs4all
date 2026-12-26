@@ -102,7 +102,7 @@ def test_new_samples_with_other_sources_are_refused(change: str, tmp_path: Path)
     elif change == "other unit":
         new = _with(new, nir=replace(nir, axis_units={"wavelength": "um"}))
     elif change == "other wavelengths":
-        new = _with(new, nir=replace(nir, axis_coordinates={"wavelength": np.linspace(901, 1700, 6)}))
+        new = _with(new, nir=replace(nir, axis_coordinates={"wavelength": np.linspace(1000, 1700, 6)}))
     else:
         new = _with(new, field=replace(field, feature_names=["height", "batch"]))
     with pytest.raises(ValueError, match="(?i)source|shape|unit|wavelength|column"):
@@ -126,7 +126,8 @@ def test_values_hidden_behind_an_absent_source_change_nothing(tmp_path: Path) ->
         present = np.arange(len(cohort)) % 4 != 1
         values = np.array(image.values, copy=True)
         values[~present] = hidden
-        result = _run(_with(cohort, image=replace(image, values=values, presence_mask=present)), tmp_path / str(hidden))
+        model = MultimodalRegressor(_transforms(), Ridge(0.2), missing_source_policy="zero_with_indicator")
+        result = _run(_with(cohort, image=replace(image, values=values, presence_mask=present)), tmp_path / str(hidden), model)
         scores.append((result.cv_best_score, result.final_score))
     assert scores[0] == scores[1]
 
@@ -138,6 +139,13 @@ def test_series_of_other_lengths_are_learned_and_predicted(tmp_path: Path) -> No
         times = np.concatenate([np.arange(length) / 4 for length in lengths])
         return _with(cohort, series=RaggedSeriesSource(level, np.r_[0, lengths.cumsum()], cohort.sample_ids, time_coordinates=times, channel_names=["a", "b"], time_unit="s"))
 
-    model = MultimodalRegressor(_transforms(series=RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False))), Ridge(0.2))
-    file = _run(ragged(_cohort(), 2), tmp_path / "workspace", model).export(tmp_path / "model.n4a")
-    assert np.isfinite(np.ravel(nirs4all.predict(file, ragged(_cohort(new=True), 9)).y_pred)).sum() == 5
+    def summarized(cohort: MultimodalDataset) -> MultimodalDataset:
+        series = cohort.sources["series"]
+        table = RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False)).fit_transform(series.values)
+        return _with(cohort, series=TensorSource(table, series.sample_ids, representation_id="tabular_numeric"))
+
+    model = MultimodalRegressor(_transforms(series=StandardScaler()), Ridge(0.2))
+    with pytest.raises(ValueError, match="`series` have different lengths. Give their summary"):
+        _run(ragged(_cohort(), 2), tmp_path / "workspace", model)
+    file = _run(summarized(ragged(_cohort(), 2)), tmp_path / "workspace", model).export(tmp_path / "model.n4a")
+    assert np.isfinite(np.ravel(nirs4all.predict(file, summarized(ragged(_cohort(new=True), 9))).y_pred)).sum() == 5

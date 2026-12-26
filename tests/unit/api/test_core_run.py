@@ -293,3 +293,56 @@ def test_the_sources_of_a_dataset_keep_the_names_of_the_user():
     assert [source["name"] for source in core_run.record_of(data)["dataset"]["sources"]] == ["source_0", "source_1"]
     data.source_ids = ["nir", "markers"]
     assert [source["name"] for source in core_run.record_of(data)["dataset"]["sources"]] == ["nir", "markers"]
+
+
+def test_each_metric_of_a_regression_is_in_the_rows_ranks_and_selects():
+    from scipy import stats
+    from sklearn import metrics
+
+    recipe = [KFold(4), {"model": {"_or_": [Ridge(alpha=0.5), PLSRegression(1)]}}]
+    result = nirs4all.run(recipe, (X, Y, PARTS), save_artifacts=False)
+    row = result.best
+    y, found = np.ravel(row["y_true"]), np.ravel(row["y_pred"])
+    error = found - y
+    expected = {
+        "r2": metrics.r2_score(y, found), "mae": metrics.mean_absolute_error(y, found), "max_error": metrics.max_error(y, found),
+        "median_ae": metrics.median_absolute_error(y, found), "mape": metrics.mean_absolute_percentage_error(y, found),
+        "explained_variance": metrics.explained_variance_score(y, found), "pearson_r": stats.pearsonr(y, found).statistic,
+        "spearman_r": stats.spearmanr(y, found).statistic, "bias": error.mean(), "sep": error.std(), "rpd": y.std() / error.std(),
+    }
+    scores = row["scores"]["test"]
+    assert {name: scores[name] for name in expected} == pytest.approx(expected, rel=1e-9)
+    ranked = result.top(4, rank_metric="rpd", score_scope="folds")
+    values = [one["scores"]["val"]["rpd"] for one in ranked]
+    assert values == sorted(values, reverse=True)
+    with pytest.raises(ValueError, match="`bias` has no direction; give `ascending`"):
+        result.top(rank_metric="bias")
+    with pytest.raises(ValueError, match="roc_auc"):
+        result.top(rank_metric="roc_auc")
+
+    chosen = nirs4all.run(recipe, (X, Y, PARTS), save_artifacts=False, selection={"metric": "r2"})
+    assert chosen.cv_best["metric"] == "r2"
+    assert chosen.cv_best_score == pytest.approx(max(one["scores"]["val"]["r2"] for one in result.predictions.filter_predictions(partition="val", fold_id="avg")))
+
+
+def test_the_probabilities_of_a_classifier_rank_it():
+    from sklearn import metrics
+    from sklearn.linear_model import LogisticRegression
+
+    classes = (Y > 0).astype(int)
+    result = nirs4all.run([KFold(4), {"model": {"_or_": [LogisticRegression(C=1.0), LogisticRegression(C=1e-4)]}}], (X, classes, PARTS), save_artifacts=False)
+    row = result.top(1, rank_metric="roc_auc", score_scope="folds")[0]
+    y, found, chance = np.ravel(row["y_true"]), np.ravel(row["y_pred"]), np.asarray(row["y_proba"])
+    expected = {
+        "roc_auc": metrics.roc_auc_score(y, chance[:, -1]), "log_loss": metrics.log_loss(y, chance), "cohen_kappa": metrics.cohen_kappa_score(y, found),
+        "matthews_corrcoef": metrics.matthews_corrcoef(y, found), "precision_macro": metrics.precision_score(y, found, average="macro"),
+        "recall": metrics.recall_score(y, found, average="weighted"), "f1_micro": metrics.f1_score(y, found, average="micro"),
+    }
+    assert {name: row["scores"]["val"][name] for name in expected} == pytest.approx(expected, rel=1e-9)
+
+
+def test_a_closed_result_says_that_it_is_closed(tmp_path):
+    with nirs4all.run([KFold(3), {"model": Ridge()}], (X, Y, PARTS), workspace_path=tmp_path) as result:
+        assert len(np.ravel(nirs4all.predict(result, X[:3]).y_pred)) == 3
+    with pytest.raises(ValueError, match="This result is closed"):
+        result.predict(X[:3])

@@ -30,9 +30,9 @@ to change. No other engine tries it.
 | `repetition_spec`, `relations` and representations of several sources in a configuration | `nirs4all_io.MultimodalDataset`, which joins the sources by sample |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
-| `value_mapping` and `min_samples` of a `by_metadata` branch | No replacement: write a metadata column with the wanted groups |
-| A list of filters, or a named filter without its branch, in `tag` | One `{"tag": {"name": filter}}` just before each `by_tag` branch |
-| `{"merge": {"sources": "stack"}}`, `"dict"`, and weights or a choice of sources | `{"merge": {"sources": "concat"}}` |
+| `weights` in a merge of sources | 1.10 did not read them. Multiply the columns of a source in its list of the `by_source` branch |
+| A `RaggedSeriesSource` as a source of a run | Its summary, `RaggedSeriesEncoder(...).fit_transform(source.values)`, as a `TensorSource` |
+| `on_incompatible` in a merge of sources | Sources of several widths have no stack: `{"merge": {"sources": "concat"}}` |
 | `source_0` in a recipe, for a source with an `id` in `DatasetConfigs.from_io` | The `id` |
 | A `by_source` branch with one model for each source and no merge | `{"merge": "mean"}` after it, or one run for each source |
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |

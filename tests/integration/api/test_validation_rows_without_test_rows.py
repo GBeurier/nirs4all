@@ -55,7 +55,7 @@ def test_validation_rows_measure_a_single_model(tmp_path: Path, data) -> None:
         assert result.cv_best_score == pytest.approx(PUBLISHED_VAL, abs=1e-5)
         assert np.isnan(result.final_score)
         assert not result.predictions.filter_predictions(partition="test")
-        row, = result.predictions.filter_predictions(partition="val")
+        row, = result.predictions.filter_predictions(partition="val", fold_id="avg")
     np.testing.assert_allclose(np.ravel(row["y_true"]), Y[VAL], rtol=1e-6)
 
 

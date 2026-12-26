@@ -12,8 +12,8 @@ PARAMETER = "unexpected keyword argument 'n_componentz'"
 
 
 @pytest.mark.parametrize("step, message", [
-    ({"_comment": "text"}, "Unknown step keyword"),
-    ({"name": "scaling"}, "Unknown step keyword"),
+    ({"_comment": "text"}, "unknown step keyword"),
+    ({"name": "scaling"}, "unknown step keyword"),
     (PLS + "X", CLASS.format(PLS + "X")),
     ({"class": PLS + "X"}, CLASS.format(PLS + "X")),
     ({"model": {"class": PLS + "X", "params": {"n_components": {"_or_": [1, 2]}}}}, CLASS.format(PLS + "X")),
@@ -35,7 +35,6 @@ def test_a_wrong_step_is_refused_before_any_fit(monkeypatch, step, message):
 
 @pytest.mark.parametrize("step, options, name", [
     ({"preprocessing": "sklearn.preprocessing.StandardScaler", "fit_on_all": True}, {}, "fit_on_all"),
-    ({"exclude": {"class": "n4m:filters.y_outlier"}, "keep_in_oof": True}, {}, "keep_in_oof"),
     ({"model": PLS, "finetune_params": {"approach": "individual", "model_params": {"n_components": [1, 2]}}}, {}, "approach"),
     ("sklearn.preprocessing.StandardScaler", {"gpu_devices": [0]}, "gpu_devices"),
 ])

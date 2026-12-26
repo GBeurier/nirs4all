@@ -178,20 +178,19 @@ def test_train_only_repetition_design_uses_exact_preceding_transforms(tmp_path: 
 
 
 def test_choices_before_a_distance_splitter_with_several_models(tmp_path: Path) -> None:
-    """Each choice gives its own distances and folds, for every model of the recipe."""
+    """Each choice gives its own distances and folds, so each one is a recipe, with every model."""
     rng = np.random.default_rng(0)
     x = 5 + rng.normal(size=(45, 20)).cumsum(1)
     y = x[:, 3] + rng.normal(size=45) / 10
     choices, models = [roles.SNV(), roles.MSC()], [Ridge(), KNeighborsRegressor(3)]
     splitter = roles.SPXYFold(n_splits=3)
-    result = nirs4all.run(
-        [{"_or_": choices}, splitter, *({"model": model} for model in models)], (x, y),
-        workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert isinstance(result, RunResult)
-    rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="fold0") if row["fold_id"] in ("fold0", "fold1", "fold2")]
-    assert len(rows) == 12
+    options = {"workspace_path": tmp_path, "save_artifacts": False, "save_charts": False, "verbose": 0}
+    with pytest.raises(ValueError, match="write the choice after the split, or one recipe for each choice"):
+        nirs4all.run([{"_or_": choices}, splitter, Ridge()], (x, y), **options)
     for choice in choices:
+        result = nirs4all.run([choice, splitter, *({"model": model} for model in models)], (x, y), **options)
+        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in ("fold0", "fold1", "fold2")]
+        assert len(rows) == 6
         for fold, (train, valid) in enumerate(splitter.split(clone(choice).fit_transform(x), y)):
             for model in models:
                 expected = make_pipeline(clone(choice), clone(model)).fit(x[train], y[train]).predict(x[valid])

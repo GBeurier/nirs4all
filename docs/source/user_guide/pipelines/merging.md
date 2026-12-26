@@ -206,7 +206,10 @@ pipeline = [
 
 ## Group Predictions
 
-A `by_metadata` branch fits the same steps once per value of a metadata column.
+A `by_metadata` branch fits the same steps once per value of a metadata column. `values` joins
+values in one group, as `{"values": {"north": ["A", "B"], "south": "C"}}`, and `min_samples` leaves
+out the groups with fewer training rows. The rows of a value without a group take no part in the
+run, and a warning counts them.
 `concat` returns one prediction per sample. Write every preprocessing step under
 `steps`: a step before this branch is refused.
 
