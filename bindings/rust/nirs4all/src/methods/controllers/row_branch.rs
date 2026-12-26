@@ -633,13 +633,16 @@ mod tests {
         };
         let names = |selector| node(selector).unwrap().len();
         assert_eq!(names(serde_json::json!({"source_ids": ["nir"]})), 0);
-        for site in [serde_json::json!("A"), serde_json::json!(1)] {
+        for site in [
+            serde_json::json!("A"),
+            serde_json::json!(1),
+            serde_json::json!(["A", 1]),
+        ] {
             assert_eq!(names(serde_json::json!({"metadata": {"site": site}})), 1);
         }
         for selector in [
             serde_json::json!({"filter": {"column": "site"}}),
             serde_json::json!({"metadata": {"site": "A", "batch": "B"}}),
-            serde_json::json!({"metadata": {"site": ["A"]}}),
             serde_json::json!({"metadata": {"site": null}}),
             serde_json::json!({"metadata": {"site": "A"}, "tags": ["kept"]}),
             serde_json::json!({"metadata": {"site": "A"}, "source_ids": ["nir"]}),
