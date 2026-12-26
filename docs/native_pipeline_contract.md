@@ -815,6 +815,23 @@ with one prediction for each sample: its `fold_id` ends in `_agg`, and `aggregat
 level, the method and the number of rows of each sample. The selection still reads the scores
 by row. Python, Node and the browser have the option `aggregate`, and Octave `'aggregate'`.
 
+## Which rows validate
+
+A dataset can declare folds, in `fold_ids` or `folds`, and keep rows for the validation, with the
+partition `val`. A DSL recipe can have a splitter. The first of these that a run has decides:
+
+1. The splitter. The rows `val` are then test rows when the dataset has no other, and take no part
+   in the run when it has some.
+2. The rows `val`. They are one fold, and the final model does not learn from them.
+3. The folds of the dataset.
+
+A warning gives the number of folds, and of rows `val`, that a run does not use. Each recipe of a
+run is read apart. A recipe with `steps` and `candidates` reads no row of the partition `val`.
+
+A run keeps the content identity of its dataset, also in the model file. The command
+`pipeline-trained-on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether a
+dataset is the one that trained a model: the same samples, names, values, targets and partitions.
+
 ## Folds as a list
 
 The dataset holds one fold label per row (`fold_ids`), so it cannot describe a
@@ -857,8 +874,7 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
   training row of the dataset, and a fold that separates rows of one group,
   independent unit or origin.
 - A stack takes its folds from `fold_ids` and needs at least two.
-- The folds have one source. Core refuses `folds` together with `fold_ids`, with a
-  splitter or with a stack.
+- Core refuses `folds` together with `fold_ids` or with a stack.
 - `retrain` does not take or repeat a fold list. Call `run_pipeline` with the new
   dataset and its folds.
 

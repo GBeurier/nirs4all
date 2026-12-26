@@ -2953,10 +2953,11 @@ fn fill_matrices(
 }
 
 /// Execute the public IO-backed workflow without a CLI. `hosts` run the operators that
-/// Methods does not have, one for each language. `progress` receives each finished task.
+/// Methods does not have, one for each language. `progress` receives each finished task, and
+/// `trials` the finished trials of `tuning` after each new one.
 /// `matrices` are the sources whose `values` are `{"matrix": number}`, as rows of float64.
 #[pyfunction]
-#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None, matrices=Vec::new()))]
+#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None, matrices=Vec::new(), trials=None))]
 #[allow(clippy::too_many_arguments)]
 fn run_pipeline_json(
     py: Python<'_>,
@@ -2967,31 +2968,14 @@ fn run_pipeline_json(
     hosts: Vec<Bound<'_, PyAny>>,
     progress: Option<Py<PyAny>>,
     matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
+    trials: Option<Py<PyAny>>,
 ) -> PyResult<String> {
     let mut record = parse_strict_json(request, "pipeline request")?;
     fill_matrices(py, &mut record, &matrices)?;
-    let output = crate::host::run_watched(py, hosts, progress, || {
+    let output = crate::host::run_watched(py, hosts, progress, trials, || {
         nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
     })?;
     serialize_json(&output)
-}
-
-/// Whether a recipe has a splitter, which wins over the folds of a dataset.
-#[pyfunction]
-#[pyo3(signature = (recipe, library, hosts=Vec::new()))]
-fn recipe_makes_folds(
-    py: Python<'_>,
-    recipe: &str,
-    library: &str,
-    hosts: Vec<Bound<'_, PyAny>>,
-) -> PyResult<bool> {
-    let recipe = parse_strict_json(recipe, "recipe")?;
-    crate::host::run_with(py, hosts, || {
-        Ok(nirs4all::pipeline_workflow::makes_folds(
-            &recipe,
-            library.as_ref(),
-        )?)
-    })
 }
 
 /// The results of one or several runs. It answers the requests of `results-read`.
@@ -3256,7 +3240,6 @@ fn py_core_error(error: CoreDagMlError) -> PyErr {
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(run_numerical_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_pipeline_json, module)?)?;
-    module.add_function(wrap_pyfunction!(recipe_makes_folds, module)?)?;
     module.add_class::<ResultsReader>()?;
     let unsupported = module.py().get_type::<crate::host::UnsupportedRecipe>();
     module.add("UnsupportedRecipe", unsupported)?;

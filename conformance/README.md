@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 247 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 248 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -268,6 +268,10 @@ once or never:
 with the member `folds` of the `run_pipeline` request. `native.structural.repeated_visits`
 adds a scaler and a choice between two penalties. The verifier expects the warning
 (`warnings`) and reads the training rows from the list (`fit_scope: {folds: listed}`).
+
+In `native.validation_rows.holdout`, the dataset has rows of the partition `val` and folds. The
+rows win: they are the only fold (`fit_scope: {folds: validation}`), and the final model does
+not learn them.
 
 `repeated_cv.*` itself uses the models of the host. Python runs these cases. Node runs the
 folds and the refit but returns no average. R and Octave take no fold list on that route.

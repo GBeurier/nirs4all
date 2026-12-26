@@ -32,6 +32,8 @@ FOLDS = {
     "row_outside_folds": [[0, 1, 2, 3], [4, 5, 6, 7], [0, 5, 8, 9], [1, 2, 6, 10]],
 }
 OUTSIDE = {"row_outside_folds": [11]}
+# The rows of the partition `val` of the scenario `native.validation_rows.holdout`.
+VALIDATION = [1, 6, 8]
 
 
 def rmse(errors) -> float:
@@ -100,6 +102,33 @@ def main() -> None:
             anchor["other_replays"] = {"every_row": dict(zip(query["sample_ids"], map(float, fit_predict(range(ROWS), asked)), strict=True))}
         (root / f"anchors/repeated_cv.{name}.json").write_text(json.dumps(anchor, indent=1) + "\n")
         print(name, anchor["rmse"], anchor["other_scores"], "sklearn", worst)
+
+    # The dataset keeps rows for the validation: one fit without them gives every number.
+    held = json.loads((root / "data/native_dense_14x3.json").read_text())
+    for row in VALIDATION:
+        held["dataset"]["partitions"]["values"][row] = "val"
+        held["fold_ids"][row] = None
+    (root / "data/native_dense_14x3.validation.json").write_text(json.dumps(held) + "\n")
+    worst = 0.0
+    kept = [i for i in range(ROWS) if i not in VALIDATION]
+    average = dict(zip([ids[i] for i in VALIDATION], map(float, fit_predict(kept, x[VALIDATION])), strict=True))
+    named = lambda values: dict(zip(query["sample_ids"], map(float, values), strict=True))  # noqa: E731
+    anchor = {
+        "provenance": {
+            "kind": "owner-composition",
+            "source": "tools/derive_repeated_cv.py: one n4m.roles.PLSRegression fit on the rows of the partition `train`",
+            "nirs4all_methods": version("nirs4all-methods"),
+            "scikit_learn": version("scikit-learn"),
+        },
+        "average": average,
+        "rmse": rmse([average[ids[i]] - y[i] for i in VALIDATION]),
+        "replay": named(fit_predict(kept, asked)),
+        # A wrong final model, stored to show that the scenario tells it apart.
+        "other_replays": {"every_row": named(fit_predict(range(ROWS), asked))},
+    }
+    anchor["provenance"]["scikit_learn_max_abs"] = worst
+    (root / "anchors/native.validation_rows.holdout.json").write_text(json.dumps(anchor, indent=1) + "\n")
+    print("validation rows", anchor["rmse"], "sklearn", worst)
 
     # A fold that trains on one of its own validation rows.
     leaking = json.loads((root / "data/repeated_cv.two_repeats.folds.json").read_text())

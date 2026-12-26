@@ -66,3 +66,17 @@ for (const task of ['regression', 'classification']) {
     }
   });
 }
+
+test('browser transport gives the middle of each learned interval', async (t) => {
+  const artifact = requireMethodsArtifact(t);
+  if (!artifact) return;
+  const methods = await import(artifact.indexUrl.href);
+  await methods.loadModule();
+  const call = bindOperations(methods, {}, {});
+  const params = { n_bins: 2, strategy: 'uniform', encode: 'ordinal', return_centers: true };
+  const model = call('create', 'preprocessing.resampling.kbins_discretizer', JSON.stringify(params));
+  t.after(() => call('dispose', model));
+  call('fit', model, matrix([[0], [1], [3], [4]]), {});
+  // Two intervals of the same width between 0 and 4: [0, 2] and [2, 4].
+  assert.deepEqual([...call('entry', call('fitResult', model), 'bin_centers').data], [1, 3]);
+});

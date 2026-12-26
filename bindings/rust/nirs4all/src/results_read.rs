@@ -10,6 +10,7 @@ use nirs4all_io_core::public_dataset::metadata_text;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::pipeline_workflow::dsl_aggregation::alone;
 use crate::run_result::REFIT;
 
 /// The fields of a row whose size grows with its samples.
@@ -144,14 +145,11 @@ impl BySample {
                 return Err(invalid("read the results with their arrays"));
             }
             for (id, at) in row.sample_ids.iter().flatten().zip(&row.sample_indices) {
-                // A row without a declared repetition is alone in its sample.
-                let alone = || self.column.is_none().then(|| id.clone());
-                let unit = cells
-                    .get(*at as usize)
-                    .and_then(metadata_text)
-                    .or_else(alone);
-                let unit =
-                    unit.ok_or_else(|| invalid(&format!("the row `{id}` has no value in `{by}`")))?;
+                let unit = cells.get(*at as usize).and_then(metadata_text);
+                let unit = unit.unwrap_or_else(|| match &self.column {
+                    Some(_) => alone(id, by),
+                    None => id.clone(),
+                });
                 unit_by_sample.insert(id.clone(), unit);
             }
         }

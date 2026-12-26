@@ -53,6 +53,34 @@ fn owner(error: impl std::fmt::Display) -> DagMlError {
     DagMlError::RuntimeValidation(format!("Methods optimiser: {error}"))
 }
 
+/// What receives the finished trials of a search after each new one: their file, when the run
+/// has one, and the caller that follows the run.
+struct Progress<'a> {
+    file: Option<CheckpointFile<'a>>,
+    /// The number of trials that the caller knows.
+    told: usize,
+}
+
+impl HostHpoProgress for Progress<'_> {
+    fn checkpoint(
+        &mut self,
+        checkpoint: &HostHpoCheckpoint,
+        _: HostHpoSearchStatus,
+    ) -> dag_ml_core::Result<bool> {
+        if let Some(file) = &self.file {
+            file.write(checkpoint)?;
+        }
+        let known = std::mem::replace(&mut self.told, checkpoint.trials.len());
+        match known == self.told || crate::run_watch::tell_trials(checkpoint) {
+            true => Ok(true),
+            false => Err(DagMlError::RunStopped(format!(
+                "the search is cancelled between trials, after {} of them",
+                self.told
+            ))),
+        }
+    }
+}
+
 /// The file of `search_checkpoint`: its path, which a run that finds the file continues, or
 /// `{"storage", "study_name", "resume"}`. `storage` is a folder with one file for each study,
 /// and a search that does not resume starts a new file.
@@ -125,14 +153,8 @@ impl CheckpointFile<'_> {
             Err(error) => Err(self.error(error)),
         }
     }
-}
 
-impl HostHpoProgress for CheckpointFile<'_> {
-    fn checkpoint(
-        &mut self,
-        checkpoint: &HostHpoCheckpoint,
-        _: HostHpoSearchStatus,
-    ) -> dag_ml_core::Result<bool> {
+    fn write(&self, checkpoint: &HostHpoCheckpoint) -> dag_ml_core::Result<()> {
         // A stop during the write leaves the file of the trial before.
         let parent = self
             .0
@@ -143,7 +165,7 @@ impl HostHpoProgress for CheckpointFile<'_> {
             let file = tempfile::NamedTempFile::new_in(parent)?;
             serde_json::to_writer(&file, checkpoint)?;
             file.persist(self.0)?;
-            Ok::<_, std::io::Error>(true)
+            Ok::<_, std::io::Error>(())
         };
         write().map_err(|error| self.error(error))
     }
@@ -192,16 +214,16 @@ pub(super) fn search(
             let candidates = candidates.collect::<dag_ml_core::Result<_>>()?;
             proposals(candidates, search.tuning(), objective, search.plan())
         };
-        let mut file = checkpoint.map(CheckpointFile);
-        let checkpoint = file.as_mut().map(|file| {
-            let finished = file.read()?;
-            Ok::<_, DagMlError>(SearchCheckpoint {
-                finished,
-                progress: file,
-            })
-        });
-        let checkpoint = checkpoint.transpose()?;
-        let mut outcome = search.run(&mut optimizer, &controllers, provider, checkpoint)?;
+        let file = checkpoint.map(CheckpointFile);
+        let finished = file.as_ref().map(CheckpointFile::read).transpose()?;
+        let finished = finished.flatten();
+        let told = finished.as_ref().map_or(0, |found| found.trials.len());
+        let mut progress = Progress { file, told };
+        let checkpoint = SearchCheckpoint {
+            finished,
+            progress: &mut progress,
+        };
+        let mut outcome = search.run(&mut optimizer, &controllers, provider, Some(checkpoint))?;
         // The points of a grid come from the recipe, where `8` can stand for `8.0`.
         for node in &mut outcome.request.graph.nodes {
             if let Ok(method) = method(manifest, Some(&node.params)) {

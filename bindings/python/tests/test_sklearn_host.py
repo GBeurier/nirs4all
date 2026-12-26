@@ -90,6 +90,26 @@ def test_a_recipe_gives_the_numbers_of_scikit_learn(steps, model):
     assert before == [repr(step) for step in steps]
 
 
+class PlainRidge:
+    """A model that has no base class of scikit-learn."""
+
+    def __init__(self, alpha=1.0):
+        self.alpha = alpha
+
+    def fit(self, x, y):
+        self.model_ = Ridge(self.alpha).fit(x, y)
+        return self
+
+    def predict(self, x):
+        return self.model_.predict(x)
+
+
+def test_a_model_without_a_base_class_runs():
+    result = run_pipeline(RECORD, [{"model": PlainRidge(0.25)}], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: Ridge(0.25)), atol=1e-12)
+
+
+
 @pytest.mark.parametrize("steps", [
     [{"class": "n4m:preprocessing.scatter.snv"}, {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2}}}],
     [StandardScaler(), Ridge(alpha=0.25)],

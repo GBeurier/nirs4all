@@ -407,6 +407,7 @@ pub fn register_host_feature_store(
         node_sources: graph.map(NodeSources::of).unwrap_or_default(),
         borrowed_fits: Mutex::default(),
         left_out: Mutex::default(),
+        starts: Mutex::default(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
         registry.register(Box::new(MethodsEstimatorController {
@@ -557,6 +558,12 @@ struct FeatureSet {
 }
 
 impl SharedState {
+    fn starts(&self) -> Result<std::sync::MutexGuard<'_, Starts>> {
+        self.starts
+            .lock()
+            .map_err(|_| lock_poisoned("weights of the folds"))
+    }
+
     fn layout(&self, binding: &dag_ml_core::DataBinding, rows: &NumericView) -> Result<Layout> {
         let key = dag_ml_core::data_binding_requirement_key(&binding.node_id, &binding.input_name);
         let operands = self.operands.read();
@@ -786,6 +793,15 @@ struct SharedState {
     borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
     /// The fits whose `predict_proba` gives no probabilities, by class of the model.
     left_out: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// The state of the fold that the final fit of a node and variant starts from.
+    starts: Mutex<Starts>,
+}
+
+type StartKey = (dag_ml_core::NodeId, Option<dag_ml_core::VariantId>);
+type Starts = BTreeMap<StartKey, Vec<u8>>;
+
+fn start_of(task: &NodeTask) -> StartKey {
+    (task.node_plan.node_id.clone(), task.variant_id.clone())
 }
 
 struct MethodsRunLease {
@@ -1033,6 +1049,18 @@ impl NodeMethod {
         layout: &Layout,
         scope: projection::Scope<'_>,
     ) -> Result<Fitted> {
+        self.fit_from(context, data, layout, scope, None)
+    }
+
+    /// Fit from the weights of the fitted state `start`, or from nothing.
+    fn fit_from(
+        &self,
+        context: &Context,
+        data: &NumericView,
+        layout: &Layout,
+        scope: projection::Scope<'_>,
+        start: Option<&[u8]>,
+    ) -> Result<Fitted> {
         let projected = self.target_rows(data)?;
         let numbers = self
             .nearest_class
@@ -1073,7 +1101,7 @@ impl NodeMethod {
         if let Some(host) = &self.host {
             let mut rows = layout.host_rows(&self.info, &self.declared, data, None)?;
             rows.watch = host.watching_rows(layout, data)?;
-            return host.fit(rows);
+            return host.fit(rows, start);
         }
         let mut estimator = self.estimator(context)?;
         layout.invoke(&self.info, &self.declared, data, scope, None, |inputs| {
@@ -1525,7 +1553,8 @@ impl StepAugmenter {
         node.reads(&features.layout)?;
         let every = pick_rows(&features.fit, &(0..originals).collect::<Vec<_>>());
         let layout = &features.layout;
-        let fitted = node.fit(layout.host_rows(&self.info, &self.declared, &every, None)?)?;
+        let every = layout.host_rows(&self.info, &self.declared, &every, None)?;
+        let fitted = node.fit(every, None)?;
         // A host has no context of Methods.
         let context = Context::new().map_err(|error| native_error("context_create", error))?;
         let copies = fitted.transform(&context, &rows.x, &rows.sample_ids)?;
@@ -2537,6 +2566,10 @@ impl MethodsEstimatorController {
         let (estimator, artifacts, mut surfaces) = match task.phase {
             Phase::FitCv => {
                 let estimator = method.fit(&context, fit, &features.layout, task.into())?;
+                if task.warm_start_fold.is_some() {
+                    let weights = estimator.weights()?;
+                    self.shared.starts()?.insert(start_of(task), weights);
+                }
                 let one = self.role == N4mRole::Classifier && fit.target_names.len() == 1;
                 if let Some(classes) = one.then(|| estimator.classes()).transpose()?.flatten() {
                     self.shared
@@ -2573,7 +2606,21 @@ impl MethodsEstimatorController {
                 (estimator, Vec::new(), surfaces)
             }
             Phase::Refit => {
-                let estimator = method.fit(&context, fit, &features.layout, task.into())?;
+                let start = match &task.warm_start_fold {
+                    None => None,
+                    Some(fold) => Some(self.shared.starts()?.remove(&start_of(task)).ok_or_else(
+                        || {
+                            DagMlError::RuntimeValidation(format!(
+                                "the final fit of `{}` starts from fold `{fold}`, which left no \
+                                 weights",
+                                task.node_plan.node_id
+                            ))
+                        },
+                    )?),
+                };
+                let scope = task.into();
+                let estimator =
+                    method.fit_from(&context, fit, &features.layout, scope, start.as_deref())?;
                 let one = self.role == N4mRole::Classifier && fit.target_names.len() == 1;
                 if let Some(classes) = one.then(|| estimator.classes()).transpose()?.flatten() {
                     self.shared
@@ -3351,6 +3398,7 @@ mod tests {
             catalog: NativeCatalog(BTreeMap::new()),
             next_handle: AtomicU64::default(),
             features: Mutex::default(),
+            starts: Mutex::default(),
             exported: Mutex::default(),
             hydrated: Mutex::default(),
             kept: OnceLock::new(),

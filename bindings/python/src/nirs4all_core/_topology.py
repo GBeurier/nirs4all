@@ -25,7 +25,6 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "run_multimodal",
     "run_pipeline",
     "run_pipelines",
-    "recipe_makes_folds",
     "write_recipe",
     "FittedModel",
     "load_model",

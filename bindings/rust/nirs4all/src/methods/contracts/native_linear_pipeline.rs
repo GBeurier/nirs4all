@@ -239,7 +239,7 @@ impl NativePipelineRecipe {
                 && !step.allow_training_rows_in_artifact
             {
                 return Err(format!(
-                    "{} retains training rows; enable allow_training_rows_in_artifact explicitly",
+                    "{} retains training rows; write `allow_training_rows_in_artifact: true` in its parameters to accept them in the model file",
                     step.method_id
                 ));
             }

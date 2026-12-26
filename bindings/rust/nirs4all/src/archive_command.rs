@@ -89,6 +89,7 @@ fn options(
             | "robustness-datasets"
             | "pipeline-explain"
             | "training-columns"
+            | "pipeline-trained-on"
             | "transfer-choice"
             | "workflow-run"
             | "workflow-predict"
@@ -264,6 +265,7 @@ fn options(
             &["input", "output", "source-id", "methods-library", "run-id"]
         }
         "pipeline-explain" => &["input", "archive", "output", "methods-library", "run-id"],
+        "pipeline-trained-on" => &["input", "output"],
         "transfer-choice" => &["input", "output", "methods-library"],
         "workflow-run" => &[
             "input",
@@ -439,6 +441,7 @@ fn task_lines() -> crate::runs::RunWatcher {
                 let _ = writeln!(std::io::stderr(), "nirs4all-task {event}");
             }
         }),
+        on_trial: std::sync::Arc::new(|_| ()),
         stop: std::sync::Arc::new(|| false),
     }
 }
@@ -1340,6 +1343,9 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     Path::new(required(values, "methods-library")?),
                     text_option(values, "run-id")?,
                 )?
+            }
+            "pipeline-trained-on" => {
+                json!({"trained_on": crate::pipeline_workflow::trained_on(&record)?})
             }
             "pipeline-predict" => crate::pipeline_workflow::predict_pipeline(
                 &record,
