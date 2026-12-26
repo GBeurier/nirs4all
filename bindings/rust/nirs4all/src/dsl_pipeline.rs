@@ -672,19 +672,8 @@ fn fit_once(
     let groups = input.pipeline.split_groups().map_err(|e| e.to_string())?;
     let mut given = Cow::Borrowed(dataset);
     if !groups.is_empty() {
-        super::dsl_groups::declare_groups(given.to_mut(), &groups)?;
-    }
-    let as_written = input.pipeline.dsl.clone();
-    let dsl = &mut recipe["pipeline"]["dsl"];
-    let cut = super::dsl_cut_target::take_cut(dsl)?;
-    let fold_file = super::dsl_fold_file::take_fold_file(dsl)?;
-    let known = splitter.clone();
-    if known.is_some() {
-        super::dsl_fold_file::take_splitter(dsl);
-    }
-    let taken = cut.is_some() || fold_file.is_some() || known.is_some();
-    if taken {
-        input.pipeline.dsl = Deserialize::deserialize(&*dsl).map_err(|e| e.to_string())?;
+        nirs4all_io_core::public_dataset::declare_groups(given.to_mut(), &groups)
+            .map_err(|reason| format!("`group_by`: {reason}"))?;
     }
     let mut warnings = Vec::from_iter(crate::generation::seed_draws(&mut input.pipeline)?);
     let tuning = input.pipeline.tuning.as_ref();

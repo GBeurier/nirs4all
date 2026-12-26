@@ -7,8 +7,6 @@ mod dsl_aggregation;
 mod dsl_cut_target;
 #[path = "dsl_fold_file.rs"]
 mod dsl_fold_file;
-#[path = "dsl_groups.rs"]
-mod dsl_groups;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
