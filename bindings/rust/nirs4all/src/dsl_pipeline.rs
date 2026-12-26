@@ -194,6 +194,10 @@ impl Catalog {
                 NodeKind::YTransform => format!(
                     "{method_id} cannot be used in `y_processing`: it has no inverse, so predictions could not come back to the original unit of the target"
                 ),
+                NodeKind::Tag | NodeKind::Exclude => format!(
+                    "`{method_id}` does not mark rows, so it cannot be a `{}` step: write a filter, such as `n4m:filters.x_outlier`",
+                    if *kind == NodeKind::Tag { "tag" } else { "exclude" }
+                ),
                 kind => format!("{method_id} cannot be used as a {kind:?} step"),
             })
     }
@@ -802,6 +806,14 @@ fn fit_once(
         None => (&*given, source_id),
     };
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
+    // A fold validates the rows that a splitter puts in it.
+    let splits = known.is_some()
+        || !written(&dsl, "split").is_empty()
+        || !written(&dsl, "split_invocation").is_empty();
+    let mut left_out = left_out.clone();
+    if splits {
+        left_out.extend(super::dsl_unplaced_rows::unmeasured_rows(dataset));
+    }
     let features = Features::of(dataset, read)?;
     if !features.columns.is_empty() && !written(&dsl, "target_source").is_empty() {
         return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());
@@ -829,7 +841,7 @@ fn fit_once(
             true,
             operands,
         )?;
-        let provider = provider.without_rows(&dataset, left_out)?;
+        let provider = provider.without_rows(&dataset, &left_out)?;
         let from_file = fold_file.as_ref().map(|folds| {
             let trained = provider.relations().records.iter();
             let trained = trained.map(|row| row.sample_id.as_str()).collect();
@@ -994,8 +1006,17 @@ fn fit_once(
     }
     if needs_split(&request) {
         if let Some(split) = &mut request.campaign.split_invocation {
-            let method = split.params.get("method_id").and_then(Value::as_str);
-            if method.is_some_and(|id| id.contains(':')) {
+            let hosted = |id: Option<&Value>| {
+                let id = id.and_then(Value::as_str);
+                id.is_some_and(|id| id.contains(':'))
+            };
+            let steps = split.params.get_mut(SPLIT_STEPS_PARAM);
+            for step in steps.and_then(Value::as_array_mut).into_iter().flatten() {
+                if hosted(step["params"].get("method_id")) {
+                    step["params"][host::HOST_SEED_PARAM] = json!(seed);
+                }
+            }
+            if hosted(split.params.get("method_id")) {
                 split
                     .params
                     .insert(host::HOST_SEED_PARAM.into(), json!(seed));
@@ -1208,11 +1229,11 @@ fn check_terminal_role(request: &TrainingRequest, chosen: RecipeTask) -> Result<
             reference.is_some_and(|name| selectors.any(|one| one.refs.contains(name)))
         };
         // A residual model ends in the fusion of two regressors.
-        if !read.contains(&node.id)
+        let ends = !read.contains(&node.id)
             && !joins.contains(&node.id)
-            && !node.metadata.contains_key("residual_fusion_for")
-            && !(runs(expected) || chosen.nearest_class && runs(other))
-        {
+            && !node.metadata.contains_key("residual_fusion_for");
+        let fits = runs(expected) || chosen.nearest_class && runs(other);
+        if ends && !fits {
             let name = reference.unwrap_or(node.id.as_str());
             let (learns, task) = match chosen.task {
                 TrainingTask::Classification => ("numbers", "classification"),

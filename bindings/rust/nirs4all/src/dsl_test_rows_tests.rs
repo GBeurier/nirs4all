@@ -1,4 +1,4 @@
-//! Test rows that have no target.
+//! Rows that have no target.
 use super::*;
 use crate::run_result::tests::{data, numbers, ridges, run, stored, TEST};
 
@@ -120,4 +120,42 @@ fn test_rows_without_any_target_are_predicted_without_a_score() {
         assert_eq!(row["test_score"], Value::Null);
     }
     stored(&none["results"]);
+}
+
+/// A splitter places the rows that have a target. The run equals the one without the others.
+#[test]
+fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    let mut steps = ridges();
+    let split = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    steps.as_array_mut().unwrap().insert(0, split);
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
+    let fit = |data: &Value| {
+        let record = json!({"dataset": data, "pipeline": recipe});
+        run_pipeline(&record, "spectra", library.as_ref(), "run:unmeasured")
+    };
+    let mut fewer = data();
+    fewer["dataset"]["partitions"]["dtype"] = json!("<U7");
+    for row in [0, 7] {
+        fewer["dataset"]["partitions"]["values"][row] = json!("predict");
+    }
+    let (some, expected) = (fit(&without_target(&[0, 7])).unwrap(), fit(&fewer).unwrap());
+    assert_eq!(
+        some["training_outcome"]["oof_averages"],
+        expected["training_outcome"]["oof_averages"]
+    );
+    let values = |record: &Value| {
+        let rows = test_rows(record);
+        Vec::from_iter(rows.iter().map(|row| numbers(&row["y_pred"])))
+    };
+    assert_eq!(values(&some), values(&expected));
+    let told = some["training_outcome"]["warnings"].to_string();
+    let text = "2 of 9 training rows take no part in the run: 2 without a target";
+    assert!(told.contains(text), "{told}");
+    let none = Vec::from_iter((0..12).filter(|row| !TEST.contains(row)));
+    let refused = fit(&without_target(&none)).unwrap_err().to_string();
+    assert!(refused.contains("target"), "{refused}");
 }

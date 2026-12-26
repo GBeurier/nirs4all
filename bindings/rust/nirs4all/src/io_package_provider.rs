@@ -671,11 +671,16 @@ impl DatasetPackageMethodsProvider {
         let counts = counts.iter().map(|(why, count)| format!("{count} {why}"));
         let counts = counts.collect::<Vec<_>>().join(", ");
         rows.retain(|row| !self.left_out.contains(&row.sample_id));
+        if let Some(masks) = &mut self.target_masks {
+            masks.retain(|id, _| !reasons.contains_key(id));
+        }
         if rows.is_empty() {
-            return Err(format!("no branch takes a training row: {counts}"));
+            return Err(format!(
+                "no training row can take part in the run: {counts}"
+            ));
         }
         self.warnings.push(format!(
-            "{} of {declared} training rows take no part in the run, because no branch takes them: {counts}",
+            "{} of {declared} training rows take no part in the run: {counts}",
             self.left_out.len()
         ));
         self.warnings.sort();

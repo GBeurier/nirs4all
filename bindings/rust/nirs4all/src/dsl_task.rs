@@ -25,6 +25,7 @@ struct Target {
     vector: bool,
     /// The rows that a model learns from.
     training: Vec<bool>,
+    ids: Vec<String>,
 }
 
 impl Target {
@@ -53,6 +54,7 @@ impl Target {
             Value::Array(values) => values.as_slice(),
             array => array["values"].as_array().map_or(&[][..], Vec::as_slice),
         };
+        let ids = data["sample_ids"].as_array().into_iter().flatten();
         let training = |row| partitions.get(row).is_none_or(|part| part == "train");
         Ok(Self {
             names: match names.len() == width {
@@ -62,6 +64,7 @@ impl Target {
             columns: (0..width).map(column).collect(),
             vector,
             training: (0..rows.len()).map(training).collect(),
+            ids: Vec::from_iter(ids.map(|id| id.as_str().unwrap_or_default().into())),
         })
     }
 
@@ -85,8 +88,11 @@ impl Target {
             let texts = Vec::from_iter(texts.filter_map(|(_, text)| text.as_deref()));
             let Some(first) = texts.first() else { continue };
             if texts.len() < column.iter().filter(|cell| is_observed(cell)).count() {
+                let at = |(number, text): &TargetCell| number.is_nan() && text.is_some();
+                let at = column.iter().position(at).and_then(|row| self.ids.get(row));
+                let sample = at.map_or(String::new(), |id| format!(" of the sample `{id}`"));
                 warnings.push(format!(
-                    "the target `{name}` has {} cells that are no number, the first one is `{first}`: they count as missing",
+                    "the target `{name}` has {} cells that are no number, the first one is `{first}`{sample}: they count as missing",
                     texts.len()
                 ));
                 continue;

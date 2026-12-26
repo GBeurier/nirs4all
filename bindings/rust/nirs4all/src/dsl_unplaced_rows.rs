@@ -1,5 +1,6 @@
-//! The rows of a dataset that no branch by metadata takes. DAG-ML says which cells have no
-//! branch; here are the rows that have them.
+//! The rows of a dataset that take no part in a run: no branch by metadata takes them, or a
+//! splitter cannot place them because their target is unknown. DAG-ML says which cells have
+//! no branch; here are the rows that have them.
 use super::dsl_pipeline::written;
 use super::*;
 use crate::methods_contracts::FailedRows;
@@ -13,6 +14,30 @@ pub(super) struct UnplacedRows {
     pub training: BTreeMap<String, String>,
     /// They have no prediction, and the test scores leave them out.
     pub test: FailedRows,
+}
+
+/// The training rows without a value for a target, by sample ID.
+pub(super) fn unmeasured_rows(record: &Value) -> impl Iterator<Item = (String, String)> + '_ {
+    let data = &record["dataset"];
+    let ids = data["sample_ids"].as_array().into_iter().flatten();
+    let masks = data["target_mask"]["values"].as_array();
+    let masks = masks.into_iter().flatten();
+    let parts = data["partitions"]["values"].as_array();
+    let rows = ids.zip(masks).enumerate();
+    rows.filter_map(move |(row, (id, mask))| {
+        let trains = parts.is_none_or(|parts| parts[row] == "train");
+        let reason = match mask {
+            Value::Array(cells) if cells.contains(&Value::Bool(true)) => {
+                "without a value for one of the targets"
+            }
+            _ => "without a target",
+        };
+        let unknown = match mask {
+            Value::Array(cells) => cells.contains(&Value::Bool(false)),
+            mask => *mask == Value::Bool(false),
+        };
+        (trains && unknown).then(|| (id.as_str().unwrap_or_default().into(), reason.into()))
+    })
 }
 
 pub(super) fn unplaced_rows(record: &Value, pipeline: &Value) -> UnplacedRows {

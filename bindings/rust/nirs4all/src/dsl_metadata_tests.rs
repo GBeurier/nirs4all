@@ -211,7 +211,7 @@ fn the_training_rows_without_a_branch_are_left_out_and_counted() {
         assert_eq!(oof(&record), oof(&expected));
         close(&asked(&record), &asked(&expected));
         let told = warnings(&record).join(" ");
-        let text = "2 of 12 training rows take no part in the run, because no branch takes them";
+        let text = "2 of 12 training rows take no part in the run";
         assert!(told.contains(&format!("{text}: {why}")), "{told}");
     }
 }
