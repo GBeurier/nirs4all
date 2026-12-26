@@ -681,6 +681,16 @@ def run(
     if terminal_predict is not None and selected_engine != "native":
         raise ValueError("terminal_predict is available only with engine='native'")
 
+    from nirs4all.pipeline.dagml.data_provider import prepare_data_provider
+
+    dataset = prepare_data_provider(
+        dataset, engine=selected_engine, should_stop=runner_kwargs.get("should_stop"),
+        pipeline=pipeline, refit=refit, tuning=tuning, calibration=calibration,
+        terminal_predict=terminal_predict, save_artifacts=save_artifacts,
+        project=project, runner_kwargs=runner_kwargs, session=session,
+        random_state=random_state,
+    )
+
     if selected_engine == "dag-ml":
         from .core_run import UnsupportedRecipe, run_on_core
 
@@ -695,16 +705,6 @@ def run(
             ))
         except UnsupportedRecipe as refusal:
             logger.debug(f"The Python engine runs this request, because Core does not yet: {refusal}")
-
-    from nirs4all.pipeline.dagml.data_provider import prepare_data_provider
-
-    dataset = prepare_data_provider(
-        dataset, engine=selected_engine, should_stop=runner_kwargs.get("should_stop"),
-        pipeline=pipeline, refit=refit, tuning=tuning, calibration=calibration,
-        terminal_predict=terminal_predict, save_artifacts=save_artifacts,
-        project=project, runner_kwargs=runner_kwargs, session=session,
-        random_state=random_state,
-    )
 
     # Keep main's published extended Methods lane alongside the V1 Core-archive minimum. The latter
     # remains the default for plain portable PLS requests; only capabilities it does not represent

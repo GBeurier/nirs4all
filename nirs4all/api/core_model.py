@@ -16,6 +16,7 @@ from uuid import uuid4
 import numpy as np
 from nirs4all_core import NativePipeline, RunResult, open_n4a_file, predict_n4a_native, retrain_n4a_native
 from nirs4all_core import dataset as io_dataset
+from nirs4all_io import MultimodalDataset
 
 from nirs4all.hosts import PythonHost
 
@@ -44,12 +45,15 @@ class TransferredModel:
             file.write(self._archive)
         return Path(path)
 
-    def predict(self, x: Any, *, sample_ids: Any = None) -> dict[str, Any]:
+    def predict(self, x: Any = None, *, sample_ids: Any = None, dataset: dict[str, Any] | None = None) -> dict[str, Any]:
         """The answer of Core for new rows, as `RunResult.predict` gives it."""
-        ids = [f"predict:{row}" for row in range(len(x))] if sample_ids is None else [str(name) for name in sample_ids]
-        record = io_dataset({"spectra": x}, sample_ids=ids, partitions=["predict"] * len(ids), representations={"spectra": "tabular_numeric"})
+        record, source = dataset, ""
+        if record is None:
+            ids, source = [f"predict:{row}" for row in range(len(x))] if sample_ids is None else [str(name) for name in sample_ids], "spectra"
+            record = dict(io_dataset({"spectra": x}, sample_ids=ids, partitions=["predict"] * len(ids), representations={"spectra": "tabular_numeric"}).to_dict())
+        ids = record["dataset"]["sample_ids"]
         given = predict_n4a_native(
-            self._archive, record=json.dumps(record.to_dict()).encode(), entrypoint="predict-external", require_training_schema=False, source_id="spectra",
+            self._archive, record=json.dumps(record).encode(), entrypoint="predict-external", require_training_schema=False, source_id=source,
             partition="predict", request_id="request:predict", run_id=f"run:predict:{uuid4().hex}", host=PythonHost(), **_runtime(),
         )
         (output,) = given["replay"]["outputs"]
@@ -103,8 +107,12 @@ def _runtime() -> dict[str, Any]:
 def predict(model: NativePipeline | TransferredModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     _refuse(options)
-    rows, names = _rows(data)
-    answer = model.predict(rows, **names)
+    if isinstance(data, MultimodalDataset):  # Its sources go to the steps that read them, by their names.
+        names = {"sample_ids": list(data.sample_ids)}
+        answer = model.predict(dataset=record_of(data, ""))
+    else:
+        rows, names = _rows(data)
+        answer = model.predict(rows, **names)
     (block,) = answer["outputs"][0]["predictions"]
     values = np.asarray(answer.get("labels") or block["values"])
     scores = (answer.get("classification_probabilities") or [None])[0]
@@ -167,7 +175,7 @@ def retrain(model: NativePipeline | TransferredModel, data: Any, options: Mappin
     scores, and gives the model.
     """
     _refuse(options)
-    source = materialized(data)
+    source = data if isinstance(data, MultimodalDataset) else materialized(data)
     record = record_of(source, "")
     if mode not in ("full", "transfer"):
         raise ValueError(f"mode='{mode}' is not available. Use 'full', or 'transfer' to keep the fitted steps before the model.")
@@ -176,7 +184,7 @@ def retrain(model: NativePipeline | TransferredModel, data: Any, options: Mappin
     if mode == "full" and isinstance(model, NativePipeline):
         again = model.retrain(record)
         RUNS[again._record["results"]["manifest"]["run_id"]] = again
-        CONTENTS[again] = source.content_hash()
+        CONTENTS[again] = None if isinstance(source, MultimodalDataset) else source.content_hash()
         return RunResult(again)
     name = uuid4().hex
     made = retrain_n4a_native(

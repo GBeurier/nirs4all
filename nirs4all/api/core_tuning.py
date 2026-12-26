@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
+from nirs4all_io import MultimodalDataset
 from sklearn.base import is_classifier
 
 #: The options of `tuning` that the recipe language has under the same name.
@@ -26,15 +27,9 @@ class Tuning:
     def __init__(self, pipeline: Any, data: Any, tuning: Any) -> None:
         from nirs4all.pipeline.dagml.pipeline_objective_compiler import _compile_linear_estimator, _LinearPipelineEstimator, _PassthroughTransformer
 
-        from .run import _coerce_public_tuning_payload, _load_tuning_sources, _tuning_spec_payload
+        from .run import _load_tuning_sources
 
-        self._options = _coerce_public_tuning_payload(tuning)
-        _tuning_spec_payload(self._options)
-        if other := sorted(key for key, value in self._options.items() if value is not None and key not in READ and not (key == "n_jobs" and value == 1)):
-            raise UnsupportedRecipe(f"Core does not take the option `{other[0]}` of `tuning` yet.")
-        if type(data).__name__ in ("DataProvider", "MultimodalSpectroDataset"):
-            raise UnsupportedRecipe("Core does not search on several sources from Python yet.")
-        data, self._options = _load_tuning_sources(data, self._options)
+        data, self._options = _load_tuning_sources(data, _options(tuning, READ))
         estimator = _compile_linear_estimator(pipeline)
         named = isinstance(estimator, _LinearPipelineEstimator) or hasattr(estimator, "named_steps")
         steps = estimator.steps if named else [("model", estimator)]
@@ -107,9 +102,12 @@ class Tuning:
         record: dict[str, Any] = {"dataset": dict(built.to_dict())}
         if "score" in ids:
             record["folds"] = [{"fold_id": "score_data", "train_sample_ids": ids["train"], "validation_sample_ids": ids["score"]}]
-        if (storage := self._options.get("storage")) is not None:
-            record["search_checkpoint"] = str(self._trials_file(str(storage)))
-        return record
+        return record | self._trials()
+
+    def _trials(self) -> dict[str, Any]:
+        """The file that keeps the trials, when the user names a place for it."""
+        storage = self._options.get("storage")
+        return {} if storage is None else {"search_checkpoint": str(self._trials_file(str(storage)))}
 
     def _trials_file(self, storage: str) -> Path:
         """`storage` is a folder, and `study_name` the file in it. A search that does not resume starts a new file."""
@@ -131,3 +129,34 @@ class Tuning:
 
         search["params"] = written(search["params"])
         search["trials"] = [{**trial, "params": written(trial["params"])} for trial in search["trials"]]
+
+
+class SourcesTuning(Tuning):
+    """A search on a dataset with several sources. It keeps the splitter of the recipe, and searches in its model."""
+
+    def __init__(self, pipeline: Any, data: MultimodalDataset, tuning: Any) -> None:
+        from .core_run import steps_of
+
+        self._options = _options(tuning, READ - {"score_data", "winner"})
+        self._data, self.steps, self._winner_score = data, steps_of(pipeline), None
+
+    def path(self, name: str) -> str:
+        """A parameter of the model in the recipe language."""
+        return "model." + name.strip().replace(".", "__")
+
+    def record(self) -> dict[str, Any]:
+        """The dataset, and the file of the trials."""
+        from .core_run import item_of
+
+        return item_of(self._data, "") | self._trials()
+
+
+def _options(tuning: Any, read: Collection[str]) -> dict[str, Any]:
+    """The checked options of a search, when Core reads them all."""
+    from .run import _coerce_public_tuning_payload, _tuning_spec_payload
+
+    options = dict(_coerce_public_tuning_payload(tuning))
+    _tuning_spec_payload(options)
+    if other := sorted(key for key, value in options.items() if value is not None and key not in read and not (key == "n_jobs" and value == 1)):
+        raise UnsupportedRecipe(f"Core does not take the option `{other[0]}` of `tuning` yet.")
+    return options

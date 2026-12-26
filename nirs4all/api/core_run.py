@@ -98,11 +98,11 @@ def run_on_core(
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run` yet.")
     search = None
     if tuning is not None:
-        from .core_tuning import Tuning
+        from .core_tuning import SourcesTuning, Tuning
 
         if len(pipelines) != 1 or len(datasets) != 1:
             raise UnsupportedRecipe("`tuning` takes one recipe and one dataset.")
-        search = Tuning(pipelines[0], datasets[0], tuning)
+        search = (SourcesTuning if isinstance(datasets[0], MultimodalDataset) else Tuning)(pipelines[0], datasets[0], tuning)
         pipelines = [search.steps]
     host = PythonHost()
     written = [steps_of(pipeline) for pipeline in pipelines]
@@ -114,10 +114,6 @@ def run_on_core(
     else:
         text, splits = json.dumps(recipes), {_contains_split_step(steps) for steps in written}
         records = [item_of(one, text, splits) for data in datasets for one in _each(data)]
-    if refit and (workspace is not None or results_path is not None):
-        repeated = any("rep_to_" in json.dumps(recipe) for recipe in recipes)
-        if repeated or any(len(record["dataset"]["dataset"]["sources"]) > 1 for record in records):
-            raise UnsupportedRecipe("Core does not write the model file of several sources, or of repetitions side by side, yet. Use save_artifacts=False.")
     contents = [record.pop("content", None) for record in records]
     for position, record in enumerate(records):  # The results name a dataset, so two datasets have two names.
         inner = record["dataset"]["dataset"]
@@ -326,10 +322,13 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
 
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
+    if getattr(data, "_generated_view_store", None) is not None:
+        raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold.")
     for name, source in data.sources.items():
-        if isinstance(source, RaggedSeriesSource) or source.values.ndim != 2 or source.values.dtype.kind not in "fiu" or not np.all(source.presence_mask):
-            raise UnsupportedRecipe(f"Core trains on sources with one full row of numbers for each sample, and the source `{name}` has none.")
-        finite(source.values)
+        if isinstance(source, RaggedSeriesSource):
+            raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths.")
+        if source.values.dtype.kind in "fiu":
+            finite(source.values[np.asarray(source.presence_mask)])
     return dict(io_dataset(data).to_dict())
 
 
