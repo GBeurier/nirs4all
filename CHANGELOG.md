@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- The execution profiles name the functions of the R SDK 0.12, which calls the command line for
+  everything. `generate_capability_profiles.py` no longer writes a file in `nirs4all-r`, and its options
+  `--r-root`, `--no-r` and `--require-r` are gone.
 - `recipe-read` of the command line shows a recipe file in JSON or YAML as JSON. The R SDK reads YAML
   recipes with it.
 - `Resampler` and `SpliceCorrection` run on spectra whose axis has no declared unit: they read the
