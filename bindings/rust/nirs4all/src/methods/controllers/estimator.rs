@@ -39,6 +39,8 @@ mod group_split;
 mod hosted;
 #[path = "missing_sources.rs"]
 mod missing_sources;
+#[path = "missing_values.rs"]
+mod missing_values;
 #[path = "nearest_class.rs"]
 mod nearest_class;
 #[path = "projection.rs"]
@@ -64,6 +66,7 @@ use group_split::GroupRows;
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
 use hosted::{Fitted, HostNode};
 use missing_sources::Present;
+use missing_values::refuse_missing;
 use nearest_class::NearestClass;
 pub(crate) use nearest_class::NEAREST_CLASS;
 use projection::Layout;
@@ -956,6 +959,7 @@ impl NodeMethod {
         let mut typed = Vec::new();
         for (name, value) in params {
             if name == ESTIMATOR_METHOD_PARAM
+                || name == dag_ml_core::FILL_MISSING_PARAM
                 || (name == COMBINED_FILTERS_PARAM && role == N4mRole::SampleFilter)
                 || name == METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM
                 || name == METHODS_ESTIMATOR_FIT_INPUTS_PARAM
@@ -1460,7 +1464,7 @@ impl StepAugmenter {
         }
         // A target-mixing augmenter (Mixup) mixes `y` too: only appended
         // rows can carry those targets, with their native parent lineage.
-        let mixes = info.uses("y");
+        let mixes = info.makes_targets();
         if mixes && !append {
             return Err(invalid(format!(
                 "method `{method_id}` mixes targets and requires the appending policy"
@@ -1528,9 +1532,9 @@ impl StepAugmenter {
             let context = Context::new().map_err(|error| native_error("context_create", error))?;
             let every = pick_rows(&features.fit, &(0..originals).collect::<Vec<_>>());
             let fitted = method.fit(&context, &every, &features.layout, task.into())?;
-            return fitted
-                .transform(&context, &rows.x, &rows.sample_ids)
-                .map(Some);
+            let copies = fitted.transform(&context, &rows.x, &rows.sample_ids)?;
+            copies.validate("copies of an augmenter")?;
+            return Ok(Some(copies));
         }
         let Some((task, params)) = &self.host else {
             return Ok(None);
@@ -1558,7 +1562,7 @@ impl StepAugmenter {
         // A host has no context of Methods.
         let context = Context::new().map_err(|error| native_error("context_create", error))?;
         let copies = fitted.transform(&context, &rows.x, &rows.sample_ids)?;
-        copies.validate("copies of a host augmenter")?;
+        copies.validate_features("copies of a host augmenter")?;
         Ok(Some(copies))
     }
 
@@ -1736,6 +1740,7 @@ impl MethodsEstimatorController {
                 })?;
             let context = Context::new().map_err(|error| native_error("context_create", error))?;
             let params = method.procedure_params(&context, &request.params)?;
+            refuse_missing(&method, &features.layout, &features.fit.x)?;
             let inputs = FitInputs::new(matrix(&features.fit.x)?);
             let output = operator_clock(|| {
                 roles::run_procedure(&context, &method.method_id, Some(&params), &inputs)
@@ -1783,6 +1788,7 @@ impl MethodsEstimatorController {
         let features = self
             .shared
             .input_features(task, provider, port, feature_only)?;
+        let features = missing_values::filled(task, features);
         self.shared.stacked(task, features)
     }
     fn emit_features(&self, task: &NodeTask, features: Arc<FeatureSet>) -> Result<HandleRef> {
@@ -2042,6 +2048,7 @@ impl MethodsEstimatorController {
             if dataset.sample_ids.is_empty() && some_rows {
                 return Ok(dataset.clone());
             }
+            refuse_missing(&method.info, &features.layout, &dataset.x)?;
             let transformed = if let (Some(pipeline), Some(spec)) =
                 (&row_aware, &method.declared.external_parameter)
             {
@@ -2059,6 +2066,9 @@ impl MethodsEstimatorController {
             } else {
                 estimator.transform(&context, &dataset.x, &dataset.sample_ids)?
             };
+            if method.host.is_none() {
+                transformed.validate("transform output")?;
+            }
             let output = with_features(dataset, transformed);
             output.validate("transform output", false)?;
             Ok(output)
@@ -2352,6 +2362,7 @@ impl MethodsEstimatorController {
                                 let (x, result) =
                                     augmenter.run(&context, seed, source, &rows, task, &invalid)?;
                                 made = Some(result);
+                                x.validate("copies of an augmenter")?;
                                 x
                             }
                         };
@@ -2674,7 +2685,7 @@ impl MethodsEstimatorController {
                 &context,
                 &estimator,
                 &target,
-                (rows, &features.fit),
+                (rows, &features.fit, &features.layout),
                 partition,
                 prediction_ports,
                 &mut scores,
@@ -2694,7 +2705,7 @@ impl MethodsEstimatorController {
         context: &Context,
         estimator: &Fitted,
         target: &FittedTarget,
-        (mut rows, fit): (Cow<'_, NumericView>, &NumericView),
+        (mut rows, fit, layout): (Cow<'_, NumericView>, &NumericView, &Layout),
         partition: PredictionPartition,
         prediction_ports: &[String],
         scores: &mut Scores,
@@ -2707,6 +2718,7 @@ impl MethodsEstimatorController {
             .unwrap_or(&rows.target_names)
             .clone();
         let predict = |rows: &NumericView| -> Result<Vec<Vec<f64>>> {
+            refuse_missing(&method.info, layout, &rows.x)?;
             if self.role == N4mRole::Classifier {
                 let labels = estimator.predict_labels(context, rows)?;
                 if labels.len() != rows.sample_ids.len() * names.len() {

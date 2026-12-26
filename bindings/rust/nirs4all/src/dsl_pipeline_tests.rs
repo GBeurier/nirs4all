@@ -7,6 +7,8 @@ mod augmentation;
 mod host;
 #[path = "dsl_metadata_tests.rs"]
 mod metadata;
+#[path = "dsl_missing_values_tests.rs"]
+mod missing_values;
 #[path = "dsl_target_tests.rs"]
 mod on_target;
 #[path = "dsl_options_tests.rs"]

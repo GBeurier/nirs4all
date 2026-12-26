@@ -425,7 +425,10 @@ impl MethodsEstimatorController {
             phase => return Err(unsupported_phase(task, phase)),
         };
         if let Some(estimator) = &estimator {
-            let mark = |rows: &NumericView| estimator.mask(&context, &features.layout, rows, None);
+            let mark = |rows: &NumericView| {
+                refuse_missing(&method.info, &features.layout, &rows.x)?;
+                estimator.mask(&context, &features.layout, rows, None)
+            };
             let fit = match marks_new_rows {
                 true => mark(&features.fit)?,
                 false => self.kept_training_rows(task, method, features, &context, estimator)?,

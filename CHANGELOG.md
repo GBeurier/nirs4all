@@ -2,6 +2,14 @@
 
 ## [0.11.0] - Unreleased
 
+- The features can have missing values, as `null` or NaN. Host operators receive NaN. A method of
+  Methods that does not take them is refused, with its name, its source and the number of cells.
+  `"na_policy": "replace"` beside a step fills them with `fill_value`. See "Missing values in the
+  features" in the [contract](docs/native_pipeline_contract.md).
+- `balance` accepts a transformer as its augmenter. A method that reads the target does not mix it.
+- The numbers of a fold file count every row of the dataset, not the training rows. Up to one row in
+  ten that the dataset does not have is left out with a warning; more are refused.
+- A classifier runs when its training rows have one class, and a warning says so.
 - A dataset record can keep rows for the validation, with the partition `val`. Without a splitter
   they are one holdout, which the final model does not learn from. A splitter in the recipe wins
   over them and over the folds of the dataset, which was refused, and a warning gives the number of

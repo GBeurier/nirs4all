@@ -25,6 +25,16 @@ def _library(value: str | Path | None) -> str:
     return str(Path(value).resolve())
 
 
+def _cells(x: Any) -> Any:
+    """The rows of a matrix for JSON, where null is a missing value."""
+    if not hasattr(x, "tolist"):
+        return x
+    if x.dtype.kind == "f" and (missing := x != x).any():
+        x = x.astype(object)
+        x[missing] = None
+    return x.tolist()
+
+
 def _warned(replay: dict[str, Any]) -> dict[str, Any]:
     """Show the warnings of a prediction, such as another version of the library of a model."""
     for text in replay.get("warnings") or []:
@@ -102,8 +112,8 @@ class NativePipeline:
             record["x"] = {"matrix": 0}
             matrix = x if x.dtype == "float64" else x.astype("float64")
             return self._ask("predict", record, methods_library_path, cli, [matrix])
-        if hasattr(x, "tolist"):
-            record["x"] = x.tolist()
+        if x is not None:
+            record["x"] = _cells(x)
         return self._ask("predict", record, methods_library_path, cli)
 
     def explain(
@@ -127,8 +137,7 @@ class NativePipeline:
         ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``seed``, ``output`` and
         ``feature_names``.
         """
-        rows = x.tolist() if hasattr(x, "tolist") else x
-        record = self._rows(rows, dataset, sample_ids, metadata) | {"options": options}
+        record = self._rows(_cells(x), dataset, sample_ids, metadata) | {"options": options}
         return self._ask("explain", record, methods_library_path, cli)
 
     def _rows(self, x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:

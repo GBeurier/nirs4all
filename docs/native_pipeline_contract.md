@@ -804,6 +804,19 @@ A run keeps the content identity of its dataset, also in the model file. The com
 `pipeline-trained-on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether a
 dataset is the one that trained a model: the same samples, names, values, targets and partitions.
 
+## Missing values in the features
+
+A cell of a source can be `null` or NaN. This is a missing value, never a zero, and the model file,
+the folds and the copies of a row keep it. An infinite value is refused.
+
+- A host operator receives NaN: an imputer, `MissingIndicator`, or a model that reads missing
+  values, such as `HistGradientBoostingRegressor`.
+- A method of Methods is refused, unless it declares that it takes them (`max_nan_ratio`). The
+  message names the step and the source and counts the rows and cells.
+- `"na_policy": "replace"` beside a step puts `fill_value` (default 0) in the place of each missing
+  value that this step reads, in the fits and in the predictions.
+- `exclude` removes training rows only, so rows that validate still need an imputer.
+
 ## Folds as a list
 
 The dataset holds one fold label per row (`fold_ids`), so it cannot describe a
@@ -835,7 +848,8 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 - A training row that no fold names is left out of the final model as well. A
   warning of the outcome gives the number of these rows.
 - `{"split": "folds.csv"}` in the recipe reads the folds from a file. The numbers are those
-  of the training rows, from 0. IO reads CSV, JSON and text.
+  of the rows of the dataset, from 0, test rows included. IO reads CSV, JSON, YAML and text. Up to
+  one row in ten that the dataset does not have is left out with a warning; more are refused.
 - One fold is accepted, for example a single shuffle split. Its validation rows
   rank the candidates, and the final model learns every row that the fold names. With
   `"refit_scope": "holdout_train"` beside `folds`, it learns only the training rows of this
