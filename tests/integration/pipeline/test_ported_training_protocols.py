@@ -341,7 +341,7 @@ def test_tuning_selects_inside_each_training_scope(name: str, cohort: Any, tmp_p
     models = [make_pipeline(MinMaxScaler(), *map(clone, transforms), candidate) for candidate in candidates]
     with _run([MinMaxScaler(), *steps, SHUFFLE, tuned], x, y, tmp_path) as result:
         rows = _rows(result)
-        assert result.best_final["model_name"] == "Tuned"
+        assert result.final["model_name"] == "Tuned"
     scopes = [(("val", str(fold)), fit, ids) for fold, (fit, ids) in enumerate(SHUFFLE.split(x[:TRAIN]))]
     for key, fit, ids in [*scopes, (("test", "final"), np.arange(TRAIN), np.arange(TRAIN, TOTAL))]:
         inner, held_out = next(ShuffleSplit(1, test_size=0.2, random_state=42).split(fit))

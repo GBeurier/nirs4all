@@ -55,7 +55,7 @@ def test_independent_named_metamodels_keep_both_scores_and_archives(
         assert all(np.isfinite(child.cv_best_score) and np.isfinite(child.best_rmse) for child in native.runs)
         assert native.runs[0].cv_best_score < native.runs[1].cv_best_score
         assert native._dagml_selection_decision["selected_candidate_id"] == "merge:stack"
-        assert native.cv_best["model_name"] == native.best_final["model_name"] == "A"
+        assert native.cv_best["model_name"] == native.final["model_name"] == "A"
         assert {report["producer_node"] for report in native._dagml_score_set["reports"]
                 if report["partition"] == "validation" and report.get("fold_id") == "avg"} >= {
                     "merge:stack", "merge:stack.level2",
@@ -64,7 +64,7 @@ def test_independent_named_metamodels_keep_both_scores_and_archives(
 
         for child in native.runs:
             label = child.cv_best["model_name"]
-            archive = native.export(tmp_path / f"{label}.n4a", source=child.best_final)
+            archive = native.export(tmp_path / f"{label}.n4a", source=child.final)
             persisted = read_native_results(child._dagml_results_dir)
             replay = persisted["manifest"]["stacking_replay"]
             assert replay["producer_node"] == child._dagml_stacking_replay_producer
@@ -73,13 +73,13 @@ def test_independent_named_metamodels_keep_both_scores_and_archives(
             base = by_id[replay["base_producers"][0]["artifact_id"]]["estimator"]
             meta = by_id[replay["meta_artifact_id"]]["estimator"]
             expected = np.asarray(meta.predict(np.asarray(base.predict(held_out)).reshape(12, -1))).ravel()
-            np.testing.assert_allclose(np.asarray(child.best_final["y_pred"]).ravel(), expected, atol=1e-5)
+            np.testing.assert_allclose(np.asarray(child.final["y_pred"]).ravel(), expected, atol=1e-5)
             np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, held_out).y_pred).ravel(), expected, atol=1e-5)
 
         default_archive = native.export(tmp_path / "selected.n4a")
         np.testing.assert_allclose(
             np.asarray(nirs4all.predict(default_archive, held_out).y_pred).ravel(),
-            np.asarray(native.runs[0].best_final["y_pred"]).ravel(), atol=1e-5,
+            np.asarray(native.runs[0].final["y_pred"]).ravel(), atol=1e-5,
         )
     finally:
         native.close()

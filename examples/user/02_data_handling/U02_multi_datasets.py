@@ -190,7 +190,7 @@ if best_list:
     best = best_list[0]
     print("\n🏆 Overall Best Model:")
     print(f"   Model: {best.get('model_name')}")
-    print(f"   Dataset: {best.get('dataset_name')}")
+    print(f"   Dataset: {best.get('dataset')}")
     print(f"   RMSE: {best.get('rmse', 0):.4f}")
     print(f"   R²: {best.get('r2', 0):.4f}")
 

@@ -324,17 +324,15 @@ settings, `n_trials` included.
 A search runs in each fold, and one more chooses the parameters of the final model.
 
 ```python
-search = result.tuning_result          # the search of the final model
-print(search.best_params, search.best_value, search.tuning.space)
-for trial in search.trials:
-    print(trial.number, trial.params, trial.value, trial.state)
-
-for search in result.tuning_results:   # all searches
-    print(search.trials[0].diagnostics)  # model step, phase and fold
+print(result.tuning_best_params, result.tuning_best_value)  # the search of the final model
+for search in result.searches:                              # all searches
+    print(search["fold_id"], search["params"], search["score"])
+    for trial in search["trials"]:
+        print(trial["params"], trial["status"], trial["score"])
 ```
 
-With several tuned models, as in a stack, `tuning_result` is `None`: use `tuning_results`.
-A stopped trial has the state `PRUNED` and no score. The workspace keeps the searches:
+The search of the final model has no `fold_id`. With several tuned models, as in a stack,
+read `searches`: `tuning_best_params` is then empty. A stopped trial has no score. The workspace keeps the searches:
 
 ```python
 from nirs4all.workspace import get_active_workspace

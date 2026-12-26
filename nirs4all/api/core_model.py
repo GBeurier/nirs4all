@@ -76,10 +76,10 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline | None:
     if row["run_id"] not in RUNS:
         raise ValueError("The run of this row is closed. Pass the result, or the `.n4a` file that `result.export` writes.")
     run = RUNS[row["run_id"]]
-    kept = RunResult(run).final or {}
-    if any(row[name] != kept.get(name) for name in ("variant_id", "model_id")):
-        raise ValueError(f"The run keeps `{kept.get('model_name')}`, the model that it selected and refitted. Pass `result.best`, or run the recipe of `{row['model_name']}` alone.")
-    return run
+    final = RunResult(run).final or {}
+    if all(row[name] == final.get(name) for name in ("variant_id", "model_id")):
+        return run
+    return RunResult(run).model_of(row)
 
 
 def _model_of_file(path: Path) -> NativePipeline | TransferredModel | None:
@@ -114,7 +114,7 @@ def predict(model: NativePipeline | TransferredModel, data: Any, options: Mappin
         sample_ids=list(names["sample_ids"]) if "sample_ids" in names else None,
         y_proba=np.asarray(scores["values"]) if scores else None,
         # Core gives the names of text classes. The others are numbers.
-        class_names=(answer.get("class_labels") or [json.loads(label) for label in scores["class_labels"]]) if scores else None,
+        class_names=(answer.get("class_labels") or [json.loads(str(label)) for label in scores["class_labels"]]) if scores else None,
     )
 
 

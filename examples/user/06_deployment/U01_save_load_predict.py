@@ -113,7 +113,7 @@ runs = [
 
 # Rank candidates using CV validation. The final row references the saved model.
 ranked_runs = sorted(runs, key=lambda run: run.cv_best_score)
-best_prediction = ranked_runs[0].best_final
+best_prediction = ranked_runs[0].final
 chain_id = best_prediction["chain_id"]
 
 print(f"\nBest model: {best_prediction['model_name']}")
@@ -216,7 +216,7 @@ Compare predictions from different models.
 
 print("Comparing the saved refit models on new data:")
 for i, run in enumerate(ranked_runs, 1):
-    candidate = nirs4all.predict(model=run.best_final, data=X_new)
+    candidate = nirs4all.predict(model=run.final, data=X_new)
     print(f"   {i}. {candidate.model_name}: {candidate.flatten()[:3]}")
 
 # =============================================================================
@@ -233,7 +233,7 @@ Model Persistence Workflow:
                            workspace_path="workspace", save_artifacts=True)
 
   2. GET THE CAPTURED REFIT:
-     final = result.best_final
+     final = result.final
 
   3. PREDICT FROM THE FINAL ENTRY:
      prediction = nirs4all.predict(model=final, data=X_new)

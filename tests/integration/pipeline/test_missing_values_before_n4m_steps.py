@@ -55,7 +55,7 @@ def test_an_empty_cell_of_the_test_part_is_filled(tmp_path: Path) -> None:
     data = {"train_x": X, "train_y": y, "test_x": X_test, "test_y": y_test}
     with nirs4all.run([KFold(4), SimpleImputer(), StandardNormalVariate(), Ridge()], data, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         expected = np.ravel(_by_hand(Ridge(), X, y).predict(X_test))
-        assert result.best_final["test_score"] == pytest.approx(np.sqrt(np.mean((expected - y_test) ** 2)), rel=1e-4)
+        assert result.final["test_score"] == pytest.approx(np.sqrt(np.mean((expected - y_test) ** 2)), rel=1e-4)
 
 
 @pytest.mark.parametrize("step", ["SNV", "MSC", "Normalize", "OSC"])

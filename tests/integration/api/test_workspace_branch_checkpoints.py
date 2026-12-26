@@ -100,12 +100,12 @@ def test_no_cv_named_branches_keep_independent_retained_endpoints(tmp_path: Path
         project = tmp_path / f"no-cv.{index}"
         pipeline = [{"branch": {"line": [LinearRegression()], "constant": [DummyRegressor()]}}]
         with _project_run(project, pipeline, train, truth, heldout, test_truth) as result:
-            assert not result.best_final
+            assert not result.final
             assert not result.best and not result.cv_best and np.isnan(result.best_rmse)
             with pytest.raises(ValueError, match="Independent outputs require an explicit source"):
                 result.export(tmp_path / "ambiguous.n4a")
             for child in result.runs:
-                row = child.best_final
+                row = child.final
                 exported = result.export(tmp_path / f"{index}-{row['branch_name']}.n4a", chain_id=row["chain_id"])
                 restored = nirs4all.predict(exported, heldout, verbose=0)
                 np.testing.assert_allclose(np.ravel(restored.y_pred), predictions[row["model_name"]], rtol=2e-6, atol=2e-6)
@@ -151,7 +151,7 @@ def test_cv_chooses_among_every_model_of_the_branches(tmp_path: Path):
         pipeline = [KFold(3), {"branch": {"checkpoint": [LinearRegression(), DummyRegressor()], "ridge": [Ridge(alpha=15)]}}]
         with _project_run(project, pipeline, train, truth, heldout, test_truth) as result:
             # The test rows favour another model each time. The choice stays with the lowest validation error.
-            assert result.best_final["model_name"] == result.cv_best["model_name"] == "LinearRegression"
+            assert result.final["model_name"] == result.cv_best["model_name"] == "LinearRegression"
             assert result.cv_best["branch_name"] == "checkpoint"
             chosen = nirs4all.predict(result.export(tmp_path / f"chosen-{index}.n4a"), heldout, verbose=0)
             np.testing.assert_allclose(np.ravel(chosen.y_pred), predictions["LinearRegression"], rtol=2e-6, atol=2e-6)
@@ -200,14 +200,14 @@ def test_independent_splits_have_no_implicit_winner_even_with_the_same_model_cla
         "second": [KFold(3), Ridge(alpha=10)],
     }}]
     with _project_run(project, pipeline, train, truth, heldout, heldout[:, 0]) as result:
-        assert not result.cv_best and not result.best_final and not result.best
+        assert not result.cv_best and not result.final and not result.best
         assert np.isnan(result.cv_best_score)
         with pytest.raises(ValueError, match="Independent outputs"):
             result.export(tmp_path / "implicit.n4a")
-        assert {child.best_final["branch_name"] for child in result.runs} == {"first", "second"}
-        assert len({child.best_final["chain_id"] for child in result.runs}) == 2
+        assert {child.final["branch_name"] for child in result.runs} == {"first", "second"}
+        assert len({child.final["chain_id"] for child in result.runs}) == 2
         for child in result.runs:
-            endpoint = child.best_final
+            endpoint = child.final
             alpha = 1 if endpoint["branch_name"] == "first" else 10
             expected = Ridge(alpha=alpha).fit(train, truth).predict(heldout)
             target = tmp_path / f"{endpoint['branch_name']}.n4a"

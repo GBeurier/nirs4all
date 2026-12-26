@@ -249,7 +249,7 @@ def test_mixed_cold_replay_preserves_feature_edge_precision(spectra, monkeypatch
         native_lane=True, save_artifacts=True, workspace_path=workspace,
     )
     assert result.execution_lane == "mixed"
-    final = result.best_final
+    final = result.final
     np.testing.assert_array_equal(final["sample_indices"], np.arange(45, 60))
     archive = result.export(tmp_path / "mixed.n4a")
     probe = tmp_path / "holdout.npz"

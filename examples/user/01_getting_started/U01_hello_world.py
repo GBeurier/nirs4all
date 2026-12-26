@@ -97,7 +97,7 @@ best = result.best
 if best:
     print("\n🏆 Best Model Details:")
     print(f"   Model name: {best.get('model_name', 'unknown')}")
-    print(f"   Dataset: {best.get('dataset_name', 'unknown')}")
+    print(f"   Dataset: {best.get('dataset', 'unknown')}")
     print(f"   Fold: {best.get('fold_id', 'unknown')}")
 
 # =============================================================================

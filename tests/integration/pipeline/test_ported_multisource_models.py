@@ -135,7 +135,7 @@ def _check(case: Case, blocks: list[np.ndarray], y: np.ndarray, unseen: list[np.
     with nirs4all.run(steps, _dataset(blocks, y), engine="dag-ml", workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(load_arrays=True)
         ranked = result.predictions.top(n=len(expected), rank_metric="rmse", display_metrics=["rmse"])
-        final = result.best_final
+        final = result.final
     assert {(row["branch_name"] or "", row["model_name"]) for row in rows} == set(expected)
     pooled = {}
     for (branch, model), (views, estimator) in expected.items():

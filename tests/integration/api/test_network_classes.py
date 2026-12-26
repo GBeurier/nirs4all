@@ -79,7 +79,7 @@ def test_a_network_predicts_the_labels_of_the_user_in_a_new_process(tmp_path, la
     own = _own_probabilities(_network(3), X, np.searchsorted(names, y), new)
     result = _run(tmp_path, _network(3), X, y, loss="CrossEntropyLoss")
     archive = result.export(tmp_path / "model.n4a")
-    chain = result.best_final["chain_id"]
+    chain = result.final["chain_id"]
     result.close()
     np.save(tmp_path / "new.npy", new)
     child = subprocess.run([sys.executable, "-c", NEW_PROCESS, str(archive), str(tmp_path / "workspace"), chain, str(tmp_path / "new.npy")],
@@ -98,7 +98,7 @@ def test_a_classifier_without_a_loss_learns_with_the_cross_entropy(tmp_path, out
     X, codes, _ = _rows(classes)
     own = _own_probabilities(_network(outputs), X, codes, X[TRAIN:])
     with _run(tmp_path, _network(outputs, *last), X, np.array([1, 3, 5])[codes]) as result:
-        final = result.best_final
+        final = result.final
         np.testing.assert_allclose(final["y_proba"], own, atol=1e-5)
         assert final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own.argmax(axis=1)))
 
@@ -107,7 +107,7 @@ def test_more_outputs_than_classes_predict_the_known_classes_with_a_warning(tmp_
     X, codes, _ = _rows(3)
     own = _own_probabilities(_network(5), X, codes, X[TRAIN:])[:, :3]
     with pytest.warns(UserWarning, match="5 outputs and the training rows have 3 classes"), _run(tmp_path, _network(5), X, codes, loss="CrossEntropyLoss") as result:
-        final = result.best_final
+        final = result.final
         np.testing.assert_allclose(final["y_proba"], own / own.sum(axis=1, keepdims=True), atol=1e-5)
         assert final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own.argmax(axis=1)))
 
@@ -121,8 +121,8 @@ def test_one_output_for_three_classes_fits_the_class_number_with_a_warning(tmp_p
         weight, bias = weight - RATE * 2 * error.T @ X[:TRAIN] / TRAIN, bias - RATE * 2 * error.mean(axis=0)
     own = np.clip(np.rint(X[TRAIN:] @ weight.T + bias), 0, 2).ravel()
     with pytest.warns(UserWarning, match="MSELoss fits every output"), _run(tmp_path, _network(1), X, np.array([1, 3, 5])[codes], **loss) as result:
-        assert result.best_final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own))
-        assert not np.signbit(result.best_final["y_pred"]).any()  # The class is 0, not -0.
+        assert result.final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own))
+        assert not np.signbit(result.final["y_pred"]).any()  # The class is 0, not -0.
         assert np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[TRAIN:], verbose=0).y_pred).tolist() == np.array([1, 3, 5])[own.astype(int)].tolist()
 
 

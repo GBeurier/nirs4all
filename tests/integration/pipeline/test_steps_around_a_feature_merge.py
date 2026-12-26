@@ -99,7 +99,7 @@ def test_model_choices_after_a_feature_merge_are_applied(model: dict[str, Any], 
     best = min(errors, key=errors.__getitem__)
     with nirs4all.run([KFold(3, shuffle=True, random_state=1), BRANCHES, {"merge": "features"}, model], (x, y, {"train": TRAIN}), engine="dag-ml",
                       workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        final = result.best_final
+        final = result.final
     expected = make_pipeline(clone(UNION), Ridge(best)).fit(x[:TRAIN], y[:TRAIN]).predict(x[final["sample_indices"]])
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=5e-6)
 

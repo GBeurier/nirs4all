@@ -130,10 +130,10 @@ result = nirs4all.run(
 )
 ```
 
-### Warning: `NoSplitEvaluationWarning`
+### Several models and no splitter
 
-The pipeline has several candidates and no splitter, so no validation score can compare
-them. Add a splitter before your model:
+Without a splitter, two folds compare the models, and a notice says so. Add a splitter
+before your model to choose the folds:
 
 ```python
 pipeline = [

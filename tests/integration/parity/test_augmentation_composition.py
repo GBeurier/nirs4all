@@ -175,7 +175,7 @@ def test_multiple_model_checkpoints_across_augmentation_match_legacy(
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         replay = nirs4all.predict(archive, x_test)
-        selected = native.best_final
+        selected = native.final
         assert selected["partition"] == "test"
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(selected["y_pred"]).ravel(), atol=1e-3)
     finally:
@@ -226,7 +226,7 @@ def test_full_train_checkpoints_across_augmentation_match_legacy(
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         replay = nirs4all.predict(archive, x_test)
-        selected = native.best_final
+        selected = native.final
         assert selected["partition"] == "test"
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(selected["y_pred"]).ravel(), atol=1e-3)
     finally:
@@ -312,7 +312,7 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         replay = nirs4all.predict(archive, x_test)
-        selected = native.best_final
+        selected = native.final
         assert selected["partition"] == "test"
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(selected["y_pred"]).ravel(), atol=1e-3)
     finally:
@@ -385,7 +385,7 @@ def test_unsplit_interleaved_augmentation_checkpoints_match_legacy(
         dataset = DatasetConfigs(path).get_dataset_at(0)
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         replay = nirs4all.predict(archive, x_test)
-        selected = native.best_final
+        selected = native.final
         assert selected["partition"] == "test"
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(selected["y_pred"]).ravel(), atol=1e-3)
     finally:

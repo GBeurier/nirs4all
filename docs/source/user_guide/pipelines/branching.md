@@ -111,8 +111,8 @@ The PLSRegression trains on:
 - Branch 0: SNV→PCA features
 - Branch 1: MSC→Detrend features
 
-Each branch gives its own model, and each of these models can be exported:
-`result.export(path, source=row)`. Put every other step inside the branches.
+Each branch gives its own model. The run refits the best one, or two of them with
+`refit={"top_k": 2}`, and `result.export(path, source=row)` writes the model of a row. Put every other step inside the branches.
 `run` refuses a preprocessing step between the branch and the model, and a second
 model.
 
@@ -192,9 +192,6 @@ chart("score_heatmap", result, x="steps", y="model").save("branches_and_models.s
 # By branch name
 snv_preds = predictions.filter_predictions(branch_name='snv_pca')
 
-# By branch ID
-branch_0 = predictions.filter_predictions(branch_id=0)
-
 # Top model per branch
 top = predictions.top(n=1, rank_metric='rmse', branch_name='snv_pca')
 ```
@@ -217,7 +214,7 @@ branch_ids = analyzer.get_branch_ids()
 2. **Independent contexts**: Each branch has its own X and Y processing state
 3. **Single dataset load**: No redundant I/O
 4. **Model after the branch**: It is fitted once per branch and per fold
-5. **Branch metadata**: Predictions include `branch_id` and `branch_name`
+5. **Branch metadata**: Predictions include `branch_name`
 
 ## Branches or Generators
 

@@ -41,8 +41,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Core. Scores agree with the Python engine for the same seed. Copies of
     `sample_augmentation` and other random draws differ: Core has its own
     seed for each fit.
-  - The rows have `dataset`, `variant_id` and `model_id`. They have no
-    `chain_id` and no `branch_name`.
+  - The rows have `dataset`, `variant_id`, `model_id`, `branch_name`,
+    `preprocessings`, `n_samples` and `n_features`. They have no `chain_id`.
+  - Core takes several sources, a `MultimodalDataset` of numeric tables, the
+    folds and the repetitions of a dataset, `val` rows, rows without a
+    target, every form of `refit`, `results_path`, and the chart steps on the
+    data. `save_charts=True` writes them in `charts/` of the workspace.
+  - `val` rows without a splitter choose the model, and `cv_best_score` is
+    their score, also for one model. The final model does not learn them.
+  - A class that does not exist, or that refuses its parameters, stops the
+    run before the first fit, also in one choice of `_or_`.
   - A recipe without a splitter has a validation score, from two folds.
   - `tuning` is the search of Core. `searches` of the result gives its trials,
     and `tuning_best_params` the chosen values under the names that you wrote.

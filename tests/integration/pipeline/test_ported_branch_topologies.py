@@ -196,8 +196,8 @@ def _check_branches(steps: list[Any], splitter: Any, expected: list[tuple[Any, P
         replayed = range(len(expected)) if "branch" in steps[-1] else [winner]
         archives = {branch: result.export(tmp_path / f"branch-{branch}.n4a", chain_id=chains[branch]) for branch in replayed}
         assert result.cv_best_score == pytest.approx(min(scores), abs=TOLERANCE)
-        assert result.cv_best["branch_id"] == result.best_final["branch_id"] == winner
-        selected_final = result.best_final
+        assert result.cv_best["branch_id"] == result.final["branch_id"] == winner
+        selected_final = result.final
 
     for cls in (StandardScaler, MinMaxScaler, RobustScaler, MaxAbsScaler, PCA, SelectKBest, Ridge, PLSRegression):
         monkeypatch.setattr(cls, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted an operator"))

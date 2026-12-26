@@ -246,7 +246,7 @@ def get_variant_result(
     )
 
 # Select with CV validation, then report raw and aggregated holdout scores for that model.
-selected = min(runs, key=lambda run: run.cv_best_score).best_final
+selected = min(runs, key=lambda run: run.cv_best_score).final
 model_name = selected["model_name"]
 print(f"\nCV-selected model: {model_name}")
 

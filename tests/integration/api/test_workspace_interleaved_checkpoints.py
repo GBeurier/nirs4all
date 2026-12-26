@@ -49,7 +49,7 @@ def test_observed_validation_rows_are_shared_across_augmented_checkpoints(tmp_pa
         save_artifacts=True, save_charts=False, verbose=0,
     ) as result:
         assert len(assignments) == 1
-        assert result.best_final["model_name"] == "LinearRegression"
+        assert result.final["model_name"] == "LinearRegression"
         archive = result.export(tmp_path / "chosen.n4a")
     with WorkspaceStore.open_readonly(tmp_path) as store:
         summaries = store.query_chain_summaries().to_dicts()
@@ -101,7 +101,7 @@ def test_interleaved_full_train_keeps_terminal_when_heldout_ranking_reverses(tmp
                 np.testing.assert_allclose(points, expected[model], rtol=2e-6, atol=2e-6)
                 score = np.sqrt(np.mean((test_truth.astype(float) - expected[model]) ** 2))
                 assert row["test_score"] == pytest.approx(score, abs=2e-6)
-            selected = result.best_final
+            selected = result.final
             archive = result.export(tmp_path / f"interleaved-{index}.n4a")
 
         replay = nirs4all.predict(archive, {"X": heldout, "sample_ids": ids}, verbose=0)

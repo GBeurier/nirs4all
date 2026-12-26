@@ -388,8 +388,8 @@ top5 = result.top(5, rank_metric="rmse")
 for row in top5:
     print(row["model_name"], row["test_score"], row.get("preprocessings"))
 
-top_per_dataset = result.top(3, rank_metric="rmse", group_by="dataset_name")
-top_per_combo = result.top(2, rank_metric="rmse", group_by=["dataset_name", "model_name"])
+top_per_dataset = result.top(3, rank_metric="rmse", group_by="dataset")
+top_per_combo = result.top(2, rank_metric="rmse", group_by=["dataset", "model_name"])
 
 pls_test_rows = result.filter(model_name="PLSRegression", partition="test")
 branch_rows = result.filter(branch_name="snv")
@@ -423,6 +423,7 @@ Predictions.save_predictions_to_csv(
 bundle_path = result.export("exports/best_model.n4a")
 print(bundle_path)
 
+# With refit={"top_k": 3} in run, each of the three best pipelines has a final model.
 top3 = result.top(3, rank_metric="rmse")
 result.export("exports/runner_up.n4a", source=top3[1])
 ```

@@ -100,7 +100,7 @@ binary_time = time.time() - start_time
 
 print(f"\n✓ Binary Search completed in {binary_time:.2f}s")
 print(f"  Best RMSE: {result_binary.best_score:.4f}")
-print(f"  Optimal n_components: {result_binary.best.get('best_params', {}).get('n_components', 'N/A')}")
+print(f"  Optimal n_components: {result_binary.tuning_best_params.get('n_components', 'N/A')}")
 
 # =============================================================================
 # Section 2: Comparison with TPE (Optional)
@@ -150,7 +150,7 @@ if args.comparison:
 
     print(f"\n✓ TPE completed in {tpe_time:.2f}s")
     print(f"  Best RMSE: {result_tpe.best_score:.4f}")
-    print(f"  Optimal n_components: {result_tpe.best.get('best_params', {}).get('n_components', 'N/A')}")
+    print(f"  Optimal n_components: {result_tpe.tuning_best_params.get('n_components', 'N/A')}")
 
     # Comparison summary
     print("\n" + "=" * 80)
@@ -159,11 +159,11 @@ if args.comparison:
     print("Binary Search:")
     print(f"  • Time: {binary_time:.2f}s")
     print(f"  • Best RMSE: {result_binary.best_score:.4f}")
-    print(f"  • Optimal n_components: {result_binary.best.get('best_params', {}).get('n_components', 'N/A')}")
+    print(f"  • Optimal n_components: {result_binary.tuning_best_params.get('n_components', 'N/A')}")
     print("\nTPE:")
     print(f"  • Time: {tpe_time:.2f}s")
     print(f"  • Best RMSE: {result_tpe.best_score:.4f}")
-    print(f"  • Optimal n_components: {result_tpe.best.get('best_params', {}).get('n_components', 'N/A')}")
+    print(f"  • Optimal n_components: {result_tpe.tuning_best_params.get('n_components', 'N/A')}")
     print(f"\nSpeedup: {tpe_time / binary_time:.2f}x faster")
     print("Note: For optimal results, TPE would need ~30-50 trials, while binary needs ~12-15")
 
@@ -221,7 +221,7 @@ result_multiphase = nirs4all.run(
 
 print("\n✓ Multi-Phase completed")
 print(f"  Best RMSE: {result_multiphase.best_score:.4f}")
-print(f"  Optimal n_components: {result_multiphase.best.get('best_params', {}).get('n_components', 'N/A')}")
+print(f"  Optimal n_components: {result_multiphase.tuning_best_params.get('n_components', 'N/A')}")
 
 # =============================================================================
 # Section 4: When NOT to Use Binary Search

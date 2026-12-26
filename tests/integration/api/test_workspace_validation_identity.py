@@ -56,8 +56,8 @@ def test_workspace_ranks_fold_means_and_keeps_the_pooled_selection(tmp_path):
     with _run(path, _Y, splitter, _HELDOUT_Y) as result:
         assert result.cv_best["branch_name"] == "strong"
         assert result.cv_best_score == pytest.approx(expected["strong"][0], abs=2e-6)
-        assert result.best_final["branch_name"] == "strong"
-        winning_chain = result.best_final["chain_id"]
+        assert result.final["branch_name"] == "strong"
+        winning_chain = result.final["chain_id"]
 
     with WorkspaceStore.open_readonly(path) as store:
         ranked = store.query_top_chains(metric="rmse").to_dicts()

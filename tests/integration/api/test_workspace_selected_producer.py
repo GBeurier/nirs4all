@@ -70,7 +70,7 @@ def test_workspace_retains_only_the_validation_winning_producer(tmp_path, monkey
     path = tmp_path / "workspace"
     native_workspace(path, "create", project_id="selected-producer")
     with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=path, save_artifacts=True, save_charts=False, verbose=0) as result:
-        selected = result.best_final
+        selected = result.final
         chain_id = selected["chain_id"]
         pooled = np.sqrt(np.average(np.square(fold_scores[winner]), weights=[len(val) for _, val in folds]))
         assert result.cv_best_score == pytest.approx(pooled, abs=2e-6)

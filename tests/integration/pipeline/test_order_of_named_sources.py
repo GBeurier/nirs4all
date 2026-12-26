@@ -55,7 +55,7 @@ def model(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[str, Path, di
     archive = tmp_path / "model.n4a"
     with nirs4all.run(RECIPES[request.param], _dataset(0), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         result.export(archive)
-        return request.param, archive, {"chain_id": result.best_final["chain_id"], "workspace_path": tmp_path / "ws"}
+        return request.param, archive, {"chain_id": result.final["chain_id"], "workspace_path": tmp_path / "ws"}
 
 
 def test_sources_in_another_order_give_the_same_predictions(model: tuple[str, Path, dict[str, Any]]) -> None:

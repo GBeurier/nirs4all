@@ -118,7 +118,7 @@ def test_guide_stack_equals_nested_fits_and_replays(name: str, cohort: Any, tmp_
         return np.ravel(clone(learner).fit(columns, y[fit]).predict(future))
 
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        final = result.best_final
+        final = result.final
         rows = _meta_rows(result, final["model_name"])
         for fold, (fit, validation) in enumerate(folds):
             row = rows["val", str(fold)]
@@ -140,8 +140,8 @@ def test_guide_stack_equals_nested_fits_and_replays(name: str, cohort: Any, tmp_
 
     moved = y[::-1].copy()
     again = nirs4all.retrain(archive, (x, moved, {"train": TRAIN}), mode="full", save_charts=False, verbose=0)
-    columns, future = _columns(bases, x, moved, train, folds, x[again.best_final["sample_indices"]])
-    np.testing.assert_allclose(np.ravel(again.best_final["y_pred"]), np.ravel(clone(learner).fit(columns, moved[:TRAIN]).predict(future)), rtol=TOLERANCE, atol=TOLERANCE)
+    columns, future = _columns(bases, x, moved, train, folds, x[again.final["sample_indices"]])
+    np.testing.assert_allclose(np.ravel(again.final["y_pred"]), np.ravel(clone(learner).fit(columns, moved[:TRAIN]).predict(future)), rtol=TOLERANCE, atol=TOLERANCE)
 
 
 def test_second_level_reads_every_earlier_model(cohort: Any, tmp_path: Path) -> None:
@@ -173,7 +173,7 @@ def test_weighted_fold_models_keep_their_preprocessing(cohort: Any, tmp_path: Pa
     steps = [SCALE, _splitter(), PLS5, {"model": MetaModel(Ridge(), stacking_config=config)}]
     folds = list(_splitter().split(np.arange(TRAIN)))
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        final = result.best_final
+        final = result.final
     column, _ = _columns([([SCALE], None, PLS5)], x, y, np.arange(TRAIN), folds, x[TRAIN:])
     models = [make_pipeline(clone(SCALE), clone(PLS5)).fit(x[fit], y[fit]) for fit, _ in folds]
     errors = np.array([np.sqrt(np.mean((np.ravel(model.predict(x[held_out])) - y[held_out]) ** 2)) for model, (_, held_out) in zip(models, folds, strict=True)])
@@ -190,7 +190,7 @@ def test_classifier_stack_after_a_scaler_reads_probabilities(cohort: Any, tmp_pa
     models = [RandomForestClassifier(n_estimators=10, random_state=0), LinearDiscriminantAnalysis()]
     steps = [SCALE, splitter, *models, {"model": MetaModel(LogisticRegression(), use_proba=True)}]
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        final = result.best_final
+        final = result.final
     columns, future = np.empty((TRAIN, 2)), np.empty((TOTAL - TRAIN, 2))
     for column, model in enumerate(models):
         for fit, held_out in splitter.split(x[:TRAIN], y[:TRAIN]):

@@ -92,7 +92,7 @@ def _run(pipeline: list[Any], dataset: SpectroDataset, tmp_path: Path, best: flo
         lowest = min(row["val_score"] for row in rows if row["fold_id"] == "avg" and row["partition"] == "val")
         best = lowest if best is None else best
         assert result.cv_best_score == pytest.approx(best, abs=TOLERANCE)
-        assert result.best_final["fold_id"] == "final" and result.best_final["val_score"] == pytest.approx(best, abs=TOLERANCE)
+        assert result.final["fold_id"] == "final" and result.final["val_score"] == pytest.approx(best, abs=TOLERANCE)
     return rows
 
 
