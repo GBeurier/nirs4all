@@ -103,11 +103,11 @@ np.random.seed(42)
 n_samples = 100
 n_features = 200
 
-# Simulated spectral data with noise
-X = np.random.randn(n_samples, n_features)
-# Add some structure
-X[:50] += 2  # Group 1
-X[50:] -= 1  # Group 2
+# Simulated spectra: two bands, a height that changes with the group, then the scatter of each sample
+bands = np.linspace(0, 1, n_features)
+height = np.where(np.arange(n_samples) < 50, 1.0, 0.7) + 0.05 * np.random.randn(n_samples)
+X = np.exp(-(((bands - 0.3) / 0.1) ** 2)) + height[:, None] * np.exp(-(((bands - 0.7) / 0.08) ** 2))
+X = np.random.uniform(0.7, 1.3, (n_samples, 1)) * X + np.random.uniform(0, 0.5, (n_samples, 1)) + 0.005 * np.random.randn(n_samples, n_features)
 
 print(f"Sample data: {X.shape}")
 
