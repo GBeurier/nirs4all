@@ -68,13 +68,25 @@ impl<'a> Features<'a> {
             schemas.push(schema);
         }
         Ok(Self {
-            dataset: Cow::Owned(io::join_sources(&record, presence)?),
-            source_id: JOINED.into(),
+            dataset: Cow::Owned(join(&record, presence)?),
+            source_id: match sources.as_slice() {
+                [source] => name(source),
+                _ => JOINED.into(),
+            },
             columns,
             schemas,
             warnings: incomplete(sources),
         })
     }
+}
+
+/// All the sources as one matrix, [`JOINED`]. A source alone keeps its name.
+fn join(record: &Value, presence: bool) -> Result<Value, String> {
+    let mut joined = io::join_sources(record, presence)?;
+    if let Some([source]) = record["dataset"]["sources"].as_array().map(Vec::as_slice) {
+        joined["dataset"]["sources"][0]["name"] = source["name"].clone();
+    }
+    Ok(joined)
 }
 
 /// The sources that lack samples, in words.
@@ -142,7 +154,7 @@ pub(crate) struct AsRead {
 
 impl AsRead {
     pub(crate) fn joined(&self) -> Result<Value, String> {
-        io::join_sources(&self.record, self.presence)
+        join(&self.record, self.presence)
     }
 }
 
@@ -210,28 +222,34 @@ pub(crate) fn as_read(config: &Value, dataset: &Value) -> Result<AsRead, String>
     record["dataset"]["sources"] = json!(sources);
     for schema in trained.into_iter().flatten() {
         let name = schema["name"].as_str().unwrap_or_default();
-        let current = io::public_source_schema(&record, name)?;
-        for (key, what) in [
-            ("feature_names", "names of the columns"),
-            ("axis_units", "units"),
-            ("axis_coordinates", "coordinates"),
-        ] {
-            let written = |value: &Value| {
-                !value.is_null() && value.as_object().is_none_or(|fields| !fields.is_empty())
-            };
-            let (new, old) = (&current[key], &schema[key]);
-            if written(new) && written(old) && !same_content(new, old)? {
-                return Err(format!(
-                    "the {what} of the source `{name}` differ from those of the training"
-                ));
-            }
-        }
+        same_variables(&record, name, schema)?;
     }
     Ok(AsRead {
         record,
         warnings,
         presence,
     })
+}
+
+/// Refuse a source with other columns than those of the training, `schema`.
+fn same_variables(record: &Value, name: &str, schema: &Value) -> Result<(), String> {
+    let current = io::public_source_schema(record, name)?;
+    for (key, what) in [
+        ("feature_names", "names of the columns"),
+        ("axis_units", "units"),
+        ("axis_coordinates", "coordinates"),
+    ] {
+        let written = |value: &Value| {
+            !value.is_null() && value.as_object().is_none_or(|fields| !fields.is_empty())
+        };
+        let (new, old) = (&current[key], &schema[key]);
+        if written(new) && written(old) && !same_content(new, old)? {
+            return Err(format!(
+                "the {what} of the source `{name}` differ from those of the training"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The rows of one matrix for the model of `config`, when it reads one source.
@@ -262,12 +280,16 @@ pub(crate) fn matrix_rows(
     })
 }
 
-/// The rows of `dataset` for the model of `config`.
-pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, String> {
+/// The rows of `dataset` for the model of `config`. `signed` is the schema of its only source.
+pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Result<NewRows, String> {
     let read = as_read(config, dataset)?;
     let joined = read.joined()?;
     let sources = read.record["dataset"]["sources"].as_array();
     let sources = sources.ok_or("the dataset has no source")?;
+    if let (None, [source]) = (config.get("sources"), sources.as_slice()) {
+        let name = source["name"].as_str().unwrap_or_default();
+        same_variables(&read.record, name, signed)?;
+    }
     let mut columns = Columns {
         axis: sources
             .first()

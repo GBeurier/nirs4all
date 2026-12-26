@@ -494,7 +494,10 @@ pub(super) fn predict_matrix(
         use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows};
         let config = recipe.config(campaign, recipe.bindings(campaign)?.1);
         let rows = match rows {
-            Rows::Dataset(dataset) => new_rows(&config, &dataset)?,
+            Rows::Dataset(dataset) => {
+                let signed = campaign.metadata.get("raw_source_schema");
+                new_rows(&config, signed.unwrap_or(&Value::Null), &dataset)?
+            }
             Rows::Matrix(x, ids, metadata) => {
                 matrix_rows(&config, ids, x, metadata.unwrap_or_default())?
             }

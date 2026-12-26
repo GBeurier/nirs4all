@@ -112,6 +112,7 @@ impl Layout {
         let mut layout = self.source(0, 0..width);
         layout.derived_axis = self.derived_axis.clone();
         layout.sources[0].presence = false;
+        layout.sources[0].columns = width;
         layout
     }
 

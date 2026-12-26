@@ -176,15 +176,16 @@ impl Toy {
                     panic!("one source")
                 };
                 let clay = |row: usize| source.words.as_ref()?[1][row];
-                let rows = x.values.chunks(x.cols).enumerate();
+                let rows = x.values.chunks(x.cols);
                 match source.shape {
                     Some(shape) => {
                         assert_eq!(shape, [2, 2]);
-                        (1, rows.map(|(_, row)| row.iter().sum()).collect())
+                        (1, rows.map(|row| row.iter().sum()).collect())
                     }
                     None => {
                         let clay = |row| f64::from(clay(row) == Some(r#""clay""#));
-                        (2, rows.flat_map(|(i, row)| [row[0], clay(i)]).collect())
+                        let cells = |(i, row): (usize, &[f64])| [row[0], clay(i)];
+                        (2, rows.enumerate().flat_map(cells).collect())
                     }
                 }
             }

@@ -508,10 +508,20 @@ pub(crate) fn bind_references(
         Value::Array(items) => items
             .iter_mut()
             .try_for_each(|item| bind_references(item, session, found)),
-        Value::Object(fields) => fields
-            .iter_mut()
-            .filter(|(key, _)| !matches!(key.as_str(), "params" | "metadata" | "name"))
-            .try_for_each(|(_, value)| bind_references(value, session, found)),
+        Value::Object(fields) => {
+            let by_source = fields.contains_key("by_source");
+            for (key, value) in fields {
+                match value {
+                    // The keys of this object are names of sources, `metadata` too.
+                    Value::Object(chains) if by_source && key == "steps" => chains
+                        .values_mut()
+                        .try_for_each(|chain| bind_references(chain, session, found))?,
+                    _ if matches!(key.as_str(), "params" | "metadata" | "name") => {}
+                    _ => bind_references(value, session, found)?,
+                }
+            }
+            Ok(())
+        }
         Value::String(text) if !text.starts_with("n4m:") && text.contains(['.', ':']) => {
             let reference = match language(text) {
                 Some(_) => text.clone(),

@@ -344,7 +344,7 @@ fn rows_as_read<'a>(
         compare_schema(&read.record, name, schema)?;
     }
     let record = match schemas.as_slice() {
-        [_] => read.record,
+        [_] if config["repetitions"].is_u64() => read.record,
         _ => read.joined().map_err(NativeActionError::Record)?,
     };
     Ok((Cow::Owned(record), read.warnings))

@@ -94,6 +94,12 @@ impl HostNode {
         let id = &self.info.method_id;
         if rows.x.is_some() {
             rows.sources = self.sources(rows.sample_ids);
+            // A step before this one can change the number of columns of a source.
+            if let ([source], Some(x)) = (rows.sources.as_mut_slice(), rows.x) {
+                if source.shape.is_none() && source.words.is_none() {
+                    source.columns = x.cols;
+                }
+            }
             let columns = rows.sources.iter().map(|source| source.columns);
             if !rows.sources.is_empty() && rows.x.map(|x| x.cols) != Some(columns.sum()) {
                 return Err(DagMlError::RuntimeValidation(format!(

@@ -835,7 +835,9 @@ fn read_rows(
     }
     let config = &record["model"]["config"];
     if from_dataset {
-        dsl_sources::new_rows(config, &record["dataset"])
+        let campaign = &record["model"]["package"]["template"]["campaign"];
+        let signed = &campaign["metadata"]["raw_source_schema"];
+        dsl_sources::new_rows(config, signed, &record["dataset"])
     } else {
         let sample_ids = serde::Deserialize::deserialize(&record["sample_ids"]);
         let x = serde::Deserialize::deserialize(&record["x"]);

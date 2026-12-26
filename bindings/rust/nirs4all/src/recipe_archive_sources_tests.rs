@@ -45,6 +45,22 @@ fn model(steps: &[Value]) -> Value {
     Value::from_iter(steps.iter().cloned().chain([model]))
 }
 
+/// One source keeps its wavelengths too, for a run and for its archive.
+#[test]
+fn a_model_of_one_source_refuses_other_wavelengths() {
+    let mut data = measured();
+    data["dataset"]["sources"] = json!([data["dataset"]["sources"][1]]);
+    let record = trained(&model(&[]), &data);
+    asked(&record, &data).unwrap();
+    let mut moved = data.clone();
+    moved["dataset"]["sources"][0]["axis_coordinates"] =
+        json!({"wavelength": [1400.0, 1410.0, 1420.0, 1430.0]});
+    let error = asked(&record, &moved).unwrap_err();
+    let text = "the coordinates of the source `nir` differ from those of the training";
+    assert!(error.contains(text), "{error}");
+    assert!(replayed(&sealed(&record), &moved).is_err());
+}
+
 /// Recipes with steps of Methods and of a host, that learn from each source or from the row.
 fn recipes() -> Vec<Value> {
     let by_source =
@@ -265,7 +281,7 @@ fn formed(read: bool) -> Value {
             "array": {"dtype": dtype, "shape": shape, "values": values}})
     };
     let added = match read {
-        true => ["image", "site"].map(|name| {
+        true => ["image", "metadata"].map(|name| {
             let (columns, values) = if name == "image" {
                 (1, &image)
             } else {
@@ -291,7 +307,7 @@ fn formed(read: bool) -> Value {
                 image,
             ),
             source(
-                "site",
+                "metadata",
                 "tabular_mixed",
                 json!(["sample", "column"]),
                 "object",
@@ -309,7 +325,7 @@ fn formed(read: bool) -> Value {
 
 fn steps_by_source(image: &str) -> Value {
     json!({"branch": {"by_source": true, "steps": {
-        "swir": [MSC], "nir": [], "image": [image], "site": [READ]}}})
+        "swir": [MSC], "nir": [], "image": [image], "metadata": [READ]}}})
 }
 
 #[test]
@@ -317,7 +333,7 @@ fn a_host_reads_images_and_words_in_their_form() {
     let (data, numbers) = (formed(false), formed(true));
     let steps = model(&[steps_by_source(READ), json!({"merge": "features"})]);
     let plain = json!({"branch": {"by_source": true, "steps": {
-        "swir": [MSC], "nir": [], "image": [], "site": []}}});
+        "swir": [MSC], "nir": [], "image": [], "metadata": []}}});
     let plain = model(&[plain, json!({"merge": "features"})]);
     let record = trained(&steps, &data);
     let expected = trained(&plain, &numbers);
@@ -336,6 +352,14 @@ fn a_host_reads_images_and_words_in_their_form() {
     let archive = sealed(&record);
     let replay = with_toys(&[&toy("toy")], || replayed(&archive, &new));
     assert_eq!(replay.unwrap().0, values);
+
+    // One image alone goes the same way.
+    let mut image = data.clone();
+    image["dataset"]["sources"] = json!([data["dataset"]["sources"][2]]);
+    let steps = json!({"branch": {"by_source": true, "steps": {"image": [READ]}}});
+    let alone = trained(&model(&[steps, json!({"merge": "features"})]), &image);
+    let replay = with_toys(&[&toy("toy")], || replayed(&sealed(&alone), &image));
+    assert_eq!(replay.unwrap().0, asked(&alone, &image).unwrap());
 
     let mut wide = data.clone();
     wide["dataset"]["sources"][0] = data["dataset"]["sources"][2].clone();
@@ -363,7 +387,10 @@ fn a_model_of_a_host_takes_its_sources_apart() {
             .unwrap()
             .iter()
             .map(|source| &source["name"]);
-        assert_eq!(names.collect::<Vec<_>>(), ["swir", "nir", "image", "site"]);
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            ["swir", "nir", "image", "metadata"]
+        );
         assert_eq!(sources[2]["shape"], json!([2, 2]));
         assert_eq!(sources[3]["words"][0], json!([]));
         assert!(sources[3]["words"][1].to_string().contains("clay"));
@@ -371,7 +398,10 @@ fn a_model_of_a_host_takes_its_sources_apart() {
     let request = json!({"model": run, "dataset": data});
     let error =
         crate::pipeline_workflow::explain_pipeline(&request, &library(), "words").unwrap_err();
-    assert!(error.contains("the source \"site\" has words"), "{error}");
+    assert!(
+        error.contains("the source \"metadata\" has words"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -397,9 +427,9 @@ fn numbers_only_steps_refuse_images_and_words() {
         "takes the columns of several sources as one matrix",
     );
     let mut raw = steps_by_source(READ);
-    raw["branch"]["steps"]["site"] = json!([]);
+    raw["branch"]["steps"]["metadata"] = json!([]);
     refused(
         model(&[raw, merge]),
-        "the source `site` has a table with words or empty cells for each sample",
+        "the source `metadata` has a table with words or empty cells for each sample",
     );
 }
