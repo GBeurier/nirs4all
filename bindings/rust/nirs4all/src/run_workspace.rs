@@ -1,5 +1,6 @@
 //! Keep a run in the workspace that its option `workspace` names: a finished run with its
-//! results and its model, a failed one with its error.
+//! results and its model, a failed one with its error. `results_path` names a folder that
+//! gets the same experiment, without a catalog.
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -33,14 +34,23 @@ fn save(root: &Path, record: &Value) -> Result<(), String> {
     call(root, operation).map(drop)
 }
 
-/// Call `run`, one recipe on one dataset. A run that the caller stopped, or that this
+/// Call `run`, one recipe on the dataset `dataset_name`. A run that the caller stopped, or that this
 /// version cannot run, is no failed run.
 pub(crate) fn kept(
     run_id: &str,
     name: &Value,
-    dataset: &Value,
+    dataset_name: &Value,
     run: impl FnOnce() -> Result<Value, RunError>,
 ) -> Result<Value, RunError> {
+    let run = || {
+        let record = run()?;
+        if let Some(folder) = crate::run_options::results_path() {
+            let folder = folder.join(run_id.replace(':', "-"));
+            crate::results::save_run(&record, folder)
+                .map_err(|error| format!("the results are not written: {error}"))?;
+        }
+        Ok(record)
+    };
     let Some(root) = crate::run_options::workspace() else {
         return run();
     };
@@ -56,7 +66,7 @@ pub(crate) fn kept(
     if !error.unsupported && !crate::run_watch::is_stopped() {
         let mut failed = json!({
             "name": "record_failed_run", "run_id": run_id, "error": error.message,
-            "dataset": dataset["dataset"]["name"], "recipe": name,
+            "dataset": dataset_name, "recipe": name,
             "started_at": started, "completed_at": crate::clock::now(),
         });
         let fields = failed.as_object_mut().expect("a mapping");

@@ -777,6 +777,89 @@ fn a_search_continues_the_trials_of_its_checkpoint() {
     assert!(error.message.contains("this recipe has none"), "{error}");
 }
 
+/// The names of the recipe are those of the results, and a study is a file of a folder.
+#[test]
+fn a_study_keeps_the_names_of_the_user_and_its_file() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("my trials");
+    let steps =
+        json!([{"name": "scaler", "class": SCALE}, {"name": "ridge", "model": {"class": RIDGE}}]);
+    let data = data();
+    let search = |name: &str, count: usize, study: Value| {
+        let tuning = json!({"n_trials": count, "seed": 3, "space": {
+            name: {"type": "float", "low": 0.001, "high": 100, "log": true}}});
+        tuned(&steps, &tuning, &data, &json!({"search_checkpoint": study}))
+    };
+    let study = |resume: bool, storage: String| json!({"storage": storage, "study_name": "ridge", "resume": resume});
+    let path = place.display().to_string();
+    let first = search("ridge__alpha", 4, study(false, path.clone())).unwrap();
+    assert!(place.join("ridge.json").is_file());
+    let found = &first["results"]["manifest"]["run"]["searches"][0];
+    let names = |params: &Value| Vec::from_iter(params.as_object().unwrap().keys().cloned());
+    assert_eq!(names(&found["params"]), ["ridge__alpha"]);
+    for trial in found["trials"].as_array().unwrap() {
+        assert_eq!(names(&trial["params"]), ["ridge__alpha"]);
+    }
+    // Another spelling of the same parameter is the same search.
+    let timed = |record: &Value| {
+        let trials = trials(record).iter();
+        trials.filter(|one| one["elapsed_ns"].is_number()).count()
+    };
+    let address = format!("file://{}", path.replace(' ', "%20"));
+    let resumed = search("model.alpha", 6, study(true, address)).unwrap();
+    assert_eq!(timed(&resumed), 2);
+    let anew = search("alpha", 6, study(false, path.clone())).unwrap();
+    assert_eq!(timed(&anew), 6);
+    assert_eq!(
+        summary(&anew)["best_value"],
+        summary(&resumed)["best_value"]
+    );
+
+    for (study, message) in [
+        (
+            study(false, "sqlite:///trials.db".into()),
+            "the path of a folder",
+        ),
+        (
+            json!({"storage": path, "study_name": "a/b"}),
+            "the name of a file",
+        ),
+        (json!({"resume": true}), "missing field `storage`"),
+    ] {
+        let error = search("alpha", 2, study).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+/// The rows that score the trials are no training rows of the final model.
+#[test]
+fn score_rows_choose_the_parameters_of_a_model_that_never_sees_them() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = no_labels(data());
+    let steps = |alpha: f64| json!([{"class": SCALE}, {"model": {"class": RIDGE, "params": {"alpha": alpha}}}]);
+    let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+    let (scored, train) = ids.split_at(4);
+    let tuning = json!({"sampler": "grid", "space": {"alpha": [0.125, 800.0]},
+        "score_sample_ids": scored});
+    let record = tuned(&steps(1.0), &tuning, &data, &json!({})).unwrap();
+    let fold = json!({"folds": [{"fold_id": "score", "train_sample_ids": train,
+        "validation_sample_ids": scored}], "refit_scope": "holdout_train"});
+    let fixed = [0.125, 800.0].map(|alpha| run_with(steps(alpha), &data, fold.clone()).unwrap());
+    let scores = fixed.each_ref().map(|one| fold_mean(one, &data, rmse));
+    for (trial, score) in trials(&record).iter().zip(scores) {
+        assert!((trial["score"].as_f64().unwrap() - score).abs() < 1e-12);
+    }
+    let best = usize::from(scores[1] < scores[0]);
+    assert_eq!(predict(&record), predict(&fixed[best]));
+    let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+    assert!(notices.contains("4 rows scored the trials"), "{notices}");
+}
+
 #[test]
 fn a_conditional_parameter_is_in_the_trials_that_use_it() {
     if !crate::methods::test_runtime::available() {

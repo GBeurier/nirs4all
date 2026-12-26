@@ -174,7 +174,9 @@ class SklearnHost:
                 known = {}
                 if getattr(fitted, "_requires_wavelengths", False) and (nm := _wavelengths(rows["axis"])) is not None:
                     known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
-                fitted.fit(x, *([] if y is None else [y]), **weight, **known, **masks)
+                # Core sends the rows that watch a training to an operator with `watched_training`.
+                watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
+                fitted.fit(x, *([] if y is None else [y]), **weight, **known, **masks, **watch)
             elif action == "mask":
                 known = {column: np.asarray(cells) for column, cells in rows["metadata"].items()}
                 known = {"metadata": known} if "metadata" in inspect.signature(fitted.get_mask).parameters else {}
@@ -296,7 +298,6 @@ class SklearnHost:
 
 def _sources(x: Any, sources: list[dict[str, Any]], apart: bool) -> tuple[Any, dict[str, Any]]:
     """The rows as their operator reads them, and the samples that each source has when some lack one."""
-    import numpy as np
 
     blocks, masks, start = {}, {}, 0
     for source in sources:

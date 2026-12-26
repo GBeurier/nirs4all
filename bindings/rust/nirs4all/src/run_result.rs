@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_core::{
-    ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, PredictionBlock, PredictionLevel,
-    PredictionPartition, PredictionUnitId, RegressionMetricReport, SampleRelationSet,
-    ScoreReportKey, TrainingOutcome, VariantId,
+    joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
+    PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
+    RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
+    GROUP_MODELS_METADATA_KEY,
 };
 use dag_ml_results::{
     NativePredictionRow, NativeResultsView, ScoreLink, ScoreLinks, ScorePurpose,
@@ -338,6 +339,28 @@ fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
     named.cloned().unwrap_or_default()
 }
 
+/// The name of a merge that ends a recipe: `mean of PLS, Ridge`, or `Ridge by site` for one
+/// model for each group of a metadata column.
+fn join_name(node: &NodeSpec, models: &[String]) -> String {
+    let mut names = Vec::new();
+    for (at, name) in models.iter().enumerate() {
+        if models[..at].contains(name) {
+            continue;
+        }
+        let column = node.metadata.get(GROUP_MODELS_METADATA_KEY);
+        let count = models.iter().filter(|other| *other == name).count();
+        names.push(match (count, column) {
+            (1, _) | (_, Some(_)) => name.clone(),
+            (count, None) => format!("{count} {name}"),
+        });
+    }
+    let names = names.join(", ");
+    match node.metadata.get(GROUP_MODELS_METADATA_KEY) {
+        Some(column) => format!("{names} by {}", column.as_str().unwrap_or("group")),
+        None => format!("mean of {names}"),
+    }
+}
+
 /// The models of the run: name, operator, parameters and the steps before each one.
 fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String, Value> {
     let operator = |node: &NodeId| {
@@ -367,9 +390,15 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         }
         let steps = graph.nodes.iter().map(|step| &step.id);
         let steps = steps.filter(|id| *id != node && before.contains(id));
-        let mut model = operator(node).unwrap_or_else(|| json!({"name": node}));
-        model["steps"] = steps.filter_map(operator).collect();
         let own = graph.nodes.iter().find(|other| other.id == *node);
+        let mut model = operator(node).unwrap_or_else(|| json!({"name": node}));
+        if let Some(join) = own.filter(|own| joins_models(own)) {
+            let joined = graph.edges.iter().filter(|e| e.target.node_id == *node);
+            let joined = joined.filter_map(|edge| operator(&edge.source.node_id));
+            let joined = joined.filter_map(|model| model["name"].as_str().map(str::to_owned));
+            model = json!({"name": join_name(join, &Vec::from_iter(joined))});
+        }
+        model["steps"] = steps.filter_map(operator).collect();
         model["branch"] = own.map_or(Value::Null, |own| branch_name(&own.metadata));
         // A base model of a stack is not a pipeline to compare with the others.
         model["feeds_model"] = json!(graph.edges.iter().any(|e| e.source.node_id == *node));
@@ -441,6 +470,14 @@ pub(crate) fn run_results(
         notices.push("the recipe has no splitter; the validation scores come from two folds, which take one training row in two".into());
     }
     notices.extend(facts.notices.iter().cloned());
+    let recipe = metadata.get(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
+    let scored = recipe.and_then(|recipe| recipe["tuning"]["score_sample_ids"].as_array());
+    if let Some(rows) = scored {
+        let rows = rows.len();
+        notices.push(format!(
+            "{rows} rows scored the trials of the search; the final model does not learn from them"
+        ));
+    }
     let models = models(facts.graph, &reports, &random_state["steps"]);
     let metric = score_set.selection_metric.clone();
     let metric = metric.unwrap_or_default();

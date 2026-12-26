@@ -76,25 +76,27 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
     assert_ne!(order(&results, "test"), order(&other, "test"));
 }
 
+/// The average row over the folds of one model, without arrays.
+fn average_row(model: &str, score: Option<f64>) -> Value {
+    json!({
+        "dataset": "d", "config_name": model, "variant_id": model, "model_name": model,
+        "partition": "val", "fold_id": "avg", "refit_context": "", "sample_ids": null,
+        "y_true_shape": [2, 1], "y_pred_shape": [2, 1], "y_proba_shape": [],
+        "arrays_present": true, "val_score": score, "test_score": null, "train_score": null,
+        "scores": {"val": score.map_or(json!({}), |score| json!({"rmse": score}))},
+        "metric": "rmse", "task_type": "regression", "target_width": 1, "target_names": ["y"]
+    })
+}
+
 #[test]
 fn a_model_without_a_score_comes_last_and_equal_scores_keep_their_order() {
-    let row = |model: &str, score: Option<f64>| {
-        json!({
-            "dataset": "d", "config_name": model, "variant_id": model, "model_name": model,
-            "partition": "val", "fold_id": "avg", "refit_context": "", "sample_ids": null,
-            "y_true_shape": [2, 1], "y_pred_shape": [2, 1], "y_proba_shape": [],
-            "arrays_present": true, "val_score": score, "test_score": null, "train_score": null,
-            "scores": {"val": score.map_or(json!({}), |score| json!({"rmse": score}))},
-            "metric": "rmse", "task_type": "regression", "target_width": 1, "target_names": ["y"]
-        })
-    };
     let models = [
         ("a", None),
         ("b", Some(0.5)),
         ("c", Some(0.25)),
         ("d", Some(0.5)),
     ];
-    let predictions = models.map(|(model, score)| row(model, score));
+    let predictions = models.map(|(model, score)| average_row(model, score));
     let results = json!({
         "manifest": {"run": {"metric": "rmse"}}, "score_set": {}, "predictions": predictions,
     });
@@ -107,6 +109,78 @@ fn a_model_without_a_score_comes_last_and_equal_scores_keep_their_order() {
     )
     .unwrap();
     assert_eq!((rows.len(), &rows[0]["y_pred_shape"]), (1, &json!([2, 1])));
+}
+
+/// An error of one dataset says nothing of the error of another one, whose target has its
+/// own unit.
+#[test]
+fn a_ranking_over_several_datasets_says_that_their_errors_differ() {
+    let results = |rows: &[(&str, &str, f64)]| {
+        let row = |(dataset, model, score): &(&str, &str, f64)| {
+            let mut row = average_row(model, Some(*score));
+            row["dataset"] = json!(dataset);
+            row
+        };
+        let rows = rows.iter().map(row).collect::<Vec<_>>();
+        json!({"manifest": {"run": {"metric": "rmse"}}, "score_set": {}, "predictions": rows})
+    };
+    let two = results(&[("corn", "a", 0.5), ("corn", "b", 0.25), ("wheat", "a", 9.0)]);
+    let ranked = ask(&two, json!({"name": "top"})).unwrap();
+    assert!(ranked.iter().all(|row| {
+        let notice = row["rank_notice"].as_str().unwrap();
+        notice.contains("mixes 2 datasets, whose errors (rmse) are not comparable")
+    }));
+    // Inside each dataset the order means something.
+    let inside = json!({"name": "top", "n": 1, "group_by": ["dataset"]});
+    let inside = ask(&two, inside).unwrap();
+    let names = inside
+        .iter()
+        .map(|row| (&row["dataset"], &row["model_name"]));
+    let expected = [("corn", "b"), ("wheat", "a")].map(|(d, m)| (json!(d), json!(m)));
+    assert!(names.eq(expected.iter().map(|(d, m)| (d, m))));
+    let one = json!({"name": "top", "filters": {"dataset": "corn"}});
+    for rows in [inside, ask(&two, one).unwrap()] {
+        assert!(rows.iter().all(|row| row.get("rank_notice").is_none()));
+    }
+}
+
+#[test]
+fn the_models_and_the_checks_of_a_result() {
+    let empty =
+        json!({"manifest": {"run": {"metric": "rmse"}}, "score_set": {}, "predictions": []});
+    let check = |results: &Value| ask(results, json!({"name": "validate"})).unwrap().remove(0);
+    assert_eq!(
+        check(&empty),
+        json!({"valid": false, "issues": ["no predictions"], "nan_count": 0, "total_count": 0})
+    );
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut results = run(ridges(), &data())["results"].clone();
+    let count = results["predictions"].as_array().unwrap().len();
+    assert_eq!(
+        check(&results),
+        json!({"valid": true, "issues": [], "nan_count": 0, "total_count": count})
+    );
+    // Both ridges have one name, and the refitted one is the best of them.
+    let models = ask(&results, json!({"name": "models"})).unwrap();
+    let best = ask(&results, json!({"name": "best"})).unwrap().remove(0);
+    let ridge = &models[0];
+    assert_eq!(models.len(), 1);
+    assert_eq!(
+        (&ridge["cv_entry"], &ridge["final_entry"]),
+        (&best["cv"], &best["final"])
+    );
+    assert_eq!(ridge["cv_score"], best["cv"]["val_score"]);
+    assert_eq!(ridge["final_score"], best["final"]["test_score"]);
+    results["predictions"][1]["scores"]["val"] = json!({"rmse": null});
+    let broken = check(&results);
+    assert_eq!(
+        (&broken["valid"], &broken["nan_count"]),
+        (&json!(false), &json!(1))
+    );
+    let issue = format!("1 of {count} predictions have a score that is not a number");
+    assert_eq!(broken["issues"], json!([issue]));
 }
 
 /// Two classes in training and a third one in the test rows only.

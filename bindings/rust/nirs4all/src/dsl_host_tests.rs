@@ -81,8 +81,8 @@ fn operator(name: &str) -> Option<Value> {
         ),
         "lib.Net" => {
             return Some(json!({
-                "roles": ["regressor", "classifier"], "capabilities": ["open_params"],
-                "inputs": {"y": "required"},
+                "roles": ["regressor", "classifier"],
+                "capabilities": ["open_params", "watched_training"], "inputs": {"y": "required"},
             }))
         }
         "lib.Halves" => ("splitter", json!([]), json!({"x": "none", "y": "optional"})),
@@ -399,6 +399,56 @@ fn a_host_step_takes_every_place_of_a_step() {
         );
         assert!(!calls(&toy, "transform").is_empty());
     }
+}
+
+/// An operator without the key of its step has the one of its role.
+#[test]
+fn an_operator_alone_takes_the_step_of_its_role() {
+    let (halves, line) = (
+        "toy:lib.Halves",
+        json!({"class": LINE, "params": {"slope": 2}}),
+    );
+    let split = json!({"split": halves});
+    let model = json!({"model": line});
+    let other = json!({"model": ridge()});
+    for (bare, whole) in [
+        (
+            json!([halves, CENTER, {"_or_": [line, ridge()]}]),
+            json!([split, CENTER, {"_or_": [model, other]}]),
+        ),
+        (
+            json!([{"name": "cut", "step": halves}, {"name": "line", "step": line}]),
+            json!([{"name": "cut", "split": halves}, {"name": "line", "model": line}]),
+        ),
+        (
+            json!([split, {"branch": {"a": [CENTER, line], "b": [ridge()]}}, {"merge": "predictions"}, line]),
+            json!([split, {"branch": {"a": [CENTER, model], "b": [other]}}, {"merge": "predictions"}, model]),
+        ),
+    ] {
+        let mut data = data();
+        data["fold_ids"] = json!(vec![Value::Null; 12]);
+        let run = |steps: &Value| hosted(&toy("toy"), steps.clone(), &data, json!({}));
+        let one = run(&bare).unwrap_or_else(|error| panic!("{bare}: {error}"));
+        let two = run(&whole).unwrap_or_else(|error| panic!("{whole}: {error}"));
+        assert_eq!(one["config"], two["config"]);
+        assert_eq!(oof(&one), oof(&two), "{bare}");
+    }
+}
+
+/// The caller has folds of its own, and asks whether they have a use.
+#[test]
+fn a_recipe_says_whether_it_makes_its_folds() {
+    let asks = |steps: Value| {
+        let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
+        with_toys(&[&toy("toy")], || makes_folds(&recipe, &library())).unwrap()
+    };
+    let split = json!({"class": "toy:lib.Halves"});
+    assert!(asks(json!([split, ridge()])));
+    assert!(asks(json!([{"split": split}, ridge()])));
+    assert!(asks(
+        json!([{"_or_": [split, {"split": "folds.csv"}]}, ridge()])
+    ));
+    assert!(!asks(json!([CENTER, ridge()])));
 }
 
 /// A copy has the seed of its number and learns from the originals of its fit only.
@@ -793,6 +843,67 @@ fn the_task_of_the_dataset_gives_the_role_of_a_network() {
     close(&record, &expected);
 }
 
+/// The rows that stop a training early are training rows of the fit, drawn with its seed.
+#[test]
+fn a_network_receives_the_rows_that_watch_its_training() {
+    let mut data = data();
+    // Two rows of each group.
+    let groups = (0..12)
+        .map(|row| format!("g{}", row % 6))
+        .collect::<Vec<_>>();
+    data["dataset"]["groups"] = json!({"dtype": "<U2", "shape": [12], "values": groups});
+    data["fold_ids"] = json!((0..12)
+        .map(|row| format!("f{}", row % 3))
+        .collect::<Vec<_>>());
+    let ids = data["dataset"]["sample_ids"].clone();
+    let group = |id: &Value| {
+        let row = ids.as_array().unwrap().iter().position(|one| one == id);
+        row.unwrap() % 6
+    };
+    let network = |params: Value| json!([{"model": {"class": "toy:lib.Net", "params": params}}]);
+    let run = |params: Value| {
+        let toy = toy("toy");
+        let record = hosted(&toy, network(params), &data, json!({}));
+        (record, calls(&toy, "fit"))
+    };
+    let (record, fits) = run(json!({"validation_split": 0.25}));
+    assert_eq!(fits.len(), 4);
+    let mut drawn = BTreeSet::new();
+    for fit in &fits {
+        let rows = fit["rows"]["sample_ids"].as_array().unwrap();
+        let watch: Vec<usize> = serde_json::from_value(fit["rows"]["watch"].clone()).unwrap();
+        // One group of the 8 rows of a fold, and two of the 12 rows of the final fit.
+        assert_eq!(watch.len(), if rows.len() == 8 { 2 } else { 4 });
+        let sides = (0..rows.len()).map(|row| (group(&rows[row]), watch.contains(&row)));
+        let sides = sides.collect::<BTreeSet<_>>();
+        let groups = rows.iter().map(group).collect::<BTreeSet<_>>();
+        assert_eq!(sides.len(), groups.len(), "a group is on one side");
+        drawn.insert(sides);
+    }
+    let run_facts = &record.unwrap()["results"]["manifest"]["run"];
+    for seed in run_facts["random_state"]["fits"].as_array().unwrap() {
+        assert_eq!(seed["received"], json!(["validation_split"]));
+    }
+    let again = run(json!({"validation_split": 0.25})).1;
+    let watch = |fits: &[Value]| {
+        fits.iter()
+            .map(|fit| fit["rows"]["watch"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(watch(&fits), watch(&again));
+    assert!(watch(&run(json!({"patience": 5})).1)
+        .iter()
+        .all(Value::is_array));
+    assert!(watch(&run(json!({})).1).iter().all(Value::is_null));
+    let refused = run(json!({"patience": 5, "validation_split": 0}))
+        .0
+        .unwrap_err();
+    assert!(
+        refused.contains("`patience` needs rows that watch"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn a_run_without_a_seed_is_repeated_and_says_the_seed() {
     let data = data();
@@ -814,19 +925,15 @@ fn a_run_without_a_seed_is_repeated_and_says_the_seed() {
         notice.contains("no random_state given: seed 91"),
         "{notice}"
     );
-    assert!(notice.contains("`toy:lib.Noise` received"), "{notice}");
+    let named = "each fit of `toy:lib.Noise` received a seed made from it";
+    assert!(notice.contains(named), "{notice}");
     let told = &first["results"]["manifest"]["run"];
     assert_eq!(told["warnings"], json!([]));
     assert_eq!(told["notices"][0], first["training_outcome"]["warnings"][0]);
-    // The notice and the results give the seed of every fit.
+    // The results give the seed of every fit.
     let fits = &first["results"]["manifest"]["run"]["random_state"]["fits"];
     let mut stored = Vec::new();
     for fit in fits.as_array().unwrap() {
-        let place = match fit["fold_id"].as_str() {
-            Some(fold) => format!("{} for fold `{fold}`", fit["seed"]),
-            None => format!("{} for the refit", fit["seed"]),
-        };
-        assert!(notice.contains(&place), "{notice} lacks {place}");
         stored.push(fit["seed"].as_u64().unwrap());
     }
     assert_eq!(

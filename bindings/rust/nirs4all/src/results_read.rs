@@ -96,6 +96,10 @@ enum Request {
         #[serde(default)]
         naming: Naming,
     },
+    /// The best row of each model name, with the one of its refitted model.
+    Models,
+    /// One answer: whether each run has predictions, and scores that are numbers.
+    Validate,
 }
 
 /// One prediction for the rows of each sample, made from the stored predictions.
@@ -228,8 +232,8 @@ pub(crate) fn results_view(results: &Value) -> Result<NativeResultsView, String>
     })
 }
 
-/// Answer one request on a result, or on a list of results: `query`, `top`, `best` or
-/// `report`.
+/// Answer one request on a result, or on a list of results: `query`, `top`, `best`,
+/// `report`, `models` or `validate`.
 pub fn read_results(results: &Value, request: &Value) -> Result<Vec<Value>, String> {
     ResultsReader::new(results)?.read(request)
 }
@@ -271,6 +275,8 @@ impl ResultsReader {
             }
             Request::Best { filters, metric } => Ok(vec![best(views, filters, metric)?]),
             Request::Report { naming } => report(views, naming),
+            Request::Models => models(views),
+            Request::Validate => Ok(vec![validate(views)]),
         }
     }
 }
@@ -308,6 +314,53 @@ fn best(
     // A run without validation has no score to rank its one model with.
     let partition = if cv.is_some() { "val" } else { "train" };
     Ok(json!({"final": first(RankScope::Refit, partition)?, "cv": cv}))
+}
+
+/// One answer for each model name: `cv_entry`, its best row in cross-validation, and
+/// `final_entry`, the refitted model of `best` when it is this one, with their scores.
+fn models(views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
+    let last = best(views, Filters::default(), None)?["final"].take();
+    let ranking = json!({"n": 1, "group_by": ["model_name"], "arrays": true});
+    let ranking = Ranking::deserialize(ranking).map_err(|e| e.to_string())?;
+    let mut rows = top(views, &ranking)?;
+    if rows.is_empty() && !last.is_null() {
+        rows.push(last.clone());
+    }
+    let same = |row: &Value| {
+        let mut names = ["run_id", "variant_id", "model_id"].iter();
+        names.all(|name| row[name] == last[name])
+    };
+    let shown = rows.into_iter().map(|row| {
+        let refitted = if same(&row) { &last } else { &Value::Null };
+        json!({
+            "model_name": row["model_name"], "metric": row["metric"],
+            "cv_score": row["val_score"], "final_score": refitted["test_score"],
+            "final_entry": refitted, "cv_entry": row,
+        })
+    });
+    Ok(shown.collect())
+}
+
+fn validate(views: &[NativeResultsView]) -> Value {
+    let rows = || views.iter().flat_map(|view| &view.predictions);
+    // JSON has no other number: a score that is not one is null.
+    let broken = |row: &&NativePredictionRow| {
+        let mut parts = row.scores.values().filter_map(Value::as_object);
+        parts.any(|scores| scores.values().any(Value::is_null))
+    };
+    let (total, broken) = (rows().count(), rows().filter(broken).count());
+    let mut issues = Vec::new();
+    if total == 0 {
+        issues.push("no predictions".into());
+    }
+    if broken > 0 {
+        issues.push(format!(
+            "{broken} of {total} predictions have a score that is not a number"
+        ));
+    }
+    json!({
+        "valid": issues.is_empty(), "issues": issues, "nan_count": broken, "total_count": total,
+    })
 }
 
 /// The node of the model that gave the row.
@@ -463,6 +516,16 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
             ranking.partition
         ));
     }
+    let datasets = rows.iter().map(|(_, row)| &row.dataset);
+    let datasets = datasets.collect::<BTreeSet<_>>().len();
+    let apart = ranking.group_by.iter().any(|field| field == "dataset");
+    let mixed = datasets > 1 && !apart && direction == Some(MetricObjective::Minimize);
+    let notice = mixed.then(|| {
+        format!(
+            "this ranking mixes {datasets} datasets, whose errors ({name}) are not comparable: \
+             rank inside each one with `group_by` `dataset`"
+        )
+    });
     // A stable sort keeps the order of the run between equal scores.
     rows.sort_by(|left, right| compare(ascending, score(left.1), score(right.1)));
     let mut seen = BTreeMap::<Vec<String>, usize>::new();
@@ -484,6 +547,9 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         value["rank_score"] = json!(score(row));
         value["rank_metric"] = json!(name);
         value["rank_partition"] = json!(ranking.partition);
+        if let Some(notice) = &notice {
+            value["rank_notice"] = json!(notice);
+        }
         best.push(value);
     }
     Ok(best)

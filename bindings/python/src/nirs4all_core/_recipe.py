@@ -18,9 +18,8 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
     A class or an object of the package `n4m` becomes its `n4m:` name with the parameters
     that differ from the defaults. `reference` names each other class, object and function;
     it gets `role="transformer"` for a model that the recipe uses to transform the spectra.
-    A step that is an operator with `predict` is a model, also when it can transform: the name
-    of a class does not say it. It is a transformer in `preprocessing`, and as a choice beside
-    one that cannot predict.
+    Core gives each operator without a key the step of its role. A model that also transforms
+    is a transformer in `preprocessing`, and as a choice beside one that cannot predict.
     An operator with a method `recipe_steps` stands for several steps, and writes them itself.
     """
     if isinstance(value, Mapping):
@@ -35,14 +34,12 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
                 written[key] = write_recipe(item, reference, _steps=_steps and key in _STEP_LISTS, _transforms=key in _TRANSFORMS)
         return written
     if isinstance(value, (list, tuple)):
-        items, steps = [], _expanded(value) if _steps else value
+        steps = _expanded(value) if _steps else value
         if _steps:
             _warn_of_two_models(steps)
-        for old in steps:
-            item = write_recipe(old, reference, _steps=_steps, _transforms=_transforms)
-            key = "split" if _is_splitter(old) else "model" if _steps and _is_model(old) else None
-            items.append({key: item} if key else item)
-        return items
+        items = [write_recipe(step, reference, _steps=_steps, _transforms=_transforms) for step in steps]
+        # Written folds have no class, so no role.
+        return [{"split": item} if isinstance(item, dict) and item.keys() == {"folds"} else item for item in items]
     if isinstance(value, str) and value.startswith("n4m."):
         return n4m_reference(_imported(value))
     if hasattr(value, "tolist"):
@@ -93,10 +90,8 @@ def _expanded(value: Any) -> list[Any]:
     """The steps, each operator that stands for several steps replaced by them."""
     steps: list[Any] = []
     for step in value:
-        if (operator := _writer(step)) is not None:
-            steps = operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
-        else:
-            steps = [*steps, step]
+        operator = _writer(step)
+        steps = [*steps, step] if operator is None else operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
     return steps
 
 

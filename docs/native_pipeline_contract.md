@@ -201,7 +201,12 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   `searchCheckpoint` of `runPipeline`, names a file that keeps the finished trials of
   `tuning`. A run that finds the file does not fit these trials again and tries the rest of
   `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options
-  are refused.
+  are refused. `{"storage": <folder>, "study_name": <name>, "resume": true}` names the file by
+  its study, and a search without `resume` starts the file again.
+- A parameter of `space` has the name of its step, `ridge__alpha` or `ridge.alpha`, or is a
+  parameter of the model, as `alpha`. The results keep the written name.
+- `score_sample_ids` in `tuning` names the training rows that score the trials. No model
+  learns from them, the final one included, and a notice of the run gives their number.
 - A retrain searches again on the new rows, with the same seed.
 - The browser engine refuses `tuning`. Each pipeline has one model: a stack is refused.
 
@@ -460,6 +465,8 @@ A prediction of such a model has two more keys:
 | `class_labels` | The name of each class number, from 0. It is also the order of the probability columns |
 
 The other values of the answer stay numbers: `1` is the second name of `class_labels`.
+When the classes are numbers, there is no `labels`, and `class_labels` has these numbers beside
+the probabilities.
 In the example, `class_labels` is `["Oat", "wheat", "épeautre"]`: the names of the
 observed training rows, in the order of their code points. A name that only a test row has
 is not a class of the model. See
@@ -564,8 +571,8 @@ An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `ope
 `{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...]}`: the complete record of
 each pair, the recipes of the first dataset first. The run IDs are the one of the request with
 `.1`, `.2` and so on. The first pair that fails stops the request, and its error names the pair:
-`pipelines[1] on datasets[0]: ...`. Give two datasets two names, and each recipe an `id`: the
-rows of the results show them as `dataset` and `pipeline`.
+`pipelines[1] on datasets[0]: ...`. The rows of the results show the name of the dataset and the
+`id` of the recipe as `dataset` and `pipeline`. A second dataset with the name `corn` is `corn_2`.
 
 `results-read` accepts the `results` of one run, or the list of those of several runs:
 
@@ -575,11 +582,16 @@ rows of the results show them as `dataset` and `pipeline`.
 | `{"name": "top", "n": 5}` | The best rows by the validation score |
 | `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
 | `{"name": "report"}` | The table of the models |
+| `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
+| `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
 also has `branch_name` (for a branch by metadata, the group), `preprocessings`, `n_samples` and
 `n_features`, and `query` filters by `branch_name`.
+
+Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
+`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
@@ -599,7 +611,7 @@ A recipe that is correct but that this version does not run has a refusal of its
 
 ## Workers, stop and resume
 
-Three fields beside `pipeline`, or beside `datasets`, say how a run computes and where it
+Four fields beside `pipeline`, or beside `datasets`, say how a run computes and where it
 stays. They change no score, no selection and no signed result, and the results do not name
 them.
 
@@ -616,6 +628,8 @@ them.
   It keeps each run of a DSL recipe with its results and its model when the run ends. A run
   that fails is kept with its error and its dates, and is listed as `failed`. A run that the
   caller stopped, or a recipe that this version does not run, is not listed.
+- `results_path` is a folder that gets one experiment for each run, named by the run: its
+  scores, its predictions and its model.
 
 `run` in the manifest of the results has `recipe`, the recipe as it was given, and the dates
 `started_at` and `completed_at` in UTC. WebAssembly has no clock and gives no date.
@@ -669,6 +683,12 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
 - Before the first fit, Core asks the host to describe each operator of each variant with its
   role and its parameters, and the host makes it. A name that does not exist, or a parameter
   that the class refuses, stops the run there, also in one choice of a generator.
+- An operator alone in a list of steps takes the step of the role that its host describes: a
+  splitter makes the folds, and a regressor or a classifier is a model.
+- A network that stops early declares `watched_training`. DAG-ML draws the rows that watch its
+  training from the rows of the fit, for `validation_split` or `patience`: with the seed of
+  the fit, by class for a classifier, and with the rows of one sample, origin or group on
+  the same side. The host receives their positions as `watch`.
 - The library checks the parameters. Its error stops the run with the step, the fold and
   the text of the library. Parameters that the data refuse take one variant out of a
   comparison, as with Methods.

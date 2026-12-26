@@ -40,6 +40,7 @@ from ._conformal import (
     predict_intervals,
 )
 from ._dataset import Dataset, dataset
+from ._fitted_model import FittedModel, load_model, transfer
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
 from ._host_worker import HostWorker
 from ._metrics import classification_diagnostics, regression_diagnostics, validation_diagnostics
@@ -65,7 +66,7 @@ from ._n4m_roles import (
     n4m_role_capabilities,
 )
 from ._native_multimodal import NativeMultimodal, run_multimodal
-from ._native_pipeline import NativePipeline, run_pipeline, run_pipelines
+from ._native_pipeline import NativePipeline, recipe_makes_folds, run_pipeline, run_pipelines
 from ._native_workspace import native_workspace, native_workspace_capabilities
 from ._pipeline import (
     PipelineDefinition,
@@ -128,6 +129,7 @@ __all__ = [
     "CalibratedWorkflow",
     "Dataset",
     "Experiment",
+    "FittedModel",
     "HostWorker",
     "LazyUpstream",
     "MultimodalPredictor",
@@ -170,6 +172,7 @@ __all__ = [
     "export_calibrated",
     "formats",
     "generate",
+    "transfer",
     "import_upstream",
     "import_workspace",
     "inspect_methods_archive_v2_predictors",
@@ -179,6 +182,7 @@ __all__ = [
     "load",
     "load_browser_tuning",
     "load_calibrated",
+    "load_model",
     "load_pipeline_definition",
     "load_tuning",
     "local_implementation_registry",
@@ -245,5 +249,6 @@ __all__ = [
     "write_native_predictor_package",
     "write_native_refit_package",
     "write_onnx_linear",
+    "recipe_makes_folds",
     "write_recipe",
 ]

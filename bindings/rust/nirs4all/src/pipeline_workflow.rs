@@ -13,6 +13,8 @@ mod dsl_groups;
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
+#[path = "dsl_roles.rs"]
+mod dsl_roles;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
 pub(crate) mod dsl_search;
@@ -33,6 +35,8 @@ mod pipeline_explain;
 mod pipeline_result;
 #[path = "stack_recipe.rs"]
 mod stack_recipe;
+#[cfg(not(target_arch = "wasm32"))]
+pub use dsl_pipeline::makes_folds;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
@@ -594,8 +598,10 @@ fn run_record(
         return crate::runs::run_pairs(record, source_id, library, run_id);
     }
     let dsl = dsl_pipeline::is_dsl_recipe(record);
-    if !dsl && record.get("workspace").is_some_and(|path| !path.is_null()) {
-        return Err("`workspace` keeps the runs of a recipe in the DAG-ML DSL".into());
+    for name in ["workspace", "results_path"] {
+        if !dsl && record.get(name).is_some_and(|path| !path.is_null()) {
+            return Err(format!("`{name}` keeps the runs of a recipe in the DAG-ML DSL").into());
+        }
     }
     if record.get("stack").is_some() {
         return Ok(run_stack(
@@ -780,9 +786,10 @@ fn execute_native(
     })
 }
 
-/// The names that go beside the numbers of a prediction when the model learned text
-/// classes: `labels` has one name for each of `sample_ids`, and `class_labels` holds
-/// the names by class number, the order of the probability columns. Else empty.
+/// What goes beside the numbers of a prediction of classes. `class_labels` holds the
+/// classes in the order of the probability columns. When the model learned text classes
+/// these are their names, by class number, and `labels` has the one of each of
+/// `sample_ids`.
 pub(crate) fn class_names(
     replay: &Value,
     sample_ids: &[String],
@@ -790,6 +797,15 @@ pub(crate) fn class_names(
 ) -> Result<serde_json::Map<String, Value>, String> {
     let mut names = serde_json::Map::new();
     if classes.is_empty() {
+        let numbers = &replay["classification_probabilities"][0]["class_labels"];
+        if let Some(numbers) = numbers.as_array() {
+            let whole = |number: &Value| match number.as_f64() {
+                Some(value) if value.fract() == 0.0 => serde_json::json!(value as i64),
+                _ => number.clone(),
+            };
+            let classes = numbers.iter().map(whole).collect();
+            names.insert("class_labels".into(), Value::Array(classes));
+        }
         return Ok(names);
     }
     let output = &replay["outputs"][0];
@@ -1192,7 +1208,8 @@ mod operand_tests {
         let labels = found.iter().map(|row| names[row[0] as usize]);
         assert_eq!(answer["labels"], json!(labels.collect::<Vec<_>>()));
         assert_eq!(answer["class_labels"], json!(names));
-        assert!(plain.get("labels").is_none() && plain.get("class_labels").is_none());
+        assert!(plain.get("labels").is_none());
+        assert_eq!(plain["class_labels"], json!([0, 1, 2]));
 
         let source = &answer["source_training_outcome"]["outcome_fingerprint"];
         assert_eq!(*source, named["training_outcome"]["outcome_fingerprint"]);

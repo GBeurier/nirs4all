@@ -140,3 +140,47 @@ fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
         .message
         .contains("DAG-ML DSL"));
 }
+
+/// A folder without a catalog gets one experiment for each run, which a workspace imports.
+#[test]
+fn a_folder_of_results_gets_one_experiment_for_each_run() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("results");
+    let mut request = json!({"datasets": [{"dataset": data()}],
+        "pipelines": [recipe("a", 1), recipe("b", 2)], "results_path": folder});
+    run(&request, "run:pair").unwrap();
+    for name in ["run-pair.1", "run-pair.2"] {
+        for file in ["experiment.json", "model.n4a"] {
+            assert!(folder.join(name).join(file).is_file(), "{name}/{file}");
+        }
+    }
+    let root = temp.path().join("project");
+    ensure(&root).unwrap();
+    let artifact = folder.join("run-pair.1");
+    call(
+        &root,
+        json!({"name": "import_experiment", "artifact": artifact}),
+    )
+    .unwrap();
+
+    // A model of two sources has its file too, and a run without a model writes its scores.
+    let source = &mut request["datasets"][0]["dataset"]["dataset"]["sources"];
+    let mut second = source[0].clone();
+    second["name"] = json!("second");
+    source.as_array_mut().unwrap().push(second);
+    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    run_pipeline(&request, "", library.as_ref(), "run:two").unwrap();
+    assert!(folder.join("run-two.1").join("model.n4a").is_file());
+    for recipe in request["pipelines"].as_array_mut().unwrap() {
+        recipe["refit"] = json!(false);
+    }
+    run_pipeline(&request, "", library.as_ref(), "run:several").unwrap();
+    assert!(folder
+        .join("run-several.1")
+        .join("experiment.json")
+        .is_file());
+    assert!(!folder.join("run-several.1").join("model.n4a").exists());
+}

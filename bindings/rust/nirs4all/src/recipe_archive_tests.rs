@@ -342,6 +342,75 @@ fn a_transfer_keeps_the_states_before_the_model() {
     }
 }
 
+/// A host gives the record of a run or the bytes of a file, and the rows. Core says what the
+/// file holds and answers as `pipeline-predict` does.
+#[test]
+fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
+    let data = data();
+    let host = toy("toy");
+    let record = hosted(&host, json!([SCALE, LINE]), &data, json!({})).unwrap();
+    let bytes = serde_json::to_vec(&data).unwrap();
+    let transfer = |source: ModelSource<'_>, new_model: Option<Value>| {
+        let mode = RetrainMode::Transfer { new_model };
+        with_toys(&[&host], || {
+            retrain_model(source, &bytes, mode, &library(), "run:transfer")
+        })
+        .unwrap_or_else(|error| panic!("{error}"))
+        .container
+    };
+    let archive = sealed(&record);
+    assert_eq!(ModelFile::of(archive.manifest()), Some(ModelFile::Run));
+    let made = transfer(ModelSource::Run(&record), None);
+    assert_eq!(ModelFile::of(made.manifest()), Some(ModelFile::Fit));
+    let again = transfer(ModelSource::Archive(&archive), None);
+    let rows = |archive: &OwnedN4a| replayed_with(&host, archive, &data);
+    assert_eq!(rows(&again), rows(&made));
+    // An operator alone is the new model, as at the end of a recipe.
+    let other = transfer(ModelSource::Run(&record), Some(json!(ridge())));
+    let step = transfer(ModelSource::Run(&record), Some(json!({"model": ridge()})));
+    assert_eq!(rows(&other), rows(&step));
+    assert_ne!(rows(&other), rows(&made));
+
+    // New rows, in the order of their record.
+    let mut new = data.clone();
+    new["fold_ids"] = json!(vec![Value::Null; 12]);
+    new["dataset"]["partitions"] =
+        json!({"dtype": "<U7", "shape": [12], "values": vec!["predict"; 12]});
+    new["dataset"]["sample_ids"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    new["dataset"]["sources"][0]["sample_ids"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let new_bytes = serde_json::to_vec(&new).unwrap();
+    let answer = with_toys(&[&host], || {
+        predict_model(&made, &new_bytes, &library(), "run:predict")
+    });
+    let answer = answer
+        .unwrap_or_else(|error| panic!("{error}"))
+        .answer_json()
+        .unwrap();
+    let block = &answer["outputs"][0]["predictions"][0];
+    assert_eq!(block["sample_ids"], new["dataset"]["sample_ids"]);
+    assert_eq!(block["values"].as_array().unwrap().len(), 12);
+
+    // The object of the host leaves alone; a model of Methods has none.
+    let state = host_model(&record).unwrap();
+    assert!(!state.is_empty());
+    let native = run(json!([SCALE, {"model": ridge()}]), &data).unwrap();
+    let error = host_model(&native).unwrap_err();
+    assert!(
+        error.contains("is a model of Methods") && error.contains("`export` writes it"),
+        "{error}"
+    );
+}
+
+fn replayed_with(host: &std::sync::Arc<Toy>, archive: &OwnedN4a, data: &Value) -> Rows {
+    with_toys(&[host], || replayed(archive, data)).unwrap().0
+}
+
 /// On the rows of the run, a transfer gives the final model of the run. With `holdout_train`,
 /// it learns only from the training rows of the one fold too.
 #[test]
@@ -452,16 +521,23 @@ fn another_schema_or_a_changed_member_is_refused() {
 
 #[test]
 fn a_second_save_replaces_the_experiment_and_no_other_folder() {
-    let mut record = hosted(&toy("toy"), json!([SNV, LINE]), &data(), json!({})).unwrap();
+    let run = |run_id: &str| {
+        let request = json!({"dataset": data(), "pipeline":
+            {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [SNV, LINE]}});
+        with_toys(&[&toy("toy")], || {
+            run_pipeline(&request, "spectra", &library(), run_id)
+        })
+        .unwrap()
+    };
     let folder = tempfile::tempdir().unwrap();
     let place = folder.path().join("experiment");
     let save = |record: &Value, place: &std::path::Path| crate::results::save_run(record, place);
-    save(&record, &place).unwrap();
-    record["results"]["manifest"]["run"]["completed_at"] = json!("second");
+    save(&run("first"), &place).unwrap();
+    let record = run("second");
     let saved = save(&record, &place).unwrap();
     assert!(saved.model_archive.unwrap().is_file());
-    let manifest = std::fs::read_to_string(place.join("results/manifest.json")).unwrap();
-    assert!(manifest.contains("second"), "{manifest}");
+    let index = std::fs::read_to_string(place.join("experiment.json")).unwrap();
+    assert!(index.contains("second"), "{index}");
     let other = folder.path().join("photos");
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("a.txt"), "a").unwrap();
@@ -511,4 +587,35 @@ fn a_saved_run_predicts_from_the_workspace() {
     {
         assert_eq!(json!(expected[id.as_str().unwrap()]), *row);
     }
+}
+
+/// The rows that scored the trials of a run are not among new rows. The folds of the new
+/// rows score the trials then, and a warning says it.
+#[test]
+fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
+    let folded = data();
+    let mut whole = folded.clone();
+    whole["fold_ids"] = json!(vec![Value::Null; 12]);
+    let scored = whole["dataset"]["sample_ids"].as_array().unwrap()[..4].to_vec();
+    let run = |data: &Value, rows: Value| {
+        let tuning = json!({"sampler": "grid", "space": {"alpha": [0.125, 800.0]},
+            "score_sample_ids": rows});
+        let request = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
+            "dsl": [SCALE, ridge()], "tuning": tuning}});
+        run_pipeline(&request, "spectra", &library(), "dsl-test").unwrap()
+    };
+    let archive = sealed(&run(&whole, json!(scored)));
+    let made = again(&archive, &folded, RetrainMode::Full).unwrap();
+    assert!(
+        made.warnings
+            .iter()
+            .any(|warning| warning.contains("4 rows that scored the trials")),
+        "{:?}",
+        made.warnings
+    );
+    let expected = sealed(&run(&folded, json!([])));
+    assert_eq!(
+        replayed(&made.container, &folded).unwrap().0,
+        replayed(&expected, &folded).unwrap().0
+    );
 }

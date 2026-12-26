@@ -145,9 +145,9 @@ def test_the_archive_names_the_library_and_other_programs_read_it(tmp_path):
     expected = f"`python:sklearn.linear_model.Ridge` of scikit-learn {sklearn.__version__}.* needs a `python` host that has it"
     with pytest.raises((RuntimeError, ValueError), match=expected):
         model.predict(X)
-    # A second export replaces the file.
-    result.export(path)
-    assert inspect_n4a_bytes(path.read_bytes())["training"] == view["training"]
+    # An export takes the place of an older file.
+    path.write_bytes(b"older")
+    assert result.export(path) == path and inspect_n4a_bytes(path.read_bytes())
 
 
 class Library(SklearnHost):
@@ -256,7 +256,7 @@ def test_a_transfer_names_what_it_cannot_keep(tmp_path):
     for index, (steps, new_model, text) in enumerate([
         ([StandardScaler(), search], None, "this recipe searches them"),
         (stack, None, "several that learn from each other"),
-        ([StandardScaler(), {"model": Ridge()}], StandardScaler(), "new_model replaces the model at the end"),
+        ([StandardScaler(), {"model": Ridge()}], StandardScaler(), "cannot be used as a Model step"),
     ]):
         archive = run_pipeline(RECORD, steps, host=SklearnHost()).export(tmp_path / f"{index}.n4a").read_bytes()
         with pytest.raises(ValueError, match=text):
