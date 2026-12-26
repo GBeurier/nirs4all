@@ -220,7 +220,7 @@ def _record(data: Any) -> dict[str, Any]:
     """The record of a dataset. Core checks the record of a caller itself."""
     if isinstance(data, Mapping) and str(data.get("schema", "")).startswith("nirs4all.dataset."):
         return dict(data)
-    return dict(dataset(data).to_dict())
+    return dict(_dataset(data).to_dict())
 
 
 def _recipe(pipeline: Any, hosts: Sequence[Any]) -> dict[str, Any]:
