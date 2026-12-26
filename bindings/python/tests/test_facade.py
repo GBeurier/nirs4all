@@ -135,6 +135,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "require_upstream",
             "run_portable_pipeline",
             "run",
+            "run_command",
             "save_experiment",
             "runtime_surfaces",
             "upstream_status",

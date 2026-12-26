@@ -102,7 +102,7 @@ from ._upstreams import (
     upstream_status,
     upstreams,
 )
-from ._workflow import Workflow, export, load, predict, retrain, run
+from ._workflow import Workflow, export, load, predict, retrain, run, run_command
 from ._workspace import Workspace, import_workspace, open_workspace, save_workspace
 from .onnx_linear import inspect_onnx_linear, predict_onnx_linear, write_onnx_linear
 
@@ -218,6 +218,7 @@ __all__ = [
     "validation_diagnostics",
     "robustness",
     "run",
+    "run_command",
     "run_multimodal",
     "run_pipeline",
     "run_pipelines",

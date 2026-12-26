@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use nirs4all_io_crate::core::public_dataset::normalize_dataset;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::numbers::bins;
 use super::*;
@@ -22,7 +22,14 @@ fn read(record: &Value) -> Result<Samples> {
         .map_err(|error| format!("this chart needs a public `dataset` record: {error}"))?;
     let data = &record["dataset"];
     let cells = items(&data["y"]["values"]).iter();
-    let cells: Vec<&Value> = cells.map(|row| row.get(0).unwrap_or(row)).collect();
+    let first = cells.map(|row| row.get(0).unwrap_or(row));
+    let known = items(&data["target_mask"]["values"]);
+    let hidden =
+        |row: usize| known.get(row).map(|row| row.get(0).unwrap_or(row)) == Some(&json!(false));
+    let first = first
+        .enumerate()
+        .map(|(row, cell)| if hidden(row) { &Value::Null } else { cell });
+    let cells: Vec<&Value> = first.collect();
     if cells.iter().all(|cell| cell.is_null()) {
         return Err("this chart needs a dataset with targets".into());
     }

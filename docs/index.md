@@ -93,6 +93,7 @@ against the full Python `nirs4all` oracle in every binding. See
 
 installation
 getting_started
+command_line
 SDK_API_PARITY
 SDK_COMPARISON
 SCIENTIFIC_GUARANTEES

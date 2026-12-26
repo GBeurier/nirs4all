@@ -1194,16 +1194,22 @@ fn publish_directory_noreplace(source: &str, target: &str) -> PyResult<()> {
         .map_err(PyValueError::new_err)
 }
 
-/// A chart request or description as `description` or `svg`.
+/// A chart request or description as `description`, `svg` or `png`.
 #[pyfunction]
 #[pyo3(signature = (input, format, methods_library_path=None))]
-fn chart_json(input: &str, format: &str, methods_library_path: Option<&str>) -> PyResult<String> {
+fn chart_json<'py>(
+    py: Python<'py>,
+    input: &str,
+    format: &str,
+    methods_library_path: Option<&str>,
+) -> PyResult<Bound<'py, PyBytes>> {
     let library = methods_library_path.map(Path::new);
     let _runtime = library
         .map(nirs4all::methods::configure_methods_runtime_for_source)
         .transpose()
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
-    nirs4all::charts::chart_json(input, format).map_err(PyValueError::new_err)
+    let chart = nirs4all::charts::chart_json(input, format).map_err(PyValueError::new_err)?;
+    Ok(PyBytes::new(py, &chart))
 }
 
 /// Shared Rust dispatcher used when no external CLI was requested.

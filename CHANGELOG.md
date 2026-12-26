@@ -5,8 +5,11 @@
 - Core describes and draws charts: `observed_predicted`, `residuals`, `top_models`,
   `confusion_matrix`, `score_heatmap`, `score_distribution`, `spectra`, `folds` and `targets`.
   A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can
-  draw it with its own library. By default Core draws it as SVG with kuva. Use the command
-  `chart`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in Python.
+  draw it with its own library. By default Core draws it as SVG or PNG with kuva. Use the
+  command `chart --format svg`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in
+  Python. The variants of a sweep and the branches of a pipeline that share the name of their
+  model are shown one by one, with the dataset, steps, configuration or node that tells them
+  apart in their title. A heatmap can have the steps before the model as its axis.
 - One call runs several recipes on several datasets: `{"datasets": [...], "pipelines": [...]}`
   in place of `dataset` and `pipeline`, in `run_pipeline`, the command `pipeline-run` and every
   binding. Each pair is a complete run, and `read_results` ranks the rows of all of them. The
@@ -27,6 +30,10 @@
   steps of a recipe.
 - `RunResult` in Python reads the results once and has `per_dataset`, `summary`, `validate`,
   `run_id`, `artifacts_path` and `close`.
+- The command line of all languages is in Core. New commands check a recipe
+  (`recipe-check`) or a dataset (`dataset-check`) before a run, create and read a workspace
+  (`workspace-create`, `-inspect`, `-runs`, `-best`, `-predictions`, `-statistics`,
+  `-records`, `-record`), and `help` lists them. `run_command` starts them in Python.
 - A recipe run returns `results`, in the results format of DAG-ML: one row for each
   variant, model, fold and partition (`train`, `val`, `test`), the averages over folds and
   the refitted model, with samples, targets, predictions, class probabilities and the
@@ -34,7 +41,8 @@
   run; no fit and no selection reads them. `read_results` answers three requests, also
   from the command line and every binding with `results-read`: `query` with filters, `top`
   (by the validation score unless the request names another partition) and `report`, the
-  rows of the report table. In Python, `RunResult` names them.
+  rows of the report table, with the title of each score in `names` (RMSECV, RMSEP, or the
+  words of machine learning with `naming: ml`). In Python, `RunResult` names them.
 - A recipe in the DAG-ML DSL reads every source of the dataset. Each step prepares each source
   alone, with a fit of its own, until a merge of sources, a merge of features or the model
   joins them, in the order of the dataset. `{"branch": {"by_source": ...}}` gives each source

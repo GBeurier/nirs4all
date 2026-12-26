@@ -1,0 +1,656 @@
+//! The commands for a person at a terminal: check a recipe or a dataset before a run, and
+//! read the runs of a workspace. Nothing here fits a model.
+use super::*;
+use crate::generation::{count_recipe, expand_recipe_json};
+use crate::native_workspace::{self, CATALOG, SCHEMA};
+use crate::results_read::read_results;
+use dag_ml_core::{describe_score_metric, lower_nirs4all_compat_pipeline_dsl, MetricObjective};
+use nirs4all_io_crate as io;
+use std::collections::BTreeSet;
+
+type Values = BTreeMap<String, OsString>;
+
+/// The name, the options and the purpose of each command.
+const COMMANDS: [(&str, &[&str], &str); 11] = [
+    ("help", &["output"], "Show this text"),
+    (
+        "recipe-check",
+        &["input", "output"],
+        "Check a recipe in JSON or YAML and count its variants",
+    ),
+    (
+        "dataset-check",
+        &["input", "output"],
+        "Check a dataset file in JSON or YAML, or a folder, and show how it is read",
+    ),
+    (
+        "workspace-create",
+        &["workspace", "output"],
+        "Create an empty workspace",
+    ),
+    (
+        "workspace-inspect",
+        &["workspace", "output"],
+        "Show the identity of a workspace and count what it holds",
+    ),
+    (
+        "workspace-runs",
+        &["workspace", "dataset", "output"],
+        "List the runs with their datasets, models and metric",
+    ),
+    (
+        "workspace-best",
+        &[
+            "workspace",
+            "dataset",
+            "metric",
+            "partition",
+            "scope",
+            "count",
+            "output",
+        ],
+        "Rank the models of all runs, by default on their cross-validation score",
+    ),
+    (
+        "workspace-predictions",
+        &[
+            "workspace",
+            "run-id",
+            "dataset",
+            "model",
+            "partition",
+            "fold",
+            "output",
+        ],
+        "List the stored predictions with their scores",
+    ),
+    (
+        "workspace-statistics",
+        &["workspace", "dataset", "partition", "scope", "output"],
+        "Count the models of each dataset, with the mean, lowest and highest score",
+    ),
+    (
+        "workspace-records",
+        &["workspace", "profile", "output"],
+        "List the saved tuning, conformal and robustness results and the other records",
+    ),
+    (
+        "workspace-record",
+        &["workspace", "profile", "record-id", "output"],
+        "Show one of these records",
+    ),
+];
+
+/// Commands of the other modules that a person uses too.
+const OTHERS: [(&str, &str); 14] = [
+    ("recipe-keywords", "List the words that a recipe can hold"),
+    ("generate", "Generate the variants of a set of choices"),
+    ("workflow-run", "Compare PLS models and save the best one"),
+    ("workflow-predict", "Predict with a saved workflow"),
+    (
+        "tuning-run",
+        "Tune a PLS model, or continue from a checkpoint",
+    ),
+    ("conformal-calibrate", "Add prediction intervals to a model"),
+    ("conformal-predict", "Predict with intervals"),
+    ("robustness", "Score a model on perturbed data"),
+    ("results-read", "Query, rank or report the results of a run"),
+    ("chart", "Draw a chart of the results of a run"),
+    ("n4a-inspect", "Show the content of a .n4a file"),
+    ("n4a-read", "Read a member of a .n4a file"),
+    ("n4a-predict", "Predict with a .n4a file"),
+    ("n4a-retrain", "Fit the recipe of a .n4a file on new data"),
+];
+
+pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
+    let known = COMMANDS.iter().find(|(name, ..)| *name == command);
+    known.map(|(_, options, _)| *options)
+}
+
+pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
+    let result = match command {
+        "help" => return emit_bytes(values, help().as_bytes()),
+        "recipe-check" => check_recipe(Path::new(required(values, "input")?))?,
+        "dataset-check" => check_dataset(Path::new(required(values, "input")?))?,
+        "workspace-create" => {
+            let root = Path::new(required(values, "workspace")?);
+            if root.join(CATALOG).exists() {
+                return Err(format!("{} is already a workspace", root.display()).into());
+            }
+            let operation = json!({
+                "name": "create", "project_id": "workspace", "allow_existing_directory": true
+            });
+            call(root, None, operation)?
+        }
+        _ => {
+            let workspace = Workspace::open(Path::new(required(values, "workspace")?))?;
+            match command {
+                "workspace-inspect" => workspace.inspect(),
+                "workspace-runs" => workspace.runs(values)?,
+                "workspace-best" => workspace.best(values)?,
+                "workspace-predictions" => workspace.predictions(values)?,
+                "workspace-statistics" => workspace.statistics(values)?,
+                "workspace-records" => workspace.records(values)?,
+                _ => workspace.record(values)?,
+            }
+        }
+    };
+    emit_json(values, &result)
+}
+
+fn help() -> String {
+    let own = COMMANDS.iter().map(|(name, options, purpose)| {
+        let options = options.iter().map(|option| format!(" --{option}"));
+        (*name, *purpose, options.collect::<String>())
+    });
+    let others = OTHERS
+        .iter()
+        .map(|(name, purpose)| (*name, *purpose, String::new()));
+    let mut text = "Usage: <command> --option value ...\n\nThe result is JSON on the standard \
+                    output, or in the new file that --output names.\n\n"
+        .to_owned();
+    for (name, purpose, options) in own.chain(others) {
+        text += &format!("  {name:<22}{purpose}\n");
+        if !options.is_empty() {
+            text += &format!("  {:<22}{}\n", "", options.trim_start());
+        }
+    }
+    text
+}
+
+fn text<'a>(values: &'a Values, key: &str) -> Result<Option<&'a str>> {
+    let given = values.contains_key(key);
+    given.then(|| text_option(values, key)).transpose()
+}
+
+/// A file in JSON or YAML.
+fn document(path: &Path) -> Result<Value> {
+    let named = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    let written = std::fs::read_to_string(path).map_err(|error| named(&error))?;
+    let read = crate::portable_execution::decode_definition(&written);
+    Ok(read.map_err(|error| named(&error))?)
+}
+
+fn check_recipe(path: &Path) -> Result<Value> {
+    let mut recipe = document(path)?;
+    let steps = match &mut recipe {
+        Value::Array(_) => recipe,
+        Value::Object(fields) => ["pipeline", "steps", "dsl"]
+            .iter()
+            .find_map(|name| fields.remove(*name))
+            .ok_or("the recipe has no list `pipeline`")?,
+        _ => {
+            return Err("a recipe is a list of steps, or a mapping with the list `pipeline`".into())
+        }
+    };
+    let Some(count) = steps.as_array().map(Vec::len).filter(|count| *count > 0) else {
+        return Err("`pipeline` must be a list with at least one step".into());
+    };
+    let request = json!({"template": steps, "recipe": true, "stop": 0});
+    let mut expanded: Value = serde_json::from_str(&expand_recipe_json(&request.to_string())?)?;
+    let dsl = json!({"id": "recipe", "pipeline": steps});
+    if let Err(refusal) = lower_nirs4all_compat_pipeline_dsl(&dsl) {
+        let warnings = expanded["warnings"].as_array_mut();
+        warnings.expect("a list of texts").push(json!(format!(
+            "DAG-ML does not read this recipe, so only a package with its own controllers for \
+             these steps can run it: {refusal}"
+        )));
+    }
+    Ok(json!({
+        "steps": count, "variants": count_recipe(&steps.to_string(), true)?,
+        "warnings": expanded["warnings"],
+    }))
+}
+
+fn check_dataset(path: &Path) -> Result<Value> {
+    let named = |error: std::io::Error| format!("{}: {error}", path.display());
+    let path = std::fs::canonicalize(path).map_err(named)?;
+    let mut unknown: Vec<String> = Vec::new();
+    let (spec, folder) = if path.is_dir() {
+        let folder = path.to_str().ok_or("the folder name must be UTF-8")?;
+        io::api::to_spec(&io::api::Input::Path(folder.into()), None, None)?
+    } else {
+        let folder = path.parent().ok_or("a dataset file is in a folder")?;
+        let written = document(&path)?;
+        let keys = written
+            .as_object()
+            .ok_or("a dataset file is a mapping")?
+            .keys();
+        unknown.extend(
+            keys.filter(|key| io::core::spec::normalize::canonical_key(key).is_none())
+                .cloned(),
+        );
+        let spec = io::api::to_spec_beside(&written, folder, None, None)?;
+        (spec, folder.to_owned())
+    };
+    io::core::spec::validate_spec(&spec)?;
+    let spec = spec.to_value();
+    let mut missing = BTreeSet::new();
+    let sources = spec["sources"].as_array().into_iter().flatten();
+    let inputs = sources.flat_map(|source| match &source["input"] {
+        Value::Array(files) => files.iter().collect(),
+        file => vec![file],
+    });
+    for file in inputs
+        .chain([&spec["folds"]["file"]])
+        .filter_map(Value::as_str)
+    {
+        let place = folder.join(file);
+        if io::resolve_path(&place.to_string_lossy(), false)?
+            .items
+            .is_empty()
+        {
+            missing.insert(file.to_owned());
+        }
+    }
+    Ok(json!({"dataset": spec, "missing_files": missing, "unknown_keys": unknown}))
+}
+
+fn call(root: &Path, revision: Option<i64>, operation: Value) -> Result<Value> {
+    let mut request = json!({"schema": SCHEMA, "operation": operation});
+    if let Some(revision) = revision {
+        request["at_revision"] = revision.into();
+    }
+    native_workspace::execute(root, &request.to_string(), None)
+}
+
+/// A run with its results and the rows that the options accept.
+type Experiment = (Value, Value, Vec<Value>);
+
+/// The metrics that selected the models of the runs.
+fn metrics(experiments: &[Experiment]) -> BTreeSet<String> {
+    let rows = experiments.iter().flat_map(|(.., rows)| rows);
+    rows.filter_map(|row| Some(row["metric"].as_str()?.to_owned()))
+        .collect()
+}
+
+/// One row for each model that has the metric, in the order of each run.
+fn ranked(experiments: &[Experiment], values: &Values, metric: &str) -> Result<Vec<Value>> {
+    let request = json!({
+        "name": "top", "metric": metric, "filters": {"dataset": text(values, "dataset")?},
+        "partition": text(values, "partition")?.unwrap_or("val"),
+        "scope": text(values, "scope")?.unwrap_or("cv"),
+    });
+    let mut ranked = Vec::new();
+    let mut refusal = None;
+    for (id, results, _) in experiments {
+        match read_results(results, &request) {
+            Ok(rows) => ranked.extend(rows.into_iter().map(|row| with_run(id, row))),
+            // The other runs can have the metric.
+            Err(error) => refusal = Some(error),
+        }
+    }
+    ranked.retain(|row| !row["rank_score"].is_null());
+    match refusal {
+        Some(refusal) if ranked.is_empty() => Err(refusal.into()),
+        _ => Ok(ranked),
+    }
+}
+
+fn with_run(id: &Value, mut row: Value) -> Value {
+    row["run_id"] = id.clone();
+    row
+}
+
+/// The catalog of a workspace at one revision.
+struct Workspace<'a> {
+    root: &'a Path,
+    revision: i64,
+    receipt: Value,
+}
+
+impl<'a> Workspace<'a> {
+    fn open(root: &'a Path) -> Result<Self> {
+        if !root.join(CATALOG).is_file() {
+            return Err(format!(
+                "{} is no workspace. Create one with workspace-create",
+                root.display()
+            )
+            .into());
+        }
+        let receipt = call(root, None, json!({"name": "list"}))?;
+        let revision = receipt["revision"].as_i64().unwrap_or_default();
+        Ok(Self {
+            root,
+            revision,
+            receipt,
+        })
+    }
+
+    fn read(&self, operation: Value) -> Result<Value> {
+        Ok(call(self.root, Some(self.revision), operation)?["result"].take())
+    }
+
+    fn entries(&self, kind: &str) -> impl Iterator<Item = &Value> {
+        self.receipt["result"][kind]
+            .as_array()
+            .into_iter()
+            .flatten()
+    }
+
+    fn inspect(&self) -> Value {
+        let mut result = self.receipt.clone();
+        let mut counts = json!({});
+        for kind in ["datasets", "recipes", "runs", "predictions", "records"] {
+            counts[kind] = self.entries(kind).count().into();
+        }
+        result["result"] = counts;
+        result
+    }
+
+    /// The rows of each experiment that the options accept, without their arrays.
+    fn experiments(&self, values: &Values, filters: Value) -> Result<Vec<Experiment>> {
+        let mut filters = filters;
+        filters["dataset"] = json!(text(values, "dataset")?);
+        let wanted = text(values, "run-id")?;
+        let mut experiments = Vec::new();
+        for run in self.entries("runs") {
+            let id = &run["run_id"];
+            let experiment = run["profile"] == crate::results::SCHEMA;
+            if !experiment || wanted.is_some_and(|wanted| id != wanted) {
+                continue;
+            }
+            let results = self.read(json!({"name": "query", "run_id": id, "arrays": false}))?;
+            let rows = read_results(&results, &json!({"name": "query", "filters": filters}))?;
+            if !rows.is_empty() {
+                experiments.push((id.clone(), results, rows));
+            }
+        }
+        Ok(experiments)
+    }
+
+    fn runs(&self, values: &Values) -> Result<Value> {
+        let runs = self.experiments(values, json!({}))?.into_iter();
+        let runs = runs.map(|(id, results, rows)| {
+            let each = |field: &str| -> BTreeSet<&str> {
+                rows.iter().filter_map(|row| row[field].as_str()).collect()
+            };
+            json!({
+                "run_id": id, "datasets": each("dataset"), "models": each("model_name"),
+                "task_types": each("task_type"), "metrics": each("metric"),
+                "variants": each("variant_id").len(),
+                "selected_variant": results["manifest"]["selected_variant_id"],
+            })
+        });
+        Ok(runs.collect())
+    }
+
+    fn best(&self, values: &Values) -> Result<Value> {
+        let count: usize = match text(values, "count")? {
+            Some(count) => count
+                .parse()
+                .ok()
+                .filter(|count| *count > 0)
+                .ok_or("--count must be a positive number")?,
+            None => 10,
+        };
+        let experiments = self.experiments(values, json!({}))?;
+        let used = metrics(&experiments);
+        let metric = match (text(values, "metric")?, used.first()) {
+            (Some(metric), _) => metric,
+            (None, None) => return Ok(json!([])),
+            (None, Some(metric)) if used.len() == 1 => metric,
+            _ => {
+                let used = used.into_iter().collect::<Vec<_>>().join(", ");
+                return Err(
+                    format!("the runs use the metrics {used}: name one with --metric").into(),
+                );
+            }
+        };
+        let mut ranked = ranked(&experiments, values, metric)?;
+        let objective = describe_score_metric(metric).and_then(|metric| metric.objective);
+        let sign = if objective == Some(MetricObjective::Maximize) {
+            -1.0
+        } else {
+            1.0
+        };
+        let score = |row: &Value| sign * row["rank_score"].as_f64().unwrap_or(f64::NAN);
+        ranked.sort_by(|left, right| score(left).total_cmp(&score(right)));
+        // Scores of different datasets are not on the same scale.
+        let mut seen = BTreeMap::<String, usize>::new();
+        ranked.retain_mut(|row| {
+            let rank = seen.entry(row["dataset"].to_string()).or_default();
+            *rank += 1;
+            row["rank"] = json!(rank);
+            *rank <= count
+        });
+        Ok(ranked.into())
+    }
+
+    fn statistics(&self, values: &Values) -> Result<Value> {
+        let experiments = self.experiments(values, json!({}))?;
+        let mut statistics = Vec::new();
+        for metric in metrics(&experiments) {
+            let mut scores = BTreeMap::<String, Vec<f64>>::new();
+            for row in ranked(&experiments, values, &metric)? {
+                let dataset = row["dataset"].as_str().unwrap_or_default();
+                scores
+                    .entry(dataset.into())
+                    .or_default()
+                    .extend(row["rank_score"].as_f64());
+            }
+            statistics.extend(scores.into_iter().map(|(dataset, scores)| {
+                json!({
+                    "dataset": dataset, "metric": metric, "models": scores.len(),
+                    "mean": scores.iter().sum::<f64>() / scores.len() as f64,
+                    "min": scores.iter().copied().fold(f64::INFINITY, f64::min),
+                    "max": scores.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                })
+            }));
+        }
+        Ok(statistics.into())
+    }
+
+    fn predictions(&self, values: &Values) -> Result<Value> {
+        let filters = json!({
+            "model_name": text(values, "model")?, "partition": text(values, "partition")?,
+            "fold_id": text(values, "fold")?,
+        });
+        let experiments = self.experiments(values, filters)?.into_iter();
+        let rows = experiments
+            .flat_map(|(id, _, rows)| rows.into_iter().map(move |row| with_run(&id, row)));
+        Ok(rows.collect())
+    }
+
+    fn records(&self, values: &Values) -> Result<Value> {
+        let wanted = text(values, "profile")?;
+        let records = self.entries("records");
+        let records =
+            records.filter(|record| wanted.is_none_or(|wanted| record["profile"] == wanted));
+        Ok(records.cloned().collect())
+    }
+
+    fn record(&self, values: &Values) -> Result<Value> {
+        let (profile, id) = (
+            text_option(values, "profile")?,
+            text_option(values, "record-id")?,
+        );
+        let mut record =
+            self.read(json!({"name": "read_record", "profile": profile, "record_id": id}))?;
+        let payload = record["payload_json"].as_str();
+        let payload =
+            payload.ok_or_else(|| format!("the workspace has no record {id} of {profile}"))?;
+        // The owner of the profile wrote JSON.
+        record["payload"] = serde_json::from_str(payload)?;
+        record
+            .as_object_mut()
+            .expect("a record is an object")
+            .remove("payload_json");
+        Ok(record)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run_result::tests as fitted;
+
+    fn run(command: &str, given: &[(&str, &Path)]) -> std::result::Result<Value, String> {
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("output.json");
+        let mut args = vec![
+            OsString::from(command),
+            "--output".into(),
+            output.clone().into(),
+        ];
+        for (name, value) in given {
+            args.extend([format!("--{name}").into(), value.into()]);
+        }
+        execute_archive_command(args).map_err(|error| error.to_string())?;
+        Ok(serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap())
+    }
+
+    #[test]
+    fn the_help_names_only_commands_that_exist() {
+        let text = help();
+        for (name, _) in OTHERS {
+            assert!(super::super::options([name.into()]).is_ok(), "{name}");
+        }
+        assert!(COMMANDS.iter().all(|(name, ..)| text.contains(name)));
+        for args in [vec![], vec!["--help".into()], vec!["-h".into()]] {
+            assert_eq!(super::super::options(args).unwrap().0, "help");
+        }
+    }
+
+    #[test]
+    fn a_recipe_is_checked_before_a_run() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("recipe.yaml");
+        let check = |recipe: &str| {
+            std::fs::write(&path, recipe).unwrap();
+            run("recipe-check", &[("input", &path)])
+        };
+        let model = "{model: {class: n4m:models.pls.pls_regression, params: {n_components: 2}}}";
+        let scatter = "{_or_: [{class: n4m:preprocessing.scatter.snv}, null]}";
+        let report = check(&format!("pipeline: [{scatter}, {model}]")).unwrap();
+        assert_eq!(report, json!({"steps": 2, "variants": 2, "warnings": []}));
+        assert_eq!(check(&format!("[{scatter}, {model}]")).unwrap(), report);
+        let report = check(&format!("[{{chart_2d: {{}}}}, {model}]")).unwrap();
+        let warning = report["warnings"][0].as_str().unwrap();
+        assert!(warning.contains("pipeline[0]"), "{warning}");
+        for (recipe, reason) in [
+            ("pipeline: []", "at least one step"),
+            ("name: x", "no list `pipeline`"),
+            ("7", "a recipe is a list of steps"),
+            ("[{_range_: [1]}]", "Range array"),
+            ("[", "recipe.yaml"),
+        ] {
+            let error = check(recipe).unwrap_err();
+            assert!(error.contains(reason), "{recipe}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_dataset_is_shown_with_its_missing_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str| folder.path().join(name);
+        std::fs::write(place("Xtrain.csv"), "1100;1200\n1;2\n3;4\n").unwrap();
+        std::fs::write(
+            place("d.yaml"),
+            "train_x: Xtrain.csv\ntrain_y: Ytrain.csv\n",
+        )
+        .unwrap();
+        let report = run("dataset-check", &[("input", &place("d.yaml"))]).unwrap();
+        assert_eq!(report["missing_files"], json!(["Ytrain.csv"]));
+        assert_eq!(report["dataset"]["sources"].as_array().unwrap().len(), 2);
+        std::fs::write(place("Ytrain.csv"), "y\n1\n2\n").unwrap();
+        for input in [place("d.yaml"), folder.path().to_owned()] {
+            let report = run("dataset-check", &[("input", &input)]).unwrap();
+            assert_eq!(report["missing_files"], json!([]), "{input:?}");
+        }
+        std::fs::write(place("d.yaml"), "train_x: Xtrain.csv\nother: 1\n").unwrap();
+        let report = run("dataset-check", &[("input", &place("d.yaml"))]).unwrap();
+        assert_eq!(report["unknown_keys"], json!(["other"]));
+        std::fs::write(place("d.yaml"), "name: empty\n").unwrap();
+        let error = run("dataset-check", &[("input", &place("d.yaml"))]).unwrap_err();
+        assert!(error.contains("at least one source"), "{error}");
+        assert!(run("dataset-check", &[("input", &place("absent.yaml"))]).is_err());
+    }
+
+    #[test]
+    fn the_commands_read_the_runs_of_a_workspace() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let experiment = temp.path().join("experiment");
+        let record = fitted::run(fitted::ridges(), &fitted::data());
+        crate::results::save_run(&record, &experiment).unwrap();
+        let root = temp.path().join("project");
+        let run = |command: &str, options: &[(&str, &str)]| {
+            let paths = options
+                .iter()
+                .map(|(name, value)| (*name, Path::new(*value)));
+            let given = [("workspace", root.as_path())].into_iter().chain(paths);
+            run(command, &given.collect::<Vec<_>>())
+        };
+        let missing = run("workspace-runs", &[]).unwrap_err();
+        assert!(missing.contains("workspace-create"), "{missing}");
+        run("workspace-create", &[]).unwrap();
+        assert!(run("workspace-create", &[])
+            .unwrap_err()
+            .contains("already a workspace"));
+        assert_eq!(run("workspace-best", &[]).unwrap(), json!([]));
+        for operation in [
+            json!({"name": "import_experiment", "artifact": experiment}),
+            json!({"name": "append_record", "profile": "test.note.v1", "record_id": "one",
+                "fingerprint": "a".repeat(64), "payload_json": "{\"text\":\"kept\"}"}),
+        ] {
+            let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
+            native_workspace::execute(&root, &request.to_string(), None).unwrap();
+        }
+        let inspected = run("workspace-inspect", &[]).unwrap()["result"].take();
+        assert_eq!(inspected["runs"], 1);
+        assert_eq!(inspected["records"], 1);
+        let runs = run("workspace-runs", &[]).unwrap();
+        assert_eq!(runs[0]["run_id"], "run:result-test");
+        assert_eq!(runs[0]["variants"], 2);
+        assert_eq!(
+            run("workspace-runs", &[("dataset", "absent")]).unwrap(),
+            json!([])
+        );
+
+        let best = run("workspace-best", &[]).unwrap();
+        let best = best.as_array().unwrap();
+        let score = |row: &Value| row["rank_score"].as_f64().unwrap();
+        assert_eq!(best.len(), 2);
+        assert!(score(&best[0]) <= score(&best[1]));
+        assert_eq!(best[0]["variant_id"], runs[0]["selected_variant"]);
+        assert_eq!(best[0]["run_id"], runs[0]["run_id"]);
+        let first = run("workspace-best", &[("count", "1"), ("metric", "rmse")]).unwrap();
+        assert_eq!(first, json!([best[0]]));
+        for (option, value) in [("count", "0"), ("metric", "accuracy"), ("scope", "other")] {
+            assert!(
+                run("workspace-best", &[(option, value)]).is_err(),
+                "{option}"
+            );
+        }
+        let statistics = run("workspace-statistics", &[]).unwrap();
+        assert_eq!(statistics[0]["models"], 2);
+        assert_eq!(statistics[0]["min"], best[0]["rank_score"]);
+        assert_eq!(
+            statistics[0]["mean"],
+            (score(&best[0]) + score(&best[1])) / 2.0
+        );
+
+        let shown = run("workspace-predictions", &[("partition", "val")]).unwrap();
+        let request = json!({"name": "query", "filters": {"partition": "val"}});
+        let rows = read_results(&record["results"], &request).unwrap();
+        assert_eq!(shown.as_array().unwrap().len(), rows.len());
+        assert_eq!(shown[0]["scores"], rows[0]["scores"]);
+        assert!(shown[0].get("y_pred").is_none());
+
+        let records = run("workspace-records", &[("profile", "test.note.v1")]).unwrap();
+        assert_eq!(records[0]["record_id"], "one");
+        assert_eq!(
+            run("workspace-records", &[("profile", "other")]).unwrap(),
+            json!([])
+        );
+        let named = |id| [("profile", "test.note.v1"), ("record-id", id)];
+        let record = run("workspace-record", &named("one")).unwrap();
+        assert_eq!(record["payload"], json!({"text": "kept"}));
+        assert!(run("workspace-record", &named("two"))
+            .unwrap_err()
+            .contains("no record two"));
+    }
+}

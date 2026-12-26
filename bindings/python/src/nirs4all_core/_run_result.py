@@ -103,9 +103,13 @@ class Predictions:
             filters=filters,
         )
 
-    def report(self) -> list[dict[str, Any]]:
-        """The rows of the report table, one for each model, the best CV score first."""
-        return self._ask("report")
+    def report(self, naming: str = "nirs") -> list[dict[str, Any]]:
+        """The rows of the report table, one for each model, the best CV score first.
+
+        `names` of a row has the title of each score, such as RMSECV and RMSEP. With
+        `naming="ml"`, they are the words of machine learning.
+        """
+        return self._ask("report", naming=naming)
 
     @property
     def num_predictions(self) -> int:
@@ -307,9 +311,9 @@ class RunResult:
         each step in `steps`, and the seed of each fit of an operator of the host in `fits`."""
         return dict(self.pipeline._record["results"]["manifest"]["run"]["random_state"])
 
-    def report(self) -> list[dict[str, Any]]:
+    def report(self, naming: str = "nirs") -> list[dict[str, Any]]:
         """See `Predictions.report`."""
-        return self.predictions.report()
+        return self.predictions.report(naming)
 
     def validate(self, *, raise_on_failure: bool = True) -> dict[str, Any]:
         """Look for runs without predictions and for scores that are not numbers."""
