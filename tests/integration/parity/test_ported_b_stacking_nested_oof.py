@@ -175,14 +175,10 @@ def test_per_source_models_stack_out_of_fold_columns(tmp_path) -> None:
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected(np.arange(_TRAIN), np.asarray(final["sample_indices"]), folds), rtol=0, atol=1e-5)
 
 
-def test_probability_flag_does_not_change_a_regression_chain(tmp_path) -> None:
-    """Regressors have no probability: the chain keeps their predictions as features."""
+def test_probabilities_of_a_regression_chain_are_refused(tmp_path) -> None:
     x, y = _regression_data()
-    chain = _CHAINS["three_levels"]
-    oracle, folds = _RegressionChain(x, y, chain), list(_REGRESSION_CV.split(x[:_TRAIN]))
-    with _run(_chain_steps(chain, use_proba=True), x, y, _TRAIN, tmp_path) as result:
-        for fit, samples, row, refit in _terminal_rows(result, folds):
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), oracle.predict("third", fit, samples, folds if refit else None), rtol=0, atol=1e-5)
+    with pytest.raises(ValueError, match="a regression has no class probabilities"):
+        _run(_chain_steps(_CHAINS["three_levels"], use_proba=True), x, y, _TRAIN, tmp_path)
 
 
 # --------------------------------------------------------------------------- #
@@ -235,11 +231,11 @@ def _nested_folds(fitted_rows: set[frozenset[int]], fit: np.ndarray, y: np.ndarr
 
 
 @pytest.mark.parametrize("n_classes", [2, 3])
-@pytest.mark.parametrize("use_proba", [False, True], ids=["labels", "probabilities"])
+@pytest.mark.parametrize("use_proba", [False, True], ids=["default", "asked"])
 def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, observed_fits, n_classes: int, use_proba: bool) -> None:
-    """Labels or probabilities of every source feed two nested levels.
+    """The probabilities of every source feed two nested levels, with and without ``use_proba``.
 
-    ``use_proba`` forwards the class-1 column of a binary source and every class of a multiclass source.
+    A stack reads the class-1 column of a binary source and every class of a multiclass source.
     """
     x, y = _classes(n_classes)
     nodes = {
@@ -261,8 +257,6 @@ def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, observed_fit
     def column(name: str, fit: np.ndarray, query: np.ndarray, refit_folds: Folds | None) -> np.ndarray:
         model, features = fitted(name, fit, refit_folds)
         values = features(query)
-        if not use_proba:
-            return np.asarray(model.predict(values)).reshape(len(query), 1)
         probabilities = np.asarray(model.predict_proba(values))
         return probabilities[:, 1:] if n_classes == 2 else probabilities
 
@@ -270,7 +264,7 @@ def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, observed_fit
         model, sources = nodes[name]
         if sources is None:
             return _fit(model, x[fit], y[fit]), lambda query: x[query]
-        oof = np.full((len(y), len(sources) * (n_classes if use_proba and n_classes > 2 else 1)), np.nan)
+        oof = np.full((len(y), len(sources) * (n_classes if n_classes > 2 else 1)), np.nan)
         for train, held_out in refit_folds or _nested_folds(fitted_rows, fit, y):
             oof[held_out] = np.column_stack([column(source, train, held_out, None) for source in sources])
         return _fit(model, oof[fit], y[fit]), lambda query: np.column_stack([column(source, fit, query, refit_folds) for source in sources])
