@@ -263,6 +263,8 @@ def item_of(data: Any) -> dict[str, Any]:
         options["origin_ids"] = _labels(columns, repetition, blocks, alone=ids)
         if None in columns[repetition] and data.groups_column is None:  # They can be scans of one sample.
             options["groups"] = [_unknown(repetition, part) if name is None else str(name) for name, part in zip(columns[repetition], blocks, strict=True)]
+    elif (names := data.sample_name_column) is not None:
+        _warn_about_shared_names(names, columns[names], partitions)
     if data.groups_column is not None:
         options["groups"] = _labels(columns, data.groups_column, blocks)
     if data.independent_unit_ids is not None:
@@ -478,6 +480,17 @@ def target_values(y: np.ndarray, classification: bool | None) -> dict[str, Any]:
 def _unknown(name: str, partition: str) -> str:
     """The group of the rows of a partition that have no label."""
     return f"{partition} rows without {name}"
+
+
+def _warn_about_shared_names(column: str, names: list[Any], partitions: list[str]) -> None:
+    """Each row is a sample of its own when no partition has a name twice, and the same name can still be in two of them."""
+    parts = {side: {name for name, part in zip(names, partitions, strict=True) if name is not None and (part == "train") == side} for side in (True, False)}
+    if shared := parts[True] & parts[False]:
+        warnings.warn(
+            f"{len(shared)} name(s) of {column!r} are in the training data and in the test or validation data. If they are the same samples, "
+            "the scores are too good. If the numbers restart in each file, the scores are right.",
+            UserWarning, stacklevel=3,
+        )
 
 
 def _labels(columns: dict[str, list[Any]], name: str, partitions: list[str], alone: Sequence[str] | None = None) -> list[str]:
