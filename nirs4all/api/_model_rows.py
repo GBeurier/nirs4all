@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -37,6 +37,23 @@ class LabelledRows:
     """The samples of ``spectro`` that trained a run of Core, or None when some of them are not in this dataset."""
     named: bool = True
     """False when the names are only row numbers, which say nothing about the samples of another set."""
+    bands: list[dict[str, Any]] | None = None
+    """The sources of ``spectro`` in the columns of ``X``, without their values (see ``core_run.source_bands``)."""
+
+    def _blocks(self, described: list[dict[str, Any]]) -> list[np.ndarray]:
+        """The columns of each source."""
+        return np.split(self.X, np.cumsum([source["shape"][1] for source in described])[:-1], axis=1)
+
+    def take_bands_of(self, run: NativePipeline) -> None:
+        """Keep the columns that hold the bands of a run of Core, in its order."""
+        from nirs4all_core import training_columns
+
+        from nirs4all.api.core_run import take_columns
+
+        if self.bands is not None:
+            columns = training_columns(self.bands, run)
+            self.X = np.concatenate([block[:, kept] for block, kept in zip(self._blocks(self.bands), columns, strict=True)], axis=1)
+            self.bands = [take_columns(source, kept) for source, kept in zip(self.bands, columns, strict=True)]
 
     def read_numbers(self) -> None:
         """For a regression: the numbers of text targets. A cell that is not a number has no measured value."""
@@ -47,10 +64,14 @@ class LabelledRows:
         """The same rows as a public dataset record, which Core reads."""
         from nirs4all_io.public_dataset import dataset
 
+        from nirs4all.api.core_run import bands_of
+
         rows = self.sample_ids
         if len(set(rows)) < len(rows):
             rows = [f"row{at}" for at in range(len(rows))]
-        made = dataset({"spectra": self.X}, sample_ids=rows, origin_ids=self.sample_ids, y=self.y, metadata=self.metadata or None)
+        sources = {"spectra": self.X} if self.bands is None else {source["name"]: block for source, block in zip(self.bands, self._blocks(self.bands), strict=True)}
+        made = dataset(sources, sample_ids=rows, origin_ids=self.sample_ids, y=self.y, metadata=self.metadata or None,
+                       representations=dict.fromkeys(sources, "tabular_numeric"), **bands_of(self.bands or []))
         return cast(dict[str, Any], made.to_dict())
 
 
@@ -72,6 +93,7 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
         ids = [f"{unnamed}{at}" for at in range(len(X))] if names is None else [str(name) for name in names]
         metadata = {str(name): np.asarray(cells).tolist() for name, cells in dict(data.get("metadata") or {}).items()}
         return LabelledRows(X, _column_of(y), ids, metadata, named=names is not None)
+    from nirs4all.api.core_run import source_bands
     from nirs4all.pipeline.dagml.identity import mint_identity
 
     if not isinstance(data, SpectroDataset):
@@ -90,7 +112,8 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     names = {row.sample_int: row.sample_id for row in mint_identity(data).identities}
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(X, _column_of(y), [names[sample] for sample, origin in pairs if sample == origin], metadata, data, chosen, data.repetition or data.specimen_column)
+    return LabelledRows(X, _column_of(y), [names[sample] for sample, origin in pairs if sample == origin], metadata, data, chosen, data.repetition or data.specimen_column,
+                        bands=source_bands(data, new_rows=True))
 
 
 def _column_of(y: np.ndarray) -> np.ndarray:
@@ -178,8 +201,11 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
         return ask
 
     def replay(rows: LabelledRows, X: np.ndarray) -> PredictResult:
+        from nirs4all.api import core_model
         from nirs4all.api.predict import predict
 
+        if rows.bands is not None and (fitted := core_model.core_model(model)) is not None:
+            return core_model.predict(fitted, replace(rows, X=X).record(), {})
         chain = isinstance(model, str) and workspace_path is not None and not model.endswith(".n4a")
         with nullcontext() if rows.spectro is None else matrix_bands(rows.spectro):
             result = predict(**({"chain_id": model} if chain else {"model": model}), data={"X": X, "sample_ids": rows.sample_ids},

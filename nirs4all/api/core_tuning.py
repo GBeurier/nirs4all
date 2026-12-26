@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from nirs4all_core import dataset as io_dataset
+from nirs4all_core import training_columns
 from nirs4all_core.methods import UnsupportedRecipe
 
 #: The options that the recipe language has under the same name.
@@ -53,13 +54,14 @@ class Tuning:
 
     def _record(self, given: dict[str, Any]) -> dict[str, Any]:
         """The rows of all the parts as one dataset. The rows of `score_data` are training rows that no model learns from."""
-        from .core_run import _metadata, finite, target_values
+        from .core_run import _metadata, bands_of, finite, source_bands, target_values
 
         first = _dataset(given["train"])
         parts = [_rows(part, rows, first) for part, rows in given.items()]
         counts = [len(part["X"]) for part in parts]
         names = [part["sample_ids"] or [f"{name}:{row}" for row in range(count)] for name, part, count in zip(given, parts, counts, strict=True)]
         targets = [np.asarray(part["y"]).reshape(len(part["y"]), -1) for part in parts]
+        bands = [] if first is None else source_bands(first)  # The trained model checks the bands of new rows.
         tables = [pd.DataFrame(part["metadata"], index=range(count)) for part, count in zip(parts, counts, strict=True)]
         record = io_dataset(
             {"spectra": finite(np.concatenate([np.asarray(part["X"], dtype=float) for part in parts]))},
@@ -67,7 +69,7 @@ class Tuning:
             partitions=np.repeat(["test" if name == "test" else "train" for name in given], counts).tolist(),
             groups=None if any(part["groups"] is None for part in parts) else [str(group) for part in parts for group in part["groups"]],
             **target_values(np.concatenate(targets), None),  # The models decide the task.
-            metadata=_metadata(tables, counts, np.arange(sum(counts))) or None, representations={"spectra": "tabular_numeric"},
+            metadata=_metadata(tables, counts, np.arange(sum(counts))) or None, representations={"spectra": "tabular_numeric"}, **bands_of(bands if len(bands) == 1 else []),
         )
         if "score" in given:
             self.options["score_sample_ids"] = names[list(given).index("score")]
@@ -112,8 +114,8 @@ def _dataset(data: Any) -> Any:
 
 
 def _rows(part: str, data: Any, first: Any) -> dict[str, Any]:
-    """`X`, `y`, the names, the groups and the metadata of some rows, from arrays or from a dataset."""
-    from nirs4all.data.bands import align_new_data, dataset_bands
+    """`X`, `y`, the names, the groups and the metadata of some rows, from arrays or from a dataset with the bands of the `first`."""
+    from .core_run import source_bands
 
     place = {"train": "dataset", "score": "tuning.score_data", "test": "tuning.winner"}[part]
     if isinstance(data, (tuple, list)):
@@ -124,12 +126,15 @@ def _rows(part: str, data: Any, first: Any) -> dict[str, Any]:
         data = {("y" if key == "y_true" else key): value for key, value in data.items()}
     if (dataset := _dataset(data)) is not None:
         _known(data, SELECTION, place)
-        if first is not None and dataset is not first:
-            dataset = align_new_data(dataset_bands(first), dataset)
         selector = dict(data["selector"])
+        blocks = dataset.x(selector, layout="2d", concat_source=False)
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        if first is not None and dataset is not first:
+            columns = training_columns(source_bands(dataset, new_rows=True), source_bands(first))
+            blocks = [block[:, kept] for block, kept in zip(blocks, columns, strict=True)]
         columns = data.get("metadata_columns") or []
         data = {
-            "X": dataset.x(selector, layout="2d", concat_source=True), "y": dataset.y({**selector, "y": "raw" if dataset.is_classification else "numeric"}),
+            "X": np.concatenate(blocks, axis=1), "y": dataset.y({**selector, "y": "raw" if dataset.is_classification else "numeric"}),
             **{name: dataset.metadata_column(data[column], selector) for name, column in (("sample_ids", "sample_id_column"), ("groups", "group_column")) if data.get(column)},
             **({"metadata": dataset.metadata(selector, columns=[columns] if isinstance(columns, str) else list(columns)).to_dicts()} if columns else {}),
             **{name: data[name] for name in ("sample_ids", "groups", "metadata") if data.get(name) is not None},
