@@ -106,8 +106,9 @@ def test_the_run_knows_the_samples_that_made_its_model(data):
 def test_validation_rows_that_chose_the_model_do_not_calibrate(data, alphas, guarantee):
     whole = record("t", *data["train"])
     # The models learn from 22 rows. The other 8 rows measure the model, and choose it when there are two.
-    recipe = {"split_invocation": {"id": "split:rows", "params": {"class": "n4m:splitters.kennard_stone"}, "refit_scope": "holdout_train"},
-              "pipeline": [{"model": {"class": NATIVE["class"], "params": {"scale_x": False, "alpha": {"_or_": alphas}}}}]}
+    split = {"id": "split:rows", "params": {"class": "n4m:splitters.kennard_stone"}, "refit_scope": "holdout_train"}
+    model = {"class": NATIVE["class"], "params": {"scale_x": False, "alpha": {"_or_": alphas}}}
+    recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"split_invocation": split, "pipeline": [{"model": model}]}}
     result = core.run_pipeline(whole, recipe)
     measured = core.RunResult(result).filter(partition="val", fold_id="avg")[0]["sample_ids"]
     held = record("t", *data["train"])

@@ -76,14 +76,19 @@ fn fold(key: &ScoreReportKey) -> Option<&str> {
 /// The fold as a row shows it: the name that the user gave, or `fold0`, `fold1`… for the
 /// generated folds of a host (`fold:split:campaign:0`), as for those of a native splitter.
 fn shown_fold(key: &ScoreReportKey) -> String {
-    let name = fold(key).unwrap_or(REFIT);
-    match name
-        .strip_prefix("fold:")
-        .and_then(|name| name.rsplit(':').next())
-    {
-        Some(number) if number.parse::<usize>().is_ok() => format!("fold{number}"),
-        Some(name) => name.into(),
-        None => name.into(),
+    shown_name(fold(key).unwrap_or(REFIT))
+}
+
+fn shown_name(name: &str) -> String {
+    let generated = name.strip_prefix("fold:");
+    let Some(name) = generated.and_then(|name| name.rsplit(':').next()) else {
+        return name.into();
+    };
+    // `0.inner.fold1` is a fold inside the fold 0.
+    let number = name.split('.').next().unwrap_or(name);
+    match number.parse::<usize>() {
+        Ok(_) => format!("fold{name}"),
+        Err(_) => name.into(),
     }
 }
 

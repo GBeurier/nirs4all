@@ -73,7 +73,7 @@ class RunResultTest(unittest.TestCase):
         recipe = [{"model": {"class": RIDGE}}]
         (run,) = run_pipelines([{"dataset": rows}], [recipe])
         same = run_pipeline(rows.to_dict(), recipe)
-        held, again = ([row["y_pred"] for row in RunResult(one).filter_predictions(partition="val")] for one in (run, same))
+        held, again = ([row["y_pred"] for row in RunResult(one).filter(partition="val")] for one in (run, same))
         self.assertGreater(len(held), 1)
         for one, other in zip(held, again, strict=True):
             np.testing.assert_array_equal(one, other)

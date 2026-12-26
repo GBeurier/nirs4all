@@ -199,3 +199,16 @@ fn a_run_says_its_random_state_who_set_it_and_the_seed_of_each_step() {
         assert_eq!(campaign["root_seed"], seed);
     }
 }
+
+#[test]
+fn a_generated_fold_has_the_same_name_from_every_splitter() {
+    for (name, shown) in [
+        ("fold:split:campaign:0", "fold0"),
+        ("fold:split:campaign:0.inner.fold1", "fold0.inner.fold1"),
+        ("fold0.inner.fold1", "fold0.inner.fold1"),
+        ("fold:declared:site A", "site A"),
+        ("site A", "site A"),
+    ] {
+        assert_eq!(shown_name(name), shown);
+    }
+}
