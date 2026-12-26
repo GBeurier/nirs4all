@@ -2,6 +2,14 @@
 
 ## [0.11.0] - Unreleased
 
+- A dataset record can keep rows for the validation, with the partition `val`. Without a splitter
+  they are one holdout, which the final model does not learn from. A splitter in the recipe wins
+  over them and over the folds of the dataset, which was refused, and a warning gives the number of
+  rows and of folds that are not used. Each recipe of a run is read apart. See "Which rows
+  validate" in the [contract](docs/native_pipeline_contract.md).
+- `pipeline-trained-on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether
+  a dataset is the one that trained a model, also for a model read from its file.
+  `recipe_makes_folds` leaves.
 - A stored model is checked and opened once, and then predicts any number of batches.
   `predict_pipeline`, `explain_pipeline`, the robustness modes and the calibration of a
   model use this one path, so an explanation no longer opens the model for each batch. The

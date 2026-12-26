@@ -174,6 +174,11 @@ class NativePipeline:
             _invoke(cli or self._cli, f"pipeline-{what}", record, methods_library=library, run_id=run_id)
         )
 
+    def trained_on(self, dataset: Any) -> bool:
+        """Whether this run trained on `dataset`: the same samples, names, values and partitions."""
+        request = {"model": self._record, "dataset": _record(dataset)}
+        return bool(_invoke(self._cli, "pipeline-trained-on", request)["trained_on"])
+
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
         config = self.config
         # Release 1.10 wrote this schema, and its recipes can leave out a former default.
@@ -228,14 +233,6 @@ class NativePipeline:
             else json.loads(Path(value).read_text(encoding="utf-8"))
         )
         return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path, host)
-
-
-def recipe_makes_folds(pipeline: Any, *, methods_library_path: str | Path | None = None, host: Any = None) -> bool:
-    """Whether a recipe has a splitter, at any place. It wins over the folds of a dataset."""
-    from ._native import recipe_makes_folds as makes_folds
-
-    hosts = _hosts(host)
-    return bool(makes_folds(json.dumps(_recipe(pipeline, hosts)), _library(methods_library_path), hosts))
 
 
 def run_pipelines(

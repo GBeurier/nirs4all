@@ -618,6 +618,7 @@ fn data_facts(
             })
             .collect::<Result<_, String>>()?,
         declared_fold_ids: facts.declared_fold_ids.clone(),
+        refit_scope: RefitScope::FullTrain,
         sample_classes: BTreeMap::new(),
         applied_steps: Vec::new(),
     })
@@ -743,14 +744,6 @@ fn read_operators(
     Ok(hosted)
 }
 
-/// Whether a recipe makes its own folds, so that those of a dataset have no use.
-pub fn makes_folds(pipeline: &Value, library: &Path) -> Result<bool, String> {
-    let mut pipeline = pipeline.clone();
-    read_operators(&mut pipeline, &methods_manifest(library)?)?;
-    let recipe = DslTrainingRecipe::deserialize(&pipeline).map_err(|e| e.to_string())?;
-    Ok(recipe.host_needs().map_err(|e| e.to_string())?.splits)
-}
-
 fn fit_dsl_fields(
     dataset: &Value,
     mut recipe: Value,
@@ -759,6 +752,7 @@ fn fit_dsl_fields(
     run_id: &str,
     keep: Option<KeepSteps<'_>>,
 ) -> Result<DslFit, RunError> {
+    let written = dataset;
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
     let mut input: Input = Deserialize::deserialize(&recipe)
@@ -778,16 +772,23 @@ fn fit_dsl_fields(
     }
     input.pipeline = input.pipeline.without_charts();
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
+    let mut warnings = Vec::new();
+    let mut given = super::dsl_validation_rows::read(
+        &needs,
+        dataset,
+        &mut input.folds,
+        &mut input.refit_scope,
+        &mut warnings,
+    )?;
     let transfer = needs.transfer.as_ref();
-    let transfer = transfer.map(|step| dsl_transfer::choose(step, dataset, source_id, library));
+    let transfer = transfer.map(|step| dsl_transfer::choose(step, &given, source_id, library));
     let transfer = transfer.transpose()?;
     if let Some(transfer) = &transfer {
         let chosen = input.pipeline.with_transfer_steps(&transfer.steps);
         input.pipeline = chosen.map_err(|e| e.to_string())?;
     }
     let groups = input.pipeline.split_groups().map_err(|e| e.to_string())?;
-    let mut given = Cow::Borrowed(dataset);
-    let mut warnings = Vec::from_iter(crate::generation::seed_draws(&mut input.pipeline)?);
+    warnings.extend(crate::generation::seed_draws(&mut input.pipeline)?);
     if !groups.is_empty() {
         let record = given.to_mut();
         groups_to_metadata(record);
@@ -888,6 +889,12 @@ fn fit_dsl_fields(
     if let Some(name) = input.dataset_name {
         dataset.name = name;
     }
+    let mut records = [&given, &features.dataset].into_iter();
+    let unchanged = records.all(|record| matches!(record, Cow::Borrowed(_)));
+    let known = dataset.audits.first();
+    let known = known.filter(|_| unchanged && repetitions.is_none());
+    let known = known.and_then(|audit| audit.get("dataset_content_identity"));
+    let identity = super::training_dataset::identity(written, known);
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
     chosen.task = match dataset.task_type.as_str() {
@@ -910,9 +917,6 @@ fn fit_dsl_fields(
             super::dsl_fold_file::named_folds(folds, &features.dataset["dataset"], Some(&trained))
         });
         let from_file = from_file.transpose()?;
-        if from_file.is_some() && input.folds.is_some() {
-            return Err("the folds are given twice: in `folds` and in `split`".into());
-        }
         let provider = provider
             .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
             .with_test_rows(&unplaced.test)?
@@ -935,6 +939,10 @@ fn fit_dsl_fields(
         data.presence_columns = features.columns.iter().any(|source| source.presence);
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
+        // A fit without folds has cut its rows already.
+        if !data.declared_folds.is_empty() {
+            data.refit_scope = input.refit_scope.unwrap_or_default();
+        }
         if let (true, [target]) = (catalog.stacks_classes, targets) {
             data.sample_classes = provider.classes(target)?;
         }
@@ -1032,6 +1040,7 @@ fn fit_dsl_fields(
     let schema = crate::n4a_owner_portable::raw_source_schema(&dataset, source_id)?;
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
+    metadata.extend(identity);
     if undeclared {
         metadata.insert(LEARNED_TASK.into(), json!(task));
     }
@@ -1086,13 +1095,6 @@ fn fit_dsl_fields(
         return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
     }
     split_rows(&mut request, &provider, library)?;
-    if let Some(scope) = input.refit_scope {
-        let split = request.campaign.split_invocation.as_mut();
-        let listed = split.filter(|_| input.folds.is_some());
-        listed
-            .ok_or("`refit_scope` belongs beside `folds`")?
-            .refit_scope = scope;
-    }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]
