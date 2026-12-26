@@ -157,8 +157,6 @@ SHAPES = {
 }
 
 
-# The run gives the classes of a model per site, not their probabilities.
-WITHOUT_PROBABILITIES = {"text_classes_per_site"}
 # A run with new training rows scores each model and keeps the one with the best validation score.
 
 
@@ -226,10 +224,7 @@ def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, t
         if kind == "text":
             stored = names[stored.astype(int)]
             np.testing.assert_array_equal(given, stored)
-            if name in WITHOUT_PROBABILITIES:
-                assert predicted.y_proba is None and len(row["y_proba"]) == 0
-            else:
-                np.testing.assert_allclose(predicted.y_proba, np.asarray(row["y_proba"])[order], atol=1e-5)
+            np.testing.assert_allclose(predicted.y_proba, np.asarray(row["y_proba"])[order], atol=1e-5)
         else:
             assert np.all(np.abs(given - stored) <= 1e-5 * np.std(truth, axis=0))
         return stored
