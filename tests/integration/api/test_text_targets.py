@@ -153,7 +153,8 @@ def test_a_column_of_numbers_with_separators_is_refused(form: str, source: str, 
         values = [value.replace(",", " " if form == "space" else "").replace(".", ",") for value in values]
     values[BAD] = ""
     data = _dataset(np.array(values)) if source == "array" else _files(tmp_path, np.array(values))
-    with pytest.raises(ValueError, match=f"such as '{values[0]}'.*Write a decimal point and no thousands separator"):
+    advice = f"such as '{values[0]}'.*Write a decimal point and no thousands separator"
+    with pytest.raises(ValueError, match="declare params.decimal_separator" if (form, source) == ("comma", "file") else advice):
         nirs4all.run([KFold(3), Ridge()], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)
 
 

@@ -1,78 +1,40 @@
 """
-DatasetConfigs - Configuration and caching for dataset loading.
+DatasetConfigs - the datasets of a run and their settings.
 
-This module provides DatasetConfigs class that handles dataset configuration,
-name resolution, loader calls, and caching to avoid reloading the same dataset.
+The class holds one IO specification for each dataset, applies the settings that its arguments
+override, and keeps the loaded datasets, so that a file is read once.
 """
 
 import copy
-import hashlib
-import json
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any
 
-import pandas as pd
+import nirs4all_io as nio
 
-from nirs4all.core.logging import get_logger
 from nirs4all.data.dataset import SpectroDataset
-
-logger = get_logger(__name__)
-from nirs4all.data.bands import SourceBands, project
-from nirs4all.data.config_parser import _load_config_from_file, _normalizer, parse_config
-from nirs4all.data.loaders.base import one_header_message
-from nirs4all.data.loaders.loader import _reject_unloadable_relation_config, _reject_unsupported_positional_options, handle_data, refuses_missing_targets
+from nirs4all.data.reading import DatasetDescription, describe, is_array_input, read
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
+from nirs4all.utils.memory import estimate_dataset_bytes
 
 
-def _is_holdout(config: dict[str, Any]) -> bool:
-    """Whether the configuration declares validation rows beside training rows."""
-    val_targets = config.get("val_y") is not None or config.get("val_y_filter") is not None
-    # Without training rows, ``val_x`` holds rows to predict and needs no target.
-    holdout = config.get("val_x") is not None and config.get("train_x") is not None
-    if holdout and not val_targets or val_targets and config.get("val_x") is None:
-        raise ValueError("A declared validation partition requires both val_x and val_y (or val_y_filter for embedded targets)")
-    return holdout
-
-
-def load_with_io(config: Any, *, base_dir: Any = None, conventions: list[str] | None = None, **options: Any) -> SpectroDataset:
-    """Load through nirs4all-io, with ``val_x`` as the validation partition.
-
-    IO reads the flat key ``val_x`` as another name of ``test_x``, but its sources carry
-    a validation partition. IO translates the validation keys as those of a test
-    partition, and the resulting sources then take their own partition.
-    """
-    import nirs4all_io as nio
-
-    parsed: Any = config
-    if isinstance(config, (str, Path)) and Path(config).suffix.lower() in {".json", ".yaml", ".yml"}:
-        parsed = _load_config_from_file(str(config))[0]
-    keys = _normalizer._apply_key_aliases(parsed) if isinstance(parsed, dict) else {}
-    validation = {key: value for key, value in keys.items() if key.startswith("val_") and value is not None}
-    if not validation.keys() & {"val_x", "val_y"}:
-        dataset: SpectroDataset = nio.load(config, target="spectrodataset", conventions=conventions, base_dir=base_dir, **options)
-        return dataset
-    _is_holdout(keys)
-    if parsed is not config and base_dir is None:
-        base_dir = Path(config).resolve().parent
-    shared = {key: value for key, value in keys.items() if not key.startswith(("train_", "val_", "test_")) and key != "folds"}
-    held_out = nio.to_spec({**shared, **{f"test_{key[4:]}": value for key, value in validation.items()}}, conventions)["sources"]
-    for source in held_out:
-        source.update(id=f"val_{source['id'][5:]}", partition="val")
-        if source.get("join"):
-            source["join"].update({side: f"val_{source['join'][side][5:]}" for side in ("left", "right")})
-    spec = nio.to_spec({key: value for key, value in keys.items() if key not in validation}, conventions)
-    spec["sources"] = [*spec.get("sources", []), *held_out]
-    dataset = nio.load(dict(spec), target="spectrodataset", conventions=conventions, base_dir=base_dir, **options)
-    dataset._validation_measures = keys.get("test_x") is None
-    return dataset
+def _describe(config: Any) -> DatasetDescription:
+    """Describe one item of the configurations of a run."""
+    if isinstance(config, SpectroDataset):
+        return DatasetDescription({"_preloaded_dataset": config}, config.name, {})
+    if not isinstance(config, (str, Path, Mapping)):
+        raise ValueError(f"Invalid dataset configuration type: {type(config).__name__}")
+    if isinstance(config, Mapping) and is_array_input(config):
+        return DatasetDescription(dict(config), "array_dataset", {})
+    return describe(config)
 
 
 class DatasetConfigs:
 
     def __init__(
         self,
-        configurations: dict[str, Any] | list[dict[str, Any]] | str | list[str],
+        configurations: Any,
         task_type: str | list[str] = "auto",
         signal_type: SignalTypeInput | list[SignalTypeInput] | None = None,
         repetition: str | list[str | None] | None = None,
@@ -161,159 +123,29 @@ class DatasetConfigs:
             configs = DatasetConfigs("/path/to/folder", signal_type="absorbance")
             configs = DatasetConfigs("/path/to/folder", repetition="sample_id")
         '''
-        user_configs = configurations if isinstance(configurations, list) else [configurations]
-        self.configs = []
-        self._config_task_types: list[str | None] = []  # task_type from config dicts
-        self._config_aggregates: list[str | bool | None] = []  # aggregate from config dicts
-        self._config_aggregate_methods: list[str | None] = []  # aggregate_method from config dicts
-        self._config_aggregate_exclude_outliers: list[bool | None] = []  # aggregate_exclude_outliers from config dicts
-        self._config_repetitions: list[str | None] = []  # repetition from config dicts
-        for config in user_configs:
-            parsed_config, dataset_name = parse_config(config)
-            if parsed_config is not None:
-                self.configs.append((parsed_config, dataset_name))
-                # Extract task_type from config dict if present
-                config_task_type = None
-                config_aggregate = None
-                config_aggregate_method = None
-                config_aggregate_exclude_outliers = None
-                config_repetition = None
-                if isinstance(parsed_config, dict):
-                    config_task_type = parsed_config.get("task_type")
-                    config_aggregate = parsed_config.get("aggregate")
-                    config_aggregate_method = parsed_config.get("aggregate_method")
-                    config_aggregate_exclude_outliers = parsed_config.get("aggregate_exclude_outliers")
-                    config_repetition = parsed_config.get("repetition")
-                    # If repetition not in config but aggregate is a string, use it as repetition
-                    if config_repetition is None and isinstance(config_aggregate, str) and config_aggregate != "y":
-                        config_repetition = config_aggregate
-                self._config_task_types.append(config_task_type)
-                self._config_aggregates.append(config_aggregate)
-                self._config_aggregate_methods.append(config_aggregate_method)
-                self._config_aggregate_exclude_outliers.append(config_aggregate_exclude_outliers)
-                self._config_repetitions.append(config_repetition)
-            else:
-                raise ValueError(f"Invalid dataset configuration type: {type(config).__name__}")
+        items = configurations if isinstance(configurations, list) else [configurations]
+        self._fill([_describe(item) for item in items], task_type, signal_type, repetition, aggregate, aggregate_method, aggregate_exclude_outliers)
 
-        self.max_cache_bytes: int = 2 * 1024 ** 3  # 2 GB default
-        self.cache: dict[str, Any] = {}
-        self._cache_sizes: dict[str, int] = {}  # byte size per cache key
-        self._cache_total_bytes: int = 0
+    def _fill(
+        self, datasets: list[DatasetDescription], task_type: Any, signal_type: Any, repetition: Any, aggregate: Any, aggregate_method: Any, aggregate_exclude_outliers: Any,
+    ) -> None:
+        """Set the datasets and their settings. A given argument wins over the setting of the configuration."""
+        self.configs = [(dataset.spec, dataset.name) for dataset in datasets]
+        self.max_cache_bytes: int = 2 * 1024 ** 3
+        self.cache: dict[int, SpectroDataset] = {}
 
-        # Normalize task_type to a list matching configs length
-        # Priority: constructor parameter > config dict > "auto"
-        if isinstance(task_type, str):
-            if task_type == "auto":
-                # Use config-level task_type if available, otherwise "auto"
-                self._task_types = [
-                    cfg_tt if cfg_tt is not None else "auto"
-                    for cfg_tt in self._config_task_types
-                ]
-            else:
-                # Constructor parameter overrides config
-                self._task_types = [task_type] * len(self.configs)
-        else:
-            if len(task_type) != len(self.configs):
-                raise ValueError(
-                    f"task_type list length ({len(task_type)}) must match "
-                    f"number of datasets ({len(self.configs)})"
-                )
-            # Per-dataset constructor parameters override config
-            self._task_types = [
-                tt if tt != "auto" else (self._config_task_types[i] or "auto")
-                for i, tt in enumerate(task_type)
-            ]
+        def chosen(name: str, value: Any, unset: Any = None) -> list[Any]:
+            if isinstance(value, (list, tuple)) and len(value) != len(datasets):
+                raise ValueError(f"{name} list length ({len(value)}) must match number of datasets ({len(datasets)})")
+            values = value if isinstance(value, (list, tuple)) else [value] * len(datasets)
+            return [dataset.settings.get(name) if one == unset else one for one, dataset in zip(values, datasets, strict=True)]
 
-        # Normalize signal_type override to a list matching configs length
-        # Note: This is an override; config-level signal_type is handled during loading
-        if signal_type is None:
-            self._signal_type_overrides: list[SignalType | None] = [None] * len(self.configs)
-        elif isinstance(signal_type, (str, SignalType)):
-            normalized = normalize_signal_type(signal_type)
-            self._signal_type_overrides = [normalized] * len(self.configs)
-        else:
-            if len(signal_type) != len(self.configs):
-                raise ValueError(
-                    f"signal_type list length ({len(signal_type)}) must match "
-                    f"number of datasets ({len(self.configs)})"
-                )
-            self._signal_type_overrides = [
-                normalize_signal_type(st) if st is not None else None
-                for st in signal_type
-            ]
-
-        # Normalize aggregate to a list matching configs length
-        # Priority: constructor parameter > config dict > None
-        if aggregate is None:
-            self._aggregates: list[str | bool | None] = list(self._config_aggregates)
-        elif isinstance(aggregate, (str, bool)):
-            self._aggregates = [aggregate] * len(self.configs)
-        else:
-            if len(aggregate) != len(self.configs):
-                raise ValueError(
-                    f"aggregate list length ({len(aggregate)}) must match "
-                    f"number of datasets ({len(self.configs)})"
-                )
-            self._aggregates = [
-                agg if agg is not None else self._config_aggregates[i]
-                for i, agg in enumerate(aggregate)
-            ]
-
-        # Normalize aggregate_method to a list matching configs length
-        if aggregate_method is None:
-            self._aggregate_methods: list[str | None] = list(self._config_aggregate_methods)
-        elif isinstance(aggregate_method, str):
-            self._aggregate_methods = [aggregate_method] * len(self.configs)
-        else:
-            if len(aggregate_method) != len(self.configs):
-                raise ValueError(
-                    f"aggregate_method list length ({len(aggregate_method)}) must match "
-                    f"number of datasets ({len(self.configs)})"
-                )
-            self._aggregate_methods = [
-                meth if meth is not None else self._config_aggregate_methods[i]
-                for i, meth in enumerate(aggregate_method)
-            ]
-
-        # Normalize aggregate_exclude_outliers to a list matching configs length
-        if aggregate_exclude_outliers is None:
-            self._aggregate_exclude_outliers: list[bool] = [
-                val if val is not None else False
-                for val in self._config_aggregate_exclude_outliers
-            ]
-        elif isinstance(aggregate_exclude_outliers, bool):
-            self._aggregate_exclude_outliers = [aggregate_exclude_outliers] * len(self.configs)
-        else:
-            if len(aggregate_exclude_outliers) != len(self.configs):
-                raise ValueError(
-                    f"aggregate_exclude_outliers list length ({len(aggregate_exclude_outliers)}) must match "
-                    f"number of datasets ({len(self.configs)})"
-                )
-            self._aggregate_exclude_outliers = [
-                val if val is not None else (self._config_aggregate_exclude_outliers[i] if self._config_aggregate_exclude_outliers[i] is not None else False)
-                for i, val in enumerate(aggregate_exclude_outliers)
-            ]
-
-        # Normalize repetition to a list matching configs length
-        # Priority: constructor parameter > config dict > None
-        if repetition is None:
-            # Use config-level repetition if available
-            self._repetitions: list[str | None] = list(self._config_repetitions)
-        elif isinstance(repetition, str):
-            # Constructor parameter overrides config for all datasets
-            self._repetitions = [repetition] * len(self.configs)
-        else:
-            # List of per-dataset repetition settings
-            if len(repetition) != len(self.configs):
-                raise ValueError(
-                    f"repetition list length ({len(repetition)}) must match "
-                    f"number of datasets ({len(self.configs)})"
-                )
-            # Per-dataset: constructor parameter overrides config when not None
-            self._repetitions = [
-                rep if rep is not None else self._config_repetitions[i]
-                for i, rep in enumerate(repetition)
-            ]
+        self._task_types: list[str] = [value or "auto" for value in chosen("task_type", task_type, "auto")]
+        self._signal_type_overrides: list[SignalType | None] = [None if value is None else normalize_signal_type(value) for value in chosen("signal_type", signal_type)]
+        self._aggregates: list[str | bool | None] = chosen("aggregate", aggregate)
+        self._aggregate_methods: list[str | None] = chosen("aggregate_method", aggregate_method)
+        self._aggregate_exclude_outliers: list[bool] = [bool(value) for value in chosen("aggregate_exclude_outliers", aggregate_exclude_outliers)]
+        self._repetitions: list[str | None] = chosen("repetition", repetition)
 
     @classmethod
     def from_spectrodataset(cls, dataset: "SpectroDataset") -> "DatasetConfigs":
@@ -323,25 +155,7 @@ class DatasetConfigs:
     @classmethod
     def from_spectrodatasets(cls, datasets: list["SpectroDataset"]) -> "DatasetConfigs":
         """Create a DatasetConfigs wrapping a list of pre-loaded SpectroDatasets."""
-        n = len(datasets)
-        configs = cls.__new__(cls)
-        configs.configs = [({"_preloaded_dataset": ds}, ds.name) for ds in datasets]
-        configs.cache = {}
-        configs.max_cache_bytes = 2 * 1024 ** 3
-        configs._cache_sizes = {}
-        configs._cache_total_bytes = 0
-        configs._task_types = ["auto"] * n
-        configs._signal_type_overrides = [None] * n
-        configs._aggregates = [None] * n
-        configs._aggregate_methods = [None] * n
-        configs._aggregate_exclude_outliers = [False] * n
-        configs._config_task_types = [None] * n
-        configs._config_aggregates = [None] * n
-        configs._config_aggregate_methods = [None] * n
-        configs._config_aggregate_exclude_outliers = [None] * n
-        configs._config_repetitions = [None] * n
-        configs._repetitions = [None] * n
-        return configs
+        return cls(list(datasets))
 
     @classmethod
     def from_io(
@@ -358,22 +172,10 @@ class DatasetConfigs:
         aggregate_method: str | None = None,
         aggregate_exclude_outliers: bool | None = None,
     ) -> "DatasetConfigs":
-        """Opt-in: assemble the input via ``nirs4all-io`` (ADR-17 D-io).
+        """Load any input that ``nirs4all_io.load`` accepts as one dataset.
 
-        This is an **additive, opt-in** alternative to the default ``__init__``
-        loader path. It hands dataset assembly to the ``nirs4all-io`` bridge
-        (``nio.load``), which resolves/infers/configures/materializes the input
-        into a ``SpectroDataset`` — the same type the default loader produces.
-        nirs4all does not re-implement IO/parsing here; assembly is owned by
-        ``nirs4all-io`` (which delegates vendor reads to ``nirs4all-formats``).
-
-        The materialized ``SpectroDataset`` is wrapped through the existing
-        preloaded path (``from_spectrodatasets``), so it drops into the rest of
-        the pipeline unchanged. The constructor-level overrides are applied
-        post-materialization through the same ``_get_dataset_with_types``
-        machinery the default ``__init__`` uses, so a caller can override
-        io-side inference (e.g. force ``task_type="regression"``) and get the
-        same result the default loader produces for the same override.
+        ``DatasetConfigs(...)`` reads a list as several datasets. Here a list of files is one dataset.
+        The data is read at once.
 
         Args:
             inp: Any input ``nio.load`` accepts — a directory, file list/glob,
@@ -399,80 +201,11 @@ class DatasetConfigs:
 
         Returns:
             A ``DatasetConfigs`` wrapping the io-materialized ``SpectroDataset``.
-
-        Raises:
-            ImportError: If ``nirs4all-io`` is not installed.
         """
-        try:
-            import nirs4all_io  # noqa: F401
-        except ImportError as e:
-            raise ImportError(
-                "DatasetConfigs.from_io requires the optional 'nirs4all-io' package; "
-                "install it from the sibling repository (pip install -e ../nirs4all-io)."
-            ) from e
-
-        dataset = load_with_io(inp, conventions=conventions, base_dir=base_dir, name=name)
-
-        # nio bakes config-level aggregation/repetition state directly into the
-        # materialized SpectroDataset, whereas __init__'s _load_dataset leaves it
-        # at the dataset defaults and re-derives it through _get_dataset_with_types.
-        # Reset that baked state to the same clean baseline so the threading lists
-        # below are the single source of aggregation state — matching the default
-        # loader exactly (and letting an explicit override, e.g.
-        # aggregate_exclude_outliers=False, cancel a config-level True).
-        io_aggregate = dataset.aggregate, dataset.aggregate_method, dataset.aggregate_exclude_outliers
-        threshold = dataset.aggregate_outlier_threshold
-        dataset.set_aggregate(None)
-        dataset.set_aggregate_method(None)
-        dataset.set_aggregate_exclude_outliers(False)
-        dataset.set_repetition(None)
-
-        configs = cls.from_spectrodatasets([dataset])
-
-        # Faithfully reproduce __init__'s override PRECEDENCE for the single
-        # materialized dataset: config-level value (from the input config), then
-        # the constructor override, then the _get_dataset_with_types auto-
-        # inheritance. The input may carry config-level repetition/aggregate/
-        # task_type keys exactly the way __init__ reads them — extract them via
-        # the same parse_config + key-extraction path __init__ uses (config dict
-        # or JSON/YAML config file); directories / file lists / arrays carry
-        # none, so the config-level values default to None there.
-        cfg_tt, cfg_agg, cfg_meth, cfg_excl, cfg_rep = cls._io_config_level_settings(inp)
-        if isinstance(cfg_agg, dict):  # The aggregate block of an IO specification: take what IO has read.
-            cfg_agg, cfg_meth, cfg_excl = io_aggregate
-            if cfg_excl and aggregate_exclude_outliers is not False and threshold != 0.95:
-                raise ValueError(f"aggregate.outlier_threshold: {threshold} is not supported; the scores per sample always use 0.95")
-
-        # task_type (mirror lines for the constructor str branch): constructor
-        # value wins unless it is the "auto" sentinel, in which case fall back to
-        # the config-level value (or "auto").
-        if task_type == "auto":
-            configs._task_types = [cfg_tt if cfg_tt is not None else "auto"]
-        else:
-            configs._task_types = [task_type]
-
-        configs._signal_type_overrides = [
-            normalize_signal_type(signal_type) if signal_type is not None else None
-        ]
-
-        # repetition: constructor value wins; else config-level (mirror 250-255).
-        configs._repetitions = [repetition if repetition is not None else cfg_rep]
-
-        # aggregate: constructor value wins; else config-level (mirror 198-201).
-        configs._aggregates = [aggregate if aggregate is not None else cfg_agg]
-
-        # aggregate_method: constructor value wins; else config-level (213-217).
-        configs._aggregate_methods = [
-            aggregate_method if aggregate_method is not None else cfg_meth
-        ]
-
-        # aggregate_exclude_outliers: an explicit bool (incl. False) overrides;
-        # None inherits the config-level value (or False). Mirrors 230-236, and
-        # is why an explicit False can cancel a config-level True.
-        if aggregate_exclude_outliers is None:
-            configs._aggregate_exclude_outliers = [cfg_excl if cfg_excl is not None else False]
-        else:
-            configs._aggregate_exclude_outliers = [aggregate_exclude_outliers]
+        described = DatasetDescription(inp, name or "array_dataset", {}) if is_array_input(inp) else describe(inp, name=name, conventions=conventions, base_dir=base_dir)
+        dataset = read(described.spec, described.name)
+        configs = cls.__new__(cls)
+        configs._fill([described._replace(spec={"_preloaded_dataset": dataset})], task_type, signal_type, repetition, aggregate, aggregate_method, aggregate_exclude_outliers)
         return configs
 
     @classmethod
@@ -489,7 +222,7 @@ class DatasetConfigs:
         aggregate_method: str | None = None,
         aggregate_exclude_outliers: bool | None = None,
     ) -> "tuple[DatasetConfigs, Any]":
-        """Opt-in: inspect ``inp`` with ``nirs4all-io``'s inference, then load it.
+        """Inspect ``inp`` with ``nirs4all-io``'s inference, then load it.
 
         ``nio.infer`` is a **planning** API, not a loader: it inspects any input
         and proposes a confidence-scored ``DatasetPlan`` (structure / task type /
@@ -523,17 +256,8 @@ class DatasetConfigs:
             materialized ``SpectroDataset`` and the scored plan that produced it.
 
         Raises:
-            ImportError: If ``nirs4all-io`` is not installed.
             ValueError: If the plan resolved no spec to materialize.
         """
-        try:
-            import nirs4all_io as nio
-        except ImportError as e:
-            raise ImportError(
-                "DatasetConfigs.from_io_infer requires the optional 'nirs4all-io' package; "
-                "install it from the sibling repository (pip install -e ../nirs4all-io)."
-            ) from e
-
         plan = nio.infer(inp, conventions=conventions, hints=hints)
         if plan.resolved_spec is None:
             raise ValueError(
@@ -559,46 +283,6 @@ class DatasetConfigs:
             aggregate_exclude_outliers=aggregate_exclude_outliers,
         )
         return configs, plan
-
-    @staticmethod
-    def _io_config_level_settings(
-        inp: Any,
-    ) -> tuple[str | None, str | bool | None, str | None, bool | None, str | None]:
-        """Extract config-level (task_type, aggregate, aggregate_method,
-        aggregate_exclude_outliers, repetition) from a ``from_io`` input.
-
-        Mirrors the config-level extraction the default ``__init__`` performs
-        (including the "config aggregate string seeds config repetition" rule),
-        but only for inputs that actually carry such keys — a config dict or a
-        JSON/YAML config file. Directories, file lists and in-memory arrays carry
-        none, so every value is ``None`` (matching ``__init__`` for those forms).
-        """
-        # IO has already validated/materialized its own schema. Read only the
-        # root settings; positional schema validation does not apply to IO joins,
-        # conventions, or inference plans.
-        parsed: dict[str, Any] | None
-        if isinstance(inp, dict):
-            parsed = inp
-        elif isinstance(inp, (str, Path)) and Path(inp).suffix.lower() in {".json", ".yaml", ".yml"}:
-            parsed = _load_config_from_file(str(inp))[0]
-        elif hasattr(inp, "model_dump"):
-            parsed = inp.model_dump(exclude_none=True)
-        else:
-            parsed = None
-        if not isinstance(parsed, dict):
-            return None, None, None, None, None
-        # An IO plan holds the specification that IO loads. IO also reads other names of the keys, such as ``repeat_by``.
-        parsed = _normalizer._apply_key_aliases(parsed.get("resolved_spec") or parsed)
-        cfg_tt = parsed.get("task_type")
-        cfg_agg = parsed.get("aggregate")
-        cfg_meth = parsed.get("aggregate_method")
-        cfg_excl = parsed.get("aggregate_exclude_outliers")
-        cfg_rep = parsed.get("repetition")
-        # If repetition not in config but aggregate is a string, seed repetition
-        # from it (same rule as __init__).
-        if cfg_rep is None and isinstance(cfg_agg, str) and cfg_agg != "y":
-            cfg_rep = cfg_agg
-        return cfg_tt, cfg_agg, cfg_meth, cfg_excl, cfg_rep
 
     def iter_datasets(self):
         for idx, (config, name) in enumerate(self.configs):
@@ -672,135 +356,16 @@ class DatasetConfigs:
 
         return dataset
 
-    @staticmethod
-    def _make_cache_key(name: str, config: Any) -> str:
-        """Create a cache key from dataset name and config parameters.
-
-        Includes config parameters in the key to prevent collisions when the
-        same dataset name is loaded with different configuration parameters.
-
-        Args:
-            name: Dataset name.
-            config: Dataset configuration dict or path string.
-
-        Returns:
-            MD5-based cache key string.
-        """
-        key_parts = [name]
-        if isinstance(config, dict):
-            # Exclude non-serializable runtime objects from the key
-            serializable = {
-                k: str(v) for k, v in sorted(config.items())
-                if k != "_preloaded_dataset"
-            }
-            key_parts.append(json.dumps(serializable, sort_keys=True, default=str))
-        elif isinstance(config, str):
-            key_parts.append(config)
-        key_data = "|".join(key_parts)
-        return hashlib.md5(key_data.encode()).hexdigest()
-
-    def _cache_set(self, key: str, entry: Any) -> None:
-        """Insert into cache with FIFO eviction when byte budget is exceeded."""
-        from nirs4all.utils.memory import estimate_cache_entry_bytes
-
-        entry_size = estimate_cache_entry_bytes(entry)
-
-        # Skip caching if single entry exceeds budget
-        if entry_size > self.max_cache_bytes:
-            return
-
-        # FIFO eviction: remove oldest entries until we have space
-        while self._cache_total_bytes + entry_size > self.max_cache_bytes and self.cache:
-            oldest_key = next(iter(self.cache))
-            self._cache_remove(oldest_key)
-
-        self.cache[key] = entry
-        self._cache_sizes[key] = entry_size
-        self._cache_total_bytes += entry_size
-
-    def _cache_remove(self, key: str) -> None:
-        """Remove an entry from cache and update bookkeeping."""
-        self.cache.pop(key, None)
-        size = self._cache_sizes.pop(key, 0)
-        self._cache_total_bytes -= size
-
     def _load_dataset(self, config, name) -> SpectroDataset:
-        """Load dataset from config, applying config-level signal_type if specified."""
-        # Handle preloaded datasets - return a deep copy to avoid mutation across pipeline variants
-        if isinstance(config, dict) and "_preloaded_dataset" in config:
-            dataset: SpectroDataset = copy.deepcopy(config["_preloaded_dataset"])
-            return dataset
-
-        _reject_unloadable_relation_config(config)
-        _reject_unsupported_positional_options(config)
-        cache_key = self._make_cache_key(name, config)
-
-        dataset = SpectroDataset(name=name)
-        holdout = _is_holdout(config)
-        cached = self.cache.get(cache_key)
-        if cached is None:
-            bands: dict[str, list[SourceBands]] = {part: [] for part in ("train", "val", "test") if config.get(f"{part}_x") is not None}
-            with one_header_message():
-                partitions = {part: handle_data(config, part, bands=bands[part]) for part in bands}
-            first_bands = next(iter(bands.values()), [])
-            for part in list(bands)[1:]:
-                x, *others = partitions[part]
-                blocks = x if isinstance(x, list) else [x]
-                if len(blocks) == len(first_bands):
-                    # The dataset takes the headers of the first partition.
-                    blocks = [
-                        values[:, project(first, other, f"{part} data of source {source}")]
-                        for source, (values, first, other) in enumerate(zip(blocks, first_bands, bands[part], strict=True))
-                    ]
-                    partitions[part] = (blocks if isinstance(x, list) else blocks[0], *others)
-            # All partitions now hold the bands of the first one. Names of complete files are the headers of the dataset.
-            cached = partitions, first_bands if any(len(source["kept"]) < source["width"] or not source["names"] or source["sample"] for source in first_bands) else None
-            self._cache_set(cache_key, cached)
-        partitions, dataset._removed_bands = cached
-
-        # Sample indices and target/metadata rows must refer to the same observations.
-        metadata_schema = next(((block[2].columns, block[4]) for block in partitions.values() if block[2] is not None), None)
-        first_sources = None
-        train_labeled = False
-        for part, (x, y, metadata, headers, metadata_headers, unit, signal_type) in partitions.items():
-            sources = x if isinstance(x, list) else [x]
-            rows = sources[0].shape[0]
-            labeled = y is not None and y.size > 0
-            if part == "val" and holdout and (not rows or not labeled):
-                raise ValueError("A declared validation partition requires nonempty validation features and targets")
-            if part == "train":
-                train_labeled = labeled
-            first = first_sources is None
-            if first_sources is None:
-                first_sources = sources
-            else:
-                if len(first_sources) != len(sources):
-                    raise ValueError(f"Train/{part} source count mismatch")
-                for source, (train, other) in enumerate(zip(first_sources, sources, strict=True)):
-                    if train.shape[1] != other.shape[1]:
-                        raise ValueError(f"Feature dimension mismatch for source {source}: train has {train.shape[1]}, {part} has {other.shape[1]}")
-                if not train_labeled and labeled:
-                    raise ValueError(f"Labeled {part} with unlabeled train is not supported: target rows would not align with sample ids. Provide training targets or a test-only dataset.")
-
-            dataset._targets.refuse_missing |= refuses_missing_targets(config, part)
-            dataset.add_samples(x, {"partition": part}, headers=headers if first else None, header_unit=unit if first else None)
-            if first and signal_type is not None:
-                for src, sig_type in enumerate(signal_type if isinstance(signal_type, list) else [signal_type]):
-                    if sig_type is not None:
-                        dataset.set_signal_type(sig_type, src=src, forced=False)
-            if labeled:
-                dataset.add_targets(y)
-            if metadata is None and metadata_schema is not None:
-                columns, metadata_headers = metadata_schema
-                metadata = pd.DataFrame(index=range(rows), columns=columns)
-            if metadata is not None:
-                dataset.add_metadata(metadata, headers=metadata_headers)
-
-        # Set NaN tracking flag based on loaded data
-        dataset._may_contain_nan = dataset.has_nan
-        dataset._validation_measures = "val" in partitions and "test" not in partitions
-
-        return dataset
+        """Return a copy of a dataset, so that the steps of a pipeline never change the loaded one."""
+        dataset = config.get("_preloaded_dataset")
+        if dataset is None and (dataset := self.cache.get(id(config))) is None:
+            dataset = read(config, name)
+            known = any(config is own for own, _ in self.configs)
+            if known and sum(map(estimate_dataset_bytes, [*self.cache.values(), dataset])) <= self.max_cache_bytes:
+                self.cache[id(config)] = dataset
+        loaded: SpectroDataset = copy.deepcopy(dataset)
+        return loaded
 
     def get_dataset(self, config, name) -> SpectroDataset:
         """Get dataset by config and name.

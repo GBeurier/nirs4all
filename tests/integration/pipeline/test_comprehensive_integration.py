@@ -8,6 +8,7 @@ testing regression, classification, preprocessing, predictions, and multi-datase
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian
@@ -492,10 +493,8 @@ class TestNirs4allIntegration:
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         # Load the data directly to verify properties
-        from nirs4all.data.loaders import load_csv
-
-        X_df, _, _, _, _ = load_csv(str(Path(dataset_folder) / "Xcal.csv.gz"), delimiter=';', has_header=False)
-        y_df, _, _, _, _ = load_csv(str(Path(dataset_folder) / "Ycal.csv.gz"), delimiter=';', has_header=False)
+        X_df = pd.read_csv(Path(dataset_folder) / "Xcal.csv.gz", sep=';', header=None)
+        y_df = pd.read_csv(Path(dataset_folder) / "Ycal.csv.gz", sep=';', header=None)
 
         # Verify shapes
         assert X_df.shape[0] == y_df.shape[0]  # Same number of samples

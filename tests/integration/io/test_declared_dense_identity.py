@@ -54,7 +54,7 @@ def test_declared_dense_ids_survive_from_io_training_and_reopen(tmp_path, revers
     dataset = DatasetConfigs.from_io(_spec(tmp_path / "source.csv", rows), task_type="regression")
     model_input = dataset.get_dataset_at(0)
     ids_by_partition = {
-        part: [row[1] for row in rows if row[0] == part] for part in ("train", "test", "val")
+        part: [row[1] for row in rows if row[0] == part] for part in ("train", "val", "test")
     }
     for part, ids in ids_by_partition.items():
         assert model_input.metadata_column("sid", {"partition": part}).tolist() == ids

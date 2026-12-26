@@ -410,12 +410,33 @@ class RelationConfig:
         return self.enabled or self.spec is not None or self.link_by is not None
 
 
+# Keys of a configuration that belong to the relation pipeline.
+RELATION_KEYS = ("experimental_relation_pipeline", "repetition_spec", "relations")
+
+
+def refuse_relation_config(config: Mapping[str, Any]) -> None:
+    """Refuse a configuration that declares relations between several sources: a dataset pairs its sources by row.
+
+    Raises:
+        RelationValidationError: If the configuration opts into the relation pipeline and declares several sources.
+    """
+    relation_config = parse_relation_config(config)
+    if relation_config is None or not (relation_config.enabled or relation_config.spec is not None):
+        return
+    if not (config.get("sources") or any(isinstance(config.get(key), list) for key in ("train_x", "test_x"))):
+        return
+    raise RelationValidationError(
+        "This dataset opts into the experimental source-aware relation pipeline (experimental_relation_pipeline / repetition_spec) with "
+        "multiple 'sources', which DatasetConfigs cannot load: it would align heterogeneous sources by row position. Build the relation "
+        "staging (RawMultiSourceDataset) and materialise a declared representation with the 'rep_fusion' pipeline step instead.",
+        code="REL-E023",
+    )
+
+
 def parse_relation_config(config: Mapping[str, Any]) -> RelationConfig | None:
     """Parse the experimental relational fields out of a dataset config dict.
 
-    Reads the additive fields emitted by
-    :meth:`~nirs4all.data.schema.config.DatasetConfigSchema` (and any equivalent
-    hand-written dict). Returns ``None`` when nothing relational is declared so
+    Returns ``None`` when nothing relational is declared so
     legacy callers can cheaply skip the relational path.
 
     Args:
@@ -1533,3 +1554,58 @@ __all__ = [
     "audit_link_by_executable",
     "audit_link_by_alignment",
 ]
+
+
+def materialize_relation_table(
+    config: dict[str, Any],
+    source_frames: dict[str, Any],
+    *,
+    partition: str = "train",
+    target_col: str | None = None,
+) -> NormalizedObservationTable | None:
+    """Materialise a :class:`NormalizedObservationTable` from per-source frames.
+
+    It joins the sources *by key* into a validated relation table, from the column frames of each source (or any
+    ``frame[column]`` container, such as a DataFrame or a dict of lists) and a declared ``repetition_spec`` / ``link_by``.
+    Source row order is irrelevant: only the ``link_by`` keys matter.
+
+    Args:
+        config: The dataset configuration dict (carries the relational fields).
+        source_frames: Mapping ``source_id -> frame`` where ``frame[column]``
+            yields a per-row sequence. Each source must expose the join-key
+            column declared by the spec.
+        partition: Partition label applied to every produced row.
+        target_col: Optional column holding the per-row (sample-level) target,
+            shared across sources via the join.
+
+    Returns:
+        A validated :class:`~nirs4all.data.relations.NormalizedObservationTable`,
+        or ``None`` when no executable ``repetition_spec`` is declared.
+
+    Raises:
+        RelationValidationError: If the declared join is not executable (missing
+            key column, divergent / non-unique ids, missing source ...).
+    """
+    relation_config = parse_relation_config(config)
+    if relation_config is None or relation_config.spec is None:
+        return None
+
+    spec = relation_config.spec
+    sources = []
+    for source_id in sorted(source_frames):
+        frame = source_frames[source_id]
+        source_spec = spec.source_spec(source_id)
+        # Targets are sample-level: a `link_by`-shared target may live on a single
+        # source. Only extract it where the column actually exists; the join
+        # propagates it to the physical sample (and thus its other sources).
+        effective_target = target_col if (target_col is not None and target_col in frame) else None
+        sources.append(
+            SourceObservations.from_frame(
+                source_id,
+                frame,
+                sample_col=spec.join_key,
+                rep_col=source_spec.rep_col,
+                target_col=effective_target,
+            )
+        )
+    return build_relation_table(spec, sources, partition=partition)

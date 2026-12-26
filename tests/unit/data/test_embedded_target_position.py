@@ -58,8 +58,8 @@ GAP_1100, GAP_1400, GAP_PROTEIN = "1.102", "1.402", "478.50"
         ((GAP_1400,), [-4], PROTEIN, ["1000", "1100", "1200", "1300", "fat"]),
         # The last column was refused as out of range.
         ((GAP_1100,), [6], FAT, ["1000", "1200", "protein", "1300", "1400"]),
-        # Two targets, in the declared order.
-        ((GAP_1100,), [6, 3], np.column_stack([FAT, PROTEIN]), ["1000", "1200", "1300", "1400"]),
+        # Two targets, in the order of the file.
+        ((GAP_1100,), [6, 3], np.column_stack([PROTEIN, FAT]), ["1000", "1200", "1300", "1400"]),
         # A target with a missing value was dropped, and the next band took its place.
         ((GAP_PROTEIN,), [3], PROTEIN_GAP, ["1000", "1100", "1200", "1300", "1400", "fat"]),
         ((GAP_1100, GAP_PROTEIN), [3], PROTEIN_GAP, ["1000", "1200", "1300", "1400", "fat"]),

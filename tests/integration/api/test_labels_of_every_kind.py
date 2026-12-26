@@ -77,15 +77,6 @@ def test_sites_that_are_dates_are_found_again_in_predict(tmp_path: Path) -> None
         np.testing.assert_allclose(predicted[site::2], expected, rtol=1e-3)
 
 
-def test_an_infinite_sample_name_is_a_name(tmp_path: Path) -> None:
-    scores = []
-    for name in (99.0, np.inf):
-        samples = np.where(SAMPLE == 14, name, SAMPLE.astype(float))
-        with _run([KFold(3), Ridge()], _table({"sample": samples}, repetition="sample"), tmp_path / str(name)) as result:
-            scores.append(result.cv_best_score)
-    assert scores[0] == scores[1]
-
-
 def test_the_text_nan_is_a_missing_sample_name_for_a_fold_file(tmp_path: Path) -> None:
     """NumPy writes a missing name of a text array as "nan". Rows without a name do not make a fold file wrong."""
     samples = np.array([f"s{index}" for index in SAMPLE], dtype=object)

@@ -113,7 +113,8 @@ def test_evenly_spaced_bands_stay_a_header(tmp_path, bands, scale, target):
     data = DatasetConfigs(config).get_dataset_at(0)
     np.testing.assert_allclose(data.x({}), STEADY * scale, rtol=1e-6)
     np.testing.assert_allclose(np.ravel(data.y({})), np.arange(8) + 0.5)
-    assert data.metadata_column("1").tolist() == list(range(1, 16, 2))
+    name = "train_m__1" if "1" in bands else "1"  # The name of a band is not free for the metadata.
+    assert data.metadata_column(name).tolist() == list(range(1, 16, 2))
 
 
 def test_a_target_file_that_is_one_row_longer_is_refused(tmp_path):
@@ -123,5 +124,5 @@ def test_a_target_file_that_is_one_row_longer_is_refused(tmp_path):
         "train_y": write(tmp_path / "y.csv", np.arange(9) + 0.5),
         "global_params": {"header_unit": "none"},
     }
-    with pytest.raises(ValueError, match=r"Row count mismatch: X\(8\) Y\(9\)"):
+    with pytest.raises(ValueError, match=r"'train_y' \(9 rows\) is not row-aligned with 'train_x' \(8 rows\)"):
         DatasetConfigs(config).get_dataset_at(0)

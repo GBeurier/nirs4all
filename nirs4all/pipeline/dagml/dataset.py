@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+import nirs4all_io as nio
 import numpy as np
 import pandas as pd
 import polars as pl
@@ -120,14 +121,9 @@ def _take_metadata_columns(normalized: dict[str, Any]) -> dict[str, np.ndarray]:
 
 def _warn_about_unused_keys(config: dict[str, Any]) -> None:
     """Warn about the keys next to ``X`` and ``y`` that no loader reads."""
-    from nirs4all.data.loaders.loader import _LOADING_PARAM_KEYS, _TABLE_OPTIONS
-    from nirs4all.data.parsers.normalizer import ConfigNormalizer
-
-    aliases = ConfigNormalizer._key_alias_map()
-    read = {*aliases.values(), *_LOADING_PARAM_KEYS, "target_column", "partition", "partitions"} - {"targets", "metadata"}
-    if isinstance(config["train_x"], (str, Path)):
-        read.update(_TABLE_OPTIONS)
-    unused = [key for key, value in config.items() if value is not None and aliases.get(ConfigNormalizer._normalize_key(key), key) not in read]
+    # IO reads tables under these names. Here they are columns of the arrays.
+    not_read = {None, "targets", "metadata"}
+    unused = [key for key, name in nio.canonical_keys(config).items() if config[key] is not None and name in not_read]
     if unused:
         warnings.warn(
             f"The dataset key(s) {', '.join(map(repr, unused))} are not used. Next to 'X' and 'y', a run reads 'groups' and 'metadata' "
@@ -265,14 +261,13 @@ def _reloadable_path(dataset: Any) -> str | None:
 
     A raw path string / ``Path`` is reloadable as-is; an already-built :class:`DatasetConfigs` (e.g.
     ``DatasetConfigs(folder, repetition="col")``) exposes its source files in ``configs[0]`` — the
-    folder-style dataset reloads from the common parent directory of the ``train_x`` file. In-memory
+    folder-style dataset reloads from the parent directory of its first file. In-memory
     inputs (``SpectroDataset`` / array / tuple) have no reloadable path and return ``None``.
     """
     if isinstance(dataset, (str, Path)):
         return str(dataset)
     if isinstance(dataset, DatasetConfigs):
-        config_dict = dataset.configs[0][0]
-        train_x = config_dict.get("train_x")
-        if isinstance(train_x, str) and train_x:
-            return str(Path(train_x).parent)
+        sources = dataset.configs[0][0].get("sources")
+        if sources and isinstance(sources[0]["input"], str):
+            return str(Path(sources[0]["input"]).parent)
     return None

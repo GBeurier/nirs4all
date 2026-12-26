@@ -88,25 +88,20 @@ def test_parse_relation_config_non_mapping_relations_raises():
     assert exc.value.code == "REL-E018"
 
 
-def test_parse_relation_config_from_dataset_schema_legacy_dict():
-    # End-to-end: the schema emits the experimental relational fields into the
-    # legacy dict, and parse_relation_config reads them into a validated spec.
-    from nirs4all.data.schema.config import DatasetConfigSchema
-
-    schema = DatasetConfigSchema(
-        sources=[
+def test_parse_relation_config_reads_the_relational_fields():
+    config = {
+        "sources": [
             {"name": "MIR", "train_x": "mir.csv", "link_by": "sid"},
             {"name": "RAMAN", "train_x": "raman.csv", "link_by": "sid"},
         ],
-        experimental_relation_pipeline=True,
-        repetition_spec={
+        "experimental_relation_pipeline": True,
+        "repetition_spec": {
             "sample_id": "sid",
             "link_by": "sid",
             "sources": {"MIR": {"expected": 2}, "RAMAN": {"expected": 3}},
         },
-    )
-    legacy = schema.to_legacy_format()
-    rel = parse_relation_config(legacy)
+    }
+    rel = parse_relation_config(config)
     assert rel is not None
     assert rel.enabled is True
     assert rel.link_by == "sid"

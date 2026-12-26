@@ -68,7 +68,10 @@ def test_a_setting_of_the_file_wins_and_other_formats_ignore_the_option(tmp_path
         np.testing.assert_allclose(source, X, rtol=1e-6)
 
 
-def test_the_target_file_keeps_its_own_table(tmp_path):
+def test_the_target_file_declares_its_own_table(tmp_path):
     np.savez(tmp_path / "y.npz", protein=Y)
-    data = DatasetConfigs({"train_x": table(tmp_path, "a.npz"), "train_y": str(tmp_path / "y.npz"), "key": "spectra"}).get_dataset_at(0)
+    config = {"train_x": table(tmp_path, "a.npz"), "train_y": str(tmp_path / "y.npz"), "key": "spectra"}
+    with pytest.raises(ValueError, match="y.npz has no array 'spectra': protein"):
+        DatasetConfigs(config).get_dataset_at(0)
+    data = DatasetConfigs({**config, "train_y_params": {"key": "protein"}}).get_dataset_at(0)
     np.testing.assert_allclose(np.ravel(data.y({})), Y, rtol=1e-6)

@@ -363,7 +363,7 @@ class TestErrorHandling:
     def test_invalid_dataset_type(self):
         """DT2-17: invalid paths retain their parse error instead of empty configs."""
         runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        with pytest.raises(ValueError, match="Folder does not exist: not_a_valid_path_or_config"):
+        with pytest.raises(ValueError, match="path does not exist: not_a_valid_path_or_config"):
             runner.orchestrator._normalize_dataset("not_a_valid_path_or_config")
 
     def test_tuple_with_non_array(self):

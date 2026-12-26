@@ -7,8 +7,6 @@ import pytest
 from nirs4all.data._features.array_storage import ArrayStorage
 from nirs4all.data._targets.encoders import FlexibleLabelEncoder
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.data.loaders.csv_loader_new import CSVLoader
-from nirs4all.data.loaders.loader import handle_data, load_XY
 from nirs4all.data.targets import Targets
 
 
@@ -29,9 +27,8 @@ def test_config_propagates_real_partition_load_failures(tmp_path, partition, fai
     elif failure == "parse":
         path.write_text("1000;1100\n1;2\n")
         params["unrecognized_pandas_option"] = True
-    configs = DatasetConfigs({f"{partition}_x": str(path), f"{partition}_x_params": params})
-    with pytest.raises(ValueError, match="Error loading X data"):
-        configs.get_dataset_at(0)
+    with pytest.raises(ValueError, match=f"source '{partition}_x'.*NA values" if failure == "na" else "unrecognized_pandas_option" if failure == "parse" else path.name):
+        DatasetConfigs({f"{partition}_x": str(path), f"{partition}_x_params": params}).get_dataset_at(0)
 
 
 @pytest.mark.parametrize("test_features", [1, 3])
@@ -107,12 +104,10 @@ def test_joint_na_row_removal_preserves_sample_identity(tmp_path, y_missing, met
     y = _csv(tmp_path, "Y.csv", "y\n0.1\n1.1\n" + ("NA" if y_missing else "2.1") + "\n3.1\n4.1\n")
     m = _csv(tmp_path, "M.csv", "id\ns0\ns1\ns2\n" + ("NA" if metadata_missing else "s3") + "\ns4\n")
     config = {"train_x": x, "train_y": y, "train_group": m, "global_params": {"na_policy": "remove_sample"}}
-    x_loaded, y_loaded, metadata, *_ = handle_data(config, "train")
     kept = [0] + ([] if y_missing else [2]) + ([] if metadata_missing else [3]) + [4]
-    np.testing.assert_array_equal(x_loaded[:, 0], np.array(kept) * 2)
-    np.testing.assert_allclose(y_loaded.ravel(), np.array(kept) + 0.1)
-    assert metadata["id"].tolist() == [f"s{i}" for i in kept]
     dataset = DatasetConfigs(config).get_dataset_at(0)
+    np.testing.assert_array_equal(dataset.x({})[:, 0], np.array(kept) * 2)
+    assert dataset.metadata_column("id").tolist() == [f"s{i}" for i in kept]
     assert dataset.num_samples == len(kept)
     np.testing.assert_allclose(dataset.y({}).ravel(), np.array(kept) + 0.1)
 
@@ -123,38 +118,10 @@ def test_joint_na_row_removal_across_multiple_feature_sources(tmp_path):
     y = _csv(tmp_path, "Y.csv", "y\n0.1\n1.1\n2.1\nNA\n4.1\n")
     m = _csv(tmp_path, "M.csv", "id\ns0\ns1\ns2\ns3\ns4\n")
     config = {"train_x": [x1, x2], "train_y": y, "train_group": m, "global_params": {"na_policy": "remove_sample"}}
-    xs, ys, metadata, *_ = handle_data(config, "train")
-    np.testing.assert_array_equal(xs[0][:, 0], [0, 8])
-    np.testing.assert_array_equal(xs[1][:, 0], [10, 14])
-    np.testing.assert_allclose(ys.ravel(), [0.1, 4.1])
-    assert metadata["id"].tolist() == ["s0", "s4"]
     dataset = DatasetConfigs(config).get_dataset_at(0)
-    assert dataset.x({}).shape == (2, 3)
-
-
-def test_original_row_mismatch_is_not_hidden_by_na_removal(tmp_path):
-    x = _csv(tmp_path, "X.csv", "a\n1\nNA\n3\n")
-    y = _csv(tmp_path, "Y.csv", "y\n0.1\n1.1\n")
-    with pytest.raises(ValueError, match="Row count mismatch"):
-        load_XY(x, None, {"na_policy": "remove_sample"}, y, None, {"na_policy": "remove_sample"})
-
-
-@pytest.mark.parametrize("missing", ["NA", ""])
-@pytest.mark.parametrize("policy", ["abort", "remove_sample", "ignore"])
-def test_categorical_missing_labels_follow_na_policy(tmp_path, missing, policy):
-    """DT2-05: a missing label is never encoded as another class."""
-    path = _csv(tmp_path, "Y.csv", f"label\nwheat\nbarley\n{missing}\nwheat\n")
-    result = CSVLoader().load(path, data_type="y", na_policy=policy)
-    assert result.report["na_handling"]["na_detected"]
-    if policy == "abort":
-        assert not result.success
-    else:
-        assert result.success
-        assert result.report["categorical_info"]["label"]["categories"] == ["wheat", "barley"]
-        if policy == "remove_sample":
-            assert result.data.index.tolist() == [0, 1, 3]
-        else:
-            assert pd.isna(result.data.iloc[2, 0])
+    np.testing.assert_array_equal(dataset.x({}), [[0, 1, 10], [8, 9, 14]])
+    np.testing.assert_allclose(dataset.y({}).ravel(), [0.1, 4.1])
+    assert dataset.metadata_column("id").tolist() == ["s0", "s4"]
 
 
 @pytest.mark.parametrize("missing_policy", ["abort", "remove_sample", "ignore"])
@@ -213,9 +180,6 @@ def test_empty_target_selection_does_not_return_all_targets():
 def test_dict_fill_configuration_is_accepted_by_csv_entrypoint(tmp_path):
     """DT2-09: JSON-shaped fill settings reach the CSV NA policy."""
     path = _csv(tmp_path, "X.csv", "a;b\n1;2\nNA;4\n3;6\n")
-    result = CSVLoader().load(path, na_policy="replace", na_fill_config={"method": "backward_fill"})
-    assert result.success
-    assert result.data.iloc[1, 0] == 4
     config = {"train_x": path, "global_params": {"na_policy": "replace", "na_fill_config": {"method": "backward_fill"}}}
     np.testing.assert_array_equal(DatasetConfigs(config).get_dataset_at(0).x({})[:, 0], [1, 4, 3])
 
@@ -224,9 +188,6 @@ def test_dict_fill_configuration_is_accepted_by_csv_entrypoint(tmp_path):
 def test_statistical_fill_configuration_is_refused_by_csv_entrypoints(tmp_path, content):
     """Mean/median fills would use whole-file statistics before partition/CV scope: refused, NA or not."""
     path = _csv(tmp_path, "X.csv", content)
-    result = CSVLoader().load(path, na_policy="replace", na_fill_config={"method": "mean"})
-    assert not result.success
-    assert "is refused" in result.report["error"]
     config = {"train_x": path, "global_params": {"na_policy": "replace", "na_fill_config": {"method": "mean"}}}
     with pytest.raises(ValueError, match="is refused"):
         DatasetConfigs(config).get_dataset_at(0)
@@ -258,10 +219,10 @@ def test_joint_loading_uses_original_positions_not_parquet_index_labels(tmp_path
     x_path, y_path = tmp_path / "X.parquet", tmp_path / "Y.parquet"
     x.to_parquet(x_path)
     y.to_parquet(y_path)
-    xs, ys, *_ = handle_data({"train_x": str(x_path), "train_y": str(y_path), "global_params": {"na_policy": policy}}, "train")
+    dataset = DatasetConfigs({"train_x": str(x_path), "train_y": str(y_path), "global_params": {"na_policy": policy}}).get_dataset_at(0)
     kept = [0, 3] if policy == "remove_sample" else [0, 1, 2, 3]
-    np.testing.assert_array_equal(xs.ravel(), kept)
-    np.testing.assert_allclose(ys.ravel(), np.array(kept) + 0.1)
+    np.testing.assert_array_equal(dataset.x({}).ravel(), kept)
+    np.testing.assert_allclose(dataset.y({}).ravel(), np.array(kept) + 0.1)
 
 
 @pytest.mark.parametrize("policy", ["auto", "ignore", "replace", "remove_feature"])

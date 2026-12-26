@@ -34,16 +34,14 @@ def test_files_keep_the_alignment_of_spectra_targets_and_metadata(tmp_path, cate
     np.testing.assert_array_equal(np.asarray(loaded.metadata({})).ravel(), ["one", "three", "four"] if policy == "remove_sample" else ["one", "two", "three", "four"])
 
 
-def test_files_refuse_a_missing_target_when_the_policy_is_abort(tmp_path, monkeypatch):
+def test_files_refuse_a_missing_target_when_the_policy_is_abort(tmp_path):
     (tmp_path / "x.csv").write_text("w\n1\n2\n")
     (tmp_path / "y.csv").write_text("y\n1\n\n")
-    monkeypatch.setattr("nirs4all.data.loaders.loader.load_XY", lambda *a, **kw: pytest.fail("legacy file loader"))
     with pytest.raises(ValueError, match="NA"):
         DatasetConfigs.from_io({"train_x": str(tmp_path / "x.csv"), "train_y": str(tmp_path / "y.csv"), "train_y_params": {"na": {"policy": "abort"}}})
 
 
 def test_a_run_accepts_canonical_na_file_configuration(tmp_path, monkeypatch):
-    monkeypatch.setattr("nirs4all.data.loaders.loader.load_XY", lambda *a, **kw: pytest.fail("legacy file loader"))
     x_path, y_path = tmp_path / "x.csv", tmp_path / "y.csv"
     x_path.write_text("w;v\n" + "".join(f"{index};{index % 2}\n" for index in range(24)))
     y_path.write_text("class\n" + "".join("\n" if index in {3, 8} else ("a\n" if index % 2 else "b\n") for index in range(24)))

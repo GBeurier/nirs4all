@@ -320,7 +320,7 @@ def test_an_unknown_key_of_a_dataset_of_files_gives_a_warning(tmp_path):
 
 
 def test_a_mapping_is_not_the_column_of_an_aggregation(tmp_path):
-    with pytest.raises(ValueError, match="takes the name of one column.*'aggregate_method': 'mean'"):
+    with pytest.raises(ValueError, match="aggregate: unknown key 'group_by'; write .*\"mean\""):
         DatasetConfigs({**_files(tmp_path), "aggregation": {"group_by": "sample_id", "method": "mean"}})
 
 

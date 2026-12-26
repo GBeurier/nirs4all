@@ -72,17 +72,16 @@ def test_one_column_of_a_separate_target_file(tmp_path):
 
 
 def test_an_unknown_name_is_refused_with_the_names_of_the_file(tmp_path):
-    with pytest.raises(ValueError, match=r"target_column 'fat' is not in .*protein"):
+    with pytest.raises(ValueError, match="column name 'fat' not found; available: .*protein"):
         DatasetConfigs({"train_x": table(tmp_path), "global_params": {"target_column": "fat"}}).get_dataset_at(0)
-    with pytest.raises(ValueError, match="not with both"):
+    with pytest.raises(ValueError, match="both name the target"):
         DatasetConfigs({"train_x": table(tmp_path), "train_y_filter": [0], "global_params": {"target_column": "protein"}}).get_dataset_at(0)
 
 
-def test_an_array_without_names_warns_and_keeps_its_columns(tmp_path):
+def test_an_array_without_names_has_no_named_target(tmp_path):
     np.savez(tmp_path / "x.npz", X)
-    with pytest.warns(UserWarning, match="has no column names"):
-        data = DatasetConfigs({"train_x": str(tmp_path / "x.npz"), "global_params": {"target_column": "protein"}}).get_dataset_at(0)
-    assert data.x({}).shape == (30, 6)
+    with pytest.raises(ValueError, match="column name 'protein' not found; available: .*'0', '1'"):
+        DatasetConfigs({"train_x": str(tmp_path / "x.npz"), "global_params": {"target_column": "protein"}}).get_dataset_at(0)
 
 
 def test_a_run_on_a_file_without_a_declared_target_says_what_to_declare(tmp_path):

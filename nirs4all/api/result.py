@@ -1099,10 +1099,12 @@ class _DagmlNativeMetadataConcatModel:
         )
 
     def _checked_partition_labels(self, values: Any, row_count: int) -> np.ndarray:
-        groups = (values if isinstance(values, np.ndarray) else np.asarray(values, dtype=object)).reshape(-1)  # An array of dates keeps the names that training gave them.
+        groups = (values if isinstance(values, np.ndarray) else np.asarray(values, dtype=object)).reshape(-1)
         if len(groups) != row_count:
             raise ValueError(f"metadata column {self.metadata_key!r} has {len(groups)} rows, expected {row_count}")
-        labels = np.asarray([str(value) for value in groups], dtype=object)
+        import pandas as pd
+
+        labels = np.asarray([str(pd.Timestamp(value) if isinstance(value, np.datetime64) else value) for value in groups], dtype=object)
         unknown = sorted(set(labels) - set(self.members))
         if unknown:
             raise ValueError(f"unknown {self.metadata_key!r} partition values: {unknown!r}")

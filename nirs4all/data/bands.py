@@ -13,10 +13,6 @@ from contextvars import ContextVar
 from typing import Any, TypeAlias
 
 import numpy as np
-import pandas as pd
-
-from nirs4all.data._features.feature_constants import AssumedUnit
-from nirs4all.data.loaders.base import HEADER_IS_DATA, first_row_looks_like_data
 
 # One source, as JSON values: ``names`` of the kept columns or ``None``, their positions ``kept``
 # in the file, the ``width`` of the file, the declared ``unit`` of the names, and whether the
@@ -40,28 +36,30 @@ def _own_names(names: Sequence[Any] | None, positions: Sequence[int]) -> list[st
     return None if made_up else texts
 
 
-def loaded_bands(columns: Sequence[str], report: dict[str, Any], unit: Any, table: pd.DataFrame, dropped: Sequence[str] = ()) -> SourceBands:
-    """Describe a feature table after its missing-value policy.
+def loaded_bands(full: dict[str, Any], part: str, source: int) -> SourceBands:
+    """Describe one source of a partition that IO has read.
 
     Args:
-        columns: Column names after the policy.
-        report: The report of the loader, with the columns that the policy removed. A first row
-            that it already reports as a sample names no bands.
-        unit: Header unit of the table.
-        table: The feature table itself, without the targets.
-        dropped: Columns that are targets and not features.
+        full: The result of IO, with its ``findings`` on the columns that a missing-value policy removed.
+        part: The partition.
+        source: Position of the source in the partition.
     """
-    names = [str(name) for name in columns]
-    removed = dict((report.get("na_handling") or {}).get("removed_columns", ()))
-    for position in sorted(removed):
-        names.insert(position, str(removed[position]))
-    features = [(position, name) for position, name in enumerate(names) if name not in dropped]
-    kept = [index for index, (position, _) in enumerate(features) if position not in removed]
+    block = full["blocks"][part]
+    found = full.get("findings", {}).get(block["source_ids"][source], {})
+    removed = {position for position, _ in found.get("removed_columns", ())}
+    names = block["feature_headers"][source]
+    kept = [position for position in range(found.get("width", len(names))) if position not in removed]
+    declared = any(axis.get("unit") is not None for axis in block["feature_axes"][source])
+    # IO names the columns of a file without a header 0, 1, 2... A target taken out of the file leaves a gap.
+    others = [*block["y_headers"], *(column["name"] for column in (block["metadata"] or {}).get("columns", ()))]
+    numbers = {str(name) for name in (*names, *(name for _, name in found.get("removed_columns", ())))}
+    made_up = all(name.isdecimal() for name in numbers) and {str(number) for number in range(max(map(int, numbers), default=0))} <= numbers.union(others)
+    # A first row that looks like a sample names no bands, unless the user declares that it does.
+    sample = found.get("first_row_looks_like_a_sample")
     return {
-        "names": None if HEADER_IS_DATA in report.get("warnings", ()) else _own_names([features[index][1] for index in kept], [features[index][0] for index in kept]),
-        "kept": kept, "width": len(features), "unit": None if isinstance(unit, AssumedUnit) else str(unit),
-        # A header that rises or falls steadily is an axis. A hundred rows show the range of the values.
-        "sample": first_row_looks_like_data(table.head(100), "x"),
+        "names": None if made_up or sample and not sample["declared"] else [str(name) for name in names],
+        "kept": kept, "width": found.get("width", len(names)), "unit": block["header_units"][source] if declared else None,
+        "sample": sample is not None,
     }
 
 

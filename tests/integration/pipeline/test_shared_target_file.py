@@ -30,7 +30,7 @@ def _by_partition(files):
 
 def test_test_rows_do_not_get_the_targets_of_the_training_rows(tmp_path):
     assert _run(tmp_path, lambda files: {"targets": _by_partition(files)}) == pytest.approx(0, abs=1e-5)
-    with pytest.raises(ValueError, match="both read their targets"):
+    with pytest.raises(ValueError, match="train_y and test_y are the same file"):
         _run(tmp_path, lambda files: {"targets": {"path": files["train"]}})
-    with pytest.raises(ValueError, match="both read their metadata"):
+    with pytest.raises(ValueError, match="train_group and test_group are the same file"):
         _run(tmp_path, lambda files: {"targets": _by_partition(files), "metadata": {"path": files["train"]}})
