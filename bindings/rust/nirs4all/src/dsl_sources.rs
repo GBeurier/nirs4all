@@ -41,8 +41,12 @@ impl<'a> Features<'a> {
         }
         let name = |source: &Value| source["name"].as_str().unwrap_or_default().to_owned();
         if let Some([source]) = dataset["dataset"]["sources"].as_array().map(Vec::as_slice) {
+            let count = |ids: &Value| ids.as_array().map_or(0, Vec::len);
+            let rows = count(&dataset["dataset"]["sample_ids"]);
+            let whole = [0, rows].contains(&count(&source["sample_ids"]))
+                && io::absent_samples(source).is_empty();
             let rank = source["array"]["shape"].as_array().map_or(0, Vec::len);
-            if rank <= 2 && !io::is_table(source) {
+            if rank <= 2 && !io::is_table(source) && whole && !presence {
                 return Ok(one(name(source), Cow::Borrowed(dataset)));
             }
         }

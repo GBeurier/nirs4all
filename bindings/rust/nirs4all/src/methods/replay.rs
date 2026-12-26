@@ -90,6 +90,7 @@ pub fn execute_loaded_methods_predictor_replay(
     let mut warnings = input.warnings;
     let states = &input.package.execution_bundle.refit_artifacts;
     warnings.extend(crate::methods::host::admit_host_states(states)?);
+    warnings.sort();
     let mut native_controllers = methods_native_controller_ids();
     // The join copies the columns of its branches, and the fusion adds two
     // predictions; they have no fitted state. The model holds the states of the

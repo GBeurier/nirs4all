@@ -247,6 +247,14 @@ fn an_archive_keeps_the_setting_of_the_missing_rows() {
         "{warnings:?}"
     );
     assert!(replay(&archive, &two()).unwrap().1.is_empty());
+    // Two sources lack rows, and the first one comes last in the alphabet.
+    let mut both = data.clone();
+    let swir = &mut both["dataset"]["sources"][0];
+    swir["sample_ids"].as_array_mut().unwrap().remove(0);
+    swir["array"]["values"].as_array_mut().unwrap().remove(0);
+    swir["array"]["shape"][0] = json!(11);
+    let warnings = replay(&archive, &both).unwrap().1;
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
     for mode in [RetrainMode::Full, RetrainMode::Transfer { new_model: None }] {
         let made = with_toys(&[&host], || again(&archive, &data, mode)).unwrap();
         assert_eq!(replay(&made.container, &data).unwrap().0, values);

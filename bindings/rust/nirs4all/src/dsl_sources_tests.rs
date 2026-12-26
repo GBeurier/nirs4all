@@ -428,6 +428,21 @@ fn a_source_can_lack_samples() {
         }
     }
 
+    // Without another source, nothing is known of these samples.
+    let mut alone = data.clone();
+    let sources = alone["dataset"]["sources"].as_array_mut().unwrap();
+    sources.remove(0);
+    let error = fit(json!([scale, ridge()]), &alone).unwrap_err();
+    assert!(
+        error.contains(r#""nir" has no row for 2 sample(s)"#),
+        "{error}"
+    );
+    let error = fit(json!([scale, filled(), ridge()]), &alone).unwrap_err();
+    assert!(
+        error.contains("leave these samples or this source out"),
+        "{error}"
+    );
+
     // Copies of a source that has every sample, and of one that has not.
     let noise = json!({"sample_augmentation": {"transformers": [{"class": NOISE}], "count": 1}});
     let steps = json!([noise, filled(), ridge()]);
