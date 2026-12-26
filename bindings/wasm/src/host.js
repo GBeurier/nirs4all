@@ -8,8 +8,8 @@ const MARK = 'N4AHOST1';
 
 /** Answer the calls of Core on the standard input, until it ends. */
 export async function serve() {
-  const [{ readSync, writeSync }, v8, path, { pathToFileURL }] = await Promise.all([
-    import('node:fs'), import('node:v8'), import('node:path'), import('node:url'),
+  const [{ readFileSync, readSync, writeSync }, v8, path, { pathToFileURL }, { createHash }] = await Promise.all([
+    import('node:fs'), import('node:v8'), import('node:path'), import('node:url'), import('node:crypto'),
   ]);
   const read = (size) => {
     const block = Buffer.alloc(size);
@@ -36,14 +36,16 @@ export async function serve() {
     const found = (await import(name.startsWith('.') ? pathToFileURL(path.resolve(name)).href : name))[member];
     return typeof found?.fit === 'function' && typeof found.predict === 'function' ? found : null;
   };
+  // A digest of a module of the user. Core warns when it changed since the training.
+  const codeOf = (operator) => (operator.startsWith('.')
+    ? createHash('sha256').update(readFileSync(path.resolve(operator.split('#')[0]))).digest('hex').slice(0, 12) : null);
   const fitted = new Map();
   let last = 0;
   const keep = (state) => { fitted.set(++last, state); return { handle: last }; };
   const act = async ({ action, operator, params, handle, rows, task }, x, y, state) => {
     if (action === 'describe') {
       const known = await model(operator).catch(() => null);
-      const roles = { roles: ['regressor'], capabilities: ['open_params'], inputs: { y: 'required' }, library: null };
-      return [{ operator: known && roles }];
+      return [{ operator: known && { roles: ['regressor'], capabilities: ['open_params'], inputs: { y: 'required' }, library: null, code: codeOf(operator) } }];
     }
     if (action === 'fit') {
       const found = await model(operator);
