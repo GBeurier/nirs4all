@@ -4,14 +4,14 @@
 name: wheat_protein_basic
 
 # Training data
-train_x: sample_data/Xcal.csv
-train_y: sample_data/Ycal.csv
-train_group: sample_data/Mcal.csv
+train_x: ../sample_data/Xcal.csv
+train_y: ../sample_data/Ycal.csv
+train_group: ../sample_data/Mcal.csv
 
 # Test/validation data
-test_x: sample_data/Xval.csv
-test_y: sample_data/Yval.csv
-test_group: sample_data/Mval.csv
+test_x: ../sample_data/Xval.csv
+test_y: ../sample_data/Yval.csv
+test_group: ../sample_data/Mval.csv
 
 # Loading parameters (optional - defaults work for most cases)
 global_params:

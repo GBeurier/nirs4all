@@ -72,6 +72,20 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | One targets file for both training and test rows | Give one file for each |
 | `scale_x` or `scale_y` in `AOMPLSRegressor`, `POPPLSRegressor`, `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
 
+### Dataset configurations
+
+`nirs4all-io` now reads the configurations and the files.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| A relative path in a JSON or YAML file started at the folder where Python runs | It starts at the folder of the JSON or YAML file |
+| `.xls`, `.tar`, `.tar.gz`, `.tar.bz2`, `.csv.bz2` and `.csv.xz` files | Save as `.xlsx`, `.csv`, `.csv.gz` or `.zip` |
+| MATLAB files of version 7.3 | Save with `-v7` |
+| The first array of an `.npz` or `.mat` file that holds several | Name it with `key` or `variable` |
+| `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
+| `folds` in a configuration was refused | The run uses these folds |
+| `nirs4all.data.loaders`, `parsers`, `detection`, `schema` and `serialization` | Removed. Use `DatasetConfigs`, or `nirs4all_io` for the specification |
+
 ## Results that move without a message
 
 The most common changes come first. The numbers are root mean square errors (RMSE). You can run the examples in both

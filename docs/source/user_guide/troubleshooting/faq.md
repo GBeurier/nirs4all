@@ -38,7 +38,7 @@ No. nirs4all works with scikit-learn only. Deep learning frameworks are optional
 ### What file formats are supported?
 
 - CSV (`.csv`)
-- Excel (`.xlsx`, `.xls`)
+- Excel (`.xlsx`)
 - MATLAB (`.mat`)
 - NumPy (`.npy`, `.npz`)
 - Parquet (`.parquet`)
@@ -80,7 +80,7 @@ dataset = DatasetConfigs({
 })
 ```
 
-### Error: "Row count mismatch: X(...) Y(...)"
+### Error: "source 'train_y' (... rows) is not row-aligned with 'train_x' (... rows)"
 
 Your feature matrix and target array have different numbers of samples. Check your data file for:
 - Missing rows in one of the files

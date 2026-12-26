@@ -11,21 +11,21 @@ name: nir_mir_fusion
 
 # Multi-source training data (list of paths)
 train_x:
-  - sample_data/multi_source/Xcal_NIR.csv
-  - sample_data/multi_source/Xcal_MIR.csv
+  - ../../sample_data/multi_source/Xcal_NIR.csv
+  - ../../sample_data/multi_source/Xcal_MIR.csv
 
-train_y: sample_data/multi_source/Ycal.csv
+train_y: ../../sample_data/multi_source/Ycal.csv
 
 # Multi-source test data
 test_x:
-  - sample_data/multi_source/Xval_NIR.csv
-  - sample_data/multi_source/Xval_MIR.csv
+  - ../../sample_data/multi_source/Xval_NIR.csv
+  - ../../sample_data/multi_source/Xval_MIR.csv
 
-test_y: sample_data/multi_source/Yval.csv
+test_y: ../../sample_data/multi_source/Yval.csv
 
 # Metadata for grouping/aggregation
-train_group: sample_data/multi_source/Mcal.csv
-test_group: sample_data/multi_source/Mval.csv
+train_group: ../../sample_data/multi_source/Mcal.csv
+test_group: ../../sample_data/multi_source/Mval.csv
 
 task_type: regression
 

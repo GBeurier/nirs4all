@@ -1,6 +1,6 @@
 """Memory estimation and RSS tracking utilities.
 
-Provides fast, numpy-first memory estimation for datasets and cache entries,
+Provides fast, numpy-first memory estimation for datasets,
 plus process RSS tracking via /proc/self/statm (Linux) or psutil (macOS/Windows).
 
 Phase 1.4 -- Cache Implementation Backlog
@@ -9,7 +9,7 @@ Phase 1.4 -- Cache Implementation Backlog
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -40,42 +40,6 @@ def estimate_dataset_bytes(dataset: SpectroDataset) -> int:
         total += arr.nbytes
 
     return total
-
-
-def estimate_cache_entry_bytes(entry: Any) -> int:
-    """Estimate memory size of a cache entry.
-
-    Uses numpy nbytes for arrays and SpectroDatasets (O(1)).
-    Falls back to sys.getsizeof for other types.
-
-    Args:
-        entry: The object to measure. Can be a numpy array, a SpectroDataset,
-            a tuple/list of arrays, or any other object.
-
-    Returns:
-        Estimated byte count.
-    """
-    if isinstance(entry, np.ndarray):
-        return entry.nbytes
-
-    # Avoid circular import -- check by class name
-    cls_name = type(entry).__name__
-    if cls_name == "SpectroDataset":
-        return estimate_dataset_bytes(entry)
-
-    if isinstance(entry, (list, tuple)):
-        total = 0
-        for item in entry:
-            total += estimate_cache_entry_bytes(item)
-        return total
-
-    if isinstance(entry, dict):
-        total = 0
-        for k, v in entry.items():
-            total += estimate_cache_entry_bytes(k) + estimate_cache_entry_bytes(v)
-        return total
-
-    return sys.getsizeof(entry)
 
 
 def get_process_rss_mb() -> float:

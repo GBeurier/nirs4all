@@ -10,7 +10,7 @@ global_params:
   has_header: true
   header_unit: nm
   na_policy: remove_sample
-train_x: sample_datasets/A03_csv_tab/Xcal.tsv
-train_y: sample_datasets/A03_csv_tab/Ycal.tsv
-test_x: sample_datasets/A03_csv_tab/Xval.tsv
-test_y: sample_datasets/A03_csv_tab/Yval.tsv
+train_x: ../../sample_datasets/A03_csv_tab/Xcal.tsv
+train_y: ../../sample_datasets/A03_csv_tab/Ycal.tsv
+test_x: ../../sample_datasets/A03_csv_tab/Xval.tsv
+test_y: ../../sample_datasets/A03_csv_tab/Yval.tsv

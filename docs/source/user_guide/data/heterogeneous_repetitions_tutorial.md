@@ -51,23 +51,23 @@ representations:
 
 ## 2. Parse The Contract
 
-Use `parse_config` to load the YAML and `RepetitionSpec` to normalize the
+Load the YAML and use `RepetitionSpec` to normalize the
 relation contract:
 
 ```python
 from pathlib import Path
 
-from nirs4all.data.config_parser import parse_config
+import yaml
+
 from nirs4all.data.relations import RepetitionSpec
 
-examples_root = Path("examples")
-config_path = examples_root / "configs/datasets/heterogeneous_repetitions_per_source_aggregate.yaml"
+config_path = Path("examples/configs/datasets/heterogeneous_repetitions_per_source_aggregate.yaml")
 
-config, name = parse_config(str(config_path))
+config = yaml.safe_load(config_path.read_text())
 spec = RepetitionSpec.from_config(config["repetition_spec"])
 
 assert config["experimental_relation_pipeline"] is True
-assert name == "heterogeneous_repetitions_per_source_aggregate"
+assert config["name"] == "heterogeneous_repetitions_per_source_aggregate"
 ```
 
 ## 3. Build A Raw Multi-source Dataset
@@ -97,8 +97,8 @@ def read_source(path: Path) -> tuple[np.ndarray, list[str], list[str], list[str]
     return X, sample_ids, rep_ids, feature_headers
 
 
-# parse_config normalizes shared_targets to targets.
-target_by_sample = read_target_map(examples_root / config["targets"]["path"])
+# The paths are relative to the configuration file.
+target_by_sample = read_target_map(config_path.parent / config["shared_targets"]["path"])
 
 X_by_source = {}
 keys_by_source = {}
@@ -108,7 +108,7 @@ targets_by_source = {}
 
 for index, source in enumerate(config["sources"]):
     source_id = source["name"]
-    X, sample_ids, rep_ids, headers = read_source(examples_root / source["train_x"])
+    X, sample_ids, rep_ids, headers = read_source(config_path.parent / source["train_x"])
     X_by_source[source_id] = X
     keys_by_source[source_id] = sample_ids
     rep_by_source[source_id] = rep_ids

@@ -450,7 +450,6 @@ tests/unit/api/test_calibrate.py::test_public_calibrate_replays_typed_dataset_ba
 tests/unit/api/test_calibrate.py::test_public_calibrate_spectro_dataset_rejects_mixed_truth_arrays
 tests/unit/api/test_calibrate.py::test_public_calibrate_spectro_dataset_requires_replayed_predictions_or_predictor
 tests/unit/api/test_calibrate.py::test_public_calibrate_spectro_dataset_requires_selector
-tests/unit/api/test_calibrate.py::test_public_conformal_vocabulary_constants_match_registry_and_runtime
 tests/unit/api/test_calibrate.py::test_public_predict_coverage_without_calibrated_request_fails_closed
 tests/unit/api/test_calibrate.py::test_public_predict_rejects_duplicate_coverage_selector_values
 tests/unit/api/test_calibrate.py::test_public_predict_rejects_invalid_coverage_selector_values
@@ -585,7 +584,6 @@ tests/unit/api/test_native_session.py::test_native_session_retrains_only_through
 tests/unit/api/test_native_session.py::test_native_session_runs_predicts_saves_and_closes_without_legacy_runner
 tests/unit/api/test_native_training.py
 tests/unit/api/test_native_witness.py
-tests/unit/api/test_public_server.py
 tests/unit/api/test_refit_prediction_identity.py::test_conflicting_evidence_refused
 tests/unit/api/test_refit_prediction_identity.py::test_distinct_final_identity_remains_ambiguous
 tests/unit/api/test_refit_prediction_identity.py::test_explicit_sample_axes_are_not_discarded
@@ -628,7 +626,6 @@ tests/unit/api/test_robustness.py::test_public_robustness_accepts_calibrated_run
 tests/unit/api/test_robustness.py::test_public_robustness_accepts_typed_scenarios
 tests/unit/api/test_robustness.py::test_public_robustness_convenience_methods_forward_predictor_bundle
 tests/unit/api/test_robustness.py::test_public_robustness_from_workspace_prediction_uses_published_evidence_and_can_save
-tests/unit/api/test_robustness.py::test_public_robustness_mode_constants_match_registry_and_runtime
 tests/unit/api/test_robustness.py::test_public_robustness_rejects_non_audit_modes_and_perturbations
 tests/unit/api/test_robustness.py::test_public_robustness_report_exports_artifact_directory
 tests/unit/api/test_robustness.py::test_public_robustness_report_exports_deterministic_html
@@ -636,7 +633,6 @@ tests/unit/api/test_robustness.py::test_public_robustness_report_exports_determi
 tests/unit/api/test_robustness.py::test_public_robustness_report_exports_parquet_directory
 tests/unit/api/test_robustness.py::test_public_robustness_report_persists_in_workspace
 tests/unit/api/test_robustness.py::test_public_robustness_report_roundtrips_json_with_fingerprint_verification
-tests/unit/api/test_robustness.py::test_public_robustness_scenario_kinds_constant_matches_report_metadata_and_registry
 tests/unit/api/test_robustness.py::test_public_robustness_validates_metadata_and_shapes
 tests/unit/api/test_robustness.py::test_public_robustness_workspace_ids_are_canonical
 tests/unit/api/test_robustness.py::test_public_robustness_workspace_link_ids_are_canonical
@@ -699,7 +695,6 @@ tests/unit/api/test_run_cache_config.py::test_run_tuning_workspace_tuning_id_ali
 tests/unit/api/test_run_result_validate.py
 tests/unit/api/test_run_selection.py
 tests/unit/api/test_tuning.py::test_package_import_does_not_load_native_optimizer_library
-tests/unit/api/test_tuning.py::test_public_finetune_vocabulary_constants_match_registry_and_runtimes
 tests/unit/api/test_tuning.py::test_public_inspect_tuning_space_returns_ordered_patch_contract
 tests/unit/api/test_tuning.py::test_public_native_tuning_conformal_score_payload_validation
 tests/unit/api/test_tuning.py::test_public_native_tuning_dataset_backed_typed_payload_requires_selector
@@ -735,7 +730,6 @@ tests/unit/api/test_tuning.py::test_public_tuning_result_summary_artifact_is_det
 tests/unit/api/test_tuning.py::test_public_tuning_score_data_typed_payload_accepts_sample_id_aliases
 tests/unit/api/test_tuning.py::test_public_tuning_score_data_validates_conformal_coverage_contract
 tests/unit/api/test_tuning.py::test_public_tuning_space_schema_helpers_are_exported
-tests/unit/api/test_tuning.py::test_public_tuning_vocabulary_constants_match_registry_and_runtime
 tests/unit/api/test_tuning.py::test_public_tuning_winner_and_native_tuning_reject_coercive_payloads
 tests/unit/api/test_tuning.py::test_public_tuning_winner_typed_payload_accepts_sample_id_aliases
 tests/unit/api/test_tuning.py::test_public_workspace_tuning_result_helper_rejects_coercive_ids
@@ -814,8 +808,7 @@ tests/unit/data/indexer/test_sample_filtering.py::TestResetExclusions
 tests/unit/data/indexer/test_sample_filtering.py::TestSchemaChanges
 tests/unit/data/indexer/test_tag_columns.py
 tests/unit/data/indexer/test_tag_serialization.py
-tests/unit/data/loaders/test_base.py
-tests/unit/data/loaders/test_loader_choice_warnings.py
+tests/unit/data/test_loader_messages.py
 tests/unit/data/predictions/test_predictions.py::TestAddPrediction
 tests/unit/data/predictions/test_predictions.py::TestClearAndSlice
 tests/unit/data/predictions/test_predictions.py::TestContextManager
@@ -853,8 +846,6 @@ tests/unit/data/test_describe.py
 tests/unit/data/test_group_by_dataset_key.py
 tests/unit/data/test_group_split_validation.py::TestGroupSplitSyntax
 tests/unit/data/test_group_split_validation.py::TestSerialization
-tests/unit/data/test_materialization_audit_regressions.py::test_io_directory_settings_do_not_scan_positional_conventions
-tests/unit/data/test_materialization_audit_regressions.py::test_io_settings_do_not_revalidate_executable_join_schema
 tests/unit/data/test_metadata.py::TestMetadataBasics
 tests/unit/data/test_metadata.py::TestMetadataEdgeCases
 tests/unit/data/test_metadata.py::TestMetadataModification

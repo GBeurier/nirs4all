@@ -495,8 +495,8 @@ class TestDatasetGenerator:
 
     def _generate_config(self, spec: DatasetSpec, dataset_dir: Path) -> dict[str, Any]:
         """Generate YAML configuration for the dataset."""
-        # Use path relative to examples/ folder (where user typically runs from)
-        rel_path = f"sample_datasets/{spec.name}"
+        # The paths of a configuration are relative to its file
+        rel_path = f"../../sample_datasets/{spec.name}"
 
         config: dict[str, Any] = {
             "name": spec.name,

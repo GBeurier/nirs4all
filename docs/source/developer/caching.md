@@ -160,7 +160,6 @@ disabled in the historical runner.
 | Function | Description |
 |----------|-------------|
 | `estimate_dataset_bytes(dataset)` | Sum of numpy `nbytes` across all feature sources and targets |
-| `estimate_cache_entry_bytes(entry)` | numpy `nbytes` if available, `sys.getsizeof` fallback (no pickle) |
 | `get_process_rss_mb()` | Process RSS via `/proc/self/statm` (Linux) or `psutil` (macOS) |
 | `format_bytes(n)` | Human-readable: `"152.6 MB"`, `"1.2 GB"` |
 

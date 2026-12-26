@@ -1,7 +1,7 @@
 # Basic Regression Dataset Configuration
 #
 # Configuration for a typical NIR regression dataset.
-# Run from the root of the Python SDK checkout.
+# The paths are relative to this file.
 #
 # Usage:
 #   from nirs4all.data import DatasetConfigs
@@ -11,12 +11,12 @@
 name: example_regression
 
 # Training data paths
-train_x: examples/sample_data/regression/Xcal.csv.gz
-train_y: examples/sample_data/regression/Ycal.csv.gz
+train_x: ../../sample_data/regression/Xcal.csv.gz
+train_y: ../../sample_data/regression/Ycal.csv.gz
 
 # Retained test data paths
-test_x: examples/sample_data/regression/Xval.csv.gz
-test_y: examples/sample_data/regression/Yval.csv.gz
+test_x: ../../sample_data/regression/Xval.csv.gz
+test_y: ../../sample_data/regression/Yval.csv.gz
 
 # Task configuration
 task_type: regression

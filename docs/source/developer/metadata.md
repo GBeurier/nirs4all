@@ -59,7 +59,7 @@ dataset/
 - `Meta_train.csv`, `Metatest.csv`
 - `metadata_train.csv`, `metadata_test.csv`
 
-`nirs4all/data/parsers/folder_parser.py` has the complete list.
+`nirs4all-io` reads the folder and has the complete list.
 
 ```python
 from nirs4all.data import DatasetConfigs
@@ -464,14 +464,14 @@ Property returning list of metadata column names.
 
 ```python
 # Debug: Check what files were detected
-from nirs4all.data.config_parser import browse_folder
-config = browse_folder("path/to/folder")
-print(config.get('train_group'))  # Should show metadata file path
+import nirs4all_io
+for source in nirs4all_io.to_spec("path/to/folder")["sources"]:
+    print(source["role"], source["partition"], source["input"])
 ```
 
 ### Issue: Row count mismatch
 
-**Error:** `ValueError: Row count mismatch: X(100) Metadata(50)`
+**Error:** `ValueError: source 'train_m' (50 rows) is not row-aligned with 'train_x' (100 rows)`
 
 **Solution:** The metadata file must have one row per row of the X file.
 

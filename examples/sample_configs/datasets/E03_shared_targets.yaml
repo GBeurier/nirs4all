@@ -12,15 +12,15 @@ global_params:
   na_policy: remove_sample
 sources:
 - name: source1
-  train_x: sample_datasets/E03_shared_targets/source1_train.csv
-  test_x: sample_datasets/E03_shared_targets/source1_test.csv
+  train_x: ../../sample_datasets/E03_shared_targets/source1_train.csv
+  test_x: ../../sample_datasets/E03_shared_targets/source1_test.csv
 - name: source2
-  train_x: sample_datasets/E03_shared_targets/source2_train.csv
-  test_x: sample_datasets/E03_shared_targets/source2_test.csv
+  train_x: ../../sample_datasets/E03_shared_targets/source2_train.csv
+  test_x: ../../sample_datasets/E03_shared_targets/source2_test.csv
 shared_targets:
-- path: sample_datasets/E03_shared_targets/Y_train.csv
+- path: ../../sample_datasets/E03_shared_targets/Y_train.csv
   partition: train
-- path: sample_datasets/E03_shared_targets/Y_test.csv
+- path: ../../sample_datasets/E03_shared_targets/Y_test.csv
   partition: test
-train_group: sample_datasets/E03_shared_targets/metadata_train.csv
-test_group: sample_datasets/E03_shared_targets/metadata_test.csv
+train_group: ../../sample_datasets/E03_shared_targets/metadata_train.csv
+test_group: ../../sample_datasets/E03_shared_targets/metadata_test.csv

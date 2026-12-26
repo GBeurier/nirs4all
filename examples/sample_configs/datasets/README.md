@@ -70,7 +70,7 @@ These configurations check explicit refusals by the positional loader.
 | `D04_stratified_partition` | `partition.train: 70%`, `partition.stratify: target` | Stratified 70/30 split |
 | `D05_custom_folds` | `folds: [...]` | Predefined cross-validation fold assignments |
 
-For C02 and D01–D04 the loader rejects the top-level `partition` rule. Materialize the requested split first and supply separate train/test X and y files. Dropping the rule would risk training on test rows. For D05, load the separate files without `folds`, then attach the validated training indices with `dataset.set_folds()` or use a pipeline splitter.
+C02 and D01–D04 are refused: `partition` is not a key of a dataset. Dropping the rule would risk training on test rows. Give separate train and test files, or a `sources` table with `partitions: {by: column, column: ..., train_values: [...], test_values: [...]}`. A random split belongs to the pipeline. The folds of D05 become the folds of the dataset.
 
 ---
 
@@ -161,13 +161,13 @@ validated by relation-table smoke tests.
 
 ### Loading with nirs4all
 
-Run from `examples/` so that paths starting with `sample_datasets/` resolve correctly.
+The paths in a configuration are relative to the configuration file.
 
 ```python
 from nirs4all.data import DatasetConfigs
 
 # Load a specific config
-configs = DatasetConfigs("sample_configs/datasets/A01_csv_semicolon.yaml")
+configs = DatasetConfigs("examples/sample_configs/datasets/A01_csv_semicolon.yaml")
 dataset = configs.get_dataset_at(0)
 
 print(f"Samples: {dataset.num_samples}")
@@ -183,7 +183,7 @@ python -m examples.scripts.verify_test_datasets --verbose
 python -m pytest tests/unit/data/test_config_loading.py -k heterogeneous
 ```
 
-The verifier checks finite X and y values in both partitions, one target column, 48 training rows and 12 test rows (144 and 36 for E06), and 200 features (400 for F05). It reports the seven expected `ValueError` cases separately. An unexpected load or a different error fails verification. Only the four Category G relation contracts are skipped.
+The verifier checks finite X and y values in both partitions, one target column, 48 training rows and 12 test rows (144 and 36 for E06), and 200 features (400 for F05). It reports the six expected `ValueError` cases separately. An unexpected load or a different error fails verification. Only the four Category G relation contracts are skipped.
 
 To generate new A–F data without overwriting the checked-in fixtures, use a fresh output directory. Each dataset's random stream depends on its name and the seed. Older data generated with process-dependent seeds can differ from a fresh run.
 
@@ -195,4 +195,4 @@ python -m examples.scripts.verify_test_datasets --configs-dir "$output/sample_co
 
 ## Schema Reference
 
-See [DatasetConfigSchema](../../../nirs4all/data/schema/config.py) and the [positional loader](../../../nirs4all/data/loaders/loader.py).
+See the [configuration reference](../../../docs/source/reference/configuration.md). `nirs4all-io` reads the configuration and the files.

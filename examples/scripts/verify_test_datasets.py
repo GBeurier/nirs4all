@@ -1,8 +1,7 @@
 """
 Verification script for dataset configuration testing.
 
-Check the generated train/test matrices and the positional loader's explicit
-refusals. Category G has its own relation-table tests.
+Check the generated train/test matrices and the explicit refusals. Category G has its own relation-table tests.
 
 Usage:
     python -m examples.scripts.verify_test_datasets [--configs-dir PATH] [--verbose]
@@ -12,22 +11,20 @@ from __future__ import annotations
 
 import argparse
 import traceback
-from contextlib import chdir
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import yaml
 
-_PARTITION_REFUSAL = "Dataset-config partition rules are not supported by the positional loader"
+_PARTITION_REFUSAL = "unknown key 'partition'"
 _EXPECTED_REFUSALS = {
     "C02_combined_single": _PARTITION_REFUSAL,
     "D01_column_partition": _PARTITION_REFUSAL,
     "D02_percentage_partition": _PARTITION_REFUSAL,
     "D03_index_partition": _PARTITION_REFUSAL,
     "D04_stratified_partition": _PARTITION_REFUSAL,
-    "D05_custom_folds": "Dataset-config folds are not supported by the positional loader",
-    "F04_variations_separate": "variation_mode='separate' with multiple variations is not supported by DatasetConfigs",
+    "F04_variations_separate": "variation_mode 'separate' makes one dataset of each of the 2 variations",
 }
 
 
@@ -119,7 +116,7 @@ class DatasetVerifier:
                 result.success = True
                 result.skipped = True
                 result.warnings.append(
-                    "Experimental relation config, skipped by the positional loader verifier. "
+                    "Experimental relation config, skipped by this verifier. "
                     "See the relation-table tests in tests/unit/data/test_config_loading.py."
                 )
                 return result
@@ -127,13 +124,9 @@ class DatasetVerifier:
             # Step 2: Try to load the dataset
             from nirs4all.data import DatasetConfigs
 
-            # Generated paths start at the common root of sample_configs and sample_datasets.
-            config_path = config_path.resolve()
-            root = config_path.parents[2] if config_path.parent.parent.name == "sample_configs" else Path.cwd()
             refusal = _EXPECTED_REFUSALS.get(name)
             try:
-                with chdir(root):
-                    dataset = DatasetConfigs(str(config_path)).get_dataset_at(0)
+                dataset = DatasetConfigs(str(config_path)).get_dataset_at(0)
             except ValueError as exc:
                 if not refusal or not str(exc).startswith(refusal):
                     raise

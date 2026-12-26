@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from nirs4all.utils.memory import (
-    estimate_cache_entry_bytes,
     estimate_dataset_bytes,
     format_bytes,
     get_process_rss_mb,
@@ -53,40 +52,6 @@ class TestEstimateDatasetBytes:
 
         dataset = SpectroDataset("empty")
         assert estimate_dataset_bytes(dataset) == 0
-
-class TestEstimateCacheEntryBytes:
-    """Test estimate_cache_entry_bytes for various types."""
-
-    def test_numpy_array(self):
-        arr = np.zeros((100, 50), dtype=np.float32)
-        assert estimate_cache_entry_bytes(arr) == arr.nbytes
-
-    def test_tuple_of_arrays(self):
-        a = np.zeros((100, 50), dtype=np.float32)
-        b = np.zeros((100,), dtype=np.float64)
-        entry = (a, b)
-
-        assert estimate_cache_entry_bytes(entry) == a.nbytes + b.nbytes
-
-    def test_dataset(self):
-        from nirs4all.data.dataset import SpectroDataset
-
-        dataset = SpectroDataset("test")
-        data = np.random.rand(10, 20).astype(np.float32)
-        dataset.add_samples(data, {"partition": "train"})
-
-        result = estimate_cache_entry_bytes(dataset)
-        assert result == estimate_dataset_bytes(dataset)
-
-    def test_plain_object_uses_getsizeof(self):
-        result = estimate_cache_entry_bytes("hello world")
-        assert result > 0
-
-    def test_nested_list(self):
-        a = np.zeros((10, 5), dtype=np.float32)
-        entry = [a, [a, a]]
-        expected = a.nbytes + a.nbytes + a.nbytes
-        assert estimate_cache_entry_bytes(entry) == expected
 
 class TestGetProcessRssMb:
     """Test get_process_rss_mb returns a positive value."""

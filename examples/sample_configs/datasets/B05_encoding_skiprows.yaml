@@ -12,7 +12,7 @@ global_params:
   encoding: latin-1
   skiprows: 2
   na_policy: remove_sample
-train_x: sample_datasets/B05_encoding_skiprows/Xcal.csv
-train_y: sample_datasets/B05_encoding_skiprows/Ycal.csv
-test_x: sample_datasets/B05_encoding_skiprows/Xval.csv
-test_y: sample_datasets/B05_encoding_skiprows/Yval.csv
+train_x: ../../sample_datasets/B05_encoding_skiprows/Xcal.csv
+train_y: ../../sample_datasets/B05_encoding_skiprows/Ycal.csv
+test_x: ../../sample_datasets/B05_encoding_skiprows/Xval.csv
+test_y: ../../sample_datasets/B05_encoding_skiprows/Yval.csv

@@ -142,9 +142,9 @@ dataset = DatasetConfigs(
 | `na_policy` | str | `"auto"` | Missing value handling |
 | `target_column` | str | `None` | Target column name (combined files) |
 | `sheet_name` | str | first sheet | Excel sheet name |
-| `key` | str | first array | Array name in an `.npz` file |
-| `variable` | str | `X`, `data`, `spectra` or the first array | Variable name in a `.mat` file |
-| `member` | str | first CSV file | File name in an archive |
+| `key` | str | the only array | Array name in an `.npz` file. Required when it holds several |
+| `variable` | str | the only array | Variable name in a `.mat` file. Required when it holds several |
+| `member` | str | the only data file | File name in a `.zip`. Required when it holds several |
 
 #### Header Unit Options
 
@@ -152,7 +152,7 @@ dataset = DatasetConfigs(
 |-------|-------------|
 | `"nm"` | Wavelengths in nanometers |
 | `"cm-1"` | Wavenumbers in cm⁻¹ |
-| `"none"` | No header row. A first row of text or of evenly spaced numbers is still read as a header |
+| `"none"` | The column names have no unit |
 | `"text"` | Text labels (ignored) |
 | `"index"` | Numeric indices |
 

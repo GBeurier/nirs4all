@@ -162,10 +162,14 @@ models require independent inner folds and are refused on this route.
 | Format | Extensions | Notes |
 |--------|-----------|-------|
 | CSV | `.csv` | Most common; configurable delimiter |
-| Excel | `.xlsx`, `.xls` | Single sheet or specify sheet name |
-| MATLAB | `.mat` | Reads first array variable |
-| NumPy | `.npy`, `.npz` | Binary format, fast loading |
+| Excel | `.xlsx` | The first sheet, or the one that `sheet_name` names. Save an old `.xls` file as `.xlsx` |
+| MATLAB | `.mat` | Name the array with `variable` when the file holds several. Save with `-v7`: files of version 7.3 are refused |
+| NumPy | `.npy`, `.npz` | Name the array with `key` when an `.npz` file holds several |
 | Parquet | `.parquet` | Columnar format, efficient for large data |
+| Compressed | `.csv.gz`, `.zip` | Name the file with `member` when a `.zip` holds several |
+
+The paths in a JSON or YAML configuration are relative to that file. The paths in a Python
+dictionary are relative to the working directory.
 
 ### CSV Configuration
 
@@ -191,12 +195,11 @@ dataset = DatasetConfigs({
 })
 ```
 
-With a wrong setting, the cells are not read as numbers, and the run stops with
-`NA values detected and na_policy is 'abort'`. Two cases are common:
+A file that does not fit these settings is refused, and the message says what to declare:
 
-- the message names a long column such as `1000,1010,1020`: declare `"delimiter": ","`;
-- the message names your first band: declare `"decimal_separator": ","`. A column of
-  sample names among the spectra gives the same message. Move it to a metadata file.
+- `splits consistently on ","`: declare `"delimiter": ","`;
+- `text among the spectra` with a cell such as `5,1`: declare `"decimal_separator": ","`.
+  A column of sample names among the spectra gives the same message. Move it to a metadata file.
 
 ### Excel Configuration
 
@@ -244,7 +247,7 @@ dataset = DatasetConfigs({
 |---------------|-------------|-----------------|
 | `"nm"` | Wavelengths in nanometers | `900, 902, 904, ...` |
 | `"cm-1"` | Wavenumbers in cm⁻¹ | `4000, 3998, 3996, ...` |
-| `"none"` | No header row. A first row of text or of evenly spaced numbers is still read as a header | - |
+| `"none"` | The column names have no unit. Declare `has_header: false` when there is no header row | - |
 | `"text"` | Text labels (ignored) | `V1, V2, V3, ...` |
 | `"index"` | Numeric indices | `1, 2, 3, ...` |
 
@@ -679,7 +682,7 @@ dataset = DatasetConfigs({
     "train_x_params": {"has_header": False}
 })
 
-# Skip header row
+# Column names that are no wavelengths
 dataset = DatasetConfigs({
     "train_x": "spectra.csv",
     "train_x_params": {"header_unit": "none", "has_header": True}
