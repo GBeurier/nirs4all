@@ -7,9 +7,8 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import FittedModel, NativePipeline, RunResult, SklearnHost, load_model, recipe_makes_folds, run_pipelines, transfer
+from nirs4all_core import FittedModel, NativePipeline, RunResult, SklearnHost, load_model, run_pipelines, transfer
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from test_sklearn_host import RECORD, X, Y, predicted
 
@@ -67,7 +66,10 @@ def test_the_result_lists_its_models_and_its_rows_hold_their_run(tmp_path):
     assert len(folders) == 2 and all((folder / "model.n4a").is_file() for folder in folders)
 
 
-def test_a_recipe_says_whether_it_makes_its_folds():
-    host = SklearnHost()
-    assert recipe_makes_folds([KFold(3), Ridge()], host=host)
-    assert not recipe_makes_folds([StandardScaler(), Ridge()], host=host)
+def test_a_model_read_from_its_file_knows_its_training_dataset(tmp_path):
+    (made,) = run([Ridge(alpha=0.5)])
+    loaded = load_model(made.export(tmp_path / "run.n4a"), host=SklearnHost())
+    other = copy.deepcopy(RECORD)
+    other["dataset"]["y"]["values"][0] += 1.0
+    assert loaded.trained_on(RECORD)
+    assert not loaded.trained_on(other)

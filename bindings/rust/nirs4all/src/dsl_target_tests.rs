@@ -327,3 +327,68 @@ fn a_cut_target_gives_the_run_of_its_classes() {
     let error = refused(json!([cut, model]), &classes);
     assert!(error.contains("already has classes"), "{error}");
 }
+
+/// The points come once from the training rows, so the run is the one of the written points.
+#[test]
+fn points_learned_from_the_training_rows_give_the_run_of_the_written_points() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = shifted(None);
+    // The test rows are far from the others: with them, every point would be another one.
+    let tested = |row: usize| row % 5 == 4;
+    for row in everything().into_iter().filter(|row| tested(*row)) {
+        data["dataset"]["partitions"]["values"][row] = json!("test");
+        data["dataset"]["y"]["values"][row] = json!(1e3 + row as f64);
+        data["fold_ids"][row] = Value::Null;
+    }
+    let trained = everything().into_iter().filter(|row| !tested(*row));
+    let mut y = trained.map(|row| far(row, None)).collect::<Vec<_>>();
+    y.sort_by(f64::total_cmp);
+    let (low, high) = (y[0], y[y.len() - 1]);
+    let quantile = |share: f64| {
+        let place = share * (y.len() - 1) as f64;
+        let (below, part) = (place.floor(), place.fract());
+        let above = y[(below as usize + 1).min(y.len() - 1)];
+        y[below as usize] + part * (above - y[below as usize])
+    };
+    let cut = |class: &str, params: Value| {
+        let class = format!("n4m:preprocessing.resampling.{class}");
+        json!({"y_processing": {"class": class, "params": params}})
+    };
+    let model = json!({"model": {"class": "n4m:models.classification.pls_lda"}});
+    for (strategy, edges) in [
+        (
+            "uniform",
+            [1.0, 2.0].map(|bin| low + bin * (high - low) / 3.0),
+        ),
+        ("quantile", [1.0, 2.0].map(|bin| quantile(bin / 3.0))),
+    ] {
+        let learned = cut(
+            "kbins_discretizer",
+            json!({"n_bins": 3, "strategy": strategy}),
+        );
+        let written = cut("range_discretizer", json!({"edges": edges}));
+        let steps = json!([{"class": NORMALIZE}, learned, model]);
+        let record = run(steps.clone(), &data).unwrap();
+        let expected = run(json!([{"class": NORMALIZE}, written, model]), &data).unwrap();
+        assert_eq!(oof(&record), oof(&expected));
+        assert_eq!(predict_rows(&record, &NEW), predict_rows(&expected, &NEW));
+        assert_eq!(record["config"]["pipeline"]["dsl"], steps);
+        let notices = &record["results"]["manifest"]["run"]["notices"];
+        let told = notices.as_array().unwrap().iter().filter_map(Value::as_str);
+        let told = told.filter(|text| text.contains("learned the points of its cut"));
+        let [told] = told.collect::<Vec<_>>().try_into().unwrap();
+        let points = told.rsplit(": ").next().unwrap().split(", ");
+        let points = points.map(|point| point.parse::<f64>().unwrap());
+        for (point, edge) in points.zip(edges) {
+            assert!((point - edge).abs() < 1e-9, "{told}");
+        }
+    }
+    let onehot = cut(
+        "kbins_discretizer",
+        json!({"n_bins": 3, "encode": "onehot"}),
+    );
+    let error = run(json!([onehot, model]), &data).unwrap_err();
+    assert!(error.contains("write `encode: ordinal`"), "{error}");
+}

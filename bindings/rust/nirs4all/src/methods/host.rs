@@ -47,7 +47,8 @@ pub enum HostAction {
     /// Answers `operator`, or nothing when the host does not have it. With a role in the task,
     /// the host also makes the operator of this step with its parameters, or refuses them.
     Describe,
-    /// Answers `handle`, and `classes` for a classifier.
+    /// Answers `handle`, and `classes` for a classifier. With a `state`, only for an operator
+    /// with the capability `warm_start`: the fit starts from the weights of this fitted model.
     Fit,
     Transform,
     InverseTransform,
@@ -101,7 +102,7 @@ pub struct HostCall<'a> {
     pub task: &'a HostTask,
     pub handle: Option<u64>,
     pub rows: HostRows<'a>,
-    /// Block of bytes of `Load`.
+    /// Block of bytes of `Load`, or the start of a `Fit`.
     #[serde(skip)]
     pub state: Option<&'a [u8]>,
 }
@@ -158,7 +159,8 @@ pub struct HostAnswer {
     pub handle: Option<u64>,
     pub classes: Option<Vec<i64>>,
     pub folds: Vec<SplitFoldIndices>,
-    /// The answer of an optimiser.
+    /// The answer of an optimiser. For the `Fit` of a `discretizer`, the points of its cut
+    /// for each column.
     pub result: Option<Value>,
     /// What received `task.seed`: parameters, or a global generator of the library.
     pub seeded: Vec<String>,
@@ -209,14 +211,17 @@ pub struct HostOperator {
     /// `inverse_transform`, `column_aligned`, and `open_params` for an operator that reads
     /// parameters which it cannot list, so that a search may name any of them. `affine` says
     /// that a model, and `affine_transform` that a transformer, answers `x B + c`: an
-    /// explanation then reads its coefficients. `watched_training` asks for the rows that watch
-    /// a fit: its step takes `validation_split` and `patience`, and the default of the
-    /// parameter `validation_split` is the part of a fit without them. `reads_sources`: the
-    /// operator takes each source apart, in the form that it has. `stateless`: a fit learns
-    /// nothing from the rows.
+    /// explanation then reads its coefficients. `discretizer` says that a transformer answers
+    /// the number of an interval, so a `y_processing` step with it makes classes.
+    /// `watched_training` asks for the rows that watch a fit: its step takes
+    /// `validation_split` and `patience`, and the default of the parameter `validation_split`
+    /// is the part of a fit without them. `reads_sources`: the operator takes each source
+    /// apart, in the form that it has. `stateless`: a fit learns nothing from the rows.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
-    /// `required` or `optional`, for `y`, `sample_weight` and `groups`.
+    /// `required`, `optional` or `none`, for `x`, `y`, `sample_weight`, `groups` and
+    /// `metadata`. A filter that reads the metadata alone, with `none` for `x` and `y`,
+    /// removes its rows from the run before the folds.
     #[serde(default)]
     pub inputs: BTreeMap<String, String>,
     /// Every parameter. The type `any` leaves the value to the host.
@@ -417,15 +422,16 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
     params
 }
 
-/// Before any fit: the host of `reference` makes the operator of a step, or refuses its parameters.
-pub(crate) fn admit_operator(
+/// Before any fit: the host of `reference` makes the operator of a step and says what it
+/// reads, or refuses its parameters. None for an operator of Methods.
+pub(crate) fn describe_step(
     reference: &str,
     role: &'static str,
     params: &BTreeMap<String, Value>,
-) -> Result<(), String> {
+) -> Result<Option<HostOperator>, String> {
     let session = host_session();
     let Some(host) = session.as_ref().and_then(|session| session.host(reference)) else {
-        return Ok(());
+        return Ok(None);
     };
     let call = HostCall {
         action: HostAction::Describe,
@@ -442,7 +448,84 @@ pub(crate) fn admit_operator(
     let answer = host.call(&call);
     let refused =
         |error: HostError| format!("`{reference}` refuses its parameters: {}", error.message);
-    answer.map(drop).map_err(refused)
+    answer.map(|answer| answer.operator).map_err(refused)
+}
+
+/// An operator of a host that learns and answers before the folds, outside the graph.
+pub(crate) struct HostRun<'a> {
+    host: Arc<dyn Host>,
+    reference: &'a str,
+    params: &'a BTreeMap<String, Value>,
+    task: HostTask,
+    fitted: HostAnswer,
+}
+
+impl<'a> HostRun<'a> {
+    pub(crate) fn fit(
+        reference: &'a str,
+        role: &'static str,
+        params: &'a BTreeMap<String, Value>,
+        rows: HostRows<'_>,
+    ) -> Result<Self, String> {
+        let session = host_session();
+        let host = session.as_ref().and_then(|session| session.host(reference));
+        let host = host.ok_or_else(|| format!("`{reference}` needs the host of its language"))?;
+        let mut run = Self {
+            host: Arc::clone(host),
+            reference,
+            params,
+            task: HostTask {
+                role: Some(role),
+                seed: Some(0),
+                ..HostTask::default()
+            },
+            fitted: HostAnswer::default(),
+        };
+        run.fitted = run.call(HostAction::Fit, rows)?;
+        Ok(run)
+    }
+
+    fn call(&self, action: HostAction, rows: HostRows<'_>) -> Result<HostAnswer, String> {
+        let call = HostCall {
+            action,
+            operator: &self.reference[self.host.language().len() + 1..],
+            params: self.params,
+            task: &self.task,
+            handle: self.fitted.handle,
+            rows,
+            state: None,
+        };
+        let failed = |error: HostError| {
+            let reference = self.reference;
+            format!("`{reference}` failed in {action:?}: {}", error.message)
+        };
+        self.host.call(&call).map_err(failed)
+    }
+
+    /// The numbers that the fitted operator answers for these rows.
+    pub(crate) fn ask(
+        &self,
+        action: HostAction,
+        rows: HostRows<'_>,
+    ) -> Result<NumericMatrix, String> {
+        let values = self.call(action, rows)?.values;
+        let reference = self.reference;
+        values.ok_or_else(|| format!("the host of `{reference}` gave no answer to {action:?}"))
+    }
+
+    /// What the fit says of itself.
+    pub(crate) fn learned(&self) -> Option<&Value> {
+        self.fitted.result.as_ref()
+    }
+}
+
+impl Drop for HostRun<'_> {
+    fn drop(&mut self) {
+        if self.fitted.handle.is_some() {
+            // A host that stopped has no handle to free.
+            let _ = self.call(HostAction::Release, HostRows::default());
+        }
+    }
 }
 
 /// Before a prediction: refuse a fitted state whose operator this session does not have, and

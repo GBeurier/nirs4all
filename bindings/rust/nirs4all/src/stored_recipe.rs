@@ -7,10 +7,10 @@ use crate::methods_contracts::{
     NativePipelineStep, METHODS_ESTIMATOR_FIT_INPUTS_PARAM, READ_SOURCES,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
-use crate::pipeline_workflow::dsl_cut_target::{cut_targets, CUT};
+use crate::pipeline_workflow::dsl_cut_target::{cut_targets, CUT_POINTS};
 use crate::pipeline_workflow::dsl_pipeline::LEARNED_TASK;
 use crate::pipeline_workflow::dsl_task::{is_undeclared, write_task};
-use crate::pipeline_workflow::dsl_unplaced_rows::unplaced_rows;
+use crate::pipeline_workflow::dsl_unplaced_rows::{unplaced_rows, EXCLUDED_ROWS};
 use dag_ml_core::{
     BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, GraphSpec,
     TrainingDataIdentity, TrainingTask, DSL_TRAINING_RECIPE_METADATA_KEY,
@@ -123,13 +123,7 @@ impl StoredRecipe {
         campaign: &CampaignSpec,
         record: Cow<'a, Value>,
     ) -> ActionResult<Cow<'a, Value>> {
-        let Self::Dsl(recipe) = self else {
-            return Ok(record);
-        };
-        let recipe: DslTrainingRecipe =
-            serde_json::from_value(recipe.clone()).map_err(FacetRefusal::from)?;
-        let cut = recipe.host_needs()?.target;
-        let cut = cut.filter(|(_, operator)| operator["class"] == CUT);
+        let cut = campaign.metadata.get(CUT_POINTS);
         let task = campaign.metadata.get(LEARNED_TASK);
         let task = task.filter(|_| is_undeclared(&record));
         if cut.is_none() && task.is_none() {
@@ -145,8 +139,10 @@ impl StoredRecipe {
             };
             write_task(&mut record, task, &mut Vec::new()).map_err(refused)?;
         }
-        if let Some((_, operator)) = cut {
-            cut_targets(&mut record, &operator["params"]["edges"]).map_err(refused)?;
+        if let Some(points) = cut {
+            let points: Vec<_> =
+                serde_json::from_value(points.clone()).map_err(FacetRefusal::from)?;
+            cut_targets(&mut record, &points).map_err(refused)?;
         }
         Ok(Cow::Owned(record))
     }
@@ -198,7 +194,7 @@ impl StoredRecipe {
     /// The identities that training on `record` gives to these bindings.
     pub(crate) fn data_identities(
         &self,
-        graph: &GraphSpec,
+        (graph, campaign): (&GraphSpec, &CampaignSpec),
         bindings: &[&DataBinding],
         dataset: &DatasetPackage,
         record: &Value,
@@ -213,7 +209,12 @@ impl StoredRecipe {
                 let steps = self.fit_inputs(graph)?;
                 let dsl = &recipe["dsl"];
                 let recipe = serde_json::from_value(recipe.clone()).map_err(FacetRefusal::from)?;
-                let unplaced = unplaced_rows(record, &recipe, dsl);
+                let mut unplaced = unplaced_rows(record, &recipe, dsl);
+                if let Some(excluded) = campaign.metadata.get(EXCLUDED_ROWS) {
+                    let excluded: BTreeMap<_, _> =
+                        serde_json::from_value(excluded.clone()).map_err(FacetRefusal::from)?;
+                    unplaced.training.extend(excluded);
+                }
                 let classes = Some(dataset.task_type == "classification");
                 bind_reference_source(dataset, record, source_id, &steps, None)
                     .and_then(|operands| {

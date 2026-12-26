@@ -17,6 +17,7 @@ recipe:
     - auto_transfer_preproc:
         preprocessing_spec: [{class: "n4m:preprocessing.scaling.standard_scale"}, {class: "n4m:preprocessing.scatter.snv"}]
         n_components: 3
+        top_k: 1
     - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
 expect:
   outcome: run

@@ -117,6 +117,107 @@ fn a_step_prepares_each_source_alone() {
     assert_eq!(oof(&again), oof(&record));
 }
 
+/// `target_wavelengths` with one list for each source, against the interpolation by hand.
+#[test]
+fn a_list_of_wavelengths_for_each_source() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = two();
+    let mut by_hand = two();
+    // Halfway between two wavelengths is the mean of their columns.
+    let axes = [
+        (
+            "swir",
+            vec![1., 2., 3.],
+            vec![1.5, 2.5],
+            vec![(0, 1), (1, 2)],
+        ),
+        (
+            "nir",
+            vec![10., 20., 30., 40.],
+            vec![15., 40.],
+            vec![(0, 1), (3, 3)],
+        ),
+    ];
+    let mut lists = Vec::new();
+    for (index, (_, axis, wanted, pairs)) in axes.into_iter().enumerate() {
+        let source = &mut data["dataset"]["sources"][index];
+        source["axis_coordinates"] = json!({"wavelength": axis});
+        source["axis_units"] = json!({"wavelength": "nm"});
+        let array = &mut by_hand["dataset"]["sources"][index]["array"];
+        array["shape"] = json!([12, 2]);
+        for row in array["values"].as_array_mut().unwrap() {
+            let x = serde_json::from_value::<Vec<f64>>(row.clone()).unwrap();
+            let means = pairs.iter().map(|(a, b)| (x[*a] + x[*b]) / 2.);
+            *row = json!(means.collect::<Vec<_>>());
+        }
+        lists.push(json!(wanted));
+    }
+    let step = |lists: Value| {
+        json!({"class": "n4m:preprocessing.resampling.resampler",
+        "params": {"target_wavelengths": lists}})
+    };
+    let record = fit(json!([step(json!(lists)), ridge()]), &data).unwrap();
+    let expected = fit(json!([ridge()]), &by_hand).unwrap();
+    same(&record, &expected);
+    let asked = [ask(&record, &data), ask(&expected, &by_hand)].map(Result::unwrap);
+    let numbers = |value: &Value| serde_json::from_value::<Vec<Vec<f64>>>(value.clone()).unwrap();
+    for (a, b) in numbers(&asked[0]).iter().zip(numbers(&asked[1])) {
+        assert!((a[0] - b[0]).abs() < 1e-9, "{a:?} {b:?}");
+    }
+    let one = data_with_axis();
+    let plain = fit(json!([step(json!([1.5, 6.])), ridge()]), &one).unwrap();
+    same(
+        &fit(json!([step(json!([[1.5, 6.]])), ridge()]), &one).unwrap(),
+        &plain,
+    );
+    // A splitter that measures distances reads the columns that the step gives.
+    let split = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    let steps = |lists: Value| json!([step(lists), split, ridge()]);
+    let mut free = one.clone();
+    free["fold_ids"] = json!(vec![Value::Null; 12]);
+    same(
+        &fit(steps(json!([[1.5, 6.]])), &free).unwrap(),
+        &fit(steps(json!([1.5, 6.])), &free).unwrap(),
+    );
+    let merge = json!({"merge": {"sources": "concat"}});
+    for (steps, data, text) in [
+        (
+            steps(json!(lists)),
+            &data,
+            "the steps before it are no single chain",
+        ),
+        (
+            json!([step(json!([lists[0]])), ridge()]),
+            &data,
+            "has 1 lists, and the dataset has 2 sources",
+        ),
+        (
+            json!([merge, step(json!(lists)), ridge()]),
+            &data,
+            "reads all the sources joined",
+        ),
+        (
+            json!([step(json!(lists)), ridge()]),
+            &one,
+            "has 2 lists, and the dataset has one source",
+        ),
+    ] {
+        let error = fit(steps, data).unwrap_err();
+        assert!(error.contains(text), "{error}");
+    }
+}
+
+fn data_with_axis() -> Value {
+    let mut data = data();
+    let source = &mut data["dataset"]["sources"][0];
+    source["feature_names"] = Value::Null;
+    source["axis_coordinates"] = json!({"wavelength": [1, 2, 3, 4, 5, 6, 7]});
+    source["axis_units"] = json!({"wavelength": "nm"});
+    data
+}
+
 #[test]
 fn new_rows_need_the_sources_of_the_training() {
     if !crate::methods::test_runtime::available() {

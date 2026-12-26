@@ -92,6 +92,23 @@ impl Samples {
         )
     }
 
+    /// Where a run read the rows of the partition `val`: in its folds, or as its test rows.
+    fn place_validation(&mut self, result: &Value) {
+        let folds = items(&result["training_outcome"]["effective_plan"]["fold_set"]["folds"]);
+        let held = folds.iter();
+        let held: Vec<_> = held
+            .flat_map(|fold| strings(&fold["validation_sample_ids"]))
+            .collect();
+        let tested = self.partitions.iter().any(|part| part == "test");
+        for (id, part) in self.ids.iter().zip(&mut self.partitions) {
+            if part == "val" && held.contains(id) {
+                *part = "train".into();
+            } else if part == "val" && !held.is_empty() && !tested {
+                *part = "test".into();
+            }
+        }
+    }
+
     fn of(&self, rows: &[usize]) -> Vec<f64> {
         rows.iter().map(|row| self.values[*row]).collect()
     }
@@ -217,7 +234,8 @@ pub(super) fn spectra(record: &Value, options: &ChartOptions) -> Result<Chart> {
 }
 
 pub(super) fn folds(record: &Value, result: &Value) -> Result<Chart> {
-    let samples = read(record)?;
+    let mut samples = read(record)?;
+    samples.place_validation(result);
     let (folds, test) = (samples.folds(result), samples.rows(Some("test")));
     let (label, title) = match (folds.len(), test.is_empty()) {
         (0, _) => ("Data Split", "Distribution - Train/Test Split".into()),
@@ -276,7 +294,8 @@ pub(super) fn folds(record: &Value, result: &Value) -> Result<Chart> {
 }
 
 pub(super) fn targets(record: &Value, result: &Value) -> Result<Chart> {
-    let samples = read(record)?;
+    let mut samples = read(record)?;
+    samples.place_validation(result);
     let test = samples.of(&samples.rows(Some("test")));
     let mut parts: Vec<(String, &str)> = Vec::new();
     let mut sets: Vec<Vec<f64>> = Vec::new();

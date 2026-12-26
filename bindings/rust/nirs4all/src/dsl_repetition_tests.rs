@@ -301,6 +301,27 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
         .find(|s| s["kind"] == "points");
     assert_eq!(points.unwrap()["x"].as_array().unwrap().len(), 10);
 
+    // Two rows without a name are two samples, and the others keep theirs.
+    let mut missing = data.clone();
+    let mut named = data.clone();
+    for row in [0, 35] {
+        missing["dataset"]["metadata"]["leaf"][row] = Value::Null;
+        named["dataset"]["metadata"]["leaf"][row] = json!(format!("alone {row}"));
+    }
+    let [missing, named] = [&missing, &named].map(|data| run(by.clone(), data).unwrap());
+    let scores = |record: &Value| {
+        let rows = record["results"]["predictions"].as_array().unwrap().iter();
+        let rows = rows.filter(|row| row["fold_id"].as_str().unwrap().ends_with("_agg"));
+        rows.map(|row| row["scores"].clone()).collect::<Vec<_>>()
+    };
+    assert!(!scores(&missing).is_empty());
+    assert_eq!(scores(&missing), scores(&named));
+    let told = missing["results"]["manifest"]["run"]["warnings"].to_string();
+    assert!(
+        told.contains("2 of 36 rows have no value in `leaf`"),
+        "{told}"
+    );
+
     let refused = |aggregate: Value, text: &str| {
         let mut data = data.clone();
         data["dataset"]["metadata"]["note"] = json!(vec![Value::Null; 36]);

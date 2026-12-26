@@ -65,7 +65,8 @@ struct Options {
     depth: usize,
     /// Number of the best candidates that make these chains.
     keep: usize,
-    /// Number of chains given to the recipe.
+    /// Number of chains given to the recipe. The measures of the spectra can prefer steps that
+    /// remove the signal of the target; the folds see it, so they compare three by default.
     top_k: usize,
     /// Give the `top_k` chains together, side by side, in place of comparing them.
     merge: bool,
@@ -79,7 +80,7 @@ impl Default for Options {
             preprocessing_spec: None,
             depth: 1,
             keep: 5,
-            top_k: 1,
+            top_k: 3,
             merge: false,
             n_components: 10,
             weights: Weights::default(),

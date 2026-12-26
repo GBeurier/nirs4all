@@ -144,11 +144,14 @@ class SklearnHost:
         if action in ("ask_trial", "report_trial", "tell_trial"):
             return json.dumps({"result": getattr(fitted, action.removesuffix("_trial"))(**call["params"])}), None
         if action == "describe":
+            described = self._describe(name)
             if call["task"]["role"] is not None:  # The operator of a step, before any fit.
                 made = self._make(name, call["params"])
                 if hasattr(made, "_parameter_constraints"):
                     made._validate_params()
-            return json.dumps({"operator": self._describe(name)}), None
+                if getattr(made, "reads_metadata_only", False):
+                    described = {**described, "inputs": {"x": "none", "y": "none", "metadata": "required"}}
+            return json.dumps({"operator": described}), None
         if action == "release":
             self._fitted.pop(call["handle"], None)
             return "{}", None
@@ -169,6 +172,7 @@ class SklearnHost:
                 folds = [{"train": np.asarray(train).tolist(), "validation": np.asarray(test).tolist()} for train, test in splits]
             elif action == "fit":
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
+                fitted = fitted if state is None else self._continued(fitted, state)
                 y = y.astype(int) if classifies else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
                 known = {}
@@ -191,6 +195,10 @@ class SklearnHost:
         block = block.reshape(len(block), -1)
         return json.dumps({"shape": block.shape, "seeded": seeded}), block.tobytes()
 
+    def _continued(self, made: Any, state: bytes) -> Any:
+        """The operator `made`, whose fit starts from the weights of a fitted model."""
+        return pickle.loads(state).set_params(**{**made.get_params(deep=False), "warm_start": True})
+
     def _keep(self, fitted: Any, seeded: list[str], classifies: bool) -> tuple[str, None]:
         import numpy as np
 
@@ -200,7 +208,8 @@ class SklearnHost:
         known = getattr(fitted, "classes_", None) if classifies else None
         several = known is None or any(np.ndim(label) for label in known)
         classes = None if several else [int(label) for label in known]
-        return json.dumps({"handle": handle, "classes": classes, "seeded": seeded}), None
+        points = [[float(point) for point in edges[1:-1]] for edges in getattr(fitted, "bin_edges_", ())]
+        return json.dumps({"handle": handle, "classes": classes, "seeded": seeded, "result": points or None}), None
 
     def _find(self, name: str) -> Any:
         """The object or the class of a reference, or None."""
@@ -233,6 +242,10 @@ class SklearnHost:
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
         capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
+        # A target that it cuts has classes, with the same points in every fold.
+        capabilities += ["discretizer"] if "KBinsDiscretizer" in bases else []
+        # Their `warm_start` goes on from the weights of the last fit.
+        capabilities += ["warm_start"] if bases & {"BaseSGD", "BaseMultilayerPerceptron"} else []
         capabilities += ["affine"] if role == "regressor" and bases & {"LinearModel", "_PLS"} else []
         if role == "splitter":
             inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
@@ -372,9 +385,11 @@ def _role(operator: Any) -> str | None:
     from sklearn.base import is_classifier, is_regressor
 
     cls = operator if isinstance(operator, type) else type(operator)
+    # An object without a base class of scikit-learn has no tags, and scikit-learn stops on it.
+    says = cls is not operator and (hasattr(operator, "__sklearn_tags__") or hasattr(operator, "_estimator_type"))
     for role, declares in (("classifier", is_classifier), ("regressor", is_regressor)):
         known = any(base.__name__ == f"{role.capitalize()}Mixin" for base in cls.__mro__) or getattr(cls, "_estimator_type", None) == role
-        if known or (cls is not operator and declares(operator)):
+        if known or (says and declares(operator)):
             return role
     return "model"
 

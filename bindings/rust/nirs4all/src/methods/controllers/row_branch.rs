@@ -194,6 +194,12 @@ impl SharedState {
         self.row_branch(task).is_some()
     }
 
+    /// Whether a branch of the run separates the rows by the marks of a filter.
+    fn reads_marks(&self) -> bool {
+        let mut branches = self.row_branches.iter().flat_map(BTreeMap::values);
+        branches.any(|branch| matches!(branch.key, RowKey::Kept(_)))
+    }
+
     /// The labels of the current rows.
     pub(super) fn row_labels(&self) -> Result<Arc<RowLabels>> {
         let labels = self.row_labels.read();
@@ -392,7 +398,9 @@ impl MethodsEstimatorController {
         if self.shared.row_branches.is_none() {
             return Err(invalid("needs the signed graph of its run".into()));
         }
-        let marks_new_rows = self.id.as_str() == N4M_TAG_CONTROLLERS[0];
+        let stores = self.id.as_str() == N4M_TAG_CONTROLLERS[0];
+        // Without a branch that reads its marks, a tag only counts the training rows.
+        let marks_new_rows = stores && self.shared.reads_marks();
         let context = Context::new().map_err(|error| native_error("context_create", error))?;
         let mut artifact = None;
         let mut metrics = BTreeMap::new();
@@ -400,9 +408,12 @@ impl MethodsEstimatorController {
         let mut scores = Scores::default();
         let estimator = match task.phase {
             Phase::FitCv | Phase::Refit => {
-                let estimator =
+                let mut estimator =
                     method.fit(&context, &features.fit, &features.layout, task.into())?;
-                if task.phase == Phase::Refit && marks_new_rows {
+                if !marks_new_rows {
+                    estimator.leave_unread();
+                }
+                if task.phase == Phase::Refit && stores {
                     artifact = Some(self.refit_artifact(task, &context, &estimator, method)?);
                 }
                 Some(estimator)

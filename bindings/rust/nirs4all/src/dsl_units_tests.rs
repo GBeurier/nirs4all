@@ -274,3 +274,35 @@ fn copies_give_a_unit_no_more_weight() {
     let error = run_with(copies(json!({"balance": "y"})), &data(), json!({})).unwrap_err();
     assert!(error.contains("`balance`"), "{error}");
 }
+
+/// The quartiles of the six training units 1, 2, 3.5, 4.5, 6, 7 and those of their twelve rows.
+#[test]
+fn a_cut_of_the_target_learns_its_points_from_the_units() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let _runtime = crate::methods::configure_methods_runtime_for_source(&library()).unwrap();
+    let manifest = n4m::roles::manifest_json().unwrap();
+    let manifest = crate::methods::N4mManifest::from_json(&manifest).unwrap();
+    let step = json!({"params": {"n_bins": 4, "strategy": "quantile"}});
+    let bins = json!({"class": "n4m:preprocessing.resampling.kbins_discretizer"});
+    let cut = dsl_cut_target::Cut::of(&step, &bins, &manifest).unwrap();
+    let mut data = data();
+    for (once, expected) in [(true, [2.375, 4.0, 5.625]), (false, [2.0, 4.0, 6.25])] {
+        let (points, told) = cut.points(&data, &BTreeMap::new(), once).unwrap();
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0].len(), 3);
+        for (point, expected) in points[0].iter().zip(expected) {
+            assert!((point - expected).abs() < 1e-12, "{points:?}");
+        }
+        let count = if once {
+            "6 training units"
+        } else {
+            "12 training rows"
+        };
+        assert!(told.unwrap().contains(count));
+    }
+    data["dataset"]["y"]["values"][1] = json!(9.0);
+    let error = cut.points(&data, &BTreeMap::new(), true).unwrap_err();
+    assert!(error.contains("`b` have two targets"), "{error}");
+}

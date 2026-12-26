@@ -135,6 +135,15 @@ fn expected_partition(data: &Value, spec: &Value, anchor: &Value) -> Partition {
                 .map(|(index, rows)| (format!("anchor.{index}"), strings(rows).into_iter().collect()))
                 .collect();
         }
+        // The rows of the partition `val` are the only fold.
+        Some("validation") => {
+            let parts = strings(&data["dataset"]["partitions"]["values"]);
+            let rows = strings(&data["dataset"]["sample_ids"]).into_iter().zip(parts);
+            let held: BTreeSet<String> = rows.filter(|(_, part)| part == "val").map(|(id, _)| id).collect();
+            part.excluded.retain(|id| !held.contains(id));
+            part.train.extend(held.iter().cloned());
+            part.folds = BTreeMap::from([("fold0".to_owned(), held)]);
+        }
         // A fold list by sample ID. A row that no fold names must not be fitted.
         Some("listed") => {
             for fold in data["listed_folds"].as_array().into_iter().flatten() {

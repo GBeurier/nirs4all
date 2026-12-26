@@ -2,13 +2,15 @@
 //! Numerics, execution, leakage validation and portable state belong upstream.
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_aggregation.rs"]
-mod dsl_aggregation;
+pub(crate) mod dsl_aggregation;
 #[path = "dsl_cut_target.rs"]
 pub(crate) mod dsl_cut_target;
 #[path = "dsl_fold_file.rs"]
 mod dsl_fold_file;
 #[path = "dsl_groups.rs"]
 mod dsl_groups;
+#[path = "dsl_metadata_filter.rs"]
+mod dsl_metadata_filter;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
@@ -28,6 +30,8 @@ mod dsl_transfer;
 mod dsl_units;
 #[path = "dsl_unplaced_rows.rs"]
 pub(crate) mod dsl_unplaced_rows;
+#[path = "dsl_validation_rows.rs"]
+mod dsl_validation_rows;
 #[path = "fitted_pipeline.rs"]
 mod fitted_pipeline;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,8 +41,8 @@ mod pipeline_explain;
 mod pipeline_result;
 #[path = "stack_recipe.rs"]
 mod stack_recipe;
-#[cfg(not(target_arch = "wasm32"))]
-pub use dsl_pipeline::makes_folds;
+#[path = "training_dataset.rs"]
+mod training_dataset;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
@@ -48,6 +52,7 @@ pub use pipeline_result::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
+pub use training_dataset::trained_on;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

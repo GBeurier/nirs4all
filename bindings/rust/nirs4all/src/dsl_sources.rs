@@ -1,6 +1,7 @@
 //! The sources of a DSL pipeline. IO joins them by sample into one matrix; DAG-ML lets each
 //! step read its source alone, and the model file keeps the schema of each one.
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use dag_ml_core::NumericMatrix;
@@ -10,6 +11,7 @@ use serde_json::{json, Value};
 
 use super::dsl_repetitions::one_row_per_sample;
 use crate::methods::SourceColumns;
+use crate::methods_contracts::N4mManifestMethod;
 
 /// The one source of the joined matrix.
 pub(crate) const JOINED: &str = "native_features";
@@ -83,6 +85,42 @@ impl<'a> Features<'a> {
             warnings: incomplete(sources),
         })
     }
+}
+
+/// A parameter of the method that is a list of numbers can have one list for each source, as the
+/// wavelengths of a resampler: the step keeps the list of the source that it reads.
+pub(super) fn take_own_lists(
+    method: &N4mManifestMethod,
+    params: &mut BTreeMap<String, Value>,
+    source: Option<(usize, usize)>,
+) -> Result<(), String> {
+    for (name, value) in params {
+        let kind = method.param(name).map(|param| param.param_type.as_str());
+        let lists = match (kind, &*value) {
+            (Some("double_array" | "int_array"), Value::Array(lists)) => lists,
+            _ => continue,
+        };
+        if lists.is_empty() || !lists.iter().all(Value::is_array) {
+            continue;
+        }
+        let refused = match source {
+            Some((index, count)) if count == lists.len() => {
+                *value = lists[index].clone();
+                continue;
+            }
+            Some((_, 1)) => "the dataset has one source: write one list".to_string(),
+            Some((_, count)) => {
+                format!("the dataset has {count} sources: write one list for each one, or one for all")
+            }
+            None => "the step reads all the sources joined: write one list, or put the step before the merge of the sources".into(),
+        };
+        return Err(format!(
+            "`{name}` of `{}` has {} lists, and {refused}",
+            method.method_id,
+            lists.len()
+        ));
+    }
+    Ok(())
 }
 
 /// All the sources as one matrix, [`JOINED`]. A source alone keeps its name.

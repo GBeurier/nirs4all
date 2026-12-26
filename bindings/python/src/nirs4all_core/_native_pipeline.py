@@ -174,6 +174,11 @@ class NativePipeline:
             _invoke(cli or self._cli, f"pipeline-{what}", record, methods_library=library, run_id=run_id)
         )
 
+    def trained_on(self, dataset: Any) -> bool:
+        """Whether this run trained on `dataset`: the same samples, names, values and partitions."""
+        request = {"model": self._record, "dataset": _record(dataset)}
+        return bool(_invoke(self._cli, "pipeline-trained-on", request)["trained_on"])
+
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
         config = self.config
         # Release 1.10 wrote this schema, and its recipes can leave out a former default.
@@ -230,14 +235,6 @@ class NativePipeline:
         return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path, host)
 
 
-def recipe_makes_folds(pipeline: Any, *, methods_library_path: str | Path | None = None, host: Any = None) -> bool:
-    """Whether a recipe has a splitter, at any place. It wins over the folds of a dataset."""
-    from ._native import recipe_makes_folds as makes_folds
-
-    hosts = _hosts(host)
-    return bool(makes_folds(json.dumps(_recipe(pipeline, hosts)), _library(methods_library_path), hosts))
-
-
 def run_pipelines(
     datasets: Sequence[Mapping[str, Any]],
     pipelines: Sequence[Any],
@@ -251,12 +248,13 @@ def run_pipelines(
     workspace: str | Path | None = None,
     results_path: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
+    trials: Callable[[dict[str, Any]], object] | None = None,
 ) -> list[NativePipeline]:
     """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
 
     An item of ``datasets`` has a ``dataset``, and optional ``operands`` and ``folds``, as
     `run_pipeline` takes them. The answer has the runs of the first dataset first.
-    ``n_jobs``, ``checkpoint``, ``workspace`` and ``progress`` are those of `run_pipeline`.
+    ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
     ``results_path`` names a folder that gets one experiment for each run, with its scores, its
     predictions and its model: see `open_experiment`.
@@ -283,7 +281,7 @@ def run_pipelines(
         return {"matrix": len(matrices) - 1}
 
     text = json.dumps(request, default=named)
-    record = json.loads(run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices))
+    record = json.loads(run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices, trials))
     return [NativePipeline._of(run, library, hosts) for run in record["runs"]]
 
 
@@ -328,6 +326,7 @@ def run_pipeline(
     checkpoint: str | Path | None = None,
     workspace: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
+    trials: Callable[[dict[str, Any]], object] | None = None,
     _retrain_of: Mapping[str, Any] | None = None,
 ) -> NativePipeline:
     """Compile a live-catalog native recipe, execute CV/OOF selection and refit.
@@ -386,6 +385,10 @@ def run_pipeline(
     ``progress`` is a function that receives each finished
     task as a dictionary: ``node_id``, ``phase``, ``variant_id``, ``fold_id``,
     ``folds_done`` and ``folds_total``. An error that it raises stops the run, as Ctrl-C does.
+
+    ``trials`` is a function that receives the finished trials of ``tuning`` after each new
+    one, as the content of the file ``search_checkpoint``: ``trials`` lists them. An error that
+    it raises stops the search between two trials.
     """
     if (pipeline is None) == (stack is None):
         raise ValueError("Provide exactly one pipeline or stack recipe")
@@ -407,11 +410,11 @@ def run_pipeline(
         request["aggregate"] = dict(aggregate)
     if _retrain_of is not None:
         request["retrain_of"] = _retrain_of
-    if hosts or progress is not None:
+    if hosts or progress is not None or trials is not None:
         from ._native import run_pipeline_json
 
         run_id = run_id or "run:pipeline:" + uuid4().hex
-        record = json.loads(run_pipeline_json(json.dumps(request), source_id or "", library, run_id, hosts, progress))
+        record = json.loads(run_pipeline_json(json.dumps(request), source_id or "", library, run_id, hosts, progress, [], trials))
         return NativePipeline._of(record, library, hosts, cli)
     record = _invoke(
         cli,

@@ -37,10 +37,13 @@ pub(crate) fn apply_steps(
             seed: Some(dag_ml_core::DEFAULT_ROOT_SEED),
         };
         let state = match HostNode::new(&method.info, &params, task)? {
-            Some(host) => host.fit(HostRows {
-                x: Some(&rows[0]),
-                ..HostRows::default()
-            })?,
+            Some(host) => {
+                let rows = HostRows {
+                    x: Some(&rows[0]),
+                    ..HostRows::default()
+                };
+                host.fit(rows, None)?
+            }
             None => {
                 let mut estimator = method.estimator(&context)?;
                 let inputs = FitInputs::new(matrix(&rows[0])?);

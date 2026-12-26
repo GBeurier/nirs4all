@@ -333,7 +333,7 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
 ### Steps for the spectra of another instrument
 
 The training rows come from one instrument and the test rows from another one.
-`auto_transfer_preproc` compares candidate steps, and the best one takes its place:
+`auto_transfer_preproc` compares candidate steps, and the best ones take its place:
 
 ```yaml
 pipeline:
@@ -341,7 +341,7 @@ pipeline:
       preprocessing_spec:
         - {class: "n4m:preprocessing.scatter.snv"}
         - [{class: "n4m:preprocessing.scatter.msc"}, {class: "n4m:preprocessing.scaling.standard_scale"}]
-      top_k: 1
+      top_k: 3
   - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 5}}}
 ```
 
@@ -349,7 +349,7 @@ pipeline:
 | --- | --- | --- |
 | `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator |
 | `depth`, `keep` | 1, 5 | `depth: 2` also compares chains of two of the `keep` best candidates |
-| `top_k` | 1 | The number of chains that go to the recipe. With 2 or more, its folds compare them |
+| `top_k` | 3 | The number of chains that go to the recipe, whose folds compare them. The folds see the errors of the model, and the measures of the spectra do not. With 1, the best chain runs alone |
 | `merge` | `false` | Give these `top_k` chains side by side to one model, in place of comparing them |
 | `n_components` | 10 | The principal components of the measures |
 | `weights` | `centroid` 0.4, `covariance` 0.3, `spread` 0.2, `evr` 0.1 | The part of each measure in the rank |
@@ -787,6 +787,7 @@ one plant with one to seven scans. Each unit then counts once, without another s
 
 - In a fit, the n rows of a unit that enter this fit weigh 1/n each. Every step that learns
   from the rows gets these weights as its `sample_weight`.
+- A cut of the target in `y_processing` learns its points from one target for each unit.
 - A score takes the mean prediction of each unit first, or the majority class, and then one
   error for each unit. This holds for the folds, their averages, the test rows, the
   selection and the search.
@@ -818,6 +819,23 @@ To train on the rows as they are and read the scores by sample, give `aggregate`
 with one prediction for each sample: its `fold_id` ends in `_agg`, and `aggregation` gives the
 level, the method and the number of rows of each sample. The selection still reads the scores
 by row. Python, Node and the browser have the option `aggregate`, and Octave `'aggregate'`.
+
+## Which rows validate
+
+A dataset can declare folds, in `fold_ids` or `folds`, and keep rows for the validation, with the
+partition `val`. A DSL recipe can have a splitter. The first of these that a run has decides:
+
+1. The splitter. The rows `val` are then test rows when the dataset has no other, and take no part
+   in the run when it has some.
+2. The rows `val`. They are one fold, and the final model does not learn from them.
+3. The folds of the dataset.
+
+A warning gives the number of folds, and of rows `val`, that a run does not use. Each recipe of a
+run is read apart. A recipe with `steps` and `candidates` reads no row of the partition `val`.
+
+A run keeps the content identity of its dataset, also in the model file. The command
+`pipeline-trained-on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether a
+dataset is the one that trained a model: the same samples, names, values, targets and partitions.
 
 ## Folds as a list
 
@@ -861,8 +879,7 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
   training row of the dataset, and a fold that separates rows of one group,
   independent unit or origin.
 - A stack takes its folds from `fold_ids` and needs at least two.
-- The folds have one source. Core refuses `folds` together with `fold_ids`, with a
-  splitter or with a stack.
+- Core refuses `folds` together with `fold_ids` or with a stack.
 - `retrain` does not take or repeat a fold list. Call `run_pipeline` with the new
   dataset and its folds.
 

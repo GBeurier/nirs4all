@@ -115,11 +115,13 @@ pub(crate) fn run_with<T: Send>(
 }
 
 /// As `run_with`, for a run that `progress` follows. An error of `progress` and a signal,
-/// such as Ctrl-C, stop the run, and the caller receives them.
+/// such as Ctrl-C, stop the run, and the caller receives them. `trials` receives all the finished
+/// trials of a search after each new one.
 pub(crate) fn run_watched<T: Send>(
     py: Python<'_>,
     hosts: Vec<Bound<'_, PyAny>>,
     progress: Option<Py<PyAny>>,
+    trials: Option<Py<PyAny>>,
     workflow: impl FnOnce() -> Result<T, RunError> + Send,
 ) -> PyResult<T> {
     let raised = Arc::new(Mutex::new(None::<PyErr>));
@@ -129,7 +131,8 @@ pub(crate) fn run_watched<T: Send>(
             raised.get_or_insert(error);
         }
     };
-    let (told, asked) = (Arc::clone(&raised), Arc::clone(&raised));
+    let (told, tried) = (Arc::clone(&raised), Arc::clone(&raised));
+    let asked = Arc::clone(&raised);
     let watcher = RunWatcher {
         on_task: Arc::new(move |event: &RunEvent<'_>| {
             let Some(progress) = &progress else {
@@ -140,6 +143,16 @@ pub(crate) fn run_watched<T: Send>(
                 progress.bind(py).call1((event,)).map(drop)
             };
             keep(&told, Python::attach(call));
+        }),
+        on_trial: Arc::new(move |found| {
+            let Some(trials) = &trials else {
+                return;
+            };
+            let call = |py: Python<'_>| {
+                let found = pythonize::pythonize(py, found)?;
+                trials.bind(py).call1((found,)).map(drop)
+            };
+            keep(&tried, Python::attach(call));
         }),
         stop: Arc::new(move || {
             keep(&asked, Python::attach(|py| py.check_signals()));

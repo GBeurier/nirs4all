@@ -53,11 +53,12 @@ impl NodeMethod {
         weights: Option<Vec<f64>>,
     ) -> Result<Fitted> {
         if let Some(host) = &self.host {
-            return host.fit(HostRows {
+            let rows = HostRows {
                 x: Some(y),
                 sample_weight: weights,
                 ..HostRows::default()
-            });
+            };
+            return host.fit(rows, None);
         }
         let mut estimator = self.estimator(context)?;
         let mut inputs = FitInputs::new(matrix(y)?);
