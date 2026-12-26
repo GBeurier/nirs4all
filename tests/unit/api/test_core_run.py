@@ -265,6 +265,18 @@ def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
         core_run.recipe_of(core_run.read_recipe(write({"steps": steps, "pipeline": steps})), PythonHost())
 
 
+def test_a_run_changes_neither_the_arrays_nor_the_operators_of_the_user():
+    """Also with steps that write on their input."""
+    spectra, targets = X.copy(), Y.copy()
+    steps = [KFold(3), StandardScaler(copy=False), {"y_processing": StandardScaler(copy=False)}, Ridge()]
+    given = list(steps)
+    nirs4all.run(steps, (spectra, targets), save_artifacts=False)
+    np.testing.assert_array_equal(spectra, X)
+    np.testing.assert_array_equal(targets, Y)
+    assert steps == given
+    assert not any(hasattr(operator, name) for operator, name in ((steps[1], "scale_"), (steps[2]["y_processing"], "scale_"), (steps[3], "coef_")))
+
+
 def test_the_group_of_an_io_specification_reaches_core():
     """Without it, a splitter by group had no groups, and `KFold` separated them without a word."""
     data = dataset(batch=[f"b{row // 3}" for row in range(30)])
