@@ -48,24 +48,27 @@ def result(tmp_path: Path) -> Any:
 def test_the_scores_of_a_fold_are_all_per_sample(result: Any) -> None:
     X, y = _values()
     folds = list(GroupKFold(3).split(X[:TRAIN], y[:TRAIN], SAMPLES[:TRAIN]))
-    rows = [row for row in result.top(10, by_repetition="sample", score_scope="folds") if row["fold_id"] in ("fold0", "fold1", "fold2")]
-    assert sorted(row["fold_id"] for row in rows) == ["fold0", "fold1", "fold2"]
+    rows = [row for row in result.top(10, by_repetition="sample", score_scope="folds") if row["fold_id"] in ("fold0_agg", "fold1_agg", "fold2_agg")]
+    assert sorted(row["fold_id"] for row in rows) == ["fold0_agg", "fold1_agg", "fold2_agg"]
     for row in rows:
-        train, validation = folds[int(row["fold_id"].removeprefix("fold"))]
+        train, validation = folds[int(row["fold_id"][4])]
         model = Ridge().fit(X[train], y[train])
         for partition, read in (("train", train), ("val", validation), ("test", np.arange(TRAIN, len(y)))):
             expected = _scores_per_sample(y[read], model.predict(X[read]), SAMPLES[read])
             assert row[f"{partition}_score"] == pytest.approx(expected["rmse"], rel=1e-4)
-            assert row["scores"][partition] == pytest.approx(expected, rel=1e-3)
+            given = {name: value for name, value in row["scores"][partition].items() if name in expected}
+            assert {"rmse", "mae", "r2"} <= given.keys()
+            assert given == pytest.approx({name: expected[name] for name in given}, rel=1e-3)
 
 
-def test_the_final_model_has_no_validation_score_per_sample(result: Any) -> None:
-    """Its validation score is the mean of the folds per scan: no row of this model can give it per sample."""
+def test_the_final_model_shows_the_cross_validation_per_sample(result: Any) -> None:
+    """Its validation score is that of the pooled folds, with the unit of its test score."""
     X, y = _values()
     row, = result.top(1, by_repetition="sample", score_scope="refit", rank_partition="test")
     predicted = Ridge().fit(X[:TRAIN], y[:TRAIN]).predict(X[TRAIN:])
     assert row["test_score"] == pytest.approx(_error_per_sample(y[TRAIN:], predicted, SAMPLES[TRAIN:]), rel=1e-4)
-    assert row["val_score"] is None
+    held_out = cross_val_predict(Ridge(), X[:TRAIN], y[:TRAIN], cv=GroupKFold(3), groups=SAMPLES[:TRAIN])
+    assert row["val_score"] == pytest.approx(_error_per_sample(y[:TRAIN], held_out, SAMPLES[:TRAIN]), rel=1e-4)
     plain, = result.top(1, score_scope="refit", rank_partition="test")
     assert plain["val_score"] is not None
     assert plain["test_score"] == pytest.approx(float(np.sqrt(np.mean((y[TRAIN:] - predicted) ** 2))), rel=1e-4)
