@@ -215,10 +215,14 @@ def test_a_single_chain_reads_the_declared_column(steps):
     assert np.abs(fitted[0] - fitted[1]).max() > 1e-3
 
 
-def test_a_scikit_learn_model_without_a_splitter_refuses_a_declared_column():
+def test_a_scikit_learn_model_reads_the_declared_column():
     x, y = _data()
-    with pytest.raises(ValueError, match="fit_inputs requires a Methods node"):
-        nirs4all.run([_weighted(Ridge())], {"X": x, "y": y, "metadata": {"w": np.arange(1.0, 61)}}, verbose=0, save_charts=False)
+    x = x.astype(float)  # Core fits in 64 bits.
+    weights, held = np.arange(1.0, 61), np.empty(60)
+    for fit, rows in KFold(3).split(x):
+        held[rows] = Ridge().fit(x[fit], y[fit], sample_weight=weights[fit]).predict(x[rows])
+    result = nirs4all.run([KFold(3), _weighted(Ridge())], {"X": x, "y": y, "metadata": {"w": weights}}, verbose=0, save_charts=False)
+    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held - y) ** 2)), rel=1e-6)
 
 
 @pytest.mark.parametrize("second", [roles.Ridge(alpha=1.0), Ridge(alpha=1.0)], ids=["n4m", "scikit-learn"])
