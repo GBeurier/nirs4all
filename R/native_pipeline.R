@@ -48,11 +48,12 @@
 .nirs4all_pipeline_record <- function(value) structure(value, class = "nirs4all_native_json")
 
 #' Run a catalog-native pipeline with CV, OOF selection and full refit
-nirs4all_run_pipeline <- function(dataset, pipeline, source_id = "spectra",
+nirs4all_run_pipeline <- function(dataset, pipeline, source_id = NULL,
     methods_library = Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH")),
     run_id = paste0("run:r:pipeline:", basename(tempfile())),
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
-    operands = NULL, prediction_names = NULL, folds = NULL) {
+    operands = NULL, prediction_names = NULL, folds = NULL, aggregate = NULL,
+    search_checkpoint = NULL) {
   dataset <- .nirs4all_pipeline_dataset(dataset)
   recipe <- .nirs4all_pipeline_recipe_json(pipeline)
   stack <- !is.null(if (is.character(pipeline))
@@ -65,9 +66,13 @@ nirs4all_run_pipeline <- function(dataset, pipeline, source_id = "spectra",
     if (!is.null(operands)) paste0(',"operands":', .nirs4all_json(operands)),
     if (!is.null(prediction_names)) paste0(',"prediction_names":',
       .nirs4all_json(as.list(prediction_names))),
-    if (!is.null(folds)) paste0(',"folds":', .nirs4all_json(folds)), '}')
-  result <- .nirs4all_workflow_native_call("pipeline-run", list(source_id = source_id,
-    methods_library = methods_library, run_id = run_id), .nirs4all_pipeline_record(request), cli)
+    if (!is.null(folds)) paste0(',"folds":', .nirs4all_json(folds)),
+    if (!is.null(aggregate)) paste0(',"aggregate":', .nirs4all_json(aggregate)),
+    if (!is.null(search_checkpoint)) paste0(',"search_checkpoint":', jsonlite::toJSON(
+      normalizePath(search_checkpoint, mustWork = FALSE), auto_unbox = TRUE)), '}')
+  options <- list(methods_library = methods_library, run_id = run_id)
+  options$source_id <- source_id
+  result <- .nirs4all_workflow_native_call("pipeline-run", options, .nirs4all_pipeline_record(request), cli)
   if (!is.null(result$blocks)) return(result)
   structure(list(native_json = attr(result, "native_json"), config = result$config,
                  outcome = result$training_outcome, cli = cli, methods_library = methods_library), class = "nirs4all_native_pipeline")
@@ -116,20 +121,25 @@ nirs4all_run_numerical_procedure <- function(request,
 }
 
 #' Predict from a portable native pipeline without fitting
-nirs4all_pipeline_predict <- function(object, X, sample_ids = NULL,
+nirs4all_pipeline_predict <- function(object, X = NULL, sample_ids = NULL,
     methods_library = NULL,
-    cli = object$cli, metadata = NULL) {
+    cli = object$cli, metadata = NULL, dataset = NULL) {
   if (is.null(methods_library)) methods_library <- .nirs4all_pipeline_runtime(object)
   stopifnot(inherits(object, "nirs4all_native_pipeline"))
-  X <- nirs4all_matrix(X)
-  sample_ids <- .nirs4all_prediction_ids(X, sample_ids)
-  # Core refuses a column of numbers: a text label is not written from a rounded value.
-  if (!is.null(metadata)) metadata <- lapply(as.list(metadata), function(column)
-    as.list(if (is.factor(column)) as.character(column) else column))
-  payload <- paste0('{"model":', object$native_json, ',"x":',
-    jsonlite::toJSON(X, digits = I(17L)), ',"sample_ids":',
-    jsonlite::toJSON(as.list(sample_ids), auto_unbox = TRUE),
-    if (!is.null(metadata)) paste0(',"metadata":', .nirs4all_json(metadata)), '}')
+  if (!is.null(dataset)) {
+    if (!is.null(X) || !is.null(sample_ids) || !is.null(metadata))
+      stop("dataset holds the rows, the sample names and the metadata", call. = FALSE)
+    rows <- paste0(',"dataset":', .nirs4all_json(.nirs4all_pipeline_dataset(dataset)))
+  } else {
+    X <- nirs4all_matrix(X)
+    sample_ids <- .nirs4all_prediction_ids(X, sample_ids)
+    if (!is.null(metadata)) metadata <- lapply(as.list(metadata), function(column)
+      as.list(if (is.factor(column)) as.character(column) else column))
+    rows <- paste0(',"x":', jsonlite::toJSON(X, digits = I(17L)), ',"sample_ids":',
+      jsonlite::toJSON(as.list(sample_ids), auto_unbox = TRUE),
+      if (!is.null(metadata)) paste0(',"metadata":', .nirs4all_json(metadata)))
+  }
+  payload <- paste0('{"model":', object$native_json, rows, '}')
   .nirs4all_workflow_native_call("pipeline-predict", list(methods_library = methods_library,
     run_id = paste0("run:r:predict:", basename(tempfile()))), .nirs4all_pipeline_record(payload), cli)
 }

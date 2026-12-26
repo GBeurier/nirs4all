@@ -120,7 +120,7 @@ test_that("a branch by metadata predicts from the columns of the new rows", {
   one <- nirs4all_pipeline_predict(fitted, X[1L, , drop = FALSE], metadata = list(site = site[5L]))
   expect_equal(values(one), expected[5L], tolerance = 1e-10)
   expect_error(nirs4all_pipeline_predict(fitted, X), "`site`", fixed = TRUE)
-  expect_error(nirs4all_pipeline_predict(fitted, X, metadata = list(site = 1:3)), "text")
+  expect_error(nirs4all_pipeline_predict(fitted, X, metadata = list(site = 1:3)), "has no group for 3 row(s)", fixed = TRUE)
 })
 
 test_that("a role recipe refuses targets named after other rows", {

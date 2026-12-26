@@ -13,6 +13,10 @@
   column of the dataset take their own steps, then one model learns from all rows.
   `nirs4all_pipeline_predict()` takes the column of the new rows in `metadata`, a data frame
   or a named list.
+- `nirs4all_run_pipeline()` reads every source of a dataset when `source_id` is absent; it
+  read the source `"spectra"` before. `nirs4all_pipeline_predict()` takes the new rows in
+  `dataset`, for a model of several sources or of repeated scans. `aggregate` adds scores by
+  sample, and `search_checkpoint` keeps the finished trials of a search and continues it.
 - **Changed results.** `nirs4all_run_pipeline()` and the other functions that
   train in nirs4all Core give the rows to the default folds, to splitters and to
   fits in the order of your dataset. Core sorted the sample IDs as text first,
