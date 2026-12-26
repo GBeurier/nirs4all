@@ -7,6 +7,26 @@
   A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can
   draw it with its own library. By default Core draws it as SVG with kuva. Use the command
   `chart`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in Python.
+- One call runs several recipes on several datasets: `{"datasets": [...], "pipelines": [...]}`
+  in place of `dataset` and `pipeline`, in `run_pipeline`, the command `pipeline-run` and every
+  binding. Each pair is a complete run, and `read_results` ranks the rows of all of them. The
+  request `best` gives the refitted model that cross-validation selected over all the runs.
+  In Python, `run_pipelines` returns the runs and `RunResult` accepts them.
+- `run_pipeline` in Rust returns `RunError`: `unsupported` tells a recipe that this version does
+  not run yet from a recipe that is wrong. Python raises `UnsupportedRecipe`, a `ValueError`,
+  for the first kind.
+- A run without a seed takes the default seed of DAG-ML, 91, for the draws of a recipe too.
+  They took 0. `random_state.fits` of the results gives the seed that each operator of the host
+  received in each fold and refit. `notices` of the results names them in one text. A recipe
+  without a splitter gets a notice about its two folds.
+- In `fold_id` of the results, a fold that a splitter made is its number, `0`, `1` and so on.
+  A fold that the user declared keeps its name.
+- A method that requires the axis of the spectra, such as `resampler`, reads the axis of the
+  dataset when `fit_inputs` does not name another one.
+- A splitter of a host that reads no feature, such as those of scikit-learn, can follow other
+  steps of a recipe.
+- `RunResult` in Python reads the results once and has `per_dataset`, `summary`, `validate`,
+  `run_id`, `artifacts_path` and `close`.
 - A recipe run returns `results`, in the results format of DAG-ML: one row for each
   variant, model, fold and partition (`train`, `val`, `test`), the averages over folds and
   the refitted model, with samples, targets, predictions, class probabilities and the
@@ -45,7 +65,7 @@
   and the archive command has `recipe-expand` and `recipe-keywords`, the words of the
   recipe language with a text for each.
 - A generator that draws at random without a seed uses the `root_seed` of the recipe, or
-  else the seed 0. The training request records the seed, and the run says so in its
+  else the default seed. The training request records the seed, and the run says so in its
   `warnings`. Such a recipe was refused. The `warnings` also name each member of `_mutex_`,
   `_requires_` or `_exclude_` that matches no choice of its generator.
 - Native projects can publish and reopen complete snapshots across hosts.
