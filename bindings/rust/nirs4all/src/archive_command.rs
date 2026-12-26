@@ -365,7 +365,9 @@ fn options(
         let value = args
             .next()
             .ok_or_else(|| format!("missing value for --{key}"))?;
-        if value.is_empty() || values.insert(key.to_owned(), value).is_some() {
+        // An empty name reads every source.
+        let every_source = command == "pipeline-run" && key == "source-id";
+        if value.is_empty() && !every_source || values.insert(key.to_owned(), value).is_some() {
             return Err(format!("empty or duplicate --{key}").into());
         }
     }
@@ -1172,7 +1174,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             }
             "pipeline-run" => crate::pipeline_workflow::run_pipeline(
                 &record,
-                text_option(values, "source-id")?,
+                match values.contains_key("source-id") {
+                    true => text_option(values, "source-id")?,
+                    false => "",
+                },
                 Path::new(required(values, "methods-library")?),
                 text_option(values, "run-id")?,
             )?,
@@ -2986,6 +2991,9 @@ mod tests {
         for command in ["n4a-inspect", "n4a-produce", "n4a-predict", "n4a-retrain"] {
             assert!(options([OsString::from(command)]).is_ok());
         }
+        let source = |command| options([command, "--source-id", ""].map(OsString::from));
+        assert!(source("pipeline-run").is_ok());
+        assert!(source("workflow-run").is_err());
     }
 
     #[test]
