@@ -3,8 +3,9 @@
 import numpy as np
 import pytest
 from n4m import roles
+from sklearn.base import clone
 
-from nirs4all.operators.transforms import PyBaselineCorrection
+from nirs4all.operators.transforms import PYBASELINES_METHODS, PyBaselineCorrection
 
 
 @pytest.mark.parametrize("role,method,kwargs,atol", [
@@ -23,3 +24,19 @@ def test_pybaselines_profile(role, method, kwargs, atol):
     x = 0.4 + 0.2 * np.sin(axis / 100) + 0.04 * np.random.default_rng(42).normal(size=(20, 128))
     reference = PyBaselineCorrection(method=method, **kwargs).fit_transform(x)
     np.testing.assert_allclose(role.fit_transform(x), reference, atol=atol, rtol=0)
+
+
+def test_the_corrections_of_pybaselines_as_a_transformer():
+    pybaselines = pytest.importorskip("pybaselines")
+    x = np.arange(60).reshape(2, 30) ** 2 % 17
+    correction = clone(PyBaselineCorrection("POLY", poly_order=1)).set_params(poly_order=2)
+    assert correction.get_params() == {"method": "POLY", "poly_order": 2}
+    expected = [row - pybaselines.polynomial.poly(row, poly_order=2)[0] for row in x.astype(float)]
+    np.testing.assert_allclose(correction.fit(x).transform(x), expected, rtol=1e-12)
+    with pytest.raises(ValueError, match="Unknown baseline method 'other'.*airpls"):
+        PyBaselineCorrection("other").fit(x)
+    # Each name is a function of the package.
+    families = PyBaselineCorrection.list_methods()
+    assert sum(map(len, families.values())) == len(PYBASELINES_METHODS) == 50
+    for module, name in PYBASELINES_METHODS.values():
+        assert callable(getattr(getattr(pybaselines, module), name)) and name in families[module]
