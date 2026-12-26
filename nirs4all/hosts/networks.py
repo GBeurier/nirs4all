@@ -61,6 +61,7 @@ class Network:
                              f"{', '.join(sorted(self.training))}.")
         self.model: Any = None
         self.features = 0
+        self.channels = 1
         #: A trained network whose weights the next fit starts from.
         self.start: Network | None = None
 
@@ -72,7 +73,8 @@ class Network:
         """
         if y.dtype.kind == "i":
             self.classes_, y = np.unique(y, return_inverse=True)
-        self.features = x.shape[1]
+        # An array of sources x columns for each row, as `{"merge": {"sources": "stack"}}` makes, has one channel for each source.
+        self.features, self.channels = x.shape[-1], x.shape[1] if x.ndim == 3 else 1
         import_module(self.framework_module)
         with self._generators():
             network = self._new()
@@ -123,11 +125,11 @@ class Network:
 
     def _shape(self) -> tuple[int, ...]:
         """The shape of one row for a factory."""
-        return (self.features, 1)
+        return (self.features, self.channels)
 
     def _layout(self, network: Any, x: np.ndarray) -> np.ndarray:
         """The rows in the shape that the network reads."""
-        return x.astype(np.float32).reshape(len(x), *self._shape())
+        return (x if x.ndim == 2 else np.swapaxes(x, 1, 2)).astype(np.float32).reshape(len(x), *self._shape())
 
     def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
         """Train the network on `rows`, and stop it early with `watch`. For a classification, `classes_` exists and `y` holds positions in it."""

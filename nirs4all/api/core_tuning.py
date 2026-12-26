@@ -69,11 +69,14 @@ class Tuning:
         targets = [np.asarray(part["y"]).reshape(len(part["y"]), -1) for part in parts]
         bands = [] if first is None else source_bands(first)  # The trained model checks the bands of new rows.
         tables = [pd.DataFrame(part["metadata"], index=range(count), dtype=object) for part, count in zip(parts, counts, strict=True)]
+        groups = None  # A row without a group is a group of its own: `score_data` seldom has some.
+        if any(part["groups"] is not None for part in parts):
+            groups = [str(group) for part, own in zip(parts, names, strict=True) for group in (part["groups"] or [f"sample {name}" for name in own])]
         record = io_dataset(
             {"spectra": np.concatenate([np.asarray(part["X"], dtype=float) for part in parts])},
             sample_ids=[name for part in names for name in part], name="dataset",
             partitions=np.repeat(["test" if name == "test" else "train" for name in given], counts).tolist(),
-            groups=None if any(part["groups"] is None for part in parts) else [str(group) for part in parts for group in part["groups"]],
+            groups=groups,
             **target_values(np.concatenate(targets), None),  # The models decide the task.
             metadata=_metadata(pd.concat(tables, ignore_index=True)) or None, representations={"spectra": "tabular_numeric"}, **bands_of(bands if len(bands) == 1 else []),
         )

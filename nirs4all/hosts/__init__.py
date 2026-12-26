@@ -103,10 +103,12 @@ def _imported(name: str) -> Any:
 
 
 def _class_names(recipe: Any) -> Iterator[str]:
-    """The classes that the text of a recipe names."""
+    """The classes of the steps that the text of a recipe names."""
     items = recipe.values() if isinstance(recipe, dict) else recipe if isinstance(recipe, list) else []
     if isinstance(recipe, dict) and isinstance(recipe.get("class"), str):
         yield recipe["class"]
+        if recipe["class"].startswith("python:"):  # Its host wrote it. An object in its parameters is no step.
+            return
     for item in items:
         if isinstance(recipe, list) and isinstance(item, str):
             yield item

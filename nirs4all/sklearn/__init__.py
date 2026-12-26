@@ -9,7 +9,6 @@ Example:
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Self
@@ -79,14 +78,9 @@ class NIRSPipelineClassifier(ClassifierMixin, _TrainedModel):
 
     @property
     def classes_(self) -> np.ndarray:
-        """The labels of the columns of `predict_proba`. A `.n4a` file keeps those that are text."""
+        """The labels of the columns of `predict_proba`."""
         model = core_model(self.model)
-        record = model._record if isinstance(model, NativePipeline) else {}
-        if "results" in record:
-            axis = record["results"]["manifest"]["classification_axes"][-1]
-            labels = [name if axis["label_type"] == "str" else json.loads(name) for name in axis["label_names"]]
-        else:
-            labels = record["package"]["output_bindings"][-1]["class_labels"][-1] if record else []
+        labels = model.classes if isinstance(model, NativePipeline) else []
         if not labels:
             raise AttributeError("This model does not say its classes. `nirs4all.predict` gives them in `class_names`.")
         return np.asarray(labels)

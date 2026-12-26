@@ -13,6 +13,7 @@ import pytest
 from nirs4all_core import NativePipeline, SklearnHost, run_pipeline
 from nirs4all_core import dataset as io_dataset
 
+import nirs4all
 from nirs4all.hosts import PythonHost
 from nirs4all.utils.backend import framework
 
@@ -262,6 +263,7 @@ def test_a_saved_network_predicts_and_retrains_in_another_process(tmp_path):
     code = """
 import sys, numpy as np
 from nirs4all_core import NativePipeline
+import nirs4all
 from nirs4all.hosts import PythonHost
 from tests.unit.hosts.test_networks import data, predicted
 for name in ("factory", "object"):
@@ -313,3 +315,28 @@ def test_the_archive_names_the_library(tmp_path):
     result.export(path)
     with pytest.raises(ValueError, match=r"line` of torch .*needs a `python` host"):
         NativePipeline.load(path, host=SklearnHost()).predict(X)
+
+
+@framework("pytorch")
+def by_source(input_shape, params):
+    assert tuple(input_shape) == (2, 3)
+    layer = torch.nn.Conv1d(2, 1, 3)
+    torch.nn.init.zeros_(layer.weight)
+    torch.nn.init.zeros_(layer.bias)
+    with torch.no_grad():
+        layer.weight[0, 1, 2] = 1.0  # The last column of the second source.
+    return torch.nn.Sequential(layer, torch.nn.Flatten())
+
+
+def test_a_stack_of_sources_gives_one_channel_to_each():
+    from sklearn.model_selection import KFold
+
+    from nirs4all.data.dataset import SpectroDataset
+
+    x = np.random.default_rng(4).normal(size=(20, 6)).astype(np.float32)
+    data = SpectroDataset("two")
+    data.add_samples([x[:, :3], x[:, 3:]], {"partition": "train"})
+    data.add_targets(x[:, 5])
+    recipe = [{"merge": {"sources": "stack"}}, KFold(2), {"model": by_source, "train_params": {"epochs": 1, "lr": 0.0}}]
+    result = nirs4all.run(recipe, data, save_artifacts=False)
+    assert result.cv_best_score == pytest.approx(0, abs=1e-6)

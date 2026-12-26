@@ -34,6 +34,7 @@ class RunOptions(TypedDict, total=False):
     random_state: int | None
     refit: bool | Mapping[str, Any] | list[Mapping[str, Any]] | None
     tuning: Mapping[str, Any] | None
+    selection: Mapping[str, Any] | None
     workspace_path: str | Path | None
     results_path: str | Path | None
     n_jobs: int | None
@@ -62,6 +63,8 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
               ``result.random_state`` has it, and the model file too.
             - ``refit``: train the final model on all the training rows (default: True). ``{"top_k": 3}`` makes one for
               each of the three best variants, and ``False`` none.
+            - ``selection``: the metric of the validation rows that chooses the variant, as ``{"metric": "r2"}``. By default
+              ``rmse``, or ``balanced_accuracy`` for classes.
             - ``tuning``: a search of the parameters of named steps, with ``space``, ``metric``, ``n_trials`` and the other
               options of the guide on hyperparameters.
             - ``n_jobs``: how many folds train at the same time, and -1 for one per processor. The scores do not depend on it.

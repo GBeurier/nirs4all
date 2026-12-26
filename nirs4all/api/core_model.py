@@ -58,6 +58,8 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
         rows, names = _rows(data)
         answer = model.predict(rows, **names)
     (block,) = answer["outputs"][0]["predictions"]
+    if "sample_ids" in names and len(block["sample_ids"]) < len(names["sample_ids"]):  # `rep_to_sources` and `rep_to_pp` join the scans of a sample.
+        names = {"sample_ids": block["sample_ids"]}
     values = np.asarray(block["values"])
     if values.shape[1] == 1 and answer.get("labels"):  # Core names the classes of one target. Those of several stay numbers, as in the rows of a result.
         values = np.asarray(answer["labels"])

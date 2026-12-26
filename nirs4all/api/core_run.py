@@ -60,8 +60,8 @@ def run_on_core(
     Args:
         pipelines: The recipes.
         datasets: The datasets.
-        options: The other options of `nirs4all.run`: `tuning`, and `results_path`, a folder that gets one folder with
-            the scores, the predictions and the model of each run.
+        options: The other options of `nirs4all.run`: `tuning`, `selection`, and `results_path`, a folder that gets one
+            folder with the scores, the predictions and the model of each run.
         name: The name of the recipes.
         random_state: The seed of the runs.
         refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`.
@@ -74,6 +74,7 @@ def run_on_core(
     """
     options = dict(options or {})
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
+    selection = options.pop("selection", None)
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
@@ -94,7 +95,7 @@ def run_on_core(
     for data in datasets:
         if isinstance(data, MultimodalDataset):
             _refuse_sources(data, written)
-    recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit) for pipeline in pipelines]
+    recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit, selection=selection) for pipeline in pipelines]
     if search is not None:
         recipes[0] |= host.recipe({"tuning": search.options})
     if search is not None and search.rows is not None:
@@ -189,15 +190,17 @@ def _has_splitter(recipe: Any) -> bool:
     return not isinstance(recipe, (str, bytes)) and hasattr(recipe, "split") and not hasattr(recipe, "transform")
 
 
-def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True) -> dict[str, Any]:
+def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True, selection: Any = None) -> dict[str, Any]:
     """Write a recipe of the user in the language of DAG-ML."""
     root = _root(pipeline)
-    written = root.pop("random_state", None)
+    written, own = root.pop("random_state", None), root.pop("selection", None)
+    selection = own if selection is None else selection
     seed = written if random_state is None else random_state
     dsl = {**host.recipe(root), "pipeline": host.recipe(steps_of(pipeline))}
     dsl |= {"id": name} if name else {}
     dsl |= {"root_seed": seed} if seed is not None else {}
-    return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False}
+    ranking = {} if selection is None else {"selection": dict(selection)}
+    return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False, **ranking}
 
 
 def names_in(run: NativePipeline, data: SpectroDataset) -> dict[Any, str] | None:
@@ -256,8 +259,6 @@ def item_of(data: Any) -> dict[str, Any]:
     copied = data.copied_rows
     rows = data.num_samples - len(copied)
     partitions = data.index_column("partition")[:rows]
-    if unknown := sorted(set(partitions) - {"train", "val", "test", "predict"}):
-        raise UnsupportedRecipe(f"Core reads the partitions `train`, `val`, `test` and `predict`, and not `{unknown[0]}`.")
     columns = _metadata(data.metadata(include_augmented=False))
     ids, metadata = _named(data, columns)
     options: dict[str, Any] = {"partitions": partitions, **_targets(data, rows)}
@@ -270,21 +271,32 @@ def item_of(data: Any) -> dict[str, Any]:
         options["groups"] = _labels(columns, data.groups_column, blocks)
     if data.independent_unit_ids is not None:
         options["independent_unit_ids"] = _labels(columns, data.independent_unit_ids, blocks, alone=ids)
+    # A transfer method names the rows of another partition with `target_partition`. No fold and no score has them.
+    apart = sorted(set(partitions) - {"train", "val", "test", "predict"})
+    kept = np.flatnonzero(~np.isin(partitions, apart))
+    if apart:
+        ids = [ids[row] for row in kept]
+        metadata, options = _at(metadata, kept), _at(options, kept)
+        copied = np.searchsorted(kept, copied)
     if len(copied):
         ids = _add_copies(copied, ids, metadata, options)
     if data.independent_unit_ids is not None:
         options["repetition_ids"] = ids
     described = source_bands(data)
+    kept = np.concatenate([kept, np.arange(rows, data.num_samples)])
     spectra = data.x(concat_source=False)
-    sources = dict(zip((bands["name"] for bands in described), spectra if isinstance(spectra, list) else [spectra], strict=True))
+    spectra = [block[kept] if apart else block for block in (spectra if isinstance(spectra, list) else [spectra])]
+    sources = dict(zip((bands["name"] for bands in described), spectra, strict=True))
     built = io_dataset(sources, sample_ids=ids, name=data.name, metadata=metadata or None, representations=dict.fromkeys(sources, "tabular_numeric"), **bands_of(described), **options)
     item: dict[str, Any] = {"dataset": dict(built.to_dict())}
     for source in item["dataset"]["dataset"]["sources"]:  # A matrix goes to Core as it is, and not as text.
         source["array"]["values"] = sources[source["name"]]
+    if apart:
+        item["operands"] = {"domains": {part: {"mode": "partition", "rows": _rows_apart(data, part)} for part in apart}}
     if data.aggregate:
         item["aggregate"] = _aggregate(data)
     if folds := [fold for fold in data.folds if len(fold[1])]:
-        names = dict(zip(data.index_column("sample"), ids, strict=True))
+        names = dict(zip(np.asarray(data.index_column("sample"))[kept].tolist(), ids, strict=True))
         if unknown := next(((number, lost) for number, fold in enumerate(folds) if (lost := {row for part in fold for row in part} - names.keys())), None):
             raise ValueError(f"The fold {unknown[0]} attached to the dataset has {len(unknown[1])} rows that the dataset does not have, as {next(iter(unknown[1]))}: `set_folds` takes the sample numbers of the dataset.")
         item["folds"] = [
@@ -292,6 +304,17 @@ def item_of(data: Any) -> dict[str, Any]:
             for number, (train, validation) in enumerate(folds)
         ]
     return item
+
+
+def _at(columns: dict[str, Any], rows: np.ndarray) -> dict[str, Any]:
+    """These rows of the columns of a record. The names of the targets and the task are no columns."""
+    return {name: column[rows] if isinstance(column, np.ndarray) else [column[row] for row in rows] if isinstance(column, list) and name != "target_names" else column
+            for name, column in columns.items()}
+
+
+def _rows_apart(data: SpectroDataset, part: str) -> dict[str, list[float]]:
+    x = np.asarray(data.x({"partition": part}, layout="2d", include_augmented=False), dtype=float)
+    return {f"{part}:{row}": cells for row, cells in enumerate(x.tolist())}
 
 
 def _refuse_sources(data: MultimodalDataset, recipes: Sequence[Sequence[Any]]) -> None:
@@ -364,7 +387,9 @@ def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
         raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold.")
     for name, source in data.sources.items():
         if isinstance(source, RaggedSeriesSource):
-            raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths.")
+            raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths. "
+                                    "Give their summary as the source: `TensorSource(RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).fit_transform(source.values), "
+                                    "source.sample_ids, representation_id=\"tabular_numeric\")`. It summarizes each series alone, so no fold learns from another.")
     record = dict(io_dataset(data).to_dict())
     if record["dataset"]["task_type"] == "classification" and data.y is not None and data.y.dtype.kind == "f":
         record["dataset"]["y"] = _array(target_values(data.y, True)["y"].reshape(data.y.shape))

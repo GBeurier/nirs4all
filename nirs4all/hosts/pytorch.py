@@ -41,7 +41,7 @@ class TorchNetwork(Network):
         return is_trained(model)
 
     def _shape(self) -> tuple[int, ...]:
-        return (1, self.features)
+        return (self.channels, self.features)
 
     def _new(self) -> Any:
         network = super()._new()
@@ -59,7 +59,7 @@ class TorchNetwork(Network):
 
         # A convolution reads channels. The other network objects read a table, as those of a step with `force_layout: 2d`.
         channels = not self.table and (self.template is None or any(isinstance(layer, torch.nn.Conv1d) for layer in network.modules()))
-        return super()._layout(network, x) if channels else x.astype(np.float32)
+        return x.astype(np.float32).reshape(len(x), *self._shape()) if channels else x.astype(np.float32)
 
     def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
         import torch
