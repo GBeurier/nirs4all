@@ -76,7 +76,7 @@ Spectra after SNV + Savitzky-Golay + First Derivative preprocessing.
 
 ### 3D Spectra (`chart_3d`)
 
-Adds target value as Y-axis for 3D visualization.
+Adds target value as Y-axis for 3D visualization. Core has no 3D drawing, so matplotlib gives this picture.
 
 ```python
 pipeline = [
@@ -99,11 +99,12 @@ pipeline = [
 ### Options (Dict Syntax)
 
 ```python
-{"chart_2d": {
-    "include_excluded": True,    # Include excluded samples
-    "highlight_excluded": True,  # Highlight excluded with red dashed lines
-}}
+{"chart_2d": {"include_excluded": True}}  # Draw the excluded samples too
 ```
+
+Another option is refused. To see which samples are excluded, use [`exclusion_chart`](#exclusion-charts).
+
+With several sources or processings, one picture has a panel for each of them.
 
 ---
 
@@ -224,18 +225,8 @@ Target value (y) distribution histogram.
 ### Options
 
 ```python
-{"y_chart": {
-    "include_excluded": True,     # Include excluded samples
-    "highlight_excluded": True,   # Show excluded as separate histogram
-    "layout": "stacked",          # 'standard', 'stacked', or 'staggered'
-}}
+{"y_chart": {"include_excluded": True}}  # Count the excluded samples too
 ```
-
-| Layout | Description |
-|--------|-------------|
-| `standard` | Overlapping histograms (default) |
-| `stacked` | Bars stacked on top of each other |
-| `staggered` | Side-by-side bars |
 
 ### CV Fold Mode
 
@@ -408,6 +399,9 @@ Spectral view after sample exclusion (outliers removed).
 
 ## Controlling Chart Display
 
+Core draws the charts of the spectra, folds and targets. The other charts, `chart_3d` and the interactive windows are
+drawn with matplotlib.
+
 ### Interactive Display
 
 ```python
@@ -505,7 +499,7 @@ result = nirs4all.run(
 
 ## See Also
 
-- {doc}`prediction_charts` - Post-prediction visualization with PredictionAnalyzer
+- {doc}`prediction_charts` - Charts of the results of a run
 - {doc}`shap` - SHAP-based model explanation
 - {doc}`pipeline_diagram` - Pipeline structure visualization
 - {doc}`/user_guide/preprocessing/overview` - Preprocessing techniques

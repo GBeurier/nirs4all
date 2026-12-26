@@ -1,14 +1,6 @@
-"""
-PredictionAnalyzer - Orchestrator for prediction analysis and visualization.
+"""The matplotlib charts of branches, and the spread of the scores of a variable.
 
-This module provides a unified interface for creating various prediction visualizations.
-Delegates to specialized chart classes for rendering.
-
-Leverages the refactored Predictions API (predictions.top(), PredictionResult, etc.)
-for efficient data access and avoids redundant calculations.
-
-Includes a caching layer (PredictionCache) to avoid recomputing expensive aggregations
-when multiple charts use the same parameters.
+The other charts of predictions, scores and targets come from Core: see ``nirs4all.visualization.chart``.
 """
 import glob
 import os
@@ -21,9 +13,9 @@ import pandas as pd
 import polars as pl
 from matplotlib.figure import Figure
 
-from nirs4all.core.task_type import matches_task_type
 from nirs4all.data.predictions import Predictions
-from nirs4all.visualization.charts import CandlestickChart, ChartConfig, ConfusionMatrixChart, HeatmapChart, ScoreHistogramChart, TopKComparisonChart
+from nirs4all.visualization.charts import CandlestickChart, ChartConfig
+from nirs4all.visualization.core_charts import chart
 from nirs4all.visualization.prediction_cache import PredictionCache
 
 
@@ -49,18 +41,9 @@ from nirs4all.core.metrics import abbreviate_metric
 logger = get_logger(__name__)
 
 class PredictionAnalyzer:
-    """Orchestrator for prediction analysis and visualization.
+    """Matplotlib charts of the branches of a run, and candlesticks of its scores.
 
-    Provides a unified interface for creating various prediction visualizations.
-    Delegates to specialized chart classes for rendering.
-
-    Includes a caching layer (PredictionCache) to avoid recomputing expensive
-    aggregations when multiple charts use the same parameters. The cache is
-    keyed by (aggregate, rank_metric, rank_partition, display_partition, group_by,
-    filters) and stores the results of predictions.top() calls.
-
-    Leverages the refactored Predictions API (predictions.top(), PredictionResult, etc.)
-    for efficient data access and avoids redundant calculations.
+    The charts share the results of ``Predictions.top`` through a cache.
 
     Attributes:
         predictions: Predictions object containing prediction data.
@@ -76,11 +59,8 @@ class PredictionAnalyzer:
         >>> predictions = Predictions.from_file('predictions.parquet')
         >>> analyzer = PredictionAnalyzer(predictions)
         >>>
-        >>> # Plot top 5 models - first call computes aggregation
-        >>> fig = analyzer.plot_top_k(k=5, aggregate='ID')
-        >>>
-        >>> # Plot heatmap - uses cached aggregation (fast!)
-        >>> fig = analyzer.plot_heatmap('model_name', 'preprocessings', aggregate='ID')
+        >>> fig = analyzer.plot_candlestick('model_name', aggregate='ID')
+        >>> fig = analyzer.plot_branch_comparison(aggregate='ID')
         >>>
         >>> # Check cache stats
         >>> print(analyzer.get_cache_stats())
@@ -90,9 +70,9 @@ class PredictionAnalyzer:
         >>> result = nirs4all.run(pipeline, DatasetConfigs({"train_x": path, "aggregate": "sample_id"}))
         >>> predictions = result.predictions
         >>> analyzer = PredictionAnalyzer(predictions, default_aggregate=True)
-        >>> fig = analyzer.plot_top_k(k=5)  # Aggregated by the repetition column
+        >>> fig = analyzer.plot_candlestick('model_name')  # Aggregated by the repetition column
         >>> saver = PredictionAnalyzer(predictions, output_dir="workspace/figures")
-        >>> saver.plot_top_k(k=5)
+        >>> saver.plot_candlestick('model_name')
     """
 
     def __init__(
@@ -133,10 +113,10 @@ class PredictionAnalyzer:
 
         Example:
             >>> analyzer = PredictionAnalyzer(predictions, default_aggregate="sample_id")
-            >>> fig = analyzer.plot_top_k(k=5)  # Aggregated by sample_id
-            >>> fig = analyzer.plot_top_k(k=5, aggregate=False)  # Explicit override to no aggregation
+            >>> fig = analyzer.plot_candlestick('model_name')  # Aggregated by sample_id
+            >>> fig = analyzer.plot_candlestick('model_name', aggregate=False)  # Explicit override to no aggregation
             >>> saver = PredictionAnalyzer(predictions, save=True)
-            >>> saver.plot_top_k(k=5)
+            >>> saver.plot_candlestick('model_name')
         """
         self.predictions = predictions_obj
         self.dataset_name_override = dataset_name_override
@@ -192,36 +172,6 @@ class PredictionAnalyzer:
             return None
 
         return str(effective)
-
-    def _resolve_aggregate_method(self, method: str | None) -> str | None:
-        """Resolve effective aggregate method, considering default.
-
-        Args:
-            method: Explicit method value passed to method.
-                - None: Use default_aggregate_method (if set).
-                - Explicit value: Use that value (overrides default).
-
-        Returns:
-            Effective aggregate method or None.
-        """
-        if method is not None:
-            return method
-        return self.default_aggregate_method
-
-    def _resolve_aggregate_exclude_outliers(self, exclude: bool | None) -> bool:
-        """Resolve effective aggregate exclude_outliers, considering default.
-
-        Args:
-            exclude: Explicit exclude_outliers value passed to method.
-                - None: Use default_aggregate_exclude_outliers.
-                - Explicit value: Use that value (overrides default).
-
-        Returns:
-            Effective exclude_outliers setting.
-        """
-        if exclude is not None:
-            return exclude
-        return self.default_aggregate_exclude_outliers
 
     def get_cache_stats(self) -> dict[str, Any]:
         """Get cache performance statistics.
@@ -387,7 +337,7 @@ class PredictionAnalyzer:
 
         Args:
             fig: Matplotlib Figure (or list of Figures) to save.
-            chart_type: Type of chart (e.g., 'top_k', 'heatmap').
+            chart_type: Type of chart (e.g., 'candlestick').
             dataset_name: Name of the dataset associated with the chart.
         """
         if not self.save or not self.output_dir:
@@ -443,554 +393,6 @@ class PredictionAnalyzer:
             except Exception as e:
                 logger.error(f"Failed to save chart to {save_path}: {e}")
 
-    @staticmethod
-    def _figure_list(fig: Any) -> list[Any]:
-        """Normalize a render result to a flat list of figure-like objects."""
-        if fig is None:
-            return []
-        if isinstance(fig, list):
-            return [item for item in fig if item is not None]
-        return [fig]
-
-    def _render_chart(
-        self,
-        render_fn,
-        chart_type: str,
-        dataset_name: str | None = None,
-        aggregate: str | None = None,
-    ) -> Figure | list[Figure]:
-        """Render a single chart with the requested aggregation mode.
-
-        Args:
-            render_fn: Callable that accepts an aggregate value and returns a Figure.
-            chart_type: Chart type identifier for file naming.
-            dataset_name: Optional dataset name for file naming.
-            aggregate: Aggregation column name, or None for raw.
-        """
-        result = render_fn(aggregate)
-        self._save_figure(result, chart_type, dataset_name)
-        return result  # type: ignore[no-any-return]
-
-    def _resolve_chart_task_type(
-        self,
-        task_type: str | None,
-        required_family: str | None = None,
-    ) -> str | None | bool:
-        """Resolve the effective task type for a chart, or False when inapplicable.
-
-        Args:
-            task_type: User-specified task-type filter, if any.
-            required_family: ``"regression"``, ``"classification"``, or ``None``.
-
-        Returns:
-            Effective task type to pass to the chart, ``None`` when no extra
-            restriction is needed, or ``False`` when the chart should be skipped.
-        """
-        if required_family is None:
-            return task_type
-
-        def _filter_matches_required(filter_value: str) -> bool:
-            if required_family == "regression":
-                return matches_task_type("regression", filter_value)
-            return (
-                matches_task_type("binary_classification", filter_value)
-                or matches_task_type("multiclass_classification", filter_value)
-            )
-
-        if task_type is not None:
-            return task_type if _filter_matches_required(task_type) else False
-
-        try:
-            available = [
-                str(t) for t in self.predictions.get_unique_values("task_type")
-                if t is not None
-            ]
-        except Exception:
-            available = []
-
-        if not available:
-            return None
-
-        matching = [tt for tt in available if _filter_matches_required(tt)]
-        if not matching:
-            return False
-
-        return required_family
-
-    def _get_filtered_datasets(self, task_type: str | None) -> list[str]:
-        """Return datasets that have at least one prediction matching *task_type*.
-
-        Args:
-            task_type: Task type filter (e.g. ``"regression"``). When ``None``,
-                returns all datasets (same as ``get_datasets()``).
-
-        Returns:
-            Sorted list of matching dataset names.
-        """
-        datasets = self.predictions.get_datasets()
-        if task_type is None:
-            return datasets
-        return [ds for ds in datasets if self.predictions.filter_predictions(dataset_name=ds, task_type=task_type, load_arrays=False)]
-
-    def plot_top_k(
-        self,
-        k: int = 5,
-        rank_metric: str | None = None,
-        rank_partition: str = 'val',
-        display_metric: str = '',
-        display_partition: str = 'all',
-        show_scores: bool = True,
-        aggregate: bool | str | None = None,
-        aggregate_method: str | None = None,
-        score_scope: str = 'cv',
-        task_type: str | None = None,
-        config: ChartConfig | None = None,
-        **kwargs
-    ) -> Figure | list[Figure]:
-        """Plot top K model comparison (scatter + residuals).
-
-        Models are ranked by rank_metric on rank_partition, then predictions
-        from display_partition(s) are shown.
-
-        When multiple datasets are present and no dataset_name is specified,
-        creates one figure per dataset.
-
-        Args:
-            k: Number of top models to show (default: 5).
-            rank_metric: Metric for ranking models (default: auto-detect from task type).
-            rank_partition: Partition used for ranking (default: 'val').
-            display_metric: Metric to display in titles (default: same as rank_metric).
-            display_partition: Partition(s) to display ('all' or specific partition).
-            show_scores: If True, show scores in chart titles (default: True).
-            aggregate: Aggregation mode for the plot.
-                - ``None`` / ``False``: no aggregation.
-                - ``True``: aggregate by the dataset repetition column.
-                - ``"y"`` or a metadata column name: aggregate by that key.
-            aggregate_method: Aggregation method (``"mean"``, ``"median"``,
-                or ``"vote"``).
-            score_scope: Defaults to ``"cv"`` so the requested metric and
-                partition rank CV fold evidence. Explicit ``"refit"`` ranks
-                artifacts using their saved selection metric, which must match
-                ``rank_metric``, or using their own test score with
-                ``rank_partition="test"``. See :meth:`Predictions.top` for details.
-            task_type: If provided, filter predictions to this task type (e.g.,
-                      'regression', 'classification'). Regression-only views are
-                      skipped for classification filters.
-            config: Optional ChartConfig to override analyzer's default config for this chart.
-            **kwargs: Additional parameters (dataset_name, figsize, filters).
-
-        Returns:
-            matplotlib Figure object or list of Figure objects.
-
-        Example:
-            >>> fig = analyzer.plot_top_k(k=3, rank_metric='r2')
-            >>> fig = analyzer.plot_top_k(k=3, aggregate='ID')  # Aggregated by ID
-        """
-        effective_config = config if config is not None else self.config
-        effective_aggregate = self._resolve_aggregate(aggregate)
-        effective_task_type = self._resolve_chart_task_type(task_type, required_family="regression")
-        if effective_task_type is False:
-            return []
-        chart = TopKComparisonChart(
-            self.predictions,
-            self.dataset_name_override,
-            effective_config,
-            analyzer=self  # Pass analyzer for cached data access
-        )
-
-        def _render(aggregate_value: str | None, dataset: str | None = None):
-            render_kwargs = dict(kwargs)
-            if dataset is not None:
-                render_kwargs["dataset_name"] = dataset
-            return chart.render(
-                k=k,
-                rank_metric=rank_metric,
-                rank_partition=rank_partition,
-                display_metric=display_metric,
-                display_partition=display_partition,
-                show_scores=show_scores,
-                aggregate=aggregate_value,
-                aggregate_method=aggregate_method,
-                score_scope=score_scope,
-                task_type=effective_task_type if isinstance(effective_task_type, str) else None,
-                **render_kwargs
-            )
-
-        # Check if dataset_name is specified in kwargs
-        if 'dataset_name' not in kwargs:
-            # Get datasets matching the requested task type
-            datasets = self._get_filtered_datasets(effective_task_type if isinstance(effective_task_type, str) else None)
-
-            # If multiple datasets, create one figure per dataset
-            if len(datasets) > 1:
-                figures = []
-                for dataset in datasets:
-                    fig = self._render_chart(
-                        lambda agg, dataset_name=dataset: _render(agg, dataset_name),
-                        "top_k",
-                        dataset_name=dataset,
-                        aggregate=effective_aggregate,
-                    )
-                    figures.extend(self._figure_list(fig))
-                return figures
-
-        # Single dataset or dataset_name specified
-        fig = self._render_chart(
-            lambda agg: _render(agg),
-            "top_k",
-            dataset_name=str(kwargs['dataset_name']) if 'dataset_name' in kwargs else None,
-            aggregate=effective_aggregate,
-        )
-        return fig
-
-    def plot_confusion_matrix(
-        self,
-        k: int = 5,
-        rank_metric: str | None = None,
-        rank_partition: str = 'val',
-        display_metric: str | list[str] = '',
-        display_partition: str = 'test',
-        show_scores: bool = True,
-        aggregate: bool | str | None = None,
-        aggregate_method: str | None = None,
-        score_scope: str = 'refit',
-        task_type: str | None = None,
-        config: ChartConfig | None = None,
-        **kwargs
-    ) -> Figure | list[Figure]:
-        """Plot confusion matrices for top K classification models.
-
-        When multiple datasets are present and no dataset_name is specified,
-        creates one figure per dataset.
-
-        Args:
-            k: Number of top models to show (default: 5).
-            rank_metric: Metric for ranking (default: auto-detect from task type).
-            rank_partition: Partition used for ranking models (default: 'val').
-            display_metric: Metric(s) to display in titles. Can be a single string
-                          (e.g., 'accuracy') or a list of strings for multiple metrics
-                          (e.g., ['balanced_accuracy', 'accuracy']). Metric names are
-                          shown in abbreviated form (default: same as rank_metric).
-            display_partition: Partition to display confusion matrix from (default: 'test').
-            show_scores: If True, show scores in chart titles (default: True).
-            aggregate: Aggregation mode for the plot.
-                - ``None`` / ``False``: no aggregation.
-                - ``True``: aggregate by the dataset repetition column.
-                - ``"y"`` or a metadata column name: aggregate by that key.
-            aggregate_method: Aggregation method (``"mean"``, ``"median"``,
-                or ``"vote"``).
-            score_scope: Controls which predictions are included in ranking.
-                        See :meth:`Predictions.top` for details. Default ``"final"``.
-            task_type: If provided, filter predictions to this task type (e.g.,
-                      'classification'). Classification-only views are skipped for
-                      regression filters.
-            config: Optional ChartConfig to override analyzer's default config for this chart.
-            **kwargs: Additional parameters (dataset_name, figsize, filters).
-
-        Returns:
-            matplotlib Figure object or list of Figure objects.
-
-        Example:
-            >>> fig = analyzer.plot_confusion_matrix(k=3, rank_metric='f1')
-            >>> fig = analyzer.plot_confusion_matrix(k=3, aggregate='ID')
-            >>> # Multiple metrics displayed with abbreviated names
-            >>> fig = analyzer.plot_confusion_matrix(
-            ...     k=3,
-            ...     display_metric=['balanced_accuracy', 'accuracy']
-            ... )
-        """
-        effective_config = config if config is not None else self.config
-        effective_aggregate = self._resolve_aggregate(aggregate)
-        effective_task_type = self._resolve_chart_task_type(task_type, required_family="classification")
-        if effective_task_type is False:
-            return []
-        chart = ConfusionMatrixChart(
-            self.predictions,
-            self.dataset_name_override,
-            effective_config,
-            analyzer=self  # Pass analyzer for cached data access
-        )
-
-        def _render(aggregate_value: str | None, dataset: str | None = None):
-            render_kwargs = dict(kwargs)
-            if dataset is not None:
-                render_kwargs["dataset_name"] = dataset
-            if isinstance(effective_task_type, str):
-                render_kwargs["task_type"] = effective_task_type
-            return chart.render(
-                k=k,
-                rank_metric=rank_metric,
-                rank_partition=rank_partition,
-                display_metric=display_metric,
-                display_partition=display_partition,
-                show_scores=show_scores,
-                aggregate=aggregate_value,
-                aggregate_method=aggregate_method,
-                score_scope=score_scope,
-                **render_kwargs
-            )
-
-        # Check if dataset_name is specified in kwargs
-        if 'dataset_name' not in kwargs:
-            # Get datasets matching the requested task type
-            datasets = self._get_filtered_datasets(effective_task_type if isinstance(effective_task_type, str) else None)
-
-            # If multiple datasets, create one figure per dataset
-            if len(datasets) > 1:
-                figures: list[Figure] = []
-                for dataset in datasets:
-                    fig = self._render_chart(
-                        lambda agg, dataset_name=dataset: _render(agg, dataset_name),
-                        "confusion_matrix",
-                        dataset_name=dataset,
-                        aggregate=effective_aggregate,
-                    )
-                    figures.extend(self._figure_list(fig))
-                return figures
-
-        # Single dataset or dataset_name specified
-        fig = self._render_chart(
-            lambda agg: _render(agg),
-            "confusion_matrix",
-            dataset_name=str(kwargs['dataset_name']) if 'dataset_name' in kwargs else None,
-            aggregate=effective_aggregate,
-        )
-        return fig
-
-    def plot_histogram(
-        self,
-        display_metric: str | None = None,
-        display_partition: str = 'test',
-        aggregate: bool | str | None = None,
-        aggregate_method: str | None = None,
-        score_scope: str = 'refit',
-        task_type: str | None = None,
-        config: ChartConfig | None = None,
-        **kwargs
-    ) -> Figure | list[Figure]:
-        """Plot score distribution histogram.
-
-        When multiple datasets are present and no dataset_name is specified,
-        creates one figure per dataset.
-
-        Args:
-            display_metric: Metric to plot (default: auto-detect from task type).
-            display_partition: Partition to display scores from (default: 'test').
-            aggregate: Aggregation mode for the plot.
-                - ``None`` / ``False``: no aggregation.
-                - ``True``: aggregate by the dataset repetition column.
-                - ``"y"`` or a metadata column name: aggregate by that key.
-            aggregate_method: Aggregation method (``"mean"``, ``"median"``,
-                or ``"vote"``).
-            score_scope: Controls which predictions are included in ranking.
-                        See :meth:`Predictions.top` for details. Default ``"final"``.
-            task_type: If provided, filter predictions to this task type (e.g.,
-                      'regression', 'classification'). Passed through to the chart's
-                      render method as a filter.
-            config: Optional ChartConfig to override analyzer's default config for this chart.
-            **kwargs: Additional parameters (dataset_name, bins, figsize, filters).
-
-        Returns:
-            matplotlib Figure object or list of Figure objects.
-
-        Example:
-            >>> fig = analyzer.plot_histogram(display_metric='r2', display_partition='val')
-            >>> fig = analyzer.plot_histogram(display_metric='rmse', aggregate='ID')
-        """
-        effective_config = config if config is not None else self.config
-        effective_aggregate = self._resolve_aggregate(aggregate)
-        effective_task_type = self._resolve_chart_task_type(task_type)
-        chart = ScoreHistogramChart(
-            self.predictions,
-            self.dataset_name_override,
-            effective_config,
-            analyzer=self  # Pass analyzer for cached data access
-        )
-
-        def _render(aggregate_value: str | None, dataset: str | None = None):
-            render_kwargs = dict(kwargs)
-            if dataset is not None:
-                render_kwargs["dataset_name"] = dataset
-            if isinstance(effective_task_type, str):
-                render_kwargs["task_type"] = effective_task_type
-            return chart.render(
-                display_metric=display_metric,
-                display_partition=display_partition,
-                aggregate=aggregate_value,
-                aggregate_method=aggregate_method,
-                score_scope=score_scope,
-                **render_kwargs
-            )
-
-        # Check if dataset_name is specified in kwargs
-        if 'dataset_name' not in kwargs:
-            # Get datasets matching the requested task type
-            datasets = self._get_filtered_datasets(effective_task_type if isinstance(effective_task_type, str) else None)
-
-            # If multiple datasets, create one figure per dataset
-            if len(datasets) > 1:
-                figures = []
-                for dataset in datasets:
-                    fig = self._render_chart(
-                        lambda agg, dataset_name=dataset: _render(agg, dataset_name),
-                        "histogram",
-                        dataset_name=dataset,
-                        aggregate=effective_aggregate,
-                    )
-                    figures.extend(self._figure_list(fig))
-                return figures
-
-        # Single dataset or dataset_name specified
-        fig = self._render_chart(
-            lambda agg: _render(agg),
-            "histogram",
-            dataset_name=str(kwargs['dataset_name']) if 'dataset_name' in kwargs else None,
-            aggregate=effective_aggregate,
-        )
-        return fig
-
-    def plot_heatmap(
-        self,
-        x_var: str,
-        y_var: str,
-        rank_metric: str | None = None,
-        rank_partition: str = 'val',
-        display_metric: str = '',
-        display_partition: str = 'test',
-        normalize: bool = False,
-        rank_agg: str = 'best',
-        display_agg: str = 'mean',
-        show_counts: bool = True,
-        local_scale: bool = False,
-        column_scale: bool = False,
-        aggregate: bool | str | None = None,
-        aggregate_method: str | None = None,
-        score_scope: str = 'refit',
-        top_k: int | None = None,
-        sort_by: str | None = None,
-        task_type: str | None = None,
-        config: ChartConfig | None = None,
-        **kwargs
-    ) -> Figure | list[Figure]:
-        """Plot performance heatmap across two variables.
-
-        For each (x_var, y_var) cell:
-        1. Rank predictions by rank_metric on rank_partition using rank_agg
-        2. Display display_metric from display_partition using display_agg
-        3. Normalize per dataset if requested
-        4. Show counts if requested
-
-        Args:
-            x_var: Variable for x-axis (e.g., 'model_name', 'preprocessings').
-            y_var: Variable for y-axis (e.g., 'dataset_name', 'partition').
-            rank_metric: Metric used to rank/select models (default: auto-detect from task type).
-            rank_partition: Partition used for ranking models (default: 'val').
-            display_metric: Metric to display in heatmap (default: same as rank_metric).
-            display_partition: Partition to display scores from (default: 'test').
-            normalize: If True, show normalized scores in cells. Colors always use normalized (default: False).
-            rank_agg: Aggregation for ranking ('best', 'worst', 'mean', 'median') (default: 'best').
-            display_agg: Aggregation for display scores ('best', 'worst', 'mean', 'median') (default: 'mean').
-            show_counts: Show prediction counts in cells (default: True).
-            local_scale: If True, colorbar shows actual metric values; if False, shows 0-1 normalized (default: False).
-            column_scale: If True, normalize colors per column (best in column = 1.0).
-                         Automatically sets local_scale=False when enabled (default: False).
-            aggregate: Aggregation mode for the plot.
-                - ``None`` / ``False``: no aggregation.
-                - ``True``: aggregate by the dataset repetition column.
-                - ``"y"`` or a metadata column name: aggregate by that key.
-            aggregate_method: Aggregation method (``"mean"``, ``"median"``,
-                or ``"vote"``).
-            score_scope: Controls which predictions are included in ranking.
-                        See :meth:`Predictions.top` for details. Default ``"final"``.
-            top_k: If provided, show only top K models. Selection uses Borda count:
-                   first keeps top-1 per column, then ranks by Borda count.
-            sort_by: Sorting method for Y-axis (rows). Options:
-                - None: Alphabetical sorting (default).
-                - 'value': Sort by ranking score on rank_partition column.
-                - 'mean': Sort by mean score across all columns.
-                - 'median': Sort by median score across all columns.
-                - 'borda': Sort by Borda count (sum of ranks across columns).
-                - 'condorcet': Sort by pairwise wins (Copeland method).
-                - 'consensus': Sort by consensus (geometric mean of normalized ranks).
-            task_type: If provided, filter predictions to this task type (e.g.,
-                      'regression', 'classification'). Passed through to the chart's
-                      render method as a filter.
-            config: Optional ChartConfig to override analyzer's default config for this chart.
-            **kwargs: Additional filters (dataset_name, model_name, etc.).
-
-        Returns:
-            matplotlib Figure object or list of Figure objects.
-
-        Example:
-            >>> # Rank on best val RMSE, display mean test RMSE
-            >>> fig = analyzer.plot_heatmap('model_name', 'dataset_name')
-            >>>
-            >>> # Rank on mean val R2, display best test F1
-            >>> fig = analyzer.plot_heatmap(
-            ...     'model_name', 'dataset_name',
-            ...     rank_metric='r2',
-            ...     rank_agg='mean',
-            ...     display_metric='f1',
-            ...     display_agg='best'
-            ... )
-            >>>
-            >>> # Use column normalization for comparing across partitions
-            >>> fig = analyzer.plot_heatmap(
-            ...     'partition', 'model_name',
-            ...     column_scale=True
-            ... )
-        """
-        # Handle backward compatibility with old 'aggregation' parameter
-        if 'aggregation' in kwargs:
-            aggregation = kwargs.pop('aggregation')
-            if rank_agg == 'best':  # Only override if not explicitly set
-                rank_agg = aggregation
-            if display_agg == 'mean':  # Only override if not explicitly set
-                display_agg = aggregation
-
-        effective_config = config if config is not None else self.config
-        effective_aggregate = self._resolve_aggregate(aggregate)
-        effective_task_type = self._resolve_chart_task_type(task_type)
-        chart = HeatmapChart(
-            self.predictions,
-            self.dataset_name_override,
-            effective_config,
-            analyzer=self  # Pass analyzer for cached data access
-        )
-
-        def _render(aggregate_value: str | None):
-            render_kwargs = dict(kwargs)
-            if isinstance(effective_task_type, str):
-                render_kwargs["task_type"] = effective_task_type
-            return chart.render(
-                x_var=x_var,
-                y_var=y_var,
-                rank_metric=rank_metric,
-                rank_partition=rank_partition,
-                display_metric=display_metric,
-                display_partition=display_partition,
-                normalize=normalize,
-                rank_agg=rank_agg,
-                display_agg=display_agg,
-                show_counts=show_counts,
-                local_scale=local_scale,
-                column_scale=column_scale,
-                aggregate=aggregate_value,
-                aggregate_method=aggregate_method,
-                score_scope=score_scope,
-                top_k=top_k,
-                sort_by=sort_by,
-                **render_kwargs
-            )
-
-        fig = self._render_chart(
-            _render,
-            "heatmap",
-            dataset_name=str(kwargs['dataset_name']) if 'dataset_name' in kwargs else None,
-            aggregate=effective_aggregate,
-        )
-        return fig
-
     def plot_candlestick(
         self,
         variable: str,
@@ -1032,39 +434,19 @@ class PredictionAnalyzer:
         """
         effective_config = config if config is not None else self.config
         effective_aggregate = self._resolve_aggregate(aggregate)
-        effective_task_type = self._resolve_chart_task_type(task_type)
-        chart = CandlestickChart(
-            self.predictions,
-            self.dataset_name_override,
-            effective_config,
-            analyzer=self  # Pass analyzer for cached data access
-        )
-
-        def _render(aggregate_value: str | None):
-            render_kwargs = dict(kwargs)
-            if isinstance(effective_task_type, str):
-                render_kwargs["task_type"] = effective_task_type
-            return chart.render(
-                variable=variable,
-                display_metric=display_metric,
-                display_partition=display_partition,
-                aggregate=aggregate_value,
-                aggregate_method=aggregate_method,
-                score_scope=score_scope,
-                **render_kwargs
-            )
-
-        fig = self._render_chart(
-            _render,
-            "candlestick",
-            dataset_name=str(kwargs['dataset_name']) if 'dataset_name' in kwargs else None,
+        chart = CandlestickChart(self.predictions, self.dataset_name_override, effective_config, analyzer=self)
+        fig = chart.render(
+            variable=variable,
+            display_metric=display_metric,
+            display_partition=display_partition,
             aggregate=effective_aggregate,
+            aggregate_method=aggregate_method,
+            score_scope=score_scope,
+            **({} if task_type is None else {"task_type": task_type}),
+            **kwargs,
         )
+        self._save_figure(fig, "candlestick", kwargs.get("dataset_name"))
         return fig
-
-    # =========================================================================
-    # BRANCH ANALYSIS METHODS (Phase 4)
-    # =========================================================================
 
     def get_branches(self) -> list[str]:
         """Get list of unique branch names in predictions.
@@ -1546,64 +928,6 @@ class PredictionAnalyzer:
         self._save_figure(fig, 'branch_boxplot')
         return fig
 
-    def plot_branch_heatmap(
-        self,
-        y_var: str = 'fold_id',
-        rank_metric: str | None = None,
-        display_metric: str | None = None,
-        display_partition: str = 'test',
-        aggregate: bool | str | None = None,
-        aggregate_method: str | None = None,
-        score_scope: str = 'refit',
-        config: ChartConfig | None = None,
-        **kwargs
-    ) -> Figure | list[Figure]:
-        """Plot heatmap of branch performance across folds or other variable.
-
-        Creates a heatmap with branches on x-axis and another variable (e.g., fold_id)
-        on y-axis.
-
-        Args:
-            y_var: Variable for y-axis (default: 'fold_id').
-            rank_metric: Metric for ranking (default: auto-detect).
-            display_metric: Metric to display (default: same as rank_metric).
-            display_partition: Partition to display (default: 'test').
-            aggregate: Aggregation mode for the plot.
-            aggregate_method: Aggregation method (``"mean"``, ``"median"``,
-                or ``"vote"``).
-            score_scope: Controls which predictions are included in ranking.
-                        See :meth:`Predictions.top` for details. Default ``"final"``.
-            config: Optional ChartConfig to override defaults.
-            **kwargs: Additional parameters passed to plot_heatmap.
-
-        Returns:
-            matplotlib Figure with branch heatmap.
-
-        Examples:
-            >>> fig = analyzer.plot_branch_heatmap(display_metric='rmse')
-            >>> fig = analyzer.plot_branch_heatmap(
-            ...     y_var='model_name',
-            ...     display_metric='r2'
-            ... )
-        """
-        if rank_metric is None:
-            rank_metric = self._get_default_metric()
-        if display_metric is None:
-            display_metric = rank_metric
-
-        return self.plot_heatmap(
-            x_var='branch_name',
-            y_var=y_var,
-            rank_metric=rank_metric,
-            display_metric=display_metric,
-            display_partition=display_partition,
-            aggregate=aggregate,
-            aggregate_method=aggregate_method,
-            score_scope=score_scope,
-            config=config,
-            **kwargs
-        )
-
     def plot_branch_diagram(
         self,
         show_metrics: bool = True,
@@ -1945,19 +1269,12 @@ class PredictionAnalyzer:
             except Exception as e:
                 html_parts.append(f'<p class="error">Error creating boxplot: {e}</p>')
 
-            # Branch heatmap
+            # The scores of the folds, by the steps before each model
             try:
-                heatmap_fig = self.plot_branch_heatmap(
-                    y_var='fold_id',
-                    display_metric=metrics[0],
-                    display_partition=partition
-                )
-                heatmap_figs = heatmap_fig if isinstance(heatmap_fig, list) else [heatmap_fig]
-                html_parts.append('<h3>Branch × Fold Heatmap</h3>')
-                for hf in heatmap_figs:
-                    html_parts.append(self._figure_to_html(hf))
-                    plt.close(hf)
-            except Exception as e:
+                heatmap = chart("score_heatmap", self.predictions, metric=metrics[0], partition=partition, scope="cv", x="steps", y="fold")
+                html_parts.append('<h3>Steps × Fold Heatmap</h3>')
+                html_parts.append(heatmap.svg())
+            except ValueError as e:
                 html_parts.append(f'<p class="error">Error creating heatmap: {e}</p>')
 
         # Branch diagram

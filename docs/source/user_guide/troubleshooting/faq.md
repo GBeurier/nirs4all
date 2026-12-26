@@ -311,11 +311,10 @@ for pred in result.top(5):
 ### How do I visualize results?
 
 ```python
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import chart
 
-analyzer = PredictionAnalyzer(result.predictions)
-analyzer.plot_top_k(k=10)
-analyzer.plot_heatmap(x_var="model_name", y_var="preprocessings")
+chart("top_models", result, k=10).save("top_models.svg")
+chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
 ```
 
 ### How do I export my model for production?

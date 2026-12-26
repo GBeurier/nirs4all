@@ -175,20 +175,15 @@ fig = analyzer.plot_branch_boxplot(
 ### Branch × Fold Heatmap
 
 ```python
-fig = analyzer.plot_branch_heatmap(
-    y_var='fold_id',
-    display_metric='rmse'
-)
+from nirs4all.visualization import chart
+
+chart("score_heatmap", result, x="steps", y="fold", scope="cv").save("branches_and_folds.svg")
 ```
 
-### Using Standard Heatmap
+### Branch × Model Heatmap
 
 ```python
-fig = analyzer.plot_heatmap(
-    x_var='branch_name',
-    y_var='model_name',
-    display_metric='rmse'
-)
+chart("score_heatmap", result, x="steps", y="model").save("branches_and_models.svg")
 ```
 
 ## Filtering by Branch

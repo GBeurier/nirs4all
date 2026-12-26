@@ -97,67 +97,6 @@ class TestVisualizationMethodsUseDefaultAggregate:
         analyzer = PredictionAnalyzer(predictions, default_aggregate='sample_id')
         return analyzer
 
-    @patch('nirs4all.visualization.predictions.TopKComparisonChart')
-    def test_plot_top_k_uses_default_aggregate(self, mock_chart_class, analyzer_with_default):
-        """Test that plot_top_k uses default_aggregate."""
-        mock_chart = Mock()
-        mock_chart.render.return_value = Mock()  # Mock figure
-        mock_chart_class.return_value = mock_chart
-
-        analyzer_with_default.plot_top_k(k=5)
-
-        # Check that render was called with effective_aggregate
-        call_kwargs = mock_chart.render.call_args[1]
-        assert call_kwargs.get('aggregate') == 'sample_id'
-
-    @patch('nirs4all.visualization.predictions.TopKComparisonChart')
-    def test_plot_top_k_override_aggregate(self, mock_chart_class, analyzer_with_default):
-        """Test that explicit aggregate overrides default."""
-        mock_chart = Mock()
-        mock_chart.render.return_value = Mock()
-        mock_chart_class.return_value = mock_chart
-
-        analyzer_with_default.plot_top_k(k=5, aggregate='other_id')
-
-        call_kwargs = mock_chart.render.call_args[1]
-        assert call_kwargs.get('aggregate') == 'other_id'
-
-    @patch('nirs4all.visualization.predictions.TopKComparisonChart')
-    def test_plot_top_k_disable_aggregate(self, mock_chart_class, analyzer_with_default):
-        """Test that empty string disables aggregation."""
-        mock_chart = Mock()
-        mock_chart.render.return_value = Mock()
-        mock_chart_class.return_value = mock_chart
-
-        analyzer_with_default.plot_top_k(k=5, aggregate='')
-
-        call_kwargs = mock_chart.render.call_args[1]
-        assert call_kwargs.get('aggregate') is None
-
-    @patch('nirs4all.visualization.predictions.ScoreHistogramChart')
-    def test_plot_histogram_uses_default_aggregate(self, mock_chart_class, analyzer_with_default):
-        """Test that plot_histogram uses default_aggregate."""
-        mock_chart = Mock()
-        mock_chart.render.return_value = Mock()
-        mock_chart_class.return_value = mock_chart
-
-        analyzer_with_default.plot_histogram()
-
-        call_kwargs = mock_chart.render.call_args[1]
-        assert call_kwargs.get('aggregate') == 'sample_id'
-
-    @patch('nirs4all.visualization.predictions.HeatmapChart')
-    def test_plot_heatmap_uses_default_aggregate(self, mock_chart_class, analyzer_with_default):
-        """Test that plot_heatmap uses default_aggregate."""
-        mock_chart = Mock()
-        mock_chart.render.return_value = Mock()
-        mock_chart_class.return_value = mock_chart
-
-        analyzer_with_default.plot_heatmap('x_var', 'y_var')
-
-        call_kwargs = mock_chart.render.call_args[1]
-        assert call_kwargs.get('aggregate') == 'sample_id'
-
     @patch('nirs4all.visualization.predictions.CandlestickChart')
     def test_plot_candlestick_uses_default_aggregate(self, mock_chart_class, analyzer_with_default):
         """Test that plot_candlestick uses default_aggregate."""
@@ -204,29 +143,3 @@ class TestOrchestratorAggregateTracking:
 
         assert hasattr(orchestrator, 'last_aggregate_column')
         assert orchestrator.last_aggregate_column is None
-
-class TestConfusionMatrixAggregate:
-    """Test confusion matrix with default aggregate."""
-
-    @pytest.fixture
-    def analyzer_with_default(self):
-        """Create analyzer with default_aggregate."""
-        predictions = Mock(spec=Predictions)
-        predictions.num_predictions = 10
-        predictions.get_datasets.return_value = ['dataset1']
-        predictions.top.return_value = []
-        predictions.get_unique_values.return_value = ['classification']
-
-        return PredictionAnalyzer(predictions, default_aggregate='sample_id')
-
-    @patch('nirs4all.visualization.predictions.ConfusionMatrixChart')
-    def test_plot_confusion_matrix_uses_default_aggregate(self, mock_chart_class, analyzer_with_default):
-        """Test that plot_confusion_matrix uses default_aggregate."""
-        mock_chart = Mock()
-        mock_chart.render.return_value = Mock()
-        mock_chart_class.return_value = mock_chart
-
-        analyzer_with_default.plot_confusion_matrix(k=3)
-
-        call_kwargs = mock_chart.render.call_args[1]
-        assert call_kwargs.get('aggregate') == 'sample_id'

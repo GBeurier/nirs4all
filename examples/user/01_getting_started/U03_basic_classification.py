@@ -44,7 +44,7 @@ except ImportError:
 from n4m.roles import FirstDerivative, Haar
 
 import nirs4all
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Basic Classification Example')
@@ -169,38 +169,25 @@ print("\n" + "-" * 60)
 print("Creating Visualizations")
 print("-" * 60)
 
-analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
-
-# Confusion matrix for top 4 models
-fig1 = analyzer.plot_confusion_matrix(
-    k=4,
-    rank_metric='balanced_accuracy',
-    rank_partition='val',
-    display_partition='val'
-)
-print("   ✓ Created confusion matrices for top 4 models")
+charts = {
+    "confusion_matrix": chart("confusion_matrix", result, k=4, partition="val", scope="cv"),
+    "models_and_steps": chart("score_heatmap", result, x="model", y="steps", partition="val"),
+    "f1": chart("score_distribution", result, metric="f1", scope="cv"),
+}
+for name, drawn in charts.items():
+    if args.plots:
+        drawn.save(f"workspace/figures/U03_{name}.svg")  # Core draws SVG and PNG
+    if args.show:
+        drawn.figure()  # The same numbers in a matplotlib window
+print(f"   ✓ Created {', '.join(charts)}")
 
 # Candlestick chart for model comparison
-fig2 = analyzer.plot_candlestick(
+analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
+analyzer.plot_candlestick(
     variable="model_name",
     display_metric='balanced_accuracy',
 )
 print("   ✓ Created candlestick chart (balanced accuracy)")
-
-# Heatmap: models vs preprocessing
-fig3 = analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="preprocessings",
-    display_metric='balanced_accuracy',
-    display_partition='val',
-)
-print("   ✓ Created heatmap: models vs preprocessing")
-
-# Histogram of balanced recall
-fig4 = analyzer.plot_histogram(
-    display_metric='balanced_recall',
-)
-print("   ✓ Created histogram (balanced recall)")
 
 # =============================================================================
 # Summary
@@ -221,7 +208,7 @@ Key classification metrics:
   balanced_accuracy - Average accuracy per class
 
 Key visualization:
-  analyzer.plot_confusion_matrix(k=4)  - Confusion matrices for top K
+  chart("confusion_matrix", result, k=4)  - Confusion matrices for top K
 
 Dataset formats supported:
   - Folder path: auto-detects X/Y files

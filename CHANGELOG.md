@@ -445,6 +445,14 @@ libraries. These parts left it:
   partition. `PredictionResult.summary()`, `nirs4all.visualization.reports` and
   `nirs4all.visualization.naming` are removed, and so is `report_naming="auto"`, which was
   `"nirs"`. The last line of a run names the metric: `cross-validation rmse=2.14`.
+- **Breaking:** Core computes and draws the charts of predictions, scores, spectra, folds and
+  targets. `nirs4all.visualization.chart(name, result, dataset, **options)` gives a chart to
+  save as SVG or PNG, with its numbers and a matplotlib figure for those who ask.
+  `PredictionAnalyzer.plot_top_k`, `plot_confusion_matrix`, `plot_histogram`, `plot_heatmap`
+  and `plot_branch_heatmap` are removed, and so are the chart classes behind them and
+  `nirs4all.visualization.chart_utils`. The steps `chart_2d`, `fold_chart` and `y_chart` keep
+  the picture of Core. Their only option is `include_excluded`; an unknown one is refused, as
+  are `highlight_excluded` and `layout`. A step gives one picture for all sources.
 - **Breaking:** the generation of synthetic spectra is removed: `nirs4all.generate`,
   `nirs4all.synthesis`, `generate_preflight` and the variable `N4A_GENERATE_PLUGIN`. It has no
   replacement in this version.

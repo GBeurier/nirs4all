@@ -42,7 +42,7 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.visualization import PredictionAnalyzer, show_figures
+from nirs4all.visualization import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Aggregation Example')
@@ -383,46 +383,28 @@ print("Section 5: Visualization with Aggregation")
 print("-" * 60)
 
 print("""
-PredictionAnalyzer supports the same aggregation workflow from:
+The charts support the same aggregation workflow from:
   - live run predictions
   - workspace-reloaded predictions
 
 The plots compare spectra, physical samples, and lots.
 """)
 
-def as_figure_list(fig_or_figs):
-    if isinstance(fig_or_figs, list):
-        return fig_or_figs
-    if fig_or_figs is None:
-        return []
-    return [fig_or_figs]
-
-def render_plot_batch(source, label, directory):
-    """Render the same grouping options for a live or reloaded prediction table."""
-    analyzer = PredictionAnalyzer(source, save=args.plots, output_dir=str(directory))
-    figures = [
-        *as_figure_list(analyzer.plot_top_k(k=3, rank_metric="rmse", aggregate=False)),
-        *as_figure_list(analyzer.plot_top_k(k=3, rank_metric="rmse", aggregate=True)),
-        *as_figure_list(analyzer.plot_top_k(k=3, rank_metric="rmse", aggregate="lot_id")),
-    ]
-    print(f"\n{label}: generated {len(figures)} figure(s)")
-    return figures
+def make_charts(source, directory):
+    """Draw the same groupings for a live or reloaded prediction table."""
+    for name, groups in (("spectra", None), ("samples", True), ("lots", "lot_id")):
+        drawn = chart("top_models", source, k=3, by_repetition=groups)
+        print(f"   {directory.name}, {name}: {drawn.description['title']}")
+        if args.plots:
+            drawn.save(directory / f"{name}.svg")
+        if args.show:
+            drawn.figure()
 
 if args.plots or args.show:
-    live_figures = render_plot_batch(predictions, "Live run predictions", workspace_path / "figures" / "live")
-    reloaded_figures = render_plot_batch(
-        reloaded_predictions, "Workspace-reloaded predictions", workspace_path / "figures" / "reloaded",
-    )
-
+    make_charts(predictions, workspace_path / "figures" / "live")
+    make_charts(reloaded_predictions, workspace_path / "figures" / "reloaded")
     if args.show:
-        print("\nShowing live run prediction figures. Close the window(s) to continue.")
-        show_figures(live_figures, block=True, close=True)
-        print("\nShowing workspace-reloaded prediction figures. Close the window(s) to continue.")
-        show_figures(reloaded_figures, block=True, close=True)
-    else:
-        for fig in [*live_figures, *reloaded_figures]:
-            plt.close(fig)
-        plt.close('all')
+        plt.show()
 
 # =============================================================================
 # Section 6: When to Use Repetition
@@ -464,15 +446,11 @@ Repetition Configuration:
      reloaded = Predictions.from_workspace(workspace_path)
 
   3. VISUALIZATION:
-     analyzer = PredictionAnalyzer(predictions, save=True)
-     analyzer_reload = PredictionAnalyzer(reloaded, save=True)
+     chart("top_models", predictions)                          # One point for each spectrum
+     chart("top_models", predictions, by_repetition=True)      # One point for each sample
+     chart("top_models", reloaded, by_repetition="lot_id")     # Custom grouping
 
-  4. OVERRIDE PER-PLOT:
-     analyzer.plot_histogram(aggregate='')  # Disable for this plot
-     analyzer.plot_histogram(aggregate='sample_id')  # Force aggregation
-     analyzer.plot_heatmap('partition', 'model_name', aggregate='lot_id')  # Custom grouping
-
-  5. TOP MODELS (uses by_repetition):
+  4. TOP MODELS (uses by_repetition):
      predictions.top(5, by_repetition=True)         # Use dataset repetition
      predictions.top(5, by_repetition='lot_id')     # Custom aggregation
      reloaded.top(5, by_repetition=True)            # Same after workspace reload

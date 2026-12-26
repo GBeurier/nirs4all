@@ -6,9 +6,14 @@ import json
 import math
 import re
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+from .result import _specimen_probabilities
+
+if TYPE_CHECKING:
+    from nirs4all.data.predictions import Predictions
 
 _REPORT_FIELDS = ("producer_port", "variant_id", "partition", "fold_id", "level")
 
@@ -20,6 +25,24 @@ def _numbers(value: Any) -> tuple[list[float], list[int]]:
 
 def _finite(value: Any) -> float | None:
     return float(value) if value is not None and math.isfinite(value) else None
+
+
+def specimen_entries(predictions: Predictions, by_repetition: bool | str, method: str | None, exclude_outliers: bool) -> list[dict[str, Any]]:
+    """The rows of ``predictions`` with one prediction for each specimen, and the scores of these predictions."""
+    entries = predictions.filter_predictions()
+    column, method, exclude_outliers = predictions._resolve_repetition_options(by_repetition, method, exclude_outliers)  # noqa: SLF001
+    if not column:
+        return entries
+    joined = []
+    for entry in entries:
+        if str(entry.get("fold_id") or "").endswith("_agg"):  # A copy that the run joined already.
+            continue
+        own = dict(entry)
+        *_, grouped = predictions._enrich_apply_aggregation(entry, own, entry["y_true"], entry["y_pred"], _specimen_probabilities(entry), str(column), method, exclude_outliers)  # noqa: SLF001
+        if grouped:  # A specimen has no single row in the dataset.
+            own.update(sample_indices=None, weights=None, metadata={})
+        joined.append(own)
+    return joined
 
 
 def core_results(entries: Sequence[dict[str, Any]]) -> dict[str, Any]:

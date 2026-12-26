@@ -358,9 +358,9 @@ pipeline = [
 from n4m import roles
 pipeline = [
     {"exclude": [roles.YOutlierFilter(method="iqr")]},
-    # Show excluded samples with highlighting
-    {"chart_y": {"include_excluded": True, "highlight_excluded": True}},
-    {"chart_2d": {"include_excluded": True, "highlight_excluded": True}},
+    # Draw the excluded samples too
+    {"chart_y": {"include_excluded": True}},
+    {"chart_2d": {"include_excluded": True}},
 ]
 ```
 

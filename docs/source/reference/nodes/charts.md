@@ -23,21 +23,11 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
 ```json
 {
   "pipeline": [
-    {
-      "chart_2d": {
-        "method": "pca",
-        "color_by": "y"
-      }
-    },
+    "chart_2d",
     {
       "class": "n4m:preprocessing.scatter.snv"
     },
-    {
-      "chart_2d": {
-        "method": "pca",
-        "color_by": "y"
-      }
-    },
+    "chart_2d",
     {
       "split": {
         "class": "sklearn.model_selection.KFold",
@@ -46,11 +36,7 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
         }
       }
     },
-    {
-      "fold_chart": {
-        "color_by": "y"
-      }
-    },
+    "fold_chart",
     {
       "model": {
         "class": "sklearn.cross_decomposition.PLSRegression",
@@ -69,19 +55,14 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
 
 ```yaml
 pipeline:
-- chart_2d:
-    method: pca
-    color_by: y
+- chart_2d
 - class: n4m:preprocessing.scatter.snv
-- chart_2d:
-    method: pca
-    color_by: y
+- chart_2d
 - split:
     class: sklearn.model_selection.KFold
     params:
       n_splits: 3
-- fold_chart:
-    color_by: y
+- fold_chart
 - model:
     class: sklearn.cross_decomposition.PLSRegression
     params:
@@ -98,11 +79,11 @@ from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
-    {"chart_2d": {"method": "pca", "color_by": "y"}},
+    "chart_2d",
     roles.SNV(),
-    {"chart_2d": {"method": "pca", "color_by": "y"}},
+    "chart_2d",
     KFold(n_splits=3),
-    {"fold_chart": {"color_by": "y"}},
+    "fold_chart",
     {"model": PLSRegression(n_components=2)},
 ]
 ```
@@ -116,8 +97,8 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 
 | Keyword (aliases) | Question it answers | Place it after |
 |---|---|---|
-| `chart_2d` (`2d_chart`) | Are observations separated in a 2D view/projection? | The representation you want to inspect |
-| `chart_3d` (`3d_chart`) | What does a third projection axis add? | The representation of interest |
+| `chart_2d` (`2d_chart`) | What do the spectra look like, coloured by their target? | The representation you want to inspect |
+| `chart_3d` (`3d_chart`) | How do the spectra change along the target? | The representation of interest |
 | `y_chart` (`chart_y`) | Is the target population uneven or truncated? | Loading, target processing, or exclusion |
 | `fold_chart` (`chart_fold`, `fold_*`) | Which actual observations validate each fit? | A splitter |
 | `spectral_distribution` (`spectra_dist`, `spectra_envelope`) | How variable are features across the cohort? | Raw or transformed spectral stage |
@@ -127,11 +108,10 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 
 | Common option | Purpose |
 |---|---|
-| Projection `method`, `n_components` | Select the reduction and dimensions |
-| `color_by` | Explain which target/metadata distinguishes observations |
+| `n_components` of `exclusion_chart` | Draw two or three principal components |
+| `color_by` of `exclusion_chart` | Colour by status, target or reason |
 | `max_samples` | Limit displayed spectra; disclose sampling rather than implying every row is shown |
-| `include_excluded`, `highlight_excluded` | Show removal decisions where supported |
-| Target `layout` | Choose the target-distribution presentation |
+| `include_excluded` of `chart_2d`, `chart_3d` and `y_chart` | Show the excluded observations too |
 | Augmentation `alpha_original`, `alpha_augmented` | Distinguish overlapping curves |
 
 Options are chart-specific; see {doc}`/user_guide/visualization/index` for the exact interfaces.
@@ -140,7 +120,7 @@ Options are chart-specific; see {doc}`/user_guide/visualization/index` for the e
 
 **Try it:** compare a chart before and after SNV. Which visible differences disappeared? Write a two-sentence interpretation including units and sample count.
 
-**Common mistake:** reading PCA separation as predictive accuracy. A projection is a descriptive reduction; validate a model separately. Fold charts require folds, and augmentation charts require origin-linked variants.
+**Common mistake:** reading a visible separation of the spectra as predictive accuracy. Validate a model separately. Fold charts require folds, and augmentation charts require origin-linked variants.
 
 ## Place a chart where its question can be answered
 
@@ -150,11 +130,11 @@ Chart nodes inspect the state at their pipeline position. A raw-spectrum chart d
 | Question | Chart | Interpretation limit |
 |---|---|---|
 | Is target coverage uneven? | `y_chart` | Distribution alone does not establish representative sampling |
-| Are train and validation cohorts different? | `fold_chart` | Projection overlap does not prove absence of leakage |
+| Are train and validation cohorts different? | `fold_chart` | Similar targets do not prove absence of leakage |
 | Are spectra unusually variable? | `spectral_distribution` | Envelope extremes can hide sample-level subgroups |
 | Does augmentation remain plausible? | `augment_chart` | Visually similar curves can still alter target semantics |
 | What was excluded? | `exclusion_chart` | Removal changes the evaluated population |
-| Are sources or classes separated? | `chart_2d` / `chart_3d` | A projection is a reduction, not a predictive score |
+| Are sources or classes separated? | `chart_2d` / `chart_3d` | A visible difference is not a predictive score |
 
 These outputs are diagnostics, not transformations fed to a learner. Host chart generation requires its plotting dependencies; it is not a guarantee that every binding can render an identical chart. DAG-ML chart projection and legacy chart controllers have different execution plumbing; unsupported requests fail according to their capability contract.
 

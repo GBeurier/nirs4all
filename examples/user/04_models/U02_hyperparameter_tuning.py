@@ -38,7 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Hyperparameter Tuning Example')
@@ -436,17 +436,16 @@ print("Section 8: Visualizing Tuning Results")
 print("-" * 60)
 
 if args.plots or args.show:
+    charts = {
+        "top_models": chart("top_models", result_combined, k=10),
+        "models_and_steps": chart("score_heatmap", result_combined, x="model", y="steps"),
+    }
+    for name, drawn in charts.items():
+        drawn.save(f"workspace/figures/U02_tuning_{name}.svg")
+        if args.show:
+            drawn.figure()
+
     analyzer = PredictionAnalyzer(result_combined.predictions, save=args.plots or args.show)
-
-    # Top-k comparison
-    fig1 = analyzer.plot_top_k(k=10, rank_metric='rmse')
-
-    # Heatmap: model vs preprocessing
-    fig2 = analyzer.plot_heatmap(
-        x_var="model_name",
-        y_var="preprocessings",
-        rank_metric='rmse'
-    )
 
     # Candlestick: performance distribution
     fig3 = analyzer.plot_candlestick(

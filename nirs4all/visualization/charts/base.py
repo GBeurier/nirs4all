@@ -29,7 +29,7 @@ class BaseChart(ABC):
     to benefit from caching of expensive aggregation operations.
 
     Designed to be operator-ready for future integration with the controller/operator
-    pattern (see SpectraChartController for reference pattern).
+    pattern.
 
     Attributes:
         predictions: Predictions object containing prediction data.
@@ -375,89 +375,3 @@ class BaseChart(ABC):
         """Check if metric is higher-is-better."""
         from nirs4all.core.metrics import is_higher_better
         return is_higher_better(metric)
-
-    def _format_score_display(
-        self,
-        pred: dict[str, Any],
-        show_scores: bool | str | list[str] | dict,
-        rank_metric: str,
-        rank_partition: str,
-        display_metric: str | None = None,
-        display_partition: str | None = None,
-        show_rank_score: bool = False
-    ) -> str:
-        """Format scores for chart title based on show_scores parameter.
-
-        Compact format: metric1: score [part] | metric2: score [part] | rank: score [part]
-        Example: acc: 0.95 [test] | f1: 0.87 [test] | rank(bal_acc): 0.92 [val]
-
-        Args:
-            pred: Prediction dictionary with 'partitions' data.
-            show_scores: Control parameter for score display.
-            rank_metric: Metric used for ranking.
-            rank_partition: Partition used for ranking.
-            display_metric: Primary display metric.
-            display_partition: Primary display partition.
-            show_rank_score: If True, also display the ranking score when it differs
-                            from display metrics/partition.
-
-        Returns:
-            Formatted string for chart title.
-        """
-        # Handle show_scores parameter
-        if show_scores is False:
-            return ""  # No scores
-
-        # Determine which metrics and partitions to show
-        if show_scores is True:
-            # Default: display_metric on display_partition
-            metrics = [display_metric or rank_metric]
-            partitions = [display_partition or 'test']
-        elif show_scores == 'rank_only':
-            # Only ranking metric and partition
-            metrics = [rank_metric]
-            partitions = [rank_partition]
-        elif show_scores == 'all':
-            # Display_metric on all partitions
-            metrics = [display_metric or rank_metric]
-            partitions = ['train', 'val', 'test']
-        elif isinstance(show_scores, list):
-            # Multiple metrics on display_partition
-            metrics = show_scores
-            partitions = [display_partition or 'test']
-        elif isinstance(show_scores, dict):
-            # Full control
-            metrics = show_scores.get('metrics', [display_metric or rank_metric])
-            partitions = show_scores.get('partitions', [display_partition or 'test'])
-        else:
-            metrics = [display_metric or rank_metric]
-            partitions = [display_partition or 'test']
-
-        # Extract scores from prediction
-        partitions_data = pred.get('partitions', {})
-
-        # Collect all score parts for compact display
-        score_parts = []
-
-        # Add display metrics scores
-        for metric in metrics:
-            for partition in partitions:
-                partition_data = partitions_data.get(partition, {})
-                score = self._get_score(partition_data, metric)
-
-                if score is not None:
-                    abbrev = abbreviate_metric(metric)
-                    score_parts.append(f"{abbrev}: {score:.3f} [{partition}]")
-
-        # Add ranking score if requested and different from display
-        if show_rank_score:
-            rank_already_shown = rank_metric in metrics and rank_partition in partitions
-            if not rank_already_shown:
-                rank_partition_data = partitions_data.get(rank_partition, {})
-                rank_score = self._get_score(rank_partition_data, rank_metric)
-                if rank_score is not None:
-                    rank_abbrev = abbreviate_metric(rank_metric)
-                    score_parts.append(f"rank({rank_abbrev}): {rank_score:.3f} [{rank_partition}]")
-
-        # Join with separator for compact display
-        return " | ".join(score_parts)

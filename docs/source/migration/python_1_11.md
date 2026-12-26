@@ -69,6 +69,27 @@ Core computes the report table, for all languages.
 | `report_naming="auto"` | `report_naming="nirs"`. It gave the same names |
 | The line `DAG-ML completed: RMSECV=2.14` of a run | `DAG-ML completed: cross-validation rmse=2.14` |
 
+### Charts
+
+Core computes and draws the charts, for all languages. {doc}`/user_guide/visualization/prediction_charts` has the options.
+Import `chart` from `nirs4all.visualization`.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `analyzer.plot_top_k(k=5, rank_metric="rmse")` | `chart("top_models", result, k=5, metric="rmse")` |
+| `analyzer.plot_confusion_matrix(k=4)` | `chart("confusion_matrix", result, k=4)` |
+| `analyzer.plot_histogram(display_metric="r2")` | `chart("score_distribution", result, metric="r2")` |
+| `analyzer.plot_heatmap("model_name", "preprocessings")` | `chart("score_heatmap", result, x="model", y="steps")` |
+| `analyzer.plot_branch_heatmap(y_var="fold_id")` | `chart("score_heatmap", result, x="steps", y="fold", scope="cv")` |
+| `aggregate="sample_id"` | `by_repetition="sample_id"` |
+| `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
+| The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
+| `highlight_excluded` of `chart_2d`, `chart_3d` and `y_chart` | The step `exclusion_chart`. `include_excluded` stays |
+| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout |
+
+A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
+normalised scores. The charts are matplotlib figures only when you ask for them, or when the run has `plots_visible=True`.
+
 ### Recipes and data that are now refused
 
 Version 1.10 ran these cases and could give a wrong result. The error of 1.11 says what is wrong.

@@ -64,29 +64,24 @@ Explain model predictions with SHAP values.
 
 ```python
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
-# Run pipeline and get results
 result = nirs4all.run(pipeline, dataset="data/")
 
-# Create analyzer from the Predictions object
-analyzer = PredictionAnalyzer(result.predictions)
-
-# Generate charts
-analyzer.plot_top_k(k=5)            # Top-K model comparison
-analyzer.plot_histogram()           # Score distribution
-analyzer.plot_candlestick(variable='model_name')  # Score ranges
+chart("top_models", result, k=5).save("top_models.svg")          # The best models
+chart("score_distribution", result).save("scores.png")           # The scores
+PredictionAnalyzer(result.predictions).plot_candlestick("model_name")  # Score ranges
 ```
 
 ## Available Charts
 
-| Chart Type | Method | Use Case |
+| Chart | Call | Use Case |
 |------------|--------|----------|
-| **Top-K Comparison** | `plot_top_k` | Compare best models |
-| **Confusion Matrix** | `plot_confusion_matrix` | Classification accuracy |
-| **Score Histogram** | `plot_histogram` | Score distribution |
-| **Candlestick** | `plot_candlestick` | Score ranges per group |
-| **Heatmap** | `plot_heatmap` | Performance across factors |
+| **Best models** | `chart("top_models", result)` | Compare best models |
+| **Confusion matrix** | `chart("confusion_matrix", result)` | Classification accuracy |
+| **Score distribution** | `chart("score_distribution", result)` | Score distribution |
+| **Heatmap** | `chart("score_heatmap", result)` | Performance across factors |
+| **Candlestick** | `PredictionAnalyzer.plot_candlestick` | Score ranges per group |
 
 ## See Also
 

@@ -37,7 +37,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Basic Regression Example')
@@ -154,35 +154,25 @@ print("\n" + "-" * 60)
 print("Creating Visualizations")
 print("-" * 60)
 
-# Create the analyzer
+charts = {
+    "top_models": chart("top_models", result, k=3),
+    "models_and_steps": chart("score_heatmap", result, x="model", y="steps", partition="val", aggregate="best"),
+    "validation_scores": chart("score_distribution", result, partition="val"),
+}
+for name, drawn in charts.items():
+    if args.plots:
+        drawn.save(f"workspace/figures/U02_{name}.svg")  # Core draws SVG and PNG
+    if args.show:
+        drawn.figure()  # The same numbers in a matplotlib window
+print(f"   ✓ Created {', '.join(charts)}")
+
+# Candlestick chart for the performance distribution of each model
 analyzer = PredictionAnalyzer(result.predictions, save=args.plots or args.show)
-
-# Plot top-k comparison
-fig1 = analyzer.plot_top_k(k=3, rank_metric='rmse')
-print("   ✓ Created top-k comparison plot")
-
-# Plot heatmap: models vs preprocessing
-fig2 = analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="preprocessings",
-    aggregation='best',
-    rank_metric="rmse",
-    rank_partition="val",
-    display_metric="rmse",
-    display_partition="val"
-)
-print("   ✓ Created heatmap: models vs preprocessing")
-
-# Plot candlestick chart for model performance distribution
-fig3 = analyzer.plot_candlestick(
+analyzer.plot_candlestick(
     variable="model_name",
     display_partition="val"
 )
 print("   ✓ Created candlestick chart")
-
-# Plot histogram of RMSE values
-fig4 = analyzer.plot_histogram(display_partition="val")
-print("   ✓ Created histogram")
 
 # =============================================================================
 # Validation: Ensure results are valid (no NaN metrics)
@@ -207,7 +197,7 @@ print("""
 What we learned:
 1. NIRS-specific preprocessing (SNV, MSC, derivatives, smoothing)
 2. Feature augmentation to explore preprocessing combinations
-3. PredictionAnalyzer for comprehensive visualizations
+3. Charts of a run
 4. Comparing models with different hyperparameters
 
 Key preprocessing options:
@@ -216,11 +206,11 @@ Key preprocessing options:
   Derivatives - Enhance spectral features
   SavitzkyGolay/Gaussian - Smoothing
 
-Key visualization methods:
-  analyzer.plot_top_k()       - Compare top K models
-  analyzer.plot_heatmap()     - 2D comparison
-  analyzer.plot_candlestick() - Performance distribution
-  analyzer.plot_histogram()   - Score distribution
+Key visualizations:
+  chart("top_models", result)         - Compare top K models
+  chart("score_heatmap", result)      - 2D comparison
+  chart("score_distribution", result) - Score distribution
+  analyzer.plot_candlestick()         - Performance distribution
 
 Next: U03_basic_classification.py - Classification with Random Forest
 """)
