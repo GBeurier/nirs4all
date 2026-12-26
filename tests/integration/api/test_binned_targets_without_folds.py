@@ -46,7 +46,7 @@ def test_stored_classes_and_probabilities_match_a_direct_fit(tmp_path: Path, cas
         [{"y_processing": discretizer()}, LogisticRegression()], data, workspace_path=workspace,
         save_artifacts=save_artifacts, save_charts=False, verbose=0,
     ) as result:
-        row, = result.predictions.filter_predictions(partition="test")
+        row, = result.predictions.filter_predictions(partition="test", fold_id="final")
         np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[test])
         np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[test]))
         np.testing.assert_allclose(row["y_proba"], probabilities, atol=1e-5)
