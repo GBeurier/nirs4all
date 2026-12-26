@@ -626,10 +626,7 @@ pub(crate) fn retrain_stored(
         retrain = stored.transfer();
     }
     let mut recipe = recipe()?;
-    // The splitter and the other candidates have no part in a fit without folds.
-    recipe
-        .steps
-        .drain(..usize::from(recipe.splitter().is_some()));
+    // The other candidates have no part in a fit without folds.
     let mut model = recipe
         .steps
         .pop()

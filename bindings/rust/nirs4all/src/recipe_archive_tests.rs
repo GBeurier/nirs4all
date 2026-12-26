@@ -1,6 +1,7 @@
 //! The `.n4a` of a recipe run: the same predictions as the run, with the models of Methods
 //! and of a host.
 use super::*;
+use crate::methods::FacetMethodsReplayOutcome;
 use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_owner_native::*;
 
@@ -21,6 +22,20 @@ fn runtime<T>(call: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
 
 /// The values of the training rows by sample, and the warnings.
 fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), String> {
+    let (block, warnings) = match predicted(archive, data)?.replay {
+        FacetMethodsReplayOutcome::Predictor(mut replay) => {
+            (replay.outputs[0].predictions.remove(0), replay.warnings)
+        }
+        FacetMethodsReplayOutcome::InitialRefit(mut replay, _, warnings) => {
+            (replay.outputs.remove(0).prediction, warnings)
+        }
+        _ => panic!("a model of a run or of a transfer"),
+    };
+    let ids = block.sample_ids.iter().map(ToString::to_string);
+    Ok((ids.zip(block.values).collect(), warnings))
+}
+
+fn predicted(archive: &OwnedN4a, data: &Value) -> Result<ModelPrediction, String> {
     let bytes = serde_json::to_vec(data).unwrap();
     let prediction = runtime(|runtime| {
         let request = NativeActionRequest {
@@ -34,13 +49,9 @@ fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), Str
             memory_budget: N4aMemoryBudget::default(),
             runtime,
         };
-        predict_n4a_native(archive, request)
+        predict_n4a_model(archive, request)
     });
-    let replay = prediction.map_err(|error| error.to_string())?.replay;
-    let block = &replay.outputs[0].predictions[0];
-    let ids = block.sample_ids.iter().map(ToString::to_string);
-    let values = ids.zip(block.values.clone()).collect();
-    Ok((values, replay.warnings))
+    prediction.map_err(|error| error.to_string())
 }
 
 /// The training rows as new rows of the model in the session of the run.
@@ -255,6 +266,31 @@ fn a_transfer_keeps_the_states_before_the_model() {
         let full = with_toys(&[&host], || again(&made.container, &new, RetrainMode::Full));
         assert_ne!(states(&full.unwrap().container).0, after, "{steps}");
     }
+}
+
+/// On the rows of the run, a transfer gives the final model of the run: it learns from the
+/// training rows of the one fold too.
+#[test]
+fn a_transfer_learns_from_the_rows_of_the_final_model() {
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let split = json!({"split": {"class": "n4m:splitters.kennard_stone",
+        "params": {"test_size": 0.25}}});
+    let archive = sealed(&run(json!([split, SCALE, {"model": ridge()}]), &data).unwrap());
+    let transfer = |data: &Value| {
+        let mode = RetrainMode::Transfer { new_model: None };
+        again(&archive, data, mode).unwrap()
+    };
+    let made = transfer(&data);
+    let values = |archive: &OwnedN4a| replayed(archive, &data).unwrap().0;
+    for (made, own) in values(&made.container).iter().zip(&values(&archive)) {
+        assert!(
+            made.0 == own.0 && (made.1[0] - own.1[0]).abs() < 1e-12,
+            "{made:?} {own:?}"
+        );
+    }
+    let said = made.warnings.join(" ");
+    assert!(said.contains("learns from 9 of 12 training rows"), "{said}");
 }
 
 #[test]

@@ -25,7 +25,7 @@ pub use pipeline_result::*;
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dag_ml_core::artifact_facets::{build_training_artifact_facets, ArtifactFacetExport};
@@ -215,6 +215,55 @@ fn prepare_operation(
     Ok((controllers, store))
 }
 
+/// Run the splitter of the request, when it has one.
+fn split_rows(
+    request: &mut TrainingRequest,
+    provider: &DatasetPackageMethodsProvider,
+    library: &Path,
+) -> Result<bool, String> {
+    if !needs_split(request) {
+        return Ok(false);
+    }
+    let seed = request.campaign.root_seed.unwrap_or_default();
+    if let Some(split) = &mut request.campaign.split_invocation {
+        let method = split.params.get("method_id").and_then(Value::as_str);
+        if method.is_some_and(|id| id.contains(':')) {
+            let params = &mut split.params;
+            params.insert(crate::methods::host::HOST_SEED_PARAM.into(), seed.into());
+        }
+    }
+    prepare_operation(request, provider, library, None)?;
+    Ok(true)
+}
+
+/// Keep the training rows that the final model of a run of this request learns from, for a
+/// fit without folds.
+fn with_learned_rows(
+    provider: DatasetPackageMethodsProvider,
+    facts: &mut crate::methods::NativeLinearPipelineFacts,
+    request: Result<TrainingRequest, String>,
+    library: &Path,
+) -> Result<DatasetPackageMethodsProvider, String> {
+    let rows = request.and_then(|mut request| {
+        split_rows(&mut request, &provider, library)?;
+        let split = request.campaign.split_invocation;
+        Ok(split.and_then(|split| split.refit_sample_ids()))
+    });
+    let provider = provider.with_learned_rows(rows)?;
+    facts.declared_folds.clear();
+    facts.declared_fold_ids.clear();
+    facts.envelope = provider.external_envelope().clone();
+    facts.relations = provider.relations().clone();
+    let kept = facts.relations.records.iter();
+    let kept = kept
+        .map(|row| row.sample_id.as_str())
+        .collect::<BTreeSet<_>>();
+    if let Some(ids) = &mut facts.input_sample_ids {
+        ids.retain(|id| kept.contains(id.as_str()));
+    }
+    Ok(provider)
+}
+
 /// Construct a fingerprint-bound, catalog-resolved training request for a linear native
 /// pipeline. Each fitted transform executes separately inside every CV fold.
 #[cfg(not(target_arch = "wasm32"))]
@@ -303,8 +352,9 @@ pub fn train_native_pipeline_for_export(
 /// `prediction_names` names its outputs, as in [`run_pipeline`]: the response
 /// columns (time and event of a survival model) are not what it predicts.
 /// The folds of the record serve out-of-fold predictions, which this omits.
-/// A `retrain` takes any number of rows, repetitions and a classifier. Its outputs
-/// are the targets of the model, unless the saved model had names of its own.
+/// A `retrain` takes any number of rows, repetitions and a classifier. It learns from the
+/// rows of the final model of a run. Its outputs are the targets of the model, unless the
+/// saved model had names of its own.
 /// Returns the package, and what the fit did not use.
 pub(crate) fn fit_unscored_pipeline(
     record: &Value,
@@ -323,15 +373,23 @@ pub(crate) fn fit_unscored_pipeline(
     }
     let (dataset, _) =
         nirs4all_io_core::public_dataset::masked_matrix_dataset_package(record, source_id)?;
-    let provider = DatasetPackageMethodsProvider::for_recipe(&dataset, record, source_id, recipe)?;
+    let mut provider =
+        DatasetPackageMethodsProvider::for_recipe(&dataset, record, source_id, recipe)?;
     let mut facts = provider_linear_facts(&dataset, &provider)?;
     if let Some(names) = prediction_names {
         check_prediction_names(names, recipe, &facts.target_names)?;
     }
+    let mut recipe = recipe.clone();
     if retrain.is_some() {
         facts.declared_folds.clear();
+        if recipe.splitter().is_some() {
+            let mut run = recipe.clone();
+            let manifests = native_controller_manifests(library, &mut run, &facts.target_names)?;
+            let run = crate::methods_contracts::lower_pipeline(&facts, &run, &manifests, false);
+            provider = with_learned_rows(provider, &mut facts, run, library)?;
+            recipe.steps.remove(0);
+        }
     }
-    let mut recipe = recipe.clone();
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let mut request =
         crate::methods_contracts::lower_pipeline(&facts, &recipe, &manifests, retrain.is_some())?;

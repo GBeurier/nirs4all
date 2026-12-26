@@ -613,29 +613,55 @@ impl DatasetPackageMethodsProvider {
             named.extend(fold.train_sample_ids.iter().cloned());
             named.extend(fold.validation_sample_ids.iter().cloned());
         }
-        let rows = &mut self.relations.records;
-        let declared = rows.len();
-        rows.retain(|row| named.contains(&row.sample_id));
+        let declared = self.relations.records.len();
+        self.keep_rows(&named)?;
+        let rows = &self.relations.records;
         let known: BTreeSet<_> = rows.iter().map(|row| &row.sample_id).collect();
         if let Some(id) = named.iter().find(|id| !known.contains(id)) {
             return Err(format!(
                 "a fold names `{id}`, which is not a training row of the dataset"
             ));
         }
+        let left_out = declared - rows.len();
         set.sample_ids = named.into_iter().collect();
         set.validate().map_err(|e| e.to_string())?;
-        let left_out = declared - rows.len();
         if left_out > 0 {
-            let fingerprint = self.relations.fingerprint().map_err(|e| e.to_string())?;
-            self.external_envelope.relation_fingerprint = Some(fingerprint);
-            self.external_envelope.coordinator_relations = Some(self.relations.clone());
-            let checked = self.external_envelope.validate();
-            checked.map_err(|e| e.to_string())?;
             self.warnings.push(format!("{left_out} of {declared} training rows are in no fold, so the final model does not learn from them either"));
             self.warnings.sort();
         }
         self.listed_folds = set.folds;
         Ok(self)
+    }
+
+    /// Fit on the rows that the final model of a run learns from, or on all of them when
+    /// there are too few to cut.
+    pub(crate) fn with_learned_rows(
+        mut self,
+        rows: Result<Option<Vec<SampleId>>, String>,
+    ) -> Result<Self, String> {
+        let all = self.relations.records.len();
+        self.listed_folds.clear();
+        match rows {
+            Ok(Some(rows)) if rows.len() < all => {
+                self.keep_rows(&rows.iter().cloned().collect())?;
+                self.warnings.push(format!("the model learns from {} of {all} training rows, as the final model of a run with these folds", rows.len()));
+            }
+            Ok(_) => {}
+            Err(reason) => self.warnings.push(format!("the model learns from all training rows, because the splitter of the recipe cannot cut them: {reason}")),
+        }
+        self.warnings.sort();
+        Ok(self)
+    }
+
+    /// Take the other rows out of the training cohort.
+    pub(crate) fn keep_rows(&mut self, kept: &BTreeSet<SampleId>) -> Result<(), String> {
+        let records = &mut self.relations.records;
+        records.retain(|row| kept.contains(&row.sample_id));
+        let fingerprint = self.relations.fingerprint().map_err(|e| e.to_string())?;
+        self.external_envelope.relation_fingerprint = Some(fingerprint);
+        self.external_envelope.coordinator_relations = Some(self.relations.clone());
+        let checked = self.external_envelope.validate();
+        checked.map_err(|e| e.to_string())
     }
 
     /// The listed folds as row positions in `order` (relation order by default),
