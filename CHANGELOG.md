@@ -30,6 +30,17 @@
   steps of a recipe.
 - `RunResult` in Python reads the results once and has `per_dataset`, `summary`, `validate`,
   `run_id`, `artifacts_path` and `close`.
+- Core makes every operator of every variant before the first fit. A class that does not exist,
+  or that refuses its parameters, stops the run there, also in one choice of `_or_`.
+- `refit_scope` beside `folds` says which rows the final model learns when the list has one fold.
+- `aggregate` in the requests `query` and `top` of `read_results`, and `by_sample` in the options
+  of a chart, give the scores by sample of a finished run. In Python: `by_repetition`.
+- A row of the results has `branch_name`, `preprocessings`, `n_samples` and `n_features`.
+  `RunResult` in Python has `filter`, `runs`, `get_datasets` and `get_models`, and the values of
+  one target are a vector.
+- `pipeline-save` keeps the scores of a run without a final model, and a run with several of them.
+- In Python, `run_pipelines` takes the matrix of a source as a NumPy array, which crosses to the
+  native library without a text.
 - The command line of all languages is in Core. New commands check a recipe
   (`recipe-check`) or a dataset (`dataset-check`) before a run, create and read a workspace
   (`workspace-create`, `-inspect`, `-runs`, `-best`, `-predictions`, `-statistics`,

@@ -34,13 +34,13 @@ impl<'a> Features<'a> {
         if !name.is_empty() {
             return Ok(one(name.into(), Cow::Borrowed(dataset)));
         }
+        let name = |source: &Value| source["name"].as_str().unwrap_or_default().to_owned();
+        if let Some([source]) = dataset["dataset"]["sources"].as_array().map(Vec::as_slice) {
+            return Ok(one(name(source), Cow::Borrowed(dataset)));
+        }
         let record = io::normalize_dataset(dataset)?;
         let sources = record["dataset"]["sources"].as_array();
         let sources = sources.ok_or("the dataset has no source")?;
-        let name = |source: &Value| source["name"].as_str().unwrap_or_default().to_owned();
-        if let [source] = sources.as_slice() {
-            return Ok(one(name(source), Cow::Borrowed(dataset)));
-        }
         if sources.iter().any(|source| source["name"] == JOINED) {
             return Err(format!(
                 "the source name `{JOINED}` is reserved; rename the source"
