@@ -295,7 +295,7 @@ def calibrate(
             predictor_fingerprint = extracted["predictor_fingerprint"]
         if extracted.get("calibration_replay_source") is not None:
             calibration_replay_source = dict(extracted["calibration_replay_source"])
-        known = extracted.get("known_samples")
+        known = extracted.get("known_samples", ())
         if known:
             invalidation_reasons = ("calibration samples were used to train or select the model",)
             names = ", ".join(map(str, known[:5])) + (f", ... (+{len(known) - 5} more)" if len(known) > 5 else "")
@@ -303,7 +303,7 @@ def calibrate(
                 f"{len(known)} of {len(np.atleast_1d(cast(Any, y_true)))} calibration samples were used to train or select this model: {names}. "
                 "Its errors on them are too small, so the intervals can cover far fewer new samples than requested. The coverage "
                 "guarantee is marked as invalidated. Calibrate on samples that the model never saw.", UserWarning, stacklevel=2)
-        if (calibration_replay_source or {}).get("kind") in {"dataset_predictor", "dataset_predictor_bundle"}:
+        if known is None or (calibration_replay_source or {}).get("kind") in {"dataset_predictor", "dataset_predictor_bundle"}:
             training_overlap = "not checked: the predictor does not record its training samples"
             warnings.warn(
                 "nirs4all cannot check whether the calibration samples were used to train this model, because an estimator or an archive "
@@ -559,7 +559,8 @@ def _extract_calibration_data(calibration_data: Any, spec: ConformalCalibrationS
     if not isinstance(calibration_data, Mapping):
         raise TypeError("calibration_data must be a mapping, tuple or PredictResult for the replayed-array calibration surface")
 
-    if "dataset" in calibration_data or "spectro_dataset" in calibration_data:
+    # The `dataset` of a prediction row is a name.
+    if "fold_id" not in calibration_data and ("dataset" in calibration_data or "spectro_dataset" in calibration_data):
         return _extract_dataset_backed_calibration_data(calibration_data, spec)
 
     return _extract_replayed_array_calibration_data(calibration_data, spec)
@@ -896,7 +897,7 @@ def _coerce_calibration_dataset_source(
 
 
 def _is_explicit_dataset_calibration_data(calibration_data: Any) -> bool:
-    return isinstance(calibration_data, Mapping) and ("dataset" in calibration_data or "spectro_dataset" in calibration_data)
+    return isinstance(calibration_data, Mapping) and "fold_id" not in calibration_data and ("dataset" in calibration_data or "spectro_dataset" in calibration_data)
 
 
 def _shows_test_rows(row: Mapping[str, Any]) -> bool:
@@ -914,7 +915,7 @@ def _samples_known_to_model(
     predictor_result: Any,
     chain_id: str | None,
     workspace_path: Any,
-) -> list[Any]:
+) -> list[Any] | None:
     """The calibration samples that the rows of the model list as training or validation samples.
 
     A run result, a prediction row and a workspace chain record these samples. An archive, an
@@ -923,6 +924,14 @@ def _samples_known_to_model(
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.dagml.identity import mint_identity
 
+    from .core_model import core_model, samples_used
+
+    if (model := core_model(predictor_result)) is not None:
+        used = samples_used(model, spectro)
+        origins = spectro.index_column("origin", selector)
+        pairs = zip(spectro.index_column("sample", selector), origins, strict=True)
+        chosen = [origin for row, origin in pairs if include_augmented or row == origin]
+        return None if used is None else [name for origin, name in zip(chosen, sample_ids, strict=True) if origin in used]
     if predictor_result is not None:
         row = _coerce_predictor_result_model(predictor_result)
         chain_id, workspace_path = row.get("chain_id"), workspace_path or row.get("workspace_path")

@@ -1,5 +1,7 @@
 """`nirs4all.run` through Core: what the SDK writes for Core, and the refusals that go to the Python engine."""
 
+import warnings
+
 import numpy as np
 import polars as pl
 import pytest
@@ -201,3 +203,36 @@ def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():
         result = nirs4all.run([Ridge()], {"X": X[:16], "y": Y[:16], "metadata": [{"site": "b"}] * 16}, tuning=tuning, save_artifacts=False)
     assert isinstance(result, core_run.RunResult)
     assert set(result.pipeline._record["results"]["manifest"]["run"]["samples"]["metadata"]["site"]) == {"a", "b", None}
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_calibration_on_the_rows_of_the_run_loses_its_guarantee(named: bool) -> None:
+    x = np.random.default_rng(3).normal(size=(60, 4))
+    y = x[:, 0]
+
+    def data(rows: slice, partition: str) -> SpectroDataset:
+        made = SpectroDataset("made")
+        made.add_samples(x[rows], {"partition": "train"})
+        if partition == "both":
+            made.add_samples(x[40:], {"partition": "test"})
+        made.add_targets(y if partition == "both" else y[rows])
+        if named:
+            names = [f"leaf-{row}" for row in range(60)]
+            made.add_metadata(np.array(names if partition == "both" else names[rows]).reshape(-1, 1), headers=["sample_id"])
+        return made
+
+    trained = data(slice(0, 40), "both")
+    result = nirs4all.run([KFold(4), Ridge()], trained, save_artifacts=False, save_charts=False, verbose=0)
+
+    def status(dataset: SpectroDataset, partition: str) -> str:
+        source = {"dataset": dataset, "selector": {"partition": partition}, "predictor_result": result}
+        source |= {"sample_id_column": "sample_id"} if named else {"sample_ids": [f"scan-{row}" for row in dataset.index_column("sample", {"partition": partition})]}
+        made = nirs4all.calibrate(calibration_data=source, y_pred=y[:3], prediction_sample_ids=["a", "b", "c"], coverage=0.8)
+        return str(made.conformal_guarantee_status["status"])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert status(trained, "test") == "active"
+        assert status(data(slice(40, 60), "train"), "train") == "active"
+    with pytest.warns(UserWarning, match="40 of 40 calibration samples were used"):
+        assert status(trained, "train") == "invalidated"

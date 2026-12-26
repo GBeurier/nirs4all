@@ -16,9 +16,10 @@ from uuid import uuid4
 import numpy as np
 from nirs4all_core import NativePipeline, RunResult, open_n4a_file, retrain_n4a_native
 
+from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 
-from .core_run import RUNS, methods_library, record_of
+from .core_run import CONTENTS, RUNS, methods_library, record_of, sample_names
 from .result import PredictResult
 
 #: The member that only the archive of a recipe run has.
@@ -44,6 +45,20 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline | None:
     if any(row[name] != kept.get(name) for name in ("variant_id", "model_id")):
         raise ValueError(f"The run keeps `{kept.get('model_name')}`, the model that it selected and refitted. Pass `result.best`, or run the recipe of `{row['model_name']}` alone.")
     return run
+
+
+def samples_used(model: NativePipeline, data: SpectroDataset) -> set[int] | None:
+    """The rows of `data` that trained or chose the model of a run, or None when their names cannot tell."""
+    run_id = model._record["results"]["manifest"]["run_id"]
+    names, declared = sample_names(data)
+    if not declared:
+        if (content := CONTENTS.get(run_id)) is None:
+            return None
+        if content != data.content_hash():
+            return set()
+    rows = RunResult(model).predictions.filter_predictions(load_arrays=True)
+    used = {name for row in rows if row["partition"] != "test" for name in row["sample_ids"]}
+    return {row for row, name in names.items() if name in used}
 
 
 def _is_recipe_run(path: Path) -> bool:

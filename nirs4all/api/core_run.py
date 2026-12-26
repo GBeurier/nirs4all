@@ -50,6 +50,8 @@ RESERVED = {
 }
 #: The runs of this process that somebody still holds, by the `run_id` of their rows.
 RUNS: WeakValueDictionary[str, NativePipeline] = WeakValueDictionary()
+#: The content hash of the dataset of each run. Rows without a name of the user are the same rows in the same dataset only.
+CONTENTS: dict[str, str | None] = {}
 
 
 def methods_library() -> str:
@@ -112,14 +114,17 @@ def run_on_core(
         repeated = any("rep_to_" in json.dumps(recipe) for recipe in recipes)
         if repeated or any(len(record["dataset"]["dataset"]["sources"]) > 1 for record in records):
             raise UnsupportedRecipe("Core does not write the model file of several sources, or of repetitions side by side, yet. Use save_artifacts=False.")
+    contents = [record.pop("content", None) for record in records]
     for position, record in enumerate(records):  # The results name a dataset, so two datasets have two names.
         inner = record["dataset"]["dataset"]
         if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
             inner["name"] += f"_{position + 1}"
+    contents_by_name = {record["dataset"]["dataset"]["name"]: content for record, content in zip(records, contents, strict=True)}
     runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library())
     for run in runs:
         manifest = run._record["results"]["manifest"]
         RUNS[manifest["run_id"]] = run
+        CONTENTS[manifest["run_id"]] = contents_by_name[manifest["run"]["dataset"]]
         for found in manifest["run"]["searches"] if search is not None else []:
             search.rename(found)
     result = RunResult(runs)
@@ -270,7 +275,7 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
     options |= _targets(data, parts, counts, order)
     sources, axes = _sources(data, parts, order)
     built = io_dataset(sources, sample_ids=ids, name=data.name, metadata=metadata or None, representations=dict.fromkeys(sources, "tabular_numeric"), **axes, **options)
-    item: dict[str, Any] = {"dataset": dict(built.to_dict())}
+    item: dict[str, Any] = {"dataset": dict(built.to_dict()), "content": data.content_hash()}
     for source in item["dataset"]["dataset"]["sources"]:  # A matrix goes to Core as it is, and not as text.
         source["array"]["values"] = np.ascontiguousarray(sources[source["name"]])
     if data.aggregate:
@@ -401,6 +406,15 @@ def _sample_ids(data: SpectroDataset, columns: dict[str, list[str | None]], rows
     if read := [name for name in reserved if json.dumps(name) in recipe]:
         raise UnsupportedRecipe(f"The recipe reads the metadata column `{read[0]}`, a name that the dataset of IO keeps for itself: rename the column.")
     return ids, {name: values for name, values in columns.items() if name not in reserved}
+
+
+def sample_names(data: SpectroDataset) -> tuple[dict[int, str], bool]:
+    """The name in a run of each measured row of `data`, and whether the user gave these names."""
+    pairs = zip(data.index_column("sample", {}), data.index_column("origin", {}), strict=True)
+    rows = [row for row, origin in pairs if row == origin]
+    columns = _metadata([data.metadata({}, include_augmented=False)], [len(rows)], np.arange(len(rows)))
+    names, _ = _sample_ids(data, columns, len(rows), "")
+    return dict(zip(rows, names, strict=True)), names != [f"s{row}" for row in range(len(rows))]
 
 
 def _save(result: RunResult, workspace: Path) -> None:
