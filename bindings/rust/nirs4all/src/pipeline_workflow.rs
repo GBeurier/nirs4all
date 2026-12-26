@@ -557,12 +557,8 @@ pub(crate) fn retrain_pipeline(
         retrain["retrain_of"] = model["training_outcome"].clone();
     }
     let source = config["source_id"].as_str();
-    run_pipeline(
-        &retrain,
-        source.ok_or("Invalid native source ID")?,
-        library,
-        run_id,
-    )
+    let source = source.ok_or("Invalid native source ID")?;
+    run_pipeline(&retrain, source, library, run_id).map_err(String::from)
 }
 
 /// Execute an IO dataset and a catalog recipe, preserving the typed
