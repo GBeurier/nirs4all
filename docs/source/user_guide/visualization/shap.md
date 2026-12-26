@@ -160,5 +160,4 @@ version of nirs4all-methods, and the warnings.
 
 ## See also
 
-- {doc}`/user_guide/predictions/advanced_predictions`
 - {doc}`/examples/user/explainability`

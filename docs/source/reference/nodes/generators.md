@@ -42,9 +42,8 @@ illustrate software behavior, not instrument performance.
 
 :::{note}
 These tabs show the same **workflow for the nirs4all Python library**. JSON and YAML are recipe
-files; Python can also use sklearn/nirs4all objects. R, Octave and WASM native
-pipeline facades do not execute this host-controller node directly.
-For a recipe that runs in those languages, use {doc}`/guide/languages`.
+files; Python can also use sklearn/nirs4all objects. R, Octave and
+the browser run the operators of `n4m`, and not those of scikit-learn. For a recipe that runs there, use {doc}`/guide/languages`.
 :::
 
 ::::{tab-set}
@@ -130,7 +129,6 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
 from n4m import roles
-from nirs4all.pipeline.config import PipelineConfigs
 
 rng = np.random.default_rng(17)
 X = rng.normal(size=(48, 31))
@@ -150,16 +148,13 @@ pipeline = [
         "params": {"n_components": {"_range_": [2, 4]}},
     }},
 ]
-configs = PipelineConfigs(pipeline)
-assert len(configs.steps) == 6
-for number, steps in enumerate(configs.steps, 1):
-    transform = steps[1]
-    name = transform if isinstance(transform, str) else transform["class"]
-    print(number, name.split(".")[-1],
-          steps[2]["model"]["params"]["n_components"])
 with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
+    result = nirs4all.run(pipeline, dataset, 
                          workspace_path=workspace, save_charts=False, verbose=0)
+    rows = result.filter(partition="val", fold_id="avg")
+    assert len(rows) == 6
+    for row in rows:
+        print(row["model_name"], row["params"], row["scores"]["val"]["rmse"])
     print("Best validation score:", result.cv_best_score)
     print("Selected model test RMSE:", result.best_rmse)
     result.close()

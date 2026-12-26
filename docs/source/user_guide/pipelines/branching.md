@@ -126,50 +126,23 @@ model.
 
 - When each branch ends with its own model, a branch accepts `y_processing`, an
   `_or_` choice of steps and a swept model. The choice is a search: one final
-  model per branch is kept.
-- When the branches share a later model, `run` refuses `y_processing`, a choice
-  and an empty step list inside a branch. Put `y_processing` before the branch.
-  For a branch that changes nothing, use
+  model is kept, the one of the best branch.
+- When the branches share a later model, a branch holds transforms, or a choice of
+  transforms. Put `y_processing` before the branch.
+- A branch has at least one step. For a branch that changes nothing, use
   `sklearn.preprocessing.FunctionTransformer()`.
-- An empty branch is accepted before `{"merge": "features"}`.
-- `run` refuses a branch inside a branch.
+- `run` refuses a branch inside a branch. After a merge, a new branch is accepted.
 
 ## Visualization
 
-### Branch Summary
+### Scores of the branches
 
 ```python
-from nirs4all.visualization.predictions import PredictionAnalyzer
+import pandas as pd
 
-analyzer = PredictionAnalyzer(predictions)
-
-# Get summary statistics
-summary = analyzer.branch_summary(metrics=['rmse', 'r2'])
-print(summary.to_string())
-```
-
-The table has one row per branch, with the columns `branch_name`, `branch_id`
-and `count`, then the mean, standard deviation, minimum and maximum of each
-metric, such as `rmse_mean` and `rmse_std`.
-
-### Branch Comparison Bar Chart
-
-```python
-fig = analyzer.plot_branch_comparison(
-    display_metric='rmse',
-    display_partition='test',
-    show_ci=True,  # Show confidence intervals
-    ci_level=0.95
-)
-```
-
-### Branch Boxplot
-
-```python
-fig = analyzer.plot_branch_boxplot(
-    display_metric='rmse',
-    display_partition='test'
-)
+rows = result.filter(partition="val", fold_id="avg")
+table = pd.DataFrame({"branch": row["branch_name"], "model": row["model_name"], **row["scores"]["val"]} for row in rows)
+print(table.groupby("branch")["rmse"].agg(["count", "mean", "std", "min", "max"]))
 ```
 
 ### Branch × Fold Heatmap
@@ -190,23 +163,20 @@ chart("score_heatmap", result, x="steps", y="model").save("branches_and_models.s
 
 ```python
 # By branch name
-snv_preds = predictions.filter_predictions(branch_name='snv_pca')
+snv_rows = result.filter(branch_name='snv_pca')
 
 # Top model per branch
-top = predictions.top(n=1, rank_metric='rmse', branch_name='snv_pca')
+top = result.top(n=1, rank_metric='rmse', branch_name='snv_pca')
 ```
 
-## Helper Methods
+## Names of the branches
 
 ```python
-# Get all branch names
-branches = analyzer.get_branches()
-# ['snv_pca', 'msc_detrend', 'derivative']
-
-# Get all branch IDs
-branch_ids = analyzer.get_branch_ids()
-# [0, 1, 2]
+branches = sorted({row["branch_name"] for row in result.filter() if row.get("branch_name")})
+# ['derivative', 'msc_detrend', 'snv_pca']
 ```
+
+The branches of a list are named `choice0`, `choice1` and so on.
 
 ## Key Behaviors
 
@@ -218,9 +188,8 @@ branch_ids = analyzer.get_branch_ids()
 
 ## Branches or Generators
 
-When the branches share a later model, `run` refuses a generator inside a branch.
-It also refuses a swept model after branches without a merge. To try
-every preprocessing with every model setting, use generators alone:
+Use a branch to give a name to each chain, or to join the chains with a merge. To try every
+preprocessing with every model setting, generators alone are shorter:
 
 ```python
 from n4m import roles
@@ -287,7 +256,6 @@ pipeline = [
 ## See Also
 
 - {doc}`merging` - Branch and source merging guide
-- {doc}`writing_pipelines` - Pipeline configuration guide
 - {doc}`/reference/generator_keywords` - Generator syntax reference
 - {doc}`/reference/predictions_api` - Predictions API reference
 - {doc}`stacking` - Meta-model stacking guide
@@ -295,6 +263,5 @@ pipeline = [
 ```{seealso}
 **Related Examples:**
 - [D01: Branching Basics](../../../examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Duplication and separation branches
-- [D02: Branching Advanced](../../../examples/developer/01_advanced_pipelines/D02_branching_advanced.py) - BranchAnalyzer for statistical comparison
 - [D06: Separation Branches](../../../examples/developer/01_advanced_pipelines/D06_separation_branches.py) - One model per group of samples
 ```

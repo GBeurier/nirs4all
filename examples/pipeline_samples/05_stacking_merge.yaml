@@ -4,8 +4,7 @@
 # - Named branches with different model types
 # - merge keyword with predictions mode
 # - Per-branch model selection (best, top_k)
-# - MetaModel for stacking
-# - Multi-level stacking architecture
+# - Two meta-learners on the merged columns
 #
 # This pipeline demonstrates ensemble stacking via prediction merging.
 
@@ -85,19 +84,8 @@ pipeline:
               alpha: 1.0
           name: Ridge-Strong
 
-  # Step 5: Stack the out-of-fold predictions within each branch.
-  - model:
-      class: nirs4all.operators.models.MetaModel
-      params:
-        model:
-          class: sklearn.linear_model.Ridge
-          params:
-            alpha: 0.5
-        source_models: all
-    name: Branch-Ridge
-
-  # Step 6: Keep one PLS candidate, two RF candidates and all Ridge
-  # candidates in declaration order, including their branch-local stack.
+  # Step 5: Keep one PLS candidate, two RF candidates and all Ridge
+  # candidates in declaration order.
   - merge:
       predictions:
         - branch: 0  # pls_branch
@@ -112,11 +100,9 @@ pipeline:
           metric: rmse
       features:
         - 0  # Include features from pls_branch
-      output_as: features
-      on_missing: warn
 
-  # Step 7: Fit two independent meta-learners on the same outer folds.
-  # Each receives the six OOF predictions and the PLS branch features.
+  # Step 6: Compare two meta-learners on the same folds.
+  # Each receives the five OOF predictions and the PLS branch features.
   - model:
       class: sklearn.linear_model.Ridge
       params:

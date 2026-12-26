@@ -52,8 +52,7 @@ def _skip_duplicate_members(app, what, name, obj, skip, options):
     """Document each (module, qualname) object once to avoid duplicate-object warnings.
 
     apidoc generates a page per module (``-e``). A class re-exported via ``__all__``
-    in several wrapper modules (e.g. POPPLSRegressor in both sklearn.aom_pls and
-    sklearn.pop_pls) would otherwise be documented on every page, producing
+    in several wrapper modules would otherwise be documented on every page, producing
     "duplicate object description" warnings. Skip only the *second+* occurrence
     of the same object (keyed by its real module + qualname), so it is still
     documented exactly once and never lost — unlike a blanket "skip imported
@@ -169,30 +168,15 @@ intersphinx_mapping = {
 # Suppress warnings for ambiguous cross-references (classes exported at multiple levels)
 # These are valid exports that create multiple documentation entries
 nitpick_ignore = [
-    # nirs4all.data module re-exports
     ("py:class", "Predictions"),
     ("py:class", "SignalType"),
-    ("py:class", "PredictionAnalyzer"),
-    # nirs4all.pipeline.config module re-exports
-    ("py:class", "ExecutionContext"),
-    # nirs4all.pipeline module re-exports
-    ("py:class", "PipelineOrchestrator"),
-    ("py:class", "Predictor"),
-    ("py:class", "Explainer"),
-    ("py:class", "ExecutionTrace"),
-    ("py:class", "BundleLoader"),
-    ("py:class", "WorkspaceStore"),
-    # nirs4all.api module re-exports
     ("py:class", "RunResult"),
-    # nirs4all.operators.models module re-exports
-    ("py:class", "PLSDA"),
 ]
 
 # Suppress nitpicky mode for missing references that are intentionally simplified
 nitpick_ignore_regex = [
     # Ignore missing internal cross-references
     (r"py:.*", r"nirs4all\.data\..*"),
-    (r"py:.*", r"nirs4all\.pipeline\..*"),
     (r"py:.*", r"nirs4all\.api\..*"),
 ]
 

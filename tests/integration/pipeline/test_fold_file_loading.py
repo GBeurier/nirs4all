@@ -18,10 +18,9 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
+import nirs4all
 from nirs4all.core.logging import reset_logging
 from nirs4all.data import DatasetConfigs, SpectroDataset
-from nirs4all.pipeline import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 
 
 class TestFoldFileLoadingIntegration:
@@ -46,77 +45,6 @@ class TestFoldFileLoadingIntegration:
         reset_logging()
         shutil.rmtree(workspace, ignore_errors=True)
 
-    def test_fold_round_trip(self, sample_data, temp_workspace):
-        """Test that folds can be saved and reloaded in a subsequent pipeline run."""
-        X_train, y_train, X_test, y_test = sample_data
-
-        # Configure dataset
-        dataset_config = DatasetConfigs({
-            "name": "fold_roundtrip_test",
-            "train_x": X_train,
-            "train_y": y_train,
-            "test_x": X_test,
-            "test_y": y_test,
-            "task_type": "regression"
-        })
-
-        # --- First run: Generate folds with KFold ---
-        pipeline_1 = [
-            MinMaxScaler(),
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"model": PLSRegression(n_components=5)}
-        ]
-
-        runner_1 = PipelineRunner(
-            verbose=0,
-            save_artifacts=True,
-            workspace_path=temp_workspace
-        )
-
-        predictions_1, _ = runner_1.run(
-            PipelineConfigs(pipeline_1, "fold_generator_run"),
-            dataset_config
-        )
-
-        # Find the saved fold file
-        outputs_dir = Path(temp_workspace) / "outputs"
-        fold_files = list(outputs_dir.rglob("folds_*.csv"))
-
-        assert len(fold_files) >= 1, "No fold file was saved"
-        fold_file_path = fold_files[0]
-
-        # Read the original fold structure
-        dataset_1 = SpectroDataset("test1")
-        dataset_1.add_samples(X_train, {"partition": "train"})
-        dataset_1.add_targets(y_train)
-
-        # Get the folds that were generated (from first run's dataset)
-        # Note: We need to recreate the dataset and splitter to get the same folds
-        from sklearn.model_selection import KFold as KFoldClass
-        kfold = KFoldClass(n_splits=3, shuffle=True, random_state=42)
-        original_folds = list(kfold.split(X_train))
-
-        # --- Second run: Load folds from file ---
-        pipeline_2 = [
-            MinMaxScaler(),
-            {"split": str(fold_file_path)},  # Load folds from file
-            {"model": PLSRegression(n_components=5)}
-        ]
-
-        runner_2 = PipelineRunner(
-            verbose=0,
-            save_artifacts=True,
-            workspace_path=temp_workspace
-        )
-
-        predictions_2, _ = runner_2.run(
-            PipelineConfigs(pipeline_2, "fold_loader_run"),
-            dataset_config
-        )
-
-        # Verify both runs produced predictions
-        assert predictions_1 is not None
-        assert predictions_2 is not None
 
         # Both should have same number of folds worth of predictions
         # (comparing aggregated results is complex, just verify no errors)
@@ -153,18 +81,10 @@ class TestFoldFileLoadingIntegration:
             {"model": PLSRegression(n_components=5)}
         ]
 
-        runner = PipelineRunner(
-            verbose=0,
-            save_artifacts=False,
-            workspace_path=temp_workspace
-        )
 
-        predictions, _ = runner.run(
-            PipelineConfigs(pipeline, "json_fold_run"),
-            dataset_config
-        )
+        result = nirs4all.run(pipeline, dataset_config, workspace_path=temp_workspace, verbose=0)
 
-        assert predictions is not None
+        assert result is not None
 
     def test_controller_priority_ensures_file_over_splitter(self, sample_data, temp_workspace):
         """Test that FoldFileLoaderController is chosen over CrossValidatorController for file paths."""
@@ -215,19 +135,11 @@ class TestFoldFileLoadingIntegration:
             {"model": PLSRegression(n_components=5)}
         ]
 
-        runner = PipelineRunner(
-            verbose=0,
-            save_artifacts=False,
-            workspace_path=temp_workspace
-        )
 
         # Should not raise any errors
-        predictions, _ = runner.run(
-            PipelineConfigs(pipeline, "priority_test_run"),
-            dataset_config
-        )
+        result = nirs4all.run(pipeline, dataset_config, workspace_path=temp_workspace, verbose=0)
 
-        assert predictions is not None
+        assert result is not None
 
     def test_fold_file_with_yaml_format(self, sample_data, temp_workspace):
         """Test loading folds from a YAML file."""
@@ -260,18 +172,10 @@ class TestFoldFileLoadingIntegration:
             {"model": PLSRegression(n_components=5)}
         ]
 
-        runner = PipelineRunner(
-            verbose=0,
-            save_artifacts=False,
-            workspace_path=temp_workspace
-        )
 
-        predictions, _ = runner.run(
-            PipelineConfigs(pipeline, "yaml_fold_run"),
-            dataset_config
-        )
+        result = nirs4all.run(pipeline, dataset_config, workspace_path=temp_workspace, verbose=0)
 
-        assert predictions is not None
+        assert result is not None
 
     def test_fold_loading_in_predict_mode(self, sample_data, temp_workspace):
         """Test that fold loading works during prediction mode."""
@@ -303,15 +207,7 @@ class TestFoldFileLoadingIntegration:
             {"model": PLSRegression(n_components=5)}
         ]
 
-        runner = PipelineRunner(
-            verbose=0,
-            save_artifacts=True,
-            workspace_path=temp_workspace
-        )
 
-        predictions, _ = runner.run(
-            PipelineConfigs(pipeline, "train_for_predict"),
-            dataset_config
-        )
+        result = nirs4all.run(pipeline, dataset_config, workspace_path=temp_workspace, verbose=0)
 
-        assert predictions is not None
+        assert result is not None

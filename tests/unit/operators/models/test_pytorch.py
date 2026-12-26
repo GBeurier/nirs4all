@@ -2,12 +2,12 @@
 
 import pytest
 
-from nirs4all.utils.backend import TORCH_AVAILABLE
+from nirs4all.utils import is_available
 
 
 @pytest.mark.torch
 @pytest.mark.xdist_group("gpu")
-@pytest.mark.skipif(not TORCH_AVAILABLE, reason="PyTorch not available")
+@pytest.mark.skipif(not is_available('torch'), reason="PyTorch not available")
 class TestPyTorchModels:
     """Test suite for PyTorch models."""
 

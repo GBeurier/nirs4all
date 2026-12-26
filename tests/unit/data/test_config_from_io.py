@@ -104,7 +104,6 @@ def test_from_io_keeps_the_declared_validation_partition(tmp_path, held_out, for
         assert len(mine.x({"partition": part}, layout="2d")) == rows
         if rows:
             assert mine.metadata_column("batch", {"partition": part}).tolist() == [f"{part}{i}" for i in range(rows)]
-    assert mine._validation_measures == ref._validation_measures == ("test" not in held_out)
 
 
 def test_from_io_refuses_validation_features_without_targets(tmp_path):
@@ -450,7 +449,6 @@ def test_a_repeated_sample_name_keeps_the_scans_of_a_sample_together(tmp_path, n
     from sklearn.model_selection import KFold
 
     import nirs4all
-    from nirs4all.pipeline.dagml.identity import mint_identity
 
     rng = np.random.default_rng(0)
     table = pd.DataFrame(rng.normal(size=(36, 8)), columns=[str(1100 + 10 * i) for i in range(8)])
@@ -462,12 +460,9 @@ def test_a_repeated_sample_name_keeps_the_scans_of_a_sample_together(tmp_path, n
     configs, _plan = DatasetConfigs.from_io_infer(str(tmp_path / "scans.csv"))
     dataset = configs.get_dataset_at(0)
     assert dataset.repetition == ("sample_id" if names == "repeated" else None)
-    observations = mint_identity(dataset).observation_ids()
-    assert len(set(observations)) == 36
-    assert (observations == samples) == (names == "unique")
 
     result = nirs4all.run([KFold(4, shuffle=True, random_state=1), Ridge()], configs, workspace_path=tmp_path / "ws", verbose=0, save_artifacts=False)
-    folds = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in {"0", "1", "2", "3"}]
+    folds = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in {"fold0", "fold1", "fold2", "fold3"}]
     validated = [{samples[i] for i in row["sample_indices"]} for row in folds]
     assert sorted(i for row in folds for i in row["sample_indices"]) == list(range(36))
     assert sum(map(len, validated)) == len(set(samples))  # no name in two folds
@@ -495,7 +490,7 @@ def test_run_scores_per_sample_and_refuses_an_aggregate_that_is_no_column(tmp_pa
         return {row["fold_id"]: (row["n_samples"], row["val_score"]) for row in rows if str(row["fold_id"]).endswith("_agg")}
 
     per_sample = sample_scores(run(DatasetConfigs({**cfg, "aggregate": "sample_id"}), "dict"))
-    assert per_sample["0_agg"][0] == 4  # 8 scans
+    assert per_sample["fold0_agg"][0] == 4  # 8 scans
     assert sample_scores(run(DatasetConfigs.from_io(_io_spec(cfg, aggregate={"by": "sample_id"})), "io")) == per_sample
     assert sample_scores(run(DatasetConfigs({**cfg, "aggregate": "y"}), "y")) == {}
 
@@ -622,40 +617,6 @@ def test_from_io_bare_xy_folder_matches_default_loader(tmp_path):
 
     assert ref.n_sources == mine.n_sources == 1
     _assert_dataset_equivalent(ref, mine, ("train",))
-
-
-def test_from_io_bare_convention_extends_beyond_default_loader_golden(tmp_path):
-    """The ``bare`` profile loads stems the default loader can't: GOLDEN.
-
-    A folder with non-``x``/``y`` stems (``spectra.csv`` / ``target.csv``) is
-    convention-gated: nio's default ``nirs4all-classic`` profile raises
-    ``SpecError``, and nirs4all's own ``FolderParser`` recognizes no dataset there
-    either — so there is NO parity oracle. The built-in ``bare`` profile resolves
-    the wider stem vocabulary (``spectra``/``spectrum``/``features`` -> features,
-    ``target``/``targets``/``labels`` -> targets), letting ``from_io`` load a
-    dataset the default loader cannot. Assert both the gating and the loaded shape.
-    """
-    try:
-        from nirs4all_io.spec.enums import SpecError as IoSpecError
-    except ModuleNotFoundError:
-        # nirs4all-io 0.2 consolidated this public error into ValueError.
-        IoSpecError = ValueError
-    wl = [str(1000 + i * 5) for i in range(10)]
-    rng = np.random.default_rng(32)
-    _write(tmp_path / "spectra.csv", pd.DataFrame(rng.random((12, 10)), columns=wl))
-    _write(tmp_path / "target.csv", pd.DataFrame({"y": rng.random(12) * 30}))
-
-    # default conventions cannot match these stems -> SpecError (convention-gated)
-    with pytest.raises(IoSpecError):
-        DatasetConfigs.from_io(str(tmp_path)).get_dataset_at(0)
-
-    # the bare profile resolves them; the default loader has no equivalent, so
-    # this is a golden assertion on the io-materialized shape.
-    ds = DatasetConfigs.from_io(str(tmp_path), conventions=["bare"]).get_dataset_at(0)
-    assert ds.n_sources == 1
-    assert ds.num_samples == 12
-    assert np.asarray(ds.x({"partition": "train"}, layout="2d", concat_source=True)).shape == (12, 10)
-    assert np.asarray(ds.y({"partition": "train"})).shape == (12, 1)
 
 
 def test_from_io_relational_lookup_join_golden(tmp_path):

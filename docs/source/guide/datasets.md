@@ -28,11 +28,9 @@ Use unique sample IDs and declare the alignment of every source. Groups define t
 
 Missing modalities, invalid feature values and unobserved targets are different cases. Keep their masks separate. A target-free prediction cohort is not a training cohort with invented zeros. Ragged offsets must describe real row boundaries and time coordinates; padding or aggregation requires an explicit supported recipe, not an implicit loader decision.
 
-## Multimodal workflow
+## Several sources
 
-The complete native early-fusion example uses four named sources: NIR, image, series and mixed metadata. Encoders are fitted on training-only rows in each fold. Their learned scaling, PCA, category vocabulary and fusion model are exported together. Unknown metadata categories follow the declared one-hot policy. The frozen raw schema accompanies the fitted state.
-
-For the executable recipe, see {doc}`/user_guide/data/methods_multimodal_u07`. For source alignment, grouped multimodal CV and local/global tuning, see {doc}`/user_guide/data/multimodal`. For observations with missing measurements from some sources or missing targets, see the Python library's {doc}`late-fusion example </user_guide/data/multimodal_late_partial>`.
+{doc}`/user_guide/pipelines/multi_source` shows how to load several sources, how to align them by sample, and how to give a transform to each one. Every transform learns from the training rows of its fold.
 
 ## Build a declaration step by step
 
@@ -43,7 +41,7 @@ For the executable recipe, see {doc}`/user_guide/data/methods_multimodal_u07`. F
 5. Assign train/test/calibration/predict partitions without leaking labels into fitting.
 6. Validate the declaration and select a workflow profile that accepts it.
 
-The {doc}`configuration reference </reference/configuration>` lists the fields, defaults and file formats the Python library accepts. {doc}`/user_guide/data/loading_data` covers practical assembly; {doc}`/user_guide/data/heterogeneous_repetitions` covers repeated observations; {doc}`/user_guide/data/signal_types` describes signal semantics. The [IO reference](https://github.com/GBeurier/nirs4all-io) owns native source and public-dataset contracts; the [Formats reference](https://github.com/GBeurier/nirs4all-formats) owns reader parameters.
+The {doc}`configuration reference </reference/configuration>` lists the fields, defaults and file formats the Python library accepts. {doc}`/user_guide/data/loading_data` covers practical assembly; {doc}`/user_guide/data/aggregation` covers repeated observations; {doc}`/user_guide/data/signal_types` describes signal semantics. The [IO reference](https://github.com/GBeurier/nirs4all-io) owns native source and public-dataset contracts; the [Formats reference](https://github.com/GBeurier/nirs4all-formats) owns reader parameters.
 
 
 ## Start with a matrix and an explicit external test cohort
@@ -278,7 +276,7 @@ console.log(aligned); // [10, 20, 30]
 |---|---|---|
 | Missing source | Sample A has no image | Choose a profile supporting missing modalities and its fusion policy |
 | Missing feature | One wavelength value is invalid | Choose an explicit imputation/validity policy accepted by the operator |
-| Missing target | A reference assay was not performed | Keep the sample: training excludes it from fitting and scoring and predicts it; multimodal cohorts need a supported target-mask/per-target profile |
+| Missing target | A reference assay was not performed | Keep the sample: training excludes it from fitting and scoring and predicts it |
 | Ragged source | Series A has 45 points and B has 61 | Preserve offsets/time, then choose an explicit encoder/aggregation policy |
 | Repetition | Three spectra of the same specimen | Preserve origin/group IDs and keep the specimen within one CV side |
 | Derived sample | A noise-augmented version of A | Preserve origin identity and restrict fitting/evaluation accordingly |
@@ -286,8 +284,7 @@ console.log(aligned); // [10, 20, 30]
 Zero-filling a missing modality turns absence into a measurement. Zero-filling
 an unobserved target changes the scientific outcome. Even if a loader can
 assemble the data, the chosen training profile must accept the masks and
-representations. Consult {doc}`/reference/multimodal_execution_matrix` before
-combining ragged inputs, missing sources, partial targets and native export.
+representations.
 
 ## Read the portable JSON document
 
@@ -306,28 +303,6 @@ schemas, targets and partitions. A pipeline recipe remains a separate object.
 The Python Core, R, WASM and Octave tabs in {doc}`start` consume this document
 through their dataset APIs. Keep the complete downloaded JSON when running
 that tutorial; this diagram is a schema-reading aid, not a replacement file.
-
-## Build up to the four-source training example
-
-The executable
-[U07_multimodal.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U07_multimodal.py)
-progresses from typed sources to training, search, export and replay. Its
-Methods early-fusion profile fits StandardScaler on NIR, TensorPCA on image
-and series, a numeric scaler and one-hot vocabulary on metadata, then Ridge
-on weighted concatenated encodings. Fold encoders are learned on training rows.
-The full refit archive includes those encoders, not only Ridge coefficients.
-
-For this specific Methods profile, use complete fixed-shape sources, one
-complete numeric target named `y`, three grouped folds and a full refit. It is
-not the ragged/missing-source profile. Follow
-{doc}`/user_guide/data/methods_multimodal_u07` for its parameter grid and exact
-limits, then {doc}`/user_guide/data/multimodal_late_partial` for a separate
-partial-cohort workflow.
-
-Before fitting, verify sample counts per source, target coverage, group counts,
-partition sizes, dtype and non-sample shape. Before replay, verify the same
-source names, feature identity, units and axis coordinates independently of
-array shape.
 
 ## Dataset checklist before training
 

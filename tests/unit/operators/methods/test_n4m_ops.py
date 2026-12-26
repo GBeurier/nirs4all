@@ -18,7 +18,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
-from nirs4all.workspace.store import WorkspaceStore
 from tests.fixtures.spectra import regression_dataset
 
 pytestmark = pytest.mark.methods
@@ -133,7 +132,7 @@ class TestNativePipeline:
         snv = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
         n4m_snv = roles.SNV().fit_transform(X)
         expected = {}
-        scopes = [(str(fold), "val", train, val) for fold, (train, val) in enumerate(splitter.split(X[:train_count]))]
+        scopes = [(f"fold{fold}", "val", train, val) for fold, (train, val) in enumerate(splitter.split(X[:train_count]))]
         scopes.append(("final", "test", np.arange(train_count), np.arange(train_count, len(X))))
         for fold, partition, train, evaluate in scopes:
             fixed = PLSRegression(n_components=5, scale=True).fit(snv[train], y[train])
@@ -145,29 +144,15 @@ class TestNativePipeline:
         project = tmp_path / "workspace"
         recipe = [roles.SNV(), splitter, {"model": roles.PLSRegression(n_components=5, scale_x=True)}]
         with nirs4all.run(
-            recipe, generated, engine="dag-ml", workspace_path=project, refit=True, verbose=0,
+            recipe, generated, workspace_path=project, refit=True, verbose=0,
             save_charts=False,
         ) as result:
             assert result.execution_engine == "dag-ml"
             assert np.isfinite(result.cv_best_score) and result.cv_best_score > 0
             heldout_ids, heldout_values = expected["final", "test"]
             assert result.best_rmse == pytest.approx(np.sqrt(np.mean((heldout_values - y[heldout_ids]) ** 2)), rel=0, abs=1e-8)
-            rows = {}
-            for row in result.predictions.to_dicts():
-                scope = str(row["fold_id"]), row["partition"]
-                if scope not in expected:
-                    continue
-                assert scope not in rows
-                rows[scope] = row
-                ids, values = expected[scope]
-                np.testing.assert_array_equal(np.sort(row["sample_indices"]), np.sort(ids))
-                expected_by_id = dict(zip(ids, values, strict=True))
-                np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(),
-                                           [expected_by_id[i] for i in row["sample_indices"]], rtol=0, atol=1e-8)
-            assert rows.keys() == expected.keys()
-
-        with WorkspaceStore.open_readonly(project) as workspace:
-            for row in rows.values():
-                stored = workspace.get_prediction(row["id"], load_arrays=True)
-                assert stored["sample_ids"] == row["metadata"]["physical_sample_id"]
-                np.testing.assert_array_equal(np.asarray(stored["y_pred"]).ravel(), np.asarray(row["y_pred"]).ravel())
+            for (fold, partition), (ids, values) in expected.items():
+                (row,) = result.predictions.filter_predictions(partition=partition, fold_id=fold)
+                order = np.argsort(row["sample_indices"])
+                np.testing.assert_array_equal(np.asarray(row["sample_indices"])[order], np.sort(ids))
+                np.testing.assert_allclose(np.ravel(row["y_pred"])[order], values[np.argsort(ids)], rtol=0, atol=1e-8)

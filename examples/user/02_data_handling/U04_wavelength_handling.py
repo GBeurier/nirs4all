@@ -158,7 +158,6 @@ for partition in ("train", "test"):
         ordered.add_targets(src_dataset.y(rows))
 
 result4 = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Downsample
         roles.Resampler(target_wavelengths=target_wl_model, method='linear'),

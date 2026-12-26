@@ -61,13 +61,13 @@ def test_the_points_of_a_cut_are_learned_once_before_the_folds(package: str, str
         edges = cut.fit(CONTENT[:90, None]).bin_edges_[0][1:-1]
     result = nirs4all.run([{"y_processing": cut}, FOLDS, {"model": LogisticRegression()}], _dataset(), verbose=0, save_charts=False)
     classes = np.digitize(CONTENT, edges)
-    rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val", load_arrays=True)}
+    rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val")}
     for fold, (train, held) in enumerate(FOLDS.split(X[:90])):
         model = LogisticRegression().fit(X[train], classes[train])
         np.testing.assert_array_equal(np.ravel(rows[f"fold{fold}"]["y_true"]), classes[held])
         np.testing.assert_array_equal(np.ravel(rows[f"fold{fold}"]["y_pred"]), model.predict(X[held]))
         np.testing.assert_allclose(rows[f"fold{fold}"]["y_proba"], model.predict_proba(X[held]), atol=1e-5)
-    final, = [row for row in result.predictions.filter_predictions(partition="test", load_arrays=True) if row["fold_id"] == "final"]
+    final, = [row for row in result.predictions.filter_predictions(partition="test") if row["fold_id"] == "final"]
     np.testing.assert_array_equal(np.ravel(final["y_true"]), classes[90:])
     np.testing.assert_array_equal(np.ravel(final["y_pred"]), LogisticRegression().fit(X[:90], classes[:90]).predict(X[90:]))
 

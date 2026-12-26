@@ -15,7 +15,7 @@ Imagine 60 specimens. Each has a 12-value spectrum and a measured concentration.
 | Model | A learned relation between inputs and target | PLS with two components |
 | Pipeline | The ordered recipe containing these operations | Standardize → PLS |
 
-A **node** is a configured step. An **operator** is its computation, such as SNV or Ridge. A **controller** tells nirs4all how to fit, apply and save it. Choose the node and settings; the controller handles execution.
+A **node** is a configured step. An **operator** is its computation, such as SNV or Ridge. Choose the node and its settings; nirs4all fits it, applies it and saves it.
 
 ```{figure} /assets/guide/workflow.svg
 :alt: Each candidate is fitted on training folds and tested on held-out observations before final fitting.

@@ -94,7 +94,7 @@ class AutoGluonHost(SklearnHost):
         cls = operator if isinstance(operator, type) else type(operator)
         return cls is AutoGluon or cls.__name__ == "TabularPredictor" and cls.__module__.startswith("autogluon.")
 
-    def reference(self, operator: Any) -> str:
+    def reference(self, operator: Any, role: str | None = None) -> str:
         """The name of AutoGluon. A predictor object is refused, because each fit makes its own."""
         if not isinstance(operator, type):
             raise ValueError("Write the class `TabularPredictor` and its options in `params`: each fit makes a new predictor.")

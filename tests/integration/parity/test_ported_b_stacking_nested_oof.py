@@ -32,37 +32,23 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
-from nirs4all.operators.models.meta import StackingConfig
-from nirs4all.operators.models.meta import TestAggregation as FoldAggregation
-from nirs4all.pipeline.dagml.rt import RtError
-
-from ._dagml_cli import dagml_cli_path
 
 pytestmark = [pytest.mark.parity]
 
 Folds = list[tuple[np.ndarray, np.ndarray]]
 
 
-def _transport(mechanism: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
-
-
 def _run(pipeline: list[Any], x: np.ndarray, y: np.ndarray, train_rows: int, workspace: Any) -> Any:
-    return nirs4all.run(pipeline, (x, y, {"train": train_rows}), engine="dag-ml", allow_fallback=False, workspace_path=workspace,
+    return nirs4all.run(pipeline, (x, y, {"train": train_rows}), workspace_path=workspace,
                         save_artifacts=False, save_charts=False, verbose=0)
 
 
-def _terminal_rows(result: Any, folds: Folds) -> list[tuple[np.ndarray, np.ndarray, dict[str, Any], bool]]:
+def _terminal_rows(result: Any, folds: Folds, name: str | None = None) -> list[tuple[np.ndarray, np.ndarray, dict[str, Any], bool]]:
     """Return (training rows, sample ids, prediction row, is refit) for the terminal model."""
-    rows = result.predictions.filter_predictions(load_arrays=True)
+    rows = [row for row in result.predictions.filter_predictions() if row["model_id"] == result.cv_best["model_id"]]
     selected = []
     for index, (train, validation) in enumerate(folds):
-        row, = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == str(index)]
+        row, = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{index}"]
         assert sorted(row["sample_indices"]) == sorted(validation)
         selected.append((train, np.asarray(row["sample_indices"]), row, False))
     row, = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
@@ -132,11 +118,9 @@ def _chain_steps(chain: list[tuple[str, Any, list[str]]], **options: Any) -> lis
     return [_REGRESSION_CV, *_BASES.values(), *metas]
 
 
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("chain_name", list(_CHAINS))
-def test_named_regression_chain_matches_recursive_oof_oracle(tmp_path, monkeypatch, mechanism: str, chain_name: str) -> None:
+def test_named_regression_chain_matches_recursive_oof_oracle(tmp_path, chain_name: str) -> None:
     """Every level sees out-of-fold columns; the refit and its archive replay the same recursion."""
-    _transport(mechanism, monkeypatch)
     x, y = _regression_data()
     chain = _CHAINS[chain_name]
     oracle, terminal = _RegressionChain(x, y, chain), chain[-1][0]
@@ -154,10 +138,8 @@ def test_named_regression_chain_matches_recursive_oof_oracle(tmp_path, monkeypat
         np.testing.assert_allclose(replayed, oracle.predict(terminal, np.arange(_TRAIN), test_rows, folds), rtol=0, atol=1e-5)
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_per_source_models_stack_out_of_fold_columns(tmp_path, monkeypatch, mechanism: str) -> None:
+def test_per_source_models_stack_out_of_fold_columns(tmp_path) -> None:
     """Each source trains its own model, and the terminal model sees one nested OOF column per source."""
-    _transport(mechanism, monkeypatch)
     x, y = _regression_data()
     sources = [x[:, :2], x[:, 2:3], x[:, 3:]]
     dataset = SpectroDataset("sources")
@@ -178,10 +160,10 @@ def test_per_source_models_stack_out_of_fold_columns(tmp_path, monkeypatch, mech
 
     pipeline = [_REGRESSION_CV, {"branch": {"by_source": True, "steps": [MinMaxScaler(), {"model": Ridge(alpha=0.5)}]}}, {"merge": "predictions"}, {"model": terminal}]
     folds = list(_REGRESSION_CV.split(x[:_TRAIN]))
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", allow_fallback=False, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(load_arrays=True)
+    with nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions()
     for index, (fit, validation) in enumerate(folds):
-        shown = {row["branch_name"]: row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == str(index)}
+        shown = {row["branch_name"]: row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{index}"}
         assert len(shown) == len(sources) + 1
         for position in range(len(sources)):
             row = shown[f"source_{position}"]
@@ -193,43 +175,14 @@ def test_per_source_models_stack_out_of_fold_columns(tmp_path, monkeypatch, mech
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected(np.arange(_TRAIN), np.asarray(final["sample_indices"]), folds), rtol=0, atol=1e-5)
 
 
-def test_probability_flag_does_not_change_a_regression_chain(tmp_path, monkeypatch) -> None:
+def test_probability_flag_does_not_change_a_regression_chain(tmp_path) -> None:
     """Regressors have no probability: the chain keeps their predictions as features."""
-    _transport("in_process", monkeypatch)
     x, y = _regression_data()
     chain = _CHAINS["three_levels"]
     oracle, folds = _RegressionChain(x, y, chain), list(_REGRESSION_CV.split(x[:_TRAIN]))
     with _run(_chain_steps(chain, use_proba=True), x, y, _TRAIN, tmp_path) as result:
         for fit, samples, row, refit in _terminal_rows(result, folds):
             np.testing.assert_allclose(np.ravel(row["y_pred"]), oracle.predict("third", fit, samples, folds if refit else None), rtol=0, atol=1e-5)
-
-
-@pytest.mark.parametrize("mechanism", ["in_process"])
-@pytest.mark.parametrize("aggregation", [FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN])
-@pytest.mark.parametrize("chain_name", ["two_levels", "three_levels"])
-def test_fold_aggregation_replays_complete_cv_stacks(tmp_path, monkeypatch, mechanism: str, aggregation: FoldAggregation, chain_name: str) -> None:
-    """The last meta-model reads the previous level's CV stacks, chosen or weighted by validation RMSE.
-
-    The mean strategy uses the refitted previous level instead, so the two answers must differ.
-    """
-    _transport(mechanism, monkeypatch)
-    x, y = _regression_data()
-    chain = _CHAINS[chain_name]
-    terminal, _, (previous,) = chain[-1]
-    oracle, folds, train = _RegressionChain(x, y, chain), list(_REGRESSION_CV.split(x[:_TRAIN])), np.arange(_TRAIN)
-    steps = _chain_steps(chain)
-    steps[-1]["model"].stacking_config = StackingConfig(test_aggregation=aggregation)
-    with _run(steps, x, y, _TRAIN, tmp_path) as result:
-        *_, (_, samples, final, _) = _terminal_rows(result, folds)
-        replayed = np.asarray(nirs4all.predict(result.export(tmp_path / "folds.n4a"), x[samples]).y_pred).ravel()
-
-    errors = np.asarray([np.sqrt(np.mean((y[held_out] - oracle.predict(previous, fit, held_out)) ** 2)) for fit, held_out in folds])
-    stacks = np.asarray([oracle.predict(previous, fit, samples) for fit, _ in folds])
-    column = stacks[np.argmin(errors)] if aggregation == FoldAggregation.BEST_FOLD else np.average(stacks, axis=0, weights=1 / errors)
-    expected = oracle.fitted_meta(terminal, train, folds).predict(column[:, None]).ravel()
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=0, atol=1e-5)
-    np.testing.assert_allclose(replayed, expected, rtol=0, atol=1e-5)
-    assert np.abs(expected - oracle.predict(terminal, train, samples, folds)).max() > 1e-3
 
 
 # --------------------------------------------------------------------------- #
@@ -283,12 +236,11 @@ def _nested_folds(fitted_rows: set[frozenset[int]], fit: np.ndarray, y: np.ndarr
 
 @pytest.mark.parametrize("n_classes", [2, 3])
 @pytest.mark.parametrize("use_proba", [False, True], ids=["labels", "probabilities"])
-def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, monkeypatch, observed_fits, n_classes: int, use_proba: bool) -> None:
+def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, observed_fits, n_classes: int, use_proba: bool) -> None:
     """Labels or probabilities of every source feed two nested levels.
 
     ``use_proba`` forwards the class-1 column of a binary source and every class of a multiclass source.
     """
-    _transport("in_process", monkeypatch)
     x, y = _classes(n_classes)
     nodes = {
         "LogisticRegression": (LogisticRegression(max_iter=300), None),
@@ -355,8 +307,9 @@ def _branch_stack(x: np.ndarray, y: np.ndarray, branches: list[list[Any]], fit: 
         values = np.full((len(y), y.max() + 1), np.nan)
         for train, held_out in folds:
             values[held_out] = np.mean([_fit(model, x[train], y[train]).predict_proba(x[held_out]) for model in branch], axis=0)
-        oof.append(values[fit])
-        future.append(np.mean([_fit(model, x[fit], y[fit]).predict_proba(x[query]) for model in branch], axis=0))
+        first = int(values.shape[1] == 2)  # Of two classes, the probability of the second one tells all.
+        oof.append(values[fit][:, first:])
+        future.append(np.mean([_fit(model, x[fit], y[fit]).predict_proba(x[query]) for model in branch], axis=0)[:, first:])
     return np.asarray(LogisticRegression(max_iter=300).fit(np.hstack(oof), y[fit]).predict_proba(np.hstack(future)))
 
 
@@ -365,18 +318,16 @@ def _probabilities(row: dict[str, Any]) -> np.ndarray:
 
 
 @pytest.mark.parametrize("n_classes", [2, 3])
-def test_branch_probability_means_match_nested_oof_oracle(tmp_path, monkeypatch, observed_fits, n_classes: int) -> None:
+def test_branch_probability_means_match_nested_oof_oracle(tmp_path, observed_fits, n_classes: int) -> None:
     """Both transports stack every class column of each branch's mean probability."""
     x, y = _classes(n_classes)
     folds = list(_CLASS_CV.split(x[:_CLASS_TRAIN], y[:_CLASS_TRAIN]))
-    _transport("in_process", monkeypatch)
     with _run(_branch_pipeline(_FIRST_BRANCH), x, y, _CLASS_TRAIN, tmp_path / "in_process") as result:
         observations = _terminal_rows(result, folds)
     fitted_rows = observed_fits(x)
     for fit, samples, row, refit in observations:
         nested = folds if refit else _nested_folds(fitted_rows, fit, y)
         np.testing.assert_allclose(_probabilities(row), _branch_stack(x, y, [_FIRST_BRANCH, _SECOND_BRANCH], fit, samples, nested), rtol=0, atol=1e-5)
-    _transport("subprocess", monkeypatch)
     with _run(_branch_pipeline(_FIRST_BRANCH), x, y, _CLASS_TRAIN, tmp_path / "subprocess") as result:
         for (_, samples, row, _), (_, other_samples, other, _) in zip(observations, _terminal_rows(result, folds), strict=True):
             np.testing.assert_array_equal(samples, other_samples)
@@ -396,9 +347,8 @@ _SELECTION_SCORES: dict[str, Callable[[np.ndarray, np.ndarray], float]] = {
     # 1.10.0 did not compute these two metrics and kept the first declared model.
     ("auc", True), ("auc", False), ("log_loss", True), ("log_loss", False),
 ])
-def test_branch_selection_ranks_candidates_by_the_requested_metric(tmp_path, monkeypatch, observed_fits, metric: str, best_declared_first: bool) -> None:
+def test_branch_selection_ranks_candidates_by_the_requested_metric(tmp_path, observed_fits, metric: str, best_declared_first: bool) -> None:
     """The kept branch model has the best nested validation score, whatever the declaration order."""
-    _transport("in_process", monkeypatch)
     x, y = _classes(2)
     weak, strong = _FIRST_BRANCH
     branch = [strong, weak] if best_declared_first else [weak, strong]

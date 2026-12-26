@@ -11,7 +11,7 @@ This guide is intentionally narrow. It covers:
 - how to expand them with generators,
 - how to run them,
 - how to inspect/export results,
-- how to chart them with `chart` and `PredictionAnalyzer`.
+- how to chart them with `chart`.
 
 It does **not** cover SHAP, retraining, session internals, or architecture.
 
@@ -51,10 +51,10 @@ print(result.best_r2)
 chart("top_models", result, k=5).save("top_models.svg")
 chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
 
-result.export("exports/best_model.n4a")
+result.export("best_model.n4a")
 ```
 
-Default workflow: `write pipeline -> run pipeline -> inspect RunResult -> chart with PredictionAnalyzer -> export bundle or tables`
+Default workflow: `write pipeline -> run pipeline -> inspect RunResult -> draw charts -> export bundle or tables`
 
 ---
 
@@ -127,7 +127,7 @@ Recommended order:
 - Put the splitter before the first model you want scored by CV.
 - Steps after a `branch` block run once per branch until you merge.
 - `result.best` prefers a refit/final entry when `refit=True`.
-- For visualization, use `PredictionAnalyzer` after the run.
+- To draw the results, use `nirs4all.visualization.chart` after the run.
 
 ### 3.3 Preferred style
 
@@ -400,8 +400,8 @@ branch_rows = result.filter(branch_name="snv")
 Export prediction metadata:
 
 ```python
-df = result.predictions.to_dataframe()   # Polars DataFrame
-df.write_csv("exports/all_predictions.csv")
+df = result.predictions.to_dataframe()   # pandas DataFrame
+df.to_csv("all_predictions.csv", index=False)
 ```
 
 Export the arrays from one best result:
@@ -410,25 +410,25 @@ Export the arrays from one best result:
 import pandas as pd
 
 best = result.best
-pd.DataFrame({"y_true": best["y_true"].ravel(), "y_pred": best["y_pred"].ravel()}).to_csv("exports/best_prediction_arrays.csv")
+pd.DataFrame({"y_true": best["y_true"].ravel(), "y_pred": best["y_pred"].ravel()}).to_csv("best_prediction_arrays.csv")
 ```
 
 ### 6.4 Export a deployable bundle
 
 ```python
-bundle_path = result.export("exports/best_model.n4a")
+bundle_path = result.export("best_model.n4a")
 print(bundle_path)
 
 # With refit={"top_k": 3} in run, each of the three best pipelines has a final model.
 top3 = result.top(3, rank_metric="rmse")
-result.export("exports/runner_up.n4a", source=top3[1])
+result.export("runner_up.n4a", source=top3[1])
 ```
 
 ### 6.5 Predict later from the bundle
 
 ```python
 predict_result = nirs4all.predict(
-    model="exports/best_model.n4a",
+    model="best_model.n4a",
     data=X_new,
 )
 
@@ -436,7 +436,7 @@ print(predict_result.shape)
 print(predict_result.to_list()[:5])
 
 predict_df = predict_result.to_dataframe()
-predict_df.to_csv("exports/new_predictions.csv", index=False)
+predict_df.to_csv("new_predictions.csv", index=False)
 ```
 
 ---
@@ -448,8 +448,8 @@ predict_df.to_csv("exports/new_predictions.csv", index=False)
 ```python
 from nirs4all.visualization import chart
 
-chart("top_models", result, k=5).save("exports/top_models.svg")   # .svg or .png
-chart("score_heatmap", result, x="model", y="steps").save("exports/heatmap.svg")
+chart("top_models", result, k=5).save("top_models.svg")   # .svg or .png
+chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
 figure = chart("score_distribution", result, scope="cv").figure()  # matplotlib
 ```
 
@@ -467,41 +467,20 @@ figure = chart("score_distribution", result, scope="cv").figure()  # matplotlib
 `x` and `y` are `dataset`, `model`, `steps`, `config`, `variant`, `fold` or `partition`.
 `scope` is `refit`, `cv`, `average` or `all`.
 
-### 7.2 `PredictionAnalyzer`
-
-It keeps the charts that Core does not have, as matplotlib figures:
-
-```python
-from nirs4all.visualization import PredictionAnalyzer
-
-analyzer = PredictionAnalyzer(result.predictions, save=True, output_dir="exports/figures")
-analyzer.plot_candlestick(variable="model_name", display_metric="rmse")
-
-summary = analyzer.branch_summary(metrics=["rmse", "r2"])
-print(summary.to_string())
-analyzer.plot_branch_comparison(display_metric="rmse")
-analyzer.plot_branch_boxplot(display_metric="rmse")
-```
-
-Saved files are PNGs named like `<dataset>_<chart_type>_<counter>.png`.
-
-### 7.3 Ranking vs display
+### 7.2 Ranking vs display
 
 The charting rule to remember:
 - rank on validation (`rank_partition="val"`, the default),
 - display on test (`partition="test"`).
 
-### 7.4 Aggregation for repeated samples
+### 7.3 Aggregation for repeated samples
 
 If several rows belong to the same physical sample, join them by the repetition column:
 
 ```python
-chart("top_models", result, by_repetition=True)   # The repetition column of the dataset
+chart("top_models", result, by_repetition="sample_id")   # The metadata column that names the sample
 chart("top_models", result, by_repetition="ID")
-analyzer.plot_candlestick(variable="model_name", aggregate="ID")
 ```
-
-If `save=False`, the methods of `PredictionAnalyzer` return figure objects, so you can still call `fig.savefig(...)` manually.
 
 ---
 

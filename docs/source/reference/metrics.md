@@ -4,8 +4,10 @@ This page documents all evaluation metrics available in NIRS4ALL.
 
 ## Overview
 
-NIRS4ALL automatically computes appropriate metrics based on the task type.
-The model decides this task, see [Task Type](../user_guide/data/loading_data.md#task-type).
+A run scores each row with the metrics of its task: `rmse`, `mse`, `mae` and `r2` for a
+regression, `balanced_accuracy`, `accuracy` and `f1` for a classification. They can rank the
+rows. [Computing the other metrics](#the-other-metrics) gives the other ones of this page.
+The model decides the task, see [Task Type](../user_guide/data/loading_data.md#task-type).
 
 | Task Type | Default Metric | Direction |
 |-----------|----------------|-----------|
@@ -55,11 +57,6 @@ very large.
 #### MSE (Mean Squared Error)
 Measures the average squared difference between predictions and true values. Penalizes large errors more than small ones.
 
-```python
-# In NIRS4ALL
-metrics = result.top(n=5, display_metrics=['mse'])
-```
-
 #### RMSE (Root Mean Squared Error)
 Square root of MSE, in the same units as the target variable. Most commonly used regression metric.
 
@@ -72,7 +69,7 @@ result.top(n=5)  # Ranks by RMSE
 Proportion of variance in the target explained by the model. R² = 1 is perfect, R² = 0 means no better than mean.
 
 ```python
-result.top(n=5, display_metrics=['r2'])
+result.top(n=5, rank_metric="r2")
 ```
 
 #### RPD (Ratio of Performance to Deviation)
@@ -133,11 +130,6 @@ For multiclass problems, metrics use different averaging:
 `specificity` has no suffix, but it is the unweighted mean over the classes. With two
 classes, it is the specificity of the second class, the positive one.
 
-```python
-# Available multiclass metrics
-result.top(n=5, display_metrics=['accuracy', 'balanced_accuracy', 'f1_macro'])
-```
-
 ### Metric Descriptions
 
 #### Balanced Accuracy
@@ -169,12 +161,12 @@ Area under the Receiver Operating Characteristic curve. Measures discrimination 
 ```python
 result = nirs4all.run(pipeline, dataset)
 
-# Get top results with specific metrics
-for pred in result.top(n=5, display_metrics=['rmse', 'r2', 'mae']):
-    print(f"RMSE: {pred['rmse']:.4f}, R²: {pred['r2']:.4f}, MAE: {pred['mae']:.4f}")
+for pred in result.top(n=5):
+    print(f"RMSE: {pred['scores']['val']['rmse']:.4f}, R²: {pred['scores']['val']['r2']:.4f}, MAE: {pred['scores']['val']['mae']:.4f}")
 ```
 
-These are test metrics. If the dataset has no test rows, add `display_partition="val"`.
+These are validation metrics. `scores` also has the partitions `train` and `test` for the rows
+that have them.
 
 ### Ranking by Different Metrics
 
@@ -185,48 +177,25 @@ top_by_rmse = result.top(n=5, rank_metric='rmse')
 # Rank by R²
 top_by_r2 = result.top(n=5, rank_metric='r2')
 
-# Rank by custom metric
+# Rank by MAE
 top_by_mae = result.top(n=5, rank_metric='mae')
 ```
 
-### Metric Abbreviations
+### The Other Metrics
 
-NIRS4ALL provides abbreviations for display:
-
-```python
-from nirs4all.core.metrics import abbreviate_metric
-
-abbreviate_metric('balanced_accuracy')  # Returns 'BalAcc'
-abbreviate_metric('mean_squared_error')  # Returns 'MSE'
-abbreviate_metric('r2')                  # Returns 'R²'
-```
-
-### Computing Metrics Manually
+`regression_diagnostics` and `classification_diagnostics` compute every metric of this page
+from the measured and the predicted values:
 
 ```python
-from nirs4all.core.metrics import eval, eval_multi
+from nirs4all_core import regression_diagnostics
 
-# Single metric
-rmse = eval(y_true, y_pred, 'rmse')
-
-# All metrics for task type
-metrics = eval_multi(y_true, y_pred, 'regression')
-# Returns: {'mse': 0.01, 'rmse': 0.1, 'mae': 0.08, 'r2': 0.95, ...}
+best = result.best
+metrics = regression_diagnostics(best["y_true"], best["y_pred"])
+print(metrics["sep"], metrics["rpd"], metrics["bias"])
 ```
 
-### Getting Available Metrics
-
-```python
-from nirs4all.core.metrics import get_available_metrics, get_default_metrics
-
-# All available
-all_reg = get_available_metrics('regression')
-all_cls = get_available_metrics('binary_classification')
-
-# Commonly used
-default_reg = get_default_metrics('regression')
-# ['r2', 'rmse', 'mse', 'sep', 'mae', 'rpd', 'bias', ...]
-```
+ROC AUC and log loss need the probabilities:
+`classification_diagnostics(y_true, y_proba, prediction_kind="probabilities")`.
 
 ---
 
@@ -258,7 +227,7 @@ default_reg = get_default_metrics('regression')
 
 ```python
 import nirs4all
-from nirs4all.core.metrics import eval_multi, get_default_metrics
+from nirs4all_core import regression_diagnostics
 
 # Run pipeline
 result = nirs4all.run(
@@ -273,19 +242,15 @@ result = nirs4all.run(
 
 # View multiple metrics
 print("📊 Top 5 Models by RMSE:")
-for pred in result.top(n=5, display_metrics=['rmse', 'r2', 'mae', 'sep', 'rpd']):
+for pred in result.top(n=5):
     print(f"  {pred['model_name']}:")
-    print(f"    RMSE: {pred['rmse']:.4f}")
-    print(f"    R²: {pred['r2']:.4f}")
-    print(f"    MAE: {pred['mae']:.4f}")
-    print(f"    SEP: {pred.get('sep', 'N/A')}")
-    print(f"    RPD: {pred.get('rpd', 'N/A')}")
+    print(f"    RMSE: {pred['scores']['val']['rmse']:.4f}")
+    print(f"    R²: {pred['scores']['val']['r2']:.4f}")
+    print(f"    MAE: {pred['scores']['val']['mae']:.4f}")
 
 # Compute all metrics for best model
 best = result.best
-y_true = best['y_true']
-y_pred = best['y_pred']
-all_metrics = eval_multi(y_true, y_pred, 'regression')
+all_metrics = regression_diagnostics(best["y_true"], best["y_pred"])
 
 print("\n📈 All Regression Metrics:")
 for metric, value in all_metrics.items():

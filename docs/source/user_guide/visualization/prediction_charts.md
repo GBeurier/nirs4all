@@ -14,8 +14,9 @@ drawn.save("top_models.svg")
 
 ![Top models](../../assets/top_models.png)
 
-The first argument is the name of the chart, the second one a result of `nirs4all.run` or its `predictions`,
-also those of `Predictions.from_workspace(path)`.
+The first argument is the name of the chart, the second one a result of `nirs4all.run`,
+or an experiment of a workspace: `open_workspace(path).experiment(run_id)`. After a run on several datasets, give the
+result of one of them, such as `result.per_dataset["wheat"]`.
 
 | Name | Shows |
 | --- | --- |
@@ -88,11 +89,10 @@ chart("confusion_matrix", result, k=4)
 
 ## Several scans of a sample
 
-`by_repetition` joins the predictions of the scans of a sample before the chart, as `Predictions.top` does:
+`by_repetition` joins the predictions of the scans of a sample before the chart, as `result.top` does:
 
 ```python
-chart("top_models", result, by_repetition=True)       # The repetition column of the dataset
-chart("top_models", result, by_repetition="lot_id")   # Another metadata column
+chart("top_models", result, by_repetition="sample_id")   # The metadata column that names the sample
 ```
 
 `repetition_method` is `"mean"`, `"median"` or `"vote"`, and `repetition_exclude_outliers=True` leaves out the
@@ -111,25 +111,17 @@ chart("targets", dataset=dataset).save("targets.svg")
 `folds` needs a dataset with folds. To see the folds of a run, use the `fold_chart` step:
 {doc}`in_pipeline_charts`.
 
-## Spread of the scores and branches
+## Your own chart
 
-`PredictionAnalyzer` keeps the charts that Core does not have. They are matplotlib figures.
+`result.filter()` gives the rows of the run, for any library:
 
 ```python
-from nirs4all.visualization import PredictionAnalyzer
+import pandas as pd
 
-analyzer = PredictionAnalyzer(result.predictions, save=True, output_dir="figures")
-analyzer.plot_candlestick(variable="model_name", display_metric="rmse")
-analyzer.plot_branch_comparison(display_metric="rmse")
-analyzer.plot_branch_boxplot(display_metric="rmse")
+rows = result.filter(partition="val", fold_id="avg")
+table = pd.DataFrame({"model": row["model_name"], "rmse": row["scores"]["val"]["rmse"]} for row in rows)
+table.boxplot(column="rmse", by="model")
 ```
-
-`plot_candlestick` shows the minimum, quartiles, median, mean and maximum of the scores for each value of
-`variable`:
-
-![Candlestick chart](../../assets/candlestick.png)
-
-{doc}`/user_guide/pipelines/branching` shows the charts of branches.
 
 ```{seealso}
 **Related Examples:**

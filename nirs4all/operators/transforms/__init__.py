@@ -1,4 +1,3 @@
-from .._removed_names import missing_name
 from .features import FlattenPreprocessing
 from .nirs import PYBASELINES_METHODS, PyBaselineCorrection, pybaseline_correction
 from .presets import (
@@ -21,38 +20,14 @@ from .presets import (
 )
 from .sequence import RaggedSeriesEncoder
 
-__getattr__ = missing_name(__name__)
 __all__ = [
     "RaggedSeriesEncoder",
-
     # Baseline correction (pybaselines wrapper)
     "PYBASELINES_METHODS",
     "pybaseline_correction",
     "PyBaselineCorrection",
-
-    # Scalers
-
-    # Signal processing
-
-    # Signal type conversion
-
     # Features
     "FlattenPreprocessing",
-
-    # Wavelength resampling
-
-    # Fractional convolutional kernels (static bank)
-
-    # Feature selection
-
-    # Dimensionality reduction
-
-    # Norris-Williams gap derivative
-
-    # Orthogonalization
-
-    # Targets / discretizers
-
     # Preset sets and helpers
     "id_preprocessing",
     "savgol_only",

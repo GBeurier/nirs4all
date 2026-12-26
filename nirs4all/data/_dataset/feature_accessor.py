@@ -19,27 +19,6 @@ from nirs4all.data.types import IndexDict, InputData, InputFeatures, Layout, Out
 _LONGEST_NIR_WAVELENGTH = 2600.0
 
 
-def _selector_to_dict(selector: Selector | None) -> IndexDict:
-    """
-    Convert selector to dict format for internal use.
-
-    Handles both legacy dict format and new DataSelector format.
-
-    Args:
-        selector: Selector in any format
-
-    Returns:
-        Dict representation of selector
-    """
-    if selector is None:
-        return {}
-
-    # Handle ExecutionContext (duck typing to avoid circular import)
-    if hasattr(selector, "selector") and hasattr(selector, "state"):
-        return dict(selector.selector)
-
-    return dict(selector)
-
 class FeatureAccessor:
     """
     Accessor for feature data operations.
@@ -119,7 +98,7 @@ class FeatureAccessor:
             >>> X_all = dataset.x({"partition": "train"}, include_excluded=True)
         """
         # Convert selector to dict format for internal use
-        selector_dict = _selector_to_dict(selector)
+        selector_dict = dict(selector or {})
         indices = self._indexer.x_indices(selector_dict, include_augmented, include_excluded)
         return self._block.x(indices, layout, concat_source)
 
@@ -425,7 +404,7 @@ class FeatureAccessor:
             ... )
         """
         # Always exclude already-augmented samples
-        selector_dict = _selector_to_dict(selector)
+        selector_dict = dict(selector or {})
         sample_indices = self._indexer.x_indices(selector_dict, include_augmented=False).tolist() if selector_dict else self._indexer.x_indices({}, include_augmented=False).tolist()
 
         if not sample_indices:
@@ -617,7 +596,7 @@ class FeatureAccessor:
         Raises ``ValueError`` for genuinely non-numeric headers under a spectral unit (preserving the
         documented contract), rather than the bare ``float()`` ``ValueError`` on suffixed headers.
         """
-        from nirs4all.utils.header_units import parse_numeric_headers
+        from nirs4all.data._features.feature_constants import parse_numeric_headers
 
         parsed = parse_numeric_headers(headers)
         if parsed is None:

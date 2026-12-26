@@ -1,53 +1,17 @@
 # Troubleshooting
 
-This section covers migration guides, common issues, and solutions.
-
 ```{toctree}
 :maxdepth: 2
 
-migration
 dataset_troubleshooting
 faq
 ```
 
-## Overview
-
-This section helps you resolve common issues and migrate from older versions of NIRS4ALL.
-
-::::{grid} 2
-:gutter: 3
-
-:::{grid-item-card} 🔄 Migration Guide
-:link: migration
-:link-type: doc
-
-Complete guide to upgrading from older NIRS4ALL versions, including API changes, dataset configuration updates, and prediction format migration.
-
-+++
-{bdg-primary}`Upgrading`
-:::
-
-:::{grid-item-card} 🔧 Dataset Issues
-:link: dataset_troubleshooting
-:link-type: doc
-
-Common data loading problems and solutions.
-
-+++
-{bdg-success}`Debugging`
-:::
-
-:::{grid-item-card} ❓ FAQ
-:link: faq
-:link-type: doc
-
-Frequently asked questions and solutions.
-
-+++
-{bdg-info}`Help`
-:::
-
-::::
+| Page | Content |
+| --- | --- |
+| {doc}`dataset_troubleshooting` | The messages about a dataset, and what to change |
+| {doc}`faq` | Frequent questions |
+| {doc}`/migration/python_1_11` | What to change in a script of version 1.10 |
 
 ## Quick Fixes
 

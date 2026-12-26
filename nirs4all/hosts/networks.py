@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import base64
 import inspect
+import os
 import pickle
+import random
+import sys
 import warnings
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from importlib import import_module, metadata
 from typing import Any, ClassVar
@@ -27,6 +30,8 @@ from sklearn.utils.metaestimators import available_if
 Rows = tuple[np.ndarray, np.ndarray]
 #: The parameter that holds the bytes of a network object.
 TEMPLATE = "template"
+#: What a factory receives, and can ignore.
+GIVEN = {"input_shape", "num_classes"}
 
 
 class Network:
@@ -65,12 +70,8 @@ class Network:
         `watch` has the positions of the rows that only watch the training, to stop it early. Core draws them from the
         rows of the fit, for `validation_split` and `patience`.
         """
-        from nirs4all.core.task_type import TaskType
-
-        task = TaskType.REGRESSION
         if y.dtype.kind == "i":
             self.classes_, y = np.unique(y, return_inverse=True)
-            task = TaskType.MULTICLASS_CLASSIFICATION if len(self.classes_) > 2 else TaskType.BINARY_CLASSIFICATION
         self.features = x.shape[1]
         import_module(self.framework_module)
         with self._generators():
@@ -78,11 +79,9 @@ class Network:
             if self.start is not None:
                 network = self._continued(network, self.start)
             x, train = self._layout(network, x), np.ones(len(x), dtype=bool)
-            if watch is None:
-                self.model = self._train(network, (x, y), None, task)
-            else:
+            if watch is not None:
                 train[watch] = False
-                self.model = self._train(network, (x[train], y[train]), (x[watch], y[watch]), task)
+            self.model = self._train(network, (x[train], y[train]), None if watch is None else (x[watch], y[watch]))
         self.start = None
 
     def predict(self, x: np.ndarray) -> np.ndarray:
@@ -130,8 +129,8 @@ class Network:
         """The rows in the shape that the network reads."""
         return x.astype(np.float32).reshape(len(x), *self._shape())
 
-    def _train(self, network: Any, rows: Rows, watch: Rows | None, task: Any) -> Any:
-        """Train the network on `rows`, and stop it early with `watch`."""
+    def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
+        """Train the network on `rows`, and stop it early with `watch`. For a classification, `classes_` exists and `y` holds positions in it."""
         raise NotImplementedError
 
     def _values(self, x: np.ndarray) -> np.ndarray:
@@ -170,18 +169,14 @@ class Network:
             import cloudpickle
 
             return cloudpickle.loads(base64.b64decode(self.template))
-        from nirs4all.controllers.models.factory import ModelFactory
-
         classes = {"num_classes": len(self.classes_)} if hasattr(self, "classes_") else {}
-        return ModelFactory.prepare_and_call(imported(self.name), {**self.params, "input_shape": self._shape(), **classes})
+        return build(imported(self.name), {**self.params, "input_shape": self._shape(), **classes})
 
     @contextmanager
     def _generators(self) -> Iterator[None]:
         """The generators of the library with the seed of this fit. Those of the user come back after it."""
-        from nirs4all.pipeline.random_state import init_global_random_state, save_generators
-
-        restore = save_generators()
-        init_global_random_state(self.seed or 0, loaded_only=True)
+        restore = _generators_of_the_user()
+        _seed(self.seed or 0)
         try:
             yield
         finally:
@@ -201,7 +196,7 @@ class NetworkHost(SklearnHost):
             return True
         return self.network.is_model(operator if isinstance(operator, type) else type(operator))
 
-    def reference(self, operator: Any) -> Any:
+    def reference(self, operator: Any, role: str | None = None) -> Any:
         """The name of a factory, or the class of a network with its bytes."""
         if inspect.isfunction(operator) or isinstance(operator, type):
             name = f"{operator.__module__}.{operator.__qualname__}"
@@ -234,6 +229,56 @@ class NetworkHost(SklearnHost):
     def _continued(self, made: Network, state: bytes) -> Network:
         made.start = pickle.loads(state)
         return made
+
+
+def column_targets(rows: Rows) -> Rows:
+    """These rows with their targets as columns of small floats."""
+    x, y = rows
+    return x, y.astype(np.float32).reshape(len(y), -1)
+
+
+def build(factory: Any, values: Mapping[str, Any]) -> Any:
+    """Call a factory of networks. Its argument `params`, when it has one, receives what no other argument takes."""
+    parameters = inspect.signature(factory).parameters
+    named = {name: value for name, value in values.items() if name in parameters and name != "params"}
+    others = {name: value for name, value in values.items() if name not in named}
+    if "params" in parameters:
+        return factory(**named, params={**others.pop("params", {}), **others})
+    if any(parameter.kind is parameter.VAR_KEYWORD for parameter in parameters.values()):
+        return factory(**values)
+    if unknown := sorted(others.keys() - GIVEN):
+        raise ValueError(f"{factory.__module__}.{factory.__qualname__} does not accept parameter(s) {unknown}; valid parameters: {sorted(parameters)}")
+    return factory(**named)
+
+
+def _seed(seed: int) -> None:
+    """Seed the generators that a network draws from: those of Python and NumPy, and of the libraries that are loaded."""
+    if (tensorflow := sys.modules.get("tensorflow")) is not None:
+        tensorflow.random.set_seed(seed)
+    if (torch := sys.modules.get("torch")) is not None:
+        torch.manual_seed(seed)
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+        if torch.cuda.is_available():
+            torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark = True, False
+    np.random.seed(seed)
+    random.seed(seed)
+
+
+def _generators_of_the_user() -> Callable[[], None]:
+    """Keep the state of the generators of NumPy, Python and PyTorch, and return the function that puts it back."""
+    numpy, python, torch = np.random.get_state(), random.getstate(), sys.modules.get("torch")
+    processor = torch.get_rng_state() if torch is not None else None
+    cards = torch.cuda.get_rng_state_all() if torch is not None and torch.cuda.is_initialized() else None
+
+    def restore() -> None:
+        np.random.set_state(numpy)
+        random.setstate(python)
+        if torch is not None:
+            torch.set_rng_state(processor)
+        if torch is not None and cards is not None:
+            torch.cuda.set_rng_state_all(cards)
+
+    return restore
 
 
 def imported(name: str) -> Any:

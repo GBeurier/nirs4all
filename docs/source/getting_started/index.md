@@ -128,7 +128,7 @@ result = nirs4all.run(
 )
 
 print(result.best_score)
-result.export("exports/first_run.n4a")
+result.export("first_run.n4a")
 ```
 
 See {doc}`hello_world` for the complete YAML/JSON files and language tabs.
@@ -157,7 +157,7 @@ print(f"Best RMSE: {result.best_rmse:.4f}")
 print(f"Best R²: {result.best_r2:.4f}")
 
 # Export the best model for deployment
-result.export("exports/my_first_model.n4a")
+result.export("my_first_model.n4a")
 ```
 
 ## Core Concepts
@@ -208,10 +208,10 @@ print(result.best_r2)
 predictions = result.predictions
 
 # Export for deployment
-result.export("exports/best_model.n4a")
+result.export("best_model.n4a")
 
 # Use for new predictions
-predictions = nirs4all.predict(model="exports/best_model.n4a", data=X_new)
+predictions = nirs4all.predict(model="best_model.n4a", data=X_new)
 y_pred = predictions.y_pred
 ```
 

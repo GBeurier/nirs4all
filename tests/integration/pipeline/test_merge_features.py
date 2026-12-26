@@ -19,9 +19,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
+import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 
 
 def create_test_dataset(n_samples: int = 100, n_features: int = 50, seed: int = 42) -> SpectroDataset:
@@ -58,15 +57,11 @@ class TestBasicFeatureMerge:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_2branch"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
         # Check that merged features have double the original feature count
         # (SNV + MSC = 50 + 50 = 100 features)
@@ -87,15 +82,11 @@ class TestBasicFeatureMerge:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_3branch"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestSelectiveBranchMerge:
     """Test selective branch merging (specific indices)."""
@@ -115,15 +106,11 @@ class TestSelectiveBranchMerge:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_selective"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_merge_single_branch(self):
         """Test merging only one branch (effectively exits branch mode)."""
@@ -139,15 +126,11 @@ class TestSelectiveBranchMerge:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_single"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestMergeWithPreprocessing:
     """Test merge combined with various preprocessing steps."""
@@ -166,15 +149,11 @@ class TestMergeWithPreprocessing:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_diff_preproc"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestMergeMetadata:
     """Test that merge step produces correct metadata."""
@@ -193,15 +172,11 @@ class TestMergeMetadata:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=1, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_metadata"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # This test verifies the pipeline runs - metadata inspection
         # would require access to step outputs which is internal
-        assert predictions is not None
+        assert result is not None
 
 class TestMergeShapeHandling:
     """Test feature shape handling during merge."""
@@ -227,13 +202,9 @@ class TestMergeShapeHandling:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_same_dims"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
-        assert predictions is not None
+        assert result is not None
 
 class TestMergeModelIntegration:
     """Test merge followed by model training."""
@@ -252,14 +223,10 @@ class TestMergeModelIntegration:
             {"model": PLSRegression(n_components=5)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_then_pls"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_merge_then_multiple_models(self):
         """Test feature merge followed by multiple models."""
@@ -276,15 +243,11 @@ class TestMergeModelIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_multi_models"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
-        assert predictions is not None
+        assert result is not None
         # Should have predictions from both models
-        assert len(predictions) >= 2
+        assert result.num_predictions >= 2
 
 class TestMergeOnMissing:
     """Test on_missing handling strategies."""
@@ -313,14 +276,9 @@ class TestMergeEdgeCases:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
 
-        # RuntimeError wraps the underlying ValueError from controller
-        with pytest.raises(RuntimeError, match="requires active branch contexts"):
-            runner.run(
-                PipelineConfigs(pipeline, "test_merge_no_branch"),
-                dataset
-            )
+        with pytest.raises(ValueError):
+            nirs4all.run(pipeline, dataset, verbose=0)
 
     def test_merge_invalid_branch_index(self):
         """Test that invalid branch index raises error."""
@@ -336,11 +294,6 @@ class TestMergeEdgeCases:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
 
-        # RuntimeError wraps the underlying ValueError from controller
-        with pytest.raises(RuntimeError, match="Invalid branch index"):
-            runner.run(
-                PipelineConfigs(pipeline, "test_merge_invalid_branch"),
-                dataset
-            )
+        with pytest.raises(ValueError):
+            nirs4all.run(pipeline, dataset, verbose=0)

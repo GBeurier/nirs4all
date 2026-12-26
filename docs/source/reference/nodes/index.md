@@ -61,9 +61,6 @@ and {doc}`model` first. Then add views, paths or searches as your question requi
 | `auto_transfer_preproc` | {doc}`auto_transfer_preproc` |
 | `chart_2d`, `chart_3d`, `y_chart`, `chart_y` | {doc}`charts` |
 | `fold_chart`, `chart_fold`, `fold_*` | {doc}`charts` |
-| `spectra_dist`, `spectral_distribution`, `spectra_envelope` | {doc}`charts` |
-| `augment_chart`, `augmentation_chart`, `augment_details_chart`, `augmentation_details_chart` | {doc}`charts` |
-| `exclusion_chart`, `chart_exclusion` | {doc}`charts` |
 | `_or_`, `_range_`, `_log_range_`, `_grid_`, `_zip_`, `_cartesian_`, `_chain_`, `_sample_` | {doc}`generators` |
 | `pick`, `arrange`, `then_pick`, `then_arrange`, `count` | {doc}`/reference/generator_keywords` |
 | `_seed_`, `_weights_`, `_mutex_`, `_requires_`, `_exclude_`, `_preset_` | {doc}`/reference/generator_keywords` |
@@ -74,17 +71,12 @@ and {doc}`model` first. Then add views, paths or searches as your question requi
 A recipe file describes intent. The runtime must actually support its algorithms
 and topology. The worked tabs identify which route is used:
 
-| Route | Appropriate scope |
+| Recipe | Where it runs |
 |---|---|
-| Native language facade | Qualified finite method recipes in Python/R/Octave/WASM |
-| Python `dag-ml` | Supported host operators and graph workflows |
-| Python `legacy` | Historical host controllers explicitly selected in examples |
+| Methods of `n4m` only | Python, R, Octave, Rust and the browser |
+| With an operator of Python, such as a scikit-learn model | Python |
 
-These are not interchangeable claims of portability. Complex Python controller
-recipes cannot be made native simply by changing JSON keys. Start with
-{doc}`/guide/languages` for complete examples in your language. Consult
-{doc}`/reference/native_capability_preflight` or
-{doc}`/reference/multimodal_execution_matrix` when extending the topology.
+{doc}`/guide/languages` has complete examples in each language.
 
 ```{toctree}
 :maxdepth: 1

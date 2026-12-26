@@ -3,7 +3,7 @@
 # Features covered:
 # - y_processing for target scaling
 # - Split with group parameter (GroupKFold) - NOTE: requires metadata
-# - Named models
+# - Named model
 # - Basic finetune_params with model_params
 #
 # This is a fundamental regression pipeline demonstrating core concepts.
@@ -14,8 +14,6 @@
 pipeline:
   # Step 1: Feature scaling
   - class: sklearn.preprocessing.MinMaxScaler
-    params:
-      feature_range: [0, 1]
 
   # Step 2: Target scaling (y_processing keyword)
   - y_processing:
@@ -36,22 +34,14 @@ pipeline:
   #       n_splits: 3
   #   group: Sample_ID  # Metadata column for grouping
 
-  # Step 4: Basic PLS model with custom name
-  - model:
-      class: sklearn.cross_decomposition.PLSRegression
-      params:
-        n_components: 10
-    name: PLS-10-Baseline
-
-  # Step 5: Model with finetuning
+  # Step 4: PLS model with a tuned number of components
   - model:
       class: sklearn.cross_decomposition.PLSRegression
     name: PLS-Finetuned
     finetune_params:
       n_trials: 10
-      approach: single
       eval_mode: mean
-      sample: grid
+      sampler: grid
       verbose: 0
       model_params:
         n_components:

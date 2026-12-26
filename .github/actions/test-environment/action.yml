@@ -30,7 +30,7 @@ runs:
 
         import torch
 
-        for name in ("nirs4all", "nirs4all-methods", "pls4all", "nirs4all-core", "nirs4all-io", "dag-ml", "dag-ml-data",
+        for name in ("nirs4all", "nirs4all-methods", "nirs4all-core", "nirs4all-io", "dag-ml", "dag-ml-data",
                      "numpy", "scipy", "scikit-learn", "tensorflow", "jax", "keras", "pytest", "pytest-xdist"):
             print(f"{name}=={version(name)}")
         print("torch==" + torch.__version__, "cuda:", torch.cuda.is_available())

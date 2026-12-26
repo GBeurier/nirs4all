@@ -36,7 +36,7 @@ A frozen robustness audit evaluates declared slices or perturbation scenarios ag
 
 Use a chart when it helps explain a result, and accompany it with a visible conclusion and the values needed to check it. Identify units, partitions, target names and missing values. Color alone must not distinguish models or uncertainty. Exported figures need their own text alternative or adjacent data table.
 
-For examples, see {doc}`/user_guide/scoring_and_refit`, {doc}`/reference/metrics`, {doc}`/user_guide/models/calibration_and_robustness` and {doc}`/user_guide/visualization/prediction_charts`. Multimodal SHAP for the complete refit predictor remains a separate deferred work item; explanations of one feature branch are not complete-model explanations.
+For examples, see {doc}`/user_guide/scoring_and_refit`, {doc}`/reference/metrics`, {doc}`/user_guide/models/calibration_and_robustness` and {doc}`/user_guide/visualization/prediction_charts`.
 
 
 ## Select a splitter for the prediction question
@@ -50,14 +50,11 @@ For examples, see {doc}`/user_guide/scoring_and_refit`, {doc}`/reference/metrics
 | Future measurements | TimeSeriesSplit or explicit chronological holdout | Respects the direction of time | No preprocessing or labels from the future |
 | New laboratory/instrument/batch | Explicit held-out groups | Tests the acquisition shift of interest | Enough independent groups for the conclusion |
 
-Splitter availability and grouping syntax depend on the execution profile.
 The nirs4all Python library
 [U01_cv_strategies.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U01_cv_strategies.py)
 and
 [U02_group_splitting.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U02_group_splitting.py)
-provide worked examples. The latter explicitly uses the legacy profile for
-its automatic repetition-grouping demonstrations; do not transplant those
-settings to native Core without checking its profile.
+provide worked examples.
 
 ```{figure} /assets/guide/evaluation.svg
 :alt: Repeated scans of the same specimen stay together in a fold so validation tests new specimens.
@@ -311,12 +308,8 @@ predictor again.
 
 Report achieved coverage and widths on an observed evaluation cohort, along
 with its sample count and any group slices. A wider interval can increase
-coverage while reducing practical usefulness. Follow the executable
-[U09_native_tuning_conformal.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U09_native_tuning_conformal.py)
-for tuning, calibration, prediction and robustness persistence; use
-[U10_native_pls_conformal_robustness.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U10_native_pls_conformal_robustness.py)
-for the PLS version. Host transport and browser calibration remain bounded by
-{doc}`deployment`, even when a language exposes a calibrate symbol.
+coverage while reducing practical usefulness.
+{doc}`/user_guide/models/calibration_and_robustness` has a complete example.
 
 ## Choose diagnostic figures with a stated question
 

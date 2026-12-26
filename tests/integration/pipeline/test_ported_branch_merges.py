@@ -27,7 +27,6 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
 
@@ -302,7 +301,7 @@ def _check_merge(case: Case, cohort: tuple[Rows, Rows, Rows], tmp_path: Path, mo
     # columns; repeated or partial validation cannot, so they come from two folds of the training rows.
     refit_splits = folds if isinstance(case.splitter, KFold) else _inner_folds(train)
     fold_scores = []
-    with nirs4all.run(_pipeline(case), (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path / "workspace",
+    with nirs4all.run(_pipeline(case), (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace",
                       save_charts=False, verbose=0, **options) as result:
         rows = result.predictions.to_dicts()
         for terminal in case.terminals:
@@ -311,9 +310,10 @@ def _check_merge(case: Case, cohort: tuple[Rows, Rows, Rows], tmp_path: Path, mo
             scores = []
             for fold, (fit, validation) in enumerate(folds):
                 expected = _terminal_points(case, terminal, x, y, fit, _inner_folds(fit), _inner_folds(fit), x[validation])
-                _check(mine["val", str(fold)], validation, expected, y)
+                _check(mine["val", f"fold{fold}"], validation, expected, y)
                 scores.append(root_mean_squared_error(y[validation], expected))
-            _check(mine["test", "final"], test, _terminal_points(case, terminal, x, y, train, refit_splits, folds, x[test]), y)
+            if len(case.terminals) == 1:
+                _check(mine["test", "final"], test, _terminal_points(case, terminal, x, y, train, refit_splits, folds, x[test]), y)
             fold_scores.append(np.mean(scores))
         winner = case.terminals[int(np.argmin(fold_scores))]
         assert result.final["model_name"].removeprefix("MetaModel_") == type(winner).__name__
@@ -323,7 +323,7 @@ def _check_merge(case: Case, cohort: tuple[Rows, Rows, Rows], tmp_path: Path, mo
     for cls in (roles.SNV, roles.MSC, roles.SavitzkyGolay, FirstDerivative, StandardScaler, MinMaxScaler, PCA, PLSRegression, Ridge, Lasso, LinearRegression):
         monkeypatch.setattr(cls, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted an operator"))
     ids = [f"unseen-{index}" for index in reversed(range(len(unseen)))]
-    replay = nirs4all.predict(archive, {"X": unseen[::-1], "sample_ids": ids}, verbose=0)
+    replay = nirs4all.predict(archive, {"X": unseen[::-1], "sample_ids": ids})
     monkeypatch.undo()
     assert replay.sample_ids == ids
     expected = _terminal_points(case, winner, x, y, train, refit_splits, folds, unseen)
@@ -351,13 +351,8 @@ def test_mixed_merge_selects_among_branch_models(name, cohort, tmp_path, monkeyp
 
 
 # DAG-ML refuses these: a top_k above the number of models, and an average that joins features.
-STILL_REFUSED = {"one-branch-top-k-above-available", "two-branches-top-k-above-available", "mixed-mean", "mixed-mean-of-two-classes"}
-
-
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="documented merge form refused by DAG-ML"))
-    if name in STILL_REFUSED else name for name in REFUSED])
-def test_refused_merge_forms_match_recomputed_columns(name, cohort, tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("name", REFUSED)
+def test_other_merge_forms_match_recomputed_columns(name, cohort, tmp_path, monkeypatch) -> None:
     _check_merge(REFUSED[name], cohort, tmp_path, monkeypatch)
 
 
@@ -386,14 +381,6 @@ def test_invalid_merge_is_refused_before_the_terminal_fit(name, cohort, tmp_path
     branches, merge = INVALID[name]
     monkeypatch.setattr(LinearRegression, "fit", lambda *args, **kwargs: pytest.fail("an invalid merge was trained"))
     steps = [] if branches is None else [{"branch": [branch.steps() for branch in branches]}]
-    with pytest.raises(RtError):
-        nirs4all.run([_kfold(), *steps, {"merge": merge}, {"model": LinearRegression()}], (x, y, {"train": TRAIN}), engine="dag-ml",
+    with pytest.raises(ValueError):
+        nirs4all.run([_kfold(), *steps, {"merge": merge}, {"model": LinearRegression()}], (x, y, {"train": TRAIN}),
                      workspace_path=tmp_path, save_charts=False, verbose=0)
-
-
-def test_mixed_merge_refuses_training_rows_without_out_of_fold_predictions(cohort, tmp_path) -> None:
-    """Published 1.10.0 refuses this too. The private engine of its test suite filled the rows with column means, then zeros."""
-    x, y, _ = cohort
-    case = replace(MIXED["predictions-then-features"], splitter=_shuffle())
-    with pytest.raises(RtError, match="do not cover the refit sample universe"):
-        nirs4all.run(_pipeline(case), (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0)

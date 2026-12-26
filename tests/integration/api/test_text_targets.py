@@ -58,14 +58,14 @@ def _check(data: Any, tmp_path: Path, *, y: np.ndarray = PROTEIN, missing: int |
     observed = np.array([row for row in range(train) if row != missing])
     held_out = np.array([row for row in range(train, train + test) if row != missing])
     with nirs4all.run([KFold(3), model()], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(load_arrays=True)
+        rows = result.predictions.filter_predictions()
         validation = {str(row["fold_id"]): row for row in rows if row["partition"] == "val"}
         errors = []
         for fold, (fit, held) in enumerate(KFold(3).split(observed)):
             expected = np.squeeze(model().fit(X[observed[fit]], y[observed[fit]]).predict(X[observed[held]]))
-            np.testing.assert_array_equal(np.squeeze(validation[str(fold)]["y_true"]), y[observed[held]])
-            np.testing.assert_allclose(np.squeeze(validation[str(fold)]["y_pred"]), expected, rtol=1e-4)
-            assert validation[str(fold)]["metric"] == "rmse"
+            np.testing.assert_array_equal(np.squeeze(validation[f"fold{fold}"]["y_true"]), y[observed[held]])
+            np.testing.assert_allclose(np.squeeze(validation[f"fold{fold}"]["y_pred"]), expected, rtol=1e-4)
+            assert validation[f"fold{fold}"]["metric"] == "rmse"
             errors.append(y[observed[held]] - expected)
         assert result.cv_best_score == pytest.approx(np.mean(np.sqrt(np.mean(np.square(np.concatenate(errors)), axis=0))), rel=1e-4)
         final = next(row for row in rows if row["partition"] == "test" and str(row["fold_id"]) == "final")

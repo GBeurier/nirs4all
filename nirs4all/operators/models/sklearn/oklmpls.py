@@ -119,7 +119,10 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.validation import check_is_fitted
 
-from nirs4all.pipeline.random_state import seeded_generator
+
+def _generator(random_state: int | None) -> np.random.Generator:
+    """The generator of a seed. Without one, it follows the global generator of NumPy, which the host of a run seeds."""
+    return np.random.default_rng(np.random.randint(2**31) if random_state is None else random_state)
 
 
 def _check_jax_available():
@@ -272,7 +275,7 @@ class RBFFeaturizer(BaseEstimator, TransformerMixin):
 
         gamma = self.gamma if self.gamma is not None else 1.0 / n_features
 
-        rng = seeded_generator(self.random_state)
+        rng = _generator(self.random_state)
 
         # Sample from Gaussian with std = sqrt(2 * gamma)
         self.random_weights_ = rng.normal(
@@ -368,7 +371,7 @@ def _oklmpls_fit_numpy(
         W = W_init.copy()
     else:
         # Random initialization with orthogonalization
-        rng = seeded_generator(random_state)
+        rng = _generator(random_state)
         W = rng.normal(size=(d, r))
         W, _ = np.linalg.qr(W)
 
@@ -629,7 +632,7 @@ def _oklmpls_fit_jax(
     if W_init is not None:
         W = jnp.asarray(W_init)
     else:
-        rng = seeded_generator(random_state)
+        rng = _generator(random_state)
         W_np = rng.normal(size=(d, r))
         W_np, _ = np.linalg.qr(W_np)
         W = jnp.asarray(W_np)

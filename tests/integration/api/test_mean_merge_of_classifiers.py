@@ -1,4 +1,4 @@
-"""``{"merge": "mean"}`` of classifier branches averages class numbers: it is refused, and the forms it names run."""
+"""``{"merge": "mean"}`` of classifier branches averages the probabilities of the classes, and other forms of an ensemble run."""
 
 import numpy as np
 import pytest
@@ -10,7 +10,6 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.tree import DecisionTreeClassifier
 
 import nirs4all
-from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeFusionModel
 from nirs4all.data import SpectroDataset
 
 TRAIN = 90
@@ -36,31 +35,18 @@ def _run(pipeline, dataset, tmp_path):
     return nirs4all.run(pipeline, dataset, verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path / "run")
 
 
-def test_the_mean_of_class_numbers_names_classes_that_no_model_chose():
-    """Why the merge is refused, computed with scikit-learn only."""
-    _, X, codes, _ = _cohort([0, 1, 2])
-    chosen = np.array([model.fit(X[:TRAIN], codes[:TRAIN]).predict(X[TRAIN:]) for model in _models()])
-    rounded = np.floor(chosen.mean(axis=0) + 0.5)
-    assert np.all(chosen != rounded, axis=0).sum() == 9
-
-
 @pytest.mark.parametrize("by_source", [False, True], ids=["branches", "sources"])
 @pytest.mark.parametrize("labels", [[0, 1], [3, 7], [5, 8, 11], ["barley", "oat", "wheat"]], ids=["two", "two-numbers", "three", "text"])
-def test_mean_merge_of_classifiers_is_refused(labels, by_source, tmp_path):
-    dataset, *_ = _cohort(labels, sources=by_source)
+def test_mean_merge_of_classifiers_averages_their_probabilities(labels, by_source, tmp_path):
+    dataset, X, _, y = _cohort(labels, sources=by_source)
     branch = {"by_source": True, "steps": [LogisticRegression()]} if by_source else [[model] for model in _models()]
-    with pytest.raises(Exception, match="VotingClassifier"):
-        _run([KFold(3), {"branch": branch}, {"merge": "mean"}], dataset, tmp_path)
-
-
-def test_a_saved_mean_of_classifiers_no_longer_predicts():
-    """SDK 1.10.0 returned 5.0 for the classes 3 and 7 from such an archive."""
-    _, X, _, y = _cohort([3, 7])
-    members = [_DagmlExportedModel(model.fit(X[:TRAIN], y[:TRAIN]), None) for model in _models()[:2]]
-    saved = _DagmlNativeFusionModel.__new__(_DagmlNativeFusionModel)
-    saved.__setstate__({"members": members})
-    with pytest.raises(ValueError, match="average.* class numbers"):
-        saved.predict(X[TRAIN:])
+    blocks = [X[:, :3], X[:, 3:]] if by_source else [X] * len(_models())
+    models = [LogisticRegression() for _ in blocks] if by_source else _models()
+    with _run([KFold(3), {"branch": branch}, {"merge": "mean"}], dataset, tmp_path) as result:
+        predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), {"X": [block[TRAIN:] for block in blocks]} if by_source else X[TRAIN:])
+    probabilities = np.mean([model.fit(block[:TRAIN], y[:TRAIN]).predict_proba(block[TRAIN:]) for model, block in zip(models, blocks, strict=True)], axis=0)
+    np.testing.assert_allclose(predicted.y_proba, probabilities, atol=1e-5)
+    np.testing.assert_array_equal(np.ravel(predicted.y_pred), np.unique(y)[probabilities.argmax(axis=1)])
 
 
 class _RegressorWithClasses(BaseEstimator, RegressorMixin):
@@ -97,6 +83,6 @@ def test_the_stack_that_the_refusal_names_runs(by_source, tmp_path):
     dataset, X, _, y = _cohort(["barley", "oat", "wheat"], sources=by_source)
     branch = {"by_source": True, "steps": [LogisticRegression()]} if by_source else [[model] for model in _models()[:2]]
     with _run([KFold(3), {"branch": branch}, {"merge": "predictions"}, LogisticRegression()], dataset, tmp_path) as result:
-        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data=X[TRAIN:]).y_pred
+        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data={"X": [X[TRAIN:, :3], X[TRAIN:, 3:]]} if by_source else X[TRAIN:]).y_pred
     assert set(np.ravel(predicted)) <= {"barley", "oat", "wheat"}
     assert np.mean(np.ravel(predicted) == y[TRAIN:]) > 0.5

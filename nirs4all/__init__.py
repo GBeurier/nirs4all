@@ -1,144 +1,50 @@
-"""
-NIRS4All - A comprehensive package for Near-Infrared Spectroscopy data processing and analysis.
+"""Pipelines for near-infrared spectroscopy and other measurements.
 
-This package provides tools for spectroscopy data handling, preprocessing, model building,
-and pipeline management with support for multiple ML backends.
-
-Public API (recommended)::
-
-    nirs4all.run(pipeline, dataset, ...)         - Train a pipeline
-    nirs4all.run_multimodal(data, pipeline, source_policies) - Train independent native target models
-    nirs4all.calibrate(...)                      - Calibrate replayed predictions
-    nirs4all.conformal_metrics(...)              - Evaluate interval diagnostics
-    nirs4all.load_workspace_calibrated_result    - Load a workspace conformal result
-    nirs4all.load_workspace_predict_result       - Load workspace prediction as PredictResult
-    nirs4all.load_workspace_predict_results      - Load workspace predictions as PredictResult list
-    nirs4all.save_workspace_predict_result       - Save PredictResult plus replay evidence
-    nirs4all.robustness_from_workspace_prediction - Robustness report from workspace prediction
-    nirs4all.load_workspace_tuning_result        - Load a workspace tuning result
-    nirs4all.tune_single_estimator(...)          - Native single-estimator tuning lane
-    nirs4all.predict_calibrated(...)             - Apply a loaded calibrator to predictions
-    nirs4all.predict(model, data, ...)           - Make predictions
-    nirs4all.explain(model, data, ...)           - Generate SHAP explanations
-    nirs4all.retrain(source, data, ...)          - Retrain a pipeline
-    nirs4all.session(...)                        - Create execution session
-    nirs4all.load_session(path)                  - Load saved session
-
-Classes (for advanced usage):
-    nirs4all.PipelineConfigs   - Pipeline configuration
-    nirs4all.DatasetConfigs    - Dataset configuration (from nirs4all.data)
+Core runs the pipelines: folds, search, selection, scores, workspaces and `.n4a` files. This package is its Python binding.
+It reads Python objects, and runs the operators of Python libraries for Core.
 
 Example:
     >>> import nirs4all
-    >>> from sklearn.preprocessing import MinMaxScaler
     >>> from sklearn.cross_decomposition import PLSRegression
+    >>> from sklearn.preprocessing import MinMaxScaler
     >>>
-    >>> result = nirs4all.run(
-    ...     pipeline=[MinMaxScaler(), PLSRegression(10)],
-    ...     dataset="sample_data/regression",
-    ...     verbose=1
-    ... )
-    >>> print(f"Best RMSE: {result.best_rmse:.4f}")
-    >>> result.export("exports/best_model.n4a")
-
-See examples/ for more usage examples.
+    >>> result = nirs4all.run([MinMaxScaler(), PLSRegression(10)], "sample_data/regression")
+    >>> result.best_rmse
+    >>> result.export("model.n4a")
+    >>> nirs4all.predict("model.n4a", new_spectra)
 """
-__version__ = "1.11.0"
 
-# Module-level API (primary interface) - Phase 2
-# Resolve public exports only when requested. Eagerly importing the entire API
-# while holding the package import lock can deadlock concurrent data/store
-# imports and expose partially initialized modules during application startup.
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-if TYPE_CHECKING:
-    from nirs4all_core import NativeMultimodal as NativeMultimodal
-    from nirs4all_core import run_multimodal as run_multimodal
+__version__ = "1.11.0"
 
+if TYPE_CHECKING:
     from .api import (
-        CONFORMAL_TUNING_SCORE_METRICS,
-        FINETUNE_APPROACHES,
-        FINETUNE_DAGML_APPROACHES,
-        FINETUNE_DAGML_DETERMINISTIC_ENGINES,
-        FINETUNE_DAGML_EVAL_MODES,
-        FINETUNE_DAGML_META_KEYS,
-        FINETUNE_DAGML_SELECTION_METRICS,
-        FINETUNE_ENGINE_ALIASES,
-        FINETUNE_ENGINES,
-        FINETUNE_EVAL_MODE_ALIASES,
-        FINETUNE_EVAL_MODES,
-        FINETUNE_N4M_PRUNERS,
-        FINETUNE_N4M_SAMPLERS,
-        FINETUNE_OPTUNA_PRUNERS,
-        FINETUNE_OPTUNA_SAMPLERS,
-        FINETUNE_SAMPLER_KEY_ALIASES,
-        TUNING_CONTRACT_KEYS,
-        TUNING_DIRECTIONS,
-        TUNING_ENGINES,
-        TUNING_OPTIMIZER_PERSISTENCE_KEYS,
-        TUNING_RUNTIME_KEYS,
-        TUNING_SPACE_SCHEMA_ID,
-        TUNING_SUMMARY_SCHEMA_ID,
         ExplainResult,
-        FinetuneApproach,
-        FinetuneEngine,
-        FinetuneEvalMode,
-        FinetunePruner,
-        FinetuneSampler,
-        NativeMethodsRefitResult,
-        NativeMethodsRunResult,
-        NativeMethodsSession,
-        NativeTuning,
-        OrderedSearchSpaceSpec,
-        ParameterPatch,
+        NativeMultimodal,
         PredictionInterval,
+        Predictions,
         PredictResult,
         RunResult,
-        SearchSpaceParameter,
         Session,
-        SessionClosedError,
-        TrialResult,
-        TunedSingleEstimatorConformalResult,
-        TuningCalibration,
-        TuningConformalScoreCalibration,
-        TuningDirection,
-        TuningEngine,
-        TuningPassthrough,
-        TuningResult,
-        TuningScoreData,
-        TuningWinner,
+        UnsupportedRecipe,
         calibrate_predictions,
         conformal_metrics,
-        execute_training,
         export_onnx_linear,
-        fit_native_pipeline,
+        generate_variants,
         get_keyword_registry,
-        get_tuning_space_schema,
-        get_tuning_summary_schema,
         inspect_n4a,
-        inspect_portable_predictor_archive_v2,
-        inspect_tuning_space,
         load_session,
         load_workspace_calibrated_result,
-        load_workspace_predict_result,
-        load_workspace_predict_results,
         load_workspace_robustness_report,
-        load_workspace_tuning_result,
+        open_experiment,
         predict_calibrated,
-        read_portable_predictor_archive_v2,
-        replay_portable_predictor_archive_v2,
-        robustness_from_workspace_prediction,
         robustness_rows,
-        run_host_hpo_search,
+        run_multimodal,
+        save_experiment,
         save_workspace_calibrated_result,
-        save_workspace_predict_result,
         save_workspace_robustness_report,
-        save_workspace_tuning_result,
-        tune_single_estimator,
-        tuning_space_schema_json,
-        tuning_summary_schema_json,
-        write_portable_predictor_archive_v2,
     )
     from .api.calibrate import calibrate as calibrate
     from .api.explain import explain as explain
@@ -147,249 +53,55 @@ if TYPE_CHECKING:
     from .api.robustness import robustness as robustness
     from .api.run import run as run
     from .api.session import session as session
-    from .controllers import CONTROLLER_REGISTRY, register_controller
+    from .utils import framework, is_gpu_available, is_tensorflow_available
 
-    # Core pipeline components - for advanced usage
-    from .pipeline import PipelineConfigs
-
-    # Utility functions for backend detection
-    from .utils import (
-        framework,
-        # is_torch_available,
-        is_gpu_available,
-        is_tensorflow_available,
-    )
-
-_LAZY_EXPORTS = {
-    'NativeMultimodal': ('nirs4all_core', 'NativeMultimodal'),
-    'run_multimodal': ('nirs4all_core', 'run_multimodal'),
-    'load_native_tuning': ('.api.public_tuning', 'load_native_tuning'),
-    'generate_variants': ('.api.public_tuning', 'generate_variants'),
-    'resume_native_tuning': ('.api.public_tuning', 'resume_native_tuning'),
-    'tune_native': ('.api.public_tuning', 'tune_native'),
-    'open_experiment': ('.api.public_results', 'open_experiment'),
-    'save_experiment': ('.api.public_results', 'save_experiment'),
-    'CONFORMAL_TUNING_SCORE_METRICS': ('.api', 'CONFORMAL_TUNING_SCORE_METRICS'),
-    'FINETUNE_APPROACHES': ('.api', 'FINETUNE_APPROACHES'),
-    'FINETUNE_DAGML_APPROACHES': ('.api', 'FINETUNE_DAGML_APPROACHES'),
-    'FINETUNE_DAGML_DETERMINISTIC_ENGINES': ('.api', 'FINETUNE_DAGML_DETERMINISTIC_ENGINES'),
-    'FINETUNE_DAGML_EVAL_MODES': ('.api', 'FINETUNE_DAGML_EVAL_MODES'),
-    'FINETUNE_DAGML_META_KEYS': ('.api', 'FINETUNE_DAGML_META_KEYS'),
-    'FINETUNE_DAGML_SELECTION_METRICS': ('.api', 'FINETUNE_DAGML_SELECTION_METRICS'),
-    'FINETUNE_ENGINE_ALIASES': ('.api', 'FINETUNE_ENGINE_ALIASES'),
-    'FINETUNE_ENGINES': ('.api', 'FINETUNE_ENGINES'),
-    'FINETUNE_EVAL_MODE_ALIASES': ('.api', 'FINETUNE_EVAL_MODE_ALIASES'),
-    'FINETUNE_EVAL_MODES': ('.api', 'FINETUNE_EVAL_MODES'),
-    'FINETUNE_N4M_PRUNERS': ('.api', 'FINETUNE_N4M_PRUNERS'),
-    'FINETUNE_N4M_SAMPLERS': ('.api', 'FINETUNE_N4M_SAMPLERS'),
-    'FINETUNE_OPTUNA_PRUNERS': ('.api', 'FINETUNE_OPTUNA_PRUNERS'),
-    'FINETUNE_OPTUNA_SAMPLERS': ('.api', 'FINETUNE_OPTUNA_SAMPLERS'),
-    'FINETUNE_SAMPLER_KEY_ALIASES': ('.api', 'FINETUNE_SAMPLER_KEY_ALIASES'),
-    'TUNING_CONTRACT_KEYS': ('.api', 'TUNING_CONTRACT_KEYS'),
-    'TUNING_DIRECTIONS': ('.api', 'TUNING_DIRECTIONS'),
-    'TUNING_ENGINES': ('.api', 'TUNING_ENGINES'),
-    'TUNING_OPTIMIZER_PERSISTENCE_KEYS': ('.api', 'TUNING_OPTIMIZER_PERSISTENCE_KEYS'),
-    'TUNING_RUNTIME_KEYS': ('.api', 'TUNING_RUNTIME_KEYS'),
-    'TUNING_SPACE_SCHEMA_ID': ('.api', 'TUNING_SPACE_SCHEMA_ID'),
-    'TUNING_SUMMARY_SCHEMA_ID': ('.api', 'TUNING_SUMMARY_SCHEMA_ID'),
-    'FailedVariantWarning': ('.core.exceptions', 'FailedVariantWarning'),
-    'ExplainResult': ('.api', 'ExplainResult'),
-    'FinetuneApproach': ('.api', 'FinetuneApproach'),
-    'FinetuneEngine': ('.api', 'FinetuneEngine'),
-    'FinetuneEvalMode': ('.api', 'FinetuneEvalMode'),
-    'FinetunePruner': ('.api', 'FinetunePruner'),
-    'FinetuneSampler': ('.api', 'FinetuneSampler'),
-    'NativeMethodsRefitResult': ('.api', 'NativeMethodsRefitResult'),
-    'NativeMethodsRunResult': ('.api', 'NativeMethodsRunResult'),
-    'NativeMethodsSession': ('.api', 'NativeMethodsSession'),
-    'NativeTuning': ('.api', 'NativeTuning'),
-    'OrderedSearchSpaceSpec': ('.api', 'OrderedSearchSpaceSpec'),
-    'ParameterPatch': ('.api', 'ParameterPatch'),
-    'PredictResult': ('.api', 'PredictResult'),
-    'PredictionInterval': ('.api', 'PredictionInterval'),
-    'RunResult': ('.api', 'RunResult'),
-    'SearchSpaceParameter': ('.api', 'SearchSpaceParameter'),
-    'Session': ('.api', 'Session'),
-    'SessionClosedError': ('.api', 'SessionClosedError'),
-    'TrialResult': ('.api', 'TrialResult'),
-    'TunedSingleEstimatorConformalResult': ('.api', 'TunedSingleEstimatorConformalResult'),
-    'TuningCalibration': ('.api', 'TuningCalibration'),
-    'TuningConformalScoreCalibration': ('.api', 'TuningConformalScoreCalibration'),
-    'TuningDirection': ('.api', 'TuningDirection'),
-    'TuningEngine': ('.api', 'TuningEngine'),
-    'TuningPassthrough': ('.api', 'TuningPassthrough'),
-    'TuningResult': ('.api', 'TuningResult'),
-    'TuningScoreData': ('.api', 'TuningScoreData'),
-    'TuningWinner': ('.api', 'TuningWinner'),
-    'calibrate_predictions': ('.api', 'calibrate_predictions'),
-    'conformal_metrics': ('.api', 'conformal_metrics'),
-    'execute_training': ('.api', 'execute_training'),
-    'export_onnx_linear': ('.api', 'export_onnx_linear'),
-    'fit_native_pipeline': ('.api', 'fit_native_pipeline'),
-    'get_keyword_registry': ('.api', 'get_keyword_registry'),
-    'get_tuning_space_schema': ('.api', 'get_tuning_space_schema'),
-    'get_tuning_summary_schema': ('.api', 'get_tuning_summary_schema'),
-    'inspect_tuning_space': ('.api', 'inspect_tuning_space'),
-    'load_session': ('.api', 'load_session'),
-    'load_workspace_calibrated_result': ('.api', 'load_workspace_calibrated_result'),
-    'load_workspace_predict_result': ('.api', 'load_workspace_predict_result'),
-    'load_workspace_predict_results': ('.api', 'load_workspace_predict_results'),
-    'load_workspace_robustness_report': ('.api', 'load_workspace_robustness_report'),
-    'load_workspace_tuning_result': ('.api', 'load_workspace_tuning_result'),
-    'predict_calibrated': ('.api', 'predict_calibrated'),
-    'inspect_n4a': ('.api', 'inspect_n4a'),
-    'inspect_portable_predictor_archive_v2': ('.api', 'inspect_portable_predictor_archive_v2'),
-    'read_portable_predictor_archive_v2': ('.api', 'read_portable_predictor_archive_v2'),
-    'replay_portable_predictor_archive_v2': ('.api', 'replay_portable_predictor_archive_v2'),
-    'robustness_from_workspace_prediction': ('.api', 'robustness_from_workspace_prediction'),
-    'robustness_rows': ('.api', 'robustness_rows'),
-    'run_host_hpo_search': ('.api', 'run_host_hpo_search'),
-    'save_workspace_calibrated_result': ('.api', 'save_workspace_calibrated_result'),
-    'save_workspace_predict_result': ('.api', 'save_workspace_predict_result'),
-    'save_workspace_robustness_report': ('.api', 'save_workspace_robustness_report'),
-    'save_workspace_tuning_result': ('.api', 'save_workspace_tuning_result'),
-    'tune_single_estimator': ('.api', 'tune_single_estimator'),
-    'tuning_space_schema_json': ('.api', 'tuning_space_schema_json'),
-    'tuning_summary_schema_json': ('.api', 'tuning_summary_schema_json'),
-    'write_portable_predictor_archive_v2': ('.api', 'write_portable_predictor_archive_v2'),
-    'calibrate': ('.api', 'calibrate'),
-    'explain': ('.api', 'explain'),
-    'predict': ('.api', 'predict'),
-    'retrain': ('.api', 'retrain'),
-    'robustness': ('.api', 'robustness'),
-    'run': ('.api', 'run'),
-    'session': ('.api', 'session'),
-    'CONTROLLER_REGISTRY': ('.controllers', 'CONTROLLER_REGISTRY'),
-    'register_controller': ('.controllers', 'register_controller'),
-    'PipelineConfigs': ('.pipeline', 'PipelineConfigs'),
-    'framework': ('.utils', 'framework'),
-    'is_gpu_available': ('.utils', 'is_gpu_available'),
-    'is_tensorflow_available': ('.utils', 'is_tensorflow_available'),
-}
+__all__ = [
+    "ExplainResult",
+    "NativeMultimodal",
+    "PredictResult",
+    "PredictionInterval",
+    "Predictions",
+    "RunResult",
+    "Session",
+    "UnsupportedRecipe",
+    "calibrate",
+    "calibrate_predictions",
+    "conformal_metrics",
+    "explain",
+    "export_onnx_linear",
+    "framework",
+    "generate_variants",
+    "get_keyword_registry",
+    "inspect_n4a",
+    "is_gpu_available",
+    "is_tensorflow_available",
+    "load_session",
+    "load_workspace_calibrated_result",
+    "load_workspace_robustness_report",
+    "open_experiment",
+    "predict",
+    "predict_calibrated",
+    "retrain",
+    "robustness",
+    "robustness_rows",
+    "run",
+    "run_multimodal",
+    "save_experiment",
+    "save_workspace_calibrated_result",
+    "save_workspace_robustness_report",
+    "session",
+]
+_FROM_UTILS = {"framework", "is_gpu_available", "is_tensorflow_available"}
 
 
 def __getattr__(name: str) -> Any:
-    target = _LAZY_EXPORTS.get(name)
-    if target is None:
+    """Load a name at its first use: `import nirs4all` alone loads no library."""
+    if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module_name, attribute = target
-    value = getattr(import_module(module_name, __name__), attribute)
+    value = getattr(import_module(".utils" if name in _FROM_UTILS else ".api", __name__), name)
     globals()[name] = value
     return value
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(_LAZY_EXPORTS))
-
-# Make commonly used classes available at package level
-__all__ = [
-    "generate_variants",
-    "load_native_tuning",
-    "resume_native_tuning",
-    "tune_native",
-    "open_experiment",
-    "save_experiment",
-    # Module-level API (primary interface)
-    "run",
-    "execute_training",
-    "run_host_hpo_search",
-    "fit_native_pipeline",
-    "run_multimodal",
-    "NativeMultimodal",
-    "inspect_n4a",
-    "inspect_portable_predictor_archive_v2",
-    "read_portable_predictor_archive_v2",
-    "replay_portable_predictor_archive_v2",
-    "write_portable_predictor_archive_v2",
-    "NativeMethodsRunResult",
-    "NativeMethodsRefitResult",
-    "NativeMethodsSession",
-    "calibrate",
-    "calibrate_predictions",
-    "conformal_metrics",
-    "export_onnx_linear",
-    "load_workspace_calibrated_result",
-    "load_workspace_predict_result",
-    "load_workspace_predict_results",
-    "load_workspace_robustness_report",
-    "load_workspace_tuning_result",
-    "predict_calibrated",
-    "robustness",
-    "robustness_from_workspace_prediction",
-    "robustness_rows",
-    "save_workspace_calibrated_result",
-    "save_workspace_predict_result",
-    "save_workspace_robustness_report",
-    "save_workspace_tuning_result",
-    "tune_single_estimator",
-    "predict",
-    "CONFORMAL_TUNING_SCORE_METRICS",
-    "FINETUNE_APPROACHES",
-    "FINETUNE_DAGML_APPROACHES",
-    "FINETUNE_DAGML_DETERMINISTIC_ENGINES",
-    "FINETUNE_DAGML_EVAL_MODES",
-    "FINETUNE_DAGML_META_KEYS",
-    "FINETUNE_DAGML_SELECTION_METRICS",
-    "FINETUNE_ENGINES",
-    "FINETUNE_ENGINE_ALIASES",
-    "FINETUNE_EVAL_MODE_ALIASES",
-    "FINETUNE_EVAL_MODES",
-    "FINETUNE_N4M_PRUNERS",
-    "FINETUNE_N4M_SAMPLERS",
-    "FINETUNE_OPTUNA_PRUNERS",
-    "FINETUNE_OPTUNA_SAMPLERS",
-    "FINETUNE_SAMPLER_KEY_ALIASES",
-    "get_keyword_registry",
-    "get_tuning_space_schema",
-    "get_tuning_summary_schema",
-    "tuning_space_schema_json",
-    "tuning_summary_schema_json",
-    "explain",
-    "retrain",
-    "session",
-    "load_session",
-    "Session",
-    "SessionClosedError",
-    "RunResult",
-    "FailedVariantWarning",
-    "PredictResult",
-    "PredictionInterval",
-    "ExplainResult",
-    "FinetuneApproach",
-    "FinetuneEngine",
-    "FinetuneEvalMode",
-    "FinetunePruner",
-    "FinetuneSampler",
-    "TunedSingleEstimatorConformalResult",
-    "inspect_tuning_space",
-    "NativeTuning",
-    "OrderedSearchSpaceSpec",
-    "ParameterPatch",
-    "SearchSpaceParameter",
-    "TUNING_CONTRACT_KEYS",
-    "TUNING_DIRECTIONS",
-    "TUNING_ENGINES",
-    "TUNING_OPTIMIZER_PERSISTENCE_KEYS",
-    "TUNING_RUNTIME_KEYS",
-    "TUNING_SPACE_SCHEMA_ID",
-    "TUNING_SUMMARY_SCHEMA_ID",
-    "TuningScoreData",
-    "TuningConformalScoreCalibration",
-    "TuningDirection",
-    "TuningEngine",
-    "TuningResult",
-    "TuningWinner",
-    "TuningCalibration",
-    "TuningPassthrough",
-    "TrialResult",
-    # Pipeline components (advanced usage)
-    "PipelineConfigs",
-    # Controller system
-    "register_controller",
-    "CONTROLLER_REGISTRY",
-    # Utilities
-    "is_tensorflow_available",
-    # "is_torch_available",
-    "is_gpu_available",
-    "framework",
-]
+    return sorted(set(globals()) | set(__all__))

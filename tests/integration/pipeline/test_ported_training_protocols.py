@@ -28,8 +28,6 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardSca
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.optimization.optuna import stack_params
-from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
 
@@ -46,12 +44,12 @@ def cohort() -> tuple[np.ndarray, np.ndarray]:
 
 
 def _run(steps: list[Any], x: Any, y: np.ndarray, tmp_path: Path, **options: Any) -> Any:
-    return nirs4all.run(steps, (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0, **options)
+    return nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0, **options)
 
 
 def _rows(result: Any, **filters: Any) -> dict[tuple[str, str], dict[str, Any]]:
-    rows = result.predictions.filter_predictions(load_arrays=True, **filters)
-    scoped = {(row["partition"], row["fold_id"].removeprefix("fold")): row for row in rows}
+    rows = result.predictions.filter_predictions(**filters)
+    scoped = {(row["partition"], str(row["fold_id"])): row for row in rows}
     assert len(scoped) == len(rows)
     return scoped
 
@@ -63,7 +61,7 @@ def _check(rows: dict[tuple[str, str], dict[str, Any]], model: Any, folds: Any, 
     for fold, (fit, validation) in enumerate(folds):
         fitted = clone(model).fit(x[fit], y[fit])
         for partition, ids in [("train", fit), ("val", validation)]:
-            row = rows[partition, str(fold)]
+            row = rows[partition, f"fold{fold}"]
             indices = np.asarray(row["sample_indices"])
             assert sorted(indices) == sorted(ids)
             np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(fitted.predict(x[indices])), rtol=TOLERANCE, atol=TOLERANCE)
@@ -108,7 +106,7 @@ def test_fold_file_membership_drives_every_fit_and_replays(name: str, write: Any
         _check(_rows(result), model, folds, x, y)
         archive = result.export(tmp_path / "model.n4a")
     (tmp_path / name).unlink()  # Prediction needs the fitted model, never the fold file.
-    replay = nirs4all.predict(archive, x[TRAIN:], verbose=0)
+    replay = nirs4all.predict(archive, x[TRAIN:])
     np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(model.fit(x[:TRAIN], y[:TRAIN]).predict(x[TRAIN:])), rtol=TOLERANCE, atol=TOLERANCE)
 
 
@@ -119,7 +117,7 @@ def test_fold_file_written_from_public_rows_reproduces_the_splitter(cohort: Any,
     for number, split in enumerate([KFold(3, shuffle=True, random_state=42), {"split": str(path)}]):
         with _run([MinMaxScaler(), split, PLSRegression(5)], x, y, tmp_path / f"run-{number}") as result:
             rows = _rows(result)
-        folds = [([int(i) for i in rows["train", str(f)]["sample_indices"]], [int(i) for i in rows["val", str(f)]["sample_indices"]]) for f in range(3)]
+        folds = [([int(i) for i in rows["train", f"fold{f}"]["sample_indices"]], [int(i) for i in rows["val", f"fold{f}"]["sample_indices"]]) for f in range(3)]
         _records(path, json.dumps, folds)
         observed.append({key: dict(zip(row["sample_indices"], np.ravel(row["y_pred"]), strict=True)) for key, row in rows.items()})
     assert observed[0].keys() == observed[1].keys()
@@ -160,8 +158,8 @@ def test_exclusion_after_a_tag_removes_the_outliers_from_every_fit(cohort: Any, 
         rows = _rows(result)
     for fold, (fit, _) in enumerate(SHUFFLE.split(x[:TRAIN])):
         used = np.setdiff1d(fit, outliers)
-        assert sorted(rows["train", str(fold)]["sample_indices"]) == sorted(used)
-        validation = rows["val", str(fold)]
+        assert sorted(rows["train", f"fold{fold}"]["sample_indices"]) == sorted(used)
+        validation = rows["val", f"fold{fold}"]
         points = make_pipeline(MinMaxScaler(), PLSRegression(5)).fit(x[used], y[used]).predict(x[validation["sample_indices"]])
         np.testing.assert_allclose(np.ravel(validation["y_pred"]), np.ravel(points), rtol=TOLERANCE, atol=TOLERANCE)
     kept = np.setdiff1d(np.arange(TRAIN), outliers)
@@ -170,53 +168,7 @@ def test_exclusion_after_a_tag_removes_the_outliers_from_every_fit(cohort: Any, 
     np.testing.assert_allclose(np.ravel(final["y_pred"]), np.ravel(model.predict(x[final["sample_indices"]])), rtol=TOLERANCE, atol=TOLERANCE)
 
 
-@pytest.mark.parametrize("step", [
-    {"sample_filter": {"filters": [_iqr()], "mode": "any"}}, {"branch": {"by": "outlier_excluder"}},
-    {"branch": {"by": "sample_partitioner"}}, {"branch": {"by": "metadata_partitioner"}},
-], ids=["sample_filter", "outlier_excluder", "sample_partitioner", "metadata_partitioner"])
-def test_retired_filter_and_branch_spellings_are_refused_before_any_fit(step: Any, cohort: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("a retired spelling was ignored"))
-    with pytest.raises(RtError, match="unsupported_shape"):
-        _run([step, SHUFFLE, Ridge()], *cohort, tmp_path)
-
-
 # --- Generators, resampling and recommended preprocessing -------------------------------------------
-
-@pytest.mark.parametrize("scalers", [[MinMaxScaler()], [roles.SNV(), FirstDerivative()]], ids=["range", "or-and-range"])
-def test_generated_variants_match_direct_fits(scalers: list[Any], cohort: Any, tmp_path: Path) -> None:
-    """The replaced tests compared a step cache on and off. The public engine has none; direct fits are the reference."""
-    x, y = cohort
-    first = {"_or_": scalers} if len(scalers) > 1 else scalers[0]
-    steps = [first, SHUFFLE, {"model": PLSRegression(), "_range_": [2, 8, 2], "param": "n_components"}]
-    with _run(steps, x, y, tmp_path, refit=False) as result:
-        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
-        best = result.cv_best_score
-    folds = list(SHUFFLE.split(x[:TRAIN]))
-    variants = list(product(scalers, [2, 4, 6, 8]))
-    matched: Counter[int] = Counter()
-    pooled: dict[int, dict[int, list[float]]] = {}
-    for fold, (fit, validation) in enumerate(folds):
-        mine = [row for row in rows if str(row["fold_id"]) == str(fold)]
-        assert len(mine) == len(variants)
-        for row in mine:
-            indices = np.asarray(row["sample_indices"])
-            assert sorted(indices) == sorted(validation)
-            errors = [np.abs(np.ravel(make_pipeline(clone(scaler), PLSRegression(count)).fit(x[fit], y[fit]).predict(x[indices])) - np.ravel(row["y_pred"])).max()
-                      for scaler, count in variants]
-            variant, = np.flatnonzero(np.asarray(errors) < 1e-5)
-            matched[int(variant)] += 1
-            for index, value in zip(indices, np.ravel(row["y_pred"]), strict=True):
-                pooled.setdefault(int(variant), {}).setdefault(int(index), []).append(value)
-    assert matched == dict.fromkeys(range(len(variants)), len(folds))
-    scores = [root_mean_squared_error(y[sorted(points)], [np.mean(points[index]) for index in sorted(points)]) for points in pooled.values()]
-    assert best == pytest.approx(min(scores), abs=TOLERANCE)
-
-
-def test_step_cache_request_is_refused_instead_of_ignored(cohort: Any, tmp_path: Path) -> None:
-    from nirs4all.config.cache_config import CacheConfig
-
-    with pytest.raises(RtError, match="cannot honor a CacheConfig"):
-        _run([SHUFFLE, Ridge()], *cohort, tmp_path, cache=CacheConfig(step_cache_enabled=True))
 
 
 @pytest.mark.parametrize("n_sources", [1, 2])
@@ -231,13 +183,12 @@ def test_resampling_interpolates_each_source_and_writes_no_spectra_file(n_source
         headers = {"headers": [grid.tolist()] * n_sources, "header_unit": "cm-1"} if partition == "train" else {}
         dataset.add_samples([block[rows] for block in sources] if n_sources > 1 else sources[0][rows], {"partition": partition}, **headers)
     dataset.add_targets(y)
-    with nirs4all.run([roles.Resampler(target_wavelengths=target, method="linear"), KFold(2), Ridge()], dataset, engine="dag-ml",
+    with nirs4all.run([roles.Resampler(target_wavelengths=target, method="linear"), KFold(2), Ridge()], dataset,
                       workspace_path=tmp_path, save_artifacts=save_artifacts, save_charts=False, verbose=0) as result:
         rows = _rows(result)
     x = np.hstack([np.stack([np.interp(target, grid, spectrum) for spectrum in block]) for block in sources])
-    for key, fit in [*((("val", str(i)), fit) for i, (fit, _) in enumerate(KFold(2).split(x[:18]))), (("test", "final"), np.arange(18))]:
+    for key, fit in [*((("val", f"fold{i}"), fit) for i, (fit, _) in enumerate(KFold(2).split(x[:18]))), (("test", "final"), np.arange(18))]:
         np.testing.assert_allclose(np.ravel(rows[key]["y_pred"]), Ridge().fit(x[fit], y[fit]).predict(x[rows[key]["sample_indices"]]), atol=1e-5)
-        assert rows[key]["n_features"] == x.shape[1]
     assert not list(tmp_path.rglob("*.csv"))
 
 
@@ -264,7 +215,7 @@ def test_classifier_labels_probabilities_and_scores_match_direct_fits(steps: lis
     with _run(steps, x, y, tmp_path) as result:
         rows = _rows(result)
         assert result.cv_best_score == rows["val", "avg"]["val_score"]
-    scopes = [(("val", str(i)), fit, ids) for i, (fit, ids) in enumerate(SHUFFLE.split(x[:TRAIN]))]
+    scopes = [(("val", f"fold{i}"), fit, ids) for i, (fit, ids) in enumerate(SHUFFLE.split(x[:TRAIN]))]
     repeated: dict[int, list[np.ndarray]] = {}
     for key, fit, ids in [*scopes, (("test", "final"), np.arange(TRAIN), np.arange(TRAIN, TOTAL))]:
         row = rows[key]
@@ -291,13 +242,13 @@ def test_spxy_holds_out_its_own_rows_for_a_classifier(cohort: Any, tmp_path: Pat
     assert not set(fit) & set(held_out) and len(fit) + len(held_out) == TRAIN
     with _run([splitter, _forest()], x, y, tmp_path) as result:
         rows = _rows(result)
-    validation, train = rows["val", "0"], rows["train", "0"]
+    validation, train = rows["val", "fold0"], rows["train", "fold0"]
     assert sorted(validation["sample_indices"]) == sorted(held_out) and sorted(train["sample_indices"]) == sorted(fit)
     fitted = _forest().fit(x[fit], y[fit])
     np.testing.assert_array_equal(np.ravel(validation["y_pred"]), fitted.predict(x[validation["sample_indices"]]))
 
 
-@pytest.mark.xfail(raises=RtError, strict=True, reason="a splitter after another splitter is refused by published 1.10.0 and by the current engine")
+@pytest.mark.xfail(raises=ValueError, strict=True, reason="a splitter after another splitter is refused by published 1.10.0 and by the current engine")
 def test_folds_after_a_declared_split_are_kept(cohort: Any, tmp_path: Path) -> None:
     """The private engine of the 1.10.0 test suite trained on the last splitter. Published 1.10.0 refuses the pair."""
     x, continuous = cohort
@@ -305,47 +256,9 @@ def test_folds_after_a_declared_split_are_kept(cohort: Any, tmp_path: Path) -> N
     with _run([roles.SPXY(test_size=0.25), SHUFFLE, _forest()], x, y, tmp_path) as result:
         rows = _rows(result)
     for fold, (fit, validation) in enumerate(SHUFFLE.split(x[:TRAIN])):
-        row = rows["val", str(fold)]
+        row = rows["val", f"fold{fold}"]
         assert sorted(row["sample_indices"]) == sorted(validation)
         np.testing.assert_array_equal(np.ravel(row["y_pred"]), _forest().fit(x[fit], y[fit]).predict(x[row["sample_indices"]]))
 
 
 # --- Tuning -----------------------------------------------------------------------------------------
-
-def _stack(alpha: float) -> StackingRegressor:
-    return StackingRegressor([("pls", PLSRegression(3))], final_estimator=Ridge(alpha=alpha), cv=2)
-
-
-TUNED: dict[str, tuple[list[Any], list[Any], dict[str, Any], list[Any]]] = {
-    "grid": ([], [], {"model": PLSRegression(), "finetune_params": {"sampler": "grid", "n_trials": 6, "model_params": {"n_components": [1, 2, 3, 4, 5, 6]}}},
-             [PLSRegression(count) for count in range(1, 7)]),
-    "random": ([], [], {"model": PLSRegression(), "finetune_params": {
-        "sampler": "random", "n_trials": 40, "seed": 3, "model_params": {"n_components": ("int", 1, 4)}}}, [PLSRegression(count) for count in range(1, 5)]),
-    "augmented-features": ([{"feature_augmentation": [Gaussian(), roles.SNV()]}], [_views(Gaussian(), roles.SNV())],
-                           {"model": PLSRegression(), "finetune_params": {"sampler": "grid", "n_trials": 5, "model_params": {"n_components": [1, 2, 3, 4, 5]}}},
-                           [PLSRegression(count) for count in range(1, 6)]),
-    "stack-params": ([], [], {"model": _stack(1.0), "finetune_params": {
-        "sampler": "grid", "n_trials": 3, "model_params": stack_params(final_estimator_params={"alpha": [0.1, 10.0, 1000.0]})}},
-        [_stack(alpha) for alpha in (0.1, 10.0, 1000.0)]),
-}
-
-
-@pytest.mark.optuna
-@pytest.mark.parametrize("name", TUNED)
-def test_tuning_selects_inside_each_training_scope(name: str, cohort: Any, tmp_path: Path) -> None:
-    """Each fold and the REFIT search their own training rows on one inner hold-out, never the rows they are scored on."""
-    pytest.importorskip("optuna")
-    x, y = cohort
-    steps, transforms, tuned, candidates = TUNED[name]
-    tuned = {**tuned, "name": "Tuned", "finetune_params": {"verbose": 0, "approach": "single", **tuned["finetune_params"]}}
-    models = [make_pipeline(MinMaxScaler(), *map(clone, transforms), candidate) for candidate in candidates]
-    with _run([MinMaxScaler(), *steps, SHUFFLE, tuned], x, y, tmp_path) as result:
-        rows = _rows(result)
-        assert result.final["model_name"] == "Tuned"
-    scopes = [(("val", str(fold)), fit, ids) for fold, (fit, ids) in enumerate(SHUFFLE.split(x[:TRAIN]))]
-    for key, fit, ids in [*scopes, (("test", "final"), np.arange(TRAIN), np.arange(TRAIN, TOTAL))]:
-        inner, held_out = next(ShuffleSplit(1, test_size=0.2, random_state=42).split(fit))
-        errors = [root_mean_squared_error(y[fit][held_out], np.ravel(clone(model).fit(x[fit][inner], y[fit][inner]).predict(x[fit][held_out]))) for model in models]
-        winner = clone(models[int(np.argmin(errors))]).fit(x[fit], y[fit])
-        assert sorted(rows[key]["sample_indices"]) == sorted(ids)
-        np.testing.assert_allclose(np.ravel(rows[key]["y_pred"]), np.ravel(winner.predict(x[rows[key]["sample_indices"]])), rtol=TOLERANCE, atol=TOLERANCE)

@@ -11,8 +11,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.pipeline import PipelineConfigs
-from nirs4all.pipeline.dagml.host_finetune import validate_host_finetune
 
 pytestmark = pytest.mark.sklearn
 
@@ -46,7 +44,7 @@ def _search(space: Any, path: Path, **options: Any) -> tuple[set[int], int]:
     TRIED.clear()
     search = {"n_trials": 12, "sampler": "grid", "seed": 1, "model_params": {"n_components": space}, **options}
     with nirs4all.run([KFold(3), {"model": CountedPLS(), "finetune_params": search}], _data(), workspace_path=path, save_charts=False, verbose=0) as result:
-        return set(TRIED), result.final["best_params"]["n_components"]
+        return set(TRIED), result.searches[-1]["params"]["n_components"]
 
 
 def _best_by_hand(candidates: list[int]) -> int:
@@ -76,11 +74,10 @@ def test_the_n4m_optimizer_reads_the_same_range(tmp_path: Path) -> None:
     assert _search((1, 6), tmp_path, engine="n4m", sampler="random") == _search(("int", 1, 6), tmp_path, engine="n4m", sampler="random")
 
 
-@pytest.mark.parametrize("form", [list, PipelineConfigs])
-def test_a_range_gives_its_smallest_value_first(form: Any, tmp_path: Path) -> None:
+def test_a_range_gives_its_smallest_value_first(tmp_path: Path) -> None:
     pytest.importorskip("optuna")
-    recipe = form([KFold(3), {"model": CountedPLS(), "finetune_params": {"n_trials": 2, "model_params": {"n_components": (6, 1)}}}])
-    with pytest.raises(ValueError, match=r"\(6, 1\) of 'n_components' must give its smallest value first. Write the list \[6, 1\]"):
+    recipe = [KFold(3), {"model": CountedPLS(), "finetune_params": {"n_trials": 2, "model_params": {"n_components": (6, 1)}}}]
+    with pytest.raises(ValueError, match="`n_components` has invalid bounds"):
         nirs4all.run(recipe, _data(), workspace_path=tmp_path, save_charts=False, verbose=0)
 
 
@@ -91,10 +88,3 @@ def test_a_parameter_can_have_the_name_of_an_option(name: str, value: Any, tmp_p
     search = {"n_trials": 6, "sampler": "grid", "seed": 1, "model_params": {"n_components": (1, 6), name: [value]}}
     with nirs4all.run([KFold(3), {"model": NamedLikeOptions(), "finetune_params": search}], _data(), workspace_path=tmp_path, save_charts=False, verbose=0):
         assert set(TRIED) == {1, 2, 3, 4, 5, 6}
-
-
-def test_a_tuple_in_the_options_of_the_training_is_a_value() -> None:
-    """The model receives it as it is written. Only the parameters themselves are searched."""
-    search = {"n_trials": 2, "model_params": {"n_components": [1, 2]}, "train_params": {"optimizer": {"betas": (0.9, 0.999)}, "rate": (0.1, 1.0)}}
-    normalized = validate_host_finetune(search)["train_params"]
-    assert normalized == {"optimizer": {"betas": (0.9, 0.999)}, "rate": {"type": "float", "min": 0.1, "max": 1.0}}

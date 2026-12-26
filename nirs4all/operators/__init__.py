@@ -1,12 +1,6 @@
-from ._removed_names import missing_name
+"""The operators that nirs4all adds to those of n4m, scikit-learn and the network libraries."""
+
 from .base import SpectraTransformerMixin
 from .filters import SampleFilter
 
-__getattr__ = missing_name(__name__)
-__all__ = [
-    # Base classes
-    "SpectraTransformerMixin",
-
-    # Sample filtering
-    "SampleFilter",
-]
+__all__ = ["SampleFilter", "SpectraTransformerMixin"]

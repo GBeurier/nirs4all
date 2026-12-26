@@ -1,23 +1,15 @@
-# Retrain and Transfer Learning
+# Train a Saved Model on New Data
 
-Use `nirs4all.predict()` to apply an existing model to new features. Use
-`nirs4all.retrain()` when you have **new labelled training data**. This guide
-uses a general DAG pipeline with a captured Python estimator. Only load
-Python artifacts from a trusted producer.
-
-## Retrain Modes
-
-| Goal | API | Preprocessing | Final estimator |
+| Goal | Call | Steps before the model | Model |
 | --- | --- | --- | --- |
-| Predict without fitting | `predict(model=..., data=X_new)` | Apply fitted state | Apply fitted state |
-| Recalibrate on a new batch | `retrain(..., mode="full", engine="dag-ml")` | Fit again | Train a fresh estimator |
-| Keep the original preprocessing | `retrain(..., mode="transfer", engine="dag-ml")` | Freeze captured transforms | Train a fresh estimator |
+| Predict | `nirs4all.predict(model, X)` | As fitted | As fitted |
+| Train everything again | `nirs4all.retrain(model, (X, y))` | Fitted on the new rows | Fitted on the new rows |
+| Keep the preprocessing | `nirs4all.retrain(model, (X, y), mode="transfer")` | As fitted | Fitted on the new rows |
 
-## Basic Usage
+`model` is a result of `nirs4all.run`, one of its rows, or a `.n4a` file of version 1.11 or later. The new data need the
+same columns, in the same order and unit, and the targets.
 
-The following example uses two labelled batches `(X_train, y_train)` and
-`(X_new, y_new)` with the same feature order, wavelength axis, units and
-target meaning. Keep any independent test samples outside both batches.
+## Train everything again
 
 ```python
 import nirs4all
@@ -25,120 +17,37 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-result = nirs4all.run(
-    pipeline=[StandardScaler(), KFold(n_splits=3), Ridge()],
-    dataset=(X_train, y_train),
-    engine="dag-ml",
-    save_artifacts=True,
-)
-archive = result.export("model.n4a")
-before = nirs4all.predict(model=archive, data=X_new)
+result = nirs4all.run([StandardScaler(), KFold(3), Ridge()], (X_train, y_train))
+result.export("model.n4a")
+
+season = nirs4all.retrain("model.n4a", (X_new, y_new))
+season.cv_best_score
+season.export("new_season.n4a")
 ```
 
-### Full Retrain
+The recipe of the model runs again on the new rows: folds, scores and a final model. The parameters that a search chose
+stay. To search again, call `nirs4all.run` with the recipe.
 
-Use a fresh fit when the calibration population has changed. Pass the
-selected prediction with its workspace references or the trusted archive.
+## Keep the preprocessing
 
 ```python
-updated = nirs4all.retrain(
-    source=result.best,
-    data=(X_new, y_new),
-    mode="full",
-    engine="dag-ml",
-    name="new_season",
-)
+adapted = nirs4all.retrain("model.n4a", (X_new, y_new), mode="transfer")
+adapted.predict(X_test)
+adapted.export("adapted.n4a")
 ```
 
-For a captured winner this reuses the estimator configuration. It does
-not repeat the original search or cross-validation schedule. A score on
-the rows used to fit the new estimator measures training error only.
-
-### Transfer Mode
-
-To preserve the original scaler, transfer the recorded preprocessing and
-fit a new Ridge model. Captured target transformations also stay frozen.
-Check that they still make sense for the new batch.
-
-The new rows go through the `exclude` filters and the `sample_augmentation` of
-the recipe before the model learns. The filters are fitted on the new rows. A
-filter that judges transformed spectra, an augmentation after a transform, and
-these steps inside a branch or a choice are refused, because the captured
-preprocessing is one frozen piece. Run the recipe on the new data instead.
-
-```python
-adapted = nirs4all.retrain(
-    source=archive,
-    data=(X_new, y_new),
-    mode="transfer",
-    engine="dag-ml",
-)
-```
-
-If the recipe declares `fit_inputs`, such as a weight column, both modes read
-the column of the new data and refuse data without it. An archive of SDK 1.10.0
-does not record this for a transfer: the new model learns with weights 1, and a
-warning says so.
-
-### Transfer with Different Model
-
-Use `new_model` only with transfer when the captured predictor has a
-supported preprocessing and final estimator boundary.
+The new model has no scores: measure it on labelled rows that it did not see. `new_model` replaces the model:
 
 ```python
 from sklearn.ensemble import RandomForestRegressor
 
-alternative = nirs4all.retrain(
-    source=archive,
-    data=(X_new, y_new),
-    mode="transfer",
-    new_model=RandomForestRegressor(n_estimators=50, random_state=42),
-    engine="dag-ml",
-)
+forest = nirs4all.retrain("model.n4a", (X_new, y_new), mode="transfer", new_model=RandomForestRegressor(50, random_state=0))
 ```
 
-## Retrain Sources
-
-- For the captured predictor above, keep its workspace and fitted artifacts
-  together when using `source=result.best`. A bare chain ID or the full
-  general `RunResult` cannot replace that prediction.
-- A generated-view archive supports prediction only. Supply the data provider
-  explicitly in a new training run.
-- Native Methods and canonical Core archives have different retraining
-  contracts. See {doc}`/reference/public_interfaces` before selecting
-  `engine="native"`. A loaded Core Archive V2 session is prediction-only.
-
-## Extract and Modify
-
-Keep the original pipeline definition alongside the fitted model. The public
-API has no general equivalent of the historical `runner.extract()` or
-per-step `step_modes` overrides. Edit the definition and call
-`nirs4all.run()` to change preprocessing or compare models with the same
-cross-validation splits. Select using validation scores and reserve the
-test set for final evaluation.
-
-## Neural Network Fine-tuning
-
-The SDK refuses `mode="finetune"`. It cannot resume optimizer state,
-continue for extra epochs or freeze selected layers through this API.
-Hyperparameter search trains new candidates.
-
-## Troubleshooting
-
-If a source cannot be resolved, verify that the recorded workspace chain
-or exported archive is available. If the feature axis has changed, check
-the original acquisition and preprocessing specifications before reuse.
-Matching the number of columns alone cannot establish wavelength alignment.
+There is no mode that continues the training of a network.
 
 ## See Also
 
-- {doc}`prediction_model_reuse` - Basic prediction workflows
-- {doc}`export_bundles` - Export models for deployment
-- {doc}`/user_guide/troubleshooting/migration` - Upgrade from older versions
-- {doc}`/reference/pipeline_syntax` - Pipeline syntax reference
-
-```{seealso}
-**Related Examples:**
-- [D01: Transfer Analysis](../../../examples/developer/04_transfer_learning/D01_transfer_analysis.py) - choose steps with `auto_transfer_preproc`
-- [D02: Retrain Modes](../../../examples/developer/04_transfer_learning/D02_retrain_modes.py) - full and transfer runs, and the finetune capability check
-```
+- {doc}`/user_guide/predictions/exporting_models` - Write a model to a file
+- [D01: Transfer Analysis](../../../examples/developer/04_transfer_learning/D01_transfer_analysis.py) - Choose the preprocessing for another instrument
+- [D02: Retrain Modes](../../../examples/developer/04_transfer_learning/D02_retrain_modes.py)

@@ -41,7 +41,7 @@ Different models have different strengths:
 | Family | Models | Strengths |
 |--------|--------|-----------|
 | **Linear** | PLS, Ridge, Lasso, ElasticNet | Handles collinearity, interpretable |
-| **AOM models** | AOM-PLS, POP-PLS, AOM-Ridge, AOM-Ridge Blender, AOM chains | Auto-selects preprocessing/operators, split-aware internal CV |
+| **AOM models** | AOM-PLS, POP-PLS, AOM-Ridge, AOM-Ridge Blender, AOM chains | Choose their preprocessing by an inner cross-validation |
 | **Specialized PLS** | OPLS, MBPLS, LWPLS, FCKPLS | Domain-specific PLS extensions |
 | **Tree-based** | RandomForest, GradientBoosting, ExtraTrees | Handles non-linearity, feature importance |
 | **Other** | SVR, KNeighbors | Local patterns, non-parametric |
@@ -122,17 +122,17 @@ pipeline = [
 
 ```python
 # Top 10 configurations
-for i, pred in enumerate(result.top(10, display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result.top(10), 1):
     preproc = pred.get('preprocessings', 'N/A')
     model = pred.get('model_name', 'Unknown')
-    print(f"{i}. {preproc} + {model}: RMSE={pred.get('rmse', 0):.4f}")
+    print(f"{i}. {preproc} + {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 ```
 
 ---
 
 ## U02: Hyperparameter Tuning
 
-**Automated hyperparameter search with Optuna integration.**
+**Automated search of hyperparameters.**
 
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U02_hyperparameter_tuning.py)
 
@@ -140,12 +140,12 @@ for i, pred in enumerate(result.top(10, display_metrics=['rmse', 'r2']), 1):
 
 - Grid search with `_range_` syntax
 - Logarithmic ranges for regularization
-- Optuna integration for smart search
+- The samplers of the search
 - Early stopping and pruning
 
 ### Parameter Type Reference
 
-NIRS4ALL supports all Optuna parameter types via flexible syntax:
+A parameter has one of these types:
 
 **Tuple Format (most common):**
 ```python
@@ -268,7 +268,7 @@ pipeline = [
 ]
 ```
 
-### Optuna Integration
+### A Search with TPE
 
 For smarter search (Bayesian optimization):
 
@@ -282,9 +282,8 @@ result = nirs4all.run(
             "model": Ridge(),
             "finetune_params": {
                 "n_trials": 50,
-                "sample": "tpe",          # Bayesian optimization
+                "sampler": "tpe",          # Bayesian optimization
                 "verbose": 1,
-                "approach": "single",
                 "model_params": {
                     "alpha": ('float_log', 1e-4, 1e2),  # Log-uniform sampling
                 }
@@ -433,8 +432,7 @@ result = nirs4all.run(pipeline=[
 ], dataset="sample_data/regression.yaml")
 
 # Analyze component selection
-analyzer = PredictionAnalyzer(result.predictions)
-analyzer.plot_candlestick(variable="model_name", display_metric='rmse')
+chart("top_models", result, k=4).save("components.svg")
 ```
 
 ### Optimal Component Selection
@@ -490,32 +488,20 @@ Savitzky-Golay derivative, OSC, feature subsampling, centering, then TabPFN.
 ### What You'll Learn
 
 - Using AOM-PLS and AOM-Ridge from `n4m`
-- Forwarding the user-defined pipeline split into the internal CV of AOM-PLS
-- Failing fast with `train_params.use_pipeline_folds_for_aom="required"`
-
-### Split-Aware AOM Pipeline
+### AOM Pipeline
 
 ```python
 from n4m import roles
-from n4m.model_selection.aom_search import AOMPLSRegressor
 from sklearn.model_selection import KFold
 
 pipeline = [
     KFold(n_splits=4, shuffle=True, random_state=42),
-    {
-        "model": AOMPLSRegressor(max_components=5),
-        "name": "AOMPLS",
-        "train_params": {"use_pipeline_folds_for_aom": "required"},
-    },
+    {"model": roles.AOMPLS(max_components=5), "name": "AOMPLS"},
     {"model": roles.AOMRidgeBlender(cv=4), "name": "AOMRidge-blender"},
 ]
 ```
 
-With a grouped protocol, use a split step such as
-`{"split": GroupKFold(n_splits=4), "group_by": "sample_id"}` and `AOMPLSRegressor`.
-When the policy is `required`, nirs4all raises if the pipeline folds cannot be
-mapped into the estimator. The nodes of `n4m.roles` make their own folds, which
-do not know the groups.
+The AOM models make their own folds inside the training rows. These folds do not know the groups of the samples.
 
 ---
 
@@ -550,8 +536,7 @@ result = nirs4all.run(pipeline=[
 ], dataset="sample_data/regression.yaml")
 
 # Visualize comparison
-analyzer = PredictionAnalyzer(result.predictions)
-analyzer.plot_candlestick(variable="model_name", display_metric='rmse')
+chart("top_models", result, k=4).save("models.svg")
 ```
 
 ---

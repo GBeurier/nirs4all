@@ -20,8 +20,6 @@ Read the output axis: a merge can widen a matrix, build stacking inputs or resto
 | Two 31-feature branches, each with a regressor | Both features and predictions | `merge: all` | 48 × 64 |
 | Different observation cohorts | Original observation order | `merge: concat` | 48 rows, original width |
 | 31 spectral + three marker features | Matrix for a classical learner | `merge: {sources: concat}` | 48 × 34 |
-| Equal-width sources | A source axis | `merge: {sources: stack}` | Source-axis representation |
-| Sources for a source-aware model | Named blocks retained | `merge: {sources: dict}` | Named source blocks |
 
 Rows match by observation identity. Do not independently sort sources and then
 assume that matching row positions represent the same specimens.
@@ -34,9 +32,8 @@ are model outputs, not wavelengths.
 
 :::{note}
 These tabs show the same **workflow for the nirs4all Python library**. JSON and YAML are recipe
-files; Python can also use sklearn/nirs4all objects. R, Octave and WASM native
-pipeline facades do not execute this host-controller node directly.
-For a recipe that runs in those languages, use {doc}`/guide/languages`.
+files; Python can also use sklearn/nirs4all objects. R, Octave and
+the browser run the operators of `n4m`, and not those of scikit-learn. For a recipe that runs there, use {doc}`/guide/languages`.
 :::
 
 ::::{tab-set}
@@ -170,7 +167,7 @@ pipeline = [
     {"model": Ridge(alpha=0.1)},
 ]
 with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
+    result = nirs4all.run(pipeline, dataset, 
                          workspace_path=workspace, save_charts=False, verbose=0)
     print("CV validation score:", result.cv_best_score)
     print("Selected model test RMSE:", result.best_rmse)
@@ -324,9 +321,7 @@ This fragment selects branches 0 and 1 and keeps pre-branch features. For two
       ]
     },
     "include_original": true,
-    "output_as": "features",
-    "on_missing": "error",
-    "on_shape_mismatch": "error"
+    "on_missing": "error"
   }
 }
 ```
@@ -342,9 +337,7 @@ merge:
     - 0
     - 1
   include_original: true
-  output_as: features
   on_missing: error
-  on_shape_mismatch: error
 ```
 :::
 
@@ -354,9 +347,7 @@ merge:
 ```python
 merge_step = {'merge': {'features': {'branches': [0, 1]},
            'include_original': True,
-           'output_as': 'features',
-           'on_missing': 'error',
-           'on_shape_mismatch': 'error'}}
+           'on_missing': 'error'}}
 ```
 :::
 
@@ -366,11 +357,10 @@ merge_step = {'merge': {'features': {'branches': [0, 1]},
 You can specify `features` and `predictions` in the same mapping. Retaining
 original inputs changes model width, scaling balance and required capacity.
 
-## Select and name the source fusion
+## Join the sources
 
-For a two-source dataset whose declared names are `source_0` (31 spectral
-features) and `source_1` (three laboratory markers), this fragment chooses those
-two blocks explicitly. It operates on sources rather than duplication branches.
+After a branch by source, this step puts the columns of all sources side by side. For a source of 31
+spectral features and one of three laboratory markers, the model reads 34 columns.
 
 ::::{tab-set}
 :sync-group: language
@@ -381,16 +371,7 @@ two blocks explicitly. It operates on sources rather than duplication branches.
 ```json
 {
   "merge": {
-    "sources": {
-      "strategy": "concat",
-      "sources": [
-        "source_0",
-        "source_1"
-      ],
-      "on_incompatible": "error",
-      "output_name": "spectra_and_markers",
-      "preserve_source_info": true
-    }
+    "sources": "concat"
   }
 }
 ```
@@ -401,14 +382,7 @@ two blocks explicitly. It operates on sources rather than duplication branches.
 
 ```yaml
 merge:
-  sources:
-    strategy: concat
-    sources:
-    - source_0
-    - source_1
-    on_incompatible: error
-    output_name: spectra_and_markers
-    preserve_source_info: true
+  sources: concat
 ```
 :::
 
@@ -416,31 +390,13 @@ merge:
 :sync: python
 
 ```python
-merge_step = {'merge': {'sources': {'strategy': 'concat',
-                       'sources': ['source_0', 'source_1'],
-                       'on_incompatible': 'error',
-                       'output_name': 'spectra_and_markers',
-                       'preserve_source_info': True}}}
+merge_step = {"merge": {"sources": "concat"}}
 ```
 :::
 
 ::::
 
-**Expected result:** 34 columns for each shared observation, named
-`spectra_and_markers`. Source names identify provenance; they are not inferred
-from the scientific meaning of column values.
-
-| Source-merge field | Choices / purpose |
-|---|---|
-| `strategy` | `concat`, `stack`, `dict` |
-| `sources` | `all`, source indices, or declared names |
-| `on_incompatible` | `error`, `flatten`, `pad`, `truncate` for incompatible stack widths |
-| `output_name` | Label of merged source |
-| `preserve_source_info` | Retain input-source provenance metadata |
-
-`flatten` falls back to column concatenation; `pad` introduces zero-filled
-positions; `truncate` discards features to match the shorter width. Prefer
-`error` until you have chosen and documented the scientific meaning of a fallback.
+The merge joins every source of the branch. To leave a source out, leave it out of the dataset.
 
 ## Enumerate merge options
 
@@ -448,16 +404,12 @@ positions; `truncate` discards features to match the shorter width. Prefer
 |---|---|---|
 | `features` | All branch features, indices, or `{branches: [...]}` | `all` or explicit indices |
 | `predictions` | Base predictions, indices, per-branch selection | `all` for a small stack |
-| `sources` | `concat`, `stack`, `dict`, or source mapping | `concat` for matrix models |
+| `sources` | `concat`: the columns of all sources side by side | `concat` |
 | `concat` | Reassemble separated rows when true | `merge: concat` shorthand |
 | `include_original` | Retain inputs from before branching | False unless needed |
-| `on_missing` | `error`, `warn`, `skip` | `error` during development |
-| `on_shape_mismatch` | Incompatible output shapes | `error` |
-| `output_as` | Output representation | `features` here |
-| `unsafe` | Disable OOF reconstruction | Leave false |
-| `source_names` | Labels for retained source outputs | Meaningful modality names |
+| `on_missing` | `error`, `warn`, `skip` for a branch of features. A missing prediction is always an error | `error` |
 
-`merge_sources` is handled by the same controller. For predictions, write
+For predictions, write
 `{"merge": "predictions"}`: `nirs4all.run` refuses the older key `merge_predictions`.
 Advanced per-branch prediction selection includes `best`, `top_k`, metrics and
 aggregation. See {doc}`/reference/pipeline_keywords` for exact mappings.
@@ -465,9 +417,6 @@ aggregation. See {doc}`/reference/pipeline_keywords` for exact mappings.
 ## Common mistakes
 
 - `concat` restores separated **rows**; `features` joins branch **columns**.
-- `stack` needs compatible source widths and a consumer that accepts that axis.
-- `unsafe: true` does not repair missing OOF predictions. Fix the fold plan or
-  missing base model outputs before trusting evaluation.
 - Silently skipping missing branches changes the meaning of model columns.
 
 Executable fusion and stacking companion:

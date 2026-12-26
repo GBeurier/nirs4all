@@ -1,386 +1,49 @@
-# sklearn Integration
+# scikit-learn Integration
 
-The `nirs4all.sklearn` module provides sklearn-compatible wrappers for trained nirs4all pipelines, enabling integration with scikit-learn tools and SHAP explainers.
-
-## Overview
-
-```python
-import nirs4all
-from nirs4all.sklearn import NIRSPipeline, NIRSPipelineClassifier
-import shap
-
-# Train with nirs4all
-result = nirs4all.run(pipeline, dataset)
-
-# Wrap for sklearn compatibility
-pipe = NIRSPipeline.from_result(result)
-
-# Use sklearn-style interface
-y_pred = pipe.predict(X_test)
-score = pipe.score(X_test, y_test)
-
-# Use with SHAP
-explainer = shap.Explainer(pipe.predict, X_background)
-shap_values = explainer(X_test)
-```
-
-## Key Concept
-
-**Important:** `NIRSPipeline` is a **prediction wrapper**, not a training estimator. Training is always done via `nirs4all.run()`. The wrapper provides sklearn compatibility for:
-
-- Prediction (`predict()`, `score()`)
-- SHAP integration (via `predict()` callable)
-- sklearn tools that only need prediction (e.g., `permutation_importance`)
-
-```python
-# ✅ Correct workflow
-result = nirs4all.run(pipeline, dataset)  # Training
-pipe = NIRSPipeline.from_result(result)   # Wrap for sklearn
-pipe.predict(X_new)                        # Prediction works
-
-# ❌ NIRSPipeline does NOT train
-pipe.fit(X, y)  # Raises NotImplementedError
-```
-
-## Classes
-
-### NIRSPipeline
-
-sklearn-compatible regressor wrapper for trained nirs4all pipelines.
-
-#### Class Methods
-
-**`NIRSPipeline.from_result(result, source=None)`**
-
-Create wrapper from a `RunResult`.
+`nirs4all.sklearn` gives a trained model the interface of a scikit-learn estimator, for the tools that call `predict`
+and `score`.
 
 ```python
 import nirs4all
 from nirs4all.sklearn import NIRSPipeline
 
 result = nirs4all.run(pipeline, dataset)
-pipe = NIRSPipeline.from_result(result)
+model = NIRSPipeline.from_result(result)        # or NIRSPipeline.from_bundle("model.n4a")
+
+model.predict(X_test)
+model.score(X_test, y_test)                     # R2
 ```
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `result` | `RunResult` | Result from `nirs4all.run()` |
-| `source` | `dict` or `None` | Prediction row whose model is wrapped (default: `result.best`) |
+The model takes raw spectra: it applies the fitted steps of the recipe. Its methods use the final model, which learned
+from all training rows. `from_result(result, source=row)` takes the model of another row.
 
-**Returns:** `NIRSPipeline` instance.
-
----
-
-**`NIRSPipeline.from_bundle(bundle_path)`**
-
-Load wrapper from an exported `.n4a` bundle.
-
-```python
-from nirs4all.sklearn import NIRSPipeline
-
-# Load from bundle (deployment scenario)
-pipe = NIRSPipeline.from_bundle("exports/model.n4a")
-y_pred = pipe.predict(X_new)
-```
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `bundle_path` | `str` or `Path` | Path to `.n4a` bundle file |
-
-**Returns:** `NIRSPipeline` instance.
-
-#### Instance Methods
-
-**`predict(X)`**
-
-Make predictions on new data.
-
-```python
-pipe = NIRSPipeline.from_bundle("model.n4a")
-y_pred = pipe.predict(X_new)
-```
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `X` | `ndarray` | Input features (n_samples, n_features) |
-
-**Returns:** `ndarray` of predictions (n_samples,) or (n_samples, n_outputs).
-
----
-
-**`transform(X)`**
-
-Apply preprocessing without model prediction.
-
-```python
-pipe = NIRSPipeline.from_result(result)
-X_preprocessed = pipe.transform(X)
-```
-
-Useful for:
-- Debugging preprocessing
-- Getting intermediate features for analysis
-
----
-
-**`score(X, y)`**
-
-Calculate R² score (coefficient of determination).
-
-```python
-r2 = pipe.score(X_test, y_test)
-print(f"R² = {r2:.4f}")
-```
-
-#### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `model_` | `object` | Underlying fitted model (for SHAP) |
-| `is_fitted_` | `bool` | Always True (wrapper wraps fitted model) |
-| `model_step_index` | `int` | Index of model step in pipeline |
-
-### NIRSPipelineClassifier
-
-Classification variant with `predict_proba()` and accuracy scoring.
+For classes, `NIRSPipelineClassifier` has `predict_proba`, `classes_`, and the accuracy as `score`:
 
 ```python
 from nirs4all.sklearn import NIRSPipelineClassifier
 
-# Classification pipeline
-result = nirs4all.run(classification_pipeline, dataset)
-pipe = NIRSPipelineClassifier.from_result(result)
-
-# Classification-specific methods
-y_pred = pipe.predict(X_test)
-proba = pipe.predict_proba(X_test)
-accuracy = pipe.score(X_test, y_test)  # Uses accuracy, not R²
+classifier = NIRSPipelineClassifier.from_bundle("classifier.n4a")
+classifier.predict_proba(X_test)
 ```
 
-#### Additional Methods
-
-**`predict_proba(X)`**
-
-Get probability predictions (if model supports it).
+## Tools that work
 
 ```python
-proba = pipe.predict_proba(X_test)
-# proba.shape: (n_samples, n_classes)
-```
-
-## SHAP Integration
-
-`NIRSPipeline` is designed to work seamlessly with SHAP:
-
-### Kernel SHAP (Any Model)
-
-```python
-import shap
-from nirs4all.sklearn import NIRSPipeline
-
-# Create wrapper
-pipe = NIRSPipeline.from_result(result)
-
-# Use with Kernel SHAP (works with any model)
-background = shap.kmeans(X_train, 50)  # Sample background data
-explainer = shap.KernelExplainer(pipe.predict, background)
-shap_values = explainer.shap_values(X_test[:10], nsamples=100)
-```
-
-### Explainer Auto-Detection
-
-```python
-import shap
-
-# SHAP auto-detects best explainer type
-explainer = shap.Explainer(pipe.predict, X_train[:100])
-shap_values = explainer(X_test)
-
-# Visualization
-shap.summary_plot(shap_values)
-shap.waterfall_plot(shap_values[0])
-```
-
-### Direct Model Access
-
-For model-specific SHAP explainers (TreeExplainer, LinearExplainer):
-
-```python
-import shap
-
-pipe = NIRSPipeline.from_result(result)
-
-# Access underlying model
-model = pipe.model_
-print(f"Model type: {type(model).__name__}")
-
-# Use model-specific explainer
-if hasattr(model, 'feature_importances_'):
-    # Tree-based model
-    explainer = shap.TreeExplainer(model)
-    shap_values = explainer(X_test)
-elif hasattr(model, 'coef_'):
-    # Linear model
-    explainer = shap.LinearExplainer(model, X_train)
-    shap_values = explainer(X_test)
-```
-
-## Examples
-
-### Basic Workflow
-
-```python
-import nirs4all
-from nirs4all.sklearn import NIRSPipeline
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.cross_decomposition import PLSRegression
-
-# 1. Train with nirs4all
-result = nirs4all.run(
-    pipeline=[
-        MinMaxScaler(),
-        PLSRegression(n_components=10)
-    ],
-    dataset="sample_data/regression.yaml"
-)
-
-# 2. Wrap for sklearn compatibility
-pipe = NIRSPipeline.from_result(result)
-
-# 3. Use sklearn interface
-from nirs4all.data import DatasetConfigs
-dataset = DatasetConfigs("sample_data/regression.yaml")
-ds = dataset.get_dataset_at(0)
-X_test, y_test = ds.x({"partition": "test"}), ds.y({"partition": "test"})
-
-y_pred = pipe.predict(X_test)
-r2 = pipe.score(X_test, y_test)
-print(f"R² = {r2:.4f}")
-```
-
-### Export and Deploy
-
-```python
-import nirs4all
-from nirs4all.sklearn import NIRSPipeline
-
-# Training environment
-result = nirs4all.run(pipeline, dataset)
-result.export("exports/production_model.n4a")
-
-# Deployment environment (different machine/script)
-pipe = NIRSPipeline.from_bundle("exports/production_model.n4a")
-
-# Production predictions
-y_pred = pipe.predict(new_data)
-```
-
-### Feature Importance with SHAP
-
-```python
-import nirs4all
-from nirs4all.sklearn import NIRSPipeline
-import shap
-import matplotlib.pyplot as plt
-
-# Train and wrap
-result = nirs4all.run(pipeline, dataset)
-pipe = NIRSPipeline.from_result(result)
-
-# SHAP analysis on your spectra X, one row per sample
-background = X[:100]
-explainer = shap.Explainer(pipe.predict, background)
-shap_values = explainer(X[100:150])
-
-# Visualize
-shap.summary_plot(shap_values, feature_names=[f"λ{i}" for i in range(X.shape[1])])
-plt.title("Wavelength Importance")
-plt.tight_layout()
-plt.savefig("shap_summary.png")
-```
-
-### Permutation Importance
-
-```python
-from nirs4all.sklearn import NIRSPipeline
 from sklearn.inspection import permutation_importance
 
-pipe = NIRSPipeline.from_bundle("model.n4a")
-importance = permutation_importance(pipe, X_test, y_test, n_repeats=10)
+importance = permutation_importance(model, X_test, y_test, n_repeats=5, random_state=0)
 ```
 
-Tools that train the model, such as `cross_val_predict`, cannot use the wrapper.
-Cross-validate with a splitter in `nirs4all.run()`.
+The package `shap` takes `model.predict` too: `shap.Explainer(model.predict, X_background)`. `nirs4all.explain`
+needs no other package and explains a linear recipe exactly: see {doc}`/user_guide/visualization/shap`.
 
-## Best Practices
+## Tools that do not work
 
-### 1. Keep the Final Model
-
-```python
-# ✅ The default run fits a final model
-result = nirs4all.run(pipeline, dataset)
-pipe = NIRSPipeline.from_result(result)
-
-# ❌ Without the final model, from_result() raises an error
-result = nirs4all.run(pipeline, dataset, refit=False)
-```
-
-### 2. Export for Deployment
-
-```python
-# Development: train and export
-result = nirs4all.run(pipeline, dataset)
-result.export("model.n4a")
-
-# Production: load from bundle
-pipe = NIRSPipeline.from_bundle("model.n4a")
-# No need for training data or original pipeline
-```
-
-### 3. Choose Appropriate SHAP Explainer
-
-```python
-import shap
-
-# For any model (slower but universal)
-explainer = shap.KernelExplainer(pipe.predict, background)
-
-# For tree-based models (fast)
-# pipe.model_ is the last step only: give it preprocessed spectra
-explainer = shap.TreeExplainer(pipe.model_)
-```
-
-`nirs4all.explain` chooses the explainer for the whole pipeline and gives values
-for the original wavelengths: see {doc}`/user_guide/visualization/shap`.
-
-### 4. Handle High-Dimensional NIRS Data
-
-```python
-# NIRS data often has 2000+ wavelengths
-# Use subsampling for SHAP efficiency
-
-# Sample fewer background points
-background = shap.kmeans(X_train, 50)  # Not all samples
-
-explainer = shap.KernelExplainer(pipe.predict, background)
-
-# Explain fewer test samples
-shap_values = explainer.shap_values(X_test[:20], nsamples=200)
-```
-
-## Limitations
-
-1. **No Training**: `NIRSPipeline.fit()` raises `NotImplementedError`. Use `nirs4all.run()` for training.
-
-2. **One Model**: `predict` uses the final model, trained on all training rows, not an average of the fold models.
-
-3. **Preprocessing in Wrapper**: `predict` takes raw spectra and applies the fitted preprocessing. SHAP values computed from `pipe.predict` are for the raw wavelengths. Values computed from `pipe.model_` are for preprocessed features.
-
-4. **sklearn Tools Requiring fit()**: Tools like `GridSearchCV` won't work because they call `fit()`. Use nirs4all's generator syntax for hyperparameter search instead.
+`fit` raises `NotImplementedError`, so `cross_val_predict` and `GridSearchCV` cannot use these classes. Give the splitter
+and the search to `nirs4all.run`: see {doc}`/user_guide/models/hyperparameter_tuning`.
 
 ## See Also
 
-- [Module-Level API](module_api.md) - `nirs4all.run()`, `predict()`, etc.
-- [U04_sklearn_integration.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U04_sklearn_integration.py) - Complete example
-- [U02_shap_sklearn.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/07_explainability/U02_shap_sklearn.py) - SHAP example
-- {doc}`/user_guide/index` - Complete user guide
+- {doc}`module_api` - `nirs4all.run`, `predict` and the other functions
+- [U04_sklearn_integration.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U04_sklearn_integration.py)
+- [U02_shap_sklearn.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/07_explainability/U02_shap_sklearn.py)

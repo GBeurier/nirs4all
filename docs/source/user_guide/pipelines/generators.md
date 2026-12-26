@@ -210,7 +210,7 @@ pipeline = [
 **Comparison with `_grid_`:**
 
 ```python
-from nirs4all.pipeline.config.generator import expand_spec
+from nirs4all_core.generator import expand_spec
 
 # _zip_: 3 paired configurations
 expand_spec({"_zip_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
@@ -386,21 +386,21 @@ pipeline = [
 
 ### Counting Variants Before Execution
 
-`PipelineConfigs` expands a pipeline without running it:
+`count_combinations` counts the variants of a recipe that names its operators by their
+import paths, and `nirs4all recipe-check` those of a recipe file:
 
 ```python
-from nirs4all.pipeline import PipelineConfigs
+from nirs4all_core.generator import count_combinations
 
 pipeline = [
-    {"_or_": [roles.SNV(), roles.MSC()]},
+    {"_or_": ["n4m.roles.SNV", "n4m.roles.MSC"]},
     {"_grid_": {
         "n_components": {"_range_": [5, 20, 5]},
         "scale": [True, False]
-    }, "model": PLSRegression}
+    }, "model": "sklearn.cross_decomposition.PLSRegression"}
 ]
 
-count = len(PipelineConfigs(pipeline).steps)
-print(f"This will generate {count} variants")  # → 16
+print(count_combinations(pipeline))  # 16
 ```
 
 ---
@@ -417,21 +417,16 @@ pipeline = [
     {"model": PLSRegression(), "_grid_": {"n_components": [2, 5, 1000]}},
 ]
 result = nirs4all.run(pipeline, dataset="sample_data/regression.yaml")
-
-for variant in result.failed_variants:
-    choices = ", ".join(choice["label"] for choice in variant["choices"].values())
-    print(variant["variant_id"], choices, variant["error"])
+print(result.warnings)
 ```
 
-One warning, a `nirs4all.core.exceptions.FailedVariantWarning`, names the variants that failed:
+One warning names the variants that failed, with the error and the fold:
 
 ```text
-1 of 3 variants failed in cross-validation and are not in the comparison: n_components=1000
-(ValueError: `n_components` upper bound is 87. Got 1000 instead. Reduce `n_components`, fold 0).
-The best one is chosen among the 2 that worked. See `failed_variants` of the result.
+1 of 3 variants failed and is not in the comparison: ... "n_components":1000 (ValueError:
+`n_components` upper bound is 87. Got 1000 instead. Reduce `n_components`, ...). The best
+variant is chosen among the 2 that worked.
 ```
-
-The workspace keeps these variants with the status `failed` and their error.
 
 A search with `finetune_params` goes on in the same way after a trial that fails. This trial is in
 `result.searches`, with its `status`.
@@ -442,10 +437,6 @@ The run still stops:
 - when the error does not come from a step or a model: a wrong recipe, a missing package, or too little memory;
 - when the best variant fails in its final training on all samples;
 - when the choices are before a sample augmentation.
-
-A variant that fails puts the global random generators of Python, NumPy and PyTorch back as it
-found them, so the next variant draws the same numbers. The generator of TensorFlow is not put back.
-The captured searches and the browser worker windows of DAG-ML still stop at the first error.
 
 ---
 
@@ -500,7 +491,7 @@ Write each member of a constraint exactly as it is written in `_or_`: the same c
 the same instance settings or the same full name. A name that is not in the list, such
 as `"SNV"` here, matches nothing and gives no message.
 
-See [generator_keywords.md](../../reference/generator_keywords.md#phase-4-production-keywords) for constraint keywords.
+See [generator_keywords.md](../../reference/generator_keywords.md) for constraint keywords.
 
 ### 4. Progressive Complexity
 
@@ -520,16 +511,15 @@ pipeline = [
 ### 5. Use Presets for Reusable Patterns
 
 ```python
-from nirs4all.pipeline.config.generator import register_preset, resolve_presets_recursive
+from nirs4all_core.generator import resolve_presets
 
-# Define preset
-register_preset("pls_search", {
+presets = {"pls_search": {
     "_grid_": {
         "n_components": {"_range_": [5, 20, 5]},
         "scale": [True, False]
     },
     "model": PLSRegression
-})
+}}
 
 # Use in multiple pipelines
 pipeline = [
@@ -538,7 +528,7 @@ pipeline = [
 ]
 
 # Resolve before execution
-resolved_pipeline = resolve_presets_recursive(pipeline)
+resolved_pipeline = resolve_presets(pipeline, presets)
 ```
 
 ---
@@ -594,14 +584,11 @@ result.export("best_model.n4a")
 ## See Also
 
 - {doc}`../../reference/generator_keywords` - Complete keyword reference
-- {doc}`/user_guide/pipelines/cache_optimization` - Time and memory of large searches
-- {doc}`../../examples/developer` - Advanced generator examples (D01, D02)
+- {doc}`../../examples/developer` - Advanced generator examples (D01, D04)
 - [examples/developer/02_generators/](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/02_generators) - Runnable examples
 
 ```{seealso}
 **Related Examples:**
 - [D01: Generator Syntax](../../../examples/developer/02_generators/D01_generator_syntax.py) - Basic generator syntax: `_or_`, `_range_`, `pick`, `arrange`
-- [D02: Generator Advanced](../../../examples/developer/02_generators/D02_generator_advanced.py) - Constraints, `_grid_`, `_zip_`, `_chain_`, `_sample_`
-- [D03: Generator Iterators](../../../examples/developer/02_generators/D03_generator_iterators.py) - Lazy iteration and batch processing
 - [U01: Multi-Model](../../../examples/user/04_models/U01_multi_model.py) - Simple generator usage for model comparison
 ```

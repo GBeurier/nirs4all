@@ -64,7 +64,7 @@ Complete API reference, pipeline syntax, and operator catalog by category.
 :link-type: doc
 :class-card: sd-bg-light
 
-Architecture, internals, the controller pattern, and contribution guidelines.
+Architecture, operators, and contribution guidelines.
 
 +++
 {bdg-danger}`Advanced` {bdg-info}`Contribute`
@@ -79,18 +79,6 @@ Old imports, results that change, new default settings and saved work for Python
 
 +++
 {bdg-warning}`Migration`
-:::
-
-:::{grid-item-card} Native V1 migration
-:link: ../migration/native_v1
-:link-type: doc
-:class-card: sd-bg-light
-
-Candidate architecture, workspace conversion, API/ABI/schema identities,
-support window, examples, and FAQ.
-
-+++
-{bdg-warning}`Candidate` {bdg-info}`Migration`
 :::
 
 ::::
@@ -109,7 +97,6 @@ support window, examples, and FAQ.
 ../examples/index
 ../api/modules
 ../migration/python_1_11
-../migration/native_v1
 ```
 
 ## Quick Start
@@ -132,7 +119,7 @@ result = nirs4all.run(
 )
 
 print(f"Best RMSE: {result.best_rmse:.4f}")
-result.export("exports/best_model.n4a")
+result.export("best_model.n4a")
 ```
 
 ### Try Without Your Own Data
@@ -206,7 +193,7 @@ NIRS4ALL offers a wide range of functionalities:
    - JAX models (via extensions)
 
 4. **Model Fine-tuning**:
-   - Hyperparameter optimization with Optuna
+   - Hyperparameter optimization
    - Grid search and random search
    - Cross-validation strategies
 

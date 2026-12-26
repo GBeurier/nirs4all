@@ -36,7 +36,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.filters.native import NativeRoleFilter
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U05 Tagging Analysis Example')
@@ -82,7 +81,6 @@ Tagged samples are STILL used for training.
 
 
 result_tagged = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
@@ -112,23 +110,22 @@ print("-" * 60)
 print("""
 Apply multiple tags to categorize samples:
 
-    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr"), tag_name="y_iqr_outlier")}
-    {"tag": roles.XOutlierFilter(method="pca_leverage", tag_name="x_pca_outlier")}
+    {"tag": roles.YOutlierFilter(method="iqr")}
+    {"tag": roles.XOutlierFilter(method="pca_leverage")}
 
 Each tag creates a separate column in predictions.
 """)
 
 
 result_multi = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         # Tag Y outliers
-        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="y_iqr_outlier")},
+        {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     
         # Tag X outliers (PCA leverage-based)
-        {"tag": NativeRoleFilter(roles.XOutlierFilter(method="pca_leverage"), tag_name="x_pca_outlier")},
+        {"tag": roles.XOutlierFilter(method="pca_leverage")},
     
         roles.SNV(),
         MinMaxScaler(),
@@ -163,7 +160,6 @@ This helps determine if outliers negatively impact the model.
 # Pipeline with exclusion (outliers removed)
 
 result_with = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},  # Tag but keep
@@ -179,7 +175,6 @@ result_with = nirs4all.run(
 )
 
 result_without = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},  # Remove
@@ -229,14 +224,14 @@ print("-" * 60)
 print("""
 Use descriptive tag names for better analysis:
 
-    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="extreme_concentration")}
+    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)}
 """)
 
 pipeline_custom = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Custom tag name
-    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="extreme_concentration")},
+    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
 
     roles.SNV(),
     MinMaxScaler(),
@@ -260,7 +255,6 @@ What we learned:
 
 Syntax:
   {"tag": Filter()}                          # Simple tagging
-  {"tag": Filter(tag_name="custom_name")}    # Custom tag name
 
 Key differences:
   tag:     Mark only, samples used in training

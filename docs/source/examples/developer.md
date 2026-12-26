@@ -18,7 +18,7 @@ Developer examples are organized into six sections, progressing from advanced pi
 | [Deep Learning](#deep-learning) | PyTorch, JAX, TensorFlow | ★★★★☆ |
 | [Transfer Learning](#transfer-learning) | Instrument adaptation | ★★★★☆ |
 | [Advanced Features](#advanced-features) | Metadata, transforms | ★★★★☆ |
-| [Internals](#internals) | Custom controllers, sessions | ★★★★★ |
+| [Internals](#internals) | Sessions, parallel fits | ★★★★★ |
 
 ---
 
@@ -51,9 +51,6 @@ from n4m import roles
     "msc": [roles.MSC()],
     "derivative": [FirstDerivative()],
 }}
-
-# Generator syntax: Dynamic branches
-{"branch": {"_or_": [roles.SNV(), roles.MSC(), FirstDerivative()]}}
 ```
 
 #### What Branches Share
@@ -67,26 +64,6 @@ from n4m import roles
 - ✗ Branch-specific preprocessing
 - ✗ Y processing per branch
 - ✗ Models trained in-branch
-
-### D02: Branching Advanced
-
-**Statistical comparison and HTML reports.**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D02_branching_advanced.py)
-
-#### Branch Comparison
-
-```python
-analyzer = PredictionAnalyzer(result.predictions)
-
-# Statistical summary
-summary = analyzer.branch_summary(metrics=['rmse', 'r2'])
-
-# Visualizations
-analyzer.plot_branch_comparison(display_metric='rmse', show_ci=True)
-analyzer.plot_branch_boxplot(display_metric='rmse')
-chart("score_heatmap", result, x="steps", y="fold", scope="cv")
-```
 
 ### D03: Merge Basics
 
@@ -177,18 +154,6 @@ Generators enable dynamic pipeline generation for automated hyperparameter searc
 {"_or_": [A, B, C, D, E], "count": 3}
 # → 3 randomly selected
 ```
-
-### D02: Generator Advanced
-
-**Constraints, presets, and patterns.**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D02_generator_advanced.py)
-
-### D03: Generator Iterators
-
-**Iterate over generated configurations.**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D03_generator_iterators.py)
 
 ### D04: Nested Generators
 
@@ -301,7 +266,7 @@ predictions = nirs4all.predict(model="model.n4a", data=new_instrument_data)
 
 # Fit a fresh estimator on labelled data with captured preprocessing
 adapted = nirs4all.retrain(
-    source=result.best, data=new_data, mode="transfer", engine="dag-ml"
+    source=result.best, data=new_data, mode="transfer"
 )
 ```
 
@@ -361,7 +326,7 @@ pipeline = [MyTransform(param=2.0), PLSRegression()]
 
 ## Internals
 
-Extend NIRS4ALL at the deepest level with custom controllers and session management.
+Sessions, parallel fits, and a search sampler.
 
 ### D01: Session Workflow
 
@@ -377,28 +342,10 @@ from sklearn.preprocessing import MinMaxScaler
 
 with nirs4all.session(
     pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=3, random_state=42), PLSRegression(10)],
-    engine="dag-ml",
 ) as session:
     result = session.run("sample_data/regression.yaml")
     predictions = session.predict(X_new)
 ```
-
-### D02: Custom Controllers
-
-[Run the transformer example](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D02_custom_controllers.py)
-to see the training row count for each fold and the final refit.
-The transformer checks the feature width when it receives new spectra.
-
-After the run, the example registers a handler and compares the internal
-router's choice before and after registration. For a controller deployed
-as a separate worker, see [packaged Ridge](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/packaged_regressor)
-and [packaged SGD](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/packaged_sgd).
-
-### D03: Cache Performance
-
-**Check that step caching is refused, then compare timings and scores across repeated runs.**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py)
 
 ### D04: Parallel Branches
 
@@ -418,13 +365,13 @@ pipeline = [
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)
 ```
 
-`nirs4all.run` has no `n_jobs` option. The branch syntax does not run branches in parallel.
+`nirs4all.run(..., n_jobs=2)` also runs two fits at the same time.
 
-### D05: Binary Search Sampler
+### D05: Ternary Search Sampler
 
-**Efficient hyperparameter search with binary search sampling.**
+**A short search for one integer parameter.**
 
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D05_binary_search_sampler.py)
+[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D05_ternary_search_sampler.py)
 
 ---
 
@@ -451,7 +398,7 @@ cd examples
 Developer examples assume familiarity with:
 
 - All user examples
-- Python advanced concepts (decorators, metaclasses)
+- Python advanced concepts (classes, context managers)
 - Machine learning theory
 
 ## Next Steps

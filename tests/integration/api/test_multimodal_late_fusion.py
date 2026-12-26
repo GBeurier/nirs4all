@@ -64,7 +64,7 @@ def _pipeline() -> list[Any]:
 
 def _run(cohort: MultimodalDataset, workspace: Path) -> Any:
     return nirs4all.run(
-        _pipeline(), cohort, engine="dag-ml", refit=True, save_artifacts=True,
+        _pipeline(), cohort, refit=True, save_artifacts=True,
         save_charts=False, verbose=0, random_state=17, workspace_path=workspace,
     )
 
@@ -80,7 +80,7 @@ def test_late_fusion_requires_enough_outer_training_groups_before_fitting(tmp_pa
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("invalid group plan reached fitting"))
     monkeypatch.setattr(TensorPCA, "fit", lambda *args, **kwargs: pytest.fail("invalid group plan reached encoding"))
     with pytest.raises(Exception, match="has only one group"):
-        nirs4all.run(pipeline, cohort, engine="dag-ml", workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
+        nirs4all.run(pipeline, cohort, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
 
 
 def test_late_fusion_rejects_wrong_source_names_before_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,4 +89,4 @@ def test_late_fusion_rejects_wrong_source_names_before_fit(tmp_path: Path, monke
     branches["wrong-source"] = branches.pop("nir")
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("invalid source binding reached fitting"))
     with pytest.raises(ValueError, match="the names of the branch must be the sources of the dataset"):
-        nirs4all.run(pipeline, _cohort(), engine="dag-ml", workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
+        nirs4all.run(pipeline, _cohort(), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)

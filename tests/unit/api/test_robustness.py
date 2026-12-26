@@ -6,7 +6,7 @@ Core tests the changes, the metrics, the calibration and the three modes
 
 from __future__ import annotations
 
-import importlib
+import json
 
 import numpy as np
 import pytest
@@ -15,9 +15,8 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.api.result import PredictResult
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.workspace._results import list_result_rows
+from nirs4all.workspace import open_workspace
 
 
 @pytest.fixture(scope="module")
@@ -131,28 +130,14 @@ def test_refusals_name_what_to_give(data):
         nirs4all.robustness(model, (X, y), scenarios=[{"kind": "prediction_bias", "severity": 1.0}])
 
 
-def test_a_replay_that_changes_the_order_of_the_samples_is_refused(monkeypatch, tmp_path):
-    labels = ["berry-B", "berry-A"]
-
-    def permuted(**kwargs):
-        assert kwargs["data"]["sample_ids"] == labels
-        return PredictResult(y_pred=np.array([2.5, 1.5]), metadata={"sample_ids": labels[::-1]})
-
-    monkeypatch.setattr(importlib.import_module("nirs4all.api.predict"), "predict", permuted)
-    with pytest.raises(ValueError, match="sample_ids must match"):
-        nirs4all.robustness(tmp_path / "model.n4a", {"X": [[1.0], [2.0]], "y": [1.0, 2.0], "sample_ids": labels})
-
-
 def test_a_report_in_a_workspace(data, tmp_path):
     X, y = data
     report = nirs4all.robustness(Ridge().fit(X[:30], y[:30]), (X[30:], y[30:]), scenarios=[OFFSET])
     key = nirs4all.save_workspace_robustness_report(tmp_path, report, name="offsets", robustness_id="first")
     assert key == "first"
     assert nirs4all.load_workspace_robustness_report(tmp_path, "first") == report
-    [row] = list_result_rows(tmp_path, "robustness", limit=-1, offset=0)
-    assert (row["name"], row["mode"], row["scenario_count"]) == ("offsets", "clean_frozen", 1)
-    assert nirs4all.load_workspace_robustness_report(tmp_path, row["result_fingerprint"]) == report
-    with pytest.raises(KeyError, match="robustness report not found"):
+    with open_workspace(tmp_path) as workspace:
+        [record] = workspace.records("nirs4all.python.robustness-result.v1")
+    assert (record["record_id"], json.loads(record["payload_json"])["name"]) == ("first", "offsets")
+    with pytest.raises(KeyError, match="has no record 'other'"):
         nirs4all.load_workspace_robustness_report(tmp_path, "other")
-    with pytest.raises(ValueError, match="canonical"):
-        nirs4all.save_workspace_robustness_report(tmp_path, report, robustness_id=" first")

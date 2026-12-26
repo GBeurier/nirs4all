@@ -6,7 +6,6 @@ One generic test per role. The nodes, their parameters and fixtures come from
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -71,17 +70,6 @@ def test_filter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProc
     _check(case, tmp_path, replay)
 
 
-@pytest.mark.parametrize("case", _cases("augmenter"))
-def test_augmenter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
-    _check(case, tmp_path, replay)
-
-
-@pytest.mark.parametrize("case", [case for case in _cases("augmenter") if battery.draws_per_row(case.values[0])])
-def test_augmenter_batch(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
-    """The same nodes with one call for all rows."""
-    _check({**case, "scope": "batch"}, tmp_path, replay, key=f"{case['id']}@batch")
-
-
 @pytest.mark.parametrize("case", _cases("splitter"))
 def test_splitter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
     _check(case, tmp_path, replay)
@@ -90,29 +78,6 @@ def test_splitter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayPr
 @pytest.mark.parametrize("case", _cases("regressor"))
 def test_regressor(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
     _check(case, tmp_path, replay)
-
-
-def test_survival_catalog_recipe() -> None:
-    """A survival model as a Core recipe: a named risk per fold and after the refit, no score.
-
-    The dag-ml engine needs a score, so its refusal stays in ``hosts/python.json``.
-    """
-    from nirs4all_core import N4mRolePipeline
-
-    import nirs4all
-
-    (case,) = [case for case in battery.cases("regressor") if case["node"] == "models.heads.pls_cox"]
-    data = battery.fixture(case["fixture"])
-    result = nirs4all.run(battery.survival_recipe(case), battery.survival_record(data), engine="native", prediction_names=["risk"])
-    *folds, refit = result.record["blocks"]
-    assert {tuple(block["prediction_names"]) for block in (*folds, refit)} == {("risk",)}
-    saved = json.dumps(refit["fitted"])
-    held_out = N4mRolePipeline.from_json(saved).predict(data.x[data.test])
-    observed = battery.Outcome(
-        folds=[{key: row[0] for key, row in zip(block["sample_ids"], block["values"], strict=True)} for block in folds],
-        held_out=battery.by_id(data, data.test, held_out),
-    )
-    assert battery.outcome_differences(observed, battery.direct_outcome(case, data)) == []
 
 
 @pytest.mark.parametrize("case", _cases("classifier"))
@@ -194,22 +159,17 @@ class _RecordingRidge(Ridge):
         return self
 
 
-def _augmented_fits(case: dict[str, Any], data: battery.Fixture) -> tuple[list[np.ndarray], Any]:
+def _augmented_fits(case: dict[str, Any], data: battery.Fixture) -> tuple[list[np.ndarray], dict[str, int]]:
     """Training rows of every model fit of an augmented run, and the seeds it reports."""
     _RecordingRidge.fits.clear()
     steps = [*battery.pipeline(case, data)[:-1], {"model": _RecordingRidge()}]
     with battery.run(steps, battery.dataset(case, data)) as result:
-        (metadata,) = result.per_dataset.values()
-        return list(_RecordingRidge.fits), metadata["augmentation_seeds"]
+        return list(_RecordingRidge.fits), result.random_state["steps"]
 
 
-@pytest.mark.parametrize("scope", ["sample", "batch"])
 @pytest.mark.parametrize("case", _cases("augmenter"))
-def test_fold_training_rows_ignore_validation_rows(case: dict[str, Any], scope: str) -> None:
+def test_fold_training_rows_ignore_validation_rows(case: dict[str, Any]) -> None:
     """Changing the validation rows of a fold leaves its training rows as they are."""
-    if case["id"] in battery.host()["refusals"]:
-        pytest.skip("the pipeline refuses this node")
-    case = {**case, "scope": scope}
     data = battery.fixture(case["fixture"])
     train, validation = data.folds()[0]
     changed = battery.Fixture(data.raw)
@@ -230,7 +190,7 @@ def test_unseeded_augmentation_varies_between_samples() -> None:
     case = next(c for c in battery.cases("augmenter") if c["id"] == "augmentation.drift.linear_drift#augmenter")
     data = battery.fixture(case["fixture"])
     fits, seeds = _augmented_fits(case, data)
-    assert seeds == [[{"operator": "LinearDrift", "seed": 0}]]
+    assert [type(seed) for seed in seeds.values()] == [int]
     (refit,) = [x for x in fits if len(x) == 2 * len(data.train)]
     # Each child is its parent plus a straight line: its own offset and slope.
     drifts = [min((child - parent for parent in data.x[data.train]), key=lambda d: np.abs(np.diff(d, 2)).max()) for child in refit if not (child == data.x[data.train]).all(axis=1).any()]

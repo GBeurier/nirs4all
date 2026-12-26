@@ -1,4 +1,4 @@
-"""Names of exported models, and the messages for four common mistakes."""
+"""Names of exported models, and the messages for two common mistakes."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.dagml.native_archive_replay import NativeArchiveReplayError, write_methods_archive_v2
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(40, 12))
@@ -36,12 +35,6 @@ def test_two_versions_of_a_model_keep_two_files(tmp_path, stored):
     assert {path.name for path in tmp_path.glob("*.*")} == {"model_v1.2.n4a", "model_v1.3.n4a", "model.n4a", "other.n4a"}
 
 
-def test_a_native_export_says_that_the_file_exists(tmp_path):
-    (tmp_path / "model.n4a").touch()
-    with pytest.raises(NativeArchiveReplayError, match="already exists"):
-        write_methods_archive_v2(tmp_path / "model.n4a", archive_id="archive:a.b", outcome=None, package=None)
-
-
 def test_calibration_without_samples_names_the_partitions():
     dataset = SpectroDataset("small")
     dataset.add_samples(X, {"partition": "train"})
@@ -51,11 +44,5 @@ def test_calibration_without_samples_names_the_partitions():
 
 
 def test_an_augmentation_list_shows_the_dictionary_to_write():
-    with pytest.raises(ValueError, match="sample_augmentation takes a dictionary"):
+    with pytest.raises(ValueError, match="needs at least one augmenter in `transformers`"):
         _run({"sample_augmentation": [StandardScaler()]})
-
-
-@pytest.mark.parametrize("step", [{"class": PCA, "params": {"n_components": 3}}, {"y_processing": {"class": StandardScaler}}])
-def test_a_class_object_under_class_says_what_to_write(step):
-    with pytest.raises(ValueError, match="'class' takes text"):
-        _run(step)

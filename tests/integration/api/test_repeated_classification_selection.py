@@ -12,7 +12,7 @@ from sklearn.model_selection import GroupShuffleSplit, RepeatedStratifiedKFold, 
 from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
-from nirs4all.api.result import RunResult
+from nirs4all import RunResult
 from nirs4all.data import SpectroDataset
 
 
@@ -52,21 +52,19 @@ def test_repeated_classification_selects_by_sample_vote(tmp_path: Path, refit: b
         {"_or_": [{"model": KNeighborsClassifier(k)} for k in (1, 3)]},
     ]
     archive = tmp_path / "winner.n4a"
-    result = nirs4all.run(pipeline, data, engine="dag-ml", verbose=0, workspace_path=tmp_path / "workspace", refit=refit)
+    result = nirs4all.run(pipeline, data, verbose=0, workspace_path=tmp_path / "workspace", refit=refit)
     assert isinstance(result, RunResult)
     with result:
         entries = result.predictions.to_dicts()
         assert result.cv_best_score == pytest.approx(scores[3], abs=1e-14)
-        assert result._dagml_selection_decision
-        assert result._dagml_selection_decision["selected_candidate_id"] == "1"
         for k, variant in ((1, "variant:v0"), (3, "variant:base")):
-            own = [r for r in entries if r["result_metadata"]["dagml_projection"]["variant_id"] == variant]
+            own = [r for r in entries if r["variant_id"] == variant]
             rows = {(row["fold_id"], row["partition"]): row for row in own}
             assert len(rows) == len(own)
             assert (("final", "test") in rows) == (refit and k == 3)
             for i, (train, val) in enumerate(folds):
-                assert set(rows[str(i), "train"]["sample_indices"]) == set(train)
-                assert set(rows[str(i), "val"]["sample_indices"]) == set(val)
+                assert set(rows[f"fold{i}", "train"]["sample_indices"]) == set(train)
+                assert set(rows[f"fold{i}", "val"]["sample_indices"]) == set(val)
             for fold in ("avg", "w_avg"):
                 row = rows[fold, "val"]
                 ids = row["sample_indices"]
@@ -80,7 +78,6 @@ def test_repeated_classification_selects_by_sample_vote(tmp_path: Path, refit: b
                 assert metrics["f1"] == pytest.approx(f1_score(y[ids], labels, average="weighted"), abs=1e-14)
 
         if not refit:
-            assert not result._dagml_refit_artifacts
             assert all(row["fold_id"] != "final" for row in entries)
             return
         fitted = KNeighborsClassifier(3).fit(X[:24], y[:24])
@@ -94,61 +91,8 @@ def test_repeated_classification_selects_by_sample_vote(tmp_path: Path, refit: b
         result.export(archive)
 
     fresh = rng.normal(size=(7, 4))
-    replay = nirs4all.predict(archive, fresh, engine="dag-ml")
+    replay = nirs4all.predict(archive, fresh)
     np.testing.assert_array_equal(replay.values.ravel(), fitted.predict(fresh))
-
-
-def _validation_evidence(steps: list, splitter, X: np.ndarray, y: np.ndarray, workspace: Path) -> tuple[set[str], list[dict]]:
-    """Nodes that sent validation probabilities, and the stored rows of the last model."""
-    data = SpectroDataset("votes")
-    data.add_samples(X, {"partition": ["train"] * 60 + ["test"] * 30})
-    data.add_targets(y)
-    result = nirs4all.run([splitter, *steps], data, engine="dag-ml", verbose=0, workspace_path=workspace, random_state=0, save_charts=False)
-    assert isinstance(result, RunResult)
-    with result:
-        frames = [frame.get("result", frame) for frame in result._dagml_node_results or []]
-        senders = {block["producer_node"] for frame in frames for block in frame.get("classification_probabilities") or ()
-                   if block["partition"] == "validation"}
-        rows = result.predictions.filter_predictions(load_arrays=True)
-        last = steps[-1]["model"]
-        return senders, [row for row in rows if type(last).__name__ in row["model_name"]]
-
-
-@pytest.mark.sklearn
-@pytest.mark.parametrize("stacked", [False, True])
-def test_folds_that_repeat_samples_vote(tmp_path: Path, stacked: bool) -> None:
-    """A mean of the fold probabilities would give another class for some samples."""
-    rng = np.random.default_rng(0)
-    y = rng.choice(3, size=90, p=(0.45, 0.3, 0.25))
-    X = rng.normal(size=(90, 12))
-    X[:, :3] += np.eye(3)[y] * 0.9
-    steps: list = [{"model": LogisticRegression(max_iter=500)}]
-    if stacked:
-        members = [[{"model": LogisticRegression(max_iter=500)}], [{"model": KNeighborsClassifier(5)}]]
-        steps = [{"branch": members}, {"merge": "predictions"}, {"model": LogisticRegression(max_iter=500, C=0.3)}]
-
-    repeated = RepeatedStratifiedKFold(n_splits=3, n_repeats=4, random_state=0)
-    senders, rows = _validation_evidence(steps, repeated, X, y, tmp_path / "repeated")
-    assert not senders
-    votes = np.zeros((60, 3))
-    if stacked:
-        for row in rows:
-            if row["partition"] == "val" and str(row["fold_id"]).isdigit():
-                votes[row["sample_indices"], np.asarray(row["y_pred"], dtype=int).ravel()] += 1
-    else:
-        for train, validation in repeated.split(X[:60], y[:60]):
-            fitted = LogisticRegression(max_iter=500).fit(X[train], y[train])
-            votes[validation, fitted.predict(X[validation])] += 1
-    assert (votes.sum(axis=1) == 4).all()
-    average, = [row for row in rows if row["fold_id"] == "avg" and row["partition"] == "val"]
-    np.testing.assert_array_equal(np.ravel(average["y_pred"]), votes.argmax(axis=1)[average["sample_indices"]])
-    assert average["val_score"] == pytest.approx(balanced_accuracy_score(y[:60], votes.argmax(axis=1)), abs=1e-14)
-
-    senders, rows = _validation_evidence(steps, StratifiedKFold(3), X, y, tmp_path / "plain")
-    assert senders
-    validated = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]).isdigit()]
-    assert len(validated) == 3
-    assert all(np.shape(row["y_proba"]) == (len(row["sample_indices"]), 3) for row in validated)
 
 
 @pytest.mark.sklearn

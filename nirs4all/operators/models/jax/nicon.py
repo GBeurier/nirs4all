@@ -157,7 +157,7 @@ class TransformerBlock(nn.Module):
 
 
 def _classification_logits(model: DynamicModel) -> DynamicModel:
-    """Classification controllers own the final sigmoid/softmax activation."""
+    """The host of a run applies the final sigmoid or softmax of a classification."""
     return DynamicModel(layers=model.layers[:-1])
 
 def _build_decon(input_shape, params, num_classes=1):

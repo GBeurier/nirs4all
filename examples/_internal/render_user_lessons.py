@@ -466,29 +466,6 @@ def deployment_and_operators() -> None:
 
 
 def diagnostics() -> None:
-    f = Lesson("charts", "Inspect the data before and after preprocessing",
-               "Expected output types: two PCA projections plus a fold diagram. Coordinates here are schematic.", 840)
-    for offset, after in [(40, False), (628, True)]:
-        f.card(offset, 155, 532, 364, "PCA after SNV" if after else "PCA of the raw features", [], PURPLE if after else BLUE)
-        left, top = offset + 70, 255
-        f.line(left, top, left, top + 173, color=MUTED)
-        f.line(left, top + 173, left + 390, top + 173, color=MUTED)
-        f.text(left + 195, 474, "Principal component 1", 19, MUTED, anchor="middle")
-        f.text(left, 230, "Principal component 2", 19, MUTED)
-        coords = [(-.5, -.8), (-.3, .3), (.2, .8), (.7, -.2), (.1, .1), (-.5, -.1)] if after else [(-1.8, -.3), (-1.3, .1), (-.4, .4), (.5, -.5), (1.5, .2), (2., 0.)]
-        for sample, (px, py) in zip("ABCDEF", coords, strict=True):
-            point_x, point_y = left + (px + 2.3) / 4.8 * 390, top + (1 - (py + 1.2) / 2.4) * 173
-            f.dot(point_x, point_y, PURPLE if after else BLUE, 6)
-            f.text(point_x + 10, point_y - 10, sample, 18, weight=600)
-    f.text(43, 565, "The same sample IDs remain. Preprocessing changes their projected coordinates.", 22, weight=600)
-    f.text(43, 624, "Fold 1", 22, weight=600)
-    for i in range(12):
-        held = i < 4
-        f.chip(185 + i * 79, 594, 68, "V" if held else "T", ORANGE if held else TEAL)
-    f.text(185, 668, "12 independent rows: 4 validation (V), 8 training (T). Repeat for folds 2 and 3.", 20, MUTED)
-    f.note("Saved diagnostic figures show the named processing stage and actual folds; they do not add model features.")
-    f.save()
-
     f = Lesson("model_selection", "Choose model complexity using validation error",
                "Illustrative capacity curve: more components help training here, but not new observations.")
     train = [.9 * math.exp(-n / 3) + .08 for n in range(1, 13)]

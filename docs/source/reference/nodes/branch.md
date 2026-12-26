@@ -18,9 +18,8 @@ The merge joins columns: 31 normalized + 31 smoothed = 62 features. Both paths p
 
 :::{note}
 These tabs show the same **workflow for the nirs4all Python library**. JSON and YAML are recipe
-files; Python can also use sklearn/nirs4all objects. R, Octave and WASM native
-pipeline facades do not execute this host-controller node directly.
-For a recipe that runs in those languages, use {doc}`/guide/languages`.
+files; Python can also use sklearn/nirs4all objects. R, Octave and
+the browser run the operators of `n4m`, and not those of scikit-learn. For a recipe that runs there, use {doc}`/guide/languages`.
 :::
 
 ::::{tab-set}
@@ -139,7 +138,7 @@ pipeline = [
     {"model": Ridge(alpha=1.0)},
 ]
 with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
+    result = nirs4all.run(pipeline, dataset, 
                          workspace_path=workspace, save_charts=False, verbose=0)
     print("CV validation score:", result.cv_best_score)
     print("Selected model test RMSE:", result.best_rmse)
@@ -153,8 +152,6 @@ with tempfile.TemporaryDirectory() as workspace:
 **What to expect:** one fused model recipe. Ridge is fitted once per fold on a
 62-column input. The eight test observations receive predictions. SNV and
 smoothing both see the incoming spectra; this is not SNV followed by smoothing.
-The example selects `engine="dag-ml"` and requires that graph runtime installed.
-See {doc}`/guide/start` for setup.
 
 ## Three reasons to branch
 

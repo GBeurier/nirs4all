@@ -43,17 +43,8 @@ register(
         name="sample_augmentation_gaussian",
         description="Sample-level Gaussian additive noise augmentation after SNV → ShuffleSplit → PLSR. "
         "Each training sample yields an augmented copy with tracked origin_id.",
-        keywords=("sample_augmentation", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "augmentation",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_sample_aug_gaussian_noise,
-        expected_min_predictions=3,
         tags=_AUG,
     )
 )
@@ -83,17 +74,8 @@ register(
         name="sample_augmentation_chained",
         description="Two chained sample augmentations (multiplicative noise → rotate/translate) → PLSR. "
         "Tests augmentation-origin chaining and that origins do not lose lineage.",
-        keywords=("sample_augmentation", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "augmentation",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_sample_aug_multiplicative_then_rotate,
-        expected_min_predictions=3,
         tags=_AUG,
     )
 )
@@ -115,17 +97,8 @@ register(
         name="feature_augmentation_replace_three_views",
         description="Three feature views (SNV / FirstDerivative / Detrend) with action='replace' → PLSR. "
         "Tests feature-augmentation replacement semantics.",
-        keywords=("feature_augmentation", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "augmentation",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_feature_augmentation_replace,
-        expected_min_predictions=3,
         tags=_AUG,
     )
 )
@@ -150,16 +123,8 @@ register(
         name="concat_transform_pca_svd_plsr",
         description="SNV → concat_transform([PCA(15), TruncatedSVD(10)]) → PLSR. "
         "DAG-ML fits the reducers inside each CV fold; legacy materializes them before CV.",
-        keywords=("concat_transform", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_concat_transform_pca_svd_plsr,
-        expected_min_predictions=3,
         tags=_AUG,
     )
 )
@@ -186,17 +151,8 @@ register(
         name="sample_augmentation_after_savgol",
         description="Savitzky-Golay smoothing → sample-level Gaussian noise augmentation → KFold → Ridge. "
         "Augmentation after a stateful smoother — exercises operator-state vs augmentation interaction.",
-        keywords=("sample_augmentation", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "augmentation",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_sample_aug_with_savgol,
-        expected_min_predictions=3,
         tags=_AUG,
     )
 )

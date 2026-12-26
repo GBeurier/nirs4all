@@ -15,10 +15,8 @@ Keep an experiment notebook with inputs, recipe, split, figure and conclusion. W
 | First regression and candidate selection | {doc}`start` and {doc}`/getting_started/quickstart` | Dataset, candidates, OOF, selected refit and export |
 | Compare preprocessing and models | {doc}`/examples/user/preprocessing` and {doc}`/examples/user/models` | Comparable validation protocol and metric direction |
 | Cross-validation and grouped observations | {doc}`/examples/user/cross_validation` and {doc}`/user_guide/data/aggregation` | Group/repetition/origin IDs and fold memberships |
-| NIR + image + series + metadata | {doc}`/user_guide/data/methods_multimodal_u07` | Encoder state, schema, fusion model and no-FIT replay |
-| Partial cohorts and late fusion | {doc}`/user_guide/data/multimodal_late_partial` | Source/target masks and held-out meta-model inputs |
-| Native R/Octave host workflow | {doc}`/user_guide/data/octave_multimodal` | Host artifact manifests, native scores and fresh-process replay |
-| Optimize, resume, refit and export | {doc}`/user_guide/models/native_pls_fold_hpo` and {doc}`/user_guide/models/structural_hpo` | Search contract, parent/checkpoint identity and refit state |
+| Several sources, such as spectra and markers | {doc}`/user_guide/pipelines/multi_source` | Names of the sources and of the samples |
+| Tuning | {doc}`/user_guide/models/hyperparameter_tuning` | Search space, number of trials and seed |
 | Conformal intervals | {doc}`/user_guide/models/calibration_and_robustness` | Calibration cohort, calibrator and observed coverage |
 | Reuse/deploy a selected model | {doc}`/examples/user/deployment` | Frozen input schema and portable/host-specific artifact profile |
 | Native pipeline, Python experiment workspace and browser/CPU transport | {doc}`interop` | Profile/version, masks, native state, workspace snapshot and closeable sessions |
@@ -287,56 +285,30 @@ prediction. Explain what gets refitted when the winner is selected: base models,
 meta-model and any fitted preprocessing. Confirm the merge carries IDs rather
 than relying on incidental row positions.
 
-### Stage 5 — Add typed modalities and missing sources
+### Stage 5 — Add other sources
 
-Run {doc}`/user_guide/data/methods_multimodal_u07` before
-{doc}`/user_guide/data/multimodal_late_partial`. The first introduces NIR,
-image, time-series and metadata encoders with explicit axes and fitted state.
-The second introduces partial cohorts and late fusion. Read
-`examples/user/02_data_handling/U08_multimodal_targets.py`,
-`U09_multimodal_missing_sources.py` and `U10_multimodal_late_tuning.py` alongside
-their guides.
+Read {doc}`/user_guide/pipelines/multi_source`. It joins spectra, tables, images and
+series by the names of the samples, and gives a transform to each source.
 
+**Checkpoint:** inspect the shapes of the sources and the number of columns that each
+transform gives. Explain whether you join features or predictions.
 
-Explanation: each modality retains its own representation and encoder.
-Fusion joins encoder outputs or OOF model outputs by sample identity, using
-explicit source presence and target observation masks. Missing imagery is not
-a valid all-zero image, and an unobserved target is not a target value of zero.
+### Stage 6 — Tune, then calibrate
 
-**Checkpoint:** inspect raw shapes, encoded dimensions, missing-source behavior
-and target masks. Explain whether you are using early fusion of features or
-late fusion of predictions, and how a sample missing one modality is treated.
-For Octave native workflows, continue with
-{doc}`/user_guide/data/octave_multimodal`; keep its host artifact profile distinct
-from the all-Methods example.
+Use {doc}`/user_guide/models/hyperparameter_tuning` for the parameters of a model, and
+{doc}`/user_guide/pipelines/generators` to compare steps, models and branches. Keep
+the search space, the number of trials, the direction of the metric and the seed.
+The best score of a large search is optimistic: a separate test set, or nested
+folds, estimates the performance of the whole procedure.
 
-### Stage 6 — Tune structure, then calibrate
+Then follow {doc}`/user_guide/models/calibration_and_robustness` on separate
+calibration and test samples. Measure the coverage and the width of the intervals on
+held-out data, in the unit of the target.
 
-Use {doc}`/user_guide/models/native_pls_fold_hpo` for fold-safe PLS tuning and
-{doc}`/user_guide/models/structural_hpo` for changes in sources, encoders,
-preprocessing chains and fusion topology. The corresponding examples include
-`U17_structural_hpo_ridge_pls.py`, `U18_structural_hpo_preprocessing_chains.py`,
-`U19_structural_hpo_source_subsets.py`, `U20_structural_hpo_typed_modalities.py`
-and `U21_structural_hpo_early_late.py` under `examples/user/04_models/`.
-
-Changing topology changes both the hypothesis being tested and its fitted
-state. Record the search space, trial budget, metric direction and seed. A
-resume checkpoint carries the original study identity; editing the search and
-calling it a resume compromises the comparison. Nested evaluation may be
-needed to estimate the performance of the whole selection procedure; winning
-CV scores alone are optimistically selected estimates.
-
-Then follow {doc}`/user_guide/models/calibration_and_robustness` on disjoint
-calibration/test cohorts. Measure coverage and interval width on held-out data,
-with target units and cohort provenance in the figure caption.
-
-**Checkpoint:** distinguish the fitted model, the optimizer checkpoint and the
-calibrator. Identify which artifact supports PREDICT, which supports search
-resumption and which adds uncertainty output without refitting the predictor.
+**Checkpoint:** distinguish the fitted model from the calibration, which adds
+intervals without a new fit of the model.
 
 ### Stage 7 — Assemble an advanced workflow and qualify its consumer
-
-Run the complete {download}`D08 exercise <../../../examples/developer/01_advanced_pipelines/D08_documented_multisource_stacking.py>` after the code boxes in {doc}`pipelines`. It performs three separate checkpoints: 62-column feature fusion, two-column prediction stacking, and 34-column two-source residual learning. Read the expected shapes on each page before running it. Record the measured validation/test scores; do not assume complexity improves them.
 
 Your own final workflow should declare typed sources, explicit identity-safe folds,
 fold-fitted preprocessing/encoders, a bounded candidate search, a fusion design,

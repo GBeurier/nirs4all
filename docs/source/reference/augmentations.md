@@ -178,7 +178,7 @@ See {doc}`/user_guide/augmentation/augmentations` for the two-parent result.
 
 ## Environmental
 
-The sample controller binds physical wavelengths for these roles.
+A run gives the wavelengths of the dataset to these methods.
 
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|

@@ -37,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 SHAP Basics Example')
@@ -88,14 +87,13 @@ pipeline = [
     PLSRegression(n_components=16),
 ]
 
-pipeline_config = PipelineConfigs(pipeline, "U01_SHAP")
 dataset_config = DatasetConfigs("sample_data/regression_2")
 
 print("Training model...")
 result = nirs4all.run(
-    pipeline_config,
+    pipeline,
     dataset_config,
-    engine="dag-ml",
+    name="U01_SHAP",
     save_artifacts=True,
     save_charts=args.plots or args.show,
     plots_visible=args.show,
@@ -272,7 +270,7 @@ print("""
 SHAP Analysis Workflow:
 
   1. TRAIN MODEL:
-     result = nirs4all.run(pipeline_config, dataset_config, engine="dag-ml")
+     result = nirs4all.run(pipeline, dataset_config)
 
   2. BASIC SHAP ANALYSIS:
      explanation = nirs4all.explain(

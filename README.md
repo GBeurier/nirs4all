@@ -60,7 +60,7 @@ NIRS4ALL bridges the gap between spectroscopic data and machine learning by prov
 - **Multi-Backend ML** — Seamless integration with scikit-learn, TensorFlow, PyTorch, and JAX
 - **Declarative Pipelines** — Define complex workflows with simple, readable syntax
 - **Parallel Execution** — Several cores for the scikit-learn models that accept `n_jobs`
-- **Hyperparameter Tuning** — Built-in Optuna integration for automated optimization
+- **Hyperparameter Tuning** — A search inside each training fold, with the same trials in every language
 - **Rich Visualizations** — Performance heatmaps, candlestick plots, SHAP explanations
 - **Model Deployment** — Export trained pipelines as portable `.n4a` bundles
 - **sklearn Compatible** — `NIRSPipeline` wrapper for SHAP, cross-validation, and more
@@ -84,15 +84,7 @@ pip install nirs4all
 ```
 
 This installs the Python library, scikit-learn, DAG-ML, Core and Methods runtimes.
-The historical `[native]` extra remains accepted but is no longer required for
-portable execution. Deep learning frameworks are optional.
-
-For `nirs4all.run_multimodal`, set the Methods library path in the active
-environment. The Core wheel runs this profile in process. To create a shared
-Core project for a supported workflow, see the
-[workspace guide](docs/source/reference/workspace.md#native-project-training).
-Mixed Python/R training also needs two external executables.
-See [native runtime setup](https://GBeurier.github.io/nirs4all/guide/interfaces.html#native-runtime-setup).
+Deep learning frameworks are optional.
 
 ### With ML Backends
 
@@ -170,7 +162,7 @@ print(f"Test RMSE: {result.best_rmse:.4f}")
 print(f"Test R²: {result.best_r2:.4f}")
 
 # Export for deployment
-result.export("exports/best_model.n4a")
+result.export("best_model.n4a")
 ```
 
 `best_rmse` and `best_r2` are measured on the test rows of the dataset. Without test rows, they are `nan`: use

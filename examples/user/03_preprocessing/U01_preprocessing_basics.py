@@ -84,11 +84,9 @@ print("-" * 60)
 # Pipeline with SNV
 
 result_snv = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         "chart_2d",
         roles.SNV(),
-        "chart_2d",
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
@@ -103,11 +101,9 @@ print(f"   SNV - RMSE: {result_snv.best_rmse:.4f}")
 # Pipeline with MSC
 
 result_msc = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         "chart_2d",
         roles.MSC(),
-        "chart_2d",
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
@@ -128,7 +124,6 @@ print("-" * 60)
 
 # First derivative
 result_d1 = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         FirstDerivative(),
         ShuffleSplit(n_splits=2),
@@ -142,7 +137,6 @@ print(f"   FirstDerivative - RMSE: {result_d1.best_rmse:.4f}")
 
 # Second derivative
 result_d2 = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         SecondDerivative(),
         ShuffleSplit(n_splits=2),
@@ -156,7 +150,6 @@ print(f"   SecondDerivative - RMSE: {result_d2.best_rmse:.4f}")
 
 # Savitzky-Golay derivative
 result_sg = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp"),
         ShuffleSplit(n_splits=2),
@@ -177,7 +170,6 @@ print("-" * 60)
 
 # Gaussian smoothing
 result_gauss = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         Gaussian(sigma=2),
         ShuffleSplit(n_splits=2),
@@ -191,7 +183,6 @@ print(f"   Gaussian (sigma=2) - RMSE: {result_gauss.best_rmse:.4f}")
 
 # Savitzky-Golay smoothing (deriv=0)
 result_sg_smooth = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp"),
         ShuffleSplit(n_splits=2),
@@ -212,12 +203,10 @@ print("-" * 60)
 
 # Common combination: SNV + First Derivative
 result_combined = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         "chart_2d",
         roles.SNV(),
         FirstDerivative(),
-        "chart_2d",
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
@@ -231,7 +220,6 @@ print(f"   SNV + FirstDerivative - RMSE: {result_combined.best_rmse:.4f}")
 
 # Detrend + MSC + Savitzky-Golay
 result_chain = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.Detrend(),
         roles.MSC(),

@@ -13,16 +13,18 @@ import numpy as np
 from nirs4all_core import FittedModel, NativePipeline, RunResult, load_model, training_columns, transfer
 from nirs4all_io import MultimodalDataset
 
+from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.inputs import read_dataset
 from nirs4all.hosts import PythonHost
 
 from .core_run import is_empty, materialized, methods_library, record_of, source_bands, take_columns
-from .result import PredictResult
+from .results import PredictResult
 
 
 def core_model(source: Any) -> NativePipeline | FittedModel | None:
-    """The model of Core that `source` names, or None when another part of the SDK made it."""
-    if isinstance(source, FittedModel):
+    """The model of Core that `source` names, or None when Core did not make it."""
+    if isinstance(source, (NativePipeline, FittedModel)):
         return source
     if isinstance(source, RunResult):
         return source.pipeline
@@ -34,7 +36,7 @@ def core_model(source: Any) -> NativePipeline | FittedModel | None:
 
 
 def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
-    run = getattr(row, "run", None)
+    run: NativePipeline | None = getattr(row, "run", None)
     if run is None:
         raise ValueError("This row does not hold its run. Pass the row as the result gives it, the result, or the `.n4a` file that `result.export` writes.")
     final = RunResult(run).final or {}
@@ -58,11 +60,14 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
         rows, names = _rows(data)
         answer = model.predict(rows, **names)
     (block,) = answer["outputs"][0]["predictions"]
-    values = np.asarray(answer.get("labels") or block["values"])
+    values = np.asarray(block["values"])
+    if values.shape[1] == 1 and answer.get("labels"):  # Core names the classes of one target. Those of several stay numbers, as in the rows of a result.
+        values = np.asarray(answer["labels"])
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(
         y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
-        metadata={"engine": RunResult.execution_engine, "target_names": block.get("target_names")},
+        metadata={"target_names": block.get("target_names")},
+        model_name=name_of(model) if isinstance(model, NativePipeline) else "",
         sample_ids=list(names["sample_ids"]) if "sample_ids" in names else None,
         y_proba=np.asarray(scores["values"]) if scores else None,
         class_names=answer["class_labels"] if scores else None,
@@ -71,18 +76,17 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
 
 def _read(data: Any) -> Any:
     """The dataset that `data` names. Arrays, with or without the names of their rows, stay as they are."""
-    from nirs4all.pipeline.dagml.dataset import _materialize_dataset
-
     arrays = isinstance(data, np.ndarray) or (isinstance(data, Mapping) and {"X", "schema"} & data.keys()) or (isinstance(data, tuple) and data and isinstance(data[0], np.ndarray))
-    return data if arrays or isinstance(data, MultimodalDataset) else _materialize_dataset(str(data) if isinstance(data, Path) else data)
+    return data if arrays or isinstance(data, MultimodalDataset) else read_dataset(data)
 
 
 def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     """The matrix of new rows, with the names and the metadata that the user gave."""
     names = {}
-    if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"}:
+    several = isinstance(data, Mapping) and isinstance(data.get("X"), list) and any(np.ndim(source) > 1 for source in data["X"])
+    if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"} and not several:
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
-        data = data["X"]
+        data = np.asarray(data["X"]) if isinstance(data["X"], list) else data["X"]
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
     rows = np.asarray(data, dtype=float)
@@ -103,11 +107,8 @@ def rows_to_explain(model: NativePipeline | FittedModel, data: Any) -> tuple[np.
 
     The columns are those of the training, in its order, also for the figures and for the other engines.
     """
-    from nirs4all.data import DatasetConfigs
-    from nirs4all.pipeline.dagml.dataset import _materialize_dataset
-
     if isinstance(data, (str, Path, SpectroDataset, DatasetConfigs)) or isinstance(data, Mapping) and "X" not in data:
-        dataset = _materialize_dataset(str(data) if isinstance(data, Path) else data)
+        dataset = read_dataset(data)
         record = record_of(dataset, new_rows=True)
         described = source_bands(dataset, new_rows=True)
         kept = training_columns(described, model) if isinstance(model, NativePipeline) else [np.arange(source["shape"][1]) for source in described]
@@ -124,8 +125,7 @@ def rows_to_explain(model: NativePipeline | FittedModel, data: Any) -> tuple[np.
         headers = [str(header) for header in dataset.headers(0) or []]
         headers = [headers[column] for column in kept[0]] if len(headers) == described[0]["shape"][1] else []
         return rows, {"dataset": record, **({"feature_names": headers} if len(headers) == rows.shape[1] else {})}
-    rows, names = _rows(data)
-    return rows, {"x": rows, **names}
+    return _rows(data)
 
 
 def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any], *, mode: str, new_model: Any = None) -> RunResult | FittedModel:

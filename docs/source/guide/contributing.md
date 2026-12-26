@@ -14,22 +14,22 @@ A language binding should call the numerical implementation rather than recalcul
 | IO | Dataset assembly | Joins, source declarations and public dataset transport |
 | Methods | Numerical estimators and portable learned state | Encoder, model, artifact version and C ABI binding |
 | Core | Product facades and artifact containers | Thin tasks, runtime loaders, cross-language surface and packaging |
-| `nirs4all` for Python and R | Idiomatic public workflows and host controllers | New operator/controller or host integration |
+| `nirs4all` for Python and R | The functions of the language, and the operators of its libraries | A new operator, or the adapter of another library |
 | Studio/Web/UI | Application orchestration and presentation | User flow and visualization of existing scientific results |
 
 ## Add a feature end to end
 
 Define input/output, error and artifact contracts first. Implement the owned computation upstream. Add thin language bindings and a public task entry only where it can execute. Qualify the actual path with independent numerical references, identity/leakage checks, cold replay and negative/tamper cases. Document accepted and refused profiles, not merely exported symbols.
 
-The current flow is configuration → validated dataset/graph → native plan → FIT_CV/SELECT/REFIT → persisted result/model → replay. The historical direct-Python controller architecture is an explicit legacy lane; it does not describe every default native execution path.
+The flow of a run is recipe → dataset and graph → plan → folds, selection and final model → stored result and model → prediction. {doc}`/developer/architecture` says what each package does in it.
 
-Use existing schema/registry exports to generate inventories. Adding a keyword to a descriptive registry does not itself implement parser or runtime support. Check the executable parser, controller and artifact consumer separately. Every nested option needs types, defaults, interactions and a minimal/composed example.
+Use existing schema/registry exports to generate inventories. Adding a keyword to a descriptive registry does not itself implement parser or runtime support. Check the parser, the run and the reader of the saved model separately. Every nested option needs types, defaults, interactions and a minimal/composed example.
 
 ## Tests and releases
 
 Run the changed repository's gates and cross-repo contract checks. Keep fixtures frozen unless their provenance justifies an update. Test installed artifacts after build/publication; source-tree success is not installed-package evidence. Record exact SHAs, versions, runtime/ABI, commands, pass/skip counts and declared external preconditions. Do not relabel a repaired subset as a fresh complete green invocation.
 
-See {doc}`/developer/architecture`, {doc}`/developer/pipeline_architecture`, {doc}`/developer/controllers`, {doc}`/developer/testing`, {doc}`/developer/artifacts` and {doc}`/developer/documentation_style`. Native C ABI changes require explicit upstream versioning and resource-lifetime tests; no binding should bypass the public ABI.
+See {doc}`/developer/architecture`, {doc}`/developer/sdk_testing` and {doc}`/developer/documentation_style`. Native C ABI changes require explicit upstream versioning and resource-lifetime tests; no binding should bypass the public ABI.
 
 
 ## Follow an extension through the system

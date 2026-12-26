@@ -7,8 +7,8 @@ Save trained models and use them for prediction on new data.
 This tutorial covers:
 
 * Saving fitted DAG models to a workspace
-* Prediction with prediction entries
-* Prediction with workspace chain IDs
+* Prediction with a row of a result, and with a model file
+* The model of a run stored in a workspace
 * Verifying prediction consistency
 
 Prerequisites
@@ -38,6 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from nirs4all.workspace import open_workspace
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Save Load Predict Example')
@@ -61,7 +62,7 @@ Model persistence allows you to:
 
   📈 LOAD AND PREDICT
      - Predict on new data with trained models
-     - Use final prediction entries or workspace chain IDs
+     - Use a result, one of its rows, or a model file
      - Full preprocessing pipeline applied
 
   📉 USE CASES
@@ -95,129 +96,94 @@ pipeline_steps = [
 dataset_config = DatasetConfigs("sample_data/regression.yaml")
 workspace_path = Path("workspace")
 
-# Give each candidate its own DAG run so each has a captured refit predictor.
-runs = [
-    nirs4all.run(
-        [*pipeline_steps, {"model": PLSRegression(n_components=n), "name": f"PLS-{n}"}],
-        dataset_config,
-        name=f"U21_SaveLoad_PLS_{n}",
-        engine="dag-ml",
-        workspace_path=workspace_path,
-        save_artifacts=True,
-        save_charts=args.plots or args.show,
-        plots_visible=args.show,
-        verbose=1,
-    )
-    for n in (5, 10)
-]
+result = nirs4all.run(
+    [*pipeline_steps, {"_or_": [{"model": PLSRegression(n_components=n), "name": f"PLS-{n}"} for n in (5, 10)]}],
+    dataset_config,
+    name="U21_SaveLoad",
+    refit={"top_k": 2},  # Keep the final model of both candidates
+    workspace_path=workspace_path,
+    save_artifacts=True,
+    save_charts=args.plots or args.show,
+    plots_visible=args.show,
+    verbose=1,
+)
+best = result.best
 
-# Rank candidates using CV validation. The final row references the saved model.
-ranked_runs = sorted(runs, key=lambda run: run.cv_best_score)
-best_prediction = ranked_runs[0].final
-chain_id = best_prediction["chain_id"]
+print(f"\nBest model: {best['model_name']}")
+print(f"Held-out test RMSE: {result.best_rmse:.4f}")
 
-print(f"\nBest model: {best_prediction['model_name']}")
-print(f"Workspace chain ID: {chain_id}")
-print(f"Held-out test RMSE: {ranked_runs[0].best_rmse:.4f}")
-
-# Store reference predictions for verification
-reference_predictions = np.asarray(best_prediction["y_pred"]).ravel()
-print(f"Scored holdout predictions (first 5): {reference_predictions[:5]}")
+# The predictions of the final model on the test rows, to compare with
+(final_test,) = result.filter(partition="test", fold_id="final", model_name=best["model_name"])
+reference_predictions = np.asarray(final_test["y_pred"]).ravel()
+print(f"Test predictions (first 5): {reference_predictions[:5]}")
 
 # =============================================================================
-# Section 3: Prediction with Prediction Entry
+# Section 3: Prediction with a Row of the Result
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 3: Prediction with Prediction Entry")
+print("Section 3: Prediction with a Row of the Result")
 print("-" * 60)
 
 print("""
-Method 1: Use the prediction entry directly.
-The final entry identifies the stored refit model and its workspace.
+Method 1: Use the best row of the open result.
 """)
 
-# Reuse the held-out spectra so replay sees the same samples as the recorded prediction.
 training_dataset = dataset_config.get_datasets()[0]
 X_holdout = training_dataset.x({"partition": "test"}, layout="2d")
 
-prediction = nirs4all.predict(model=best_prediction, data=X_holdout)
+prediction = nirs4all.predict(best, X_holdout)
 print(f"New predictions shape: {prediction.shape}")
 print(f"New predictions (first 5): {prediction.flatten()[:5]}")
-assert prediction.flatten().shape == reference_predictions.shape
-max_difference = np.max(np.abs(prediction.flatten() - reference_predictions))
-print(f"Largest difference from the scored holdout: {max_difference:.6g}")
+np.testing.assert_allclose(prediction.flatten(), reference_predictions, rtol=1e-5)
 
 # =============================================================================
-# Section 4: Prediction with Workspace Chain ID
+# Section 4: Prediction with a Model File
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 4: Prediction with Workspace Chain ID")
+print("Section 4: Prediction with a Model File")
 print("-" * 60)
 
 print("""
-Method 2: Use the workspace path and chain ID.
-The system looks up the model from the artifact storage.
+Method 2: Export the model, and predict from the file. The file is enough
+in another session and on another computer.
 """)
 
-replay = nirs4all.predict(chain_id=chain_id, workspace_path=workspace_path, data=X_holdout)
+model_file = result.export("U01_model.n4a")
+replay = nirs4all.predict(model_file, X_holdout)
 print(f"Predictions (first 5): {replay.flatten()[:5]}")
 np.testing.assert_allclose(replay.y_pred, prediction.y_pred)
-print("Identical to prediction entry replay: YES")
 
 # =============================================================================
-# Section 5: Prediction on New Data
+# Section 5: Prediction with a Stored Run
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 5: Prediction on New Data")
+print("Section 5: Prediction with a Stored Run")
 print("-" * 60)
 
 print("""
-Predict on completely new data (not in training set).
-The full preprocessing pipeline is applied automatically.
+Method 3: Find a run of an earlier session in the workspace, and export its model.
 """)
 
-# Create synthetic "new" data
-# Match the feature count in the original dataset.
-n_features = X_holdout.shape[1]
-X_new = np.random.default_rng(123).standard_normal((10, n_features))
-
-synthetic_predictions = nirs4all.predict(chain_id=chain_id, workspace_path=workspace_path, data=X_new)
-
-print(f"New data shape: {X_new.shape}")
-print(f"Predictions shape: {synthetic_predictions.shape}")
-print(f"Predictions: {synthetic_predictions.flatten()}")
+with open_workspace(workspace_path) as workspace:
+    stored = workspace.runs()[-1]
+    stored_file = workspace.export_model(stored["run_id"], "U01_stored.n4a")
+print(f"Run {stored['run_id']}: {stored_file}")
 
 # =============================================================================
-# Section 6: Accessing Full Prediction Metadata
+# Section 6: Prediction on New Data
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 6: Accessing Full Prediction Metadata")
+print("Section 6: Prediction on New Data")
 print("-" * 60)
 
 print("""
-Inspect PredictResult.metadata for the captured refit artifact used in replay.
+Predict new spectra. The fitted preprocessing applies automatically.
 """)
 
-print(f"   Model: {replay.model_name}")
-print(f"   Artifact scope: {replay.metadata['artifact_scope']}")
-print(f"   Integrity verified: {replay.metadata['artifact_integrity_verified']}")
-print(f"   CV models available: {replay.metadata['cv_artifacts_available']}")
-
-# =============================================================================
-# Section 7: Multiple Model Predictions
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 7: Multiple Model Predictions")
-print("-" * 60)
-
-print("""
-Compare predictions from different models.
-""")
-
-print("Comparing the saved refit models on new data:")
-for i, run in enumerate(ranked_runs, 1):
-    candidate = nirs4all.predict(model=run.final, data=X_new)
-    print(f"   {i}. {candidate.model_name}: {candidate.flatten()[:3]}")
+X_new = np.random.default_rng(123).standard_normal((10, X_holdout.shape[1]))
+for row in result.filter(partition="test", fold_id="final"):
+    candidate = nirs4all.predict(row, X_new)
+    print(f"   {candidate.model_name}: {candidate.flatten()[:3]}")
 
 # =============================================================================
 # Summary
@@ -229,23 +195,19 @@ print("""
 Model Persistence Workflow:
 
   1. TRAIN WITH SAVING:
-     result = nirs4all.run(pipeline, dataset, engine="dag-ml",
+     result = nirs4all.run(pipeline, dataset,
                            workspace_path="workspace", save_artifacts=True)
 
-  2. GET THE CAPTURED REFIT:
-     final = result.final
+  2. PREDICT WITH THE RESULT, OR WITH ONE OF ITS ROWS:
+     prediction = nirs4all.predict(result, X_new)
 
-  3. PREDICT FROM THE FINAL ENTRY:
-     prediction = nirs4all.predict(model=final, data=X_new)
+  3. EXPORT THE MODEL AND PREDICT FROM THE FILE:
+     result.export("model.n4a")
+     prediction = nirs4all.predict("model.n4a", X_new)
 
-  4. PREDICT FROM THE WORKSPACE CHAIN:
-     prediction = nirs4all.predict(chain_id=final["chain_id"],
-                                   workspace_path="workspace", data=X_new)
-
-  5. CHECK REPLAY PROVENANCE:
-     print(prediction.metadata)
-
-Trusted Python-host artifacts contain the fitted preprocessing and model.
+  4. EXPORT THE MODEL OF AN EARLIER RUN:
+     with nirs4all.workspace.open_workspace("workspace") as workspace:
+         workspace.export_model(run_id, "model.n4a")
 
 Next: U02_export_bundle.py - Export portable model bundles
 """)

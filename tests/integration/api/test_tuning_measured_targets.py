@@ -30,9 +30,9 @@ def _tune(targets: np.ndarray, model: Any, path: str, grid: list[float], metric:
         return {"dataset": dataset, "selector": {"partition": partition}}
 
     return nirs4all.run(
-        [StandardScaler(), {"model": model}], cohort("train"), engine="dag-ml", workspace_path=workspace, verbose=0,
+        [StandardScaler(), {"model": model}], cohort("train"), workspace_path=workspace, verbose=0,
         tuning={"engine": "optuna", "sampler": "grid", "n_trials": len(grid), "space": {path: grid}, "metric": metric, "direction": direction,
-                "score_data": cohort("val"), "winner": {**cohort("test"), "score": score, "metric": metric}},
+                "score_data": cohort("val"), "winner": {**cohort("test"), "score": score}},
     )
 
 
@@ -50,10 +50,10 @@ def test_regression_is_tuned_on_the_measured_values(given: np.ndarray, measured:
     result = _tune(given, Ridge(), "model.alpha", grid, "rmse", "minimize", rmse(best, "test"), tmp_path)
 
     assert result.tuning_best_params == {"model.alpha": best}
-    for trial in result.tuning_result.trials:
-        assert trial.value == pytest.approx(rmse(trial.params["model.alpha"], "val"), rel=1e-5)
+    for trial in result.searches[0]["trials"]:
+        assert trial["score"] == pytest.approx(rmse(trial["params"]["model.alpha"], "val"), rel=1e-5)
     assert result.best_score == pytest.approx(rmse(best, "test"), rel=1e-5)
-    np.testing.assert_allclose(np.ravel(result.filter(fold_id="final")[0]["y_true"]), measured[ROWS["test"]], rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(result.filter(partition="test", fold_id="final")[0]["y_true"]), measured[ROWS["test"]], rtol=1e-6)
 
 
 @pytest.mark.parametrize("mapping", [False, True], ids=["pairs", "mappings"])
@@ -69,12 +69,12 @@ def test_arrays_with_numbers_as_text_are_tuned_on_the_numbers(mapping: bool, dty
     best = min(grid, key=lambda alpha: expected[alpha][0])
     pair = [{"X": X[rows], "y": text[rows]} if mapping else (X[rows], text[rows]) for rows in (train, held)]
     result = nirs4all.run(
-        [StandardScaler(), Ridge()], pair[0], engine="dag-ml", workspace_path=tmp_path, verbose=0,
+        [StandardScaler(), Ridge()], pair[0], workspace_path=tmp_path, verbose=0,
         tuning={"engine": "optuna", "sampler": "grid", "n_trials": 3, "space": {"model.alpha": grid}, "metric": "rmse", "direction": "minimize",
-                "score_data": pair[1], "winner": {"X": X[test], "y_true": text[test], "score": expected[best][1], "metric": "rmse"}},
+                "score_data": pair[1], "winner": {"X": X[test], "y_true": text[test], "score": expected[best][1]}},
     )
     assert result.tuning_best_params == {"model.alpha": best}
-    assert {trial.params["model.alpha"]: trial.value for trial in result.tuning_result.trials} == pytest.approx({alpha: scores[0] for alpha, scores in expected.items()}, rel=1e-5)
+    assert {trial["params"]["model.alpha"]: trial["score"] for trial in result.searches[0]["trials"]} == pytest.approx({alpha: scores[0] for alpha, scores in expected.items()}, rel=1e-5)
     assert result.best_score == pytest.approx(expected[best][1], rel=1e-5)
 
 

@@ -1,6 +1,5 @@
 """A comparison goes on without the variants that fail in cross-validation."""
 
-import json
 import warnings
 
 import numpy as np
@@ -10,13 +9,10 @@ from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
-from sklearn.random_projection import GaussianRandomProjection
 
 import nirs4all
-from nirs4all.core.exceptions import FailedVariantWarning
-from nirs4all.pipeline.storage import WorkspaceStore
 from tests.fixtures.failing_operators import FailingModel, FailingTransform
 
 X = np.random.default_rng(0).normal(size=(24, 8))
@@ -26,8 +22,7 @@ ROW = 9.0  # The target of a row of fold 1.
 
 
 def _forest(depth):
-    """Without a seed, so its trees tell if the global generators moved."""
-    return RandomForestRegressor(5, max_depth=depth)
+    return RandomForestRegressor(5, max_depth=depth, random_state=0)
 
 
 A, B = _forest(2), _forest(4)
@@ -46,14 +41,14 @@ class FailsOnAllRows(FailingModel):
 def _run(recipe, path=None, **options):
     """Run a comparison. Give its result and the texts of its warnings about failures."""
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", FailedVariantWarning)
+        warnings.simplefilter("always", UserWarning)
         result = nirs4all.run(recipe, (X, Y), workspace_path=path, save_artifacts=path is not None, save_charts=False, verbose=0, **options)
-    return result, [str(item.message) for item in caught if issubclass(item.category, FailedVariantWarning)]
+    return result, [str(item.message) for item in caught if issubclass(item.category, UserWarning)]
 
 
 def _content(result):
     """The predictions, byte for byte, and the scores of all variants."""
-    rows = result.predictions.filter_predictions(load_arrays=True)
+    rows = result.predictions.filter_predictions()
     return sorted((str(row["fold_id"]), row["partition"], np.asarray(row["y_pred"]).tobytes(), repr(row["val_score"])) for row in rows)
 
 
@@ -62,7 +57,7 @@ def _dag_ml(bad, *others):
 
 
 def _separate(bad, *others):
-    return [FOLDS, {"_or_": [*bad, *others]}, {"model": RandomForestRegressor(5), "param": "max_depth", "_range_": [2, 4, 2]}]
+    return [FOLDS, {"_or_": [*bad, *others]}, {"model": RandomForestRegressor(5, random_state=0), "param": "max_depth", "_range_": [2, 4, 2]}]
 
 
 def _recipes(bad, *others):
@@ -82,16 +77,16 @@ def test_a_step_that_fails(loop, left_out, total, step, how):
     """The failing step comes after a scaler that is already fitted."""
     others = [[*steps, {"y_processing": MinMaxScaler()}] for steps in SCALERS] if isinstance(step, dict) else SCALERS
     result, texts = _run(loop([[StandardScaler(), step]], *others))
-    assert [row["error"] for row in result.failed_variants] == [f"ValueError: no {how} today, fold 0"] * left_out
     (text,) = texts
+    assert text.count(f"ValueError: no {how} today") == left_out
     assert text.startswith(f"{left_out} of {total} ")
     assert f"among the {total - left_out} that worked" in text
     assert _content(result) == _content(_run(loop([], *others))[0])
 
 
 ERRORS = {
-    "fit": "ValueError: no fit today, fold 1", "predict": "ValueError: no predict today, fold 1",
-    "nan": "non-finite predictions in 1 of 8 rows, fold 1", "inf": "non-finite predictions in 1 of 8 rows, fold 1",
+    "fit": "ValueError: no fit today", "predict": "ValueError: no predict today",
+    "nan": "non-finite predictions in 1 of 8 rows", "inf": "non-finite predictions in 1 of 8 rows",
 }
 
 
@@ -103,9 +98,7 @@ def test_a_model_that_fails_in_one_fold(form, how):
         return [[FOLDS, model] for model in models] if form == "list of recipes" else [FOLDS, {"_or_": [{"model": model} for model in models]}]
 
     result, texts = _run(recipe(FailingModel(how, without=ROW), A, B))
-    (row,) = result.failed_variants
-    assert row["error"] == ERRORS[how]
-    assert len(texts) == 1 and ERRORS[how] in texts[0]
+    assert len(texts) == 1 and ERRORS[how] in texts[0] and "campaign:1)" in texts[0]
     assert _content(result) == _content(_run(recipe(A, B))[0])
     assert result.best["model_name"] == "RandomForestRegressor"
 
@@ -116,16 +109,14 @@ def test_a_grid_with_too_many_components(model, position):
     counts = [2, 3]
     counts.insert(position, 35)
     result, (text,) = _run([FOLDS, {"model": model(), "_grid_": {"n_components": counts}}])
-    assert "n_components=35 (" in text and "fold 0" in text
-    (row,) = result.failed_variants
-    assert next(iter(row["choices"].values()))["value"] == {"n_components": 35}
+    assert text.startswith("1 of 3 variants") and '"n_components":35}' in text and "campaign:0)" in text
     assert _content(result) == _content(_run([FOLDS, {"model": model(), "_grid_": {"n_components": [2, 3]}}])[0])
 
 
 def test_a_range_names_its_parameter():
     result, (text,) = _run([FOLDS, {"model": PLSRegression(), "param": "n_components", "_range_": [2, 35, 33]}])
-    assert "1 of 2 variants" in text and "comparison: n_components=35 (" in text
-    assert result.failed_variants[0]["choices"] == {"0:n_components": {"label": "n_components=35", "value": 35}}
+    assert text.startswith("1 of 2 variants") and '"n_components":35}' in text
+    assert len({row["variant_id"] for row in result.predictions.filter_predictions()}) == 1
 
 
 def _by_source(choices):
@@ -137,30 +128,15 @@ def _by_source(choices):
     scalers = {"nir": choices, "raman": [StandardScaler(), MinMaxScaler()]}
     steps = {name: [{"_or_": scalers[name]}, {"model": Ridge()}] for name in sources}
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", FailedVariantWarning)
+        warnings.simplefilter("always", UserWarning)
         result = nirs4all.run([FOLDS, {"branch": {"by_source": True, "steps": steps}}, {"merge": "auto"}], dataset, save_artifacts=False, save_charts=False, verbose=0)
-    return result, [str(item.message) for item in caught if issubclass(item.category, FailedVariantWarning)]
+    return result, [str(item.message) for item in caught if issubclass(item.category, UserWarning)]
 
 
 def test_a_choice_of_one_source_that_fails():
     result, (text,) = _by_source([FailingTransform(), StandardScaler(), MinMaxScaler()])
     assert text.startswith("2 of 6 variants ")
-    assert len(result.failed_variants) == 2
     assert _content(result) == _content(_by_source([StandardScaler(), MinMaxScaler()])[0])
-
-
-def test_a_choice_that_the_sdk_cannot_run_is_not_left_out():
-    with pytest.raises(Exception, match="cannot be a list of steps"):
-        _by_source([StandardScaler(), [StandardScaler(), MinMaxScaler()]])
-
-
-def test_the_global_generators_go_back_when_a_variant_fails():
-    """The folds and the models have no seed, and the failed variant has drawn numbers."""
-    split = ShuffleSplit(3)
-    projections = [[StandardScaler(), GaussianRandomProjection(4)], [MinMaxScaler(), GaussianRandomProjection(4)]]
-    failed, _ = _run([split, {"_or_": [[GaussianRandomProjection(4), FailingTransform()], *projections]}, A])
-    assert len(failed.failed_variants) == 1
-    assert _content(failed) == _content(_run([split, {"_or_": projections}, A])[0])
 
 
 @pytest.mark.parametrize("recipe", [
@@ -200,31 +176,4 @@ def test_a_model_that_fails_only_in_the_final_fit_stops_the_run():
 @LOOPS
 def test_two_runs_give_the_same_failures(loop, left_out, total):
     recipe = loop([[StandardScaler(), FailingTransform()]], *SCALERS)
-    assert _run(recipe)[0].failed_variants == _run(recipe)[0].failed_variants
-
-
-@LOOPS
-def test_the_workspace_keeps_the_failures_and_the_winner_predicts(tmp_path, loop, left_out, total):
-    result, _ = _run(loop([[StandardScaler(), FailingTransform()]], *SCALERS), tmp_path / "workspace")
-    expected = np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X).y_pred)
-    np.testing.assert_array_equal(expected, np.ravel(result.final["y_pred"]))
-    result.close()
-    with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
-        rows = store.list_pipelines().to_dicts()
-    failed = [row for row in rows if row["status"] == "failed"]
-    assert (len(failed), len(rows)) == (left_out, total)
-    for row in failed:
-        assert row["error"] == "ValueError: no fit today, fold 0"
-        assert row["best_val"] is None
-        assert loop is _recipes or "FailingTransform" in json.dumps(row["generator_choices"])
-
-
-@pytest.mark.parametrize("recipe, error", [
-    (_dag_ml([[StandardScaler(), FailingTransform()]], *SCALERS), "ValueError: no fit today, fold 0"),
-    ([FOLDS, {"_or_": [{"model": FailingModel("nan", without=ROW)}, {"model": A}]}], ERRORS["nan"]),
-], ids=["dag-ml", "nan"])
-def test_the_operators_run_in_another_process(monkeypatch, recipe, error):
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
-    result, texts = _run(recipe)
-    assert [row["error"] for row in result.failed_variants] == [error]
-    assert len(texts) == 1
+    assert _run(recipe)[1] == _run(recipe)[1]

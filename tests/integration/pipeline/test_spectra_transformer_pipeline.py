@@ -27,7 +27,7 @@ def _assert_refit_rows(result, data):
     indices = np.asarray(final["sample_indices"])
     assert (final["partition"], final["fold_id"]) == ("test", "final")
     np.testing.assert_array_equal(np.sort(indices), data.index_column("sample", {"partition": "test"}))
-    assert len(set(final["metadata"]["physical_sample_id"])) == len(indices)
+    assert len(set(final["sample_ids"])) == len(indices)
     np.testing.assert_array_equal(np.asarray(final["y_true"]).ravel(), data.y({}).ravel()[indices])
     assert np.isfinite(final["y_pred"]).all()
     return final, indices
@@ -137,7 +137,7 @@ class TestSpectraTransformerPipeline:
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
         return DatasetConfigs({
             "folder": dataset_folder,
-            "global_params": {"header_unit": "index"},
+            "global_params": {"header_unit": "nm"},
         })
 
     @pytest.fixture(autouse=True)
@@ -246,7 +246,7 @@ class TestSpectraTransformerPipeline:
         with nirs4all.run(pipeline, data, save_artifacts=False, save_charts=False, verbose=0) as result:
             assert result.predictions.num_predictions > 0
             final, indices = _assert_refit_rows(result, data)
-        assert final["metadata"]["physical_sample_id"] == [ids[i] for i in indices]
+        assert final["sample_ids"] == [ids[i] for i in indices]
         np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), oracle[indices - 24], atol=1e-8, rtol=0)
 
 
@@ -359,7 +359,7 @@ class TestEnvironmentalAugmentersPipeline:
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
         return DatasetConfigs({
             "folder": dataset_folder,
-            "global_params": {"header_unit": "index"}
+            "global_params": {"header_unit": "nm"}
         })
 
     def test_temperature_augmenter_in_pipeline(self, dataset_config):

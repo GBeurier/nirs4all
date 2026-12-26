@@ -113,5 +113,5 @@ def test_the_error_of_the_folds_chooses_the_candidate(case: str, tmp_path: Path)
 
     final = clone(candidates[best]).fit(x_train, y_train).predict(x[TRAIN:])
     archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[TRAIN:], verbose=0).y_pred), np.ravel(final), rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[TRAIN:]).y_pred), np.ravel(final), rtol=1e-9)
     result.close()

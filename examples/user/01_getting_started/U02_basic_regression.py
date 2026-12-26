@@ -8,7 +8,6 @@ This tutorial covers:
 
 * NIRS-specific preprocessing (SNV, Detrend, Derivatives, Gaussian)
 * Feature augmentation to explore preprocessing combinations
-* Using ``PredictionAnalyzer`` for result visualization
 * Comparing models with different n_components
 
 Prerequisites
@@ -37,7 +36,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Basic Regression Example')
@@ -70,6 +69,9 @@ print("-" * 60)
 
 # Build the pipeline with feature augmentation
 pipeline = [
+    # The spectra of the dataset (saved with --plots, shown interactively with --show)
+    "chart_2d",
+
     # Feature scaling
     MinMaxScaler(),
 
@@ -85,9 +87,6 @@ pipeline = [
             "count": 3      # Generate 3 combinations
         }
     },
-
-    # Visualization (saved with --plots, shown interactively with --show)
-    "chart_2d",
 
     # Cross-validation
     ShuffleSplit(n_splits=3, test_size=0.25),
@@ -117,7 +116,6 @@ print("Training Pipeline")
 print("-" * 60)
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline,
     dataset="sample_data/regression.yaml",
     name="BasicRegression",
@@ -139,11 +137,11 @@ print("Top 5 Models")
 print("-" * 60)
 
 # Use display_metrics to get RMSE and R² values
-for i, pred in enumerate(result.top(n=5, display_partition="val", display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result.top(n=5), 1):
     model_name = pred.get('model_name', 'unknown')
     preproc = pred.get('preprocessings', 'N/A')
-    rmse = pred.get('rmse', 0)
-    r2 = pred.get('r2', 0)
+    rmse = pred['scores']['val'].get('rmse', 0)
+    r2 = pred['scores']['val'].get('r2', 0)
     print(f"{i}. {model_name} | RMSE: {rmse:.4f} | R²: {r2:.4f}")
     print(f"   Preprocessing: {preproc}")
 
@@ -165,14 +163,6 @@ for name, drawn in charts.items():
     if args.show:
         drawn.figure()  # The same numbers in a matplotlib window
 print(f"   ✓ Created {', '.join(charts)}")
-
-# Candlestick chart for the performance distribution of each model
-analyzer = PredictionAnalyzer(result.predictions, save=args.plots or args.show)
-analyzer.plot_candlestick(
-    variable="model_name",
-    display_partition="val"
-)
-print("   ✓ Created candlestick chart")
 
 # =============================================================================
 # Validation: Ensure results are valid (no NaN metrics)
@@ -210,7 +200,6 @@ Key visualizations:
   chart("top_models", result)         - Compare top K models
   chart("score_heatmap", result)      - 2D comparison
   chart("score_distribution", result) - Score distribution
-  analyzer.plot_candlestick()         - Performance distribution
 
 Next: U03_basic_classification.py - Classification with Random Forest
 """)

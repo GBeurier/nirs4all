@@ -22,8 +22,6 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardSca
 
 import nirs4all
 
-from ._dagml_cli import dagml_cli_path
-
 pytestmark = [pytest.mark.parity]
 
 _TRAIN, _ROWS = 30, 34
@@ -44,16 +42,9 @@ _STAGES: dict[str, tuple[Any, Any]] = {
 }
 
 
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("stage", list(_STAGES))
-def test_step_between_models_is_learned_in_each_fold_of_the_second_model(tmp_path, monkeypatch, mechanism: str, stage: str) -> None:
+def test_step_between_models_is_learned_in_each_fold_of_the_second_model(tmp_path, stage: str) -> None:
     """Fold predictions, pooled scores, the ranking and both refits match direct fits."""
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
     rng = np.random.default_rng(804)
     # Unequal column scales and shifts make a step learned on the wrong rows visible.
     x = (rng.normal(size=(_ROWS, 8)) * np.arange(1, 9) + np.arange(8)).astype(np.float32)
@@ -73,24 +64,24 @@ def test_step_between_models_is_learned_in_each_fold_of_the_second_model(tmp_pat
 
     folds = list(_CV.split(x[:_TRAIN]))
     pipeline = [_CV, {"model": PLSRegression(n_components=2)}, step, {"model": _RIDGE}]
-    with nirs4all.run(pipeline, (x, y, {"train": _TRAIN}), engine="dag-ml", allow_fallback=False, workspace_path=tmp_path,
+    with nirs4all.run(pipeline, (x, y, {"train": _TRAIN}), workspace_path=tmp_path,
                       save_artifacts=False, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(load_arrays=True)
+        rows = result.predictions.filter_predictions()
         best = result.cv_best
     errors = {}
     for model in models:
         shown = {(row["partition"], str(row["fold_id"])): row for row in rows if row["model_name"] == model}
         oof = np.full(_TRAIN, np.nan)
         for fold, (train, validation) in enumerate(folds):
-            row = shown["val", str(fold)]
+            row = shown["val", f"fold{fold}"]
             samples = np.asarray(row["sample_indices"])
             assert sorted(samples) == sorted(validation)
             oof[samples] = predict(model, train, samples)
             np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[samples], rtol=0, atol=1e-5)
         errors[model] = np.sqrt(np.mean((y[:_TRAIN] - oof) ** 2))
         assert shown["val", "avg"]["val_score"] == pytest.approx(errors[model], abs=1e-5)
-        final = shown["test", "final"]
-        assert sorted(final["sample_indices"]) == list(range(_TRAIN, _ROWS))
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(model, np.arange(_TRAIN), np.asarray(final["sample_indices"])), rtol=0, atol=1e-5)
+    final = {row["partition"]: row for row in rows if row["fold_id"] == "final"}["test"]
+    assert sorted(final["sample_indices"]) == list(range(_TRAIN, _ROWS))
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(best["model_name"], np.arange(_TRAIN), np.asarray(final["sample_indices"])), rtol=0, atol=1e-5)
     assert best["model_name"] == min(errors, key=errors.__getitem__)
     assert best["val_score"] == pytest.approx(min(errors.values()), abs=1e-5)

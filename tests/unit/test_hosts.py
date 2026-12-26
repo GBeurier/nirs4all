@@ -20,7 +20,7 @@ class Networks:
     def owns(self, operator):
         return operator is Network or isinstance(operator, Network)
 
-    def reference(self, operator):
+    def reference(self, operator, role=None):
         return f"python:{__name__}.Network"
 
     def __call__(self, fields, x, y, state):
@@ -29,7 +29,7 @@ class Networks:
 
 
 def call(name):
-    return json.dumps({"action": "describe", "operator": name, "rows": {}, "handle": None})
+    return json.dumps({"action": "describe", "operator": name, "rows": {}, "handle": None, "task": {"role": None, "seed": None}})
 
 
 def test_each_operator_goes_to_the_member_of_its_library():

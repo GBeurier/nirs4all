@@ -48,10 +48,10 @@ def result(tmp_path: Path) -> Any:
 def test_the_scores_of_a_fold_are_all_per_sample(result: Any) -> None:
     X, y = _values()
     folds = list(GroupKFold(3).split(X[:TRAIN], y[:TRAIN], SAMPLES[:TRAIN]))
-    rows = [row for row in result.top(10, by_repetition="sample", score_scope="folds") if row["fold_id"] in ("0", "1", "2")]
-    assert sorted(row["fold_id"] for row in rows) == ["0", "1", "2"]
+    rows = [row for row in result.top(10, by_repetition="sample", score_scope="folds") if row["fold_id"] in ("fold0", "fold1", "fold2")]
+    assert sorted(row["fold_id"] for row in rows) == ["fold0", "fold1", "fold2"]
     for row in rows:
-        train, validation = folds[int(row["fold_id"])]
+        train, validation = folds[int(row["fold_id"].removeprefix("fold"))]
         model = Ridge().fit(X[train], y[train])
         for partition, read in (("train", train), ("val", validation), ("test", np.arange(TRAIN, len(y)))):
             expected = _scores_per_sample(y[read], model.predict(X[read]), SAMPLES[read])
@@ -74,7 +74,7 @@ def test_the_final_model_has_no_validation_score_per_sample(result: Any) -> None
 def test_without_repetitions_the_final_model_keeps_its_validation_score(tmp_path: Path) -> None:
     X, y = _values()
     with nirs4all.run([KFold(3), Ridge()], (X, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as run:
-        row, = run.top(1, evaluation_scope="sample", score_scope="refit", rank_partition="test")
+        row, = run.top(1, score_scope="refit", rank_partition="test")
     held_out = cross_val_predict(Ridge(), X[:TRAIN], y[:TRAIN], cv=KFold(3))
     assert row["val_score"] == row["scores"]["val"]["rmse"] == pytest.approx(float(np.sqrt(np.mean((held_out - y[:TRAIN]) ** 2))), rel=1e-4)
     assert row["test_score"] == pytest.approx(float(np.sqrt(np.mean((Ridge().fit(X[:TRAIN], y[:TRAIN]).predict(X[TRAIN:]) - y[TRAIN:]) ** 2))), rel=1e-4)

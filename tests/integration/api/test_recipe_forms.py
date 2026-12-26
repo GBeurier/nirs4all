@@ -11,8 +11,6 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
 import nirs4all
-from nirs4all.pipeline.config.generator import expand_spec
-from nirs4all.workspace.store import WorkspaceStore
 
 _RNG = np.random.default_rng(1)
 _T = _RNG.normal(size=(60, 4))
@@ -67,10 +65,6 @@ def test_a_recipe_with_an_infinite_parameter_is_stored(tmp_path):
         exported = result.export(tmp_path / "model.n4a")
     expected = make_pipeline(selector, Ridge(5)).fit(X, Y).predict(X)
     np.testing.assert_allclose(np.asarray(nirs4all.predict(exported, X).y_pred).ravel(), expected, rtol=1e-4)
-    with WorkspaceStore(tmp_path / "ws") as store:
-        (pipeline_id,) = store.list_pipelines()["pipeline_id"].to_list()
-        step = store.get_pipeline(pipeline_id)["expanded_config"][1]
-    assert step["params"]["threshold"] == -np.inf
 
 
 class _Scaled(RegressorMixin, BaseEstimator):
@@ -121,14 +115,6 @@ def test_a_model_keeps_the_parameters_that_it_takes_through_kwargs(tmp_path, pla
     np.testing.assert_allclose(np.ravel(nirs4all.predict(file, x).y_pred), by_hand.fit(x, Y).predict(x), rtol=1e-4)
 
 
-@pytest.mark.parametrize("form", [tuple, lambda steps: np.array([*steps, None], dtype=object)[:-1]], ids=["tuple", "array"])
-def test_a_tuple_or_an_array_of_steps_can_hold_models_in_branches(tmp_path, form):
+def test_a_tuple_of_steps_can_hold_models_in_branches(tmp_path):
     recipe = [KFold(3), {"branch": {"a": [Ridge(5)], "b": [PLSRegression(1)]}}]
-    assert _score(form(recipe), tmp_path) == pytest.approx(min(_rmse(Ridge(5)), _rmse(PLSRegression(1))), rel=1e-4)
-
-
-@pytest.mark.parametrize("number", [int, np.int64, np.float32])
-def test_a_range_can_hold_numpy_numbers(number):
-    assert expand_spec({"_range_": [number(1), number(5), number(2)]}) == [1, 3, 5]
-    assert expand_spec({"_range_": {"from": number(1), "to": number(5), "step": 2}}) == [1, 3, 5]
-    assert expand_spec({"_log_range_": {"from": number(1), "to": number(100), "num": 3}}) == pytest.approx([1, 10, 100])
+    assert _score(tuple(recipe), tmp_path) == pytest.approx(min(_rmse(Ridge(5)), _rmse(PLSRegression(1))), rel=1e-4)

@@ -19,14 +19,11 @@ def test_integer_regression_keeps_measurements_metrics_and_replay(tmp_path, monk
     np.testing.assert_array_equal(dataset.y({}).ravel(), y)
     pipeline = [KFold(3), Ridge()] if with_cv else [Ridge()]
     result = nirs4all.run(pipeline, dataset, save_artifacts=False)
-    assert result.execution_engine == "dag-ml"
     assert all(row["task_type"] == "regression" for row in result.predictions.filter_predictions())
     assert all(row["metric"] == "rmse" for row in result.predictions.filter_predictions())
-    final = result.predictions.filter_predictions(fold_id="final", partition="train", load_arrays=True)[0]
+    final = result.predictions.filter_predictions(fold_id="final", partition="train")[0]
     np.testing.assert_array_equal(np.sort(final["y_true"].ravel()), y)
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("export/replay fitted"))
     archive = result.export(tmp_path / "regression.n4a")
     predicted = nirs4all.predict(archive, X).y_pred
-    expected = result._dagml_refit_artifacts[0]["estimator"].predict(X)
-    np.testing.assert_array_equal(predicted, expected)
     result.close()

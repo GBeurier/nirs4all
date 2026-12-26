@@ -46,43 +46,16 @@ class Indexer:
     @property
     def df(self) -> pl.DataFrame:
         """
-        Get the underlying DataFrame for backward compatibility.
+        Get the underlying DataFrame.
 
         Returns:
             pl.DataFrame: The complete index DataFrame.
 
         Note:
-            Direct DataFrame access is provided for backward compatibility.
+            Direct DataFrame access is provided.
             Prefer using indexer methods when possible.
         """
         return self._store.df
-
-    @property
-    def default_values(self) -> dict[str, Any]:
-        """
-        Get default values for backward compatibility.
-
-        Returns:
-            Dict[str, Any]: Default values used when parameters are None.
-        """
-        return {
-            "partition": "train",
-            "processings": ["raw"],
-        }
-
-    def _ensure_selector_dict(self, selector: Any) -> dict[str, Any]:
-        """Ensure selector is a dictionary."""
-        if selector is None:
-            return {}
-
-        # Handle ExecutionContext (duck typing)
-        if hasattr(selector, "selector") and hasattr(selector, "state"):
-            return dict(selector.selector)
-
-        if isinstance(selector, Mapping):
-            return dict(selector)
-
-        return {}
 
     def _apply_filters(self, selector: Selector) -> pl.DataFrame:
         """Apply selector filters and return filtered DataFrame."""
@@ -95,23 +68,16 @@ class Indexer:
 
         This method combines:
         1. Standard selector filters (partition, group, branch, etc.)
-        2. Tag filters from DataSelector.tag_filters (if present)
+        2. The conditions on tags of the key `tag_filters`
 
         Args:
-            selector: Filter criteria. Can be dict, DataSelector, or ExecutionContext.
+            selector: Filter criteria.
 
         Returns:
             pl.Expr: Combined Polars filter expression.
         """
-        # Extract tag_filters before converting to dict (preserves DataSelector object info)
-        tag_filters: dict[str, Any] = {}
-        if selector is not None and hasattr(selector, 'tag_filters') and getattr(selector, 'tag_filters', None):
-            tag_filters = dict(selector.tag_filters)
-
-        selector_dict = self._ensure_selector_dict(selector)
-
-        # Build base condition from selector dict
-        tag_filters = dict(selector_dict.get("tag_filters") or tag_filters)
+        selector_dict = dict(selector or {})
+        tag_filters = dict(selector_dict.get("tag_filters") or {})
         self._query_builder._valid_columns = set(self._store.columns)
         condition = self._query_builder.build(selector_dict, exclude_columns=["processings", "tag_filters"])
 
@@ -140,7 +106,7 @@ class Indexer:
                 - Any other indexed columns
             include_augmented: If True, include augmented versions of selected samples.
                              If False, return only base samples (sample == origin).
-                             Default True for backward compatibility.
+                             Default True.
             include_excluded: If True, include samples marked as excluded.
                             If False (default), exclude samples marked as excluded=True.
                             Use True for diagnostics, reporting, or viewing excluded samples.
@@ -208,7 +174,7 @@ class Indexer:
                      See x_indices() for supported keys.
             include_augmented: If True (default), include augmented samples mapped to their origins.
                              If False, return only base sample origins (sample == origin).
-                             Default True for backward compatibility with original behavior.
+                             Default True.
             include_excluded: If True, include samples marked as excluded.
                             If False (default), exclude samples marked as excluded=True.
                             Use True for diagnostics, reporting, or viewing excluded samples.
@@ -679,38 +645,6 @@ class Indexer:
         params.update(kwargs)
         return self._append(count, **params)
 
-    def add_rows(self, n_rows: int, new_indices: dict[str, Any] | None = None) -> list[int]:
-        """Add rows to the indexer with optional column overrides."""
-        if n_rows <= 0:
-            return []
-
-        new_indices = new_indices or {}
-
-        # Extract arguments for _append
-        kwargs = {}
-
-        # Handle special mappings
-        if "sample" in new_indices:
-            kwargs["sample_indices"] = new_indices["sample"]
-        if "origin" in new_indices:
-            kwargs["origin_indices"] = new_indices["origin"]
-        elif "sample" not in new_indices:
-            # For add_rows, default origin to sample indices when not explicitly set
-            next_sample_idx = self.next_sample_index()
-            kwargs["origin_indices"] = list(range(next_sample_idx, next_sample_idx + n_rows))
-
-        # Handle direct mappings
-        for key in ["partition", "group", "branch", "processings", "augmentation"]:
-            if key in new_indices:
-                kwargs[key] = new_indices[key]
-
-        # Handle any other overrides
-        for key, value in new_indices.items():
-            if key not in ["sample", "origin", "partition", "group", "branch", "processings", "augmentation"]:
-                kwargs[key] = value
-
-        return self._append(n_rows, **kwargs)
-
     def add_rows_dict(
         self,
         n_rows: int,
@@ -754,10 +688,6 @@ class Indexer:
         params = self._convert_indexdict_to_params(indices, n_rows)
         params.update(kwargs)  # kwargs take precedence
         return self._append(n_rows, **params)
-
-    def register_samples(self, count: int, partition: PartitionType = "train") -> list[int]:
-        """Register samples using the unified _append method."""
-        return self._append(count, partition=partition)
 
     def register_samples_dict(
         self,

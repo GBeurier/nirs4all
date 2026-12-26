@@ -38,7 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.utils.backend import TF_AVAILABLE
+from nirs4all.utils.backend import is_available
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D03 TensorFlow Models Example')
@@ -67,7 +67,7 @@ specifically for spectroscopic data.
 # =============================================================================
 # Check TensorFlow Availability
 # =============================================================================
-if not TF_AVAILABLE:
+if not is_available("tensorflow"):
     print("\n✗ TensorFlow not installed. Install with: pip install tensorflow")
     print("  Exiting.")
     import sys
@@ -111,7 +111,6 @@ nicon is a specialized CNN for NIRS data. Use it with 'model' + 'train_params':
 from nirs4all.operators.models.tensorflow.nicon import nicon
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
@@ -163,7 +162,6 @@ decon uses depthwise separable convolutions:
 from nirs4all.operators.models.tensorflow.nicon import decon
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
@@ -213,7 +211,6 @@ pipeline_compare = [
 ]
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_compare,
     dataset="sample_data/regression.yaml",
     name="PLSvsNicon",

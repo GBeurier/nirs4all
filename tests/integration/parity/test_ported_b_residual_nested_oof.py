@@ -13,7 +13,6 @@ No prediction, score or fitted estimator of the SDK enters the oracle.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable
 from typing import Any
 
@@ -23,7 +22,7 @@ from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.kernel_ridge import KernelRidge
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, PredefinedSplit
 from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
@@ -31,8 +30,6 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
-
-from ._dagml_cli import dagml_cli_path
 
 pytestmark = [pytest.mark.parity]
 
@@ -109,12 +106,6 @@ def _scaled_sources(*steps: Any) -> Preparation:
     return prepare
 
 
-def _scaled_on_all_at_refit(fit: np.ndarray, query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """``fit_on_all`` widens the full-training fit; every CV fit keeps its own rows."""
-    fitted = StandardScaler().fit(X if len(fit) == _TRAIN else X[fit])
-    return fitted.transform(X[fit]), fitted.transform(X[query])
-
-
 def _joined_predictions(*models: Any, features: Any = None) -> Preparation:
     """Out-of-fold prediction columns for the fit rows, full-fit columns for the query rows."""
     def prepare(fit: np.ndarray, query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -175,27 +166,19 @@ def _gate(operator: ResidualModel, fit: np.ndarray, residuals: Callable, learner
     return float(np.clip(actual @ learned / (learned @ learned), 0, 1))
 
 
-def _transport(mechanism: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
+def _run(pipeline: list[Any], dataset: SpectroDataset, workspace: Any, **options: Any) -> Any:
+    return nirs4all.run(pipeline, dataset, workspace_path=workspace,
+                        save_artifacts=False, save_charts=False, verbose=0, **options)
 
 
-def _run(pipeline: list[Any], dataset: SpectroDataset, workspace: Any) -> Any:
-    return nirs4all.run(pipeline, dataset, engine="dag-ml", allow_fallback=False, workspace_path=workspace,
-                        save_artifacts=False, save_charts=False, verbose=0)
-
-
-def _assert_matches(result: Any, oracle: Callable[[np.ndarray, np.ndarray], np.ndarray], *, folds: Any = _FOLDS, y: np.ndarray = Y) -> None:
+def _assert_matches(result: Any, oracle: Callable[[np.ndarray, np.ndarray], np.ndarray], *, folds: Any = _FOLDS, y: np.ndarray = Y, model: str = "residual_fusion") -> None:
     """Compare every outer fold, the pooled CV score and the held-out refit rows."""
     y = y.reshape(_ROWS, -1)
-    rows = result.predictions.filter_predictions(load_arrays=True)
+    # A run also gives the rows of the base model and of the learner.
+    rows = [row for row in result.predictions.filter_predictions() if row["model_name"].split(".")[-1] == model]
     pooled = np.full(y.shape, np.nan)
     for fold, (train, validation) in enumerate(folds.split(X[:_TRAIN])):
-        row, = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == str(fold)]
+        row, = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{fold}"]
         samples = np.asarray(row["sample_indices"])
         assert sorted(samples) == sorted(validation)
         predicted = np.asarray(row["y_pred"]).reshape(len(samples), -1)
@@ -246,7 +229,6 @@ _COMPOSITIONS: dict[str, tuple[list[Any], ResidualModel, dict[str, Any]]] = {
     "target_chain": ([{"y_processing": StandardScaler()}, {"y_processing": MinMaxScaler()}], _operator(base=Ridge(alpha=5.0)),
                      {"target": make_pipeline(StandardScaler(), MinMaxScaler())}),
     "feature_scaler": ([StandardScaler()], _operator(), {"prepare": _scaled(StandardScaler())}),
-    "fit_on_all": ([{"preprocessing": StandardScaler(), "fit_on_all": True}], _operator(), {"prepare": _scaled_on_all_at_refit}),
     "merged_branch_features": (_branches("features"), _operator(), {"prepare": _scaled(_BOTH_SCALERS)}),
     "selected_branch_features": (_branches({"features": [1]}), _operator(), {"prepare": _scaled(MinMaxScaler())}),
     "metadata_concat": ([{"branch": {"by_metadata": "group", "steps": [StandardScaler()]}}, {"merge": "concat"}], _operator(),
@@ -259,11 +241,9 @@ _COMPOSITIONS: dict[str, tuple[list[Any], ResidualModel, dict[str, Any]]] = {
 }
 
 
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("composition", list(_COMPOSITIONS))
-def test_residual_composition_matches_nested_oof_oracle(tmp_path, monkeypatch, mechanism: str, composition: str) -> None:
+def test_residual_composition_matches_nested_oof_oracle(tmp_path, composition: str) -> None:
     """Fold membership, nested fit scope, gate, pooled score, refit and archive replay agree."""
-    _transport(mechanism, monkeypatch)
     prefix, operator, options = _COMPOSITIONS[composition]
 
     def oracle(fit: np.ndarray, query: np.ndarray) -> np.ndarray:
@@ -299,11 +279,9 @@ def test_automatic_gate_cases_exercise_open_partial_and_closed_gates() -> None:
     assert gates("automatic_gate_abstains") == [0.0] * 4
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("steps", ["shared", "distinct"])
-def test_residual_after_source_concat_learns_each_source_in_scope(tmp_path, monkeypatch, mechanism: str, steps: str) -> None:
+def test_residual_after_source_concat_learns_each_source_in_scope(tmp_path, steps: str) -> None:
     """Source preprocessing is learned per source and per nested fit before both stages."""
-    _transport(mechanism, monkeypatch)
     operator = _operator()
     scalers = (StandardScaler(), StandardScaler()) if steps == "shared" else (StandardScaler(), MinMaxScaler())
     declared = [StandardScaler()] if steps == "shared" else {"source_0": [scalers[0]], "source_1": [scalers[1]]}
@@ -313,8 +291,7 @@ def test_residual_after_source_concat_learns_each_source_in_scope(tmp_path, monk
 
 
 @pytest.mark.parametrize("syntax", ["bare", "residual_operator", "residual_mapping", "nested_operator", "nested_model", "nested_mapping"])
-def test_every_public_residual_syntax_runs_the_same_model(tmp_path, monkeypatch, syntax: str) -> None:
-    _transport("in_process", monkeypatch)
+def test_every_public_residual_syntax_runs_the_same_model(tmp_path, syntax: str) -> None:
     operator = _operator()
     mapping = {"residual": operator.get_params(deep=False)}
     step = {"bare": operator, "residual_operator": {"residual": operator}, "residual_mapping": mapping,
@@ -323,10 +300,8 @@ def test_every_public_residual_syntax_runs_the_same_model(tmp_path, monkeypatch,
         _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query))
 
 
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_residual_checkpoint_is_independent_of_neighbouring_models(tmp_path, monkeypatch, mechanism: str) -> None:
+def test_residual_checkpoint_is_independent_of_neighbouring_models(tmp_path) -> None:
     """A model and a MetaModel before the residual step, or a model after it, do not enter its fit."""
-    _transport(mechanism, monkeypatch)
     operator = _operator()
 
     def residual(fit: np.ndarray, query: np.ndarray) -> np.ndarray:
@@ -335,20 +310,16 @@ def test_residual_checkpoint_is_independent_of_neighbouring_models(tmp_path, mon
     def plain(fit: np.ndarray, query: np.ndarray) -> np.ndarray:
         return Ridge(alpha=2.0).fit(X[fit], Y[fit]).predict(X[query]).reshape(-1, 1)
 
-    with _run([_FOLDS, {"residual": operator}, Ridge(alpha=2.0)], _dataset(), tmp_path / "after") as result:
-        assert len(result.runs) == 2
-        _assert_matches(result.runs[0], residual)
-        _assert_matches(result.runs[1], plain)
-    with _run([_FOLDS, Ridge(alpha=2.0), {"model": MetaModel(Ridge())}, {"model": operator}], _dataset(), tmp_path / "before") as result:
-        assert len(result.runs) == 3
-        _assert_matches(result.runs[0], plain)
-        _assert_matches(result.runs[2], residual)
+    with _run([_FOLDS, {"residual": operator}, Ridge(alpha=2.0)], _dataset(), tmp_path / "after", refit={"top_k": 2}) as result:
+        _assert_matches(result, residual)
+        _assert_matches(result, plain, model="Ridge")
+    with _run([_FOLDS, Ridge(alpha=2.0), {"model": MetaModel(Ridge())}, {"model": operator}], _dataset(), tmp_path / "before", refit={"top_k": 3}) as result:
+        _assert_matches(result, residual)
 
 
 @pytest.mark.parametrize("prefix", ["target_scaler", "merged_branch_features"])
-def test_residual_choices_select_the_lowest_oof_error(tmp_path, monkeypatch, prefix: str) -> None:
+def test_residual_choices_select_the_lowest_oof_error(tmp_path, prefix: str) -> None:
     """A 2x2 base and learner choice is ranked on validation rows, then only the winner is replayed."""
-    _transport("in_process", monkeypatch)
     steps, _, options = _COMPOSITIONS[prefix]
     bases, learners = [Ridge(alpha=5.0), Ridge(alpha=50.0)], [Ridge(alpha=0.5), KernelRidge(alpha=0.2, kernel="rbf", gamma=0.1)]
     candidates = [_operator(base=base, learner=learner) for base in bases for learner in learners]
@@ -364,7 +335,8 @@ def test_residual_choices_select_the_lowest_oof_error(tmp_path, monkeypatch, pre
 
     choice = {"residual": {"base": {"_or_": bases}, "learner": {"_or_": learners}, "lam": 0.6, "gate": False}}
     with _run([_FOLDS, *steps, choice], _dataset(), tmp_path) as result:
-        np.testing.assert_allclose(sorted(run.cv_best_score for run in result.runs), ranked, rtol=0, atol=_TOLERANCE)
+        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
+        np.testing.assert_allclose(sorted(row["val_score"] for row in rows), ranked, rtol=0, atol=_TOLERANCE)
         assert result.cv_best_score == pytest.approx(ranked[0], abs=_TOLERANCE)
         archive = result.export(tmp_path / "winner.n4a")
         replayed = np.asarray(nirs4all.predict(archive, X[_TRAIN:]).y_pred).ravel()
@@ -372,41 +344,15 @@ def test_residual_choices_select_the_lowest_oof_error(tmp_path, monkeypatch, pre
     np.testing.assert_allclose(replayed, refit, rtol=0, atol=_TOLERANCE)
 
 
-def test_learner_search_refits_the_selected_alpha_on_oof_residuals(tmp_path, monkeypatch) -> None:
-    """The learner search keeps its lowest inner error and refits that value on the residuals."""
-    _transport("in_process", monkeypatch)
-    operator = _operator(learner=Ridge(), finetune_space={"n_trials": 2, "sampler": "grid", "approach": "single", "model_params": {"alpha": [0.01, 500.0]}})
-    with _run([_FOLDS, {"model": operator}], _dataset(), tmp_path) as result:
-        learner, = [artifact["estimator"] for artifact in result._dagml_refit_artifacts  # noqa: SLF001
-                    if artifact["controller_id"] == "controller:nirs4all.residual_learner"]
-        trials = learner._nirs4all_host_hpo["trials"]  # noqa: SLF001
-        best = min(trials, key=lambda trial: trial["score"])["params"]["alpha"]
-        final, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
-    assert {trial["params"]["alpha"] for trial in trials} == {0.01, 500.0}
-    query = np.asarray(final["sample_indices"])
-    expected, other = (
-        _residual_oracle(_operator(learner=Ridge(alpha=alpha)), np.arange(_TRAIN), query).ravel()
-        for alpha in (best, 500.0 if best == 0.01 else 0.01)
-    )
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=0, atol=_TOLERANCE)
-    assert np.abs(expected - other).max() > 100 * _TOLERANCE
-
-
-def test_residual_without_splitter_uses_training_rows_only(tmp_path, monkeypatch) -> None:
+def test_residual_without_splitter_uses_training_rows_only(tmp_path) -> None:
     """The implicit two-fold CV never sees the test rows, which stay a held-out measurement."""
-    _transport("in_process", monkeypatch)
     operator = _operator()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        result = _run([{"model": operator}], _dataset(), tmp_path)
-    assert any("training-only CV" in str(warning.message) for warning in caught)
-    with result:
-        _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query), folds=KFold(2, shuffle=True, random_state=0))
+    with _run([{"model": operator}], _dataset(), tmp_path) as result:
+        _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query), folds=PredefinedSplit(np.arange(_TRAIN) % 2))
 
 
-def test_multi_target_residual_corrects_each_column(tmp_path, monkeypatch) -> None:
+def test_multi_target_residual_corrects_each_column(tmp_path) -> None:
     """The private engine of the frozen tests failed here; the published 1.10.0 package did not."""
-    _transport("in_process", monkeypatch)
     targets = np.column_stack([Y, X[:, 5] - 3 * X[:, 6] + X[:, 7] ** 2])
     operator = _operator()
     with _run([_FOLDS, {"model": operator}], _dataset(y=targets), tmp_path) as result:

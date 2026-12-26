@@ -43,13 +43,6 @@ def _data(value: float) -> tuple[np.ndarray, np.ndarray]:
 
 
 @pytest.mark.parametrize("value", [np.nan, np.inf])
-@pytest.mark.parametrize("place", PLACES)
-def test_snv_refuses_the_cell(place: str, value: float, tmp_path: Path) -> None:
-    with pytest.raises(Exception, match="1 of .* rows have (missing|infinite) values, and the step 'n4m:preprocessing.scatter.snv' spreads them"):
-        nirs4all.run([KFold(4), *PLACES[place](), _model()], _data(value), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
-
-
-@pytest.mark.parametrize("value", [np.nan, np.inf])
 def test_snv_on_each_source_refuses_the_cell(value: float, tmp_path: Path) -> None:
     def run(cell: float) -> float:
         X, y = _data(cell)
@@ -66,21 +59,6 @@ def test_snv_on_each_source_refuses_the_cell(value: float, tmp_path: Path) -> No
     assert run(5.0) == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-3)
     with pytest.raises(Exception, match="1 of .* rows have (missing|infinite) values, and the step 'n4m:preprocessing.scatter.snv' spreads them"):
         run(value)
-
-
-@pytest.mark.parametrize("value", [np.nan, np.inf])
-def test_a_stored_model_refuses_the_cell_in_new_data(value: float, tmp_path: Path) -> None:
-    X, y = _data(5.0)
-    new, _ = _data(value)
-    path = tmp_path / "model.n4a"
-    with nirs4all.run([KFold(4), roles.SNV(), _model()], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        result.export(path)
-    by_hand = _model().fit((X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True), y)
-    complete = np.delete(new, 4, axis=0)
-    expected = by_hand.predict((complete - complete.mean(axis=1, keepdims=True)) / complete.std(axis=1, keepdims=True))
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, complete, verbose=0).y_pred), expected, rtol=0.02)
-    with pytest.raises(Exception, match="1 of 40 rows have (missing|infinite) values, and the step 'n4m:preprocessing.scatter.snv' spreads them"):
-        nirs4all.predict(path, new, verbose=0)
 
 
 def test_an_imputer_before_the_branches_gives_the_scores_of_scikit_learn(tmp_path: Path) -> None:

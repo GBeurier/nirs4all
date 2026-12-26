@@ -39,17 +39,6 @@ class ProcessingManager:
         """
         return len(self._processing_ids)
 
-    def get_index(self, processing_id: str) -> int | None:
-        """Get the index for a processing ID.
-
-        Args:
-            processing_id: Processing name to lookup.
-
-        Returns:
-            Index of the processing, or None if not found.
-        """
-        return self._processing_id_to_index.get(processing_id)
-
     def has_processing(self, processing_id: str) -> bool:
         """Check if a processing exists.
 

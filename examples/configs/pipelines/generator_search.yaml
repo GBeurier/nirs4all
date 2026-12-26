@@ -8,8 +8,7 @@
 # This config will generate multiple pipeline variants automatically.
 #
 # Usage:
-#   config = PipelineConfigs("generator_search.yaml", name="hyperparam_search")
-#   # config.steps will contain all generated variants
+#   nirs4all.run("examples/configs/pipelines/generator_search.yaml", dataset)
 
 pipeline:
   # Step 1: Try different preprocessing methods

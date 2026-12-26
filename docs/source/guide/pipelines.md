@@ -190,7 +190,7 @@ pipeline = [
                "params": {"n_components": {"_range_": [2, 6, 2]}}}},
 ]
 # Run against the dataset from the first Python example:
-# result = nirs4all.run(pipeline, (X, y), engine="dag-ml", refit=True)
+# result = nirs4all.run(pipeline, (X, y), refit=True)
 ```
 
 :::
@@ -359,7 +359,7 @@ pipeline = [
 
 with tempfile.TemporaryDirectory() as workspace:
     result = nirs4all.run(
-        pipeline=pipeline, dataset=dataset, engine="dag-ml", refit=True,
+        pipeline=pipeline, dataset=dataset, refit=True,
         workspace_path=workspace, save_charts=False, verbose=0,
     )
     print(result.execution_engine, result.best_rmse)
@@ -393,7 +393,7 @@ This example requires the nirs4all Python library. For R, Octave, or JavaScript,
 
 **Expected result:** the model receives 62 columns for every observation. More columns do not guarantee lower held-out error. Compare this recipe with the simpler baseline under the same validation protocol.
 
-The Python tab is self-contained; JSON/YAML describe the same recipe, with the same data generated in Python. Fully qualified class paths construct Python objects. For native R/Octave/WASM training, use the supported finite recipe in {doc}`languages` or the {doc}`native multimodal tutorial </user_guide/data/methods_multimodal_u07>`.
+The Python tab is self-contained; JSON/YAML describe the same recipe, with the same data generated in Python. Fully qualified class paths construct Python objects. For native R/Octave/WASM training, use the shared recipe in {doc}`languages`.
 
 ## 3 · Combine models by stacking
 
@@ -526,7 +526,7 @@ stacking = [
 
 with tempfile.TemporaryDirectory() as workspace:
     result = nirs4all.run(
-        pipeline=stacking, dataset=stacking_data, engine="dag-ml", refit=True,
+        pipeline=stacking, dataset=stacking_data, refit=True,
         workspace_path=workspace, save_charts=False, verbose=0,
     )
     archive = result.export(Path(workspace) / "stacked.n4a")
@@ -611,23 +611,20 @@ Use 31 spectral measurements and three laboratory markers for the same specimens
       }
     },
     {
-      "model": {
-        "class": "nirs4all.operators.models.ResidualModel",
-        "params": {
-          "base": {
-            "class": "sklearn.cross_decomposition.PLSRegression",
-            "params": {
-              "n_components": 3
-            }
-          },
-          "learner": {
-            "class": "sklearn.linear_model.Ridge",
-            "params": {
-              "alpha": 1.0
-            }
-          },
-          "gate": false
-        }
+      "residual": {
+        "base": {
+          "class": "sklearn.cross_decomposition.PLSRegression",
+          "params": {
+            "n_components": 3
+          }
+        },
+        "learner": {
+          "class": "sklearn.linear_model.Ridge",
+          "params": {
+            "alpha": 1.0
+          }
+        },
+        "gate": false
       }
     }
   ]
@@ -653,16 +650,14 @@ pipeline:
           - class: sklearn.preprocessing.StandardScaler
   - merge:
       sources: concat
-  - model:
-      class: nirs4all.operators.models.ResidualModel
-      params:
-        base:
-          class: sklearn.cross_decomposition.PLSRegression
-          params: {n_components: 3}
-        learner:
-          class: sklearn.linear_model.Ridge
-          params: {alpha: 1.0}
-        gate: false
+  - residual:
+      base:
+        class: sklearn.cross_decomposition.PLSRegression
+        params: {n_components: 3}
+      learner:
+        class: sklearn.linear_model.Ridge
+        params: {alpha: 1.0}
+      gate: false
 ```
 
 :::
@@ -671,8 +666,6 @@ pipeline:
 :sync: python
 
 ```python
-import tempfile
-from pathlib import Path
 import numpy as np
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
@@ -711,19 +704,13 @@ pipeline = [
     )},
 ]
 
-with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(
-        pipeline=pipeline, dataset=dataset, engine="dag-ml", refit=True,
-        workspace_path=workspace, save_charts=False, verbose=0,
-    )
-    archive = result.export(Path(workspace) / "multimodal-residual.n4a")
-    # Supply raw columns in the original source order; replay owns preprocessing.
-    raw_new = np.column_stack([spectra[40:], markers[40:]])
-    replay = nirs4all.predict(archive, raw_new)
-    assert len(replay.y_pred) == 8
-    assert np.isfinite(replay.y_pred).all()
-    print(result.execution_engine, result.best_rmse)
-    result.close()
+with nirs4all.run(pipeline, dataset) as result:
+    print(result.best_rmse)
+    # New rows: a dataset with the same sources.
+    new = SpectroDataset("new_rows")
+    new.add_samples([spectra[40:], markers[40:]], {"partition": "test"})
+    prediction = nirs4all.predict(result, new)
+    assert len(prediction.y_pred) == 8
 ```
 
 :::
@@ -751,11 +738,7 @@ This example requires the nirs4all Python library. For R, Octave, or JavaScript,
 
 ::::
 
-**Expected result:** the final exported predictor keeps source preprocessing, the PLS base and the Ridge correction together. Replay consumes raw source columns in their original order, and returns eight finite predictions. The two sources must describe the same observations; real files should be joined by sample IDs before loading.
-
-### Run all three advanced checkpoints
-
-Download {download}`D08 documented workflows <../../../examples/developer/01_advanced_pipelines/D08_documented_multisource_stacking.py>`. It constructs synthetic data and runs feature fusion, stacking, and multisource residual learning, including export/replay checks. The final recipe is also available as {download}`YAML <../../../examples/configs/pipelines/documented_multisource_residual.yaml>` and {download}`JSON <../../../examples/configs/pipelines/documented_multisource_residual.json>`.
+**Expected result:** the final model keeps the preparation of the sources, the PLS base and the Ridge correction together, and gives eight predictions. The two sources must describe the same observations; real files should be joined by sample IDs before loading.
 
 The examples demonstrate the data flow. They are not evidence that a more complex model improves a real spectroscopy problem. Follow {doc}`evaluation` to choose the test that answers your deployment question.
 

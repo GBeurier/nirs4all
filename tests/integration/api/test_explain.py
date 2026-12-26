@@ -151,5 +151,5 @@ def test_a_wrong_option_says_what_there_is(options: dict[str, Any], reason: str,
 
 def test_a_model_of_an_earlier_version_is_refused(tmp_path: Path) -> None:
     (tmp_path / "old.n4a").write_bytes(b"PK")
-    with pytest.raises(ValueError, match="Core did not fit this one"):
+    with pytest.raises(ValueError, match="1.11 or later"):
         explained(tmp_path / "old.n4a", spectra())

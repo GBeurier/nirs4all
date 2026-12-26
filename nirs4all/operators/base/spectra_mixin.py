@@ -2,7 +2,7 @@
 SpectraTransformerMixin base class for wavelength-aware transformations.
 
 This module provides a base class for spectral transformations that can use
-wavelength information. The controller automatically provides wavelengths
+wavelength information. A run gives wavelengths
 from the dataset when available and when the operator declares it needs them.
 """
 
@@ -29,7 +29,7 @@ class SpectraTransformerMixin(TransformerMixin, BaseEstimator):
     - ``"optional"``: use if provided, fallback to ``None`` otherwise
 
     Set ``_stateless`` to ``True`` for operators whose fit() does not learn
-    any data-dependent state.  The controller uses this flag to skip fitting
+    any data-dependent state.  A run uses this flag to skip fitting
     on cache hit without requiring a data-hash match (only chain-path match
     is needed since the fitted state is always identical regardless of
     training data).
@@ -64,7 +64,7 @@ class SpectraTransformerMixin(TransformerMixin, BaseEstimator):
 
     Notes
     -----
-    The controller detects ``SpectraTransformerMixin`` instances via:
+    A run detects ``SpectraTransformerMixin`` instances via:
 
     .. code-block:: python
 

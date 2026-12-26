@@ -78,7 +78,7 @@ def _stack(X: np.ndarray, y: np.ndarray, bases: list[Any], final: Any, fit: np.n
 
 
 def _rows(result: Any, **scope: str) -> tuple[np.ndarray, np.ndarray]:
-    row = result.predictions.filter_predictions(**scope, load_arrays=True)[-1]
+    row = result.predictions.filter_predictions(**scope)[-1]
     return np.asarray(row["sample_indices"]), np.ravel(row["y_pred"])
 
 
@@ -122,7 +122,7 @@ def test_every_model_is_a_source_of_the_final_model(tmp_path: Path, data: Any, c
     with nirs4all.run([CV, *steps, step], (X, y, {"train": N_TRAIN}), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         folds, pooled = list(CV.split(TRAIN)), np.empty(N_TRAIN)
         for index, (train, _) in enumerate(folds):
-            rows, predicted = _rows(result, partition="val", fold_id=str(index))
+            rows, predicted = _rows(result, partition="val", fold_id=f"fold{index}")
             pooled[rows] = _stack(X, y, bases, final, train, rows, _inner_folds(train), join)
             np.testing.assert_allclose(predicted, pooled[rows], rtol=0, atol=1e-5)
         rows, predicted = _rows(result, partition="test", fold_id="final")
@@ -181,7 +181,7 @@ def test_every_classifier_is_a_source_of_the_final_model(tmp_path: Path, data: A
             inner = [(rows, np.setdiff1d(train, rows)) for rows in fits if len(rows) < len(train) and np.isin(rows, train).all()]
             assert len(inner) == 2
             assert sorted(np.concatenate([held_out for _, held_out in inner])) == sorted(train)
-            rows, predicted = _rows(result, partition="val", fold_id=str(index))
+            rows, predicted = _rows(result, partition="val", fold_id=f"fold{index}")
             np.testing.assert_array_equal(predicted, _stack(X, y, bases, final, train, rows, inner, method=method))
         rows, predicted = _rows(result, partition="test", fold_id="final")
         np.testing.assert_array_equal(predicted, _stack(X, y, bases, final, TRAIN, rows, folds, method=method))

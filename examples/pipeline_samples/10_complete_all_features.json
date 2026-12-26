@@ -3,8 +3,8 @@
   "description": "Two independent protocols. SPXY splits the original samples before training-only augmentation. Three-fold stacking combines five out-of-fold predictions with 35 PCA and SVD features. Its four Ridge candidates expand the alpha range 0.1 to 1.5 in steps of 0.4. Ridge and gradient boosting each fit the same merged design.",
   "pipeline": [
     [
-      {"class": "n4m:splitters.spxy", "params": {"test_size": 0.2}},
-      {"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": [0.1, 0.9]}},
+      {"split": {"class": "n4m:splitters.spxy", "params": {"test_size": 0.2}}},
+      {"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": {"tuple": [0.1, 0.9]}}},
       {"y_processing": {"class": "sklearn.preprocessing.StandardScaler"}},
       {
         "sample_augmentation": {
@@ -20,7 +20,7 @@
       {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 5}}, "name": "PLS-SPXY-Augmented"}
     ],
     [
-      {"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": [0.1, 0.9]}},
+      {"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": {"tuple": [0.1, 0.9]}}},
       {"y_processing": {"class": "sklearn.preprocessing.StandardScaler"}},
       {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3, "shuffle": true, "random_state": 42}},
       {
@@ -49,20 +49,10 @@
               "name": "RF-MSC"
             }
           ],
-          "finetuned_path": [
+          "smooth_path": [
             {"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"window_length": 11, "polyorder": 2, "mode": "interp"}},
-            {
-              "model": {"class": "sklearn.cross_decomposition.PLSRegression"},
-              "name": "PLS-Finetuned",
-              "finetune_params": {
-                "n_trials": 5,
-                "approach": "single",
-                "eval_mode": "mean",
-                "sampler": "random",
-                "verbose": 0,
-                "model_params": {"n_components": {"type": "int", "low": 2, "high": 10}}
-              }
-            }
+            {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 4}}, "name": "PLS-4-Smooth"},
+            {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}, "name": "PLS-8-Smooth"}
           ],
           "generator_path": [
             {"class": "n4m:preprocessing.derivatives.first_derivative"},
@@ -81,9 +71,7 @@
             {"branch": 2, "select": "best", "metric": "rmse"},
             {"branch": 3, "select": {"top_k": 2}, "metric": "r2"}
           ],
-          "features": [0],
-          "output_as": "features",
-          "on_missing": "error"
+          "features": [0]
         }
       },
       {"model": {"class": "sklearn.linear_model.Ridge", "params": {"alpha": 0.5}}, "name": "Meta-Ridge-Stacked"},

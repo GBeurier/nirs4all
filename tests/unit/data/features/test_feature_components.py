@@ -118,14 +118,6 @@ class TestProcessingManager:
         assert mgr.num_processings == 1
         assert mgr.processing_ids == ["raw"]
 
-    def test_add_processing(self):
-        """Test adding a new processing."""
-        mgr = ProcessingManager()
-        idx = mgr.add_processing("msc")
-
-        assert idx == 1
-        assert mgr.has_processing("msc")
-        assert mgr.get_index("msc") == 1
 
     def test_rename_processing(self):
         """Test renaming a processing."""

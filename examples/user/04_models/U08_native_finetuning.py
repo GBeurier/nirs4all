@@ -1,35 +1,18 @@
 """
-U08 - Native Finetuning: the portable ``n4m`` optimizer
-=======================================================
+U08 - The search of n4m
+=======================
 
-Tune hyperparameters with the **native optimizer** from ``nirs4all-methods``
-(``libn4m``) instead of Optuna — by adding a single key, ``"engine": "n4m"``,
-to ``finetune_params``.
+Tune hyperparameters with the optimizer of ``n4m``, the default engine of ``finetune_params``.
 
-Why use it
-----------
-* **Portable** — the same C-ABI optimizer drives finetuning in Python, R,
-  MATLAB/Octave and WebAssembly. At a fixed ``seed`` the trial sequence is
-  identical across every binding.
-* **Same DSL** — ``model_params`` / ``train_params`` are declared exactly as
-  with the Optuna engine (see :ref:`U02_hyperparameter_tuning`); only the engine
-  changes.
-* **Rich algorithm menu** — samplers ``random, sobol, lhs, ternary, ga, pso,
-  cmaes, tpe, gp_ei`` and pruners ``median, successive_halving (asha),
-  hyperband, racing``.
+* The optimizer is the same in Python, R, Octave and the browser. A fixed ``seed`` gives the same trials in each.
+* Samplers: ``random, sobol, lhs, grid, ternary, ga, pso, cmaes, tpe, gp_ei``.
+* Pruners: ``median, successive_halving, hyperband, racing``.
 
-Optuna stays the default engine; nothing here removes it. Drop ``"engine"``
-(or set it to ``"optuna"``) to go back.
-
-The outer ``nirs4all.run`` call selects DAG-ML execution. The inner
-``finetune_params["engine"] = "n4m"`` delegates search decisions to the
-portable native optimizer.
+``"engine": "optuna"`` runs the same search with Optuna.
 
 Prerequisites
 -------------
-* Complete :ref:`U02_hyperparameter_tuning` first.
-* An up-to-date ``nirs4all-methods`` install exposing the native optimizer
-  (``python -c "from n4m.model_selection.optimizer import Optimizer"``).
+Complete :ref:`U02_hyperparameter_tuning` first.
 
 Duration: ~1 minute
 Difficulty: ★★★☆☆
@@ -47,34 +30,18 @@ import nirs4all
 parser = argparse.ArgumentParser(description="U08 Native Finetuning Example")
 parser.parse_args()
 
-# Is the native optimizer available?
-try:
-    from n4m.model_selection.optimizer import Optimizer  # noqa: F401
-    HAS_N4M = True
-except Exception:
-    HAS_N4M = False
-
 print("\n" + "=" * 60)
 print("U08 - Native Finetuning (n4m engine)")
 print("=" * 60)
 
-if not HAS_N4M:
-    print(
-        "\nThe native n4m optimizer is not available in this environment.\n"
-        "Install/upgrade nirs4all-methods, then re-run:\n"
-        "    python -c 'from n4m.model_selection.optimizer import Optimizer'\n"
-    )
-    raise SystemExit(0)
-
 # =============================================================================
-# Section 1: Switch engines with one key
+# Section 1: TPE
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 1: TPE on the native engine")
+print("Section 1: TPE")
 print("-" * 60)
 print("""
-The ONLY change vs. the Optuna tutorial is  "engine": "n4m".
-Everything else — the search-space DSL, approaches, metrics — is the same.
+A search runs in each fold, and one more chooses the parameters of the final model.
 """)
 
 result_tpe = nirs4all.run(
@@ -86,10 +53,9 @@ result_tpe = nirs4all.run(
             "model": PLSRegression(),
             "name": "PLS-n4m-TPE",
             "finetune_params": {
-                "engine": "n4m",            # <-- native optimizer (this is the whole change)
+                "engine": "n4m",
                 "n_trials": 20,
                 "sampler": "tpe",           # tree-structured Parzen estimator
-                "approach": "grouped",
                 "metric": "rmse",
                 "seed": 42,
                 "verbose": 1,
@@ -100,7 +66,6 @@ result_tpe = nirs4all.run(
         },
     ],
     dataset="sample_data/regression.yaml",
-    engine="dag-ml",
     name="n4m-TPE",
     verbose=1,
 )
@@ -128,7 +93,6 @@ result_cmaes = nirs4all.run(
                 "engine": "n4m",
                 "n_trials": 25,
                 "sampler": "cmaes",
-                "approach": "single",
                 "metric": "r2",             # maximize R2 (direction auto-inferred)
                 "seed": 42,
                 "verbose": 1,
@@ -140,7 +104,6 @@ result_cmaes = nirs4all.run(
         },
     ],
     dataset="sample_data/regression.yaml",
-    engine="dag-ml",
     name="n4m-CMAES",
     verbose=1,
 )
@@ -170,7 +133,6 @@ result_pruned = nirs4all.run(
                 "n_trials": 20,
                 "sampler": "tpe",
                 "pruner": "median",
-                "approach": "grouped",
                 "seed": 42,
                 "verbose": 1,
                 "model_params": {
@@ -180,7 +142,6 @@ result_pruned = nirs4all.run(
         },
     ],
     dataset="sample_data/regression.yaml",
-    engine="dag-ml",
     name="n4m-Pruned",
     verbose=1,
 )
@@ -213,7 +174,6 @@ result_cond = nirs4all.run(
                 "engine": "n4m",
                 "n_trials": 20,
                 "sampler": "tpe",           # tree-structured — handles conditional spaces
-                "approach": "single",
                 "metric": "rmse",
                 "seed": 42,
                 "verbose": 1,
@@ -231,63 +191,10 @@ result_cond = nirs4all.run(
         },
     ],
     dataset="sample_data/regression.yaml",
-    engine="dag-ml",
     name="n4m-Conditional",
     verbose=1,
 )
 print(f"\nBest RMSE (conditional SVR): {result_cond.best_score:.4f}")
-
-# =============================================================================
-# Section 5: Operators in the search space (choose the operator, tune each)
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 5: Operators in the search space")
-print("-" * 60)
-print("""
-Go beyond primitive hyperparameters: put the OPERATORS themselves in the search
-space. With a scikit-learn Pipeline as the model, a `{"options": {...}}`
-categorical selects which operator fills a step, and `object__attribute`
-addressing (with a `when` clause) tunes each operator's own hyperparameters
-conditionally — one joint search over structure + hyperparameters.
-""")
-
-from sklearn.pipeline import Pipeline
-
-result_ops = nirs4all.run(
-    pipeline=[
-        roles.SNV(),
-        ShuffleSplit(n_splits=3, random_state=42),
-        {
-            "model": Pipeline([("scale", StandardScaler()), ("est", PLSRegression())]),
-            "name": "Pipeline-OperatorSearch",
-            "finetune_params": {
-                "engine": "n4m",
-                "n_trials": 30,
-                "sampler": "tpe",
-                "approach": "single",
-                "metric": "rmse",
-                "seed": 42,
-                "verbose": 1,
-                "model_params": {
-                    # choose the scaler operator:
-                    "scale": {"type": "categorical",
-                              "options": {"standard": StandardScaler(), "minmax": MinMaxScaler()}},
-                    # choose the estimator operator:
-                    "est": {"type": "categorical",
-                            "options": {"pls": PLSRegression(), "ridge": Ridge()}},
-                    # tune each estimator's own params, conditionally:
-                    "est__n_components": {"type": "int", "min": 1, "max": 20, "when": {"est": "pls"}},
-                    "est__alpha": {"type": "float_log", "min": 1e-4, "max": 1e2, "when": {"est": "ridge"}},
-                },
-            },
-        },
-    ],
-    dataset="sample_data/regression.yaml",
-    engine="dag-ml",
-    name="OperatorSearch",
-    verbose=1,
-)
-print(f"\nBest RMSE (operator search): {result_ops.best_score:.4f}")
 
 # =============================================================================
 # Summary
@@ -296,16 +203,15 @@ print("\n" + "=" * 60)
 print("Summary")
 print("=" * 60)
 print("""
-Native finetuning = the Optuna DSL + one key:
+A search:
 
   {
     "model": PLSRegression(),
     "finetune_params": {
-      "engine": "n4m",                 # native libn4m optimizer (portable)
+      "engine": "n4m",                 # the default
       "n_trials": 30,
       "sampler": "tpe",                # random|sobol|lhs|ternary|ga|pso|cmaes|tpe|gp_ei
       "pruner": "median",              # none|median|successive_halving|hyperband|racing
-      "approach": "grouped",           # single|grouped
       "metric": "rmse",                # direction auto-inferred
       "seed": 42,                      # same seed -> same trials in every binding
       "model_params": {
@@ -315,9 +221,4 @@ Native finetuning = the Optuna DSL + one key:
   }
 
 Same seed + same data -> identical trial sequence in Python, R, MATLAB and WASM.
-Drop "engine" (or set "optuna") to use the Optuna engine instead.
-DAG-ML evaluates each proposal inside its own training scope.
 """)
-
-if __name__ == "__main__":
-    pass

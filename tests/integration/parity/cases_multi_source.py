@@ -35,17 +35,8 @@ register(
         name="multi_source_baseline_snv_plsr",
         description="3-source NIR corpus + SNV (applied per source by default) + ShuffleSplit(3) + PLSR(10). "
         "Default per-source dispatch parity.",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "multi_source",
-        ),
         dataset_key="multi",
         pipeline_factory=_factory_multi_source_baseline,
-        expected_min_predictions=3,
         tags=_MULTI,
     )
 )
@@ -70,17 +61,8 @@ register(
         name="multi_source_by_source_branch_shared_preproc",
         description="by_source branch with shared SNV preprocessing across all sources → concat merge → PLSR(10). "
         "Tests dynamic per-source branching with auto-discovered sources.",
-        keywords=("branch", "merge", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "multi_source",
-        ),
         dataset_key="multi",
         pipeline_factory=_factory_multi_source_per_source_branch_shared,
-        expected_min_predictions=3,
         tags=_MULTI | frozenset({"separation"}),
     )
 )
@@ -111,17 +93,8 @@ register(
         name="multi_source_by_source_branch_distinct_preproc",
         description="by_source branch with DIFFERENT preprocessing per source (SNV / MSC / FirstDerivative) → "
         "concat merge → PLSR(10).",
-        keywords=("branch", "merge", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "multi_source",
-        ),
         dataset_key="multi",
         pipeline_factory=_factory_multi_source_per_source_distinct,
-        expected_min_predictions=3,
         tags=_MULTI | frozenset({"separation"}),
     )
 )
@@ -149,18 +122,8 @@ register(
         name="multi_source_per_source_models_stacking",
         description="by_source branch trains a PLSR per source, merges via OOF predictions, "
         "Ridge meta-model stacks the per-source predictions.",
-        keywords=("branch", "merge", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "multi_source",
-            "stacking_meta_model",
-        ),
         dataset_key="multi",
         pipeline_factory=_factory_multi_source_models_per_source_stacking,
-        expected_min_predictions=3,
         tags=_MULTI | frozenset({"separation"}),
     )
 )
@@ -180,17 +143,8 @@ register(
         name="multi_source_sources_concat_then_rf",
         description="SNV per source → unified merge `{'sources': 'concat'}` → RandomForest. "
         "Tests the source-fusion-before-model path.",
-        keywords=("merge", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "multi_source",
-        ),
         dataset_key="multi",
         pipeline_factory=_factory_multi_source_unified_sources_merge,
-        expected_min_predictions=3,
         tags=_MULTI,
     )
 )

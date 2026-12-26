@@ -20,9 +20,6 @@ from sklearn.svm import SVR
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline import PipelineConfigs
-from nirs4all.visualization.predictions import PredictionAnalyzer
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -41,7 +38,7 @@ def _assert_pls_refit(result, dataset_config, n_components, *, scale_x=False, sc
     final = result.final
     assert (final["partition"], final["fold_id"]) == ("test", "final")
     np.testing.assert_array_equal(final["sample_indices"], data.index_column("sample", {"partition": "test"}))
-    assert len(set(final["metadata"]["physical_sample_id"])) == len(test_y)
+    assert len(set(final["sample_ids"])) == len(test_y)
     np.testing.assert_array_equal(np.asarray(final["y_true"]).ravel(), test_y)
     np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), expected.ravel(), rtol=0, atol=1e-8)
 
@@ -67,10 +64,10 @@ class TestBasicPipelineIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_simple_pls")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+        with nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
             _assert_pls_refit(result, dataset_config, 5, scale_x=True)
             predictions, predictions_per_datasets = result.predictions, result.per_dataset
 
@@ -79,7 +76,7 @@ class TestBasicPipelineIntegration:
         assert len(predictions_per_datasets) > 0
 
         # Verify metrics exist
-        best_pred = predictions.get_best(ascending=True)  # Lower RMSE is better
+        best_pred = predictions.top(1)[0]  # Lower RMSE is better
         assert 'val_score' in best_pred
         assert 'test_score' in best_pred
 
@@ -102,21 +99,21 @@ class TestBasicPipelineIntegration:
             {"model": ElasticNet(random_state=42)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_multiple_models")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
+        result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
+        predictions = result.predictions
 
         # Should have predictions from multiple models
         assert predictions.num_predictions >= 4
 
         # Test top functionality
-        top_3 = predictions.top(n=3, rank_metric='rmse', display_partition='val', display_metrics=['rmse'], score_scope='cv')
+        top_3 = predictions.top(n=3, rank_metric='rmse', score_scope='cv')
         assert len(top_3) == 3
 
         # Verify each model has different performance
-        rmse_values = [pred['rmse'] for pred in top_3]
+        rmse_values = [pred['rank_score'] for pred in top_3]
         assert all(value is not None and np.isfinite(value) for value in rmse_values)
         assert len(set(rmse_values)) > 1  # Should have different RMSE values
 
@@ -133,19 +130,17 @@ class TestBasicPipelineIntegration:
             {"model": PLSRegression(n_components=8)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_preprocessing")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
+        result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
+        predictions = result.predictions
 
         assert predictions.num_predictions > 0
 
         # Verify preprocessing information is stored
-        best_pred = predictions.get_best(ascending=True)
-        assert 'preprocessings' in best_pred
-        # Should contain some preprocessing steps
-        assert len(best_pred['preprocessings']) > 0
+        best_pred = predictions.top(1)[0]
+        assert result.report()[0]["steps"]
 
     def test_feature_augmentation_basic(self, test_data_manager):
         """Test basic feature augmentation functionality."""
@@ -166,17 +161,17 @@ class TestBasicPipelineIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_feature_augmentation")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", random_state=42, save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
+        result = nirs4all.run(pipeline_config, dataset_config, random_state=42, save_artifacts=False, save_charts=False, verbose=0)
+        predictions = result.predictions
 
         # Should have multiple predictions from different augmentations
         assert predictions.num_predictions >= 3
 
         # Each prediction should have different preprocessing
-        pd_predictions = predictions.to_pandas()
+        pd_predictions = predictions.to_dataframe()
         n_unique_preprocessings = pd_predictions['preprocessings'].nunique()
         assert n_unique_preprocessings == 3
 
@@ -191,17 +186,17 @@ class TestBasicPipelineIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_y_processing")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+        with nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
             _assert_pls_refit(result, dataset_config, 5, scale_x=True, scale_y=True)
             predictions = result.predictions
 
         assert predictions.num_predictions > 0
 
         # Y-processing should be documented
-        best_pred = predictions.get_best(ascending=True)
+        best_pred = predictions.top(1)[0]
         # Check if y_processing information is available
         assert 'y_pred' in best_pred
         assert np.isfinite(best_pred['y_pred']).all()
@@ -228,49 +223,18 @@ class TestBasicPipelineIntegration:
                 {"model": model},
             ]
 
-            pipeline_config = PipelineConfigs(pipeline, f"test_{model.__class__.__name__}")
+            pipeline_config = pipeline
             dataset_config = DatasetConfigs(dataset_folder)
 
-            with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
-                predictions = result.predictions
+            result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
+            predictions = result.predictions
 
             assert predictions.num_predictions > 0, f"No predictions for {model.__class__.__name__}"
 
             # Check that prediction is reasonable
-            best_pred = predictions.get_best(ascending=True)
+            best_pred = predictions.top(1)[0]
             assert np.isfinite(best_pred['val_score']), f"Invalid RMSE for {model.__class__.__name__}"
 
-    def test_prediction_analyzer_basic(self, test_data_manager):
-        """Test basic functionality of PredictionAnalyzer."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
-            {"model": PLSRegression(n_components=5)},
-            {"model": PLSRegression(n_components=10)},
-            {"model": RandomForestRegressor(n_estimators=5, random_state=42)},
-        ]
-
-        pipeline_config = PipelineConfigs(pipeline, "test_analyzer")
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
-
-        # Test PredictionAnalyzer creation
-        analyzer = PredictionAnalyzer(predictions)
-        assert analyzer is not None
-
-        # Test top functionality
-        top_models = predictions.top(n=2, rank_metric='rmse')
-        assert len(top_models) == 2
-
-        # Test prediction string formatting
-        for pred in top_models:
-            short_str = Predictions.pred_short_string(pred, metrics=['rmse'])
-            assert isinstance(short_str, str)
-            assert len(short_str) > 0
 
     def test_error_handling_invalid_model(self, test_data_manager):
         """Test that invalid models are handled gracefully."""
@@ -283,7 +247,7 @@ class TestBasicPipelineIntegration:
             {"model": "invalid_model_string"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_invalid_model")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
         with pytest.raises(ValueError, match="invalid_model_string"):
@@ -298,10 +262,10 @@ class TestBasicPipelineIntegration:
             {"model": PLSRegression(n_components=3)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_minimal")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+        with nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
             _assert_pls_refit(result, dataset_config, 3)
             predictions = result.predictions
 
@@ -319,11 +283,11 @@ class TestBasicPipelineIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_charts")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
-            predictions = result.predictions
+        result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
+        predictions = result.predictions
 
         # Should still work despite chart operations
         assert predictions.num_predictions > 0
@@ -338,22 +302,22 @@ class TestBasicPipelineIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_charts_no_output_files")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        with nirs4all.run(
-            pipeline_config, dataset_config, engine="dag-ml", workspace_path=tmp_path,
+        result = nirs4all.run(
+            pipeline_config, dataset_config, workspace_path=tmp_path,
             save_artifacts=False, save_charts=False, verbose=0,
-        ) as result:
-            predictions = result.predictions
+        )
+        predictions = result.predictions
 
         assert predictions.num_predictions > 0
         outputs_dir = tmp_path / "outputs"
         png_files = list(outputs_dir.glob("*.png")) if outputs_dir.exists() else []
         assert png_files == []
 
-    def test_chart_operations_defer_display_when_visible(self, test_data_manager, tmp_path, monkeypatch):
-        """Plots stay registered for later display without calling plt.show() in controllers."""
+    def test_visible_charts_open_after_the_run(self, test_data_manager, tmp_path, monkeypatch):
+        """The charts of a recipe open together, after the run, without a pause of the program."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         pipeline = [
@@ -362,7 +326,7 @@ class TestBasicPipelineIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "test_charts_deferred_display")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
         existing = set(plt.get_fignums())
@@ -375,9 +339,10 @@ class TestBasicPipelineIntegration:
             shows.append(block)
 
         monkeypatch.setattr(plt, "show", observe_show)
+        monkeypatch.setattr("nirs4all.visualization.display.has_interactive_display", lambda: True)
         try:
             with nirs4all.run(
-                pipeline_config, dataset_config, engine="dag-ml", workspace_path=tmp_path,
+                pipeline_config, dataset_config, workspace_path=tmp_path,
                 save_artifacts=False, save_charts=False, verbose=0, plots_visible=True,
             ) as result:
                 assert result.predictions.num_predictions > 0

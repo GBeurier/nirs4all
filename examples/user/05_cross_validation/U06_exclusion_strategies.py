@@ -36,7 +36,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.filters.native import NativeRoleFilter
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U06 Exclusion Strategies Example')
@@ -78,7 +77,6 @@ Simplest exclusion: one filter, one criterion.
 
 
 result_single = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
@@ -115,7 +113,6 @@ Use when you want to remove samples with ANY outlier characteristic.
 
 
 result_any = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Exclude if ANY filter flags the sample
         {
@@ -159,7 +156,6 @@ by MULTIPLE criteria (high confidence outliers).
 
 
 result_all = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Exclude only if ALL filters flag the sample
         {
@@ -204,7 +200,6 @@ Compare Y-based (target outliers) vs X-based (spectral outliers):
 # X-based exclusion only
 
 result_y = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
@@ -220,7 +215,6 @@ result_y = nirs4all.run(
 )
 
 result_x = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.XOutlierFilter(method="pca_leverage")},
@@ -258,10 +252,10 @@ pipeline_combined = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Tag mild Y outliers (for analysis)
-    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="mild_y_outlier")},
+    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
 
     # Tag X outliers (for analysis)
-    {"tag": NativeRoleFilter(roles.XOutlierFilter(method="pca_leverage"), tag_name="x_outlier")},
+    {"tag": roles.XOutlierFilter(method="pca_leverage")},
 
     # Exclude only extreme Y outliers
     {"exclude": roles.YOutlierFilter(method="iqr", threshold=3.0)},
@@ -272,7 +266,6 @@ pipeline_combined = [
 ]
 
 result_combined = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_combined,
     dataset="sample_data/regression.yaml",
     name="CombinedTagExclude",
@@ -293,7 +286,6 @@ print("-" * 60)
 # No exclusion baseline
 
 result_none = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         roles.SNV(),

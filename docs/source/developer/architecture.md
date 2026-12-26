@@ -1,95 +1,72 @@
-# Architecture Overview
+# Architecture
 
-The Python SDK accepts pipeline and dataset specifications, prepares requests
-for their owners, and exposes scores, predictions, and fitted state.
-
-## System Overview
+`nirs4all` is the Python binding of nirs4all Core. Core runs the recipes and keeps the results. This package reads
+Python objects, runs the operators of Python libraries, and gives the results of Core to Python programs.
 
 ```mermaid
 flowchart TD
-    A[nirs4all.run] --> B[Profile selection]
-    B --> C[General DAG request]
-    B --> D[Portable Methods request]
-    C --> E[DAG-ML execution]
-    D --> E
-    E --> F[Methods kernels or admitted host controllers]
-    E --> G[Fold, selection and REFIT evidence]
-    F --> G
-    G --> H[SDK results and profile-specific persistence]
+    A["nirs4all.run(recipe, dataset)"] --> B["nirs4all.api: recipe and dataset, written for Core"]
+    B --> C["Core: folds, variants, search, selection, final model, scores"]
+    C --> D["Methods: the n4m operators"]
+    C --> E["nirs4all.hosts: scikit-learn, PyTorch, TensorFlow, JAX, AutoGluon"]
+    C --> F["RunResult, workspace, .n4a file"]
 ```
 
-## Key Components
+## Who owns what
 
-- **Public API.** `nirs4all/api/run.py` and `api/run_selection.py` select the
-  requested or eligible profile before execution. Use
-  `nirs4all.run(pipeline, dataset, engine="dag-ml")` for the general DAG profile.
-  The portable Methods profile uses `engine="native"` and its own input and
-  archive contracts.
-- **General DAG dispatch.** `pipeline/dagml/public_batch.py` dispatches accepted
-  combinations of pipeline and dataset specifications. `run_backend.py`
-  materializes the inputs and selects a supported route through `run_paths.py`.
-  DAG-ML owns scheduling, cross-validation, selection, and full-training REFIT.
-  The SDK supplies host adapters and projects the resulting score evidence.
-- **Operators.** Methods supplies native numerical kernels. The SDK supplies
-  supported Python preprocessing and estimator adapters, including framework
-  integrations. `dagml/node_runner.py` implements Python task callbacks for
-  admitted graph nodes.
-- **Controller steps.** `StepRunner`, `StepParser`, and `ControllerRouter`
-  remain in `pipeline/steps/`. The SDK uses them in selected operations, such
-  as preparing augmentation and its preprocessing prefix. The parser
-  normalizes a step and the router chooses a registered controller. Some callers,
-  including chart projection, select their own controller for a specific task.
-- **Results and persistence.** The SDK exposes scored results through
-  `RunResult` and captured replay through `nirs4all.predict` or a loaded session.
-  Core owns the `.n4a` container and native project catalog. Storage supports
-  different profiles for Python-host state, portable Methods state, and
-  results-only history.
-
-See {doc}`../reference/public_interfaces` for the accepted inputs and operations
-of each profile.
-
-## Data Flow
-
-`SpectroDataset` carries feature sources, targets, metadata, sample identities,
-and any declared partitions or folds. The SDK adapts those inputs to the
-selected execution contract. Fold membership and predictions must stay aligned
-by identity through filtering, augmentation, and replay.
-
-Host controllers receive an `ExecutionContext` with a `DataSelector` for the
-current view, a `PipelineState` for execution state, and `StepMetadata` for
-step-local facts. Use context helpers such as `with_partition` and
-`with_metadata` when changing the view or step state. `RuntimeContext` supplies
-execution resources such as the artifact registry, artifact provider, and
-trace recorder.
-
-## Directory Structure
-
-| Area | Source |
+| Question | Owner |
 | --- | --- |
-| Public training, prediction, session and retraining | `nirs4all/api/` |
-| General DAG request preparation, execution and projection | `nirs4all/pipeline/dagml/` |
-| Pipeline declarations, serialization and controller context | `nirs4all/pipeline/config/`, including `pipeline_config.py` and `context.py` |
-| Step parsing, routing and controller implementation | `nirs4all/pipeline/steps/` and `nirs4all/controllers/` |
-| Controller result types and artifact handling | `nirs4all/pipeline/execution/result.py` and `step_artifacts.py` |
-| SDK workspaces, replay and model bundles | `nirs4all/pipeline/storage/` and `nirs4all/pipeline/bundle/` |
+| How a file becomes spectra, targets, metadata and partitions | [nirs4all-io](https://github.com/GBeurier/nirs4all-io) |
+| What a recipe means, its folds, variants, search, selection and scores | [DAG-ML](https://github.com/GBeurier/dag-ml) |
+| The numbers of the `n4m` operators | [nirs4all-methods](https://github.com/GBeurier/nirs4all-methods) |
+| Results, workspaces, `.n4a` files, charts and commands | [nirs4all-core](https://github.com/GBeurier/nirs4all-core) |
+| Operators of Python libraries, and the functions of `nirs4all` | This repository |
 
-The historical `PipelineOrchestrator`, `PipelineExecutor`, `ExecutorBuilder`
-and Python refit implementation live under `tests/` as comparison witnesses.
-`pipeline/execution/executor.py` retains the serialized `_StepArtifactValue`
-type at its original import path for readers of fitted state.
+A rule about a recipe, a fold, a score or a file belongs to its owner. This package holds no second version of it. A
+recipe that Core does not run raises `UnsupportedRecipe`, and nothing else tries it.
 
-## Extension Points
+## The modules
 
-Use the owner contract for new capabilities. An SDK controller module can
-register a host handler with `@register_controller`. Registration affects
-controller routing within the SDK. Public DAG admission follows the selected
-profile and its supported operators. Test the admitted route and its refusal
-case separately, with fold, target and fitted-state checks when the change
-affects training.
+| Module | Content |
+| --- | --- |
+| `nirs4all/api/` | `run`, `predict`, `explain`, `retrain`, `session`, `calibrate` and `robustness`. `core_run.py` writes the recipe and the dataset for Core. |
+| `nirs4all/hosts/` | One host for each library. A host fits, transforms, predicts and saves one operator when Core asks. |
+| `nirs4all/operators/` | Models, transforms, filters and splitters that only Python has. |
+| `nirs4all/data/` | `SpectroDataset` and `DatasetConfigs`. Reading goes through nirs4all-io. |
+| `nirs4all/visualization/` | `chart`, which shows the charts of Core with matplotlib, and the figures of explanations and transfer. |
+| `nirs4all/workspace/` | The Python functions over the workspaces of Core. |
+| `nirs4all/sklearn/` | A trained model as a scikit-learn estimator. |
+| `nirs4all/cli/` | The commands of Core, and the check of the installation. |
+| `nirs4all/archive_1_10/` | The reader of the `.n4a` files that version 1.10 wrote. It predicts only. |
 
-## See Also
+## Use your own operator
 
-- {doc}`pipeline_architecture` for public execution flow and controller-level examples.
-- {doc}`controllers` for the Python controller interface.
-- {doc}`outputs_vs_artifacts` for scoped persistence and developer-facing outputs.
-- {doc}`../reference/pipeline_syntax` for pipeline declarations and {doc}`../user_guide/pipelines/branching` for branching.
+A class with the interface of scikit-learn needs nothing more. Put it in a module that Python can import, and write
+it in the recipe:
+
+```python
+from sklearn.base import BaseEstimator, TransformerMixin
+
+
+class Center(TransformerMixin, BaseEstimator):
+    def fit(self, X, y=None):
+        self.mean_ = X.mean(axis=0)
+        return self
+
+    def transform(self, X):
+        return X - self.mean_
+```
+
+Core fits it in each fold, on the training rows only. A saved model holds the fitted object, and the program that
+opens the file must be able to import the class.
+
+A new library whose models do not follow scikit-learn needs a host: a class with the three methods of
+`nirs4all.hosts.HostMember`, `owns`, `reference` and `__call__`. Add it to the members of `PythonHost`.
+
+An algorithm that every language must have belongs to nirs4all-methods, and not to this package.
+
+## See also
+
+- {doc}`sdk_testing` to test a change
+- {doc}`metadata` for the columns of a dataset
+- {doc}`../reference/pipeline_syntax` for the recipe language

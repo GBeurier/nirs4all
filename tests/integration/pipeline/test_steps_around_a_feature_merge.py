@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 from sklearn.base import clone
-from sklearn.compose import TransformedTargetRegressor
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.decomposition import PCA
 from sklearn.ensemble import VotingRegressor
 from sklearn.linear_model import Lasso, Ridge
@@ -21,7 +21,6 @@ from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, QuantileTransformer, StandardScaler
 
 import nirs4all
-from nirs4all.pipeline.dagml.rt import UnsupportedShapeError
 
 pytestmark = pytest.mark.sklearn
 
@@ -32,6 +31,9 @@ UNION = make_union(StandardScaler(), PCA(3))
 WITH_ORIGINAL = {"merge": {"features": "all", "include_original": True}}
 MODELS = {"branch": [[{"model": Ridge()}], [PCA(3), {"model": Lasso(0.05)}]]}
 BOTH = VotingRegressor([("a", Ridge()), ("b", make_pipeline(PCA(3), Lasso(0.05)))])
+# After a feature augmentation, a step is fitted on each version of the 12 bands alone.
+PCA_BY_VIEW = ColumnTransformer([(str(view), PCA(3), slice(12 * view, 12 * view + 12)) for view in range(3)])
+BOTH_BY_VIEW = VotingRegressor([("a", Ridge()), ("b", make_pipeline(PCA_BY_VIEW, Lasso(0.05)))])
 
 
 def _on_transformed_target(*steps: Any) -> TransformedTargetRegressor:
@@ -47,7 +49,7 @@ CASES: dict[str, tuple[list[Any], Any]] = {
     "steps-before-a-mean": ([MinMaxScaler(), {"y_processing": StandardScaler()}, MODELS, {"merge": "mean"}],
                             TransformedTargetRegressor(make_pipeline(MinMaxScaler(), BOTH), transformer=StandardScaler())),
     "added-features-before-a-mean": ([{"feature_augmentation": [StandardScaler, MinMaxScaler], "action": "add"}, MODELS, {"merge": "mean"}],
-                                     make_pipeline(make_union(FunctionTransformer(), StandardScaler(), MinMaxScaler()), BOTH)),
+                                     make_pipeline(make_union(FunctionTransformer(), StandardScaler(), MinMaxScaler()), BOTH_BY_VIEW)),
 }
 
 
@@ -61,11 +63,11 @@ def cohort() -> tuple[np.ndarray, np.ndarray]:
 def _check(steps: list[Any], oracle: Any, cohort: tuple[np.ndarray, np.ndarray], tmp_path: Path) -> None:
     x, y = cohort
     splitter = KFold(3, shuffle=True, random_state=1)
-    with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+    with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         rows = {(row["partition"], str(row["fold_id"])): row for row in result.predictions.to_dicts()}
         archive = result.export(tmp_path / "merged.n4a")
     train = np.arange(TRAIN)
-    scopes = [("val", str(fold), fit, held_out) for fold, (fit, held_out) in enumerate(splitter.split(train))]
+    scopes = [("val", f"fold{fold}", fit, held_out) for fold, (fit, held_out) in enumerate(splitter.split(train))]
     for partition, fold, fit, query in [*scopes, ("test", "final", train, np.arange(TRAIN, TOTAL))]:
         row = rows[partition, fold]
         ids = np.asarray(row["sample_indices"])
@@ -74,7 +76,7 @@ def _check(steps: list[Any], oracle: Any, cohort: tuple[np.ndarray, np.ndarray],
         np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=5e-6)
         assert row[f"{partition}_score"] == pytest.approx(root_mean_squared_error(y[ids], expected), rel=1e-5)
     unseen = x[TRAIN:][::-1] + 0.25
-    replayed = nirs4all.predict(archive, unseen, verbose=0).y_pred
+    replayed = nirs4all.predict(archive, unseen).y_pred
     np.testing.assert_allclose(np.ravel(replayed), np.ravel(clone(oracle).fit(x[:TRAIN], y[:TRAIN]).predict(unseen)), rtol=5e-6)
 
 
@@ -97,21 +99,10 @@ def test_model_choices_after_a_feature_merge_are_applied(model: dict[str, Any], 
             pooled[held_out] = make_pipeline(clone(UNION), Ridge(alpha)).fit(x[fit], y[fit]).predict(x[held_out])
         errors[alpha] = root_mean_squared_error(y[:TRAIN], pooled)
     best = min(errors, key=errors.__getitem__)
-    with nirs4all.run([KFold(3, shuffle=True, random_state=1), BRANCHES, {"merge": "features"}, model], (x, y, {"train": TRAIN}), engine="dag-ml",
+    with nirs4all.run([KFold(3, shuffle=True, random_state=1), BRANCHES, {"merge": "features"}, model], (x, y, {"train": TRAIN}),
                       workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         final = result.final
     expected = make_pipeline(clone(UNION), Ridge(best)).fit(x[:TRAIN], y[:TRAIN]).predict(x[final["sample_indices"]])
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=5e-6)
 
 
-@pytest.mark.parametrize(("steps", "message"), [
-    ([{"branch": [[{"_or_": [PCA(1), PCA(4)]}, {"model": Ridge()}], [{"model": Lasso()}]]}, {"merge": "mean"}], "`_or_` does not run in a branch before this merge. Give one recipe"),
-    ([{"_or_": [PCA(1), PCA(4)]}, MODELS, {"merge": "mean"}], "This branch does not run with these steps. .* or choices, these recipes run"),
-    ([MODELS, {"merge": "predictions"}, StandardScaler(), {"model": Ridge()}], "these recipes run.* comes directly after it"),
-])
-def test_a_refused_merge_says_what_to_write(steps: list[Any], message: str, cohort: Any, tmp_path: Path) -> None:
-    x, y = cohort
-    with pytest.raises(UnsupportedShapeError, match=message):
-        nirs4all.run([KFold(3), *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)
-    with pytest.raises(UnsupportedShapeError, match="After a splitter"):
-        nirs4all.run([MODELS, {"merge": "mean"}], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)

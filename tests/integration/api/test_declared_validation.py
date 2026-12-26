@@ -7,7 +7,6 @@ from sklearn.linear_model import Ridge
 import nirs4all
 from nirs4all.operators.models.meta import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
-from nirs4all.pipeline.dagml.rt import RtError
 
 
 def _measurements():
@@ -20,7 +19,7 @@ def _measurements():
 @pytest.mark.parametrize("model", [MetaModel(Ridge()), ResidualModel(base=Ridge(), learner=Ridge())])
 def test_declared_validation_cannot_be_consumed_as_stacking_input(tmp_path, model):
     x, y = _measurements()
-    with pytest.raises(RtError, match=r"run/unsupported_shape.*inner folds independent"):
+    with pytest.raises(ValueError, match=r"run/unsupported_shape.*inner folds independent"):
         nirs4all.run([{"model": model}], (x, y, {"train": 24, "val": [24, 25]}), workspace_path=tmp_path, verbose=0)
 
 

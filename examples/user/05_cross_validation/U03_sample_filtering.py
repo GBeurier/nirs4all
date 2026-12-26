@@ -37,7 +37,6 @@ from sklearn.model_selection import KFold
 # NIRS4All imports
 import nirs4all
 from nirs4all.operators.filters.base import CompositeFilter
-from nirs4all.operators.filters.native import NativeRoleFilter
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Sample Filtering Example')
@@ -135,24 +134,19 @@ Exclusion happens before model training, on training data only.
 
 The ``exclude`` keyword:
   - Fits the filter on training data
-  - Marks matching samples as excluded (they won't be used for training)
-  - Creates a tag (e.g., "excluded_YOutlierFilter") for analysis
+  - Leaves the flagged samples out of the training
   - Does NOT apply during prediction (all prediction samples are used)
 """)
 
 
 result_filtered = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
-        # Show Y distribution before exclusion
+        # The distribution of the target in the dataset
         "chart_y",
-    
+
         # Apply exclusion - simple syntax with single filter
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
-    
-        # Show Y distribution after exclusion
-        "chart_y",
-    
+
         roles.SNV(),
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=5)},
@@ -183,8 +177,8 @@ With ``exclude``, you can pass a list of filters:
 """)
 
 # Create filters
-filter_iqr = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), reason="iqr")
-filter_zscore = NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0), reason="zscore")
+filter_iqr = roles.YOutlierFilter(method="iqr", threshold=1.5)
+filter_zscore = roles.YOutlierFilter(method="zscore", threshold=3.0)
 
 # Composite with "any" mode
 composite_any = CompositeFilter(
@@ -237,50 +231,10 @@ for name, filter_obj in thresholds:
     print(f"   {name:20s}: {excluded:2d} excluded ({rate:.1f}%)")
 
 # =============================================================================
-# Section 6: Visualizing Exclusions
+# Section 6: Effect on Model Performance
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 6: Visualizing Exclusions")
-print("-" * 60)
-
-print("""
-Use exclusion_chart and chart options to visualize filtered samples.
-""")
-
-pipeline_visual = [
-    # Apply exclusion
-    {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
-
-    # Exclusion chart: PCA-based visualization of excluded samples
-    {"exclusion_chart": {"color_by": "status"}},   # Color by included/excluded
-    {"exclusion_chart": {"color_by": "y"}},        # Color by target value
-
-    # Regular charts with excluded samples shown
-    {"chart_y": {"include_excluded": True}},
-    {"chart_2d": {"include_excluded": True}},
-
-    roles.SNV(),
-    KFold(n_splits=3),
-    {"model": PLSRegression(n_components=5)},
-]
-
-result_visual = nirs4all.run(
-    engine="dag-ml",
-    pipeline=pipeline_visual,
-    dataset="sample_data/regression.yaml",
-    name="VisualFilter",
-    verbose=1,
-    save_charts=args.plots or args.show,
-    plots_visible=args.show
-)
-
-print("Charts saved with --plots and shown with --show")
-
-# =============================================================================
-# Section 7: Effect on Model Performance
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 7: Effect on Model Performance")
+print("Section 6: Effect on Model Performance")
 print("-" * 60)
 
 print("""
@@ -292,7 +246,6 @@ Compare model performance with and without filtering.
 # With exclusion
 
 result_no = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
         KFold(n_splits=3),
@@ -304,7 +257,6 @@ result_no = nirs4all.run(
 )
 
 result_yes = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
         roles.SNV(),
@@ -350,16 +302,11 @@ Sample Exclusion Options:
         mode="any"  # Exclude if ANY flags
     )
 
-  VISUALIZATION:
-    {"exclusion_chart": {"color_by": "status"}}
-    {"chart_y": {"include_excluded": True}}
-
 Best Practices:
   1. Start with conservative thresholds
   2. Combine Y and X filters for thorough cleaning
-  3. Document exclusion reasons via filter's tag_name parameter
-  4. Compare model performance with/without exclusion
-  5. Use {"tag": ...} to analyze outliers without removing them
+  3. Compare model performance with/without exclusion
+  4. Use {"tag": ...} to analyze outliers without removing them
 
 Next: U04_aggregation.py - Aggregate predictions across folds
       U05_tagging_analysis.py - Tag samples without exclusion

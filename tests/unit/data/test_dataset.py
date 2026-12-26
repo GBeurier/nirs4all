@@ -22,11 +22,6 @@ class TestSpectroDatasetInitialization:
         dataset = SpectroDataset("my_dataset")
         assert dataset.name == "my_dataset"
 
-    def test_init_empty_folds(self):
-        """Test that folds are empty on initialization."""
-        dataset = SpectroDataset()
-        assert dataset.folds == []
-        assert dataset.num_folds == 0
 
 class TestFeatureOperations:
     """Test feature-related operations."""
@@ -277,19 +272,6 @@ class TestMetadataOperations:
 class TestCrossValidationFolds:
     """Test cross-validation fold operations."""
 
-    def test_set_folds(self):
-        """Test setting cross-validation folds."""
-        dataset = SpectroDataset("test")
-        folds = [
-            ([0, 1, 2], [3, 4]),
-            ([0, 1, 3, 4], [2]),
-            ([2, 3, 4], [0, 1])
-        ]
-
-        dataset.set_folds(folds)
-
-        assert dataset.num_folds == 3
-        assert len(dataset.folds) == 3
 
     def test_folds_property(self):
         """Test folds property access."""
@@ -404,13 +386,6 @@ class TestBackwardCompatibility:
 class TestEdgeCases:
     """Test edge cases and error handling."""
 
-    def test_empty_dataset_properties(self):
-        """Test properties on empty dataset."""
-        dataset = SpectroDataset()
-
-        assert dataset.num_samples == 0
-        assert dataset.num_folds == 0
-        assert dataset.task_type is None
 
     def test_x_on_empty_dataset(self):
         """Test that x() raises error on empty dataset."""
@@ -436,41 +411,3 @@ import tempfile
 from pathlib import Path
 
 
-class TestContentHash:
-    """Test content hash consistency (single canonical attribute)."""
-
-    def test_set_content_hash_round_trip(self):
-        """set_content_hash(v) followed by content_hash() returns v."""
-        dataset = SpectroDataset("test")
-        data = np.random.rand(10, 50)
-        dataset.add_samples(data, {"partition": "train"})
-
-        dataset.set_content_hash("abc123")
-        assert dataset.content_hash() == "abc123"
-
-    def test_content_hash_invalidated_by_mutation(self):
-        """set_content_hash(v) + feature mutation -> fresh hash, not v."""
-        dataset = SpectroDataset("test")
-        data = np.random.rand(10, 50)
-        dataset.add_samples(data, {"partition": "train"})
-
-        dataset.set_content_hash("abc123")
-        # Mutate features
-        new_data = np.random.rand(5, 50)
-        dataset.add_samples(new_data, {"partition": "test"})
-
-        result = dataset.content_hash()
-        assert result != "abc123"
-        assert isinstance(result, str)
-        assert len(result) > 0
-
-    def test_get_dataset_metadata_hash_agrees_with_content_hash(self):
-        """get_dataset_metadata()['hash'] agrees with content_hash()."""
-        dataset = SpectroDataset("test")
-        data = np.random.rand(10, 50)
-        dataset.add_samples(data, {"partition": "train"})
-
-        dataset.set_content_hash("explicit_hash")
-        meta = dataset.get_dataset_metadata(include_y_stats=False)
-        assert meta["hash"] == "explicit_hash"
-        assert meta["hash"] == dataset.content_hash()

@@ -2,14 +2,13 @@
 U02 - Export Bundle: Model Deployment
 ===============================================
 
-Export trained models to bundles for deployment, sharing, and archival.
-Python-host .n4a payloads require a trusted producer and remain nonportable.
+Export trained models to .n4a files for deployment, sharing, and archival.
 
 This tutorial covers:
 
-* Export to .n4a bundle format
-* Load and predict from bundles
-* Bundle inspection and metadata
+* Export a model to a .n4a file
+* Load the file and predict
+* Read what the file contains
 
 Prerequisites
 -------------
@@ -54,10 +53,10 @@ print("=" * 60)
 print("""
 Export bundles solve key deployment challenges:
 
-  📦 .n4a BUNDLE FORMAT (Core V1 host container)
-     - Self-contained prediction package
-     - Includes preprocessing + model artifacts
-     - Captures the supported fitted DAG pipeline for trusted Python-host replay
+  📦 .n4a FILE
+     - One file with the preprocessing and the model
+     - A model of nirs4all-methods needs no Python: the R and web versions of nirs4all read it
+     - A scikit-learn or torch model is stored with pickle: open only files that you trust
 
   ✨ USE CASES
      ✓ Production deployment (containers, lambda)
@@ -88,7 +87,7 @@ workspace_path = Path("workspace")
 
 print("Training pipeline...")
 result = nirs4all.run(
-    pipeline, dataset_config, name="U22_Export", engine="dag-ml",
+    pipeline, dataset_config, name="U22_Export",
     workspace_path=workspace_path, save_artifacts=True, save_charts=False, verbose=0,
 )
 
@@ -104,17 +103,10 @@ print("Section 3: Export to .n4a Bundle")
 print("-" * 60)
 
 print("""
-The .n4a Python-host profile uses Core V1 storage:
-  - manifest.json: Core inventory (nirs4all.n4a.container.v1)
-  - host/bundle_manifest.json: SDK bundle metadata
-  - pipeline.json: Pipeline configuration
-  - artifacts/: Serialized models and transformers
-
-Owner: nirs4all.python-host; required feature: nirs4all-python-host@1.
-Storage is uncompressed zip-stored.v1; there is no compress option.
-Core verifies storage; SDK semantic checks and verified private extraction
-precede trusted joblib loading. Checksums do not make pickle safe.
-Python-host payloads require the SDK.
+result.export(path) writes the final model of the run:
+  - manifest.json: the list of the members and their checksums
+  - dagml/: the recipe, the scores and the fitted state of each step
+  - host/: the Python objects, when a step comes from a Python library
 """)
 
 # Create exports directory
@@ -159,15 +151,12 @@ print("""
 Inspect bundle contents and metadata programmatically.
 """)
 
-inspection = nirs4all.inspect_n4a(bundle_path, include_host_json=True)
-print(f"Profile: {inspection['profile']}")
-for member in (*inspection["documents"], *inspection["opaque_artifacts"]):
-    print(f"  {member['member']}: {member['byte_length'] / 1024:.1f} KB")
-
-manifest = next(doc["json"] for doc in inspection["documents"] if doc["role"] == "bundle_manifest")
-print(f"Source type: {manifest['source_type']}")
-print(f"Format version: {manifest.get('bundle_format_version', 'N/A')}")
-print(f"Fitted objects: {inspection['validation']['fitted_objects']}")
+inspection = nirs4all.inspect_n4a(bundle_path)
+manifest = inspection["manifest"]
+print(f"Format: {manifest['schema']}, {inspection['receipt']['byte_length'] / 1024:.1f} KB")
+for member in manifest["members"]:
+    print(f"  {member['path'][-60:]}: {member['byte_length'] / 1024:.1f} KB")
+print(f"Operations: {', '.join(sorted({entry['operation'] for entry in manifest['entrypoints']}))}")
 
 # =============================================================================
 # Section 6: Batch Export Multiple Models
@@ -191,7 +180,6 @@ candidates = [
         [*pipeline_steps, {"model": PLSRegression(n_components=n), "name": f"PLS-{n}"}],
         dataset_config,
         name=f"U22_BatchExport_PLS_{n}",
-        engine="dag-ml",
         save_artifacts=True,
         save_charts=False,
         verbose=0,
@@ -222,18 +210,17 @@ print("=" * 60)
 print("""
 Export Bundle Workflow:
 
-  1. Train a DAG run with save_artifacts=True:
-     result = nirs4all.run(pipeline, dataset_config, engine="dag-ml",
-                           save_artifacts=True)
+  1. Train:
+     result = nirs4all.run(pipeline, dataset_config)
 
-  2. Export the captured refit predictor:
+  2. Export the final model:
      bundle = result.export("model.n4a")
 
-  3. Predict from the trusted bundle:
+  3. Predict from the file:
      prediction = nirs4all.predict(model=bundle, data=X_new)
 
-  4. Inspect the bundle's metadata:
-     inspection = nirs4all.inspect_n4a(bundle, include_host_json=True)
+  4. Read what the file contains:
+     inspection = nirs4all.inspect_n4a(bundle)
 
 Next: U03_workspace_management.py - Session and workspace handling
 """)

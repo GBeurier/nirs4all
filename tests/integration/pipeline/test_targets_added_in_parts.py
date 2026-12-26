@@ -40,8 +40,8 @@ def test_parts_give_the_run_of_one_piece(tmp_path, parts):
         dataset = _dataset(pieces)
         path = tmp_path / name
         with nirs4all.run([StratifiedKFold(3), {"model": LogisticRegression()}], dataset, verbose=0, save_charts=False, workspace_path=path) as result:
-            assert result.best["chain_id"]
-            predicted = nirs4all.predict(result.export(tmp_path / f"{name}.n4a"), dataset.x({}), verbose=0).y_pred
+            assert result.best["run_id"]
+            predicted = nirs4all.predict(result.export(tmp_path / f"{name}.n4a"), dataset.x({})).y_pred
             return dataset, result.cv_best_score, np.ravel(predicted).tolist()
 
     whole, whole_score, whole_labels = run("whole", [np.concatenate(parts)])

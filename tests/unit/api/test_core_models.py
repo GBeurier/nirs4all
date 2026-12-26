@@ -127,15 +127,23 @@ def test_names_that_the_dataset_gains_or_loses_after_the_run_do_not_hide_the_tra
     assert other["training_overlap"] != "none"
 
 
-@pytest.mark.parametrize("alphas, overlap", [([0.5], "none"), ([0.1, 1.0], "20 of 20 calibration samples were used to train or select this model")])
-def test_rows_that_only_validated_a_fold_lose_the_guarantee_when_they_chose_the_model(alphas, overlap):
-    """The final model of one holdout learns from its training rows alone. Its validation rows compare the candidates."""
+def test_rows_that_validated_a_holdout_lose_the_guarantee():
+    """The final model learns from all rows, those that the holdout kept for validation too."""
     names, split = [f"leaf {row}" for row in range(40)], ShuffleSplit(1, test_size=0.5, random_state=0)
-    result = nirs4all.run([split, {"model": {"_or_": [Ridge(alpha=alpha) for alpha in alphas]}}], {"X": X, "y": Y, "metadata": {"sample_id": names}}, save_artifacts=False)
+    result = nirs4all.run([split, Ridge(alpha=0.5)], {"X": X, "y": Y, "metadata": {"sample_id": names}}, save_artifacts=False)
     held = sorted(next(split.split(X))[1])
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    with pytest.warns(UserWarning):
         calibration = nirs4all.calibrate(result, (X[held], Y[held], [names[row] for row in held]))
-    assert calibration["training_overlap"].startswith(overlap)
-    assert (calibration["guarantee"], len(caught)) == (("active", 0) if overlap == "none" else ("invalidated", 1))
+    assert calibration["training_overlap"].startswith("20 of 20 calibration samples were used to train or select this model")
+    assert calibration["guarantee"] == "invalidated"
     assert nirs4all.calibrate(result, (X[held], Y[held], [f"new {row}" for row in held]))["training_overlap"] == "none"
+
+
+def test_a_split_by_a_column_and_a_bare_model_of_n4m_run():
+    """The column must exist. The second recipe ends with a model, though PLS can also transform."""
+    with pytest.raises(ValueError, match="no column `site`"):
+        run_on_core([[{"split": KFold(3), "group_by": "site"}, {"model": Ridge()}]], [(X, Y)])
+    bare = nirs4all.run([KFold(3), roles.PLSRegression(n_components=2)], (X, Y, PARTS), save_artifacts=False)
+    named = nirs4all.run([KFold(3), {"model": roles.PLSRegression(n_components=2)}], (X, Y, PARTS), save_artifacts=False)
+    assert isinstance(bare, RunResult)
+    assert np.isfinite(bare.best_rmse) and bare.best_rmse == named.best_rmse

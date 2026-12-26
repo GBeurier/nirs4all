@@ -6,97 +6,44 @@ import importlib
 
 import numpy as np
 import pytest
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.api.result import PredictResult
-from nirs4all.pipeline.dagml.rt import RtError
-from tests import _legacy_oracle
+from nirs4all import PredictResult
+from nirs4all.data import SpectroDataset
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError, RtError])
-def test_predict_names_a_model_file_that_does_not_exist(tmp_path, error):
+def test_predict_names_a_model_file_that_does_not_exist(tmp_path):
     missing = tmp_path / "missing.n4a"
     for model in (missing, str(missing)):
-        with pytest.raises(error, match=r"model file does not exist: .*missing\.n4a"):
+        with pytest.raises(FileNotFoundError, match=r"no model file .*missing\.n4a"):
             nirs4all.predict(model, np.zeros((2, 3)))
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError, ValueError])
-def test_explain_names_a_model_file_that_does_not_exist(tmp_path, error):
-    with pytest.raises(error, match=r"model file does not exist: .*missing\.n4a"):
+def test_explain_names_a_model_file_that_does_not_exist(tmp_path):
+    with pytest.raises(FileNotFoundError, match=r"no model file .*missing\.n4a"):
         nirs4all.explain(tmp_path / "missing.n4a", np.zeros((2, 3)), plots_visible=False)
 
 
-def test_public_predict_can_publish_workspace_prediction_evidence(monkeypatch, tmp_path) -> None:
-    """``predict(..., save_to_workspace=True)`` writes reloadable replay evidence."""
+def test_a_model_on_several_sources_predicts_a_dataset():
+    rng = np.random.default_rng(3)
+    spectra, markers = rng.normal(size=(40, 12)), rng.normal(size=(40, 3))
+    target = spectra[:, 0] + markers[:, 1]
 
-    predict_module = importlib.import_module("tests._legacy_oracle")
-    X = np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=float)
+    def dataset(rows, partition):
+        made = SpectroDataset("two_sources")
+        made.add_samples([spectra[rows], markers[rows]], {"partition": partition})
+        return made
 
-    def _fake_predict_from_model(**_kwargs):
-        return PredictResult(
-            y_pred=np.asarray([1.2, 1.8], dtype=float),
-            sample_indices=np.asarray([0, 1], dtype=np.int64),
-            model_name="PLSRegression",
-            preprocessing_steps=["SNV"],
-        )
+    training = dataset(slice(0, 30), "train")
+    training.add_targets(target[:30].reshape(-1, 1))
+    recipe = [KFold(3), {"branch": {"by_source": True, "steps": {"source_0": [StandardScaler()], "source_1": [StandardScaler()]}}}, {"merge": "concat"}, Ridge()]
+    with nirs4all.run(recipe, training, save_artifacts=False, verbose=0) as result:
+        predicted = nirs4all.predict(result, dataset(slice(30, 40), "test")).y_pred
 
-    monkeypatch.setattr(predict_module, "_predict_from_model", _fake_predict_from_model)
-
-    result = _legacy_oracle.predict(
-        model={"model_name": "PLSRegression"},
-        data={"X": X},
-        name="wheat",
-        workspace_path=tmp_path / "workspace",
-        save_to_workspace=True,
-        workspace_result_metadata={"robustness_evidence": {"predictor_bundle": "model.n4a"}},
-        engine="legacy",
-    )
-    prediction_id = result.metadata["workspace_prediction_id"]
-    restored = nirs4all.load_workspace_predict_result(tmp_path / "workspace", prediction_id)
-
-    assert result.metadata["workspace_prediction_published"] is True
-    assert result.metadata["workspace_path"] == str(tmp_path / "workspace")
-    np.testing.assert_allclose(restored.y_pred, [1.2, 1.8])
-    np.testing.assert_array_equal(restored.sample_indices, [0, 1])
-    np.testing.assert_allclose(restored.metadata["X"], X)
-    assert restored.model_name == "PLSRegression"
-    assert restored.preprocessing_steps == ["SNV"]
-    assert restored.robustness_evidence == {"predictor_bundle": "model.n4a"}
-    assert restored.metadata["result_metadata"]["publisher"] == "nirs4all.predict"
-    assert restored.spectral_replay_evidence_status["status"] == "ready_for_spectral_replay"
-
-
-def test_public_predict_workspace_metadata_is_strict_json_native(monkeypatch, tmp_path) -> None:
-    """``predict(..., save_to_workspace=True)`` rejects non-JSON-native metadata."""
-
-    predict_module = importlib.import_module("tests._legacy_oracle")
-
-    def _fake_predict_from_model(**_kwargs):
-        return PredictResult(
-            y_pred=np.asarray([1.2, 1.8], dtype=float),
-            sample_indices=np.asarray([0, 1], dtype=np.int64),
-            model_name="PLSRegression",
-        )
-
-    monkeypatch.setattr(predict_module, "_predict_from_model", _fake_predict_from_model)
-
-    for payload in ({" bad": 1}, {"bad": object()}, {"bad": float("nan")}, {"bad": (1, 2)}):
-        with pytest.raises(ValueError, match=r"save_workspace_predict_result.metadata"):
-            _legacy_oracle.predict(
-                model={"model_name": "PLSRegression"},
-                data={"X": np.asarray([[1.0], [2.0]], dtype=float)},
-                workspace_path=tmp_path / "workspace",
-                save_to_workspace=True,
-                workspace_metadata=payload,
-                engine="legacy",
-            )
-        with pytest.raises(ValueError, match=r"save_workspace_predict_result.result_metadata"):
-            _legacy_oracle.predict(
-                model={"model_name": "PLSRegression"},
-                data={"X": np.asarray([[1.0], [2.0]], dtype=float)},
-                workspace_path=tmp_path / "workspace",
-                save_to_workspace=True,
-                workspace_result_metadata=payload,
-                engine="legacy",
-            )
+    joined = np.hstack([spectra, markers])
+    expected = make_pipeline(StandardScaler(), Ridge()).fit(joined[:30], target[:30]).predict(joined[30:])
+    np.testing.assert_allclose(predicted, expected)

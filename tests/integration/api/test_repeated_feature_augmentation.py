@@ -7,8 +7,6 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
-from tests._runner_guard import forbid_pipeline_runner
-
 
 @pytest.mark.parametrize("action", ["extend", "add", "replace"])
 def test_repeated_channels_cv_and_export_match_independent_oracle(tmp_path, monkeypatch, action):
@@ -42,17 +40,15 @@ def test_repeated_channels_cv_and_export_match_independent_oracle(tmp_path, monk
         errors.extend((predicted - y[val]) ** 2)
     train_X, unseen_X = design(X, unseen)
     expected = Ridge().fit(train_X, y).predict(unseen_X)
-    forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run([
         {"feature_augmentation": [StandardScaler], "action": "extend"},
         {"feature_augmentation": [RobustScaler], "action": action},
         MinMaxScaler(), KFold(3), Ridge(),
     ], dataset, workspace_path=tmp_path / "workspace", verbose=0, save_charts=False)
     try:
-        assert result.execution_engine == "dag-ml"
         np.testing.assert_allclose(result.cv_best_score, np.sqrt(np.mean(errors)), rtol=1e-5, atol=1e-6)
         archive = result.export(tmp_path / "channels.n4a")
-        predicted = nirs4all.predict(archive, unseen, verbose=0)
+        predicted = nirs4all.predict(archive, unseen)
         np.testing.assert_allclose(np.asarray(predicted.y_pred).ravel(), expected, rtol=1e-5, atol=1e-6)
     finally:
         result.close()

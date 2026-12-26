@@ -94,22 +94,7 @@ The commands have the same words: `nirs4all workspace-runs`, `workspace-best`,
 in `nirs4all_core.native_workspace(path, operation, **fields)`, and in the function of the same name in
 the other languages.
 
-## Publish and load standalone predictions
-
-Use `nirs4all.save_workspace_predict_result(path, result, ...)` to append a
-`PredictResult` and optional row-aligned `X`, `spectra` or an IO dataset. The
-publisher checks sample identities and retains feature matrices in the typed
-attachment. Result-level robustness provenance such as a
-`predictor_bundle` locator belongs in `result_metadata`. Supplying the
-locator alone does not supply replay inputs or verify a model.
-
-Use `nirs4all.load_workspace_predict_result(path, prediction_id)` for a
-specific standalone prediction or saved evaluation. The plural loader
-`nirs4all.load_workspace_predict_results(path, dataset_name=...)` reads
-point-bearing results at one revision.
-
 ## See Also
 
-- [Workspace architecture and profiles](workspace.md)
-- [Public SDK interfaces](public_interfaces.md)
+- [Command line](cli.md)
 - [Pipeline syntax](pipeline_syntax.md)

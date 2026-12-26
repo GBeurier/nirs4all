@@ -7,7 +7,7 @@ models to new data.
 
 This tutorial covers:
 
-* Full and transfer retraining, and checking finetune support
+* Full and transfer retraining
 * Practical retraining workflows
 * When to use each mode
 
@@ -37,6 +37,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
+from nirs4all.data import DatasetConfigs
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D02 Retrain Modes Example')
@@ -58,7 +59,6 @@ nirs4all.retrain() provides different modes for model adaptation:
   ───────────┼─────────────────────────────────────────
   'full'     │ Retrain entire pipeline from scratch
   'transfer' │ Freeze preprocessing, retrain model
-  'finetune' │ Continue trained weights (unsupported)
 
 Each mode suits different scenarios.
 """)
@@ -73,7 +73,6 @@ print("-" * 60)
 
 # Train and save
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         roles.SNV(),
@@ -92,8 +91,7 @@ result = nirs4all.run(
 print(f"\nBase model trained: RMSE = {result.best_rmse:.4f}")
 
 # Export the model for retraining
-export_path = Path("exports/D02_base_model.n4a")
-export_path.parent.mkdir(parents=True, exist_ok=True)
+export_path = Path("D02_base_model.n4a")
 result.export(export_path)
 print(f"Model exported to: {export_path}")
 
@@ -117,11 +115,9 @@ Use when: Completely new dataset with different distribution.
 
 # Retrain on same data (demonstration)
 result_full = nirs4all.retrain(
-    engine="dag-ml",
     source=result.best,
     data="sample_data/regression.yaml",
-    mode='full',
-    verbose=1
+    mode='full'
 )
 
 print(f"\nFull retrain: RMSE = {result_full.best_rmse:.4f}")
@@ -145,48 +141,30 @@ Use when: New instrument, similar samples.
      Scaler, y_proc)│  learns new)
 """)
 
+X_new = DatasetConfigs("sample_data/regression.yaml").get_datasets()[0].x({"partition": "test"}, layout="2d")[:3]
+
 result_transfer = nirs4all.retrain(
-    engine="dag-ml",
     source=result.best,
     data="sample_data/regression.yaml",
     mode='transfer',
-    verbose=1
+
 )
 
-print(f"\nTransfer retrain: RMSE = {result_transfer.best_rmse:.4f}")
+print(f"\nTransfer retrain, first predictions: {nirs4all.predict(result_transfer, X_new).flatten()}")
 print("  Preprocessing frozen, only model retrained")
 
 # =============================================================================
-# Section 4: Finetune Mode
+# Section 4: Retrain from Exported Bundle
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 4: Finetune Mode")
-print("-" * 60)
-
-print("""
-Continuing from fitted weights requires a training controller that can
-resume the fitted model. The general DAG retrainer can refit a new
-estimator, so check the requested mode before opening any data.
-""")
-
-from nirs4all.api.retrain import retrain_preflight
-
-decision = retrain_preflight(mode="finetune", engine="dag-ml")
-assert not decision.executable
-print(f"Finetune unavailable: {decision.reason}")
-
-# =============================================================================
-# Section 5: Retrain from Exported Bundle
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 5: Retrain from Exported Bundle")
+print("Example 4: Retrain from Exported Bundle")
 print("-" * 60)
 
 print("""
 You can retrain from an exported .n4a bundle file:
 
     nirs4all.retrain(
-        source="exports/model.n4a",
+        source="model.n4a",
         data="new_data/",
         mode='transfer'
     )
@@ -196,21 +174,19 @@ This is useful for sharing models between teams.
 
 # Retrain from the exported bundle
 result_from_bundle = nirs4all.retrain(
-    engine="dag-ml",
     source=str(export_path),
     data="sample_data/regression.yaml",
-    mode='transfer',
-    verbose=1
+    mode='transfer'
 )
 
-print(f"\nRetrain from bundle: RMSE = {result_from_bundle.best_rmse:.4f}")
+print(f"\nRetrain from bundle, first predictions: {nirs4all.predict(result_from_bundle, X_new).flatten()}")
 print("  Loaded pipeline from .n4a bundle and retrained model")
 
 # =============================================================================
-# Section 6: Retraining Workflow
+# Section 5: Retraining Workflow
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 6: Practical Retraining Workflow")
+print("Example 5: Practical Retraining Workflow")
 print("-" * 60)
 
 print("""
@@ -229,19 +205,14 @@ print("""
      Yes
       │
       ▼
-  Need warm start? ──Yes───▶ check retrain_preflight
-      │
-      No
-      │
-      ▼
   mode='full'
 """)
 
 # =============================================================================
-# Section 7: Retraining with Different Models
+# Section 6: Retraining with Different Models
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 7: Retraining with Different Models")
+print("Example 6: Retraining with Different Models")
 print("-" * 60)
 
 print("""
@@ -262,22 +233,21 @@ Keeps preprocessing, uses different model.
 from sklearn.ensemble import RandomForestRegressor
 
 result_new_model = nirs4all.retrain(
-    engine="dag-ml",
     source=result.best,
     data="sample_data/regression.yaml",
     mode='transfer',
     new_model=RandomForestRegressor(n_estimators=50, random_state=42),
-    verbose=1
+
 )
 
-print(f"\nTransfer with RF: RMSE = {result_new_model.best_rmse:.4f}")
+print(f"\nTransfer with RF, first predictions: {nirs4all.predict(result_new_model, X_new).flatten()}")
 print("  Same preprocessing, different model")
 
 # =============================================================================
-# Section 8: Mode Comparison
+# Section 7: Mode Comparison
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 8: Mode Comparison Summary")
+print("Example 7: Mode Comparison Summary")
 print("-" * 60)
 
 print("""
@@ -288,7 +258,6 @@ print("""
 ├────────────┼─────────────┼─────────────┼────────────────────────┤
 │ full       │ Retrain     │ Retrain     │ New domain/instrument  │
 │ transfer   │ Frozen      │ Retrain     │ Same preproc works     │
-│ finetune   │ Unavailable │ Unavailable │ Check preflight        │
 └────────────┴─────────────┴─────────────┴────────────────────────┘
 """)
 
@@ -302,12 +271,11 @@ print("""
 What we learned:
 1. 'full' mode: Complete retrain from scratch
 2. 'transfer' mode: Keep preprocessing, retrain model
-3. Use preflight to detect unsupported weight continuation
-4. new_model: Replace model during retrain
+3. new_model: Replace model during retrain
 
 Key function:
     nirs4all.retrain(
-        source=result.best,  # or "exports/model.n4a"
+        source=result.best,  # or "model.n4a"
         data="new_data/",
         mode='transfer'|'full',
         new_model=...,  # Optional model replacement

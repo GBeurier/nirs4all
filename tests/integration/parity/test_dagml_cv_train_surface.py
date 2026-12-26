@@ -13,33 +13,19 @@ import nirs4all
 from nirs4all.data import SpectroDataset
 
 
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(monkeypatch, mechanism, cv_training_reference):
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
+def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(cv_training_reference):
     x, y = make_regression(n_samples=36, n_features=6, noise=0.1, random_state=42)
     pipeline = [KFold(3, shuffle=True, random_state=42), {"model": Ridge(alpha=1)}]
     common = {"refit": False, "save_artifacts": False, "save_charts": False, "verbose": 0}
     reference = cv_training_reference["regression"]
-    native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, **common)
+    native = nirs4all.run(pipeline, (x, y), **common)
     try:
-        assert native.execution_engine == "dag-ml"
         assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
 
         def rows(result):
-            table = result.predictions.to_dataframe().to_dicts()
-            return {
-                (row["fold_id"], row["partition"]): result.predictions.get_prediction_by_id(row["id"])
-                for row in table
-            }
+            return {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
 
-        expected = {(row["fold"], row["partition"]): row for row in reference["rows"]}
+        expected = {(f"fold{row['fold']}" if row["fold"].isdigit() else row["fold"], row["partition"]): row for row in reference["rows"]}
         actual = rows(native)
         assert actual.keys() == expected.keys()
         for key in expected:
@@ -55,36 +41,23 @@ def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(monkeypatch
                 if left[f"{partition}_score"] is not None:
                     assert right[f"{partition}_score"] == pytest.approx(left[f"{partition}_score"], abs=1e-5)
         assert {key for key in actual if key[1] == "train"} == {
-            ("0", "train"), ("1", "train"), ("2", "train"), ("avg", "train"), ("w_avg", "train")
+            ("fold0", "train"), ("fold1", "train"), ("fold2", "train"), ("avg", "train"), ("w_avg", "train")
         }
-        assert not any(report["partition"] == "train_pool" and report.get("fold_id") in {"avg", "w_avg"}
-                       for report in native._dagml_score_set["reports"])
     finally:
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_cv_classification_train_ensemble_uses_class_votes(monkeypatch, mechanism, cv_training_reference):
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
+def test_cv_classification_train_ensemble_uses_class_votes(cv_training_reference):
     x, y = make_classification(n_samples=36, n_features=6, n_informative=3, n_redundant=0, random_state=42)
     pipeline = [StratifiedKFold(3, shuffle=True, random_state=42), {"model": LogisticRegression(max_iter=200)}]
     common = {"refit": False, "save_artifacts": False, "save_charts": False, "verbose": 0}
     reference = cv_training_reference["classification"]
-    native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, **common)
+    native = nirs4all.run(pipeline, (x, y), **common)
     try:
         assert native.cv_best_score == pytest.approx(reference["cv_best_score"])
         for fold in ("avg", "w_avg"):
             def row(result):
-                table = result.predictions.to_dataframe().to_dicts()
-                record = next(record for record in table if record["fold_id"] == fold and record["partition"] == "train")
-                return result.predictions.get_prediction_by_id(record["id"])
+                return next(row for row in result.predictions.to_dicts() if row["fold_id"] == fold and row["partition"] == "train")
 
             expected, actual = reference["rows"][fold], row(native)
             expected_labels = dict(zip(expected["sample_indices"], np.asarray(expected["y_pred"]).ravel(), strict=True))
@@ -109,7 +82,7 @@ def test_the_training_average_of_a_base_model_holds_only_the_folds_of_the_run(ba
     dataset.add_targets(y)
     stack = [{"branch": {"by_source": True, "steps": {"source_0": [base], "source_1": [other]}}}, {"merge": "predictions"}, other]
     with nirs4all.run([folds, *stack], dataset, verbose=0, save_artifacts=False, save_charts=False) as result:
-        rows = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="train", load_arrays=True) if type(base).__name__ in row["model_name"]}
+        rows = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="train") if type(base).__name__ in row["model_name"]}
 
     x = blocks[0]
     models = [(clone(base).fit(x[train], y[train]), validation) for train, validation in folds.split(x)]

@@ -7,7 +7,7 @@ Use SHAP with NIRSPipeline for advanced model analysis.
 This tutorial covers:
 
 * SHAP with NIRSPipeline wrapper
-* Custom SHAP explainers
+* An explainer of the package shap
 * Feature importance extraction
 * Integration with sklearn tools
 
@@ -58,11 +58,9 @@ Using SHAP with NIRSPipeline gives you:
 
   🔧 DIRECT SHAP INTEGRATION
      - Use standard SHAP explainers
-     - Access underlying model
      - Custom analysis workflows
 
   📊 FLEXIBILITY
-     - Model-specific explainers
      - Custom background samples
      - Fine-grained control
 
@@ -99,7 +97,6 @@ print("-" * 60)
 # Train a model
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
         MinMaxScaler(),
@@ -193,62 +190,10 @@ else:
     print("SHAP not available - skipping example")
 
 # =============================================================================
-# Section 6: SHAP with Tree Models
+# Section 6: Feature Importance Summary
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 6: SHAP with Tree Models")
-print("-" * 60)
-
-print("""
-Tree models (Random Forest, GradientBoosting) can use
-TreeExplainer for faster SHAP computation.
-""")
-
-# Train a tree model
-
-result_tree = nirs4all.run(
-    engine="dag-ml",
-    pipeline=[
-        MinMaxScaler(),
-        ShuffleSplit(n_splits=3, test_size=0.25),
-        {"model": GradientBoostingRegressor(n_estimators=50, max_depth=5, random_state=42)}
-    ],
-    dataset="sample_data/regression.yaml",
-    name="shap_tree",
-    verbose=1,
-    save_artifacts=True,
-    plots_visible=False
-)
-
-pipe_tree = NIRSPipeline.from_result(result_tree)
-print(f"\n✓ Tree model wrapped: {pipe_tree.model_name}")
-
-if SHAP_AVAILABLE:
-    # Access underlying model for TreeExplainer
-    model = pipe_tree.model_
-
-    # Transform data first (apply preprocessing)
-    X_transformed = pipe_tree.transform(X[:100])
-
-    # Use TreeExplainer
-    print("Creating TreeExplainer...")
-    tree_explainer = shap.TreeExplainer(model)
-
-    print("Computing SHAP values...")
-    tree_shap_values = tree_explainer.shap_values(X_transformed[:10])
-
-    print(f"SHAP values shape: {tree_shap_values.shape}")
-
-    # Compare speed vs Kernel
-    print("\nTreeExplainer is much faster than KernelExplainer!")
-else:
-    print("SHAP not available - skipping example")
-
-# =============================================================================
-# Section 7: Feature Importance Summary
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 7: Feature Importance Summary")
+print("Section 6: Feature Importance Summary")
 print("-" * 60)
 
 if SHAP_AVAILABLE:
@@ -301,28 +246,13 @@ SHAP with sklearn Wrapper:
      explainer = shap.KernelExplainer(pipe.predict, background)
      shap_values = explainer.shap_values(X_test)
 
-  3. TREE EXPLAINER (tree models):
-     # Access underlying model
-     model = pipe.model_
-     X_prep = pipe.transform(X)  # Apply preprocessing
-     explainer = shap.TreeExplainer(model)
-     shap_values = explainer.shap_values(X_prep)
-
-  4. FEATURE IMPORTANCE:
+  3. FEATURE IMPORTANCE:
      importance = np.mean(np.abs(shap_values), axis=0)
      top_features = np.argsort(importance)[-10:][::-1]
 
-Explainer Types:
-  - KernelExplainer: Any model (slowest)
-  - TreeExplainer: Tree models (fastest)
-  - LinearExplainer: Linear models (fast)
-  - DeepExplainer: Neural networks
-
 Tips:
   - Use shap.kmeans() for efficient background
-  - TreeExplainer is 10-100x faster
-  - Transform data before TreeExplainer
-  - Access pipe.model_ for model-specific explainers
+  - nirs4all.explain(result, X) is faster and needs no wrapper, see U01_shap_basics.py
 
 Next: U03_feature_selection.py - Wavelength selection methods
 """)

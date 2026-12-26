@@ -87,7 +87,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 
 A row-wise transform such as SNV normalizes each spectrum using its own mean and standard deviation. A fitted transform such as column scaling, PCA, MSC with an estimated reference, or supervised wavelength selection learns information from a collection of observations. The second group must respect the fitting cohort: validation observations must not determine the statistics used to evaluate that validation fold.
 
-Engine semantics matter here. DAG-ML applies supported learned preprocessing within the training scope of each fold. The legacy sequential transformer controller fits on the current training **partition**, which can span CV folds; adding a splitter before a transformer does not automatically turn that legacy step into an sklearn fold-local pipeline. For strict CV, verify the execution lane and use the appropriate fold-scoped workflow. `fit_on_all` deliberately broadens scope and requires a justified transfer/transductive protocol.
+Each step of a recipe learns from the training rows of the fold only, wherever the splitter stands in the list. `fit_on_all` is refused.
 
 ## Choose a transform by the distortion
 
@@ -102,7 +102,7 @@ Engine semantics matter here. DAG-ML applies supported learned preprocessing wit
 
 Order changes the result: smoothing then differentiation is not generally equivalent to differentiating noisy data then smoothing. For `roles.SavitzkyGolay`, choose an odd `window_length` larger than `polyorder` and no longer than the usable spectrum. `deriv=0` smooths; `deriv=1` emphasizes slopes and band transitions. Physical derivative units also depend on sampling spacing.
 
-Resampling and feature-selection operators have specialized controllers to maintain wavelength/feature metadata. A required wavelength axis must exist in the dataset; a matrix column index is not automatically a wavelength in nm. These transforms apply to each selected source/view; source-specific recipes belong in {doc}`branch`.
+The resampler and the selection operators keep the wavelengths of the columns. A required wavelength axis must exist in the dataset; a matrix column index is not automatically a wavelength in nm. These transforms apply to each selected source/view; source-specific recipes belong in {doc}`branch`.
 
 **Worked source:** [U01 preprocessing](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U01_preprocessing_basics.py), [signal conversion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U04_signal_conversion.py). See {doc}`/reference/transforms` for the operator-by-operator parameters.
 
@@ -192,7 +192,7 @@ y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = [*pipeline, KFold(n_splits=3),
                      {"model": PLSRegression(n_components=2)}]
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

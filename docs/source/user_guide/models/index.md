@@ -1,101 +1,24 @@
 # Models
 
-This section covers model training, comparison, and optimization in NIRS4ALL.
-
 ```{toctree}
 :maxdepth: 2
 
 training
 hyperparameter_tuning
-structural_hpo
-native_tuning_conformal
 calibration_and_robustness
-native_pls_phase_controls
-native_pls_fold_hpo
-cv_weight_warm_start
 aom_models
 deep_learning
 tabpfn_nirs
 ```
 
-## Overview
-
-NIRS4ALL supports a wide range of machine learning models from different frameworks. This section covers model training workflows.
-
-::::{grid} 2
-:gutter: 3
-
-:::{grid-item-card} 🎯 Model Training
-:link: training
-:link-type: doc
-
-Train models with cross-validation and evaluate performance.
-
-+++
-{bdg-primary}`Essential`
-:::
-
-:::{grid-item-card} ⚙️ Hyperparameter Tuning
-:link: hyperparameter_tuning
-:link-type: doc
-
-Optimize models with Optuna integration and grid search.
-
-+++
-{bdg-success}`Optimization`
-:::
-
-:::{grid-item-card} Prediction Intervals and Robustness
-:link: calibration_and_robustness
-:link-type: doc
-
-Give each prediction an interval with a known coverage, and measure how the errors change when the spectra change.
-
-+++
-{bdg-success}`Reliability`
-:::
-
-:::{grid-item-card} Native Tuning
-:link: native_tuning_conformal
-:link-type: doc
-
-Search the parameters of a model with `run(tuning=...)` on rows that you give, and calibrate the best one.
-
-+++
-{bdg-info}`Experimental`
-:::
-
-:::{grid-item-card} 🧠 Deep Learning
-:link: deep_learning
-:link-type: doc
-
-Use TensorFlow, PyTorch, and JAX models in pipelines.
-
-+++
-{bdg-warning}`Neural Networks`
-:::
-
-:::{grid-item-card} AOM Models
-:link: aom_models
-:link-type: doc
-
-Learn the preprocessing with the calibration: AOM-PLS, AOM-Ridge, Blender and operator chains.
-
-+++
-{bdg-primary}`Spectroscopy`
-:::
-
-:::{grid-item-card} 🤖 TabPFN for NIRS
-:link: tabpfn_nirs
-:link-type: doc
-
-Fixed-recipe TabPFN regressor that matches per-dataset HPO without it.
-
-+++
-{bdg-info}`No HPO`
-:::
-
-::::
+| Page | Content |
+| --- | --- |
+| {doc}`training` | Train models with cross-validation, and compare them |
+| {doc}`hyperparameter_tuning` | Search the parameters of a model |
+| {doc}`calibration_and_robustness` | Prediction intervals with a known coverage, and errors when the spectra change |
+| {doc}`aom_models` | Learn the preprocessing with the calibration: AOM-PLS, AOM-Ridge and chains of operators |
+| {doc}`deep_learning` | PyTorch, TensorFlow and JAX models |
+| {doc}`tabpfn_nirs` | A TabPFN regressor with fixed settings |
 
 ## Supported Model Frameworks
 
@@ -128,11 +51,11 @@ NIRS4ALL includes specialized models optimized for spectroscopy:
 
 | Model | Description |
 |-------|-------------|
-| **AOMPLSRegressor** | Adaptive Operator-Mixture PLS — auto-selects best preprocessing from operator bank |
+| **roles.AOMPLS** | Adaptive Operator-Mixture PLS — auto-selects best preprocessing from operator bank |
 | **roles.AOMRidgeGlobal** / **roles.AOMRidgeSuperblock** | AOM-Ridge with one selected operator / with all operators |
 | **roles.AOMRidgeBlender** | Convex blend of AOM-Ridge variants |
 | **roles.AOMChainRidgePLS** | PLS-Ridge on chains of operators |
-| **POPPLSRegressor** | Per-Operator-Per-component PLS — different operator per component via PRESS |
+| **roles.POPPLS** | Per-Operator-Per-component PLS — different operator per component via PRESS |
 | **FCKPLS** | Fractional Convolution Kernel PLS |
 | **roles.PLSDA** / **roles.OPLSDA** | PLS / orthogonal PLS discriminant analysis |
 | **roles.OPLS** | Orthogonal PLS |
@@ -141,19 +64,17 @@ NIRS4ALL includes specialized models optimized for spectroscopy:
 | **roles.LWPLS** | Locally Weighted PLS |
 | **roles.SparseSIMPLS** | Sparse PLS |
 
-Import the names that start with `roles.` with `from n4m import roles`, `AOMPLSRegressor`
-and `POPPLSRegressor` from `n4m.model_selection.aom_search`, and `FCKPLS` from
+Import the names that start with `roles.` with `from n4m import roles`, and `FCKPLS` from
 `nirs4all.operators.models`. The {doc}`/reference/models` page lists their
 parameters.
 
 ```python
 from n4m import roles
-from n4m.model_selection.aom_search import AOMPLSRegressor, POPPLSRegressor
 
 # Native n4m AOM-PLS: select preprocessing and component count by CV
 pipeline = [
     KFold(n_splits=5),
-    {"model": AOMPLSRegressor(max_components=10, cv=5)}
+    {"model": roles.AOMPLS(max_components=10, cv=5)}
 ]
 
 # Native n4m AOM-Ridge Blender: convex blend of AOM-Ridge variants
@@ -165,7 +86,7 @@ pipeline = [
 # Native n4m POP-PLS: selects a different operator per component
 pipeline = [
     KFold(n_splits=5),
-    {"model": POPPLSRegressor(max_components=15, cv=5)}
+    {"model": roles.POPPLS(max_components=15, cv=5)}
 ]
 ```
 

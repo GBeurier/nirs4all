@@ -172,7 +172,7 @@ Supply **raw** measurements when the saved predictor already owns preprocessing.
 
 ## Does my model cross languages?
 
-Native numerical methods have supported portable state profiles. Host-specific Python, R or JavaScript models usually need their original libraries. Check the producer, consumer and model family in the {doc}`execution matrix </reference/multimodal_execution_matrix>`; the shared finite native recipe in {doc}`languages` is the starting example.
+Native numerical methods have supported portable state profiles. Host-specific Python, R or JavaScript models usually need their original libraries. The shared recipe in {doc}`languages` is the starting example.
 
 CPU → browser prediction, browser → CPU prediction, retraining and new calibration are separate operations. Demonstrating one does not automatically demonstrate another. Use the exact text loader for native packages in JavaScript so large signed integers are not rounded during parse/re-encoding.
 
@@ -188,8 +188,7 @@ record does not resume its browser optimizer on CPU.
 
 In the reverse direction, a supported CPU Archive V2 with C-native Methods
 state can be loaded by the browser consumer. The `methods.pls` replay profile
-also supports browser conformal calibration from real calibration inputs via
-DAG's controller replay. Calibration predicts with the frozen model and fits a
+also supports browser conformal calibration from real calibration inputs. Calibration predicts with the frozen model and fits a
 calibrator; it does not refit the predictor. Use disjoint calibration and test
 cohorts with explicit IDs. The initial browser HPO role-pipeline package and a
 CPU Archive V2 remain separate contracts.

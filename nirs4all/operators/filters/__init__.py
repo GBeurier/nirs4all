@@ -13,8 +13,6 @@ Classes:
     n4m.roles.SpectralQualityFilter: Filter samples with poor spectral quality (NaN, zeros, variance)
     n4m.roles.HighLeverageFilter: Filter high-leverage samples that may unduly influence models
     MetadataFilter: Filter samples based on metadata column values
-    FilteringReport: Comprehensive report of sample filtering operations
-    FilteringReportGenerator: Generator for creating filtering reports
 
 Example:
     >>> from n4m import roles
@@ -26,13 +24,9 @@ Example:
 
 from .base import CompositeFilter, SampleFilter
 from .metadata import MetadataFilter
-from .report import FilteringReport, FilteringReportGenerator, FilterResult
 
 __all__ = [
     "SampleFilter",
     "CompositeFilter",
     "MetadataFilter",
-    "FilteringReport",
-    "FilteringReportGenerator",
-    "FilterResult",
 ]

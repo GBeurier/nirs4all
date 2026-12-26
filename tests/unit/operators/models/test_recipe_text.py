@@ -5,7 +5,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Lasso, Ridge
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.operators.models import BranchScope, CoverageStrategy, MetaModel, StackingConfig, TestAggregation
+from nirs4all.operators.models import BranchScope, MetaModel, StackingConfig
 from nirs4all.operators.models.residual import ResidualModel
 from nirs4all.operators.models.selection import DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
 
@@ -59,23 +59,8 @@ def test_a_stack_after_a_branch_keeps_the_merge_of_the_recipe():
         MetaModel(LAST, source_models=["Ridge"]).recipe_steps(chosen, {})
 
 
-def test_the_options_that_change_the_model_of_new_samples_are_refused():
-    with pytest.raises(ValueError, match="leave test_aggregation out"):
-        MetaModel(LAST, stacking_config=StackingConfig(test_aggregation=TestAggregation.BEST_FOLD)).recipe_steps(BASES, {})
-    with pytest.warns(UserWarning, match="coverage_strategy=DROP_INCOMPLETE changes nothing"):
-        MetaModel(LAST, stacking_config=StackingConfig(coverage_strategy=CoverageStrategy.DROP_INCOMPLETE)).recipe_steps(BASES, {})
-
-
-def test_a_search_goes_to_the_learner():
-    last = merge_of(MetaModel(LAST, finetune_space={"model__alpha": [0.1, 1.0], "n_trials": 4}))[2]
-    assert last["finetune_params"]["model_params"] == {"alpha": [0.1, 1.0]}
-    assert last["finetune_params"]["n_trials"] == 4
-
-
 def test_a_residual_model_is_a_residual_step():
     base, learner = PLSRegression(1), Ridge()
     *before, step = ResidualModel(base, learner, lam=0.5, gate=False).recipe_steps(BASES, {"model": None})
     assert before == BASES
     assert step["residual"] == {"base": base, "learner": learner, "lam": 0.5, "gate": False, "rli_threshold": 0.0, "train_params": None, "name": "Residual_PLSRegression+Ridge"}
-    with pytest.raises(ValueError, match="_or_"):
-        ResidualModel(base, learner, finetune_space={"alpha": [1, 2]}).recipe_steps([], {})

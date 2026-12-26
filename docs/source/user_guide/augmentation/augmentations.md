@@ -14,7 +14,7 @@ The native role takes a `seed` and runs through Core.
 
 - Input: `X` (2D array of shape `(n_samples, n_wavelengths)`)
 - Output: `X_transformed` (same shape)
-- Wavelength handling: Wavelength-aware operators use `SpectraTransformerMixin` and receive wavelengths automatically from the controller
+- Wavelength handling: The operators of `n4m` that need the wavelengths receive those of the dataset
 - Random state: `random_state` (int or None) for reproducibility, using `numpy.random.default_rng`
 
 ### 1.2 Base class and randomness
@@ -77,9 +77,8 @@ Pipelines can then pass `is_training=True` from the training loop.
 
 ## 2. Augmentation families
 
-Use `from n4m import roles` throughout. The sample controller binds the
-input axis and seeds each draw. Augment only training rows. Use
-`variation_scope="batch"` for a shared realization where supported.
+Use `from n4m import roles` throughout. A run gives the wavelengths to the
+operator and a seed to each draw. Augment only training rows.
 
 Two random methods with the same `seed` draw the same random numbers, also when both
 keep the default seed. Give them different seeds when their effects must be
@@ -152,8 +151,7 @@ gain = roles.MagnitudeWarp(n_control_points=5, gain_lo=0.95, gain_hi=1.05, seed=
 #### 2.4.2 Band-specific perturbation
 
 `roles.BandPerturb(n_bands=3, bw_lo=5, bw_hi=20, seed=5)` applies
-local gains and offsets. Set `variation_scope="batch"` to share the
-bands and perturbations across a batch.
+local gains and offsets.
 
 ### 2.5 Resolution / smoothing jitter
 
@@ -196,29 +194,24 @@ clip = roles.LocalClip(n_regions=1, width_lo=5, width_hi=20, seed=5)
 
 ### 2.8 Mixing training samples
 
-For regression with a physically meaningful linear mixing law, use an IO
-dataset package with numeric targets. Methods applies the same beta weight
-to the pair of spectra and the pair of targets. The catalog operation appends
-children only to the current training population.
+For regression with a physically meaningful linear mixing law, a mixing method joins two training
+spectra and their two targets with the same weight:
 
 ```python
-import nirs4all
+from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
 
-step = {
-    "role": "augmenter",
-    "method_id": "augmentation.mixup.local_mixup",
-    "params": {"alpha": 0.2, "k_neighbors": 1, "seed": 3},
-    "augmentation_policy": {"sample_scope": "train_only", "feature_scope": "none"},
-}
-result = nirs4all.run({"steps": [step], "candidates": [{}]}, dataset.to_dict(), engine="native")
-for block in result.record["blocks"]:
-    print(block["parents"], block["mixing"], block["targets"])
+pipeline = [
+    {"sample_augmentation": {"transformers": [roles.LocalMixup(alpha=0.2, k_neighbors=5)], "count": 1}},
+    KFold(5),
+    PLSRegression(n_components=5),
+]
 ```
 
 Local mixup excludes the query row even if another spectrum is identical.
-Each training fold needs at least one other row. For global mixing use
-`augmentation.mixup.mixup` and omit `k_neighbors`. The ordinary
-`sample_augmentation` transformer path preserves labels and refuses both methods.
+Each training fold needs at least one other row. `roles.Mixup(alpha=0.2)` takes the
+partner among all training rows.
 
 ### 2.9 Scattering-based simulation
 
@@ -353,7 +346,6 @@ For each augmenter:
 2. **Determinism:** fixed `random_state` ⇒ identical outputs.
 3. **Amplitude sanity:** output values stay in reasonable bounds for typical NIRS ranges.
 4. **No NaN / inf:** unless explicitly requested (should not be).
-5. **Wavelength handling:** wavelength-aware operators receive wavelengths automatically from the controller via kwargs.
 
 Once implemented, add small end-to-end tests combining several augmenters in a pipeline to ensure they compose correctly.
 

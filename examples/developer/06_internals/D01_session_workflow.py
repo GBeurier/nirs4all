@@ -7,7 +7,7 @@ complex workflows, model persistence, and iterative development.
 
 This tutorial covers:
 
-* Session creation and lifecycle
+* Session creation
 * Session methods: run, predict, retrain
 * Session persistence (save/load)
 * Session introspection
@@ -19,7 +19,7 @@ Prerequisites
 
 Next Steps
 ----------
-See D02_custom_controllers for extending the controller system.
+See D04_parallel_branches to run several branches at the same time.
 
 Duration: ~5 minutes
 Difficulty: ★★★★☆
@@ -103,7 +103,7 @@ session = nirs4all.Session(
 
 print(f"\nSession created: {session.name}")
 print(f"  Pipeline steps: {len(session.pipeline) if session.pipeline else 0}")
-print(f"  Status: {session.status}")
+print(f"  Is trained: {session.is_trained}")
 
 # =============================================================================
 # Section 2: Running a Session
@@ -119,14 +119,13 @@ Run the session to train the pipeline:
 """)
 
 result = session.run(
-    engine="dag-ml",
     dataset="sample_data/regression.yaml",
     save_charts=args.plots or args.show,
     plots_visible=args.show
 )
 
 print("\nSession run complete")
-print(f"  Status: {session.status}")
+print(f"  Is trained: {session.is_trained}")
 print(f"  Predictions: {result.num_predictions}")
 print(f"  Best RMSE: {result.best_rmse:.4f}")
 
@@ -147,10 +146,7 @@ before passing data to the model.
 """)
 
 # Predict on new data (using same dataset for demo)
-predictions = session.predict(
-    engine="dag-ml",
-    dataset="sample_data/regression.yaml"
-)
+predictions = session.predict("sample_data/regression.yaml")
 
 print("\nPredictions on new data:")
 print(f"  Model: {predictions.model_name}")
@@ -166,18 +162,16 @@ print("-" * 60)
 print("""
 Inspect session state:
 
-    session.status        # 'initialized', 'trained', 'error'
     session.pipeline      # Pipeline definition
     session.is_trained    # Whether training completed
-    session.history       # Run history
+    session.model         # The trained model
 """)
 
 print("\nSession introspection:")
 print(f"  Name: {session.name}")
-print(f"  Status: {session.status}")
 print(f"  Pipeline steps: {len(session.pipeline) if session.pipeline else 0}")
 print(f"  Is trained: {session.is_trained}")
-print(f"  History entries: {len(session.history)}")
+print(f"  Model: {type(session.model).__name__}")
 
 # =============================================================================
 # Section 5: Saving a Session
@@ -222,7 +216,6 @@ Load a saved session:
 loaded_session = nirs4all.load_session(str(save_path))
 
 print(f"\nSession loaded: {loaded_session.name}")
-print(f"  Status: {loaded_session.status}")
 print(f"  Is trained: {loaded_session.is_trained}")
 
 # =============================================================================
@@ -235,20 +228,14 @@ print("-" * 60)
 print("""
 Retrain a session on new data:
 
-    result = session.retrain(
-        dataset=new_dataset,
-        mode='transfer'  # or 'full', 'finetune'
-    )
+    result = session.retrain(new_dataset)
+
+With mode="transfer", the fitted preprocessing stays and only the model learns again.
 """)
 
-retrain_result = session.retrain(
-    engine="dag-ml",
-    dataset="sample_data/regression.yaml",
-    mode='transfer'
-)
+retrain_result = session.retrain("sample_data/regression.yaml")
 
 print("\nSession retrained:")
-print("  Mode: transfer")
 print(f"  Predictions: {retrain_result.num_predictions}")
 print(f"  Best RMSE: {retrain_result.best_rmse:.4f}")
 
@@ -256,29 +243,27 @@ print(f"  Best RMSE: {retrain_result.best_rmse:.4f}")
 # Section 8: Context Manager Usage
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 8: Context Manager for Resource Sharing")
+print("Example 8: Options Shared by Several Runs")
 print("-" * 60)
 
 print("""
-Use session as context manager for multiple runs:
+A session without a pipeline gives its options to several runs:
 
     with nirs4all.session(verbose=1, save_artifacts=True) as s:
         r1 = nirs4all.run(pipeline1, data, session=s)
         r2 = nirs4all.run(pipeline2, data, session=s)
-        # Both share the same runner and workspace
+        # Both runs use the options of the session
 """)
 
 with nirs4all.session(verbose=0, save_artifacts=False) as s:
-    # Multiple runs share the same runner
+    # The runs share the options of the session
     r1 = nirs4all.run(
-        engine="dag-ml",
         pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=2, random_state=42),
                   PLSRegression(n_components=5)],
         dataset="sample_data/regression.yaml",
         session=s
     )
     r2 = nirs4all.run(
-        engine="dag-ml",
         pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=2, random_state=42),
                   PLSRegression(n_components=10)],
         dataset="sample_data/regression.yaml",
@@ -289,37 +274,6 @@ with nirs4all.session(verbose=0, save_artifacts=False) as s:
     print(f"  PLS(10): RMSE = {r2.best_rmse:.4f}")
 
 # =============================================================================
-# Section 9: Session Lifecycle
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 9: Session Lifecycle")
-print("-" * 60)
-
-print("""
-📋 Session Lifecycle:
-
-    ┌─────────────┐
-    │ initialized │ ← session = nirs4all.Session(pipeline=...)
-    └──────┬──────┘
-           │ session.run(dataset)
-           ▼
-    ┌─────────────┐
-    │   trained   │ ← Ready for predict/retrain/save
-    └──────┬──────┘
-           │ session.save() / session.retrain()
-           ▼
-    ┌─────────────┐
-    │   saved/    │
-    │  updated    │
-    └─────────────┘
-
-Methods available by state:
-  initialized: run()
-  trained: predict(), retrain(), save(), run()
-  loaded: predict(), retrain(), save(), run()
-""")
-
-# =============================================================================
 # Summary
 # =============================================================================
 print("\n" + "=" * 60)
@@ -327,12 +281,12 @@ print("Summary")
 print("=" * 60)
 print("""
 What we learned:
-1. nirs4all.Session() creates stateful pipeline manager
+1. nirs4all.Session() keeps a pipeline and its trained model
 2. session.run() trains the pipeline
 3. session.predict() makes predictions
 4. session.save()/load_session() for persistence
 5. session.retrain() for model updates
-6. Context manager for resource sharing
+6. A session gives its options to several runs
 
 Key methods:
     session = nirs4all.Session(pipeline=..., name="...")
@@ -340,13 +294,13 @@ Key methods:
     predictions = session.predict(new_data)
     session.save("model.n4a")
     session = nirs4all.load_session("model.n4a")
-    session.retrain(new_data, mode='transfer')
+    session.retrain(new_data)
 
 Session vs Functional API:
 - Use Session for: persistence, iterative work, production
 - Use run() for: quick experiments, one-off analysis
 
-Next: D02_custom_controllers.py - Extending the controller system
+Next: D04_parallel_branches.py - Several branches at the same time
 """)
 
 if args.show:

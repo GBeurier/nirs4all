@@ -1,4 +1,4 @@
-"""Native workspace reports preserve both sample and experimental-unit measurements."""
+"""The scores of a run count each experimental unit once, and its rows keep each scan."""
 
 import numpy as np
 import pytest
@@ -144,21 +144,19 @@ def test_validation_and_test_scores_count_each_unit_once(tmp_path, task_type):
         best = result.best
         assert (best["partition"], len(best["y_pred"])) == ("test", list(cohort.partitions).count("test"))
         test = _unit_scores(best, unit_of)
-        refit, = result.models.values()
-        assert [result.best_score, result.final_score, refit["final_score"], best["test_score"]] == pytest.approx([test[metric]] * 4, abs=1e-10)
+        assert [result.best_score, result.final_score, best["test_score"]] == pytest.approx([test[metric]] * 3, abs=1e-10)
         for name, value in test.items():
             assert getattr(result, f"best_{name}", value) == pytest.approx(value, abs=1e-10)
         if task_type == "regression":
             assert abs(np.sqrt(np.mean((np.subtract(best["y_true"], best["y_pred"])) ** 2)) - test[metric]) > 0.02
-        validation = _unit_scores(result.cv_best, unit_of)[metric]
-        assert [result.cv_best_score, refit["cv_score"]] == pytest.approx([validation] * 2, abs=1e-10)
+        assert result.cv_best_score == pytest.approx(_unit_scores(result.cv_best, unit_of)[metric], abs=1e-10)
 
 
 def test_without_a_test_set_only_the_validation_has_a_unit_score(tmp_path):
     cohort = _shuffled_cohort("regression", first_test_unit=36)
     unit_of = dict(zip(cohort.sample_ids, cohort.independent_unit_ids, strict=True))
     with nirs4all.run(
-        [GroupKFold(3), {"model": MultimodalRegressor({"nir": StandardScaler()}, Ridge())}], cohort, engine="dag-ml",
+        [GroupKFold(3), {"model": MultimodalRegressor({"nir": StandardScaler()}, Ridge())}], cohort,
         save_charts=False, verbose=0, random_state=1, workspace_path=tmp_path,
     ) as result:
         assert result.cv_best_score == pytest.approx(_unit_scores(result.cv_best, unit_of)["rmse"], abs=1e-10)
@@ -177,7 +175,7 @@ def test_a_test_unit_without_truth_is_left_out_of_the_unit_score(tmp_path):
         independent_unit_ids=cohort.independent_unit_ids, repetition_ids=cohort.repetition_ids,
     )
     with nirs4all.run(
-        [GroupKFold(3), {"model": MultimodalRegressor({"nir": StandardScaler()}, Ridge())}], hidden, engine="dag-ml",
+        [GroupKFold(3), {"model": MultimodalRegressor({"nir": StandardScaler()}, Ridge())}], hidden,
         save_charts=False, verbose=0, random_state=1, workspace_path=tmp_path,
     ) as result:
         row, score = result.best, result.best_score

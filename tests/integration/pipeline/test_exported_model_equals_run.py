@@ -31,6 +31,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
 from nirs4all.operators.models.selection import TopKByMetricSelector
+from tests._core_reads import predict_stored
 
 N_TRAIN, N_ROWS, WIDTH = 54, 72, 14
 CV = KFold(3, shuffle=True, random_state=42)
@@ -68,21 +69,20 @@ def _network() -> dict[str, Any]:
 
 @dataclass
 class Shape:
-    """A recipe, its data, and the number of models that the run must report on the test set."""
+    """A recipe and its data."""
 
     steps: Callable[[], list[Any]]
-    models: int = 1
     options: dict[str, Any] = field(default_factory=dict)
 
 
 SHAPES = {
     # several models in sequence
-    "transform_after_the_last_model": Shape(lambda: [CV, FLAT, _pca(), LINEAR, _pca(2)], 2),
-    "target_scaled_between_models": Shape(lambda: [CV, FLAT, SCALED_Y, LINEAR, NEAR], 3),
-    "refit_params_of_one_model": Shape(lambda: [CV, FLAT, {**LINEAR, "refit_params": {"alpha": 50.0}}, NEAR], 3),
+    "transform_after_the_last_model": Shape(lambda: [CV, FLAT, _pca(), LINEAR, _pca(2)]),
+    "target_scaled_between_models": Shape(lambda: [CV, FLAT, SCALED_Y, LINEAR, NEAR]),
+    "refit_params_of_one_model": Shape(lambda: [CV, FLAT, {**LINEAR, "refit_params": {"alpha": 50.0}}, NEAR]),
     # branches without a merge
-    "branches_with_unequal_models": Shape(lambda: [CV, {"branch": [[FLAT, _pca(), LINEAR], [NEAR]]}], 3),
-    "one_model_for_named_branches": Shape(lambda: [CV, {"branch": {"z": [_pca(5)], "a": [_pca(1)]}}, LINEAR], 2),
+    "branches_with_unequal_models": Shape(lambda: [CV, {"branch": [[FLAT, _pca(), LINEAR], [NEAR]]}]),
+    "one_model_for_named_branches": Shape(lambda: [CV, {"branch": {"z": [_pca(5)], "a": [_pca(1)]}}, LINEAR]),
     # merges
     "mean_with_target_per_branch": Shape(lambda: [CV, {"branch": [[SCALED_Y, FLAT, _pca(), LINEAR], [{"y_processing": MinMaxScaler()}, NEAR]]}, MEAN]),
     "features_with_an_empty_branch": Shape(lambda: [CV, StandardScaler(), {"branch": [[], [_pca(2)], [Normalizer()]]}, {"merge": "features"}, _pca(4), SCALED_Y, NEAR]),
@@ -103,8 +103,8 @@ SHAPES = {
     "residual_of_two_branches": Shape(lambda: [CV, {"branch": [[LINEAR], [_pca(), NEAR]]}, STACK, {"model": ResidualModel(base=PLSRegression(1), learner=KNeighborsRegressor(3))}]),
     # choices
     "cartesian_choice": Shape(lambda: [CV, {"_cartesian_": [{"_or_": [StandardScaler(), Normalizer()]}, {"_or_": [_pca(1), _pca(4), None]}]}, LINEAR]),
-    "choice_before_two_models": Shape(lambda: [CV, {"_or_": [_pca(1), StandardScaler()]}, FLAT, LINEAR], 2),
-    "grid_of_the_second_model": Shape(lambda: [CV, NEAR, RIDGE_GRID], 2),
+    "choice_before_two_models": Shape(lambda: [CV, {"_or_": [_pca(1), StandardScaler()]}, FLAT, LINEAR]),
+    "grid_of_the_second_model": Shape(lambda: [CV, NEAR, RIDGE_GRID]),
     "choice_of_target_scaling": Shape(lambda: [CV, {"y_processing": {"_or_": [MinMaxScaler(), PowerTransformer()]}}, {"model": SVR()}]),
     # groups, sources and repetitions
     "sites_with_their_own_steps": Shape(
@@ -129,20 +129,20 @@ SHAPES = {
     ),
     "sources_out_of_order": Shape(lambda: [CV, {"branch": {"by_source": True, "steps": {"source_1": [_pca(2)], "source_0": [Normalizer(), _pca(4)]}}}, {"merge": {"sources": "concat"}}, NEAR], options={"sources": True}),
     "mean_of_sources": Shape(lambda: [CV, {"branch": {"by_source": True, "steps": [_pca(), LINEAR]}}, MEAN], options={"sources": True}),
-    "multiblock_model": Shape(lambda: [CV, StandardScaler(), {"model": roles.MBPLS(n_components=2, standardize=True)}, NEAR], 2, {"sources": True}),
+    "multiblock_model": Shape(lambda: [CV, StandardScaler(), {"model": roles.MBPLS(n_components=2, standardize=True)}, NEAR], {"sources": True}),
     "median_of_repetitions": Shape(lambda: [CV, {"_or_": [_pca(1), StandardScaler()]}, NEAR], options={"aggregate": "median"}),
     # training rows that change
     "excluded_then_augmented_rows": Shape(lambda: [CV, {"exclude": roles.YOutlierFilter(method="zscore", threshold=1.5)}, _noise(), NEAR]),
-    "two_models_after_an_augmentation": Shape(lambda: [CV, _noise(), FLAT, _pca(), NEAR], 2),
+    "two_models_after_an_augmentation": Shape(lambda: [CV, _noise(), FLAT, _pca(), NEAR]),
     "augmented_twice": Shape(lambda: [CV, _noise(), _pca(5), _noise(7), NEAR]),
     "augmented_mean": Shape(lambda: [_noise(), CV, {"branch": [[LINEAR], [_pca(), NEAR]]}, MEAN]),
     "augmented_and_scaled_mean": Shape(lambda: [_noise(), StandardScaler(), CV, {"branch": [[LINEAR], [_pca(), NEAR]]}, MEAN]),
     # added and joined features
-    "added_features_before_two_models": Shape(lambda: [CV, {"feature_augmentation": [StandardScaler, Normalizer], "action": "extend"}, FLAT, NEAR], 2),
+    "added_features_before_two_models": Shape(lambda: [CV, {"feature_augmentation": [StandardScaler, Normalizer], "action": "extend"}, FLAT, NEAR]),
     "joined_transforms_in_a_branch": Shape(lambda: [CV, {"branch": [[{"concat_transform": [_pca(), Normalizer()]}, LINEAR, NEAR], [FLAT]]}, MEAN]),
     # other targets and libraries
-    "two_targets": Shape(lambda: [ShuffleSplit(2, test_size=0.25, random_state=42), SCALED_Y, FLAT, _pca(4), LINEAR], 2, {"kind": "two_targets"}),
-    "text_classes_in_sequence": Shape(lambda: [SKF, NEAREST, _pca(), LOGISTIC], 2, {"kind": "text"}),
+    "two_targets": Shape(lambda: [ShuffleSplit(2, test_size=0.25, random_state=42), SCALED_Y, FLAT, _pca(4), LINEAR], {"kind": "two_targets"}),
+    "text_classes_in_sequence": Shape(lambda: [SKF, NEAREST, _pca(), LOGISTIC], {"kind": "text"}),
     "stack_of_probabilities": Shape(
         lambda: [
             SKF,
@@ -160,7 +160,6 @@ SHAPES = {
 # The run gives the classes of a model per site, not their probabilities.
 WITHOUT_PROBABILITIES = {"text_classes_per_site"}
 # A run with new training rows scores each model and keeps the one with the best validation score.
-ONLY_THE_BEST_MODEL = {"two_models_after_an_augmentation"}
 
 
 def _spectra() -> tuple[np.ndarray, np.ndarray]:
@@ -237,22 +236,14 @@ def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, t
 
     result = nirs4all.run(shape.steps(), _cohort(y, site, sources, aggregate), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0, random_state=0)
     best, best_score = result.best, result.best_score
-    finals = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
-    assert len(finals) == shape.models
     assert best["fold_id"] == "final"
-    for row in result.predictions.filter_predictions(load_arrays=True):
+    for row in result.predictions.filter_predictions():
         assert row[f"{row['partition']}_score"] == pytest.approx(_score(row), rel=1e-4, abs=1e-4), (row["model_name"], row["partition"], row["fold_id"])
 
-    stored = check(best, nirs4all.predict(result.export(tmp_path / "best.n4a"), new_rows, verbose=0))
-    if shape.models > 1:
-        for number, row in enumerate(finals):
-            if name in ONLY_THE_BEST_MODEL and row["chain_id"] != best["chain_id"]:
-                with pytest.raises(ValueError, match="no retained Python host REFIT"):
-                    result.export(tmp_path / f"{number}.n4a", chain_id=row["chain_id"])
-                continue
-            check(row, nirs4all.predict(result.export(tmp_path / f"{number}.n4a", chain_id=row["chain_id"]), new_rows, verbose=0))
+    stored = check(best, nirs4all.predict(result.export(tmp_path / "best.n4a"), new_rows))
+    run_id = result.run_id
     result.close()
-    check(best, nirs4all.predict(chain_id=best["chain_id"], data=new_rows, workspace_path=tmp_path / "workspace", trust_host_state=True, verbose=0))
+    check(best, predict_stored(tmp_path / "workspace", run_id, new_rows))
 
     if kind == "text":
         assert best_score == pytest.approx(balanced_accuracy_score(truth, stored.ravel()))

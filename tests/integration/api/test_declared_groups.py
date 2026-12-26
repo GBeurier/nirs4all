@@ -48,11 +48,11 @@ def test_branches_keep_a_declared_group_whole(tmp_path: Path, steps: list[Any]) 
         folder.mkdir()
         recipe = [{"split": KFold(4, shuffle=True, random_state=1), **split}, *steps]
         with nirs4all.run(recipe, _data(folder, declared), workspace_path=folder / "workspace", save_charts=False, verbose=0) as result:
-            rows = result.predictions.filter_predictions(load_arrays=True)
+            rows = result.predictions.filter_predictions()
         for row in rows:
-            if row["partition"] == "val" and str(row["fold_id"]).isdigit():
+            if row["partition"] == "val" and str(row["fold_id"]).removeprefix("fold").isdigit():
                 assert (np.bincount(PATIENT[row["sample_indices"]], minlength=20) % 2 == 0).all()
-        values.append({(row["model_name"], row["branch_id"], row["partition"], row["fold_id"]): np.ravel(row["y_pred"]) for row in rows})
+        values.append({(row["model_name"], row["branch_name"], row["partition"], row["fold_id"]): np.ravel(row["y_pred"]) for row in rows})
     assert values[0] and values[0].keys() == values[1].keys()
     for key, predicted in values[0].items():
         np.testing.assert_array_equal(predicted, values[1][key])

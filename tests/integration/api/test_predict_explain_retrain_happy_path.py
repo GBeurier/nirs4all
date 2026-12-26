@@ -64,7 +64,6 @@ class TestPredictHappyPath:
                 verbose=0,
                 save_artifacts=True,
                 results_path=tmpdir,
-                engine="dag-ml",
             )
 
             assert result.num_predictions > 0
@@ -78,8 +77,6 @@ class TestPredictHappyPath:
             pred = nirs4all.predict(
                 model=str(bundle_path),
                 data=X_new,
-                verbose=0,
-                engine="dag-ml",
             )
 
             # Assert result type and shape
@@ -105,7 +102,6 @@ class TestPredictHappyPath:
                 verbose=0,
                 save_artifacts=True,
                 results_path=tmpdir,
-                engine="dag-ml",
             )
 
             bundle_path = Path(tmpdir) / "model.n4a"
@@ -114,8 +110,6 @@ class TestPredictHappyPath:
             pred = nirs4all.predict(
                 model=str(bundle_path),
                 data=X,
-                verbose=0,
-                engine="dag-ml",
             )
 
             # PredictResult contract
@@ -142,7 +136,6 @@ class TestPredictHappyPath:
                 verbose=0,
                 save_artifacts=True,
                 results_path=tmpdir,
-                engine="dag-ml",
             )
 
             bundle_path = Path(tmpdir) / "model.n4a"
@@ -152,8 +145,6 @@ class TestPredictHappyPath:
                 pred = nirs4all.predict(
                     model=str(bundle_path),
                     data=X[:n_samples],
-                    verbose=0,
-                    engine="dag-ml",
                 )
                 assert len(pred.y_pred) == n_samples
 
@@ -183,7 +174,6 @@ class TestRetrainHappyPath:
                 verbose=0,
                 save_artifacts=True,
                 results_path=tmpdir,
-                engine="dag-ml",
             )
 
             bundle_path = Path(tmpdir) / "model.n4a"
@@ -197,7 +187,6 @@ class TestRetrainHappyPath:
                 mode="full",
                 verbose=0,
                 save_artifacts=False,
-                engine="dag-ml",
             )
 
             assert isinstance(retrain_result, nirs4all.RunResult)
@@ -220,7 +209,6 @@ class TestRetrainHappyPath:
                 verbose=0,
                 save_artifacts=True,
                 results_path=tmpdir,
-                engine="dag-ml",
             )
 
             bundle_path = Path(tmpdir) / "model.n4a"
@@ -232,7 +220,6 @@ class TestRetrainHappyPath:
                 mode="full",
                 verbose=0,
                 save_artifacts=False,
-                engine="dag-ml",
             )
 
             validation = retrain_result.validate(raise_on_failure=False)
@@ -261,7 +248,6 @@ class TestRunResultValidateAfterRun:
             dataset=(X, y),
             verbose=0,
             save_artifacts=False,
-            engine="dag-ml",
         )
 
         report = result.validate()  # Raises on failure

@@ -185,8 +185,8 @@ the full modifier reference.
 
 ## Parallel Execution
 
-`nirs4all.run` has no `n_jobs` option and refuses it. Set `n_jobs` on the
-estimators that support it, so that each fit uses several CPU cores:
+`nirs4all.run(..., n_jobs=4)` runs up to four fits at the same time. The scores do
+not change. The estimators that support `n_jobs` can also use several CPU cores in each fit:
 
 ```python
 pipeline = [
@@ -196,8 +196,6 @@ pipeline = [
 ]
 ```
 
-The searches that accept `n_jobs` in their tuning options are described in
-{doc}`/reference/pipeline_keywords`.
 
 ---
 

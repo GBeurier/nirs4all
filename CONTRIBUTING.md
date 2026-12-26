@@ -34,16 +34,9 @@ See [Coding agent instructions](AGENT_OPERATIONS.md) for the owner and test work
 
 ## Developer Guides
 
-- [Artifacts Developer Guide](docs/source/developer/artifacts.md) - Extending the artifacts system
-- [Storage API Reference](docs/source/reference/storage.md) - Artifact storage API
-
-## Extending the Artifacts System
-
-To add new artifact types, serialization formats, or customize the storage:
-
-1. See the [Artifacts Developer Guide](docs/source/developer/artifacts.md)
-2. Follow the patterns in `nirs4all/pipeline/storage/artifacts/`
-3. Add corresponding unit tests in `tests/unit/pipeline/storage/artifacts/`
+- [Architecture](docs/source/developer/architecture.md) - What this package does, and what Core and the other owners do
+- [Tests](docs/source/developer/sdk_testing.md) - Test a change
+- [Test folders](tests/README.md) - Where a test goes
 
 ## Cross-repository version constraints
 

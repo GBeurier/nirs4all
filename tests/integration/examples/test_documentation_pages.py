@@ -37,7 +37,14 @@ PAGES = [
     "user_guide/predictions/analyzing_results.md",
     "user_guide/predictions/exporting_models.md",
     "user_guide/predictions/making_predictions.md",
+    "user_guide/predictions/understanding_predictions.md",
+    "user_guide/deployment/index.md",
+    "user_guide/deployment/retrain_transfer.md",
     "user_guide/models/hyperparameter_tuning.md",
+    "api/module_api.md",
+    "api/sklearn_integration.md",
+    "reference/api/session.md",
+    "developer/sdk_testing.md",
 ]
 COMMON_IMPORTS = """
 import nirs4all
@@ -116,7 +123,7 @@ def reader_folder(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[
     spectra = np.cumsum(rng.normal(size=(N_TRAIN + N_TEST, N_FEATURES)), axis=1) * 0.1 + 5
     target = 2 * spectra[:, 10] - spectra[:, 30] + rng.normal(0, 0.05, len(spectra))
     classes = np.digitize(target, np.quantile(target, [1 / 3, 2 / 3]))
-    for name in ("sample_data/regression", "path/to/data", "data"):
+    for name in ("sample_data/regression", "path/to/data", "data", "new_samples"):
         write_dataset(folder / name, spectra, target)
     (folder / "sample_data/regression.yaml").write_text("folder: regression\n", encoding="utf-8")
     write_dataset(folder / "classes", spectra, classes)
@@ -134,6 +141,9 @@ def reader_folder(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[
         "X_test": spectra[test],
         "y_test": target[test],
         "X_background": spectra[train],
+        "X_train": spectra[train],
+        "y_train": target[train],
+        "y_new": target[test],
         "X_wrong_shape": spectra[test][:, :7],
         "dataset": str(folder / "data"),
         "classes": str(folder / "classes"),
@@ -151,8 +161,7 @@ def test_page_blocks_run(page: str, reader_folder: tuple[Path, dict[str, Any]], 
     monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "workspace"))
     namespace: dict[str, Any] = dict(variables)
     exec(COMMON_IMPORTS, namespace)
-    if page.endswith(("analyzing_results.md", "hyperparameter_tuning.md")):
-        namespace["pipeline"] = [KFold(3), {"model": namespace["PLSRegression"](3)}]
+    namespace["pipeline"] = [KFold(3), {"model": namespace["PLSRegression"](3)}]
 
     failures = []
     ran = 0

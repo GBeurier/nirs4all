@@ -116,6 +116,7 @@ print("-" * 60)
 
 print("""
 A branch by source runs the same steps on each scan and fits one model for each.
+The merge gives the mean of the three predictions.
 The preprocessing also sees one scan at a time without the branch.
 """)
 
@@ -123,7 +124,7 @@ run("branch by source", [
     rep_to_sources,
     splitter,
     {"branch": {"by_source": True, "steps": [roles.SNV(), {"model": PLSRegression(n_components=5)}]}},
-    {"merge": {"sources": "concat"}},
+    {"merge": "mean"},
 ])
 
 # =============================================================================

@@ -47,8 +47,7 @@ class Tuning:
         if self._callback is not None and not callable(self._callback):
             raise TypeError("`progress_callback` of `tuning` must be a function.")
         winner = dict(given.get("winner") or {})
-        # `tuning_id` names the search in the workspace of the old engine. Core names it by the run.
-        _known(given, {*SEARCH, *STUDY, "score_data", "winner", "tuning_id"}, "tuning")
+        _known(given, {*SEARCH, *STUDY, "score_data", "winner"}, "tuning")
         self.steps = _named(pipeline, winner.get("model_name"))
         self.options = {key: given[key] for key in SEARCH if key in given}
         self._winner_score = winner.pop("score", None)
@@ -166,5 +165,5 @@ def _rows(part: str, data: Any, first: Any) -> dict[str, Any]:
     return {**dict.fromkeys(ROWS), **data, "sample_ids": None if names is None else [str(name) for name in names], "groups": None if groups is None else _sequence(groups)}
 
 
-def _sequence(values: Any) -> Sequence[Any]:
+def _sequence(values: Any) -> Any:
     return np.asarray(values, dtype=object).tolist()

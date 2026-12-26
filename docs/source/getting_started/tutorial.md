@@ -123,17 +123,17 @@ pipeline = [
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)
 
 print("Top 3 configurations:")
-for pred in result.top(n=3, fold_id="avg", display_metrics=["rmse", "r2"]):
+for pred in result.top(n=3, fold_id="avg"):
     print(f"  {pred['preprocessings']}: validation RMSE={pred['val_score']:.4f}")
-    if pred["rmse"] is not None:
-        print(f"    test RMSE={pred['rmse']:.4f}, test R2={pred['r2']:.4f}")
+    if "test" in pred["scores"]:
+        print(f"    test RMSE={pred['scores']['test']['rmse']:.4f}, test R2={pred['scores']['test']['r2']:.4f}")
 ```
 
 `_or_` takes a list of classes or configured instances, creating 3 pipeline
 variants that are all evaluated. `fold_id="avg"` keeps one row per variant.
 The rows are ranked by validation score. Only the variant with the best
 validation score has test scores: `run` does not predict the test samples with
-the others, and their `rmse` and `r2` are `None`.
+the others.
 
 ---
 

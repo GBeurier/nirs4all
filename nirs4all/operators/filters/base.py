@@ -170,11 +170,8 @@ class SampleFilter(TransformerMixin, BaseEstimator, ABC):
             np.ndarray: Integer array of indices for samples to exclude.
 
         Example:
-            >>> from n4m import roles
-            >>> from nirs4all.operators.filters.native import NativeRoleFilter
-            >>> filter = NativeRoleFilter(roles.YOutlierFilter(method="iqr"))
-            >>> filter.fit(X_train, y_train)
-            >>> excluded_idx = filter.get_excluded_indices(X_train, y_train)
+            >>> filter = HighValue().fit(X_train)  # A filter of your own.
+            >>> excluded_idx = filter.get_excluded_indices(X_train)
             >>> print(f"Excluding {len(excluded_idx)} samples")
         """
         X = np.asarray(X)
@@ -341,10 +338,9 @@ class CompositeFilter(SampleFilter):
         Returns:
             self: The fitted composite filter.
         """
-        from .native import as_sample_filter
-
-        self.filters_ = as_sample_filter(self).filters  # A member can be written as text or as a role of n4m.
-        for f in self.filters_:
+        for f in self.filters:
+            if isinstance(f, type):
+                raise TypeError(f"CompositeFilter combines filters, and `{f.__name__}` is a class. Write an instance: `{f.__name__}()`.")
             f.fit(X, y)
         return self
 
@@ -391,7 +387,7 @@ class CompositeFilter(SampleFilter):
 
         masks = [
             f.get_mask(X, y, metadata=metadata) if isinstance(f, MetadataFilter) or (isinstance(f, CompositeFilter) and f.reads_metadata) else f.get_mask(X, y)
-            for f in getattr(self, "filters_", self.filters)
+            for f in self.filters
         ]
         stacked = np.stack(masks, axis=0)  # Shape: (n_filters, n_samples)
 

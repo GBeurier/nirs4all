@@ -1,4 +1,4 @@
-"""`nirs4all.run` through Core: what the SDK writes for Core, and the refusals that go to the Python engine."""
+"""`nirs4all.run` through Core: what the SDK writes for Core, and the refusals."""
 
 import json
 import warnings
@@ -78,22 +78,17 @@ def test_a_run_takes_workers_and_goes_on_after_a_stop(tmp_path):
         nirs4all.run(recipe, (X, Y, PARTS), save_artifacts=False, random_state=4, checkpoint=tmp_path / "run.jsonl")
 
 
-def test_only_what_core_does_not_support_goes_to_the_python_engine(monkeypatch):
-    refused = []
-
-    def engine(*_args, **_options):
-        refused.append(True)
-        raise RuntimeError("the Python engine")
-
-    monkeypatch.setattr("nirs4all.pipeline.dagml.public_batch.run_dagml_public", engine)
-    step = {"model": Ridge()}
-    with pytest.raises(RuntimeError, match="the Python engine"):
-        nirs4all.run([StandardScaler(), "chart_2d", step], (X, Y, PARTS), save_charts=True)
-    assert refused == [True]
-    # A wrong parameter is an error of the user: no other engine tries the recipe again.
+def test_a_refusal_of_core_and_a_wrong_parameter_reach_the_user():
+    with pytest.raises(nirs4all.UnsupportedRecipe, match="write the chart first"):
+        nirs4all.run([StandardScaler(), "chart_2d", {"model": Ridge()}], (X, Y, PARTS), save_charts=True)
     with pytest.raises(ValueError, match="alhpa"):
         nirs4all.run([{"model": {"class": "sklearn.linear_model.Ridge", "params": {"alhpa": 1}}}], (X, Y, PARTS), save_artifacts=False)
-    assert refused == [True]
+
+
+@pytest.mark.parametrize("option", ["engine", "cache", "report_naming", "continue_on_error"])
+def test_an_option_that_core_does_not_have_is_refused_by_name(option: str):
+    with pytest.raises(nirs4all.UnsupportedRecipe, match=f"Core does not take the option `{option}`"):
+        nirs4all.run([Ridge()], (X, Y), **{option: "any"})
 
 
 def test_the_recipe_holds_names():
@@ -127,7 +122,7 @@ def test_the_rows_keep_the_order_and_the_names_of_the_user():
     assert inner["sample_ids"] == [f"leaf {row}" for row in range(30)]
     assert inner["partitions"]["values"] == ["test"] * 10 + ["train"] * 20
     np.testing.assert_allclose(inner["sources"][0]["array"]["values"], np.concatenate([X[20:], X[:20]]))
-    assert inner["metadata"] == {"sample_id": inner["sample_ids"], "lot": [str(row // 3) for row in range(30)]}
+    assert inner["metadata"] == {"sample_id": inner["sample_ids"], "lot": [row // 3 for row in range(30)]}
 
 
 def test_several_sources_reach_core():
@@ -264,7 +259,25 @@ def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
 
     steps = [{"class": "sklearn.linear_model.Ridge"}]
     for given, seed in ((None, 7), (3, 3)):
-        dsl = core_run.recipe_of(write({"random_state": 7, "other": 1, "pipeline": steps}), PythonHost(), random_state=given)["dsl"]
+        dsl = core_run.recipe_of(core_run.read_recipe(write({"random_state": 7, "other": 1, "pipeline": steps})), PythonHost(), random_state=given)["dsl"]
         assert dsl["root_seed"] == seed and dsl["other"] == 1 and "random_state" not in dsl
     with pytest.raises(ValueError, match="either 'steps' or 'pipeline', not both"):
-        core_run.recipe_of(write({"steps": steps, "pipeline": steps}), PythonHost())
+        core_run.recipe_of(core_run.read_recipe(write({"steps": steps, "pipeline": steps})), PythonHost())
+
+
+def test_the_group_of_an_io_specification_reaches_core():
+    """Without it, a splitter by group had no groups, and `KFold` separated them without a word."""
+    data = dataset(batch=[f"b{row // 3}" for row in range(30)])
+    data.set_identity_columns(group_id="batch")
+    assert core_run.record_of(data)["dataset"]["groups"]["values"] == [f"b{row // 3}" for row in range(30)]
+    with pytest.warns(UserWarning, match="KFold reads no groups"):
+        nirs4all.run([KFold(3), Ridge()], data, save_artifacts=False)
+
+
+def test_the_sources_of_a_dataset_keep_the_names_of_the_user():
+    data = SpectroDataset("two")
+    data.add_samples([X[:, :4], X[:, 4:]], {"partition": "train"})
+    data.add_targets(Y)
+    assert [source["name"] for source in core_run.record_of(data)["dataset"]["sources"]] == ["source_0", "source_1"]
+    data.source_ids = ["nir", "markers"]
+    assert [source["name"] for source in core_run.record_of(data)["dataset"]["sources"]] == ["nir", "markers"]

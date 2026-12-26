@@ -87,8 +87,8 @@ def _dataset(blocks: list[np.ndarray], y: np.ndarray, sites: np.ndarray | None =
 
 
 def _run(pipeline: list[Any], dataset: SpectroDataset, tmp_path: Path, best: float | None = None, **options: Any) -> list[dict[str, Any]]:
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0, **options) as result:
-        rows = result.predictions.filter_predictions(load_arrays=True)
+    with nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0, **options) as result:
+        rows = result.predictions.filter_predictions()
         lowest = min(row["val_score"] for row in rows if row["fold_id"] == "avg" and row["partition"] == "val")
         best = lowest if best is None else best
         assert result.cv_best_score == pytest.approx(best, abs=TOLERANCE)
@@ -108,12 +108,12 @@ def _check_sources(case: tuple[Any, list[Any], tuple[Options, Options]], sources
     rows = _run(pipeline, _dataset(blocks, y), tmp_path, save_artifacts=False)
     folds = list(SPLITTER.split(np.arange(TRAIN)))
     everything = np.arange(TRAIN)
-    variants = {row["result_metadata"]["dagml_projection"]["variant_id"] for row in rows}
+    variants = {row["variant_id"] for row in rows}
     matched, final = {}, set()
     for variant, source in product(variants, range(2)):
         mine = {(row["partition"], str(row["fold_id"])): row for row in rows
-                if row["branch_id"] == source and row["result_metadata"]["dagml_projection"]["variant_id"] == variant}
-        scopes = [(("val", str(fold)), fit, validation) for fold, (fit, validation) in enumerate(folds)]
+                if row["branch_name"] == f"source_{source}" and row["variant_id"] == variant}
+        scopes = [(("val", f"fold{fold}"), fit, validation) for fold, (fit, validation) in enumerate(folds)]
         if ("test", "final") in mine:
             scopes.append((("test", "final"), everything, np.arange(TRAIN, TOTAL)))
             final.add(variant)
@@ -154,7 +154,7 @@ def _group_points(scalers: list[Any], sources: Any, sites: np.ndarray) -> tuple[
     """Predictions of each (site, scaler, scope), and the scaler with the lowest validation error of each site."""
     blocks, y = sources
     x, names = blocks[0], np.unique(sites)
-    scopes = {("val", str(fold)): scope for fold, scope in enumerate(SPLITTER.split(np.arange(TRAIN)))}
+    scopes = {("val", f"fold{fold}"): scope for fold, scope in enumerate(SPLITTER.split(np.arange(TRAIN)))}
     scopes["test", "final"] = np.arange(TRAIN), np.arange(TRAIN, TOTAL)
     points: dict[Any, dict[int, float]] = {}
     for site, (index, scaler), (scope, (fit, ids)) in product(names, enumerate(scalers), scopes.items()):
@@ -184,7 +184,7 @@ def _check_groups(scalers: list[Any], pipeline: list[Any], sources: Any, sites: 
         observed: dict[Any, dict[int, float]] = {}
         for row in rows:
             if (row["partition"], str(row["fold_id"])) == scope:
-                key = row["result_metadata"]["dagml_projection"]["variant_id"]
+                key = row["variant_id"]
                 observed.setdefault(key, {}).update(zip(row["sample_indices"], np.ravel(row["y_pred"]), strict=True))
         found = []
         for values in observed.values():

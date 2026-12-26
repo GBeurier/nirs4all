@@ -170,19 +170,10 @@ if (Test-ShouldRun "tests") {
             & $Python -m pip install --quiet -e . --no-deps
             if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
-            Write-Host "--- Serial subset (known write-contention) ---"
-            & $Python -m pytest -v -n 0 `
-                tests/integration/pipeline/test_merge_mixed.py `
-                tests/integration/pipeline/test_merge_per_branch.py `
-                --cov=nirs4all --cov-append
-            if ($LASTEXITCODE -ne 0) { throw "serial tests failed" }
-
-            Write-Host "--- Parallel remainder (-n $Jobs) ---"
+            Write-Host "--- Tests (-n $Jobs) ---"
             & $Python -m pytest -v -n $Jobs --dist worksteal tests/ `
-                --ignore=tests/integration/pipeline/test_merge_mixed.py `
-                --ignore=tests/integration/pipeline/test_merge_per_branch.py `
-                --cov=nirs4all --cov-append --cov-report=xml
-            if ($LASTEXITCODE -ne 0) { throw "parallel tests failed" }
+                --cov=nirs4all --cov-report=xml
+            if ($LASTEXITCODE -ne 0) { throw "tests failed" }
         }
     }
 } else {

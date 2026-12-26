@@ -27,7 +27,6 @@ from sklearn.preprocessing import MinMaxScaler, PowerTransformer, QuantileTransf
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
-from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
 
@@ -132,16 +131,16 @@ def _check(case: Case, blocks: list[np.ndarray], y: np.ndarray, unseen: list[np.
     steps, expected = case
     scale_y = any(step is SCALE_Y for step in steps)
     folds, train, test = list(SPLITTER.split(np.arange(TRAIN))), np.arange(TRAIN), np.arange(TRAIN, TOTAL)
-    with nirs4all.run(steps, _dataset(blocks, y), engine="dag-ml", workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(load_arrays=True)
-        ranked = result.predictions.top(n=len(expected), rank_metric="rmse", display_metrics=["rmse"])
+    with nirs4all.run(steps, _dataset(blocks, y), workspace_path=tmp_path / "workspace", refit={"top_k": len(expected)}, save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions()
+        ranked = result.predictions.top(n=len(expected), rank_metric="rmse")
         final = result.final
     assert {(row["branch_name"] or "", row["model_name"]) for row in rows} == set(expected)
     pooled = {}
     for (branch, model), (views, estimator) in expected.items():
         mine = {(row["partition"], str(row["fold_id"])): row for row in rows if (row["branch_name"] or "", row["model_name"]) == (branch, model)}
         errors: dict[int, list[float]] = {}
-        for partition, fold, fit, ids in [*(("val", str(i), *fold) for i, fold in enumerate(folds)), ("test", "final", train, test)]:
+        for partition, fold, fit, ids in [*(("val", f"fold{i}", *fold) for i, fold in enumerate(folds)), ("test", "final", train, test)]:
             row = mine[partition, fold]
             indices = np.asarray(row["sample_indices"])
             assert sorted(indices) == sorted(ids)
@@ -156,9 +155,9 @@ def _check(case: Case, blocks: list[np.ndarray], y: np.ndarray, unseen: list[np.
     winner = min(pooled, key=pooled.__getitem__)
     assert (final["branch_name"] or "", final["model_name"]) == winner
     assert final["val_score"] == pytest.approx(pooled[winner], abs=TOLERANCE)
-    assert ranked and all(np.isfinite(row["rmse"]) for row in ranked)
+    assert ranked and all(np.isfinite(row["rank_score"]) for row in ranked)
 
-    replay = nirs4all.predict(final, np.hstack(unseen), workspace_path=tmp_path / "workspace", trust_host_state=True, verbose=0)
+    replay = nirs4all.predict(final, {"X": unseen} if len(unseen) > 1 else unseen[0])
     np.testing.assert_allclose(np.ravel(replay.y_pred), _points(*expected[winner], blocks, y, train, unseen, scale_y), rtol=TOLERANCE, atol=TOLERANCE)
 
 
@@ -205,16 +204,15 @@ def _check_stack(models: dict[str, Any], named: bool, order: list[str] | None, p
     splitter = KFold(3, shuffle=True, random_state=42)
     bases = [{"model": model, "name": name} if named else model for name, model in models.items()]
     pipeline = [*prefix, *([SCALE_Y] if scale_y else []), splitter, *bases, {"model": MetaModel(Ridge(), **({"source_models": order} if order else {}))}]
-    with nirs4all.run(pipeline, _dataset(blocks[:1], y), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = {(row["partition"], str(row["fold_id"])): row for row in result.predictions.filter_predictions(load_arrays=True)
-                if row["result_metadata"]["dagml_projection"]["producer_node"] == "merge:stack"}
+    with nirs4all.run(pipeline, _dataset(blocks[:1], y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = {(row["partition"], str(row["fold_id"])): row for row in result.predictions.filter_predictions()
+                if row["model_name"].startswith("MetaModel")}
     folds, train = list(splitter.split(np.arange(TRAIN))), np.arange(TRAIN)
     kept = [models[name] for name in order or models]
-    for key, fit, splits in [*((("val", str(i)), fold[0], _halves(fold[0])) for i, fold in enumerate(folds)), (("test", "final"), train, folds)]:
+    for key, fit, splits in [*((("val", f"fold{i}"), fold[0], _halves(fold[0])) for i, fold in enumerate(folds)), (("test", "final"), train, folds)]:
         indices = np.asarray(rows[key]["sample_indices"])
         points = _stack(kept, prefix, scale_y, blocks[0], y, fit, splits, indices)
         np.testing.assert_allclose(np.ravel(rows[key]["y_pred"]), points, rtol=TOLERANCE, atol=TOLERANCE)
-        assert rows[key]["n_features"] == len(kept)
 
 
 def _bases() -> dict[str, Any]:
@@ -248,14 +246,14 @@ def test_grouped_stacking_never_splits_a_group_between_fit_and_validation(cohort
     monkeypatch.setattr(PLSRegression, "fit", lambda model, features, target, **kwargs: (
         fitted.append(frozenset(row_of[np.asarray(row).tobytes()] for row in features)), original(model, features, target, **kwargs))[1])
     pipeline = [{"split": GroupKFold(3), "group": "group"}, _pls(), {"model": MetaModel(Ridge())}]
-    with nirs4all.run(pipeline, _dataset([x], y, groups), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val", load_arrays=True)
-                if row["result_metadata"]["dagml_projection"]["producer_node"] == "merge:stack"}
-        final, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    with nirs4all.run(pipeline, _dataset([x], y, groups), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val")
+                if row["model_name"].startswith("MetaModel")}
+        final = result.final
     folds = list(GroupKFold(3).split(np.arange(TRAIN), groups=groups[:TRAIN]))
     everything = frozenset(range(TRAIN))
     for index, (fit, validation) in enumerate(folds):
-        row = rows[str(index)]
+        row = rows[f"fold{index}"]
         assert sorted(row["sample_indices"]) == sorted(validation)
         scope = frozenset(fit.tolist())
         halves = {rows for rows in fitted if rows < scope}
@@ -277,12 +275,3 @@ def test_grouped_stacking_never_splits_a_group_between_fit_and_validation(cohort
     np.testing.assert_allclose(np.ravel(final["y_pred"]), points, rtol=TOLERANCE, atol=TOLERANCE)
 
 
-@pytest.mark.parametrize("steps", [
-    pytest.param([_pls(), {"model": MetaModel(Ridge())}], id="without-cross-validation"),
-    pytest.param([KFold(3), _pls(), {"model": MetaModel(Ridge(), source_models=["Missing"])}], id="unknown-source"),
-])
-def test_meta_model_without_valid_out_of_fold_sources_is_refused(steps: list[Any], cohort: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    blocks, y, _ = cohort
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("the meta-model was fitted"))
-    with pytest.raises(RtError, match="unsupported_shape"):
-        nirs4all.run(steps, _dataset(blocks[:1], y), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0)

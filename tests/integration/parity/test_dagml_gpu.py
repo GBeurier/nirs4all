@@ -49,7 +49,6 @@ def test_public_dagml_run_executes_model_fit_on_requested_cuda_device() -> None:
     result = nirs4all.run(
         [KFold(n_splits=3, shuffle=False), _TorchCudaRegressor()],
         (X, y),
-        engine="dag-ml",
         gpu_devices=["cuda:0"],
         cpu_threads=2,
         save_artifacts=False,
@@ -57,7 +56,6 @@ def test_public_dagml_run_executes_model_fit_on_requested_cuda_device() -> None:
         verbose=0,
     )
     try:
-        assert result.execution_engine == "dag-ml"
         assert result.cv_best_score < 1.0e-3
         assert _TorchCudaRegressor.observed_devices == {"cuda:0"}
     finally:

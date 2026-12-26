@@ -16,8 +16,7 @@ class SignalType(StrEnum):
     """
     Spectral signal types for NIRS/spectroscopy data.
 
-    Defines the measurement type of spectral data. String values ensure
-    backward compatibility with config files.
+    Defines the measurement type of spectral data.
     """
     # Core types
     ABSORBANCE = "absorbance"              # A, typically [0, 3+], log(1/R) or log(1/T)
@@ -198,7 +197,7 @@ def detect_signal_type(
     """
     from n4m import roles
 
-    from nirs4all.api.catalog import procedure_outputs
+    from nirs4all.core.procedures import procedure_outputs
 
     if not spectra.size:
         return SignalType.UNKNOWN, 0.0, "Empty data"

@@ -16,31 +16,6 @@ from nirs4all.data.targets import Targets
 from nirs4all.data.types import Selector
 
 
-def _selector_to_dict(selector: Selector | None) -> dict:
-    """
-    Convert selector to dict format for internal use.
-
-    Handles both legacy dict format and new DataSelector format.
-
-    Args:
-        selector: Selector in any format
-
-    Returns:
-        Dict representation of selector
-    """
-    if selector is None:
-        return {}
-
-    # Handle ExecutionContext (duck typing to avoid circular import)
-    if hasattr(selector, "selector") and hasattr(selector, "state"):
-        d = dict(selector.selector)
-        # Only use state.y_processing if y is not already defined in selector
-        if "y" not in d and hasattr(selector.state, "y_processing"):
-            d["y"] = selector.state.y_processing
-        return d
-
-    return dict(selector)
-
 class TargetAccessor:
     """
     Accessor for target data operations.
@@ -110,7 +85,7 @@ class TargetAccessor:
             >>> # Get all targets including excluded (for y_processing)
             >>> y_all = dataset.y({"partition": "train"}, include_excluded=True)
         """
-        selector_dict = _selector_to_dict(selector)
+        selector_dict = dict(selector or {})
 
         if include_augmented:
             x_indices = self._indexer.x_indices(

@@ -12,9 +12,6 @@ from sklearn.preprocessing import FunctionTransformer
 from nirs4all.core.task_detection import detect_task_type
 from nirs4all.core.task_type import TaskType
 from nirs4all.data._targets.converters import ColumnWiseTransformer, NumericConverter, read_numbers
-
-# Re-export for backward compatibility
-from nirs4all.data._targets.encoders import FlexibleLabelEncoder  # noqa: F401
 from nirs4all.data._targets.processing_chain import ProcessingChain
 from nirs4all.data._targets.transformers import TargetTransformer
 from nirs4all.data.types import SampleIndices
@@ -237,11 +234,6 @@ class Targets:
             TaskType enum or None if no targets added
         """
         return self._task_type
-
-    @property
-    def task_type_forced(self) -> bool:
-        """Check if task type was explicitly forced (disabling auto-detection)."""
-        return self._task_type_forced
 
     def set_task_type(self, task_type: TaskType, forced: bool = True) -> None:
         """
@@ -618,29 +610,6 @@ class Targets:
         ['raw', 'numeric', 'scaled']
         """
         return self._processing_chain.get_ancestry(processing)
-
-    def invert_transform(self,
-                         y_pred: np.ndarray,
-                         from_processing: str,
-                         to_processing: str = "raw") -> np.ndarray:
-        """
-        Inverse transform predictions from one processing back to another.
-
-        Args:
-            y_pred (np.ndarray): Predictions to transform
-            from_processing (str): Source processing name
-            to_processing (str, optional): Target processing name. Defaults to 'raw'.
-
-        Returns:
-            np.ndarray: Inverse transformed predictions
-
-        Notes:
-        This method delegates to transform_predictions for the actual transformation.
-
-        See Also:
-        transform_predictions: Main transformation method
-        """
-        return self.transform_predictions(y_pred, from_processing, to_processing)
 
     def transform_predictions(self,
                               y_pred: np.ndarray,

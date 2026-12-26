@@ -8,7 +8,7 @@ Several languages use the package name `nirs4all`. The table shows where to get 
 
 | Language or tool | Package and source | How to use it | Runtime |
 |---|---|---|---|
-| Python | `nirs4all` on PyPI | `import nirs4all` | Python controllers and native DAG/Methods |
+| Python | `nirs4all` on PyPI | `import nirs4all` | Nirs4all Core, with the operators of Python libraries |
 | Python (portable workflow) | `nirs4all-core` on PyPI | `import nirs4all_core` or `import n4a` | Native dispatcher included in the wheel, with a CLI option |
 | R | `nirs4all` on R-universe | `library(nirs4all)` | R bindings and the Core CLI for the native workflow |
 | JavaScript/TypeScript | `nirs4all` on npm | `import … from 'nirs4all'` | Core, DAG, IO and Methods compiled to WebAssembly |
@@ -54,7 +54,7 @@ A declaration describes shape and identity. Execution means an actual runtime ca
 
 The released common dense workflow has one complete numeric source, one regression target and SNV/Savitzky–Golay/PLS selection. The raw multimodal profile has separately qualified encoders and state. For general pipelines, grouped folds, ragged inputs and partial targets, check support in the package you plan to use.
 
-See {doc}`/reference/public_interfaces` for the nirs4all Python functions and their requirements, {doc}`/reference/multimodal_execution_matrix` for multimodal routes, and {doc}`/reference/native_capability_preflight` for execution preflight. The [Core capability matrix](https://github.com/GBeurier/nirs4all-core/blob/main/docs/CAPABILITIES.md) records the portable product surfaces. Versions and actual qualified profiles must be checked together.
+See {doc}`/api/module_api` for the functions of `nirs4all` in Python. The [Core capability matrix](https://github.com/GBeurier/nirs4all-core/blob/main/docs/CAPABILITIES.md) records the portable product surfaces. Versions and actual qualified profiles must be checked together.
 
 (native-runtime-setup)=
 ## Native runtime setup
@@ -68,7 +68,6 @@ brings in these Python dependencies, including `nirs4all-methods` (import
 |---|---|
 | Query, replay or pack a native Core project | Use a Core runtime with native workspace support. For replay, provide the matching Methods library. |
 | Train or predict with `nirs4all.run_multimodal` and `NativeMultimodal` | Use the same dispatcher and identify the Methods shared library. |
-| Run Python and R controllers together with `MixedProcessHost` | Supply absolute paths to both executables below and prepare the approved worker installations in the {doc}`workspace guide </reference/workspace>`. |
 
 For the shared Python CPU examples, run this in the environment where
 you installed the SDK or `nirs4all-core[all]`. Repeat it when you switch
@@ -89,45 +88,13 @@ cargo install nirs4all --version '~0.11' --locked --bin nirs4all-core-archive
 cargo install dag-ml-cli --version '~0.13' --locked
 ```
 
-With Cargo's bin directory on `PATH`, check `nirs4all-core-archive workspace-capabilities`
-and look for `--controller-adapter` in `dag-ml-cli execute-training --help`.
+With Cargo's bin directory on `PATH`, check `nirs4all-core-archive workspace-capabilities`.
 The {doc}`workspace relocation exercise <interop>` requires a Core build whose
 workspace capabilities include `pack`, `unpack` and `predict_matrix`. These
 are native Core workspace operations exposed through Python's
 `nirs4all_core.native_workspace` and the Core CLI's `workspace` command.
 
-## Package snapshot on 8 October 2026
-
-The following package and source releases are published as of 8 October 2026.
-Distribution status is explicit where a registry build is pending. Each package
-retains its own supported profiles; this inventory does not establish that every
-cross-language combination has been qualified.
-
-| Product | Public version | Runtime boundary |
-|---|---|---|
-| `nirs4all` for Python | 1.4.7 | Python execution with the supported native/DAG routes |
-| DAG | 0.3.41 | Public Python, WASM, Rust and R bindings |
-| Core | 0.4.5 | Portable host facades; its compiled Rust dependency is DAG 0.3.41 |
-| IO | 0.2.6 | Dataset assembly and explicit matrix/mask projections |
-| Methods | 1.3.4 | Numerical engine, ABI 2.17.0; the `pls4all` companion is also 1.3.4 |
-| Formats | 0.2.11 | Reader bindings; both Python and Rust use 0.2.11 |
-| R product | 0.7.2 | R native workflow and workspace facades; GitHub source and R-universe distributions published |
-| UI | 0.1.15 | Shared React components |
-| Cluster | 0.1.5 | Distributed orchestration and prediction evidence |
-| Studio | 0.15.2 | Public desktop installers and Docker using `nirs4all` for Python 1.4.7, DAG 0.3.41 and Core 0.4.5. This supersedes the unpublished 0.15.1 |
-
-The standalone DAG package and Core's compiled DAG dependency are separate
-runtime boundaries. Both were 0.3.41 in this snapshot. Installing another standalone DAG
-version does not replace Core 0.4.5's compiled implementation. Record both
-versions when describing a runtime cohort.
-
-## Versions used by the shared native examples
-
-The historical shared-example qualification uses Core 0.4.4 and R 0.7.1 with IO 0.2.6,
-DAG 0.3.39 and Methods 1.3.4. These recorded results retain their original cohort.
-Their qualification covers the explicit profiles described here;
-other operator combinations require their own checks. See {doc}`interop` for
-input and runtime requirements.
+## The functions that run a recipe
 
 The native pipeline facade is Python `run_pipeline` / `NativePipeline`, R
 `nirs4all_run_pipeline`, Node `runPipeline` / `NativePipeline`, and
@@ -150,53 +117,33 @@ Octave qualification is distinct from running licensed MATLAB.
 
 
 (when-the-full-python-sdk-asks-for-an-engine)=
-## Choose an execution engine in Python
+## What runs a recipe in Python
 
-An **engine** is the runtime executing a Python recipe. General `run` selects a supported native or DAG route before fitting. An explicit engine request is strict and can reject unsupported recipes:
+Core runs every recipe of `nirs4all.run`. The steps of `n4m` run in the Methods
+library, and the operators of Python libraries, such as scikit-learn models, run in
+your Python process. Core refuses a recipe that it cannot run, and says why.
 
-- `native` runs its supported portable model/data combinations.
-- `dag-ml` schedules broader graph workflows, including the advanced Python examples in this guide.
-- `legacy` runs the direct Python controller workflow when explicitly requested.
-
-For the first portable recipe, use the default settings. For an advanced Python example, use its documented engine so you reproduce its behavior.
-
-
-Explanation: general `run` chooses a supported native or DAG path before
-execution. An explicit selector is strict. The direct Python legacy path is
-requested explicitly; a runtime failure does not authorize silently changing
-engines and continuing with different semantics.
-
-| Question | Portable workflow | Workflow using the nirs4all Python library |
+| Question | Recipe of `n4m` methods | Recipe with an operator of Python |
 |---|---|---|
-| What is a step? | A method ID, role and typed parameter map in a supported recipe | An operator object or supported configuration keyword |
-| Where is it fitted? | Methods, with DAG phase scheduling | The selected native/DAG controller or explicit legacy host controller |
-| What can reload? | The declared native state profile and signed recipe | The artifact's compatible native or host runtime |
-| Can any Python object cross languages? | No; its portable method/state must exist | Host serialization usually needs its original libraries |
-| Is every source executable? | Only accepted representations and projections | Runtime/controller support is checked separately from data parsing |
+| What is a step? | A method and its parameters | An object, or its import path and parameters |
+| Which languages run it? | Python, R, Octave, Rust and the browser | Python |
+| What does its `.n4a` file need? | Nothing else | The Python library of the operator |
 
-Start with the common workflow when it matches your task. Use the finite
-`run_pipeline` recipe when you need individually fitted catalog-native nodes.
-Use a multimodal task for typed encoders/fusion, and the nirs4all library for broader
-Python workflows. The choice should follow required operators, masks, folds,
-artifact consumer and scientific evaluation protocol.
-
-## Operator, controller, node, role and phase
+## Operator, node, role and phase
 
 An **operator** is the computation, such as SNV, standardization or Ridge.
-A **controller** adapts that operation to execution: accepted representations,
-fit/predict calls, serialization and resource ownership. A **node** is one
+A **node** is one
 configured operation in a graph; two nodes may use the same operator with
 different parameters or source bindings. A **role** declares its task:
 transformer/selector before a regressor/classifier, for the finite recipe.
 A **phase** says why it runs: fold fitting, validation prediction, selection,
 full refit or new-data replay.
 
-Consequently, `roles.SNV` being present in a method catalog does not establish that a
-specific controller can apply it to an image tensor. A transform with no learned
-parameters still needs a schema-preserving replay path. A model accepting
+Consequently, `roles.SNV` being present in a method catalog does not mean that it
+accepts an image. A model accepting
 multiple targets must have a declared target ordering and per-target mask
 policy. These distinctions explain many preflight errors before any fitting
-starts; consult {doc}`pipelines` and {doc}`/reference/native_capability_preflight`.
+starts; consult {doc}`pipelines`.
 
 ## Recognize the returned object
 

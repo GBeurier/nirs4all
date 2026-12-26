@@ -105,19 +105,8 @@ nirs4all --test-install
 The diagnostic reads the installed package metadata, checks dependency
 versions and tests SDK imports. It also checks the Python bindings for
 Core, DAG-ML, DAG-ML Data, Methods (`n4m` and `pls4all`), Formats and IO.
-Success returns exit status 0. External executables and worker controllers
+Success returns exit status 0. External executables
 need separate checks.
-
-To check the native workspace interface, ask the installed Core for its
-operations.
-
-```bash
-python -c 'from nirs4all_core import native_workspace_capabilities as caps; print(sorted(caps()["operations"]))'
-```
-
-Look for `identity` before following the
-{doc}`workspace guide </reference/workspace>`. This query runs without a
-project and does not launch model controllers.
 
 ### Integration Test
 

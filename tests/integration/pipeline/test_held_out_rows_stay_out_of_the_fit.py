@@ -133,7 +133,7 @@ def _rows(shape: str, folder: Any, X: np.ndarray, y: np.ndarray, order: np.ndarr
     steps, options = SHAPES[shape]
     with nirs4all.run(steps(), _dataset(X, y, order, **options), workspace_path=folder, save_charts=False, verbose=0, random_state=0) as result:
         found = {}
-        for row in result.predictions.filter_predictions(load_arrays=True):
+        for row in result.predictions.filter_predictions():
             predicted = np.asarray(row["y_pred"], dtype=float)
             # A synthetic row has a number after those of the cohort.
             samples = np.array([order[index] if index < N_ROWS else index for index in row["sample_indices"]], dtype=int)
@@ -160,7 +160,7 @@ def test_held_out_rows_do_not_change_a_fit(tmp_path, shape):
             for row, value in predicted.items():
                 np.testing.assert_allclose(other[key][1][row], value, atol=1e-5, err_msg=f"{key} row {row}")
 
-    validation = next(sorted(predicted) for key, (_, predicted) in base.items() if key[2:4] == ("0", "val") and predicted)
+    validation = next(sorted(predicted) for key, (_, predicted) in base.items() if key[2:4] == ("fold0", "val") and predicted)
     half = np.array(validation[:9])
     changed = X.copy()
     changed[half] = 3 * X[half] + np.sin(np.arange(23))
@@ -168,7 +168,7 @@ def test_held_out_rows_do_not_change_a_fit(tmp_path, shape):
     other = _rows(shape, tmp_path / "fold", changed, _other(_other(y, half), test), moved)
     compared = 0
     for key in base.keys() & other.keys():
-        if key[2] != "0":
+        if key[2] != "fold0":
             continue
         assert other[key][1].keys() == base[key][1].keys(), key
         for row in set(base[key][1]) - set(half.tolist()):
@@ -185,8 +185,8 @@ def test_another_dataset_of_the_run_does_not_change_a_result(tmp_path, shape):
         datasets = [_dataset(X, y, rows), _dataset(spectra, targets, rows)]
         datasets[0].name, datasets[1].name = "own", "foreign"
         with nirs4all.run(SHAPES[shape][0](), datasets, workspace_path=tmp_path / str(number), save_charts=False, verbose=0, random_state=0) as result:
-            found.append({(row["fold_id"], row["partition"], str(row["best_params"])): [row["val_score"], *np.ravel(row["y_pred"])]
-                          for row in result.predictions.filter_predictions(dataset_name="own", load_arrays=True)})
+            found.append({(row["fold_id"], row["partition"], row["variant_id"]): [row["val_score"], *np.ravel(row["y_pred"])]
+                          for row in result.predictions.filter_predictions(dataset="own")})
     own, other = found
     assert len(own) >= 6
     assert own.keys() == other.keys()
@@ -206,8 +206,8 @@ def test_rows_predicted_together_do_not_change_each_other(tmp_path, shape):
     with nirs4all.retrain(archive, data, verbose=0) as result:
         result.export(again)
     for source in (archive, again):
-        together = np.asarray(nirs4all.predict(source, new, verbose=0).y_pred)
+        together = np.asarray(nirs4all.predict(source, new).y_pred)
         assert together.shape == (len(new), 2)
         for spectra, rows in ((extreme, [0]), (new[:1], [0]), (new[::-1], range(len(new))[::-1])):
-            predicted = np.asarray(nirs4all.predict(source, spectra, verbose=0).y_pred)
+            predicted = np.asarray(nirs4all.predict(source, spectra).y_pred)
             np.testing.assert_allclose(predicted[:len(rows)], together[list(rows)], atol=1e-5)

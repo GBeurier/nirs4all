@@ -40,6 +40,12 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 
+
+def branch_names(result):
+    """The names of the branches of a run."""
+    return sorted({row["branch_name"] for row in result.filter() if row.get("branch_name")})
+
+
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D01 PyTorch Models Example')
 parser.add_argument('--plots', action='store_true', help='Generate plots')
@@ -115,7 +121,6 @@ if TORCH_AVAILABLE:
 
 
     result = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
@@ -219,7 +224,6 @@ Custom models work like any model, using 'model' + 'train_params':
 
 
     result = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
@@ -387,7 +391,6 @@ Compare architectures using branching:
     ]
 
     result = nirs4all.run(
-        engine="dag-ml",
         pipeline=pipeline_compare,
         dataset="sample_data/regression.yaml",
         name="CustomVsNICON",
@@ -397,7 +400,7 @@ Compare architectures using branching:
     )
 
     print(f"\nModel comparison predictions: {result.num_predictions}")
-    branches = result.predictions.get_unique_values('branch_name')
+    branches = branch_names(result)
     print(f"Branches: {branches}")
 
 # =============================================================================

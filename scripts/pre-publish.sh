@@ -219,15 +219,8 @@ if should_run tests; then
       $PYTHON -m pip install --quiet numpy -r requirements-test.txt
       $PYTHON -m pip install --quiet -e . --no-deps
 
-      # Start from a clean data file: both pytest invocations append coverage,
-      # but results from an earlier pre-publish run must not leak into this one.
+      # Both pytest invocations append coverage to a new file.
       $PYTHON -m coverage erase
-
-      echo '--- Serial subset (known write-contention) ---'
-      $PYTHON -m pytest -n 0 \
-        tests/integration/pipeline/test_merge_mixed.py \
-        tests/integration/pipeline/test_merge_per_branch.py \
-        --cov=nirs4all --cov-append
 
       # Accelerator tests must own the visible devices. Running them in xdist
       # workers lets independent JAX/TensorFlow/PyTorch processes preallocate
@@ -240,8 +233,6 @@ if should_run tests; then
       echo \"--- Parallel CPU remainder (-n $JOBS, CUDA hidden) ---\"
       CUDA_VISIBLE_DEVICES='' XLA_PYTHON_CLIENT_PREALLOCATE=false TF_FORCE_GPU_ALLOW_GROWTH=true \
         $PYTHON -m pytest -n $JOBS --dist worksteal -m 'not gpu' tests/ \
-        --ignore=tests/integration/pipeline/test_merge_mixed.py \
-        --ignore=tests/integration/pipeline/test_merge_per_branch.py \
         --cov=nirs4all --cov-append --cov-report=xml
     "
   fi

@@ -1,51 +1,31 @@
-# Core scientific computing
-# numpy>=2.0: ikpls uses ndarray.std(..., mean=...), added in NumPy 2.0.
+# The tests, with the package installed by `pip install -e . --no-deps`.
+
+# Core, IO and Methods, as in pyproject.toml
+nirs4all-core[multimodal]>=0.11,<0.12
+nirs4all-io[dagml]>=0.8,<0.9
+nirs4all-methods>=1.11,<1.12
+nirs4all-formats>=0.6,<0.7
+
+# Data and operators of Python libraries, as in pyproject.toml
 numpy>=2.0.0
 pandas>=2.2.2
-scipy>=1.13.0
-scikit-learn>=1.5.0
-
-# Data processing
 polars>=1.32.0
 pyarrow>=16.0.0
-h5py>=3.11.0
-openpyxl>=3.1.0
-
-# Signal processing
-PyWavelets>=1.6.0
-pybaselines>=1.2.1
-
-# Optimization & hyperparameter tuning
-optuna>=3.1.0
-
-# Visualization
-matplotlib>=3.8.4
-
-# Model explainability
-shap>=0.46.0
-
-# Utilities
+scipy>=1.13.0
+scikit-learn>=1.5.0
 joblib>=1.3.2
+pybaselines>=1.2.1
 cloudpickle>=3.0.0
-jsonschema>=4.18.0
-referencing>=0.31.0
 pyyaml>=6.0.0
 packaging>=23.0
-pydantic>=2.0.1
 
-# NIRS-specific splitting methods
-kennard-stone>=2.2.0
-
-# Testing
-build>=1.0.0
-pytest>=7.4.0
-pytest-cov>=4.1.0
-# Parallel pytest execution
-pytest-xdist>=3.5.0
-# Per-test timeout (prevents hanging tests, especially on macOS CI)
-pytest-timeout>=2.2.0
-
-# Deep learning backends
+# Optional libraries
+optuna>=3.1.0
+matplotlib>=3.8.4
+shap>=0.46.0
+lime>=0.2.0.1
+openpyxl>=3.1.0
+autogluon.tabular[lightgbm]>=1.6.1,<1.7
 tensorflow>=2.18.0
 torch>=2.4.1
 tabpfn>=2.0.0
@@ -54,22 +34,11 @@ jax>=0.4.26
 jaxlib>=0.4.26
 flax>=0.8.0
 
-# NIRS-specific modeling methods
-ikpls>=1.2.5
-pyopls>=20.2
-trendfitter>=0.0.6
-# Historical AOM_lib operator remains a tested optional legacy pipeline operator.
-aompls @ git+https://github.com/GBeurier/nirs4all-aom.git@533e13f245f3491e46fb9c6bed9c281d40861cab#subdirectory=_archive/multi_lang/AOM_lib/python
-
-# Run the real AutoGluon CV/refit/archive parity oracle in CI.
-autogluon.tabular[lightgbm]>=1.6.1,<1.7
-
-# dag-ml execution core — native execution fails closed by default; direct
-# Python callers can select engine="legacy" explicitly during the rollback window.
-dag-ml>=0.13,<0.14
-dag-ml-data>=0.4,<0.5
-nirs4all-io>=0.8,<0.9
-nirs4all-formats>=0.6,<0.7
-nirs4all-core>=0.11,<0.12
-nirs4all-methods>=1.11,<1.12
-pls4all>=1.11,<1.12
+# Tools
+build>=1.0.0
+jsonschema>=4.18.0
+referencing>=0.31.0
+pytest>=7.4.0
+pytest-cov>=4.1.0
+pytest-xdist>=3.5.0
+pytest-timeout>=2.2.0

@@ -50,7 +50,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Stacking Ensembles Example')
@@ -134,7 +134,6 @@ pipeline_stacking = [
 ]
 
 result_stacking = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_stacking,
     dataset="sample_data/regression.yaml",
     name="StackingReg",
@@ -142,9 +141,9 @@ result_stacking = nirs4all.run(
 )
 
 print("\nResults comparison:")
-for pred in result_stacking.top(5, display_partition="val", display_metrics=['rmse', 'r2']):
+for pred in result_stacking.top(5):
     model = pred.get('model_name', 'Unknown')
-    print(f"   {model}: RMSE={pred.get('rmse', 0):.4f}")
+    print(f"   {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 3: Voting Regressor
@@ -166,7 +165,6 @@ voting_regressor = VotingRegressor(
 
 
 result_voting = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
         MinMaxScaler(),
@@ -183,8 +181,8 @@ result_voting = nirs4all.run(
 )
 
 print("\nVoting results:")
-for pred in result_voting.top(5, display_partition="val", display_metrics=['rmse', 'r2']):
-    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred.get('rmse', 0):.4f}")
+for pred in result_voting.top(5):
+    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 4: Stacking Classifier
@@ -218,7 +216,6 @@ Stacking for classification with Logistic Regression meta-learner.
 
 
     result_stacking_clf = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             roles.SNV(),
             StandardScaler(),
@@ -235,9 +232,9 @@ Stacking for classification with Logistic Regression meta-learner.
     )
 
     print("\nClassification results:")
-    for pred in result_stacking_clf.top(5, rank_metric="accuracy", display_partition="val", display_metrics=["accuracy"]):
+    for pred in result_stacking_clf.top(5, rank_metric="accuracy"):
         model = pred.get('model_name', 'Unknown')
-        accuracy = pred["accuracy"] * 100
+        accuracy = pred["scores"]["val"]["accuracy"] * 100
         print(f"   {model}: Accuracy={accuracy:.1f}%")
 
 # =============================================================================
@@ -270,7 +267,6 @@ VotingClassifier supports:
 
 
     result_voting_clf = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             roles.SNV(),
             StandardScaler(),
@@ -287,9 +283,9 @@ VotingClassifier supports:
     )
 
     print("\nVoting classifier results:")
-    for pred in result_voting_clf.top(5, rank_metric="accuracy", display_partition="val", display_metrics=["accuracy"]):
+    for pred in result_voting_clf.top(5, rank_metric="accuracy"):
         model = pred.get('model_name', 'Unknown')
-        accuracy = pred["accuracy"] * 100
+        accuracy = pred["scores"]["val"]["accuracy"] * 100
         print(f"   {model}: Accuracy={accuracy:.1f}%")
 
 # =============================================================================
@@ -325,7 +321,6 @@ Customize ensemble parameters:
 
 
     result_custom = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             roles.SNV(),
             MinMaxScaler(),
@@ -341,8 +336,8 @@ Customize ensemble parameters:
     )
 
     print("\nCustom ensemble results:")
-    for pred in result_custom.top(5, display_partition="val", display_metrics=['rmse', 'r2']):
-        print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred.get('rmse', 0):.4f}")
+    for pred in result_custom.top(5):
+        print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 7: Visualization
@@ -358,8 +353,7 @@ if args.plots or args.show:
     if args.show:
         top_models.figure()
 
-    analyzer = PredictionAnalyzer(result_stacking.predictions, save=args.plots or args.show)
-    fig2 = analyzer.plot_candlestick(variable="model_name", display_partition="test")
+    chart("score_distribution", result_stacking, partition="test").save("workspace/figures/U03_stacking_scores.svg")
 
     print("Charts generated (use --show to display)")
 

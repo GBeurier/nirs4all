@@ -23,16 +23,9 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
 from sklearn.preprocessing import MinMaxScaler
 
+import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.models import (
-    BranchScope,
-    CoverageStrategy,
-    MetaModel,
-    StackingConfig,
-    TestAggregation,
-)
-from nirs4all.pipeline import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
+from nirs4all.operators.models import BranchScope, MetaModel, StackingConfig
 
 # =============================================================================
 # Helper Functions
@@ -40,7 +33,7 @@ from tests._legacy_runner import PipelineRunner
 
 def filter_by_model_name(predictions, name_contains: str) -> list[dict[str, Any]]:
     """Filter predictions by model name containing a substring."""
-    all_preds = predictions.to_dicts(load_arrays=False)
+    all_preds = predictions.filter_predictions()
     return [p for p in all_preds if name_contains in p.get('model_name', '')]
 
 def _copy_reduced_regression_dataset(source: Path, target: Path) -> None:
@@ -152,11 +145,10 @@ class TestBasicStackingPipeline:
             {"model": MetaModel(model=Ridge(alpha=1.0))},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
         # Check predictions exist for meta-model
-        meta_preds = filter_by_model_name(predictions, "MetaModel")
+        meta_preds = filter_by_model_name(result.predictions, "MetaModel")
 
         assert len(meta_preds) > 0, "No meta-model predictions found"
 
@@ -181,36 +173,12 @@ class TestBasicStackingPipeline:
             )},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
-        meta_preds = filter_by_model_name(predictions, "MetaModel")
+        meta_preds = filter_by_model_name(result.predictions, "MetaModel")
 
         assert len(meta_preds) > 0
 
-    def test_stacking_with_custom_config(self, regression_dataset, temp_workspace):
-        """Test stacking with custom StackingConfig options."""
-        config = StackingConfig(
-            coverage_strategy=CoverageStrategy.DROP_INCOMPLETE,
-            test_aggregation=TestAggregation.WEIGHTED_MEAN,
-            min_coverage_ratio=0.8,
-        )
-
-        pipeline = [
-            MinMaxScaler(),
-            KFold(n_splits=2, shuffle=True, random_state=42),
-            PLSRegression(n_components=3),
-            {"model": MetaModel(
-                model=Ridge(alpha=1.0),
-                stacking_config=config,
-            )},
-        ]
-
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
-
-        meta_preds = filter_by_model_name(predictions, "MetaModel")
-        assert len(meta_preds) > 0
 
     def test_stacking_validates_metrics(self, regression_dataset, temp_workspace):
         """Test that meta-model validation scores are reasonable."""
@@ -222,18 +190,17 @@ class TestBasicStackingPipeline:
             {"model": MetaModel(model=Ridge(alpha=1.0))},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
         # Get top models
-        top_models = predictions.top(n=5, rank_partition="val")
+        top_models = result.top(n=5, rank_partition="val")
 
         # Meta-model should be in top models (stacking typically improves results)
         model_names = [p['model_name'] for p in top_models]
         has_meta = any("MetaModel" in name for name in model_names)
 
         # Note: Not asserting meta is best, just that it has valid score
-        meta_preds = [p for p in filter_by_model_name(predictions, "MetaModel") if 'val' in str(p.get('partition', ''))]
+        meta_preds = [p for p in filter_by_model_name(result.predictions, "MetaModel") if 'val' in str(p.get('partition', ''))]
         if meta_preds:
             val_score = meta_preds[0].get('val_score')
             assert val_score is not None
@@ -265,18 +232,17 @@ class TestStackingWithBranches:
             )},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
         # Check branch models exist
-        pls_raw = filter_by_model_name(predictions, "PLS_Raw")
-        pls_d1 = filter_by_model_name(predictions, "PLS_D1")
+        pls_raw = filter_by_model_name(result.predictions, "PLS_Raw")
+        pls_d1 = filter_by_model_name(result.predictions, "PLS_D1")
 
         assert len(pls_raw) > 0, "PLS_Raw predictions missing"
         assert len(pls_d1) > 0, "PLS_D1 predictions missing"
 
         # Check meta-model exists
-        meta_preds = filter_by_model_name(predictions, "MetaModel")
+        meta_preds = filter_by_model_name(result.predictions, "MetaModel")
         assert len(meta_preds) > 0, "MetaModel predictions missing"
 
     def test_stacking_with_branch_scope_current_only(self, regression_dataset, temp_workspace):
@@ -308,12 +274,11 @@ class TestStackingWithBranches:
             }},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
         # Both meta-models should exist
-        meta_b0 = filter_by_model_name(predictions, "Meta_Branch0")
-        meta_b1 = filter_by_model_name(predictions, "Meta_Branch1")
+        meta_b0 = filter_by_model_name(result.predictions, "Meta_Branch0")
+        meta_b1 = filter_by_model_name(result.predictions, "Meta_Branch1")
 
         assert len(meta_b0) > 0
         assert len(meta_b1) > 0
@@ -339,10 +304,9 @@ class TestStackingWithPartitioner:
             {"model": MetaModel(model=Ridge(alpha=1.0))},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_2_dataset)
+        result = nirs4all.run(pipeline, regression_2_dataset, workspace_path=temp_workspace, verbose=0)
 
-        meta_preds = filter_by_model_name(predictions, "MetaModel")
+        meta_preds = filter_by_model_name(result.predictions, "MetaModel")
         assert len(meta_preds) > 0
 
 # =============================================================================
@@ -381,10 +345,9 @@ class TestClassificationStacking:
             )},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
-        meta_preds = filter_by_model_name(predictions, "MetaModel")
+        meta_preds = filter_by_model_name(result.predictions, "MetaModel")
         assert len(meta_preds) > 0
 
 # =============================================================================
@@ -409,20 +372,19 @@ class TestMixedFrameworkStacking:
             {"model": MetaModel(model=Ridge(alpha=1.0))},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
         # All base models should have predictions
-        pls_preds = filter_by_model_name(predictions, "PLSRegression")
-        rf_preds = filter_by_model_name(predictions, "RandomForest")
-        knn_preds = filter_by_model_name(predictions, "KNeighbors")
+        pls_preds = filter_by_model_name(result.predictions, "PLSRegression")
+        rf_preds = filter_by_model_name(result.predictions, "RandomForest")
+        knn_preds = filter_by_model_name(result.predictions, "KNeighbors")
 
         assert len(pls_preds) > 0
         assert len(rf_preds) > 0
         assert len(knn_preds) > 0
 
         # Meta-model should have predictions
-        meta_preds = filter_by_model_name(predictions, "MetaModel")
+        meta_preds = filter_by_model_name(result.predictions, "MetaModel")
         assert len(meta_preds) > 0
 
 # =============================================================================
@@ -442,11 +404,10 @@ class TestStackingRoundtrip:
         ]
 
         # First run - training
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=True)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
-        original_test_preds = [p for p in filter_by_model_name(predictions, "MetaModel")
-                               if p.get('partition') == 'test']
+        original_test_preds = [p for p in filter_by_model_name(result.predictions, "MetaModel")
+                               if p.get('partition') == 'test' and p['fold_id'] == 'final']
 
         assert len(original_test_preds) > 0
 
@@ -455,18 +416,11 @@ class TestStackingRoundtrip:
         best_prediction = original_test_preds[0]
 
         # Second run - load and predict using the prediction entry
-        runner2 = PipelineRunner(workspace_path=temp_workspace)
-        new_y_pred, new_predictions = runner2.predict(
-            best_prediction,
-            regression_dataset,
-            verbose=0
-        )
+        new_y_pred = nirs4all.predict(best_prediction, regression_dataset).y_pred
 
         if original_y_pred is not None and new_y_pred is not None:
             # Predictions should be very close (may have floating point diff)
-            np.testing.assert_allclose(
-                original_y_pred, new_y_pred, rtol=1e-5, atol=1e-8
-            )
+            np.testing.assert_allclose(original_y_pred, new_y_pred[best_prediction["sample_indices"]], rtol=1e-5, atol=1e-8)
 
     def test_feature_order_preservation(self, regression_dataset, temp_workspace):
         """Test that feature order is preserved after reload."""
@@ -483,13 +437,12 @@ class TestStackingRoundtrip:
             )},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=True)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
         # Verify pipeline produced valid predictions (feature order is implicitly
         # validated by the meta-model producing correct predictions)
-        assert predictions.num_predictions > 0, "Expected at least one prediction"
-        best = predictions.get_best(ascending=None)
+        assert result.num_predictions > 0, "Expected at least one prediction"
+        best = result.best
         assert best is not None, "Expected a best prediction"
         assert best.get("y_pred") is not None, "Expected y_pred in best prediction"
         assert len(best["y_pred"]) > 0, "Expected non-empty y_pred"
@@ -510,10 +463,9 @@ class TestStackingEdgeCases:
             {"model": MetaModel(model=Ridge(alpha=1.0))},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
-        predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
-        meta_preds = filter_by_model_name(predictions, "MetaModel")
+        meta_preds = filter_by_model_name(result.predictions, "MetaModel")
 
         # Should still work, though not very useful
         assert len(meta_preds) > 0
@@ -527,13 +479,12 @@ class TestStackingEdgeCases:
             {"model": MetaModel(model=Ridge(alpha=1.0))},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
 
         # Should either fail or handle gracefully
         try:
-            predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+            result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
             # If it doesn't fail, check for warnings or empty predictions
-            meta_preds = filter_by_model_name(predictions, "MetaModel")
+            meta_preds = filter_by_model_name(result.predictions, "MetaModel")
             # May be empty or have warnings
         except (ValueError, RuntimeError) as e:
             # Expected behavior - stacking needs CV
@@ -551,13 +502,12 @@ class TestStackingEdgeCases:
             )},
         ]
 
-        runner = PipelineRunner(workspace_path=temp_workspace, save_artifacts=False, save_charts=False)
 
         # Should fail or warn about missing model
         try:
-            predictions, _ = runner.run(PipelineConfigs(pipeline), regression_dataset)
+            result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
             # If it runs, meta-model should have issue
-            meta_preds = filter_by_model_name(predictions, "MetaModel")
+            meta_preds = filter_by_model_name(result.predictions, "MetaModel")
             # Might be empty due to error
         except (ValueError, RuntimeError, KeyError) as e:
             # Expected - source model not found

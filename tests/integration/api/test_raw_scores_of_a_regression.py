@@ -11,6 +11,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests._core_reads import score_set
 
 rng = np.random.default_rng(0)
 X = rng.normal(size=(30, 8)).cumsum(1)
@@ -28,7 +29,7 @@ RECIPES = {
 
 
 def _raw_names(result) -> set[str]:
-    return {name.split(":", 1)[0] for report in result._dagml_score_set["reports"] for name in report["metrics"]}
+    return {name.split(":", 1)[0] for report in score_set(result)["reports"] for name in report["metrics"]}
 
 
 @pytest.mark.filterwarnings("ignore")
@@ -38,7 +39,7 @@ def test_a_regression_has_no_class_metric_in_its_raw_scores(recipe, tmp_path):
     assert _raw_names(result) == {"mse", "rmse", "mae", "r2"}
     final = result.final
     truth, predicted = np.ravel(final["y_true"]), np.ravel(final["y_pred"])
-    raw = [report["metrics"]["rmse"] for report in result._dagml_score_set["reports"] if report["partition"] == "test" and report.get("fold_id") is None]
+    raw = [report["metrics"]["rmse"] for report in score_set(result)["reports"] if report["partition"] == "test" and report.get("fold_id") is None]
     assert any(value == pytest.approx(np.sqrt(np.mean((truth - predicted) ** 2)), rel=1e-12) for value in raw)
 
 

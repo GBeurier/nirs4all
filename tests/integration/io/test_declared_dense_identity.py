@@ -4,11 +4,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from nirs4all_core import open_workspace
 from sklearn.linear_model import Ridge
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from nirs4all.workspace import open_workspace
 
 _ROWS = (
     ("val", "v-10", 2.0, 12.25),
@@ -69,8 +69,8 @@ def test_declared_dense_ids_survive_from_io_training_and_reopen(tmp_path, revers
     )
     project = tmp_path / "workspace"
     with nirs4all.run(
-        [Ridge()], dataset, workspace_path=project, engine="dag-ml",
-        save_artifacts=False, save_charts=False, verbose=0,
+        [Ridge()], dataset, workspace_path=project,
+        save_charts=False, verbose=0,
     ) as result:
         live = result.predictions.to_dicts()
 
@@ -78,14 +78,14 @@ def test_declared_dense_ids_survive_from_io_training_and_reopen(tmp_path, revers
         run, = workspace.runs()
         saved = workspace.query_predictions(run["run_id"])
 
-    for partition, fold_id in (("val", "0"), ("train", "final"), ("test", "final")):
+    for partition, fold_id in (("val", "fold0"), ("train", "final"), ("test", "final")):
         current, = [r for r in live if (r["partition"], str(r["fold_id"])) == (partition, fold_id)]
         stored, = [r for r in saved if (r["partition"], str(r["fold_id"])) == (partition, fold_id)]
         ids = stored["sample_ids"]
         assert ids == [expected_ids[index] for index in stored["sample_indices"]]
         assert set(ids) == set(ids_by_partition[partition])
         assert len(ids) == len(set(ids)) == len(ids_by_partition[partition])
-        assert current["metadata"]["physical_sample_id"] == ids
+        assert current["sample_ids"] == ids
         features = np.array([[x_by_id[sample_id]] for sample_id in ids])
         np.testing.assert_array_equal(np.ravel(stored["y_true"]), [truth_by_id[sample_id] for sample_id in ids])
         np.testing.assert_allclose(np.ravel(stored["y_pred"]), oracle.predict(features), atol=2e-6, rtol=0)
@@ -108,7 +108,7 @@ def test_bad_declared_dense_id_refuses_before_fit(tmp_path, monkeypatch, bad_id,
     with pytest.raises(ValueError, match=r"(?i)(identity|identifier|sample.id|missing_sid)"):
         dataset = DatasetConfigs.from_io(spec, task_type="regression")
         nirs4all.run(
-            [Ridge()], dataset, workspace_path=project, engine="dag-ml",
+            [Ridge()], dataset, workspace_path=project,
             save_artifacts=False, save_charts=False, verbose=0,
         )
     if project.exists():
@@ -121,7 +121,7 @@ def test_a_sample_name_that_is_no_wire_id_trains_as_in_1_10(tmp_path, recwarn, n
     rows = (("val", name, 2.0, 12.25), *_ROWS[1:])
     dataset = DatasetConfigs.from_io(_spec(tmp_path / "names.csv", rows), task_type="regression")
     assert dataset.get_dataset_at(0).repetition is None
-    with nirs4all.run([Ridge()], dataset, workspace_path=tmp_path / "workspace", engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+    with nirs4all.run([Ridge()], dataset, workspace_path=tmp_path / "workspace", save_artifacts=False, save_charts=False, verbose=0) as result:
         test, = [row for row in result.predictions.to_dicts() if (row["partition"], str(row["fold_id"])) == ("test", "final")]
     train = [row for row in rows if row[0] == "train"]
     oracle = Ridge().fit([[row[2]] for row in train], [row[3] for row in train])

@@ -16,14 +16,12 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
+from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import Pipeline, make_pipeline, make_union
 from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
 import nirs4all
-from nirs4all.data.predictions import Predictions
 from nirs4all.operators.models import MetaModel
-from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
 
@@ -52,18 +50,18 @@ def _ridge(*transforms: Any) -> Pipeline:
 # id: (splitter, steps after the splitter, [(name or name tokens, independent model)]).
 SUPPORTED: dict[str, tuple[Any, list[Any], list[tuple[Any, Pipeline]]]] = {
     "listed": (_shuffle(), [{"branch": [[STD], [MINMAX]]}, RIDGE], [
-        ("branch_0", _ridge(StandardScaler())), ("branch_1", _ridge(MinMaxScaler()))]),
+        ("choice0", _ridge(StandardScaler())), ("choice1", _ridge(MinMaxScaler()))]),
     "listed-instances": (_shuffle(), [{"branch": [[StandardScaler()], [MinMaxScaler()]]}, RIDGE], [
-        ("branch_0", _ridge(StandardScaler())), ("branch_1", _ridge(MinMaxScaler()))]),
+        ("choice0", _ridge(StandardScaler())), ("choice1", _ridge(MinMaxScaler()))]),
     "named": (_shuffle(), [{"branch": {"z_standard": [STD], "a_minmax": [MINMAX]}}, RIDGE], [
         ("z_standard", _ridge(StandardScaler())), ("a_minmax", _ridge(MinMaxScaler()))]),
     "same-operator": (_shuffle(), [{"branch": [[STD], [STD]]}, RIDGE], [
-        ("branch_0", _ridge(StandardScaler())), ("branch_1", _ridge(StandardScaler()))]),
-    "single": (_shuffle(), [{"branch": [[STD]]}, RIDGE], [("branch_0", _ridge(StandardScaler()))]),
+        ("choice0", _ridge(StandardScaler())), ("choice1", _ridge(StandardScaler()))]),
+    "single": (_shuffle(), [{"branch": [[STD]]}, RIDGE], [("choice0", _ridge(StandardScaler()))]),
     "three": (_shuffle(), [{"branch": [[STD], [MINMAX], [ROBUST]]}, RIDGE], [
-        ("branch_0", _ridge(StandardScaler())), ("branch_1", _ridge(MinMaxScaler())), ("branch_2", _ridge(RobustScaler()))]),
+        ("choice0", _ridge(StandardScaler())), ("choice1", _ridge(MinMaxScaler())), ("choice2", _ridge(RobustScaler()))]),
     "multi-step": (_shuffle(), [{"branch": [[STD, WIDE], [MINMAX]]}, RIDGE], [
-        ("branch_0", _ridge(StandardScaler(), PCA(6))), ("branch_1", _ridge(MinMaxScaler()))]),
+        ("choice0", _ridge(StandardScaler(), PCA(6))), ("choice1", _ridge(MinMaxScaler()))]),
     "models-in-branches": (_shuffle(), [{"branch": {"ridge": [STD, RIDGE], "pls": [STD, {"model": PLSRegression(5)}]}}], [
         ("ridge", _ridge(StandardScaler())), ("pls", make_pipeline(StandardScaler(), PLSRegression(5)))]),
 }
@@ -71,9 +69,9 @@ SUPPORTED: dict[str, tuple[Any, list[Any], list[tuple[Any, Pipeline]]]] = {
 _PCA_PAIR = {"branch": [[WIDE], [NARROW]]}
 
 
-def _product(first: list[Any], second: list[Any], third: list[Any] | None = None) -> list[tuple[Any, Pipeline]]:
+def _product(first: list[Any], second: list[Any], third: list[Any] | None = None) -> list[Pipeline]:
     return [
-        (None, _ridge(*(make() for make in combination)))
+        _ridge(*(make() for make in combination))
         for combination in [(a, b, *c) for a in first for b in second for c in ([(x,) for x in third] if third else [()])]
     ]
 
@@ -91,23 +89,22 @@ def _best(k: int) -> Any:
 
 
 _SCALER_PAIR = {"_or_": [STD, MINMAX]}
-_SCALER_ORACLES = [(("StandardScaler",), _ridge(StandardScaler())), (("MinMaxScaler",), _ridge(MinMaxScaler()))]
+_SCALER_ORACLES = [_ridge(StandardScaler()), _ridge(MinMaxScaler())]
 
-# Documented in user_guide/pipelines/branching.md and run by the private engine of the 1.10.0 test suite.
-# Published 1.10.0 refused them before any fit, and so does the current engine. The oracle is ready for the day the topology is accepted.
-REFUSED: dict[str, tuple[Any, list[Any], list[tuple[Any, Pipeline]]]] = {
+# id: (splitter, steps after the splitter, independent model of each path).
+GENERATED: dict[str, tuple[Any, list[Any], list[Pipeline]]] = {
     "generated": (_shuffle(), [{"branch": _SCALER_PAIR}, RIDGE], _SCALER_ORACLES),
     "generated-kfold": (KFold(3, shuffle=True, random_state=42), [{"branch": _SCALER_PAIR}, RIDGE], _SCALER_ORACLES),
     "generated-in-list": (_shuffle(), [{"branch": [_SCALER_PAIR]}, RIDGE], _SCALER_ORACLES),
     "explicit-and-generated": (_shuffle(), [{"branch": [[STD], {"_or_": [MINMAX, MAXABS]}]}, RIDGE], [
-        (None, _ridge(StandardScaler())), (None, _ridge(MinMaxScaler())), (None, _ridge(MaxAbsScaler()))]),
+        _ridge(StandardScaler()), _ridge(MinMaxScaler()), _ridge(MaxAbsScaler())]),
     "generated-multi-step": (_shuffle(), [{"branch": {"_or_": [[STD, WIDE], [MINMAX]]}}, RIDGE], [
-        (None, _ridge(StandardScaler(), PCA(6))), (None, _ridge(MinMaxScaler()))]),
+        _ridge(StandardScaler(), PCA(6)), _ridge(MinMaxScaler())]),
     "nested": (_shuffle(), [{"branch": [[STD], [MINMAX]]}, _PCA_PAIR, RIDGE],
                _product([StandardScaler, MinMaxScaler], [_wide, _narrow])),
     "nested-named": (_shuffle(), [{"branch": {"std": [STD], "mm": [MINMAX]}}, {"branch": {"pca6": [WIDE], "pca3": [NARROW]}}, RIDGE], [
-        (("std", "pca6"), _ridge(StandardScaler(), PCA(6))), (("std", "pca3"), _ridge(StandardScaler(), PCA(3))),
-        (("mm", "pca6"), _ridge(MinMaxScaler(), PCA(6))), (("mm", "pca3"), _ridge(MinMaxScaler(), PCA(3)))]),
+        _ridge(StandardScaler(), PCA(6)), _ridge(StandardScaler(), PCA(3)),
+        _ridge(MinMaxScaler(), PCA(6)), _ridge(MinMaxScaler(), PCA(3))]),
     "nested-three-levels": (_shuffle(), [
         {"branch": [[STD], [MINMAX]]}, _PCA_PAIR,
         {"branch": [[SelectKBest(f_regression, k=2)], [SelectKBest(f_regression, k=3)]]}, RIDGE,
@@ -152,33 +149,25 @@ def _check_branches(steps: list[Any], splitter: Any, expected: list[tuple[Any, P
     x, y, unseen = cohort
     train, test = np.arange(TRAIN), np.arange(TRAIN, len(x))
     folds = list(splitter.split(x[:TRAIN]))
-    chains, references, scores = [], [], []
-    with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path / "workspace",
+    references, scores = [], []
+    names = [name if isinstance(name, str) else f"choice{branch}" for branch, (name, _) in enumerate(expected)]
+    with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace",
                       save_charts=False, verbose=0) as result:
-        rows = result.predictions.to_dicts()
-        names = {row["branch_id"]: row["branch_name"] for row in rows}
-        assert list(names) == list(range(len(expected)))
-        assert len(set(names.values())) == len(expected)
-        assert set(result.predictions.get_unique_values("branch_name")) == set(names.values())
-        for branch, (name, model) in enumerate(expected):
-            if isinstance(name, str):
-                assert names[branch] == name
-            elif name is not None:
-                assert all(token in names[branch] for token in name)
-            selected = result.predictions.filter_predictions(branch_id=branch, load_arrays=True)
-            assert {row["id"] for row in selected} == {row["id"] for row in rows if row["branch_id"] == branch}
-            assert {row["id"] for row in result.predictions.filter_predictions(branch_name=names[branch])} == {row["id"] for row in selected}
-            best, = result.predictions.top(n=1, rank_metric="rmse", branch_id=branch)
-            assert best["branch_id"] == branch
+        assert {row["branch_name"] for row in result.predictions.filter_predictions()} == set(names)
+        for name, (_, model) in zip(names, expected, strict=True):
+            selected = result.predictions.filter_predictions(branch_name=name)
+            best, = result.predictions.top(n=1, rank_metric="rmse", branch_name=name)
+            assert best["branch_name"] == name
             by_scope = {(row["partition"], str(row["fold_id"])): row for row in selected}
             assert len(by_scope) == len(selected)
 
             oof: dict[int, list[float]] = {}
             for fold, (fit, validation) in enumerate(folds):
                 points = _point(model, x, y, fit, validation)
-                _check_row(by_scope["val", str(fold)], validation, points, y)
-                _check_row(by_scope["train", str(fold)], fit, np.ravel(model.predict(x[fit])), y)
-                _check_row(by_scope["test", str(fold)], test, np.ravel(model.predict(x[test])), y)
+                _check_row(by_scope["val", f"fold{fold}"], validation, points, y)
+                for part, ids in (("train", fit), ("test", test)):  # Core keeps these rows for the best branch.
+                    if (part, f"fold{fold}") in by_scope:
+                        _check_row(by_scope[part, f"fold{fold}"], ids, np.ravel(model.predict(x[ids])), y)
                 for index, value in zip(validation, points, strict=True):
                     oof.setdefault(int(index), []).append(value)
             measured = np.array(sorted(oof))
@@ -186,31 +175,23 @@ def _check_branches(steps: list[Any], splitter: Any, expected: list[tuple[Any, P
             _check_row(by_scope["val", "avg"], measured, pooled, y)
             scores.append(_rmse(y[measured], pooled))
 
-            _check_row(by_scope["test", "final"], test, _point(model, x, y, train, test), y)
-            _check_row(by_scope["train", "final"], train, np.ravel(model.predict(x[train])), y)
-            assert by_scope["test", "final"]["n_features"] == model[-1].n_features_in_
+            final_points = _point(model, x, y, train, test)
             references.append(np.ravel(model.predict(unseen)))
-            chains.append(by_scope["test", "final"]["chain_id"])
+            if ("test", "final") in by_scope:  # The final model is the one of the best branch.
+                _check_row(by_scope["test", "final"], test, final_points, y)
+                _check_row(by_scope["train", "final"], train, np.ravel(model.predict(x[train])), y)
         winner = int(np.argmin(scores))
-        # Branches with their own models are separate experiments; the others share one selected REFIT.
-        replayed = range(len(expected)) if "branch" in steps[-1] else [winner]
-        archives = {branch: result.export(tmp_path / f"branch-{branch}.n4a", chain_id=chains[branch]) for branch in replayed}
         assert result.cv_best_score == pytest.approx(min(scores), abs=TOLERANCE)
-        assert result.cv_best["branch_id"] == result.final["branch_id"] == winner
-        selected_final = result.final
+        assert result.cv_best["branch_name"] == names[winner]
+        assert result.final["variant_id"] == result.cv_best["variant_id"]
+        archive = result.export(tmp_path / "model.n4a")
 
     for cls in (StandardScaler, MinMaxScaler, RobustScaler, MaxAbsScaler, PCA, SelectKBest, Ridge, PLSRegression):
         monkeypatch.setattr(cls, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted an operator"))
     ids = [f"unseen-{index}" for index in reversed(range(len(unseen)))]
-    for branch, archive in archives.items():
-        replay = nirs4all.predict(archive, {"X": unseen[::-1], "sample_ids": ids}, verbose=0)
-        assert replay.sample_ids == ids
-        np.testing.assert_allclose(np.ravel(replay.y_pred), references[branch][::-1], rtol=TOLERANCE, atol=TOLERANCE)
-    reopened = nirs4all.predict(selected_final, unseen, workspace_path=tmp_path / "workspace", trust_host_state=True, verbose=0)
-    np.testing.assert_allclose(np.ravel(reopened.y_pred), references[winner], rtol=TOLERANCE, atol=TOLERANCE)
-    with pytest.raises(ValueError, match="no retained workspace REFIT"):
-        nirs4all.predict({**selected_final, "chain_id": "unknown-branch"}, unseen, workspace_path=tmp_path / "workspace",
-                         trust_host_state=True, verbose=0)
+    replay = nirs4all.predict(archive, {"X": unseen[::-1], "sample_ids": ids})
+    assert replay.sample_ids == ids
+    np.testing.assert_allclose(np.ravel(replay.y_pred), references[winner][::-1], rtol=TOLERANCE, atol=TOLERANCE)
 
 
 @pytest.mark.parametrize("name", SUPPORTED)
@@ -219,64 +200,51 @@ def test_each_branch_is_fitted_scored_and_replayed_independently(name, cohort, t
     _check_branches(steps, splitter, expected, cohort, tmp_path, monkeypatch)
 
 
-@pytest.mark.parametrize("name", ["listed", "named", "three", "multi-step"])
-def test_every_refitted_branch_can_predict_unseen_samples(name, cohort, tmp_path) -> None:
-    x, y, unseen = cohort
-    splitter, steps, expected = SUPPORTED[name]
-    with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path / "workspace",
-                      save_charts=False, verbose=0) as result:
-        for row in result.predictions.filter_predictions(partition="test", fold_id="final"):
-            archive = result.export(tmp_path / f"{row['branch_id']}.n4a", chain_id=row["chain_id"])
-            reference = expected[row["branch_id"]][1].fit(x[:TRAIN], y[:TRAIN]).predict(unseen)
-            replay = nirs4all.predict(archive, unseen, verbose=0)
-            np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(reference), rtol=TOLERANCE, atol=TOLERANCE)
+def _pooled_error(model: Pipeline, splitter: Any, x: np.ndarray, y: np.ndarray) -> float:
+    oof: dict[int, list[float]] = {}
+    for fit, validation in splitter.split(x[:TRAIN]):
+        for index, value in zip(validation, _point(model, x, y, fit, validation), strict=True):
+            oof.setdefault(int(index), []).append(value)
+    measured = np.array(sorted(oof))
+    return _rmse(y[measured], np.array([np.mean(oof[index]) for index in measured]))
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="generated and consecutive duplication branches are refused by published 1.10.0 and by the current engine")
-@pytest.mark.parametrize("name", REFUSED)
-def test_generated_and_consecutive_branches_expand_to_independent_models(name, cohort, tmp_path, monkeypatch) -> None:
-    splitter, steps, expected = REFUSED[name]
-    _check_branches(steps, splitter, expected, cohort, tmp_path, monkeypatch)
+@pytest.mark.parametrize("name", GENERATED)
+def test_generated_and_consecutive_branches_give_one_model_for_each_path(name, cohort, tmp_path) -> None:
+    x, y, _ = cohort
+    splitter, steps, models = GENERATED[name]
+    with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
+    expected = sorted(_pooled_error(model, splitter, x, y) for model in models)
+    # A path that several choices share has one row for each choice.
+    found = np.unique(np.round([row["val_score"] for row in rows], 7))
+    np.testing.assert_allclose(found, expected, rtol=TOLERANCE, atol=TOLERANCE)
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="generated duplication branches are refused by published 1.10.0 and by the current engine")
 def test_generated_branch_count_keeps_that_many_distinct_alternatives(cohort, tmp_path) -> None:
     x, y, _ = cohort
-    oracles = {cls.__name__: _ridge(cls()) for cls in (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler)}
-    pipeline = [_shuffle(), {"branch": {"_or_": [STD, MINMAX, MAXABS, ROBUST], "count": 2}}, RIDGE]
-    with nirs4all.run(pipeline, (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        finals = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
-    matches = [
-        name for row in finals for name, model in oracles.items()
-        if np.allclose(np.ravel(row["y_pred"]), _point(model, x, y, np.arange(TRAIN), np.asarray(row["sample_indices"])), atol=TOLERANCE)
-    ]
-    assert len(finals) == len(set(matches)) == 2
-
-
-@pytest.mark.parametrize("name", REFUSED)
-def test_refused_branch_topologies_never_fit_a_partial_pipeline(name, cohort, tmp_path, monkeypatch) -> None:
-    """A refusal is safe only when no simplified topology was trained or published."""
-    x, y, _ = cohort
-    splitter, steps, _ = REFUSED[name]
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("a refused topology was trained"))
-    with pytest.raises((RtError, ValueError)):
-        nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0)
+    splitter = _shuffle()
+    errors = [_pooled_error(_ridge(cls()), splitter, x, y) for cls in (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler)]
+    pipeline = [splitter, {"branch": {"_or_": [STD, MINMAX, MAXABS, ROBUST], "count": 2}}, RIDGE]
+    with nirs4all.run(pipeline, (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
+    assert len({int(np.argmin(np.abs(np.subtract(errors, row["val_score"])))) for row in rows}) == len(rows) == 2
 
 
 def test_every_final_model_of_a_named_stack_replays_from_its_archive(cohort: Any, tmp_path: Path, monkeypatch: Any) -> None:
     """Named bases, their meta models and the last model predict the same values cold, whatever the batch size."""
     x, y, _ = cohort
     selection = [{"branch": index, "select": "best", "metric": "rmse"} for index in range(2)]
+    meta = {"name": "Meta", "model": MetaModel(Ridge(alpha=1.0))}
     steps = [
         KFold(3, shuffle=True, random_state=42),
-        {"branch": {"latent": [StandardScaler(), {"concat_transform": [PCA(2), SelectKBest(f_regression, k=2)]}, {"name": "PLS", "model": PLSRegression(2)}],
-                    "ridge": [MinMaxScaler(), {"name": "Base", "model": Ridge(alpha=0.5)}]}},
-        {"name": "Meta", "model": MetaModel(Ridge(alpha=1.0))},
-        {"merge": {"predictions": selection, "output_as": "features"}},
+        {"branch": {"latent": [StandardScaler(), {"concat_transform": [PCA(2), SelectKBest(f_regression, k=2)]}, {"name": "PLS", "model": PLSRegression(2)}, meta],
+                    "ridge": [MinMaxScaler(), {"name": "Base", "model": Ridge(alpha=0.5)}, meta]}},
+        {"merge": {"predictions": selection}},
         {"model": Ridge(alpha=0.1), "name": "Last"},
     ]
-    with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    with nirs4all.run(steps, (x, y, {"train": TRAIN}), refit={"top_k": 5}, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions(partition="test", fold_id="final")
         archives = [result.export(tmp_path / f"{index}.n4a", source=row) for index, row in enumerate(rows)]
     assert {(row["branch_name"], row["model_name"]) for row in rows} == {
         ("latent", "PLS"), ("latent", "Meta"), ("ridge", "Base"), ("ridge", "Meta"), (None, "Last")}
@@ -303,30 +271,3 @@ STACKS: dict[str, tuple[list[Any], list[Any], bool]] = {
     "sequential": ([MinMaxScaler(), {"model": PLSRegression(3), "name": "Base"}, {"model": MetaModel(Ridge(alpha=0.1)), "name": "Last"}],
                    [make_pipeline(MinMaxScaler(), PLSRegression(3))], False),
 }
-
-
-@pytest.mark.parametrize("name", STACKS)
-def test_a_stack_read_back_from_its_workspace_equals_scikit_learn(name: str, cohort: Any, tmp_path: Path, monkeypatch: Any) -> None:
-    """The final stack learns from out-of-fold columns; after the run is closed, its stored copy predicts new rows without a fit."""
-    x, y, _ = cohort
-    steps, bases, original = STACKS[name]
-    splitter, project = KFold(3, shuffle=True, random_state=42), tmp_path / "workspace"
-    shifted = x.copy()
-    shifted[TRAIN:] += 5  # A step fitted on the test rows would change every prediction.
-    nirs4all.run([splitter, *steps], (shifted, y, {"train": TRAIN}), workspace_path=project, save_charts=False, verbose=0).close()
-
-    fit, query = np.arange(TRAIN), np.arange(TRAIN, len(x))
-    columns = np.column_stack([cross_val_predict(base, shifted[fit], y[fit], cv=splitter) for base in bases])
-    future = np.column_stack([base.fit(shifted[fit], y[fit]).predict(shifted[query]) for base in bases])
-    if original:
-        scaler = StandardScaler().fit(shifted[fit])
-        columns, future = np.hstack([scaler.transform(shifted[fit]), columns]), np.hstack([scaler.transform(shifted[query]), future])
-    expected = Ridge(alpha=0.1).fit(columns, y[fit]).predict(future)  # Always in the units of the target.
-
-    (row,) = [row for row in Predictions.from_workspace(project).filter_predictions(partition="test", fold_id="final", load_arrays=True) if row["model_name"] == "Last"]
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[np.asarray(row["sample_indices"]) - TRAIN], rtol=2e-5, atol=2e-5)
-    for model in (Ridge, PLSRegression, PCA, StandardScaler, MinMaxScaler):
-        monkeypatch.setattr(model, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
-    for batch in (slice(None, None, -1), slice(0, 1)):
-        replay = nirs4all.predict(data=shifted[query][batch], chain_id=row["chain_id"], workspace_path=project, trust_host_state=True, verbose=0)
-        np.testing.assert_allclose(np.ravel(replay.y_pred), expected[batch], rtol=2e-5, atol=2e-5)

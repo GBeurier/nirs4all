@@ -1,7 +1,7 @@
 # The complete pytest suite in three shards whose union is tests/. CI.yaml runs
 # the fast part on every push and pull request; this workflow also runs the
-# slow integration suites, with the DAG-ML CLI and an installed-wheel
-# interpreter so the subprocess and installed-replay tests execute.
+# slow integration suites, with a second interpreter that has the built wheel
+# so the installed-replay tests execute.
 name: Full test suite
 'on':
   schedule:
@@ -35,8 +35,6 @@ jobs:
             tests/
             --ignore=tests/integration/parity
             --ignore=tests/integration/api
-            --ignore=tests/integration/pipeline/test_merge_mixed.py
-            --ignore=tests/integration/pipeline/test_merge_per_branch.py
     env:
       CUDA_VISIBLE_DEVICES: ''
       XLA_PYTHON_CLIENT_PREALLOCATE: 'false'
@@ -54,15 +52,6 @@ jobs:
         cache: pip
     - name: Install the declared CPU test cohort and the SDK
       uses: ./.github/actions/test-environment
-    - name: Build the dag-ml-cli of the installed DAG-ML release
-      shell: bash
-      run: |
-        dag_ml_version="$(python -c 'from importlib.metadata import version; print(version("dag-ml"))')"
-        git clone --depth 1 --branch "v${dag_ml_version}" https://github.com/GBeurier/dag-ml.git "$RUNNER_TEMP/dag-ml"
-        cargo build --locked -p dag-ml-cli --manifest-path "$RUNNER_TEMP/dag-ml/Cargo.toml"
-        cli="$RUNNER_TEMP/dag-ml/target/debug/dag-ml-cli"
-        test "$("$cli" --version)" = "dag-ml-cli ${dag_ml_version}"
-        echo "N4A_DAGML_CLI=$cli" >> "$GITHUB_ENV"
     - name: Install the built SDK wheel in a separate interpreter for installed-replay tests
       shell: bash
       run: |
@@ -77,9 +66,3 @@ jobs:
       run: >-
         python -m pytest -q -rs -n auto --dist worksteal -m "not gpu" --timeout=1800 --durations=25
         ${{ matrix.selection }}
-    - name: Run the write-contended merge suites serially
-      if: ${{ matrix.shard == 'remainder' }}
-      run: >-
-        python -m pytest -q -rs -n 0 --timeout=1800
-        tests/integration/pipeline/test_merge_mixed.py
-        tests/integration/pipeline/test_merge_per_branch.py

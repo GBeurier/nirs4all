@@ -325,9 +325,9 @@ dataset_config = DatasetConfigs(
 ```python
 from nirs4all.visualization import chart
 
-chart("top_models", predictions, k=3)                             # One point for each spectrum
-chart("top_models", predictions, k=3, by_repetition="sample_id")  # One point for each sample
-chart("score_heatmap", predictions, x="partition", y="model", by_repetition="lot_id")
+chart("top_models", result, k=3)                             # One point for each spectrum
+chart("top_models", result, k=3, by_repetition="sample_id")  # One point for each sample
+chart("score_heatmap", result, x="partition", y="model", by_repetition="lot_id")
 ```
 
 ### When to Use It

@@ -34,23 +34,18 @@ def pytest_configure(config):
     """
     # Use non-interactive backend for all tests
     matplotlib.use('Agg')
-    from tests.core_switch import install
-
-    install(config)
 
 def pytest_unconfigure(config):
     """
     Clean up after all tests complete.
 
-    Removes the temporary workspace directories.
+    Removes the temporary workspace directory.
 
     Args:
         config: pytest config object (required by pytest hook)
     """
     import shutil
 
-    # The private 1.10.0 engine writes in its own sibling directory.
-    for directory in (_TEST_WORKSPACE_DIR, f"{_TEST_WORKSPACE_DIR}-legacy"):
-        shutil.rmtree(directory, ignore_errors=True)
+    shutil.rmtree(_TEST_WORKSPACE_DIR, ignore_errors=True)
     if "NIRS4ALL_WORKSPACE" in os.environ:
         del os.environ["NIRS4ALL_WORKSPACE"]

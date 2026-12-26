@@ -163,24 +163,22 @@ result = nirs4all.run(
 
 ```python
 for dataset_name in result.per_dataset:
-    top_models = result.top(n=3, dataset_name=dataset_name, rank_metric='rmse', display_metrics=['rmse'])
+    top_models = result.top(n=3, dataset=dataset_name, rank_metric='rmse')
     print(f"Dataset: {dataset_name}")
     for model in top_models:
-        print(f"  {model['model_name']}: RMSE={model['rmse']:.4f}")
+        print(f"  {model['model_name']}: RMSE={model['scores']['val']['rmse']:.4f}")
 ```
 
 ### Cross-Dataset Visualization
 
 ```python
-# Compare models across datasets
-chart("score_heatmap", result, x="model", y="dataset").save("datasets.svg")
+# The charts of each dataset
+for name, one in result.per_dataset.items():
+    chart("score_heatmap", one, x="model", y="steps").save(f"{name}.svg")
 
-# Dataset difficulty comparison
-analyzer = PredictionAnalyzer(result.predictions)
-analyzer.plot_candlestick(
-    variable="dataset_name",
-    display_metric='rmse'
-)
+# Best score of each dataset
+for name, score in ((name, result.top(1, dataset=name)[0]["scores"]["val"]) for name in result.get_datasets()):
+    print(name, score["rmse"])
 ```
 
 ### Use Cases

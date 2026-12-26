@@ -13,12 +13,11 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs
 
 
 def _run(pipeline, dataset, *, name="", save_artifacts=False):
     return nirs4all.run(
-        pipeline, dataset, name=name, engine="dag-ml", save_artifacts=save_artifacts, verbose=0, save_charts=False,
+        pipeline, dataset, name=name, save_artifacts=save_artifacts, verbose=0, save_charts=False,
     )
 
 
@@ -32,13 +31,12 @@ def _ridge_oracle(X, y, training, request, *, alpha=1.0, scaled=True):
 
 def _assert_held_out(result, X, y, train_count, *, test_start=None, alpha=1.0, scaled=True):
     with result:
-        assert result.execution_engine == "dag-ml"
         assert result.predictions.num_predictions > 0
         row = result.final
         indices = np.asarray(row["sample_indices"])
         expected_indices = np.arange(train_count if test_start is None else test_start, len(X))
         np.testing.assert_array_equal(indices, expected_indices)
-        assert len(set(row["metadata"]["physical_sample_id"])) == len(indices)
+        assert len(set(row["sample_ids"])) == len(indices)
         np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y[expected_indices])
         expected = _ridge_oracle(X, y, slice(train_count), expected_indices, alpha=alpha, scaled=scaled)
         np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
@@ -68,7 +66,7 @@ class TestFlexibleInputsIntegration:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        pipeline_configs = PipelineConfigs(pipeline_steps, name="traditional")
+        pipeline_configs = pipeline_steps
         dataset_configs = DatasetConfigs({
             "name": "traditional_dataset",
             "train_x": X[:80],
@@ -166,14 +164,14 @@ class TestFlexibleInputsIntegration:
         )
 
         validation = np.arange(70, 85)
-        val_rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
-        measured = [row for row in val_rows if str(row["fold_id"]) == "0"]
+        val_rows = result.predictions.filter_predictions(partition="val")
+        measured = [row for row in val_rows if str(row["fold_id"]) == "fold0"]
         assert len(measured) == 1, "The explicit validation observations must be evaluated separately"
         row, = measured
         np.testing.assert_array_equal(row["sample_indices"], validation)
         np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y[validation])
         assert all(set(item["sample_indices"]) == set(validation) for item in val_rows)
-        assert len(set(row["metadata"]["physical_sample_id"])) == len(validation)
+        assert len(set(row["sample_ids"])) == len(validation)
         expected = _ridge_oracle(X, y, slice(70), validation)
         np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
         _assert_held_out(result, X, y, 70, test_start=85)
@@ -197,7 +195,7 @@ class TestFlexibleInputsIntegration:
         with result:
             assert result.predictions.num_predictions >= 3
             for fold, (train, validation) in enumerate(KFold(n_splits=3).split(X[:80])):
-                record, = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
+                record, = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
                 np.testing.assert_array_equal(record["sample_indices"], validation)
                 np.testing.assert_array_equal(np.asarray(record["y_true"]).ravel(), y[validation])
                 expected = _ridge_oracle(X, y, train, validation)
@@ -234,18 +232,17 @@ class TestFlexibleInputsIntegration:
             name="train_for_predict", save_artifacts=True
         )
 
-        with result:
-            best_pred = result.predictions.get_best(ascending=True).copy()
+        best_pred = result.best
 
         X_new = X[80:]
         expected = _ridge_oracle(X, y, slice(70), slice(80, None))
-        raw = nirs4all.predict(best_pred, X_new, trust_host_state=True)
+        raw = nirs4all.predict(best_pred, X_new)
         assert len(raw) == len(X_new)
         np.testing.assert_allclose(np.asarray(raw.y_pred).ravel(), expected, rtol=0, atol=1e-6)
 
         ids = [f"fresh.{i}" for i in reversed(range(len(X_new)))]
         labelled = nirs4all.predict(
-            best_pred, {"X": X_new[::-1], "sample_ids": ids}, trust_host_state=True,
+            best_pred, {"X": X_new[::-1], "sample_ids": ids},
         )
         assert labelled.sample_ids == ids
         np.testing.assert_allclose(np.asarray(labelled.y_pred).ravel(), expected[::-1], rtol=0, atol=1e-6)
@@ -278,10 +275,7 @@ class TestFlexibleInputsIntegration:
         X, y = sample_numpy_data
 
         # Traditional approach should still work
-        pipeline_config = PipelineConfigs(
-            [StandardScaler(), Ridge(alpha=1.0)],
-            name="backward_compat"
-        )
+        pipeline_config = [StandardScaler(), Ridge(alpha=1.0)]
 
         dataset_config = DatasetConfigs({
             "train_x": X[:80],
@@ -310,7 +304,7 @@ class TestFlexibleInputsIntegration:
         with pytest.raises(ValueError):
             nirs4all.run(
                 [Ridge(alpha=1.0)], (X[:80], y[:60], {"train": 50}), name="bad_shapes",
-                engine="dag-ml", workspace_path=project, save_artifacts=False,
+                workspace_path=project, save_artifacts=False,
                 save_charts=False, verbose=0,
             )
         assert native_workspace(project, "list", read_only=True, verify_objects=True) == before

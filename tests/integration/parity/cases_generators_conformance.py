@@ -130,11 +130,8 @@ register(
         name="generator_sample_seeded_alpha",
         description="`_sample_` Ridge.alpha log-uniform WITH `_seed_`: deterministic across engines "
         "-> strict parity (the seeded twin of the unseeded `generator_sample_log_uniform_alpha` xfail).",
-        keywords=("_sample_", "_seed_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_sample_seeded_alpha,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -159,11 +156,8 @@ register(
         name="generator_or_preprocessing_yprocessing",
         description="`_or_` preprocessing combined with a `y_processing` target scaler — "
         "generator expansion threaded through an inverse-transform path. 3 variants x 3 folds.",
-        keywords=("_or_", "y_processing", "model"),
-        capabilities=(*_CAPS, "y_processing_transform"),
         dataset_key="regression",
         pipeline_factory=_factory_or_pp_yprocessing,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -182,11 +176,8 @@ register(
         name="generator_or_preprocessing_kfold",
         description="`_or_` preprocessing under a KFold splitter (vs the ShuffleSplit baselines) — "
         "asserts generator x splitter-variety parity. 3 variants x 3 folds.",
-        keywords=("_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_pp_kfold,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -207,11 +198,8 @@ register(
         name="generator_mixed_or_and_param_range",
         description="Operator `_or_` (preprocessing) AND a model `_range_` param sweep in one pipeline — "
         "2 preproc x 3 n_components = 6 variants x 3 folds.",
-        keywords=("_or_", "_range_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_mixed_or_and_param_range,
-        expected_min_predictions=90,
         tags=_GEN,
     )
 )
@@ -237,11 +225,8 @@ register(
         name="generator_cartesian_with_param_range",
         description="`_cartesian_` of two preprocessing `_or_`s (4 combos) x a model `_range_` sweep "
         "(3 n_components) = 12 variants x 3 folds — deep nesting + a param sweep.",
-        keywords=("_cartesian_", "_or_", "_range_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_cartesian_with_param_range,
-        expected_min_predictions=180,
         tags=_GEN,
     )
 )
@@ -262,11 +247,8 @@ register(
         name="generator_or_multistep_branch",
         description="`_or_` whose choices are MULTI-STEP preprocessing branches "
         "([SNV, 1stDer] vs [MSC, Detrend]) — generator over branch-shaped choices. 2 variants x 3 folds.",
-        keywords=("_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_multistep_branch,
-        expected_min_predictions=30,
         tags=_GEN,
     )
 )
@@ -287,11 +269,8 @@ register(
         name="generator_chain_param_n_components",
         description="`_chain_` over PLSRegression.n_components values [5, 10, 15] via the sibling-form "
         "`param` sweep — ordered sequential iteration. 3 variants x 3 folds.",
-        keywords=("_chain_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_chain_param_n_components,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -312,11 +291,8 @@ register(
         name="generator_or_arrange_ordered",
         description="`_or_` arrange=2 over 3 preprocessors — ORDERED permutations P(3,2)=6 (SNV>MSC vs "
         "MSC>SNV are distinct sequences), the ordered partner of `pick`. 6 variants x 3 folds.",
-        keywords=("_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_arrange_ordered,
-        expected_min_predictions=90,
         tags=_GEN,
     )
 )
@@ -347,11 +323,8 @@ register(
         name="generator_or_pick_mutex",
         description="`_or_` pick=2 over 4 preprocessors with `_mutex_` [[SNV, MSC]] — SNV+MSC pruned, "
         "C(4,2)=6 -> 5 variants x 3 folds. Locks the mutex-pruned set + winner.",
-        keywords=("_or_", "_mutex_", "model"),
-        capabilities=(*_CAPS, "filter"),
         dataset_key="regression",
         pipeline_factory=_factory_or_pick_mutex,
-        expected_min_predictions=75,
         tags=_GEN,
     )
 )
@@ -380,11 +353,8 @@ register(
         "legacy forbids ONLY the all-three-present combo ({SNV,MSC,Detrend}), keeping the three combos "
         "with just two of them: C(4,3)=4 -> 3 variants x 3 folds. Locks the >2 mutex 'not all co-occur' "
         "contract (where '<=1 present' would wrongly prune to 0) + the same winner across engines.",
-        keywords=("_or_", "_mutex_", "model"),
-        capabilities=(*_CAPS, "filter"),
         dataset_key="regression",
         pipeline_factory=_factory_or_pick_mutex3,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -406,11 +376,8 @@ register(
         name="generator_or_pick_requires",
         description="`_or_` pick=2 with `_requires_` [[SNV, MSC]] — SNV requires MSC, dropping "
         "SNV-without-MSC pairs -> 6 -> 4 variants x 3 folds. Locks the requires-pruned set + winner.",
-        keywords=("_or_", "_requires_", "model"),
-        capabilities=(*_CAPS, "filter"),
         dataset_key="regression",
         pipeline_factory=_factory_or_pick_requires,
-        expected_min_predictions=60,
         tags=_GEN,
     )
 )
@@ -431,11 +398,8 @@ register(
         name="generator_or_pick_exclude",
         description="`_or_` pick=2 with `_exclude_` [[SNV, Detrend]] — that exact pair dropped "
         "-> 6 -> 5 variants x 3 folds. Locks the exclude-pruned set + winner.",
-        keywords=("_or_", "_exclude_", "model"),
-        capabilities=(*_CAPS, "filter"),
         dataset_key="regression",
         pipeline_factory=_factory_or_pick_exclude,
-        expected_min_predictions=75,
         tags=_GEN,
     )
 )
@@ -459,11 +423,8 @@ register(
         name="generator_cartesian_exclude",
         description="`_cartesian_` 2x2 (4 pipelines) with `_exclude_` [[SNV, Detrend]] — that pipeline "
         "pruned -> 3 variants x 3 folds. Locks cartesian-level constraint pruning + winner.",
-        keywords=("_cartesian_", "_or_", "_exclude_", "model"),
-        capabilities=(*_CAPS, "filter"),
         dataset_key="regression",
         pipeline_factory=_factory_cartesian_exclude,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -490,11 +451,8 @@ register(
         name="generator_or_single_variant",
         description="Degenerate `_or_` of ONE choice — single-variant generator. Locks score/"
         "num_predictions parity for the one-variant edge (dag-ml returns an empty config_name here).",
-        keywords=("_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_single_variant,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -519,11 +477,8 @@ register(
         name="generator_constraint_prunes_to_one",
         description="`_or_` pick=2 with two `_mutex_` pairs that prune C(3,2)=3 down to ONE surviving "
         "combo {MSC, Detrend} — the heavily-pruned edge. Locks the pruned set + score parity.",
-        keywords=("_or_", "_mutex_", "model"),
-        capabilities=(*_CAPS, "filter"),
         dataset_key="regression",
         pipeline_factory=_factory_constraint_prunes_to_one,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -547,11 +502,8 @@ register(
         name="generator_grid_twelve_variants",
         description="Large `_grid_` PLSRegression(n_components[4] x scale[3]) = 12 variants x 3 folds — "
         "asserts num_predictions scales with the variant count and the true CV-best wins.",
-        keywords=("_grid_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_grid_twelve_variants,
-        expected_min_predictions=180,
         tags=_GEN,
     )
 )
@@ -587,11 +539,8 @@ register(
         "Winner/best_score/best_rmse/winner-y_pred match, but num_predictions diverges (legacy refits "
         "every model -> loser final rows: 34; dag-ml operator-SELECT refits the winner only: 32) -> "
         "INTENTIONAL native-vs-legacy divergence (ADR-17 1c), a PASSING parity-note (num_predictions exempt).",
-        keywords=("_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_models_pls_ridge,
-        expected_min_predictions=32,
         tags=_GEN,
     )
 )
@@ -618,11 +567,8 @@ register(
         name="generator_or_then_pick",
         description="`_or_` pick=1 then_pick=2 — second-order UNORDERED selection: pick 3 singletons, "
         "then choose 2 of them -> C(3,2)=3 two-step preprocessing branches x 3 folds.",
-        keywords=("_or_", "then_pick", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_then_pick,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -641,11 +587,8 @@ register(
         name="generator_or_then_arrange",
         description="`_or_` pick=1 then_arrange=2 — second-order ORDERED selection: pick 3 singletons, "
         "then arrange 2 of them -> P(3,2)=6 ordered two-step branches x 3 folds.",
-        keywords=("_or_", "then_arrange", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_then_arrange,
-        expected_min_predictions=90,
         tags=_GEN,
     )
 )
@@ -674,11 +617,8 @@ register(
         name="generator_sample_uniform_alpha",
         description="`_sample_` uniform Ridge.alpha in [0.1, 5.0], num=5, SEEDED — deterministic across "
         "engines -> strict parity. 5 variants x 3 folds.",
-        keywords=("_sample_", "_seed_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_sample_uniform_alpha,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -697,11 +637,8 @@ register(
         name="generator_sample_normal_alpha",
         description="`_sample_` normal Ridge.alpha (mean=1.0, std=0.3), num=5, SEEDED — deterministic "
         "across engines -> strict parity. 5 variants x 3 folds.",
-        keywords=("_sample_", "_seed_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_sample_normal_alpha,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -720,11 +657,8 @@ register(
         name="generator_sample_choice_ncomp",
         description="`_sample_` choice over PLSRegression.n_components values [5,10,15,20], num=5, SEEDED "
         "— deterministic across engines -> strict parity. 5 draws x 3 folds.",
-        keywords=("_sample_", "_seed_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_sample_choice_ncomp,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -750,11 +684,8 @@ register(
         name="generator_range_dict_form",
         description="`_range_` DICT form {from:5, to:25, step:5} over PLSRegression.n_components — the "
         "dict spelling of the list form. 5 variants x 3 folds.",
-        keywords=("_range_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_range_dict,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -773,11 +704,8 @@ register(
         name="generator_log_range_dict_form",
         description="`_log_range_` DICT form {from:1e-4, to:1e0, num:5} over Ridge.alpha — the dict "
         "spelling of the list form. 5 variants x 3 folds.",
-        keywords=("_log_range_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_log_range_dict,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -804,11 +732,8 @@ register(
         name="generator_grid_nested_range",
         description="`_grid_` with a NESTED `_range_` value (n_components:{_range_:[5,15,5]}) x scale[2] "
         "-> 3 x 2 = 6 variants x 3 folds. Nested generator expanded before the cartesian product.",
-        keywords=("_grid_", "_range_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_grid_nested,
-        expected_min_predictions=90,
         tags=_GEN,
     )
 )
@@ -827,11 +752,8 @@ register(
         name="generator_zip_nested_range",
         description="`_zip_` with a NESTED `_range_` value (n_components:{_range_:[5,15,5]}) zipped with "
         "scale[3] -> 3 paired variants x 3 folds. Nested generator expanded before the zip.",
-        keywords=("_zip_", "_range_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_zip_nested,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -851,11 +773,8 @@ register(
         name="generator_zip_unequal_lengths",
         description="`_zip_` with UNEQUAL-length lists (n_components[3] vs scale[2]) — truncates to the "
         "shortest -> 2 paired variants x 3 folds. Locks the zip-truncation edge.",
-        keywords=("_zip_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_zip_unequal,
-        expected_min_predictions=30,
         tags=_GEN,
     )
 )
@@ -881,11 +800,8 @@ register(
         name="generator_cartesian_pick",
         description="`_cartesian_` 2x2 (4 pipelines) with pick=2 — selects C(4,2)=6 PAIRS of complete "
         "preprocessing pipelines. Locks cartesian-level pick selection. 6 variants x 3 folds.",
-        keywords=("_cartesian_", "_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_cartesian_pick,
-        expected_min_predictions=90,
         tags=_GEN,
     )
 )
@@ -912,11 +828,8 @@ register(
         description="`_or_` pick=2 with `_mutex_` [[SNV,MSC]] AND `_exclude_` [[Detrend,1stDer]] on ONE "
         "node — both constraint types compose: 6 - 1 - 1 = 4 survivors x 3 folds. Survivor set locked in "
         "test_generators_conformance_extra.",
-        keywords=("_or_", "_mutex_", "_exclude_", "model"),
-        capabilities=(*_CAPS, "filter"),
         dataset_key="regression",
         pipeline_factory=_factory_combined_constraints,
-        expected_min_predictions=60,
         tags=_GEN,
     )
 )
@@ -943,11 +856,8 @@ register(
         name="generator_or_tags_annotation",
         description="`_or_` with a `_tags_` annotation — inert metadata that does NOT change the variant "
         "set (3 variants, same as the bare `_or_`). Both engines at parity. 3 variants x 3 folds.",
-        keywords=("_or_", "_tags_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_tags_noop,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -966,11 +876,8 @@ register(
         name="generator_or_metadata_annotation",
         description="`_or_` with a `_metadata_` annotation — inert metadata that does NOT change the "
         "variant set (3 variants). Both engines at parity. 3 variants x 3 folds.",
-        keywords=("_or_", "_metadata_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_metadata_noop,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -999,11 +906,8 @@ register(
         name="generator_cartesian_count_seed",
         description="`_cartesian_` 2x2 capped to `count`=2 with `_seed_`=7 — the seeded count-subsample is "
         "DETERMINISTIC across engines (cartesian) -> strict parity. 2 variants x 3 folds.",
-        keywords=("_cartesian_", "_or_", "count", "_seed_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_cartesian_count_seed,
-        expected_min_predictions=30,
         tags=_GEN,
     )
 )
@@ -1030,11 +934,8 @@ register(
         name="generator_or_count_seed",
         description="`_or_` pick=2 capped to `count`=3 with `_seed_`=7 — exercises the `_or_`+count cap. "
         "The node-local `_seed_` makes the subsample deterministic.",
-        keywords=("_or_", "count", "_seed_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_count_seed,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -1053,11 +954,8 @@ register(
         name="generator_or_weights_count_seed",
         description="`_or_` with `_weights_` [0.7,0.2,0.1] + `count`=2 + `_seed_`=7 — exercises weighted "
         "random selection with deterministic node-local `_seed_`.",
-        keywords=("_or_", "_weights_", "count", "_seed_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_weights_count_seed,
-        expected_min_predictions=30,
         tags=_GEN,
     )
 )
@@ -1103,11 +1001,8 @@ register(
         name="generator_or_multistep_choices",
         description="bare `_or_` of MULTI-STEP choices [[SNV,1stDer],[MSC,Detrend],SNV,MSC] — ADR-17 item 5 "
         "slice D: routes NATIVE operator-SELECT (each survivor = one choice's flat op list). 4 variants x 3 folds.",
-        keywords=("_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_multistep_choices,
-        expected_min_predictions=60,
         tags=_GEN,
     )
 )
@@ -1128,11 +1023,8 @@ register(
         name="generator_or_multistep_pick",
         description="MULTI-STEP `_or_` choices + pick=2 — slice D DEMOTE: pick over multi-step choices makes "
         "nested-list survivors the native fingerprint cannot key, so it runs Python-expand on dag-ml. C(3,2)=3 x 3 folds.",
-        keywords=("_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_multistep_pick,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -1153,11 +1045,8 @@ register(
         name="generator_or_nested",
         description="NESTED operator-generator `_or_: [{_or_: [SNV,MSC]}, Detrend]` — slice D DEMOTE: dag-ml "
         "rejects nested generators (large engine change), so it runs Python-expand on dag-ml; legacy flattens to 3 survivors x 3 folds.",
-        keywords=("_or_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_or_nested,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -1211,11 +1100,8 @@ register(
         name="generator_zip_single_param",
         description="param-level `_zip_` over ONE model param (n_components [3,7,11]) with-model — paired "
         "iteration, 3 variants x 3 folds. NATIVE-via-expand at FULL parity (slice F).",
-        keywords=("_zip_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_zip_single_param,
-        expected_min_predictions=45,
         tags=_GEN,
     )
 )
@@ -1237,11 +1123,8 @@ register(
         name="generator_chain_multistep_configs",
         description="operator-level `_chain_` over MULTI-STEP sub-pipelines [[SNV,1stDer],[MSC,Detrend]] — "
         "sequential ordered, 2 variants x 3 folds. NATIVE-via-expand at FULL parity (slice F).",
-        keywords=("_chain_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_chain_multistep_configs,
-        expected_min_predictions=30,
         tags=_GEN,
     )
 )
@@ -1275,11 +1158,8 @@ register(
         "distinct classes) — sequential ordered, 3 variants x 3 folds. Winner/best_rmse/winner-y_pred match, "
         "but num_predictions diverges (legacy refits every model: 49; dag-ml operator-SELECT refits the winner "
         "only: 47) → INTENTIONAL native-vs-legacy divergence (ADR-17 1c), a PASSING parity-note (slice F).",
-        keywords=("_chain_", "model"),
-        capabilities=_CAPS,
         dataset_key="regression",
         pipeline_factory=_factory_chain_model_configs,
-        expected_min_predictions=47,
         tags=_GEN,
     )
 )

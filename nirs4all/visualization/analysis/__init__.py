@@ -10,8 +10,6 @@ import importlib
 from typing import Any
 
 _LAZY_EXPORTS = {
-    "BranchAnalyzer": "nirs4all.visualization.analysis.branch",
-    "BranchSummary": "nirs4all.visualization.analysis.branch",
     "PreprocPCAEvaluator": "nirs4all.visualization.analysis.transfer",
     "ShapAnalyzer": "nirs4all.visualization.analysis.shap",
 }

@@ -22,7 +22,7 @@ def _load_extension():
 
 
 def test_keyword_registry_extension_writes_static_json_artifact(tmp_path) -> None:
-    """Docs builds publish the words of a recipe and the two summary schemas."""
+    """Docs builds publish the words of a recipe."""
 
     extension = _load_extension()
     app = SimpleNamespace(outdir=str(tmp_path / "html"))
@@ -31,13 +31,7 @@ def test_keyword_registry_extension_writes_static_json_artifact(tmp_path) -> Non
 
     static = tmp_path / "html" / "_static"
     words = json.loads((static / "keyword-registry.json").read_text(encoding="utf-8"))
-    tuning_summary_schema = json.loads((static / "tuning-summary.schema.json").read_text(encoding="utf-8"))
     assert {"name": "_or_", "place": "generator"}.items() <= next(word for word in words if word["name"] == "_or_").items()
-    assert tuning_summary_schema["$id"] == "https://nirs4all.org/schemas/tuning-summary/v1"
-    assert tuning_summary_schema["properties"]["format"]["const"] == "nirs4all.tuning.summary"
-    assert tuning_summary_schema["properties"]["sampler"] == {"type": ["string", "null"]}
-    assert tuning_summary_schema["properties"]["pruner"] == {"type": ["string", "null"]}
-    assert tuning_summary_schema["properties"]["seed"] == {"type": ["integer", "null"]}
 
 
 def test_keyword_registry_extension_skips_static_json_after_failed_build(tmp_path) -> None:
@@ -49,4 +43,3 @@ def test_keyword_registry_extension_skips_static_json_after_failed_build(tmp_pat
     extension.write_keyword_registry_static_artifact(app, RuntimeError("build failed"))
 
     assert not (tmp_path / "html" / "_static" / "keyword-registry.json").exists()
-    assert not (tmp_path / "html" / "_static" / "tuning-summary.schema.json").exists()

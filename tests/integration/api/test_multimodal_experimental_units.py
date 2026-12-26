@@ -20,7 +20,6 @@ from sklearn.preprocessing import FunctionTransformer, LabelEncoder, StandardSca
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
-from tests._runner_guard import forbid_pipeline_runner
 
 
 def _cohort(*, partial: bool = False, conflicting_truth: bool = False,
@@ -73,35 +72,6 @@ def _pipeline(*, split: bool = True, partial: bool = False) -> list[Any]:
         {"nir": StandardScaler(), "metadata": StandardScaler()}, Ridge(alpha=.4))}]
 
 
-class _Observer:
-    def __init__(self) -> None:
-        self.tasks: list[dict[str, Any]] = []
-        self.results: list[tuple[dict[str, Any], dict[str, Any]]] = []
-
-    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from nirs4all.pipeline.dagml import full_train, in_process_runner
-
-        for module in (in_process_runner, full_train):
-            original = module.run_node
-
-            def observe(task: dict[str, Any], *args: Any, _original: Any = original, **kwargs: Any) -> Any:
-                tracked = (task["phase"] in {"FIT_CV", "REFIT"}
-                           and task["node_plan"]["controller_id"] in {"controller:nirs4all.model", "controller:nirs4all.meta_model"})
-                if tracked:
-                    self.tasks.append(deepcopy(task))
-                result = _original(task, *args, **kwargs)
-                if tracked:
-                    self.results.append((deepcopy(task), deepcopy(result)))
-                return result
-
-            monkeypatch.setattr(module, "run_node", observe)
-
-
-def _artifacts(result: Any) -> list[dict[str, Any]]:
-    runs = getattr(result, "runs", None) or [result]
-    return [artifact for run in runs for artifact in run._dagml_refit_artifacts]
-
-
 def _weight_oracle(cohort: Any, ids: list[str], target: int | None = None) -> np.ndarray:
     """Test-only counting, independent of the native influence implementation."""
     positions = {sample: row for row, sample in enumerate(cohort.sample_ids)}
@@ -109,29 +79,6 @@ def _weight_oracle(cohort: Any, ids: list[str], target: int | None = None) -> np
     active = np.ones(len(ids), dtype=bool) if target is None else cohort.target_mask[[positions[sample] for sample in ids], target]
     counts = Counter(unit for unit, observed in zip(units, active, strict=True) if observed)
     return np.asarray([1. / counts[unit] if observed else 0. for unit, observed in zip(units, active, strict=True)])
-
-
-def _assert_native_scopes(cohort: Any, tasks: list[dict[str, Any]], *, partial: bool) -> None:
-    assert tasks and any(task["phase"] == "REFIT" for task in tasks)
-    positions = {sample: row for row, sample in enumerate(cohort.sample_ids)}
-    for task in tasks:
-        influence = task["fit_influence"]
-        ids = influence["fit_sample_ids"]
-        assert ids and len(ids) == len(set(ids))
-        assert all(cohort.partitions[positions[sample]] == "train" for sample in ids)
-        assert influence["independent_unit_ids"] == [cohort.independent_unit_ids[positions[sample]] for sample in ids]
-        np.testing.assert_allclose(influence["row_weights"], _weight_oracle(cohort, ids), rtol=0, atol=0)
-        if partial:
-            assert influence["target_names"] == ["a", "b"]
-            np.testing.assert_allclose(influence["target_row_weights"], np.column_stack([
-                _weight_oracle(cohort, ids, target) for target in range(2)
-            ]), rtol=0, atol=0)
-
-
-@pytest.fixture(autouse=True)
-def _native_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
-    forbid_pipeline_runner(monkeypatch)
 
 
 def _reports(result: Any, partition: str, level: str = "group") -> list[dict[str, Any]]:
@@ -178,130 +125,6 @@ def test_public_weighted_encoders_refit_native_group_scores_and_replay(tmp_path:
     np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-10, atol=1e-10)
 
 
-def test_partial_late_targets_consume_native_source_target_intersection_weights(tmp_path: Path,
-                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
-    cohort, observer = _cohort(partial=True), _Observer()
-    observer.install(monkeypatch)
-    result = nirs4all.run(_pipeline(partial=True), cohort, engine="dag-ml", refit=True, save_artifacts=True,
-                         save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path / "partial")
-    try:
-        _assert_native_scopes(cohort, observer.tasks, partial=True)
-        artifacts = {artifact["late_partial_refit_origin"]["source_name"]: artifact
-                     for artifact in _artifacts(result) if artifact.get("late_partial_refit_origin")}
-        assert set(artifacts) == {"nir", "metadata", None}
-        positions = {sample: row for row, sample in enumerate(cohort.sample_ids)}
-        for name, alpha in (("nir", .2), ("metadata", .3)):
-            artifact, block = artifacts[name], cohort.source_values(source_names=[name])[0]
-            influence = artifact["estimator"]._nirs4all_fit_influence
-            ids = influence["fit_sample_ids"]
-            rows = [positions[sample] for sample in ids]
-            assert np.asarray(cohort.sources[name].presence_mask)[rows].all()
-            for target in range(2):
-                active = cohort.target_mask[rows, target]
-                target_rows = np.asarray(rows)[active]
-                weights = _weight_oracle(cohort, ids, target)[active]
-                encoder = StandardScaler().fit(block[target_rows], sample_weight=weights)
-                truth = np.asarray(cohort.y)
-                head = Ridge(alpha=alpha).fit(encoder.transform(block[target_rows]), truth[target_rows, target], sample_weight=weights)
-                actual = artifact["estimator"].predict(block[target_rows])[:, target]
-                np.testing.assert_allclose(actual, head.predict(encoder.transform(block[target_rows])), rtol=1e-10, atol=1e-10)
-        assert all(report.get("grouping_key") == {"kind": "relation_metadata", "key": "independent_unit_id"}
-                   for report in result._dagml_score_set["reports"] if report["level"] == "group")
-    finally:
-        result.close()
-
-
-@pytest.mark.parametrize("target_mask_profile", ["complete", "all_masked"])
-def test_per_target_late_native_oof_weights_align_actual_observed_fit_rows(
-    target_mask_profile: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Real native scopes; independent weighted Ridge on genuine delivered OOF."""
-    from nirs4all.pipeline.dagml.node_runner import _PerTargetLateEstimator
-
-    cohort = _cohort(partial=True, target_mask_profile=target_mask_profile)
-    observer = _Observer()
-    observer.install(monkeypatch)
-    records: list[dict[str, Any]] = []
-    original_fit = _PerTargetLateEstimator.fit
-
-    def observe_fit(self: Any, X: Any, y: Any, *, target_mask: Any, sample_weight: Any = None) -> Any:
-        records.append({"task": deepcopy(observer.tasks[-1]), "estimator": self,
-                        "X": np.array(X, copy=True), "y": np.array(y, copy=True),
-                        "mask": np.array(target_mask, copy=True), "weights": np.array(sample_weight, copy=True)})
-        return original_fit(self, X, y, target_mask=target_mask, sample_weight=sample_weight)
-
-    monkeypatch.setattr(_PerTargetLateEstimator, "fit", observe_fit)
-    result = nirs4all.run(_pipeline(partial=True), cohort, engine="dag-ml", refit=True, save_artifacts=True,
-                         save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path / target_mask_profile)
-    try:
-        _assert_native_scopes(cohort, observer.tasks, partial=True)
-        meta_artifact = next(artifact for artifact in _artifacts(result)
-                             if artifact["controller_id"] == "controller:nirs4all.meta_model")
-        metadata = meta_artifact["late_partial_refit_origin"]["graph_node"]["metadata"]
-        producers = metadata["prediction_source_order"]
-        assert len(producers) == 2 and len(set(producers)) == 2
-        positions = {sample: row for row, sample in enumerate(cohort.sample_ids)}
-        meta_records = [record for record in records
-                        if record["task"]["node_plan"]["controller_id"] == "controller:nirs4all.meta_model"]
-        assert meta_records and {record["task"]["phase"] for record in meta_records} == {"FIT_CV", "REFIT"}
-        for record in records:
-            assert record["mask"].any(axis=1).all()
-            assert record["X"].shape[0] == len(record["task"]["fit_influence"]["fit_sample_ids"])
-            np.testing.assert_array_equal(record["weights"], record["task"]["fit_influence"]["target_row_weights"])
-        for record in meta_records:
-            task = record["task"]
-            inputs = {spec["producer_node"]: spec for key, spec in task["prediction_inputs"].items()
-                      if not key.endswith((":outer", ":test", ":refit", ":predict"))}
-            assert set(inputs) == set(producers)
-            universe = inputs[producers[0]]["sample_ids"]
-            assert all(inputs[producer]["sample_ids"] == universe for producer in producers)
-            rows = np.asarray([positions[sample] for sample in universe])
-            observed = cohort.target_mask[rows].any(axis=1)
-            fit_ids = [sample for sample, active in zip(universe, observed, strict=True) if active]
-            assert task["fit_influence"]["fit_sample_ids"] == fit_ids
-            columns = []
-            for producer in producers:
-                spec = inputs[producer]
-                presence = np.asarray(spec["source_presence"], dtype=bool)
-                validity = np.asarray(spec["feature_validity_masks"], dtype=bool)
-                values = np.asarray(spec["values"])
-                np.testing.assert_array_equal(validity, np.broadcast_to(presence[:, None], values.shape))
-                columns.append(np.column_stack([values, presence.astype(float)]))
-            full_features = np.column_stack(columns)
-            np.testing.assert_array_equal(record["X"], full_features[observed])
-            fit_rows = rows[observed]
-            for target in range(2):
-                active = cohort.target_mask[fit_rows, target]
-                weights = _weight_oracle(cohort, fit_ids, target)
-                truth = np.asarray(cohort.y)
-                oracle = Ridge(alpha=.4).fit(full_features[observed][active], truth[fit_rows[active], target],
-                                            sample_weight=weights[active])
-                np.testing.assert_allclose(record["estimator"].predict(full_features)[:, target],
-                                           oracle.predict(full_features), rtol=1e-10, atol=1e-10)
-            if target_mask_profile == "complete":
-                assert observed.all()
-                np.testing.assert_array_equal(record["weights"], np.repeat(
-                    np.asarray(task["fit_influence"]["row_weights"])[:, None], 2, axis=1))
-        if target_mask_profile == "all_masked":
-            refit_record = next(record for record in meta_records if record["task"]["phase"] == "REFIT")
-            refit_inputs = refit_record["task"]["prediction_inputs"]
-            full_train_ids = next(spec["sample_ids"] for key, spec in refit_inputs.items()
-                                  if not key.endswith((":refit", ":test", ":outer", ":predict")))
-            assert set(full_train_ids) - set(refit_record["task"]["fit_influence"]["fit_sample_ids"])
-            # Missing labels affect FIT only. Native outer/Test delivery remains complete.
-            for task, output in observer.results:
-                if task["node_plan"]["controller_id"] != "controller:nirs4all.meta_model":
-                    continue
-                deliveries = [("outer", "validation"), ("test", "test")] if task["phase"] == "FIT_CV" else [("refit", "test")]
-                for suffix, partition in deliveries:
-                    specs = [spec for key, spec in task["prediction_inputs"].items() if key.endswith(":" + suffix)]
-                    if specs:
-                        block = next(block for block in output["predictions"] if block["partition"] == partition)
-                        assert block["sample_ids"] == specs[0]["sample_ids"]
-    finally:
-        result.close()
-
-
 def test_classifier_weighted_refit_preserves_full_vocabulary_and_native_unit_vote(tmp_path: Path) -> None:
     original = _cohort()
     labels = np.asarray(["healthy", "mild", "severe"])
@@ -336,7 +159,7 @@ def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
     train = np.flatnonzero(np.asarray(cohort.partitions) == "train")
     assert any(set(units[train[fit]]) & set(units[train[held_out]]) for fit, held_out in KFold(5).split(train))
 
-    result = nirs4all.run([KFold(5), *_pipeline(split=False)], cohort, engine="dag-ml", save_artifacts=False,
+    result = nirs4all.run([KFold(5), *_pipeline(split=False)], cohort, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path)
     try:
         rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] not in ("avg", "w_avg")]
@@ -356,7 +179,7 @@ def test_group_folds_follow_the_names_of_the_units(tmp_path: Path) -> None:
     units = np.asarray(cohort.independent_unit_ids)
     train = np.flatnonzero(np.asarray(cohort.partitions) == "train")
 
-    result = nirs4all.run([GroupKFold(3), *_pipeline(split=False)], cohort, engine="dag-ml", save_artifacts=False,
+    result = nirs4all.run([GroupKFold(3), *_pipeline(split=False)], cohort, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path)
     try:
         rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] not in ("avg", "w_avg")]
@@ -387,7 +210,7 @@ def test_tuning_scores_each_candidate_on_the_units(metric: str, tmp_path: Path) 
             folds.append(np.sqrt(np.mean(errors ** 2)) if metric == "rmse" else np.mean(np.abs(errors)))
         return float(np.mean(folds))
 
-    result = nirs4all.run(_pipeline(), cohort, engine="dag-ml", save_charts=False, verbose=0, random_state=0, workspace_path=tmp_path, tuning={
+    result = nirs4all.run(_pipeline(), cohort, save_charts=False, verbose=0, random_state=0, workspace_path=tmp_path, tuning={
         "engine": "n4m", "sampler": "random", "seed": 3, "n_trials": 8, "metric": metric, "space": {"model__alpha": values},
     })
     try:
@@ -419,7 +242,7 @@ def test_unit_contract_refusals_precede_all_numerical_fit(case: str, tmp_path: P
 
         monkeypatch.setattr(model, "fit", observed)
     with pytest.raises((ValueError, RuntimeError, DagMlRuntimeError), match="sample_weight|experimental|independent.unit|unit|truth"):
-        nirs4all.run(pipeline, cohort, engine="dag-ml", save_artifacts=False,
+        nirs4all.run(pipeline, cohort, save_artifacts=False,
                      save_charts=False, verbose=0, workspace_path=tmp_path / case)
     assert fitted == []
 

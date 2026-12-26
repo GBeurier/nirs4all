@@ -20,7 +20,6 @@ from typing import Any
 
 FAST_ENV = "NIRS4ALL_EXAMPLE_FAST"
 FAST_DEFAULT = "1"
-ENGINE_ENV = "NIRS4ALL_EXAMPLE_ENGINE"
 
 
 def _force_utf8_io() -> None:
@@ -209,9 +208,8 @@ def _qualification_skip_reason(exc: BaseException) -> str | None:
                 f"TabPFN model access is unavailable ({cls.__name__}). "
                 "Configure TABPFN_TOKEN or a local model cache to run this optional example"
             )
-        # DAG-ML callbacks cross the native boundary, which preserves the
-        # third-party diagnostic but not the original Python exception type.
-        if cls.__name__ == "DagMlRuntimeError" and cls.__module__ == "_dag_ml" and "TabPFN requires a one-time license acceptance" in message:
+        # Core keeps the message of the library, and not the type of its exception.
+        if "TabPFN requires a one-time license acceptance" in message:
             return (
                 "TabPFN model access is unavailable (license acceptance required). "
                 "Configure TABPFN_TOKEN or a local model cache to run this optional example"
@@ -227,9 +225,6 @@ def _optimize_pipeline_spec(pipeline: Any) -> Any:
             model_count = 0
             slim_steps = []
             for step in optimized:
-                if isinstance(step, str) and "chart" in step.lower():
-                    # Visualization steps are useful for tutorials but expensive for CI.
-                    continue
                 if _looks_like_model_step(step):
                     model_count += 1
                     if model_count > 2:
@@ -261,13 +256,6 @@ def _patch_nirs4all_fast_mode(*, plots: bool = False) -> None:
         if kwargs.get("tuning") is None:
             pipeline = _optimize_pipeline_spec(pipeline)
             dataset = _optimize_dataset_spec(dataset)
-
-        # Qualification runs can force an explicit backend without editing all
-        # examples. Explicit per-example choices still win (notably tutorials
-        # that demonstrate a backend-specific capability).
-        qualification_engine = os.environ.get(ENGINE_ENV, "").strip()
-        if qualification_engine:
-            kwargs.setdefault("engine", qualification_engine)
 
         kwargs.setdefault("verbose", 0)
         if not plots:

@@ -484,11 +484,9 @@ More preprocessing isn't always better. Common mistakes:
 
 ```python
 pipeline = [
-    "chart_2d",           # Visualize raw spectra
+    "chart_2d",           # The raw spectra
     roles.SNV(),
-    "chart_2d",           # Visualize after SNV
     FirstDerivative(),
-    "chart_2d",           # Visualize after derivative
     PLSRegression(n_components=10)
 ]
 ```

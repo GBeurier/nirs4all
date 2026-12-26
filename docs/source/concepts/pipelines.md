@@ -29,8 +29,8 @@ Scale X  -->  Preprocess  -->  Scale y  -->  Define folds  -->  Train model
 ```
 
 The list can be short (two steps) or long (ten or more steps with branches,
-augmentation, and multiple models). The engine treats every list the same way:
-parse each step, find a controller that knows how to execute it, and run it.
+augmentation, and multiple models). Core treats every list the same way: it reads
+each step, and asks the library of its operator to run it.
 
 ---
 
@@ -50,8 +50,8 @@ from n4m import roles
 pipeline = [roles.SNV(), MinMaxScaler()]
 ```
 
-During training, the transformer is fitted on the training partition and then
-applied to all partitions. During prediction, the saved fitted transformer is
+In each fold, the transformer learns from the training rows of the fold, and is
+then applied to the other rows. During prediction, the saved fitted transformer is
 loaded and applied without re-fitting.
 
 ### Y-processing -- modify targets (y)
@@ -123,7 +123,7 @@ pipeline = [
 ]
 ```
 
-The keyword tells nirs4all which controller should handle the step. Common
+The keyword says what the step does. Common
 keywords include `model`, `y_processing`, `tag`, `exclude`, `branch`, `merge`,
 `sample_augmentation`, and `feature_augmentation`. A complete list is
 available in {doc}`/reference/pipeline_syntax`.
@@ -132,68 +132,35 @@ available in {doc}`/reference/pipeline_syntax`.
 
 ## Execution Order
 
-A splitter can go before, between or after preprocessing steps. For a
-distance-based splitter such as Kennard–Stone, the steps **before** the
-splitter define the coordinates used to choose the validation samples.
+The splitter gives the folds, wherever it stands in the list: every step that learns
+something does so on the training rows of each fold, also a step written before the splitter.
+
+A splitter that measures distances between spectra, such as Kennard–Stone or SPXY, reads
+the raw spectra. Write it as the first step:
 
 ```python
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 
-# Select by distance between raw spectra.
-raw = [roles.KennardStone(test_size=0.3), roles.SNV(),
-       {"model": PLSRegression(n_components=10)}]
-
-# Select by distance between normalized spectra.
-normalized = [roles.SNV(), roles.KennardStone(test_size=0.3),
-              {"model": PLSRegression(n_components=10)}]
+pipeline = [
+    roles.KennardStone(test_size=0.3),
+    roles.SNV(),
+    {"model": PLSRegression(n_components=10)},
+]
 ```
 
-Both models use SNV. The validation samples can differ. Adding a smoother
-after the splitter changes the model inputs while preserving the split.
-A fixed fold assignment or an index-based KFold does not depend on X.
+Core refuses such a splitter after another step. To choose the samples on prepared spectra,
+prepare them before the run, or give your own folds.
 
-For supported single-source pipelines, split design uses only calibration
-rows. A learned scaler or sklearn PCA before Kennard–Stone temporarily uses the calibration
-features, including the rows that will become validation samples. The SDK
-discards that state. Place the learned transform after the splitter if those statistics
-must play no part in selecting samples.
-
-For each fold, the model pipeline fits its preprocessing on that fold's
-training rows and applies it to validation and test rows. Augmented copies
-follow their training parent and cannot change which original samples enter
-validation. A grouped inner
-search redesigns its split within the outer training rows. Unsupported
-distance transformations raise an error instead of silently using raw X.
+Augmented copies follow their training parent, and cannot change which original samples
+validate.
 
 ---
 
-## Controllers
+## Your own operator
 
-Behind the scenes, every step is dispatched to a **controller** -- a class
-that knows how to execute that particular kind of step. You rarely interact
-with controllers directly, but understanding that they exist helps explain why
-nirs4all can handle sklearn transformers, PyTorch models, branch/merge logic,
-and augmentation operators using the same pipeline list.
-
-When a step is encountered:
-
-1. The step is parsed into a normalised form.
-2. All registered controllers are checked. Each controller has a `matches()`
-   method that says whether it can handle the step.
-3. The matching controller with the highest priority (lowest number) is
-   selected.
-4. The controller executes the step, updating the dataset and the execution
-   context.
-
-For example, `MinMaxScaler()` is matched by the `TransformerMixinController`,
-while `{"model": PLSRegression(10)}` is matched by the
-`SklearnModelController`.
-
-:::{tip}
-If you build a custom operator that follows the sklearn `TransformerMixin` or
-`RegressorMixin` interface, existing controllers will handle it automatically.
-:::
+A class that follows the scikit-learn interface (`fit` and `transform`, or `fit` and `predict`)
+is a step like the others. See {doc}`/user_guide/python/index`.
 
 ---
 

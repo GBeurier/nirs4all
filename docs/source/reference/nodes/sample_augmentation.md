@@ -108,7 +108,7 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 
 ## Choices and controls
 
-Run this example with the supported **DAG-ML** augmentation workflow so validation rows remain outside the synthetic training population.
+The validation rows are never among the synthetic training rows.
 
 | Control | Meaning |
 |---|---|
@@ -125,7 +125,6 @@ Run this example with the supported **DAG-ML** augmentation workflow so validati
 | `bins` | Number of regression target bins (default 10) |
 | `binning_strategy` | `equal_width` or `quantile` |
 | `bin_balancing` | `sample` or regression `value` balancing |
-| `variation_scope` | Sample-specific or shared-batch variation where the augmenter supports it |
 
 Choose one balancing size strategy. Ordinary `count` mode and balanced mode answer different questions.
 
@@ -143,18 +142,17 @@ With `variation_scope: batch`, `n4m:augmentation.splines.spline_y_perturbations`
 
 **Common mistake:** generating copies, then randomly treating them as independent samples. Also, mixing two materials requires corresponding mixed targets; target-changing mixup cannot be used as a target-preserving augmenter here.
 
-## DAG-ML execution
+## Augmentation in the folds
 
-With `engine="dag-ml"`, augmentation trains on original and synthetic training rows. Validation and test scores still cover the original rows only. Without a cross-validator, DAG-ML fits once and reports no CV score. With a cross-validator, stateless augmenters can generate rows before splitting; balanced or data-dependent augmenters generate separate rows within each fold's training partition and during refit. Repetition datasets retain group-aware folds.
+The training of a fold uses its original rows and their copies. The validation and test scores cover the original
+rows only. A balanced augmentation, or one that learns from the data, makes its copies inside the training rows of each
+fold. Copies of a repeated sample stay with their sample.
 
-Consecutive augmentation steps work with or without CV. Augmentation steps can also be separated by preprocessing steps. For balanced or data-dependent augmentation, each CV fold materializes its own ordered augmentation and preprocessing chain, including transformed validation spectra; refit uses the full training partition. The fitted refit preprocessing is replayed when the result is exported. `exclude` can appear before augmentation, between augmentation steps, or after preprocessing following augmentation. For fold-local augmentation, each fold applies exclusion only to its own training rows; validation rows remain available for scoring. Supported branch combinations include duplication branches merged as features, mean fusion of regression models, and `by_metadata` separation with `merge: concat`.
+Several augmentation steps can follow each other, with preprocessing steps between them. `exclude` can come before,
+between or after them. The saved model holds the fitted preprocessing, and no augmentation.
 
-An exported `by_metadata` separation model needs the same metadata column at prediction time. For example, pass `{"X": X_new, "metadata": {"group": group_values}}` to `nirs4all.predict`; a bare feature matrix does not identify which branch model applies to each row.
-
-Balanced augmentation is fit within each DAG-ML training fold. Legacy nirs4all performs augmentation before creating CV folds, so its CV score may differ even when the final refit and test predictions agree.
-
-Both the in-process runtime and the CLI subprocess retain fitted refit models for `.n4a` export.
-
+After a separation with `by_metadata`, a prediction needs the same metadata column: pass
+`{"X": X_new, "metadata": {"group": group_values}}` to `nirs4all.predict`.
 
 ## Extra rows need an origin relation
 
@@ -172,7 +170,7 @@ The figure describes fold-scoped augmentation: validation observations are evalu
 
 Noise intensity should represent plausible instrument/sample variation. A wavelength perturbation requires an interpretation of its units and spectral boundaries. Mixup requires corresponding target construction; copying one parent's target after mixing two different materials changes the learning problem.
 
-Augmentation is training-only. Replaying a deployed model should return one prediction for each submitted observation without adding random copies. Legacy augmentation runs at its pipeline stage and can precede CV creation, while supported DAG-ML augmentation is fold-scoped. Equal refit predictions therefore do not establish equal CV semantics across engines.
+Augmentation is training-only. Replaying a deployed model should return one prediction for each submitted observation without adding random copies.
 
 **Worked source:** [U03 sample augmentation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U03_sample_augmentation.py), [serialized augmentation](https://github.com/GBeurier/nirs4all/blob/main/examples/pipeline_samples/03_sample_augmentation.yaml).
 
@@ -200,7 +198,7 @@ X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
 y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = pipeline
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

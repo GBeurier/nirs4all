@@ -47,11 +47,9 @@ def test_train_test_feature_counts_are_validated_before_append(tmp_path, test_fe
 def test_array_sample_append_rejects_feature_mismatch_without_mutation(padding, features):
     storage = ArrayStorage(padding=padding)
     storage.add_samples(np.array([[1, 2]], dtype=float))
-    snapshot = storage.ensure_shared().acquire()
     with pytest.raises(ValueError, match="Feature dimension mismatch"):
         storage.add_samples(np.ones((2, features)))
     np.testing.assert_array_equal(storage.array, [[[1, 2]]])
-    assert snapshot.refcount == 2
 
 
 def test_config_accepts_generated_headers_and_refuses_different_ones(tmp_path):

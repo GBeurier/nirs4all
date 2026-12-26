@@ -135,7 +135,7 @@ class RaggedSeriesEncoder(TransformerMixin, BaseEstimator):
         batch = self._validate_batch(X, fitting=False)
         if batch.shape[2] != self.n_features_in_:
             raise ValueError(f"RaggedSeriesEncoder expected {self.n_features_in_} channels, got {batch.shape[2]}.")
-        from nirs4all.api.catalog import procedure_outputs
+        from nirs4all.core.procedures import procedure_outputs
 
         if not len(batch):
             return np.empty((0, self.n_features_out_))

@@ -20,26 +20,22 @@ def close_figures():
     plt.close("all")
 
 
-def _classify(tmp_path, classes, *models):
-    rng = np.random.default_rng(0)
+def _classify(tmp_path, classes):
+    """A run on three classes, and the confusion matrix of its test rows with scikit-learn."""
     codes = np.arange(45) % 3
-    x = rng.normal(scale=.8, size=(45, 3)) + np.eye(3)[codes]
-    pipeline = [StratifiedKFold(3), *({"model": model} for model in models)]
-    result = nirs4all.run(pipeline, (x, np.asarray(classes)[codes], {"train": 30}), workspace_path=tmp_path, save_charts=False, verbose=0)
-    expected = [confusion_matrix(codes[30:], model.fit(x[:30], codes[:30]).predict(x[30:])) for model in models]
-    return result, expected
+    x = np.random.default_rng(0).normal(scale=.8, size=(45, 3)) + np.eye(3)[codes]
+    y = np.asarray(classes)[codes]
+    dataset = {"train_x": x[:30], "train_y": y[:30], "test_x": x[30:], "test_y": y[30:], "task_type": "multiclass_classification"}
+    result = nirs4all.run([StratifiedKFold(3), LogisticRegression()], dataset, workspace_path=tmp_path, save_charts=False, verbose=0)
+    return result, confusion_matrix(codes[30:], LogisticRegression().fit(x[:30], codes[:30]).predict(x[30:]))
 
 
 @pytest.mark.parametrize("classes", [[0, 1, 2], [1, 3, 5], ["clay", "loam", "sand"]])
-def test_confusion_matrix_shows_the_classes_of_the_user_and_every_model(tmp_path, classes):
-    result, expected = _classify(tmp_path, classes, LogisticRegression(), LogisticRegression(class_weight={0: 20., 1: 1., 2: 1.}))
-    panels = chart("confusion_matrix", result).description["panels"]
-    drawn = [np.reshape(panel["series"][0]["color"]["values"], (3, 3)).tolist() for panel in panels]
-    assert not np.array_equal(*expected)
-    assert sorted(drawn) == sorted(matrix.tolist() for matrix in expected)
-    assert all(panel[side]["categories"] == [str(name) for name in classes] for panel in panels for side in ("x", "y"))
-    titles = {panel["title"] for panel in panels}
-    assert len(titles) == 2 and all(title.startswith("LogisticRegression [") for title in titles)
+def test_confusion_matrix_shows_the_classes_of_the_user(tmp_path, classes):
+    result, expected = _classify(tmp_path, classes)
+    panel, = chart("confusion_matrix", result).description["panels"]
+    np.testing.assert_array_equal(np.reshape(panel["series"][0]["color"]["values"], (3, 3)), expected)
+    assert all(panel[side]["categories"] == [str(name) for name in classes] for side in ("x", "y"))
 
 
 def _dataset():
@@ -110,7 +106,7 @@ def test_matplotlib_draws_the_numbers_of_core(tmp_path):
     depth = drawn.figure(projection="3d").axes[0]
     assert [float(line.get_data_3d()[1][0]) for line in depth.lines] == lines["color"]["values"]
 
-    result, _ = _classify(tmp_path, [0, 1, 2], LogisticRegression())
+    result, _ = _classify(tmp_path, [0, 1, 2])
     matrix = chart("confusion_matrix", result)
     axes = matrix.figure().axes[0]
     assert [text.get_text() for text in axes.texts] == [text for row in matrix.description["panels"][0]["series"][0]["texts"] for text in row]

@@ -107,7 +107,6 @@ pipeline_basic = [
 ]
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_basic,
     dataset="sample_data/regression.yaml",
     name="BasicMulti",
@@ -119,9 +118,9 @@ print(f"Best RMSE: {result.best_score:.4f}")
 
 # Show all results
 print("\nAll results (ranked by RMSE):")
-for i, pred in enumerate(result.top(10, display_partition="val", display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result.top(10), 1):
     model_name = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {model_name}: RMSE={pred.get('rmse', 0):.4f}")
+    print(f"   {i}. {model_name}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 3: Using _or_ Generator Syntax
@@ -153,7 +152,6 @@ pipeline_or = [
 ]
 
 result_or = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_or,
     dataset="sample_data/regression.yaml",
     name="OrSyntax",
@@ -163,8 +161,8 @@ result_or = nirs4all.run(
 print(f"\nPrediction rows: {result_or.num_predictions}")
 print(f"Best RMSE: {result_or.best_score:.4f}")
 
-for pred in result_or.top(5, display_partition="val", display_metrics=['rmse', 'r2']):
-    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred.get('rmse', 0):.4f}")
+for pred in result_or.top(5):
+    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 4: Comprehensive Model Comparison
@@ -210,7 +208,6 @@ pipeline_comprehensive = [
 ]
 
 result_comp = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_comprehensive,
     dataset="sample_data/regression.yaml",
     name="Comprehensive",
@@ -222,9 +219,9 @@ print(f"Best RMSE: {result_comp.best_score:.4f}")
 
 # Show top 10
 print("\nTop 10 configurations:")
-for i, pred in enumerate(result_comp.top(10, display_partition="val", display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_comp.top(10), 1):
     model_name = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {model_name}: RMSE={pred.get('rmse', 0):.4f}")
+    print(f"   {i}. {model_name}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 5: Combined Model + Preprocessing Search
@@ -240,7 +237,6 @@ the best preprocessing + model combination.
 
 
 result_combined = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Explore preprocessing options
         {"feature_augmentation": [
@@ -270,10 +266,10 @@ print(f"Best RMSE: {result_combined.best_score:.4f}")
 
 # Show top results with preprocessing info
 print("\nTop 10 configurations (preprocessing + model):")
-for i, pred in enumerate(result_combined.top(10, display_partition="val", display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_combined.top(10), 1):
     preproc = pred.get('preprocessings', 'N/A')
     model = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {preproc} + {model}: RMSE={pred.get('rmse', 0):.4f}")
+    print(f"   {i}. {preproc} + {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 6: Classification Multi-Model
@@ -304,7 +300,6 @@ pipeline_classif = [
 ]
 
 result_classif = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_classif,
     dataset="sample_data/classification",
     name="ClassifMulti",
@@ -312,10 +307,10 @@ result_classif = nirs4all.run(
 )
 
 print("\nClassification results:")
-for i, pred in enumerate(result_classif.top(5, task_type="classification", display_partition="val", display_metrics=['accuracy', 'balanced_accuracy']), 1):
+for i, pred in enumerate(result_classif.top(5), 1):
     model_name = pred.get('model_name', 'Unknown')
-    accuracy = pred.get('accuracy', 0) * 100
-    bal_acc = pred.get('balanced_accuracy', 0) * 100
+    accuracy = pred['scores']['val'].get('accuracy', 0) * 100
+    bal_acc = pred['scores']['val'].get('balanced_accuracy', 0) * 100
     print(f"   {i}. {model_name}: Accuracy={accuracy:.1f}%, Balanced Accuracy={bal_acc:.1f}%")
 
 # =============================================================================

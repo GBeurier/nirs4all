@@ -13,11 +13,9 @@ import nirs4all
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_model_na_replacement_matches_filled_legacy_run_and_replays(
-    mechanism: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     rng = np.random.default_rng(42)
     x = rng.normal(size=(24, 6))
     y = 2 * x[:, 0] - x[:, 1]
@@ -26,15 +24,15 @@ def test_model_na_replacement_matches_filled_legacy_run_and_replays(
     pipeline = [KFold(3), {"model": Ridge(alpha=1.0), "na_policy": "replace", "fill_value": fill_value}]
 
     historical_cv = 1.3953886842166874
-    native = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, (x, y), save_artifacts=False, verbose=0)
     native_filled = nirs4all.run(
         [KFold(3), Ridge(alpha=1.0)],
         (np.where(np.isnan(x), fill_value, x), y),
-        engine="dag-ml", save_artifacts=False, verbose=0,
+        save_artifacts=False, verbose=0,
     )
     assert native.cv_best_score == pytest.approx(native_filled.cv_best_score, abs=1e-10)
     assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
-    archive = native.export(tmp_path / f"model_na_{mechanism}.n4a")
+    archive = native.export(tmp_path / "model_na.n4a")
     expected = Ridge(alpha=1.0).fit(np.where(np.isnan(x), fill_value, x), y).predict(
         np.where(np.isnan(x[:3]), fill_value, x[:3]),
     )
@@ -52,7 +50,7 @@ def test_standard_scaler_matches_fold_local_reference_in_both_runs() -> None:
     folds = KFold(3)
 
     historical_cv = 1.2850158521958366
-    native = nirs4all.run([folds, StandardScaler(), Ridge()], (x, y), engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run([folds, StandardScaler(), Ridge()], (x, y), save_artifacts=False, verbose=0)
     global_scaled = StandardScaler().fit_transform(x)
     global_oof = cross_val_predict(Ridge(), global_scaled, y, cv=folds)
     fold_oof = cross_val_predict(make_pipeline(StandardScaler(), Ridge()), x, y, cv=folds)
@@ -66,11 +64,9 @@ def test_standard_scaler_matches_fold_local_reference_in_both_runs() -> None:
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_transform_na_replacement_matches_filled_reference_and_replays(
-    mechanism: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     rng = np.random.default_rng(43)
     x = rng.normal(size=(24, 6))
     y = 2 * x[:, 0] - x[:, 1]
@@ -85,14 +81,14 @@ def test_transform_na_replacement_matches_filled_reference_and_replays(
     # supported path against independently filled, fold-local sklearn fits.
     filled = np.where(np.isnan(x), fill_value, x)
     reference = cross_val_predict(make_pipeline(StandardScaler(), Ridge()), filled, y, cv=KFold(3))
-    native = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, (x, y), save_artifacts=False, verbose=0)
     native_filled = nirs4all.run(
         [KFold(3), StandardScaler(), Ridge(alpha=1.0)],
         (np.where(np.isnan(x), fill_value, x), y),
-        engine="dag-ml", save_artifacts=False, verbose=0,
+        save_artifacts=False, verbose=0,
     )
     assert native.cv_best_score == pytest.approx(native_filled.cv_best_score, abs=1e-10)
-    archive = native.export(tmp_path / f"transform_na_{mechanism}.n4a")
+    archive = native.export(tmp_path / "transform_na.n4a")
     expected = make_pipeline(StandardScaler(), Ridge(alpha=1.0)).fit(
         np.where(np.isnan(x), fill_value, x), y,
     ).predict(np.where(np.isnan(x[:3]), fill_value, x[:3]))

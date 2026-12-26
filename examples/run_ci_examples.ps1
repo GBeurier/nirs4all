@@ -201,6 +201,9 @@ $UserExamples = @(
     "user/04_models/U03_stacking_ensembles.py"
     "user/04_models/U04_pls_variants.py"
     "user/04_models/U05_advanced_finetuning.py"
+    "user/04_models/U06_tabpfn_nirs.py"
+    "user/04_models/U07_aom_panoply.py"
+    "user/04_models/U08_native_finetuning.py"
     "user/05_cross_validation/U01_cv_strategies.py"
     "user/05_cross_validation/U02_group_splitting.py"
     "user/05_cross_validation/U03_sample_filtering.py"
@@ -218,15 +221,13 @@ $UserExamples = @(
 
 $DeveloperExamples = @(
     "developer/01_advanced_pipelines/D01_branching_basics.py"
-    "developer/01_advanced_pipelines/D02_branching_advanced.py"
     "developer/01_advanced_pipelines/D03_merge_basics.py"
     "developer/01_advanced_pipelines/D04_merge_sources.py"
     "developer/01_advanced_pipelines/D05_meta_stacking.py"
     "developer/01_advanced_pipelines/D06_separation_branches.py"
     "developer/01_advanced_pipelines/D07_value_mapping.py"
+    "developer/01_advanced_pipelines/D08_documented_multisource_stacking.py"
     "developer/02_generators/D01_generator_syntax.py"
-    "developer/02_generators/D02_generator_advanced.py"
-    "developer/02_generators/D03_generator_iterators.py"
     "developer/02_generators/D04_nested_generators.py"
     "developer/03_deep_learning/D01_pytorch_models.py"
     "developer/03_deep_learning/D02_jax_models.py"
@@ -239,16 +240,15 @@ $DeveloperExamples = @(
     "developer/05_advanced_features/D02_concat_transform.py"
     "developer/05_advanced_features/D03_repetition_transform.py"
     "developer/06_internals/D01_session_workflow.py"
-    "developer/06_internals/D02_custom_controllers.py"
-    "developer/06_internals/D03_cache_performance.py"
     "developer/06_internals/D04_parallel_branches.py"
-    "developer/06_internals/D05_binary_search_sampler.py"
+    "developer/06_internals/D05_ternary_search_sampler.py"
 )
 
 $ReferenceExamples = @(
     "reference/R01_pipeline_syntax.py"
     "reference/R02_generator_reference.py"
     "reference/R03_all_keywords.py"
+    "reference/R04_visualization.py"
 )
 
 $SelectedExamples = switch ($Category) {

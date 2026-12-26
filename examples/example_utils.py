@@ -150,7 +150,7 @@ def validate_result(
     Args:
         result: RunResult from nirs4all.run().
         name: Optional name for the result (for error messages).
-        allow_nan_ratio: Maximum allowed ratio of predictions with NaN metrics (0.0-1.0).
+        allow_nan_ratio: Accepted part of the scores that are not numbers (0.0-1.0).
         min_predictions: Minimum number of predictions expected.
         exit_on_failure: If True, exit with code 1 on validation failure.
 
@@ -169,36 +169,11 @@ def validate_result(
     if num_predictions < min_predictions:
         issues.append(f"Expected at least {min_predictions} prediction(s), got {num_predictions}")
 
-    # Check for NaN metrics using the built-in validate method if available
-    if hasattr(result, 'validate'):
-        try:
-            report = result.validate(
-                raise_on_failure=False,
-                nan_threshold=allow_nan_ratio
-            )
-            if not report['valid']:
-                issues.extend(report['issues'])
-        except Exception as e:
-            issues.append(f"Validation error: {e}")
-    else:
-        # Fallback for older API
-        if hasattr(result, 'predictions') and hasattr(result.predictions, 'top'):
-            all_preds = result.predictions.top(n=num_predictions) if num_predictions > 0 else []
-            nan_count = 0
-            for pred in all_preds:
-                for metric in ['rmse', 'r2', 'accuracy', 'mse', 'mae', 'test_score']:
-                    value = pred.get(metric)
-                    if value is not None and isinstance(value, (int, float)) and np.isnan(value):
-                        nan_count += 1
-                        break
-
-            if nan_count > 0:
-                nan_ratio = nan_count / len(all_preds) if all_preds else 0
-                if nan_ratio > allow_nan_ratio:
-                    issues.append(
-                        f"Found {nan_count}/{len(all_preds)} predictions with NaN metrics "
-                        f"({nan_ratio:.1%} > {allow_nan_ratio:.1%} threshold)"
-                    )
+    if num_predictions:
+        values = [row[f"{part}_score"] for row in result.filter() for part in ("train", "val", "test") if row.get(f"{part}_score") is not None]
+        nan_ratio = sum(np.isnan(values)) / max(len(values), 1)
+        if nan_ratio > allow_nan_ratio:
+            issues.append(f"{nan_ratio:.1%} of the scores are not numbers (accepted: {allow_nan_ratio:.1%})")
 
     if issues:
         print(f"\n{'=' * 60}")

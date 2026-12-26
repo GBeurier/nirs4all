@@ -3,7 +3,7 @@ R04 - Prediction Analysis & Visualization Reference
 ===================================================
 
 Reference for inspecting predictions and producing result charts with the
-public ``Predictions`` object, the ``chart`` function and ``PredictionAnalyzer``.
+public ``Predictions`` object and the ``chart`` function.
 
 This reference covers:
 
@@ -11,7 +11,6 @@ This reference covers:
 * The charts of Core: ``top_models``, ``observed_predicted``, ``residuals``,
   ``score_heatmap`` and ``score_distribution``
 * Their options (``metric``, ``rank_partition``, ``scope``) and their two renderers
-* The score spread of each model with ``PredictionAnalyzer.plot_candlestick``
 
 This example uses the sample files of ``sample_data/regression`` and runs
 without files by default (pass ``--plots`` to save the charts).
@@ -27,7 +26,7 @@ Difficulty: **
 import argparse
 
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
 
 parser = argparse.ArgumentParser(description="R04 Prediction Analysis & Visualization Reference")
 parser.add_argument("--plots", action="store_true", help="Save the charts")
@@ -47,7 +46,6 @@ from sklearn.model_selection import ShuffleSplit  # noqa: E402
 from sklearn.preprocessing import MinMaxScaler  # noqa: E402
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
         {"y_processing": MinMaxScaler()},
@@ -91,13 +89,6 @@ for name, drawn in charts.items():
         drawn.save(f"workspace/figures/R04_{name}.svg")  # Core draws SVG and PNG
     if args.show:
         drawn.figure()  # The same numbers in a matplotlib window
-
-# -----------------------------------------------------------------------------
-# 4. PredictionAnalyzer: the spread of the scores of each model
-# -----------------------------------------------------------------------------
-analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
-analyzer.plot_candlestick(variable="model_name", display_metric="rmse")
-print("plot_candlestick(variable='model_name')")
 
 if args.show:
     import matplotlib.pyplot as plt

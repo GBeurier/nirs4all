@@ -33,21 +33,6 @@ from . import (  # noqa: F401
 )
 
 
-def pytest_addoption(parser: pytest.Parser) -> None:
-    """Register the ``--parity-capture`` flag for the gold-baseline test.
-
-    With the flag set, ``test_parity_baseline`` records each case's legacy
-    observation under ``baselines/`` instead of enforcing it against a prior
-    capture (Layer 1 vs Layer 2 of PARITY_AND_PERF_HARNESS.md).
-    """
-    parser.addoption(
-        "--parity-capture",
-        action="store_true",
-        default=False,
-        help="capture the legacy gold baseline for each parity case instead of enforcing it",
-    )
-
-
 @pytest.fixture(scope="module")
 def cv_training_reference():
     """Measurements from the isolated SDK 1.10.0 CV training runs."""

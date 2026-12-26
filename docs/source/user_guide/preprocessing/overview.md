@@ -67,7 +67,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 | `roles.SavitzkyGolay` | Smoothing + optional derivative | Most common derivative method |
 
 :::{warning}
-**Axis convention**: `roles.FirstDerivative` and `roles.SecondDerivative` operate along **axis=1** (wavelengths), which is correct for NIRS. The legacy `roles.Derivate` class uses axis=0 (samples) and should be avoided.
+**Axis convention**: `roles.FirstDerivative` and `roles.SecondDerivative` operate along **axis=1** (wavelengths), which is correct for NIRS.
 :::
 
 #### Smoothing

@@ -15,9 +15,8 @@ from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.model_selection import RepeatedKFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -33,90 +32,6 @@ class TestPredictionReuseIntegration:
         yield manager
         manager.cleanup()
 
-    def test_model_persistence_and_prediction_with_entry(self, test_data_manager):
-        """Test Q5 style: Train model, save, and predict with prediction entry."""
-        train_folder = str(test_data_manager.get_temp_directory() / "regression")
-        predict_folder = str(test_data_manager.get_temp_directory() / "regression_val")
-
-        # Build and train pipeline
-        pipeline = [
-            MinMaxScaler(),
-            {"y_processing": MinMaxScaler()},
-            {"feature_augmentation": [roles.SNV(), Gaussian()]},
-            RepeatedKFold(n_splits=2, n_repeats=1, random_state=42),
-            {"model": PLSRegression(n_components=5), "name": "PLS_5"},
-            {"model": PLSRegression(n_components=7), "name": "PLS_7"},
-        ]
-
-        pipeline_config = PipelineConfigs(pipeline, "train_for_reuse")
-        dataset_config = DatasetConfigs(train_folder)
-
-        # Train with save_artifacts=True to enable persistence
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
-
-        # Get best prediction
-        best_prediction = predictions.top(n=1, rank_partition="test")[0]
-        model_id = best_prediction['id']
-
-        print(f"Best model ID: {model_id}")
-        print(f"Best model: {best_prediction['model_name']}")
-
-        # Get reference predictions from training
-        reference_predictions = np.array(best_prediction['y_pred'][:5]).flatten()
-        print(f"Reference predictions: {reference_predictions}")
-
-        # Method 1: Predict using prediction entry
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        prediction_dataset = DatasetConfigs(predict_folder)
-
-        # Make predictions using the best prediction entry
-        method1_predictions, _ = predictor.predict(best_prediction, prediction_dataset, verbose=0)
-        method1_array = np.array(method1_predictions[:5]).flatten()
-        print(f"Method 1 predictions: {method1_array}")
-
-        # Verify predictions are valid
-        assert method1_predictions is not None
-        assert len(method1_predictions) > 0
-        method1_predictions = np.array(method1_predictions)
-        assert np.isfinite(method1_predictions).all()
-        assert method1_predictions.shape[0] > 0
-
-    def test_prediction_with_model_id(self, test_data_manager):
-        """Test prediction using model ID string."""
-        train_folder = str(test_data_manager.get_temp_directory() / "regression")
-        predict_folder = str(test_data_manager.get_temp_directory() / "regression_val")
-
-        # Train pipeline
-        pipeline = [
-            MinMaxScaler(),
-            {"y_processing": MinMaxScaler()},
-            RepeatedKFold(n_splits=2, n_repeats=1, random_state=42),
-            {"model": PLSRegression(n_components=8), "name": "PLS_8"},
-        ]
-
-        pipeline_config = PipelineConfigs(pipeline, "train_for_id_reuse")
-        dataset_config = DatasetConfigs(train_folder)
-
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
-
-        # Get best model ID
-        best_prediction = predictions.top(n=1, rank_partition="test")[0]
-        model_id = best_prediction['id']
-
-        print(f"Using model ID: {model_id}")
-
-        # Method 2: Predict using model ID
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        prediction_dataset = DatasetConfigs(predict_folder)
-
-        method2_predictions, _ = predictor.predict(model_id, prediction_dataset, verbose=0)
-
-        # Verify predictions
-        assert method2_predictions is not None
-        assert len(method2_predictions) > 0
-        assert np.isfinite(method2_predictions).all()
 
     def test_prediction_consistency(self, test_data_manager):
         """Test that predictions are consistent when using same model."""
@@ -129,20 +44,18 @@ class TestPredictionReuseIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "consistency_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(train_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        best_prediction = predictions.get_best(ascending=True)
+        best_prediction = result.best
 
         # Predict twice with same model
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         prediction_dataset = DatasetConfigs(predict_folder)
 
-        pred1, _ = predictor.predict(best_prediction, prediction_dataset, verbose=0)
-        pred2, _ = predictor.predict(best_prediction, prediction_dataset, verbose=0)
+        pred1 = nirs4all.predict(best_prediction, prediction_dataset).y_pred
+        pred2 = nirs4all.predict(best_prediction, prediction_dataset).y_pred
 
         # Should be identical
         np.testing.assert_allclose(pred1, pred2, rtol=1e-10)
@@ -171,20 +84,18 @@ class TestPredictionReuseIntegration:
             }
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "tf_train_for_reuse")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(train_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Get best TensorFlow model
-        best_prediction = predictions.top(n=1, rank_partition="test")[0]
+        best_prediction = result.top(n=1, rank_partition="test")[0]
 
         # Predict with TensorFlow model
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         prediction_dataset = DatasetConfigs(predict_folder)
 
-        tf_predictions, _ = predictor.predict(best_prediction, prediction_dataset, verbose=0)
+        tf_predictions = nirs4all.predict(best_prediction, prediction_dataset).y_pred
 
         # Verify TensorFlow predictions
         assert tf_predictions is not None
@@ -204,20 +115,18 @@ class TestPredictionReuseIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multi_preproc_reuse")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(train_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Test prediction with each preprocessing variant
-        top_3 = predictions.top(n=2, rank_partition="test")
+        top_3 = result.top(n=2, rank_partition="test")
 
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         prediction_dataset = DatasetConfigs(predict_folder)
 
         for pred_entry in top_3:
-            pred_result, _ = predictor.predict(pred_entry, prediction_dataset, verbose=0)
+            pred_result = nirs4all.predict(pred_entry, prediction_dataset).y_pred
             assert pred_result is not None
             assert np.isfinite(pred_result).all()
             print(f"Preprocessing: {pred_entry['preprocessings']}")
@@ -235,22 +144,20 @@ class TestPredictionReuseIntegration:
             {"model": GradientBoostingRegressor(n_estimators=5, random_state=42), "name": "GBR"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multi_model_reuse")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(train_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, refit={"top_k": 2}, verbose=0)
 
         # Test prediction with each model type
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         prediction_dataset = DatasetConfigs(predict_folder)
 
         # Get predictions from different models
-        all_preds = predictions.to_dicts()
+        all_preds = result.predictions.filter_predictions()
         unique_models = {pred['model_name']: pred for pred in all_preds}
 
         for model_name, pred_entry in unique_models.items():
-            pred_result, _ = predictor.predict(pred_entry, prediction_dataset, verbose=0)
+            pred_result = nirs4all.predict(pred_entry, prediction_dataset).y_pred
             assert pred_result is not None
             assert np.isfinite(pred_result).all()
             print(f"Model: {model_name}")
@@ -266,12 +173,11 @@ class TestPredictionReuseIntegration:
             'preprocessings': []
         }
 
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         prediction_dataset = DatasetConfigs(predict_folder)
 
         # Should handle missing model gracefully
         with pytest.raises(Exception):  # Could be FileNotFoundError or custom exception
-            predictor.predict(fake_prediction, prediction_dataset, verbose=0)
+            nirs4all.predict(fake_prediction, prediction_dataset)
 
     def test_prediction_with_fold_id(self, test_data_manager):
         """Test prediction using specific fold from cross-validation."""
@@ -284,23 +190,21 @@ class TestPredictionReuseIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "fold_specific_reuse")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(train_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Get predictions from different folds
-        all_preds = predictions.to_dicts()
+        all_preds = result.predictions.filter_predictions()
         fold_ids = list({pred.get('fold_id') for pred in all_preds})
 
         # Test prediction with specific fold
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         prediction_dataset = DatasetConfigs(predict_folder)
 
         for fold_id in fold_ids[:2]:  # Test first 2 folds
             fold_pred = [p for p in all_preds if p.get('fold_id') == fold_id][0]
-            pred_result, _ = predictor.predict(fold_pred, prediction_dataset, verbose=0)
+            pred_result = nirs4all.predict(fold_pred, prediction_dataset).y_pred
             assert pred_result is not None
             assert np.isfinite(pred_result).all()
 
@@ -314,13 +218,12 @@ class TestPredictionReuseIntegration:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "format_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(train_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        best_prediction = predictions.get_best(ascending=True)
+        best_prediction = result.best
 
         # Create numpy array data for prediction with same number of features as training data
         np.random.seed(42)
@@ -328,14 +231,9 @@ class TestPredictionReuseIntegration:
         X_new = np.random.randn(20, n_features)  # 20 samples, same features as training
 
         # Predict with numpy arrays
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
 
         # For prediction, pass numpy array as a dict or tuple
         # Since we only have X_new, pass it as test_x
-        pred_result, _ = predictor.predict(
-            best_prediction,
-            {"test_x": X_new},  # Pass as dict for prediction
-            verbose=0
-        )
+        pred_result = nirs4all.predict(best_prediction, {"test_x": X_new}).y_pred
         assert pred_result is not None
         assert len(pred_result) == 20

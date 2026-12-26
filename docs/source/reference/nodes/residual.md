@@ -35,24 +35,21 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
     },
     {
       "residual": {
-        "class": "nirs4all.operators.models.ResidualModel",
-        "params": {
-          "base": {
-            "class": "sklearn.cross_decomposition.PLSRegression",
-            "params": {
-              "n_components": 2
-            }
-          },
-          "learner": {
-            "class": "sklearn.ensemble.RandomForestRegressor",
-            "params": {
-              "n_estimators": 100,
-              "random_state": 42
-            }
-          },
-          "lam": 0.5,
-          "gate": false
-        }
+        "base": {
+          "class": "sklearn.cross_decomposition.PLSRegression",
+          "params": {
+            "n_components": 2
+          }
+        },
+        "learner": {
+          "class": "sklearn.ensemble.RandomForestRegressor",
+          "params": {
+            "n_estimators": 100,
+            "random_state": 42
+          }
+        },
+        "lam": 0.5,
+        "gate": false
       }
     }
   ]
@@ -72,19 +69,17 @@ pipeline:
       shuffle: true
       random_state: 42
 - residual:
-    class: nirs4all.operators.models.ResidualModel
-    params:
-      base:
-        class: sklearn.cross_decomposition.PLSRegression
-        params:
-          n_components: 2
-      learner:
-        class: sklearn.ensemble.RandomForestRegressor
-        params:
-          n_estimators: 100
-          random_state: 42
-      lam: 0.5
-      gate: false
+    base:
+      class: sklearn.cross_decomposition.PLSRegression
+      params:
+        n_components: 2
+    learner:
+      class: sklearn.ensemble.RandomForestRegressor
+      params:
+        n_estimators: 100
+        random_state: 42
+    lam: 0.5
+    gate: false
 ```
 :::
 
@@ -122,9 +117,8 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 | `gate` | `"auto"`, a fixed scalar, or `False` for unit gate | `"auto"` |
 | `rli_threshold` | Threshold for automatic abstention | `0.0` |
 | `train_params` | Fit options forwarded to the residual learner | `None` |
-| `finetune_space` | Search options forwarded to the residual learner | `None` |
 
-The public constructor names are **`base` and `learner`**. `base_model` and `residual_model` are not accepted aliases. You can also use a `ResidualModel` under `model` where its controller dispatch is supported.
+The public constructor names are **`base` and `learner`**. `base_model` and `residual_model` are not accepted aliases.
 
 **Expected result:** one combined prediction per sample/target. The residual targets use the base's out-of-fold predictions, meaning each base prediction was produced without fitting on that sample. This protects against artificially tiny residuals from an overfit base.
 
@@ -145,13 +139,10 @@ The combined prediction is `base(X) + lam * gate * learner(X)`. The base provide
 | `gate` | Automatic fitted gate, fixed scalar, or `False` for unit gate | `"auto"` |
 | `rli_threshold` | Threshold for automatic gate abstention | `0.0` |
 | `train_params` | Fit arguments forwarded to the learner | `None` |
-| `finetune_space` | Search configuration forwarded to the learner | `None` |
 
-For the legacy controller, the automatic gate uses the OOF residual/prediction vectors, clips its least-squares weight to `[0, 1]`, and sets it to zero if residual learnability is too low. `gate=False` means a unit gate, not “disable the learner”; use `lam=0` when checking the base-only numerical result.
+The automatic gate comes from the out-of-fold residuals and predictions: a least-squares weight between 0 and 1, and zero when the learner predicts the residuals too badly. `gate=False` means a gate of one, and does not turn the learner off. Use `lam=0` to check the base alone.
 
-Specify folds explicitly. The base and learner must share sample identity and target scale; independently reshaping or filtering one vector breaks the residual subtraction. A complete residual evaluation also needs to protect upstream preprocessing and model selection. The legacy residual controller's broad framework dispatch does not imply that every combination is portable; DAG-ML has separate capacity, numeric, composition and archive checks.
-
-The constructor names are `base` and `learner`. `base_model` and `residual_model` are not accepted constructor aliases. The tracked [D08 composition tutorial](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D08_documented_multisource_stacking.py) demonstrates source-specific multimodal preprocessing, residual fitting, export and replay. Additional executable evidence is in [public-syntax integration tests](https://github.com/GBeurier/nirs4all/blob/main/tests/integration/parity/test_residual_public_syntax.py), including DAG-ML export/predict and explicit legacy execution. See {doc}`/reference/multimodal_execution_matrix` for the broader execution contract.
+Give the folds explicitly. The base and the learner read the same samples and the same scale of the target. The names of the arguments are `base` and `learner`.
 
 ## Run the recipe on the downloadable observations
 
@@ -177,7 +168,7 @@ X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
 y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = pipeline
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

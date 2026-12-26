@@ -255,7 +255,6 @@ Signal converters are sklearn-compatible and work in nirs4all pipelines.
 
 # Run with synthetic data
 result_r = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         StandardScaler(),
         ShuffleSplit(n_splits=2, random_state=42),
@@ -267,7 +266,6 @@ result_r = nirs4all.run(
 )
 
 result_a = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.ToAbsorbance(),
         StandardScaler(),
@@ -280,7 +278,6 @@ result_a = nirs4all.run(
 )
 
 result_km = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.KubelkaMunk(),
         StandardScaler(),

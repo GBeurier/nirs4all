@@ -15,7 +15,7 @@ This tutorial covers:
 Prerequisites
 -------------
 - D01_generator_syntax for basic generators
-- D02_generator_advanced for constraints
+- R02_generator_reference for constraints
 - 01_branching/D01_branching_basics for branching concepts
 
 Next Steps
@@ -33,6 +33,10 @@ from typing import Any
 
 from n4m import roles
 from n4m.roles import FirstDerivative
+from nirs4all_core.generator import (
+    count_combinations,
+    expand_spec,
+)
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
@@ -41,11 +45,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.pipeline.config.generator import (
-    count_combinations,
-    expand_spec,
-    print_expansion_tree,
-)
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D04 Nested Generators Example')
@@ -237,41 +236,10 @@ for i, r in enumerate(results[:4]):
     print(f"  [{i}]: {r}")
 
 # =============================================================================
-# Section 6: Visualizing Nested Structure
+# Section 6: Pipeline with Nested Generators
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 6: Visualizing Nested Structure")
-print("-" * 60)
-
-print("""
-print_expansion_tree() helps visualize complex nesting:
-""")
-
-tree_spec = {
-    "preprocessing": {"_or_": ["StandardScaler", "MinMaxScaler"]},
-    "feature_extraction": {
-        "_or_": [
-            {"class": "PCA", "n_components": {"_or_": [5, 10]}},
-            {"class": "SVD", "n_components": 10}
-        ]
-    },
-    "model": {
-        "_grid_": {
-            "type": ["PLS", "Ridge"],
-            "alpha": {"_log_range_": [0.01, 1, 3]}
-        }
-    }
-}
-
-print("Expansion Tree:")
-print(print_expansion_tree(tree_spec))
-print(f"\nTotal combinations: {count_combinations(tree_spec)}")
-
-# =============================================================================
-# Section 7: Pipeline with Nested Generators
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 7: Pipeline with Nested Generators")
+print("Example 6: Pipeline with Nested Generators")
 print("-" * 60)
 
 print("""
@@ -294,7 +262,6 @@ print("  Option 1: SNV only")
 print("  Option 2: SNV → FirstDerivative")
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline,
     dataset="sample_data/regression.yaml",
     name="NestedGenerator",
@@ -306,19 +273,18 @@ result = nirs4all.run(
 print(f"\nTotal predictions: {result.num_predictions}")
 
 # =============================================================================
-# Section 8: Debugging Nested Generators
+# Section 7: Debugging Nested Generators
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 8: Debugging Nested Generators")
+print("Example 7: Debugging Nested Generators")
 print("-" * 60)
 
 print("""
 Tips for debugging complex nested generators:
 
 1. Use count_combinations() first to check expected size
-2. Use print_expansion_tree() to visualize structure
-3. Test each level independently
-4. Use small subsets before full expansion
+2. Test each level independently
+3. Use small subsets before full expansion
 """)
 
 # Debug a complex spec step by step
@@ -353,14 +319,12 @@ What we learned:
 3. Arbitrary nesting depth is supported
 4. Grouped options ensure parameter consistency
 5. Mixed generator types at different levels
-6. print_expansion_tree() for visualization
-7. Debug by testing parts independently
+6. Debug by testing parts independently
 
 Best practices:
 - Start simple, add nesting incrementally
 - Use count_combinations() to check size
 - Test each level before combining
-- Use print_expansion_tree() for complex specs
 - Group related parameters with _or_ of dicts
 
 Next: 03_deep_learning/D01_pytorch_models.py - Deep learning integration

@@ -15,17 +15,11 @@ models
 splitters
 filters
 generator_keywords
-combination_generator
 configuration
-configuration/index
 metrics
 predictions_api
 api/session
-public_interfaces
-multimodal_execution_matrix
-native_capability_preflight
 cli
-workspace
 storage
 ```
 
@@ -68,7 +62,7 @@ All dict keywords: `model`, `y_processing`, `branch`, `merge`, `tag`, `exclude`,
 :link: configuration
 :link-type: doc
 
-PipelineConfigs and DatasetConfigs specification.
+The configuration of a dataset.
 
 +++
 {bdg-info}`Config`
@@ -162,7 +156,7 @@ All evaluation metrics for regression and classification.
 :link: predictions_api
 :link-type: doc
 
-Predictions and PredictionResultsList objects.
+The rows of a result: rank, filter and report.
 
 +++
 {bdg-info}`Results`
@@ -178,16 +172,6 @@ Stateful Session workflows and model persistence.
 {bdg-info}`Stateful`
 :::
 
-:::{grid-item-card} Native Capability Preflight
-:link: native_capability_preflight
-:link-type: doc
-
-Fail-closed R2/R4 limitations and machine-readable preflight routes.
-
-+++
-{bdg-warning}`Capability matrix`
-:::
-
 :::{grid-item-card} CLI Reference
 :link: cli
 :link-type: doc
@@ -198,21 +182,11 @@ Command-line interface for workspace commands.
 {bdg-warning}`Commands`
 :::
 
-:::{grid-item-card} Workspace
-:link: workspace
-:link-type: doc
-
-Workspace architecture and directory structure.
-
-+++
-{bdg-secondary}`Organization`
-:::
-
-:::{grid-item-card} Storage
+:::{grid-item-card} Workspaces
 :link: storage
 :link-type: doc
 
-Core project (`catalog.sqlite` and `objects/`), artifact storage.
+Runs, predictions, models and named recipes of a workspace.
 
 +++
 {bdg-secondary}`Storage`
@@ -228,5 +202,4 @@ Detailed API documentation is also available in the {doc}`/api/modules` section.
 
 - {doc}`/user_guide/index` - Step-by-step how-to guides
 - {doc}`/developer/architecture` - Architecture overview for developers
-- {doc}`/developer/artifacts` - Artifacts and storage developer guide
 - {doc}`/examples/index` - Working examples organized by topic

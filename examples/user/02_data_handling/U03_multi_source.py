@@ -38,10 +38,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.data import DatasetConfigs
-from nirs4all.data.predictions import Predictions
+from nirs4all.data import DatasetConfigs, SpectroDataset
 from nirs4all.visualization import chart
-from nirs4all.workspace import get_active_workspace
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Multi-Source Example')
@@ -75,7 +73,6 @@ print("-" * 60)
 
 # Multi-source data has multiple X files per partition
 dataset_config = DatasetConfigs('sample_data/multi.yaml')
-workspace_path = get_active_workspace()
 
 print("   Loading: sample_data/multi.yaml, which names the folder sample_data/multi/")
 print("   This contains multiple X sources per sample")
@@ -106,9 +103,6 @@ pipeline = [
     # Cross-validation
     ShuffleSplit(n_splits=3, random_state=42),
 
-    # Visualization
-    "fold_chart",
-
     # Feature scaling before the model
     MinMaxScaler(feature_range=(0.1, 0.8)),
 
@@ -130,15 +124,13 @@ print("Training Pipeline")
 print("-" * 60)
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline,
     dataset='sample_data/multi.yaml',
     name="MultiSource",
     verbose=1,
-    save_artifacts=True,
+    save_artifacts=False,  # This example reads the scores and the predictions of the open result only
     save_charts=args.plots or args.show,
     plots_visible=args.show,
-    workspace_path=workspace_path,
 )
 
 predictions = result.predictions
@@ -159,7 +151,7 @@ print("Top 5 models by RMSE:")
 for idx, pred in enumerate(top_models, 1):
     rmse = pred.get('test_rmse', pred.get('rmse', 0))
     preproc = pred.get('preprocessings', 'N/A')
-    print(f"{idx}. {Predictions.pred_short_string(pred, metrics=['rmse'])} - {preproc}")
+    print(f"{idx}. {pred['model_name']}: RMSE {pred['scores']['val']['rmse']:.4f} - {preproc}")
 
 # =============================================================================
 # Section 6: Visualize Results
@@ -186,21 +178,15 @@ print("\n" + "-" * 60)
 print("Model Reuse Demo")
 print("-" * 60)
 
-# Replay the validation-selected model on the same held-out sources.
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
-reference_predictions = np.asarray(result.best["y_pred"]).ravel()
-test_dataset = dataset_config.get_dataset_at(0)
-test_features = test_dataset.x({"partition": "test"}, layout="2d")
-with TemporaryDirectory() as output:
-    archive = result.export(Path(output) / "multi-source.n4a")
-    reuse_predictions = nirs4all.predict(archive, test_features, verbose=0).y_pred
-
-reuse_array = np.asarray(reuse_predictions).ravel()
-print(f"Reference predictions (first 5): {reference_predictions[:5]}")
-print(f"Reuse predictions (first 5): {reuse_array[:5]}")
-np.testing.assert_allclose(reuse_array, reference_predictions, rtol=1e-5, atol=1e-5)
+# The result still has its model: it predicts the held-out rows of the same sources.
+dataset = dataset_config.get_dataset_at(0)
+held_out = SpectroDataset("held_out")
+held_out.add_samples([dataset.x({"partition": "test"}, layout="2d", concat_source=False)[source] for source in range(dataset.n_sources)], {"partition": "test"})
+reference = np.ravel(result.final["y_pred"])
+again = nirs4all.predict(result, held_out).y_pred.ravel()
+print(f"Predictions of the run (first 5): {reference[:5]}")
+print(f"Predictions of `predict` (first 5): {again[:5]}")
+np.testing.assert_allclose(again, reference, rtol=1e-5, atol=1e-5)
 
 # =============================================================================
 # Summary

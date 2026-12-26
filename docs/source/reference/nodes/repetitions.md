@@ -49,9 +49,8 @@ Reshape **before** the splitter because reshaping changes row identities.
 
 :::{note}
 These tabs show the same **workflow for the nirs4all Python library**. JSON and YAML are recipe
-files; Python can also use sklearn/nirs4all objects. R, Octave and WASM native
-pipeline facades do not execute this host-controller node directly.
-For a recipe that runs in those languages, use {doc}`/guide/languages`.
+files; Python can also use sklearn/nirs4all objects. R, Octave and
+the browser run the operators of `n4m`, and not those of scikit-learn. For a recipe that runs there, use {doc}`/guide/languages`.
 :::
 
 ::::{tab-set}
@@ -121,7 +120,6 @@ pipeline:
 :sync: python
 
 ```python
-import tempfile
 import numpy as np
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -147,12 +145,9 @@ pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"model": PLSRegression(n_components=3)},
 ]
-with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
-                         workspace_path=workspace, save_charts=False, verbose=0)
-    print("CV validation score:", result.cv_best_score)
-    print("Selected model test RMSE:", result.best_rmse)
-    result.close()
+result = nirs4all.run(pipeline, dataset)
+print("CV validation score:", result.cv_best_score)
+print("Selected model test RMSE:", result.best_rmse)
 ```
 :::
 
@@ -163,10 +158,6 @@ with tempfile.TemporaryDirectory() as workspace:
 are joined into 124 columns before the model. No merge step is needed. CV now splits the 24 training materials, not the
 96 scans. The six held-out materials receive six predictions.
 `rep_0` means the first stored scan of each material; it does not mean instrument 0.
-
-The historical `rep_to_sources` and `rep_to_pp` controllers skip reshaping during
-prediction. New input must already have the trained source/view representation.
-Do not submit a fresh 120-row scan file and assume inference will group it.
 
 ## Keep scans on a view axis instead
 
@@ -287,24 +278,3 @@ shapes agree. Grouping by equal target values (`column: y`) exists historically,
 but different materials can share a concentration and new targets are unknown.
 Use a physical-sample identifier.
 
-## Sources with unequal repetition counts
-
-A NIR source may have four scans while a chemistry source has one assay. These
-nodes cannot join such sources: they reshape one table of scans. Build the feature
-matrix first, then run a pipeline on it:
-
-```python
-materialized = raw.materialize("per_source_aggregate")
-X, headers = materialized.to_feature_matrix()
-result = nirs4all.run(pipeline, (X, y))
-```
-
-`raw` is a `RawMultiSourceDataset`. `per_source_aggregate` averages the
-repetitions of each source and gives one row per physical sample. The tutorial
-{doc}`/user_guide/data/heterogeneous_repetitions_tutorial` builds `raw` from CSV
-files, and {doc}`/user_guide/data/heterogeneous_repetitions` lists the other
-representations. `run()` refuses the keyword `rep_fusion`.
-
-Implementation-backed examples:
-[repetition tests](https://github.com/GBeurier/nirs4all/blob/main/tests/unit/controllers/data/test_repetition.py),
-[raw multi-source tests](https://github.com/GBeurier/nirs4all/blob/main/tests/unit/data/test_raw_multisource.py).

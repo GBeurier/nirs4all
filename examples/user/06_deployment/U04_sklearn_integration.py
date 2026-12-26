@@ -9,7 +9,7 @@ This tutorial covers:
 * Create NIRSPipeline from training results
 * sklearn-compatible predict() and score() methods
 * Load from exported bundles for deployment
-* Access underlying model for advanced analysis
+* Use the model in a scikit-learn tool
 
 Prerequisites
 -------------
@@ -59,7 +59,6 @@ NIRSPipeline provides sklearn compatibility:
   📊 SKLEARN-STYLE API
      - predict(X) - Make predictions
      - score(X, y) - Calculate R² score
-     - transform(X) - Apply preprocessing only
 
   🔧 INTEGRATION BENEFITS
      - Use with sklearn cross-validation
@@ -87,7 +86,6 @@ Train with nirs4all.run(), wrap with NIRSPipeline.from_result().
 
 # Train
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
         MinMaxScaler(),
@@ -111,9 +109,6 @@ pipe = NIRSPipeline.from_result(result)
 
 print("\nNIRSPipeline created:")
 print(f"  Model name: {pipe.model_name}")
-print(f"  Preprocessing: {pipe.preprocessing_chain}")
-print(f"  CV Folds: {pipe.n_folds}")
-print(f"  Is fitted: {pipe.is_fitted_}")
 
 # =============================================================================
 # Section 3: sklearn-Style Prediction
@@ -153,35 +148,10 @@ print(f"\nR² score: {r2:.4f}")
 print(f"RMSE: {rmse:.4f}")
 
 # =============================================================================
-# Section 4: Transform (Preprocessing Only)
+# Section 4: Export and Load from Bundle
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 4: Transform (Preprocessing Only)")
-print("-" * 60)
-
-print("""
-Use transform() to apply preprocessing without prediction.
-""")
-
-# Get raw data
-X_raw = X_all[:10]
-print(f"Original X shape: {X_raw.shape}")
-
-# Transform applies preprocessing only
-X_transformed = pipe.transform(X_raw)
-print(f"Transformed X shape: {X_transformed.shape}")
-
-# Compare statistics
-print("\nOriginal stats:")
-print(f"  Mean: {X_raw.mean():.4f}, Std: {X_raw.std():.4f}")
-print("Transformed stats:")
-print(f"  Mean: {X_transformed.mean():.4f}, Std: {X_transformed.std():.4f}")
-
-# =============================================================================
-# Section 5: Export and Load from Bundle
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 5: Export and Load from Bundle")
+print("Section 4: Export and Load from Bundle")
 print("-" * 60)
 
 print("""
@@ -189,10 +159,7 @@ Export to bundle, load in production with from_bundle().
 """)
 
 # Export to bundle
-exports_dir = Path("exports")
-exports_dir.mkdir(exist_ok=True)
-
-bundle_path = result.export("exports/sklearn_wrapper.n4a")
+bundle_path = result.export("sklearn_wrapper.n4a")
 print(f"Exported bundle: {bundle_path}")
 
 # Load from bundle (simulates production deployment)
@@ -200,7 +167,6 @@ pipe_loaded = NIRSPipeline.from_bundle(bundle_path)
 
 print("\nLoaded NIRSPipeline:")
 print(f"  Model name: {pipe_loaded.model_name}")
-print(f"  Is fitted: {pipe_loaded.is_fitted_}")
 
 # Verify predictions match
 y_pred_loaded = pipe_loaded.predict(X_test)
@@ -208,53 +174,22 @@ predictions_match = np.allclose(y_pred, y_pred_loaded)
 print(f"\nPredictions match original: {'YES ✓' if predictions_match else 'NO ✗'}")
 
 # =============================================================================
-# Section 6: Accessing Underlying Model
+# Section 5: Use a scikit-learn Tool
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 6: Accessing Underlying Model")
+print("Section 5: Use a scikit-learn Tool")
 print("-" * 60)
 
 print("""
-Access the underlying model for advanced analysis.
+A tool that only predicts and scores takes the wrapped model.
 """)
 
-# Get underlying model
-model = pipe.model_
-print(f"Underlying model type: {type(model).__name__}")
-
-# For PLS, we can access coefficients
-if hasattr(model, 'coef_'):
-    coefs = model.coef_
-    print(f"Coefficient shape: {coefs.shape}")
-    print(f"Top 5 coefficients: {np.abs(coefs.flatten())[:5]}")
-
-# Get transformers
-transformers = pipe.get_transformers()
-print(f"\nTransformers ({len(transformers)}):")
-for name, transformer in transformers:
-    print(f"  - {name}: {type(transformer).__name__}")
-
-# =============================================================================
-# Section 7: Pipeline Metadata
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 7: Pipeline Metadata")
-print("-" * 60)
-
-print("""
-Inspect the wrapped pipeline's configuration.
-""")
-
-print("Pipeline Metadata:")
-print(f"  Model name: {pipe.model_name}")
-print(f"  Preprocessing chain: {pipe.preprocessing_chain}")
-print(f"  Model step index: {pipe.model_step_index}")
-print(f"  Number of CV folds: {pipe.n_folds}")
-print(f"  Fold weights: {pipe.fold_weights}")
-
-# String representation
-print("\nString representation:")
-print(f"  {repr(pipe)}")
+regions = [slice(start, start + 200) for start in range(0, X_test.shape[1], 200)]
+rng = np.random.default_rng(0)
+for region in regions[:4]:
+    mixed = X_test.copy()
+    mixed[:, region] = mixed[rng.permutation(len(mixed))][:, region]
+    print(f"  Columns {region.start} to {region.stop} mixed between rows: R² {pipe.score(mixed, y_test):.4f}")
 
 # =============================================================================
 # Summary
@@ -277,7 +212,6 @@ sklearn Integration Workflow:
   3. SKLEARN-STYLE USAGE:
      y_pred = pipe.predict(X_test)  # Predictions
      r2 = pipe.score(X_test, y_test)  # R² score
-     X_prep = pipe.transform(X_raw)  # Preprocessing only
 
   4. EXPORT AND LOAD:
      # Export
@@ -287,22 +221,15 @@ sklearn Integration Workflow:
      pipe = NIRSPipeline.from_bundle(bundle_path)
      y_pred = pipe.predict(X_new)
 
-  5. ACCESS UNDERLYING MODEL:
-     model = pipe.model_  # Original sklearn model
-     transformers = pipe.get_transformers()  # Preprocessing chain
-
 Key NIRSPipeline Methods:
   - predict(X) → numpy array
   - score(X, y) → float (R²)
-  - transform(X) → numpy array
   - from_result(result) → NIRSPipeline
   - from_bundle(path) → NIRSPipeline
 
 Benefits:
-  - Use with sklearn cross_val_score
-  - Use with SHAP explainers
-  - Use with GridSearchCV
-  - Standard ML workflow compatibility
+  - Use with the metrics and inspection tools of scikit-learn
+  - Use with the explainers of shap that take a predict function
 
 Next: See 07_explainability/U01_shap_basics.py - Model explainability with SHAP
 """)

@@ -8,8 +8,7 @@ This tutorial covers:
 
 * Declaring sample repetitions and lot aggregation in DatasetConfigs
 * Raw vs repetition-aggregated metrics
-* Visualization with aggregation
-* Overriding aggregation for specific plots
+* Charts of spectra, samples and lots
 
 Prerequisites
 -------------
@@ -41,8 +40,8 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.data.predictions import Predictions
 from nirs4all.visualization import chart
+from nirs4all.workspace import open_workspace
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Aggregation Example')
@@ -160,8 +159,7 @@ print("-" * 60)
 
 print("""
 Declare repetition="sample_id" to keep each sample's spectra together in CV.
-Declare aggregate="lot_id" for lot-level reporting. Both labels follow
-their observation IDs in memory and after workspace reload.
+Declare aggregate="lot_id" to have the scores of the lots too.
 """)
 
 # Dataset config with repetition
@@ -184,24 +182,18 @@ dataset_config = DatasetConfigs(
     aggregate="lot_id",
 )
 
-pipeline_steps = [MinMaxScaler(), GroupKFold(n_splits=3)]
-runs = [
-    nirs4all.run(
-        [*pipeline_steps, {"model": PLSRegression(n_components=n), "name": f"PLS-{n}"}],
-        dataset_config,
-        name=f"U20_Aggregation_PLS_{n}",
-        engine="dag-ml",
-        save_artifacts=False,
-        save_charts=False,
-        verbose=1,
-        workspace_path=workspace_path,
-    )
-    for n in (3, 5, 10)
-]
-
-predictions = Predictions()
-for run in runs:
-    predictions.merge_predictions(run.predictions)
+result = nirs4all.run(
+    [
+        MinMaxScaler(),
+        GroupKFold(n_splits=3),
+        {"_or_": [{"model": PLSRegression(n_components=n), "name": f"PLS-{n}"} for n in (3, 5, 10)]},
+    ],
+    dataset_config,
+    name="U04_Aggregation",
+    save_charts=False,
+    verbose=1,
+    workspace_path=workspace_path,
+)
 
 # =============================================================================
 # Section 4: Raw vs Aggregated Metrics
@@ -217,163 +209,29 @@ Both raw and aggregated metrics are available:
   - Custom: One prediction per lot_id (2 samples merged)
 """)
 
-def require_single_result(results, message):
-    assert isinstance(results, list) and len(results) > 0, message
-    return results[0]
+model_name = result.final["model_name"]
+print(f"\nModel selected by cross-validation: {model_name}")
 
-def get_variant_result(
-    predictions_obj,
-    *,
-    model_name,
-    rank_partition,
-    display_partition,
-    score_scope,
-    by_repetition,
-    fold_id=None,
-):
-    return require_single_result(
-        predictions_obj.top(
-            1,
-            rank_metric='rmse',
-            rank_partition=rank_partition,
-            display_partition=display_partition,
-            score_scope=score_scope,
-            by_repetition=by_repetition,
-            model_name=model_name,
-            **({"fold_id": fold_id} if fold_id is not None else {}),
-        ),
-        f"No result found for model={model_name}, partition={display_partition}",
-    )
+spectra = result.top(1, rank_metric="rmse", rank_partition="test", score_scope="refit")[0]
+samples = result.top(1, rank_metric="rmse", rank_partition="test", score_scope="refit", by_repetition="sample_id")[0]
+lots = result.top(1, rank_metric="rmse", rank_partition="test", score_scope="refit", by_repetition="lot_id")[0]
 
-# Select with CV validation, then report raw and aggregated holdout scores for that model.
-selected = min(runs, key=lambda run: run.cv_best_score).final
-model_name = selected["model_name"]
-print(f"\nCV-selected model: {model_name}")
+print("\nHeld-out scores of the final model:")
+for unit, row in (("spectrum", spectra), ("sample", samples), ("lot", lots)):
+    print(f"   One prediction per {unit:8s}: {len(row['y_pred']):3d} predictions, RMSE {row['scores']['test']['rmse']:.4f}")
 
-# Raw metrics for the selected variant
-raw_val_entry = get_variant_result(
-    predictions,
-    model_name=model_name,
-    rank_partition='val',
-    display_partition='val',
-    score_scope='folds',
-    by_repetition=False,
-)
-raw_test_entry = get_variant_result(
-    predictions,
-    model_name=model_name,
-    rank_partition='test',
-    display_partition='test',
-    score_scope='refit',
-    by_repetition=False,
-)
-val_rmse_raw = float(raw_val_entry.get('val_score'))
-test_rmse_raw = float(raw_test_entry.get('test_score'))
-print("\nRaw metrics (per spectrum):")
-print(f"   Val RMSE:  {val_rmse_raw:.4f}")
-print(f"   Test RMSE: {test_rmse_raw:.4f}")
+# The prediction of a sample is the mean of the predictions of its spectra
+assert len(spectra["y_pred"]) == n_test * n_reps
+assert len(samples["y_pred"]) == n_test
+assert len(lots["y_pred"]) == n_test // 2
+of_each_sample = np.asarray(spectra["y_pred"]).reshape(n_test, n_reps).mean(axis=1)
+np.testing.assert_allclose(np.sort(np.ravel(samples["y_pred"])), np.sort(of_each_sample))
 
-# Same model with repetition-aggregated metrics
-agg_val_entry = get_variant_result(
-    predictions,
-    model_name=model_name,
-    rank_partition='val',
-    display_partition='val',
-    score_scope='folds',
-    by_repetition=True,
-    fold_id=raw_val_entry['fold_id'],
-)
-agg_test_entry = get_variant_result(
-    predictions,
-    model_name=model_name,
-    rank_partition='test',
-    display_partition='test',
-    score_scope='refit',
-    by_repetition=True,
-)
-val_rmse_agg = float(agg_val_entry.get('val_score'))
-test_rmse_agg = float(agg_test_entry.get('test_score'))
-assert agg_test_entry.get('aggregated', False), "Result should be marked as aggregated"
-print("\nRepetition-aggregated metrics (per sample):")
-print(f"   Val RMSE:  {val_rmse_agg:.4f}")
-print(f"   Test RMSE: {test_rmse_agg:.4f}")
-
-lot_val_entry = get_variant_result(
-    predictions,
-    model_name=model_name,
-    rank_partition="val",
-    display_partition="val",
-    score_scope="folds",
-    by_repetition="lot_id",
-    fold_id=raw_val_entry["fold_id"],
-)
-lot_test_entry = get_variant_result(
-    predictions,
-    model_name=model_name,
-    rank_partition="test",
-    display_partition="test",
-    score_scope="refit",
-    by_repetition="lot_id",
-)
-
-# Verify the held-out sample and lot counts and the mean of each group.
-raw_heldout = require_single_result(
-    predictions.filter_predictions(model_name=model_name, fold_id="final", partition="test"),
-    "Missing held-out prediction row",
-)
-raw_values = np.asarray(raw_heldout["y_pred"]).ravel()
-assert len(raw_values) == n_test * n_reps
-for group, expected_count, aggregate in [
-    ("sample_id", n_test, agg_test_entry),
-    ("lot_id", n_test // 2, lot_test_entry),
-]:
-    labels = np.asarray(raw_heldout["metadata"][group])
-    expected_means = [raw_values[labels == label].mean() for label in np.unique(labels)]
-    values = np.asarray(aggregate["y_pred"]).ravel()
-    assert len(values) == expected_count
-    np.testing.assert_allclose(np.sort(values), np.sort(expected_means))
-
-val_rmse_lot = float(lot_val_entry.get('val_score'))
-test_rmse_lot = float(lot_test_entry.get('test_score'))
-
-print("\nCustom aggregation metrics (per lot_id):")
-print(f"   Val RMSE:  {val_rmse_lot:.4f}")
-print(f"   Test RMSE: {test_rmse_lot:.4f}")
-print(
-    f"\nDisplayed predictions count: "
-    f"raw={len(raw_test_entry['y_pred'])}, "
-    f"sample_id={len(agg_test_entry['y_pred'])}, "
-    f"lot_id={len(lot_test_entry['y_pred'])}"
-)
-
-print("\nReloading predictions with their sample and lot metadata...")
-reloaded_predictions = Predictions.from_workspace(workspace_path)
-
-reload_agg_test_entry = get_variant_result(
-    reloaded_predictions,
-    model_name=model_name,
-    rank_partition='test',
-    display_partition='test',
-    score_scope='refit',
-    by_repetition=True,
-)
-reload_test_rmse = float(reload_agg_test_entry.get('test_score'))
-assert reload_agg_test_entry.get('aggregated', False), "Reloaded result should be marked as aggregated"
-
-print("\nReloaded repetition-aggregated metrics (per sample):")
-print(f"   Test RMSE: {reload_test_rmse:.4f}" if not np.isnan(reload_test_rmse) else "   Test RMSE: N/A")
-np.testing.assert_allclose(reload_test_rmse, test_rmse_agg)
-np.testing.assert_allclose(reload_agg_test_entry["y_pred"], agg_test_entry["y_pred"])
-reloaded_lot = get_variant_result(
-    reloaded_predictions,
-    model_name=model_name,
-    rank_partition="test",
-    display_partition="test",
-    score_scope="refit",
-    by_repetition="lot_id",
-)
-np.testing.assert_allclose(reloaded_lot["y_pred"], lot_test_entry["y_pred"])
-print("   Sample and lot aggregation verified after reload")
+# The workspace keeps the predictions with the names of the samples and lots
+with open_workspace(workspace_path) as workspace:
+    stored = workspace.predictions().top(1, rank_metric="rmse", rank_partition="test", score_scope="refit", by_repetition="sample_id")[0]
+np.testing.assert_allclose(stored["y_pred"], samples["y_pred"])
+print("   The workspace gives the same predictions")
 
 # =============================================================================
 # Section 5: Visualization with Aggregation
@@ -382,29 +240,17 @@ print("\n" + "-" * 60)
 print("Section 5: Visualization with Aggregation")
 print("-" * 60)
 
-print("""
-The charts support the same aggregation workflow from:
-  - live run predictions
-  - workspace-reloaded predictions
+print("The charts can show the spectra, the samples or the lots.")
 
-The plots compare spectra, physical samples, and lots.
-""")
-
-def make_charts(source, directory):
-    """Draw the same groupings for a live or reloaded prediction table."""
-    for name, groups in (("spectra", None), ("samples", True), ("lots", "lot_id")):
-        drawn = chart("top_models", source, k=3, by_repetition=groups)
-        print(f"   {directory.name}, {name}: {drawn.description['title']}")
-        if args.plots:
-            drawn.save(directory / f"{name}.svg")
-        if args.show:
-            drawn.figure()
-
-if args.plots or args.show:
-    make_charts(predictions, workspace_path / "figures" / "live")
-    make_charts(reloaded_predictions, workspace_path / "figures" / "reloaded")
+for name, groups in (("spectra", None), ("samples", "sample_id"), ("lots", "lot_id")):
+    drawn = chart("top_models", result, k=3, by_repetition=groups)
+    print(f"   {name}: {drawn.description['title']}")
+    if args.plots:
+        drawn.save(workspace_path / f"{name}.svg")
     if args.show:
-        plt.show()
+        drawn.figure()
+if args.show:
+    plt.show()
 
 # =============================================================================
 # Section 6: When to Use Repetition
@@ -441,24 +287,17 @@ Repetition Configuration:
          aggregate="lot_id"
      )
 
-  2. ACCESS AFTER RUN:
-     predictions = result.predictions
-     reloaded = Predictions.from_workspace(workspace_path)
+  2. SCORES:
+     result.top(5, by_repetition="sample_id")         # One prediction for each sample
+     result.top(5, by_repetition="lot_id")     # Another column
 
-  3. VISUALIZATION:
-     chart("top_models", predictions)                          # One point for each spectrum
-     chart("top_models", predictions, by_repetition=True)      # One point for each sample
-     chart("top_models", reloaded, by_repetition="lot_id")     # Custom grouping
-
-  4. TOP MODELS (uses by_repetition):
-     predictions.top(5, by_repetition=True)         # Use dataset repetition
-     predictions.top(5, by_repetition='lot_id')     # Custom aggregation
-     reloaded.top(5, by_repetition=True)            # Same after workspace reload
+  3. CHARTS:
+     chart("top_models", result)                         # One point for each spectrum
+     chart("top_models", result, by_repetition="sample_id")     # One point for each sample
 
 Result Output:
   - Raw metrics: Evaluated on individual spectra
   - Aggregated metrics (*): Averaged predictions per sample
-  - Sample and lot labels remain aligned with observation IDs after reload
 
 Benefits of Repetition Aggregation:
   ✓ Noise reduction through averaging

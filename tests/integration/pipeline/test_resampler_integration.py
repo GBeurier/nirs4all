@@ -6,62 +6,6 @@ import numpy as np
 import pytest
 from n4m import N4MError, roles
 
-from nirs4all.controllers.data.resampler import ResamplerController
-from tests import _legacy_oracle
-
-
-@pytest.mark.parametrize("n_sources", [1, 2])
-@pytest.mark.parametrize("save_artifacts", [False, True])
-@pytest.mark.parametrize("existing_csv", [False, True])
-def test_audit_local_minor_resampling_never_dumps_matrices(tmp_path, n_sources, save_artifacts, existing_csv):
-    """Real persisted resampling must not create or overwrite diagnostic matrix exports."""
-    import sqlite3
-
-    import joblib
-    from sklearn.linear_model import Ridge
-    from sklearn.model_selection import KFold
-
-    from nirs4all.data import SpectroDataset
-
-    wavelengths = np.array([1000., 1250., 1500., 1750., 2000.])
-    target = np.array([1125., 1375., 1625., 1875.])
-    rng = np.random.default_rng(313)
-    sources = [rng.normal(size=(12, 5)) for _ in range(n_sources)]
-    dataset = SpectroDataset("private_resampling_matrix")
-    dataset.add_samples([x[:8] for x in sources], {"partition": "train"},
-                        headers=[wavelengths.tolist() for _ in sources], header_unit="cm-1")
-    dataset.add_samples([x[8:] for x in sources], {"partition": "test"})
-    dataset.add_targets(2 * sources[0][:, 0] - sources[0][:, 1])
-    workspace = tmp_path / "workspace"
-    csv_paths = [workspace / dataset.name / f"Export_X_{partition}.csv" for partition in ("train", "test")]
-    previous = b"user-owned existing CSV\n"
-    if existing_csv:
-        csv_paths[0].parent.mkdir(parents=True)
-        for path in csv_paths:
-            path.write_bytes(previous)
-    with _legacy_oracle.run([roles.Resampler(target_wavelengths=target, method="linear"), KFold(2), Ridge()],
-                     dataset, engine="legacy", workspace_path=workspace,
-                     save_artifacts=save_artifacts, save_charts=False, verbose=0) as result:
-        assert result.predictions.num_predictions > 0
-
-    for path in csv_paths:
-        if existing_csv:
-            assert path.read_bytes() == previous
-        else:
-            assert not path.exists()
-    if save_artifacts:
-        with sqlite3.connect(f"{(workspace / 'store.sqlite').as_uri()}?mode=ro", uri=True) as connection:
-            paths = connection.execute("SELECT artifact_path FROM artifacts WHERE artifact_type = 'model'").fetchall()
-        assert paths
-        for (relative_path,) in paths:
-            replay = joblib.load(workspace / "artifacts" / relative_path).preprocessing
-            operators = [op for entries in replay.artifacts.values() for _, op in entries if isinstance(op, roles.Resampler)]
-            assert len(operators) == n_sources
-            fitted = operators[0]
-            # Independent linear interpolation oracle, not the controller's own output.
-            expected = np.stack([np.interp(target, wavelengths, row) for row in sources[0]])
-            np.testing.assert_allclose(fitted.transform(sources[0]), expected, atol=1e-7)
-
 
 class TestResampler:
     """Test the Resampler operator."""
@@ -181,40 +125,6 @@ class TestResampler:
         with pytest.raises((ValueError, N4MError)):
             resampler.fit_transform(X, axis=original_wl)
 
-class TestResamplerController:
-    """Test the ResamplerController."""
-
-    def test_controller_matches_resampler(self):
-        """Test that controller matches Resampler objects."""
-        target_wl = np.linspace(1000, 2500, 100)
-        resampler = roles.Resampler(target_wavelengths=target_wl)
-
-        assert ResamplerController.matches(
-            step=resampler,
-            operator=resampler,
-            keyword=""
-        )
-
-    def test_controller_matches_dict_step(self):
-        """Test that controller matches Resampler in dict step."""
-        target_wl = np.linspace(1000, 2500, 100)
-        resampler = roles.Resampler(target_wavelengths=target_wl)
-
-        step = {'model': resampler}
-
-        assert ResamplerController.matches(
-            step=step,
-            operator=resampler,
-            keyword=""
-        )
-
-    def test_controller_multi_source_support(self):
-        """Test that controller supports multi-source."""
-        assert ResamplerController.use_multi_source() is True
-
-    def test_controller_prediction_mode_support(self):
-        """Test that controller supports prediction mode."""
-        assert ResamplerController.supports_prediction_mode() is True
 
 class TestResamplerIntegration:
     """Integration tests with synthetic datasets."""

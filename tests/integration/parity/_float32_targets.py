@@ -62,7 +62,7 @@ def assert_float64_targets(result: Any, path: str | Path, **dataset_kwargs: Any)
     assert not np.array_equal(y, y.astype(np.float32)), "the source targets must not be float32-representable"
     by_id = dict(zip(ids, y, strict=True))
     checked = 0
-    for row in result.predictions.filter_predictions(load_arrays=True):
+    for row in result.predictions.filter_predictions():
         samples = [int(sample) for sample in row["sample_indices"]]
         assert samples, f"{row['partition']} fold {row['fold_id']} has no sample identities"
         y_true = np.asarray(row["y_true"]).reshape(len(samples), -1)
@@ -77,7 +77,7 @@ def assert_complete_oof_rows(result: Any, path: str | Path, variants: int) -> No
     """Every row carries its arrays, and each variant's OOF row covers the training pool and yields its score."""
     dataset = DatasetConfigs(str(path)).get_dataset_at(0)
     training = {int(sample) for sample in dataset.index_column("sample", {"partition": "train"})}
-    rows = result.predictions.filter_predictions(load_arrays=True)
+    rows = result.predictions.filter_predictions()
     assert rows
     assert all(len(row["y_true"]) == len(row["y_pred"]) == len(row["sample_indices"]) > 0 for row in rows)
     oof = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == "avg"]

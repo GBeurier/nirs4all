@@ -57,4 +57,4 @@ Examples connect these choices to experiments: [multiple models](https://github.
 4. Choose your language's supported recipe from {doc}`/guide/languages`.
 5. Run the matching example and inspect its expected artifacts before composing a larger pipeline.
 
-For typed sources, missing measurements, early/late fusion and target masks, use {doc}`/guide/datasets` and {doc}`multimodal_execution_matrix`. Preserve sample identity and source schema throughout.
+For several sources, repeated scans and target masks, use {doc}`/guide/datasets` and {doc}`/user_guide/pipelines/multi_source`. Preserve sample identity and source schema throughout.

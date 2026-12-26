@@ -43,7 +43,7 @@ class HeaderManager:
         """Get the unit type of the headers.
 
         Returns:
-            Unit type string for backward compatibility.
+            Unit type string.
         """
         return self._header_unit.value
 

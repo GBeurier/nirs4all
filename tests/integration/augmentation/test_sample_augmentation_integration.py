@@ -17,8 +17,6 @@ from sklearn.model_selection import GroupKFold
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -65,14 +63,13 @@ class TestSampleAugmentationIntegration:
             {"split": GroupKFold(n_splits=2), "group_by": "Sample_ID"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "standard_augmentation_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, plots_visible=False)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should complete without errors
-        assert predictions.num_predictions >= 0
+        assert result.num_predictions >= 0
 
     def test_balanced_augmentation_with_binning(self, test_data_manager):
         """Test balanced augmentation with target binning."""
@@ -97,13 +94,12 @@ class TestSampleAugmentationIntegration:
             "fold_chart",
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "balanced_augmentation_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, plots_visible=False)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert predictions.num_predictions >= 0
+        assert result.num_predictions >= 0
 
     def test_augmentation_with_classification(self, test_data_manager):
         """Test augmentation with classification model."""
@@ -133,13 +129,12 @@ class TestSampleAugmentationIntegration:
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "augmentation_classification_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, plots_visible=False)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert predictions.num_predictions > 0
+        assert result.num_predictions > 0
 
     def test_augmentation_leak_prevention(self, test_data_manager, monkeypatch):
         """Test that augmentation doesn't leak into validation folds."""
@@ -173,10 +168,10 @@ class TestSampleAugmentationIntegration:
 
         monkeypatch.setattr(Ridge, "fit", capture_fit)
         expected = [sorted(np.repeat(targets, 4))]  # Full refit.
-        with nirs4all.run(pipeline, dataset_folder, engine="dag-ml", save_artifacts=False, verbose=0) as result:
-            rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        with nirs4all.run(pipeline, dataset_folder, save_artifacts=False, verbose=0) as result:
+            rows = result.predictions.filter_predictions(partition="val")
             for fold, (train, valid) in enumerate(GroupKFold(2).split(targets, groups=groups)):
-                row, = [r for r in rows if str(r["fold_id"]) == str(fold)]
+                row, = [r for r in rows if str(r["fold_id"]) == f"fold{fold}"]
                 indices = np.asarray(row["sample_indices"])
                 np.testing.assert_array_equal(np.sort(indices), valid)
                 np.testing.assert_array_equal(np.ravel(row["y_true"]), targets[indices])
@@ -201,13 +196,12 @@ class TestSampleAugmentationIntegration:
             },
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "quantile_binning_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, plots_visible=False)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert predictions.num_predictions >= 0
+        assert result.num_predictions >= 0
 
     def test_augmentation_with_sample_balancing(self, test_data_manager):
         """Test augmentation with sample-level balancing."""
@@ -226,10 +220,9 @@ class TestSampleAugmentationIntegration:
             },
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "sample_balancing_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, plots_visible=False)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert predictions.num_predictions >= 0
+        assert result.num_predictions >= 0

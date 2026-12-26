@@ -103,37 +103,17 @@ def test_release_build_checks_final_citations_even_on_dry_runs(tmp_path: Path, v
         assert ".zenodo.json" in result.stdout
 
 
-@pytest.mark.parametrize("project", ["packaged_regressor", "packaged_sgd"])
-def test_worker_examples_target_the_current_sdk_series(project: str) -> None:
-    """The isolated worker resolver must be able to install the released SDK."""
-    from packaging.requirements import Requirement
-    from packaging.specifiers import SpecifierSet
-    from packaging.version import Version
-
-    from nirs4all import __version__
-
-    manifest = PYPROJECT_PATH.parent / "examples" / "developer" / project / "pyproject.toml"
-    dependencies = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]["dependencies"]
-    sdk, = [req for req in map(Requirement, dependencies) if req.name == "nirs4all"]
-    version = Version(__version__)
-    assert sdk.specifier == SpecifierSet(f">={version.major}.{version.minor},<{version.major}.{version.minor + 1}")
-
-
-def test_release_metadata_closes_the_published_v1_stack_and_legal_files() -> None:
-    """The base wheel owns Studio's full V1 runtime and dual-license notices."""
+def test_release_metadata_names_the_owner_packages_and_the_legal_files() -> None:
+    """The package needs one tested series of each owner, and holds the notices of its two licenses."""
 
     with PYPROJECT_PATH.open("rb") as stream:
         pyproject = tomllib.load(stream)
 
     dependencies = set(pyproject["project"]["dependencies"])
     assert {
-        "dag-ml>=0.13,<0.14",
-        "dag-ml-data>=0.4,<0.5",
-        "nirs4all-io>=0.8,<0.9",
-        "nirs4all-formats>=0.6,<0.7",
-        "nirs4all-core>=0.11,<0.12",
+        "nirs4all-core[multimodal]>=0.11,<0.12",
+        "nirs4all-io[dagml]>=0.8,<0.9",
         "nirs4all-methods>=1.11,<1.12",
-        "pls4all>=1.11,<1.12",
     } <= dependencies
     assert pyproject["project"]["license"] == "CeCILL-2.1 OR AGPL-3.0-or-later"
     assert set(pyproject["project"]["license-files"]) == {
@@ -199,7 +179,6 @@ def test_github_delivery_checks_keep_scientific_suites_local() -> None:
         jobs = _load_named_workflow(workflow_name)["jobs"]
         commands = "\n".join(step.get("run", "") for job in jobs.values() for step in job.get("steps", []))
         assert ("python -m pytest" in commands) == (workflow_name == "CI.yaml")
-        assert "run_full_dagml_pytest.py" not in commands
         assert "run_ci_examples.sh" not in commands
 
 
@@ -241,9 +220,9 @@ def test_hosted_pytest_runs_the_whole_suite_and_nothing_is_silently_excluded() -
     job = full["jobs"]["suite"]
     assert str(job["strategy"]["fail-fast"]).lower() == "false"
     assert job["env"]["CUDA_VISIBLE_DEVICES"] == ""
-    shard_command, serial_command = _pytest_commands(job)
-    assert "${{" in " ".join(shard_command) and "-n 0" in " ".join(serial_command)
-    covered = _selected_test_files(serial_command)
+    (shard_command,) = _pytest_commands(job)
+    assert "${{" in " ".join(shard_command)
+    covered: set[Path] = set()
     for shard in job["strategy"]["matrix"]["include"]:
         files = _selected_test_files(shard["selection"].split())
         assert files, shard["shard"]
@@ -253,7 +232,7 @@ def test_hosted_pytest_runs_the_whole_suite_and_nothing_is_silently_excluded() -
 
     # Hosted runs are CPU-only: gpu is the single marker they deselect, and no test is
     # deselected by keyword or node id.
-    for command in (fast_command, shard_command, serial_command):
+    for command in (fast_command, shard_command):
         line = " ".join(command)
         assert line.startswith("python -m pytest ")
         assert [command[index + 1:index + 3] for index, word in enumerate(command) if word == "-m"][1:] in ([['"not', 'gpu"']], [])

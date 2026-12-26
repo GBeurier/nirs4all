@@ -38,22 +38,22 @@ The three-layer mental model: Data, Workflow, and Runtime
 
 **Mission**: Turn intent into controlled execution.
 
-Takes your pipeline definition, expands variants from generators, executes steps with context-aware logic, and records outputs in a reproducible way.
+Core takes your recipe, writes its variants, runs them in the folds and selects one.
 
-**Key objects**: `PipelineConfigs`, `ExecutionContext`, `RuntimeContext`
+**Key object**: the recipe, a list of steps
 
 ### Layer 3: Runtime
 
 **Mission**: Provide durable experiment memory.
 
-Persists run metadata, chains, predictions, and artifacts. Enables replay, export, and analysis long after the Python process exits.
+Keeps the runs, their predictions and their models after the Python process ends.
 
 **Key object**: `Workspace`, the folder of Core that every language reads
 
 ::::{admonition} In Short
 :class: tip
 
-**Data is the state. Pipeline is the plan. Controllers are the behavior. Workspace is the memory.**
+**Data is the state. Pipeline is the plan. Operators are the behavior. Workspace is the memory.**
 ::::
 
 ## Architecture at a Glance
@@ -66,46 +66,38 @@ flowchart TD
     A --> C[Dataset Definition]
     B --> D[nirs4all.run]
     C --> D
-    D --> E[Profile selection]
-    E --> F[General DAG pipeline]
-    E --> G[Portable native pipeline]
-    F --> H[DAG-ML execution]
+    D --> E[Core: folds, variants, selection]
+    E --> F[n4m operators, in Methods]
+    E --> G[Operators of Python libraries]
+    F --> H[Predictions and scores]
     G --> H
-    H --> I[Predictions and scores]
-    H --> J[Fitted state]
-    J --> K[Supported export and replay]
+    H --> I[Final model]
+    I --> J[.n4a file and new predictions]
 ```
 
-The SDK validates the requested profile before training. DAG-ML schedules the
-work. Methods and host controllers perform the supported operations on the
-assigned samples.
+Core checks the recipe before the training. It asks each operator to fit and to predict on the
+samples that it gives.
 
 ## Key Conceptual Objects
 
 | Object | Role |
 | --- | --- |
-| `SpectroDataset` | Core data container (features, targets, metadata, folds, index) |
-| `PipelineConfigs` | Normalized pipeline definitions with generator expansion |
-| `ExecutionContext` | Composite of DataSelector, PipelineState, and StepMetadata |
-| `RuntimeContext` | Infrastructure wiring (store, artifact registry, trace, cache) |
-| `OperatorController` | Behavior adapter between abstract steps and execution |
-| `Predictions` | Accumulated prediction records with arrays and metrics |
-| `Workspace` | Stored runs, predictions, models and named recipes |
+| Recipe | The list of steps, with its choices |
+| `SpectroDataset` | Features, targets, metadata, partitions and wavelengths |
+| `DatasetConfigs` | The files of one or several datasets |
+| `RunResult` | The rows, the scores and the final model of a run |
+| Workspace | The stored runs, predictions, models and named recipes |
 
-Each object owns a distinct concern. Execution frequently crosses object boundaries, but the separation keeps the system modular and testable.
+## Any library, one recipe
 
-## Why Controllers Matter
+A step is an operator, and the recipe does not change with its library:
 
-Most libraries directly execute step objects. NIRS4ALL routes steps through **controllers**, which provides:
+- a class of `n4m` runs in the Methods library, in every language;
+- a scikit-learn estimator, or a class with the same interface, runs in Python;
+- a network of PyTorch, TensorFlow or JAX trains with the options of `train_params`.
 
-- **Framework-specific handling** — sklearn, TensorFlow, PyTorch, JAX all have different training interfaces
-- **Keyword-specific handling** — `model`, `y_processing`, `branch`, `merge` keywords trigger specialized behavior
-- **Branching and merge orchestration** — complex multi-path workflows need coordination
-- **Consistent prediction-mode behavior** — controllers know when to skip training-only steps
-
-The Python controller registry uses numeric priority to choose among matching
-handlers. An available handler alone cannot make a pipeline executable.
-The selected profile must support its inputs, training scope and output.
+Keywords such as `model`, `y_processing`, `branch` and `merge` say what a step does. {doc}`/developer/architecture`
+explains how to add an operator.
 
 ## Why the Dataset Abstraction Matters
 
@@ -129,9 +121,9 @@ A pipeline result isn't just a final score — it's also **traceability** and **
 
 The workspace stores:
 - **Run metadata** — what you ran, when, with what config
-- **Chains** — replayable step sequences with artifact references
+- **Recipes** — the selected steps of each run
 - **Predictions** — row-level outputs with fold/partition context
-- **Artifacts** — fitted models and transformers as content-addressed binaries
+- **Models** — the final model of each run, in a `.n4a` file
 
 This gives you a durable experiment memory that supports:
 - Comparing dozens of variants across runs
@@ -141,36 +133,15 @@ This gives you a durable experiment memory that supports:
 
 ## High-Level Execution Story
 
-For a general pipeline with cross-validation and refit enabled:
+1. You give the recipe and the dataset to `nirs4all.run()`.
+2. Core writes the variants of the recipe and checks them.
+3. In each fold, the model and the steps before it learn from the training rows of the fold.
+4. The validation predictions determine the winner.
+5. The final fit uses all the training rows. The test rows stay outside both the selection and the fits.
 
-1. Supply the pipeline and dataset to `nirs4all.run()`.
-2. The SDK prepares a supported DAG request.
-3. DAG-ML schedules candidate and fold work. Controllers fit each model
-   and its learned preprocessing on the assigned training rows.
-4. Validation predictions determine the winning candidate.
-5. The final fit uses the training partition. Held-out test rows stay outside
-   both selection and fitting.
+At the end, you get a `RunResult` with the best scores, a ranking, filters and the export of the model.
 
-At the end, you get a `RunResult` with:
-- Best scores across all variants
-- Top-N ranking
-- Export capabilities
-- Query and filter methods
-
-## Data-First and Operator-Driven
-
-The pipeline engine is **operator-driven** (controllers execute step objects), but the runtime is **data-state aware** (controllers interpret operator intent in context).
-
-A controller doesn't blindly run an operator — it considers:
-- Which partition (train/val/test)?
-- Which fold (for cross-validation)?
-- Which processing chains are active?
-- Are we in train, predict, or explain mode?
-- Which branch context are we in?
-
-This allows train vs predict behavior differences, fold-aware behaviors, branch-aware behaviors, and artifact-aware behaviors.
-
-## Relationship Between API and Internals
+## The functions
 
 Use `run` to fit a pipeline and `predict` to apply its fitted state.
 `explain` and `retrain` have their own input and capability requirements.
@@ -184,7 +155,6 @@ from sklearn.preprocessing import MinMaxScaler
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), KFold(n_splits=3), PLSRegression(10)],
     dataset="sample_data/regression.yaml",
-    engine="dag-ml",
 )
 result.export("model.n4a")
 predictions = nirs4all.predict(model="model.n4a", data=X_new)
@@ -199,41 +169,17 @@ flowchart LR
     U[User Goals] --> D1[Data Strategy]
     U --> P1[Pipeline Strategy]
     D1 --> DS[SpectroDataset State]
-    P1 --> PC[Pipeline Config Variants]
-    DS --> EX[Execution Engine]
+    P1 --> PC[Variants of the recipe]
+    DS --> EX[Core]
     PC --> EX
-    EX --> CT[Controller Behaviors]
-    CT --> RS[Results and Scores]
-    CT --> AR[Artifacts and Chains]
-    RS --> WS[Workspace Knowledge]
+    EX --> RS[Scores and predictions]
+    EX --> AR[Final model]
+    RS --> WS[Workspace]
     AR --> WS
-    WS --> R1[Replay]
+    WS --> R1[Predict]
     WS --> R2[Export]
-    WS --> R3[Analysis]
+    WS --> R3[Compare]
 ```
-
-## Strengths and Complexities
-
-### Strong Areas
-
-- **Spectroscopy-aware preprocessing and data handling** — signal types, wavelength units, multi-source, repetitions
-- **Flexible controller dispatch** — supports many ML frameworks without hardcoding
-- **Workspace-backed persistence** — full experiment traceability
-- **Chain export and replay** — production deployment made easy
-
-### Complex Areas
-
-- **Branching and merge semantics** — powerful but requires careful understanding
-- **Fold and prediction lifecycle alignment** — ensuring OOF predictions are correct
-- **Cache and memory management** — large sweeps can consume significant memory
-
-::::{admonition} Design Tradeoff
-:class: warning
-
-More workflow flexibility means more routing complexity. More backend support means more controller surface. More persistence detail means more schema burden.
-
-These tradeoffs are deliberate. NIRS4ALL prioritizes **correctness and flexibility** over simplicity, while providing a simple top-level API.
-::::
 
 ## Next Steps
 
@@ -241,7 +187,7 @@ Now that you have the big picture, you can dive deeper:
 
 - **[Data Workflow](data_workflow.md)** — Learn how `SpectroDataset` works
 - **[Pipeline Workflow](pipeline_workflow.md)** — Understand execution flow
-- **[Controllers Intro](../developer/controllers_intro.md)** — See how to extend the system
+- **[Architecture](../developer/architecture.md)** — See how to add an operator of another library
 - **[Workspace Intro](workspace_intro.md)** — Explore persistence and replay
 
 ```{seealso}

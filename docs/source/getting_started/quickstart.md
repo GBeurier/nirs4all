@@ -53,8 +53,8 @@ print(f"Best R²: {result.best_r2:.4f}")
 print(f"Number of predictions: {result.num_predictions}")
 
 # Best rows, scored by cross-validation
-for pred in result.top(n=3, display_metrics=['rmse', 'r2']):
-    print(f"  {pred['model_name']}: RMSE={pred['rmse']:.4f}, R²={pred['r2']:.4f}")
+for pred in result.top(n=3):
+    print(f"  {pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
 ```
 
 ### Step 4b: Understand Prediction Entries
@@ -79,10 +79,10 @@ print(f"Train: {best['train_score']:.6f}")
 print(f"Val: {best['val_score']:.6f}")
 print(f"Test: {best['test_score']:.6f}")
 
-# Other metrics are in the rows only when you ask for them
-row = result.top(n=1, display_metrics=['rmse', 'r2'])[0]
-print(f"RMSE: {row['rmse']:.4f}")
-print(f"R²: {row['r2']:.4f}")
+# Other metrics of the validation
+row = result.top(n=1)[0]
+print(f"RMSE: {row['scores']['val']['rmse']:.4f}")
+print(f"R²: {row['scores']['val']['r2']:.4f}")
 ```
 
 **Key fields in each prediction entry:**
@@ -90,13 +90,12 @@ print(f"R²: {row['r2']:.4f}")
 | Field | Description |
 |-------|-------------|
 | `model_name` | Name of the model (e.g., "PLSRegression") |
-| `model_classname` | Class name of the model |
 | `dataset` | Dataset name |
-| `fold_id` | Fold number, `avg` or `w_avg` for the fold averages, `final` for the model fitted on all training samples |
+| `fold_id` | `fold0`, `fold1`…, `avg` or `w_avg` for the fold averages, `final` for the model fitted on all training samples |
 | `preprocessings` | Preprocessing steps applied |
 | `metric` | Primary metric name (e.g., 'rmse') |
 | `train_score`, `val_score`, `test_score` | Scores by partition (primary metric) |
-| `rmse`, `r2`, `mse`, `mae` | Test metrics, when listed in `display_metrics`. `None` without test samples |
+| `scores` | All metrics by partition, for example `scores['test']['r2']` |
 | `n_samples`, `n_features` | Data shape info |
 | `task_type` | 'regression' or 'classification' |
 
@@ -104,7 +103,7 @@ print(f"R²: {row['r2']:.4f}")
 
 ```python
 # Export the best model for later use
-result.export("exports/my_model.n4a")
+result.export("my_model.n4a")
 ```
 
 ## Complete Example
@@ -143,8 +142,8 @@ print(f"   Total predictions: {result.num_predictions}")
 
 # Best rows with detailed metrics
 print("\n🏆 Top 3 rows:")
-for i, pred in enumerate(result.top(n=3, display_metrics=['rmse', 'r2']), 1):
-    print(f"   {i}. {pred['model_name']}: RMSE={pred['rmse']:.4f}, R²={pred['r2']:.4f}")
+for i, pred in enumerate(result.top(n=3), 1):
+    print(f"   {i}. {pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
 
 # Explore the best prediction entry
 print("\n📦 Best prediction details:")
@@ -160,8 +159,8 @@ print(f"   Val: {best['val_score']:.6f}")
 print(f"   Test: {best['test_score']:.6f}")
 
 # Export best model
-result.export("exports/my_model.n4a")
-print("\n✅ Model exported to exports/my_model.n4a")
+result.export("my_model.n4a")
+print("\n✅ Model exported to my_model.n4a")
 ```
 
 ## What's Next?

@@ -212,11 +212,11 @@ pipeline = [
 
 ::::
 
-This requires a `Sample_ID` metadata column and at least three independent groups. Repetition-aware DAG-ML workflows can also infer grouping from the dataset relation; inspect the resulting fold identities rather than assuming a row-level split.
+This requires a `Sample_ID` metadata column and at least three independent groups. A dataset that declares its repetitions keeps them together without `group_by`.
 
-Fold files carry sample IDs, not arbitrary positions after filtering or joins. The assignment CSV format has `sample_id,fold` columns: each unique fold value identifies that cohort's validation samples. Keep IDs stable across loading, exclusion, augmentation and replay. See `tests/integration/pipeline/test_fold_file_loading.py` in the source tree for supported CSV/JSON/YAML cases.
+Fold files carry sample IDs, not arbitrary positions after filtering or joins. The assignment CSV format has `sample_id,fold` columns: each unique fold value identifies that cohort's validation samples. Keep IDs stable across loading, exclusion, augmentation and replay.
 
-A file with one fold and a recipe without choices give a holdout: the model learns from the training rows and the validation rows measure it. When the recipe has choices, such as `_or_` or `_range_`, the validation rows choose the candidate, and the final model learns from all rows of the fold.
+A file with one fold gives a holdout: the model learns from the training rows, and the validation rows measure it. When the recipe has choices, such as `_or_` or `_range_`, the validation rows also choose the candidate. The final model learns from all rows of the fold.
 
 `finetune_params` uses declared folds inside each training part too: a fold file, `set_folds` or scikit-learn's `PredefinedSplit`. The search of one outer fold validates on the other declared folds, without the rows of the outer validation part. A separation that you declared, for example by plant or by instrument, thus also holds for the choice of the parameters. The search for the final model uses all declared folds. With two declared folds, one inner fold is left: the search then holds out 20 % of the training rows once, as in a recipe without a splitter, and keeps repetitions and declared groups together.
 
@@ -250,7 +250,7 @@ X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
 y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = pipeline
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

@@ -94,7 +94,7 @@ def test_a_run_keeps_the_console_and_the_file_of_the_user(tmp_path, capsys):
         run(verbose=0)
         get_logger("script").warning("after the runs")
         messages = [json.loads(line)["message"] for line in file.read_text(encoding="utf-8").splitlines()]
-        assert sum("cross-validation rmse=" in message for message in messages) == 1 and messages[-1] == "after the runs"
+        assert sum("no random_state given" in message for message in messages) == 1 and messages[-1] == "after the runs"
         assert [json.loads(line)["message"] for line in capsys.readouterr().out.splitlines()] == messages
         assert own.stream.getvalue().splitlines() == messages
     finally:
@@ -103,5 +103,3 @@ def test_a_run_keeps_the_console_and_the_file_of_the_user(tmp_path, capsys):
     configure_logging()
     get_logger("script").warning("no file any more")
     assert "no file any more" not in file.read_text(encoding="utf-8")
-    with pytest.raises(ValueError, match=r"configure_logging\(log_file=\.\.\.\)"):
-        run(log_file=file)

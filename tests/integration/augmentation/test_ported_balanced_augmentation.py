@@ -72,9 +72,9 @@ def test_balanced_children_come_from_the_training_rows_of_their_scope(name: str,
     monkeypatch.setattr(type(model), "fit", capture)
     augment = {"sample_augmentation": {"transformers": [roles.SNV()], "balance": "y", "selection": "random", "random_state": 42, **options}}
     folds = KFold(2)
-    with nirs4all.run([folds, augment, model] if fold_local else [augment, folds, model], (x, y, {"train": TRAIN}), engine="dag-ml",
+    with nirs4all.run([folds, augment, model] if fold_local else [augment, folds, model], (x, y, {"train": TRAIN}),
                       workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        rows = result.predictions.filter_predictions(partition="val")
 
     scopes = [*(train for train, _ in folds.split(x[:TRAIN])), np.arange(TRAIN)]
     assert len(fitted) == len(scopes)
@@ -103,4 +103,4 @@ def test_balanced_children_come_from_the_training_rows_of_their_scope(name: str,
             assert max(shares) - min(shares) <= 1
     validation = {str(row["fold_id"]): sorted(row["sample_indices"]) for row in rows}
     for fold, (_, held_out) in enumerate(folds.split(x[:TRAIN])):
-        assert validation[str(fold)] == list(held_out)  # Children are never scored.
+        assert validation[f"fold{fold}"] == list(held_out)  # Children are never scored.

@@ -112,7 +112,7 @@ A discretizer changes the task: concentration intervals become class labels. Thi
 
 A classifier with `predict_proba` gives one probability for each bin. `RangeDiscretizer` cuts at the points that you write. `KBinsDiscretizer` (`uniform` or `quantile`) learns its points once, from the targets of all the training rows of the run and never from the test rows, before the folds. So a bin has the same meaning in every fold, and a notice of the run gives the points. The classes of the validation rows then depend a little on the targets of all the training rows: write the points yourself with `RangeDiscretizer` when you know them. The quantiles of `n4m` are linear percentiles; a `KBinsDiscretizer` object of scikit-learn keeps its own rule.
 
-The legacy target controller fits on training-partition targets and tracks each processing ancestor and saved transformer. Fold-local target processing in DAG-ML uses the permitted fit cohort. Do not compute target scaling limits on the independent test targets outside the pipeline and then call that evaluation independent.
+The transform learns from the training targets of each fold, and the predictions return to the original scale. Do not compute target scaling limits on the test targets outside the pipeline: the evaluation is then not independent.
 
 **Check:** fit the transform only on permitted targets, preserve target column order, verify `inverse_transform`, and report metrics in an explicit scale. For log transforms, handle the mathematical domain and the distinction between inverse-transforming a point prediction and estimating a mean on the original scale.
 
@@ -142,7 +142,7 @@ X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
 y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = pipeline
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

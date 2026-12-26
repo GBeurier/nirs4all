@@ -25,12 +25,10 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
   "pipeline": [
     {
       "tag": {
-        "extreme_target": {
-          "class": "n4m:filters.y_outlier",
-          "params": {
-            "method": "iqr",
-            "threshold": 1.5
-          }
+        "class": "n4m:filters.y_outlier",
+        "params": {
+          "method": "iqr",
+          "threshold": 1.5
         }
       }
     }
@@ -45,11 +43,10 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
 ```yaml
 pipeline:
 - tag:
-    extreme_target:
-      class: n4m:filters.y_outlier
-      params:
-        method: iqr
-        threshold: 1.5
+    class: n4m:filters.y_outlier
+    params:
+      method: iqr
+      threshold: 1.5
 ```
 :::
 
@@ -59,8 +56,7 @@ pipeline:
 ```python
 from n4m import roles
 
-pipeline = [{"tag": {"extreme_target": roles.YOutlierFilter(
-    method="iqr", threshold=1.5)}}]
+pipeline = [{"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)}]
 ```
 :::
 
@@ -73,8 +69,8 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 | Form/control | Effect |
 |---|---|
 | `tag` with one filter | Add its boolean flag column |
-| `tag` with a list of filters | Add separate flags for each criterion |
-| `tag` with named filter mapping | Give each criterion an explicit column name |
+| `tag` with one named filter, `{"name": filter}` | Name the flag for the branch `by_tag` that comes just after. `run` refuses a name without this branch |
+| Several `tag` steps | One flag for each filter |
 | `tag` without a name | The flag takes the class name of the filter, such as `YOutlierFilter` |
 | `YOutlierFilter` | Flag extreme known target values |
 | `XOutlierFilter` | Flag spectral distance/density/reconstruction anomalies |
@@ -95,9 +91,9 @@ A tag judges the original spectra and the target in its original unit, wherever 
 ## A tag is evidence, not a removal decision
 
 
-The filter mask uses `True = keep`. The tag controller inverts that mask so a boolean outlier tag uses `True = flagged`. A tag therefore needs a clear name; a filter's keep-mask and the stored tag do not have the same boolean meaning. Multiple filters produce separate tag columns rather than one implicit combined exclusion rule.
+The filter mask uses `True = keep`, and the tag uses `True = flagged`. Write one `tag` step for each filter: each gives its own flag.
 
-During training, the step fits the criterion on base training rows and tags the selected cohort. Prediction can apply persisted filter state; if that state is absent, the controller can fit on the incoming cohort. These are different thresholds and should not be conflated when interpreting deployment monitoring.
+The filter learns from the training rows, then tags every row. A saved model keeps the fitted filter, so new rows are compared with the limits of the training.
 
 `YOutlierFilter` requires known targets to evaluate an observation. Use it for training diagnostics; for unlabeled prediction routes, choose a criterion that uses available spectra or metadata. A metadata route also requires that column in every prediction request. Tags preserve observations, making them useful for reporting a model's error separately on flagged and unflagged cohorts.
 
@@ -128,7 +124,7 @@ y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = [*pipeline, KFold(n_splits=3),
                      {"model": PLSRegression(n_components=2)}]
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

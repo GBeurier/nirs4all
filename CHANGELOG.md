@@ -68,12 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Runs in Core
 
-- `nirs4all.run` gives each recipe to `nirs4all-core` first, and returns its
-  `RunResult`. A recipe that Core does not support yet runs in the Python
-  engine, and the log says so at the debug level. An error in the recipe is
-  raised at once.
+- `nirs4all.run` gives each recipe to `nirs4all-core`, and returns its
+  `RunResult`. An error in the recipe is raised at once.
   - The folds, the selection, the final fit and the scores are those of
-    Core. Scores agree with the Python engine for the same seed. Copies of
+    Core. Scores agree with those of 1.10 for the same seed. Copies of
     `sample_augmentation` and other random draws differ: Core has its own
     seed for each fit.
   - The rows have `dataset`, `variant_id`, `model_id`, `branch_name`,
@@ -100,8 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     position, with a warning. It must have the columns that the model learned: one
     that still holds a band removed by `na_policy: remove_feature` is refused.
   - A `MultimodalDataset` with several rows for one of its
-    `independent_unit_ids` stays with the Python engine, which counts each unit
-    once in the fits and in the scores.
+    `independent_unit_ids` is refused: Core counts each row once.
   - `val` rows without a splitter choose the model, and `cv_best_score` is
     their score, also for one model. The final model does not learn them.
   - A class that does not exist, or that refuses its parameters, stops the
@@ -115,10 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     a folder, and `study_name` the file of the trials in it.
   - `exclude` judges the spectra as the steps before it left them, also after
     `feature_augmentation`, `concat_transform`, a choice of transforms and in
-    a search. The Python engine judged the original spectra there, with a
+    a search. SDK 1.10.0 judged the original spectra there, with a
     warning.
   - `nirs4all.calibrate` warns when the calibration rows trained the model of
-    the result. `nirs4all.explain` does not read this result yet.
+    the result.
   - `nirs4all.predict` and `nirs4all.retrain` take this result, the row of its
     final model, or the `.n4a` file of its `export`. A transfer gives a model
     without scores, which `predict` takes and `export` writes. Core trains it,
@@ -134,7 +131,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     each processor. The scores do not depend on it. `checkpoint` names a file
     that keeps the finished folds, and the same call goes on from there after
     a stop. `progress` receives each finished task, and an error that it
-    raises stops the run. The Python engine does not take these options.
+    raises stops the run.
 - `nirs4all.hosts.PythonHost` gives each operator to the Python library that
   runs it: PyTorch, TensorFlow, JAX, AutoGluon, then scikit-learn. A network is a factory
   with the decorator `framework`, or an object of its library.
@@ -517,7 +514,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Runs without a seed
 
 - **Compare again runs made without `random_state`.** Such a run now uses seed
-  0. A forest, a network, a shuffled splitter, `PCA(5)` on more than 500
+  91. A forest, a network, a shuffled splitter, `PCA(5)` on more than 500
   columns or a `_sample_` search gives the same result each time. In SDK 1.10.0
   each run gave another result.
   - *One exception.* `finetune_params` with `n_jobs` above 1 and a model without
@@ -525,7 +522,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     A warning asks for `random_state` in the model, or `n_jobs=1`.
   - *What changes.* `np.random.seed(...)` before `nirs4all.run` no longer
     decides the run. In one example, a forest after `np.random.seed(7)` had an
-    RMSECV of 1.179. It now has 1.062, whatever the caller did before.
+    RMSECV of 1.179. It now has one value, whatever the caller did before.
   - *What to do.* To choose the seed, pass `random_state`, or write it at the
     root of the pipeline definition. SDK 1.10.0 ignored the second one.
   - *What stays.* Runs with `random_state` and runs without a random step keep
@@ -788,9 +785,9 @@ libraries. These parts left it:
 - `nirs4all dataset validate` accepts `sources:` and `variations:` files that `run`
   accepts. It stopped with `Expected dict for train_x_params, got list`. It also
   warns about a key that a run ignores, such as a key with a typing error.
-- With `DatasetConfigs.from_io`, a recipe can name a source by its `id` in the specification
-  (`nir`, `snp`), in `by_source` branches and in merges of sources. `source_0` and `source_1`
-  still work and give the same results. A wrong name is refused with the accepted names.
+- With `DatasetConfigs.from_io`, the `id` of a source in the specification (`nir`, `snp`) is its
+  name in a `by_source` branch. `source_0` and `source_1` name the sources that have no `id`.
+  A wrong name is refused with the names of the dataset.
 
 - **Recheck a dataset with a mapping under `aggregation`**, such as `{"group_by": "sample_id", "method": "mean"}`.
   It had no effect, as in SDK 1.10.0: one example gave an RMSECV of 1.226 in place of 1.243. It is now refused.
@@ -1065,15 +1062,7 @@ libraries. These parts left it:
   one result per branch. Its scores do not change.
 - `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
   now reports the class probabilities.
-- **Recheck `by_source` runs with one model per source and choices such as
-  `_or_` in a source after the first.** Each source now keeps the choice with
-  the best validation score of its own model. SDK 1.10.0 compared the scores of
-  the first source only, so the order of the options decided for the others. In
-  one example, `[StandardScaler(), Normalizer()]` kept `Normalizer` for the second
-  source, with a validation RMSE of 3.34 instead of 3.08. The reverse order
-  kept `StandardScaler`. With `refit={"top_k": 2}`, each source is also refitted
-  with its own second choice. Such a run can take one more pass of
-  cross-validation. Choices in the first source only do not change.
+
 - A key that a step does not read now gives a warning, with the accepted
   keys. The recipe still runs as if the key were absent, as in SDK 1.10.0,
   which gave no message. **Recheck the recipes that warn.** Frequent cases:
@@ -1437,8 +1426,6 @@ SDK 1.10.0 refused these recipes before the first fit.
   `model`.
 - `_or_` before a PyTorch network with `train_params`. The network keeps its
   layers and its initial weights for each choice.
-- `by_source` with one model per source: no merge, one list of steps for every
-  source, and `_cartesian_`, `_chain_` or model parameters in a source.
 - A model after branches, without a merge, is trained once per branch. Each of
   these models can be exported: `result.export(path, source=row)`.
 - Several models after a merge. Each one is trained and scored on the same
@@ -1728,9 +1715,8 @@ refused now get a message that says what to write instead.
   another order.** A saved model held the positions of its sources only. New data with `snp`
   before `nir` gave wrong predictions without a message when the widths fit: up to 25.0 away
   in one example. With `DatasetConfigs.from_io`, the model now stores the `id` of each source.
-  `predict`, `explain` and `retrain` put the sources in the order of the training. When only
-  some names are the same, a warning says so, and a name at another place is refused. Arrays,
-  files without an `id`, and models saved before this version are read by position, as before.
+  `predict` and `retrain` find the sources by name, and refuse data that lacks one of them.
+  Arrays, files without an `id`, and models saved before this version are read by position, as before.
 - `predict` on another number of columns than the training data gives both numbers for every
   recipe, also after `feature_augmentation`, `concat_transform`, a stack or an `n4m` step. A
   model file of 1.10 gives them when its first step knows its number of columns.
@@ -2034,8 +2020,6 @@ refused now get a message that says what to write instead.
   call and its replacement.
 - `project=` of `nirs4all.run` is a text label. A `Path` object is refused before the run: use
   `workspace_path`.
-- A stored run with several final models, for example one per source, needs
-  `output="output:source_0"` or the chain ID of one model to predict.
 - `plot_top_k` draws the models of the same name of each branch. The residual
   axis says predicted - true.
 - On Windows, `export` and `session.save` can replace an `.n4a` file that a loaded
@@ -2170,32 +2154,18 @@ refused now get a message that says what to write instead.
   pyopls 20.2, and in the extras matplotlib 3.8.4, shap 0.46.0, jax 0.4.26,
   TensorFlow 2.18.0, PyTorch 2.4.1, Keras 3.5.0 and AutoGluon 1.3.0.
 
-### Python classes of the former engine
+### The Python engine is removed
 
-SDK 1.10.0 still contained the classes that ran `engine="legacy"`, an option that
-it already refused. They are removed. `nirs4all.run`, `predict` and the
-archives of earlier releases do not use them.
-
-- `nirs4all.controllers.models` no longer has `TrainingSetReconstructor`,
-  `FoldAlignmentValidator`, `ValidationResult`, `ReconstructionResult` and
-  `ReconstructorConfig`.
-- `nirs4all.controllers.models.stacking` keeps `ClassificationFeatureExtractor`,
-  `ClassificationInfo` and `StackingTaskType`, which files of SDK 1.6.1 contain.
-  Its validators, its exceptions, its serialization classes and its modules other
-  than `classification` are removed.
-- `nirs4all.controllers.models.stacking.classification` no longer has
-  `TaskTypeDetector`, `FeatureNameGenerator`, `MetaFeatureInfo` and
-  `build_meta_feature_info`, and `nirs4all.controllers.models.meta_model` no longer
-  has `build_unique_source_names`. They have no replacement.
-- `nirs4all.controllers.data.merge` no longer has `AsymmetricBranchAnalyzer`,
-  `AsymmetryReport`, `BranchAnalysisResult`, `DisjointMergeResult` and
-  `is_disjoint_branch`. Import `ModelSelector` and `PredictionAggregator` from
-  `nirs4all.controllers.shared`, and `DisjointBranchInfo` and
-  `DisjointMergeMetadata` from `nirs4all.operators.data.merge`.
-- `BranchController`, `MergeController` and `MetaModelController` keep their names
-  and the steps that they recognize. Code that calls their `execute` itself gets a
-  `NotImplementedError` for separation branches, for merges of predictions and for
-  a `MetaModel`. Give these steps to `nirs4all.run`.
+- The engine of 1.10 in Python is gone, with everything that only it used:
+  `nirs4all.pipeline`, `nirs4all.controllers`, `nirs4all.synthesis`,
+  `PipelineRunner`, `PipelineConfigs`, `PredictionAnalyzer`, `WorkspaceStore`,
+  `BundleLoader` and the registry of controllers. The option `engine` and the
+  variable `NIRS4ALL_ENGINE` are gone too. The
+  [page of changes](docs/source/migration/python_1_11.md#what-left-the-package)
+  gives the replacement of each name, or says that there is none.
+- A recipe, a dataset or an option that Core does not run raises
+  `nirs4all.UnsupportedRecipe`. No other engine tries it.
+- A `.n4a` file of 1.10 still predicts. It cannot be trained again.
 
 ## [1.10.0] — 2026-12-19
 

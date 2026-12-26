@@ -88,7 +88,6 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 | `exclude` with several filters | Combine their flags using `mode` |
 | `mode: any` | Exclude if at least one criterion flags the row |
 | `mode: all` | Exclude only if every criterion flags the row |
-| `cascade_to_augmented` | Control propagation from an excluded origin to synthetic descendants |
 | `reason` of a `MetadataFilter` or `CompositeFilter` | Preserve an understandable diagnostic trail |
 
 | Flag A | Flag B | `any` excludes? | `all` excludes? |
@@ -138,7 +137,7 @@ scored, because a rule that removed its worst rows would make the score too good
 ## Exclusion changes the fitting population
 
 
-The legacy controller stores an exclusion flag in the indexer instead of destructively deleting feature arrays. This preserves identity and allows charts to show excluded rows. Later fitting queries omit those rows. Each individual filter also contributes diagnostic tags/reasons.
+The excluded rows stay in the dataset, and no fit reads them.
 
 For two filters, the combination rule is:
 
@@ -151,7 +150,7 @@ For two filters, the combination rule is:
 
 Fit quality criteria on permitted training observations. Removing difficult validation/test observations because their targets are extreme changes the evaluation population. Report the number and reason of exclusions alongside performance, especially when exclusion correlates with the measured analyte.
 
-The controller fits filters on base training rows and can cascade exclusion to their augmented descendants. Its `cascade_to_augmented` configuration controls that relation. Keep origin identity intact so an excluded original cannot continue influencing fitting through a synthetic copy. After filtering, check that every cohort still supports the requested fold count and model capacity. The legacy controller warns and keeps one row if a rule would exclude the entire training cohort; that safeguard is not a usable model-training protocol.
+The filters learn from the training rows. The copies of an excluded row are excluded with it. After filtering, check that every cohort still supports the number of folds and the capacity of the model.
 
 **Worked source:** [U03 sample filtering](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py). Use {doc}`tag` to preserve rows while inspecting unusual cohorts.
 
@@ -179,7 +178,7 @@ X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
 y = np.asarray(observations["y"]["values"], dtype=float)
 complete_pipeline = [*pipeline[:-1], KFold(n_splits=3), pipeline[-1]]
 result = nirs4all.run(
-    complete_pipeline, (X, y), engine="dag-ml",
+    complete_pipeline, (X, y), 
     workspace_path="workspace-node-example", verbose=0,
 )
 validation = result.predictions.filter_predictions(partition="val")

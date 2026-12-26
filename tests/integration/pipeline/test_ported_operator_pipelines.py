@@ -50,20 +50,20 @@ def _run(steps: list[Any], cohort: Any, folder: Path, **options: Any) -> list[di
     data.add_samples(x[:TRAIN], {"partition": "train"}, headers=[str(value) for value in AXIS], header_unit="nm")
     data.add_samples(x[TRAIN:], {"partition": "test"})
     data.add_targets(y)
-    with nirs4all.run(steps, data, engine="dag-ml", workspace_path=folder, save_artifacts=False, save_charts=False, verbose=0, **options) as result:
-        return result.predictions.filter_predictions(load_arrays=True)
+    with nirs4all.run(steps, data, workspace_path=folder, save_artifacts=False, save_charts=False, verbose=0, **options) as result:
+        return result.predictions.filter_predictions()
 
 
 def _scopes(x: np.ndarray) -> dict[tuple[str, str], np.ndarray]:
-    return {**{("val", str(fold)): fit for fold, (fit, _) in enumerate(SPLIT.split(x[:TRAIN]))}, ("test", "final"): np.arange(TRAIN)}
+    return {**{("val", f"fold{fold}"): fit for fold, (fit, _) in enumerate(SPLIT.split(x[:TRAIN]))}, ("test", "final"): np.arange(TRAIN)}
 
 
 def _matches(rows: list[dict[str, Any]], model: Any, cohort: Any, *, final: bool = True) -> bool:
-    """Whether each fold, and the REFIT, equal ``model`` fitted on their training rows."""
+    """Whether each fold, and the final model that the best one gets, equal ``model`` fitted on their training rows."""
     x, y = cohort
     measured = {(row["partition"], str(row["fold_id"])): row for row in rows}
     for scope, fit in _scopes(x).items():
-        if scope == ("test", "final") and not final:
+        if scope == ("test", "final") and not (final and scope in measured):
             continue
         indices = np.asarray(measured[scope]["sample_indices"])
         if set(indices) & set(fit):
@@ -121,7 +121,7 @@ def test_sampled_views_are_distinct_declared_combinations(pick: Any, count: int,
     rows = _run(steps, cohort, tmp_path, random_state=42, refit=False)
     variants: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        variants.setdefault(row["result_metadata"]["dagml_projection"]["variant_id"], []).append(row)
+        variants.setdefault(row["variant_id"], []).append(row)
     assert len(variants) == count
     sizes = (1,) if pick == 1 else (1, 2)
     declared = [views for size in sizes for views in combinations(range(len(operators)), size)]
