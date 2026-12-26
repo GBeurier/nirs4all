@@ -149,9 +149,9 @@ The refit fits every step of the winning pipeline again on all training rows, wi
 the winning parameters. With a declared validation holdout, it uses the training
 rows only, and the holdout rows stay out.
 
-A splitter that makes one single split, such as Kennard-Stone, depends on the function.
-With `nirs4all.run` in Python, the refit uses all training rows. With `run_pipeline` in
-Core and its equivalents, the reserved rows stay out of the refit too.
+After a splitter that makes one single split, such as Kennard-Stone, the refit of a DSL
+recipe uses all training rows. `refit_scope: holdout_train` keeps the reserved rows out of
+the refit. A list of `steps`, the older form of `run_pipeline`, always keeps them out.
 <!-- probe, 40 rows, test_size 0.25: nirs4all.run with ShuffleSplit(1) or Kennard-Stone fits 30 then 40 rows; nirs4all_core.run_pipeline with splitters.kennard_stone fits 30 then 30 -->
 <!-- SRC/runtime/tests/nested_stacking.rs holdout_refit_readers_keep_holdout_rows_out_of_every_refit_fit; nirs4all/docs/source/user_guide/data/loading_data.md "Declare a Validation Holdout" -->
 

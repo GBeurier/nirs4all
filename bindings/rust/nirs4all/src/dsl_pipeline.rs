@@ -897,19 +897,8 @@ fn fit_once(
         }
         prepare_operation(&mut request, &provider, library, None)?;
         let split = request.campaign.split_invocation.as_ref();
-        if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain)
-            && declares_full_train(&input.pipeline)?
-        {
-            return Err(
-                "the recipe declares `refit_scope: full_train`, but its splitter gives one fold, \
-                 and DAG-ML ranks the pipelines of a single fold only with `holdout_train`. Write \
-                 `holdout_train` or leave the key out to refit on the training rows of that fold, \
-                 or use a splitter that gives several folds"
-                    .into(),
-            );
-        }
-        let folds = split.and_then(|split| split.fold_set.as_ref());
-        if let Some(folds) = folds.filter(|folds| folds.folds.len() > 1) {
+        let split = split.filter(|split| split.refit_scope == RefitScope::FullTrain);
+        if let Some(folds) = split.and_then(|split| split.fold_set.as_ref()) {
             let named = folds.folds.iter().flat_map(|fold| {
                 let train = fold.train_sample_ids.iter();
                 train.chain(&fold.validation_sample_ids)
@@ -1041,18 +1030,6 @@ pub(crate) fn written<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
         Value::Array(items) => items.iter().flat_map(|item| written(item, key)).collect(),
         _ => Vec::new(),
     }
-}
-
-/// Whether the recipe writes `refit_scope: full_train`. The parsed request holds
-/// the same value when the key is absent. DAG-ML reads the key only inside
-/// `split_invocation`; a generator may hold either of them.
-fn declares_full_train(recipe: &DslTrainingRecipe) -> Result<bool, String> {
-    let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
-    let declared = written(&dsl, "split_invocation")
-        .into_iter()
-        .flat_map(|split| written(split, "refit_scope"))
-        .any(|scope| scope.to_string().contains("\"full_train\""));
-    Ok(declared)
 }
 
 /// Whether a model learns from the predictions that this merge gives.

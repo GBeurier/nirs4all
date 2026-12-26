@@ -35,9 +35,10 @@ Core adds these rules:
 - A splitter is written `{"split": {"class": "n4m:splitters.kennard_stone",
   "params": {"test_size": 0.25}}}`, before every other step: it receives the raw spectra.
   The splitters of scikit-learn read no spectra, so they can come after other steps.
-- With a splitter that gives one fold, the final model is refitted on the training
-  rows of that fold. `refit_scope: full_train` in `split_invocation` is refused
-  with such a splitter. It is accepted with several folds, where it is the default.
+- The final model learns from every row that the folds name, also when a splitter gives
+  one fold: with 40 rows and `test_size: 0.25`, the fold model learns from 30 rows and the
+  final model from 40. `refit_scope: holdout_train` in `split_invocation` keeps the
+  held-out rows of the one fold out of the final model.
 - `fit_inputs` goes beside the operator or in its `params`, and
   `allow_training_rows_in_artifact` in its `params`. `{"fit_inputs": {"sample_weight":
   "weight"}}` reads the metadata column `weight`. An operand that no step reads is refused.
@@ -70,9 +71,19 @@ the raw spectra, their SNV, and the detrended scaled spectra, side by side:
 ]
 ```
 
-`concat_transform` takes the same list and gives the views only. `action` can be `extend`,
-`add` or `replace`, with the same result, as in Python. `{"_or_": [A, B, C], "pick": 2}` in
-the place of the list tries every pair of views.
+`concat_transform` takes the same list and gives the views only. `{"_or_": [A, B, C], "pick": 2}`
+in the place of the list tries every pair of views.
+
+The next steps change each view alone, with a fit of their own, until a model or a merge
+joins the views. An SNV after the step above normalizes each of the three spectra of a row,
+and not one long spectrum. After a first `feature_augmentation`, the `action` of the next
+one tells which views it reads:
+
+| `action` | Each operator reads | The next steps change |
+| --- | --- | --- |
+| `add` (default) | every view | every view |
+| `extend` | the first view | every view |
+| `replace` | every view | the new views; the earlier ones reach the model as they are |
 
 ### Several filters in one `exclude`
 

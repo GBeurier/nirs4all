@@ -375,9 +375,9 @@
   of `steps` and `candidates`. The trained model is saved with the new schema
   `nirs4all.native-pipeline.v2`, which older versions cannot read. Recipes with
   `steps` still give `nirs4all.native-pipeline.v1`. A `.n4a` archive cannot be
-  written from a DSL recipe yet. With a splitter that gives one fold, such as
-  Kennard–Stone, the final model is refitted on the training rows of that fold,
-  and a recipe that declares `refit_scope: full_train` is refused. See the
+  written from a DSL recipe yet. The final model learns from every row of the folds, also
+  with a splitter that gives one fold, such as Kennard–Stone. `refit_scope: holdout_train`
+  keeps the held-out rows of that fold out of it. See the
   [native pipeline contract](docs/native_pipeline_contract.md).
 - A Methods model that receives the residual targets of another model, and that cannot
   learn them, is refused with its name. It learned the observed target without a message.

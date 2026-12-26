@@ -155,10 +155,10 @@ fn a_dsl_recipe_gives_the_numbers_of_the_same_steps_and_candidates() {
             json!({"method_id": "preprocessing.scaling.standard_scale", "role": "transformer"}),
             json!({"method_id": "models.regularized.ridge", "role": "regressor", "params": {"scale_x": false}}),
         ];
-        let mut dsl = vec![
-            json!({"class": SCALE}),
-            json!({"model": {"class": RIDGE, "params": {"scale_x": false, "alpha": {"_or_": [0.25, 4, 16.0]}}}}),
-        ];
+        let mut dsl = json!({"pipeline": [
+            {"class": SCALE},
+            {"model": {"class": RIDGE, "params": {"scale_x": false, "alpha": {"_or_": [0.25, 4, 16.0]}}}},
+        ]});
         if folds != "declared" {
             data["fold_ids"] = json!(vec![Value::Null; 12]);
         }
@@ -168,17 +168,16 @@ fn a_dsl_recipe_gives_the_numbers_of_the_same_steps_and_candidates() {
                 0,
                 json!({"method_id": method, "role": "splitter", "params": params}),
             );
-            dsl.insert(
-                0,
-                json!({"split": {"class": format!("n4m:{method}"), "params": params}}),
-            );
+            // The final model of the steps never reads the held-out rows.
+            dsl["split_invocation"] = json!({"id": "split:rows", "refit_scope": "holdout_train",
+                "params": {"class": format!("n4m:{method}"), "test_size": 0.25}});
         }
         let old = run_steps(
             json!(steps),
             json!([{"alpha": 0.25}, {"alpha": 4.0}, {"alpha": 16.0}]),
             &data,
         );
-        let new = run(json!(dsl), &data).unwrap();
+        let new = run(dsl, &data).unwrap();
         let assigned = |record: &Value| {
             let folds = &record["training_outcome"]["effective_plan"]["campaign"]
                 ["split_invocation"]["fold_set"]["folds"];
@@ -210,10 +209,10 @@ fn a_dsl_recipe_gives_the_numbers_of_the_same_steps_and_candidates() {
     }
 }
 
-/// With one fold, the refit reads the training rows of that fold. A recipe that
-/// asks for all rows is refused, and keeps them when the splitter gives several folds.
+/// The final model learns from every row of the folds, also with a splitter that gives one
+/// fold. `holdout_train` keeps the held-out rows of that fold out of it.
 #[test]
-fn a_declared_refit_scope_is_followed_or_refused() {
+fn a_declared_refit_scope_is_followed() {
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -256,25 +255,27 @@ fn a_declared_refit_scope_is_followed_or_refused() {
         )
     };
 
-    let undeclared = train(split(&holdout, Value::Null)).unwrap();
-    let (folds, fitted, fold_train) = refit(&undeclared);
+    let held = train(split(&holdout, json!("holdout_train"))).unwrap();
+    let (folds, fitted, fold_train) = refit(&held);
     assert_eq!((folds, fitted.len()), (1, 9));
     assert_eq!(fitted, fold_train);
-    let declared = train(split(&holdout, json!("holdout_train"))).unwrap();
-    assert_eq!(refit(&declared), (folds, fitted, fold_train));
-    assert_eq!(predict(&declared), predict(&undeclared));
-
-    let full = split(&holdout, json!("full_train"));
-    for refused in [
-        full.clone(),
-        split(&holdout, json!({"_or_": ["full_train"]})),
-        json!({"_or_": [full, split(&holdout, Value::Null)]}),
-    ] {
-        let error = train(refused.clone()).unwrap_err();
-        assert!(
-            error.contains("declares `refit_scope: full_train`") && error.contains("one fold"),
-            "{refused}: {error}"
-        );
+    let undeclared = train(split(&holdout, Value::Null)).unwrap();
+    let declared = train(split(&holdout, json!("full_train"))).unwrap();
+    for record in [&undeclared, &declared] {
+        let (folds, fitted, _) = refit(record);
+        assert_eq!((folds, fitted.len()), (1, 12));
+    }
+    assert_eq!(oof(&held), oof(&undeclared));
+    assert_ne!(predict(&held), predict(&undeclared));
+    // scikit-learn: `Ridge(alpha=0.5)` on the scaled rows, all 12 of them.
+    let expected = [
+        1.2205770647170178,
+        -1.6451735857501566,
+        -0.17124224324393467,
+    ];
+    let found: Vec<Vec<f64>> = serde_json::from_value(predict(&undeclared)).unwrap();
+    for (found, expected) in found.iter().flatten().zip(expected) {
+        assert!((found - expected).abs() < 1e-10, "{found} != {expected}");
     }
 
     let undeclared = train(split(&several, Value::Null)).unwrap();

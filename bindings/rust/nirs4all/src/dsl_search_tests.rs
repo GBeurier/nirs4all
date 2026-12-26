@@ -378,10 +378,9 @@ fn one_fold_that_chose_the_winner_gives_no_independent_score() {
     }
     let data = no_labels(data());
     let holdout = |record: &Value| record["training_outcome"]["holdout"].clone();
-    let dsl = json!([
-        {"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}},
-        {"model": {"class": RIDGE}},
-    ]);
+    let split = json!({"class": "n4m:splitters.kennard_stone", "test_size": 0.25});
+    let split = json!({"id": "split:rows", "params": split, "refit_scope": "holdout_train"});
+    let dsl = json!({"split_invocation": split, "pipeline": [{"model": {"class": RIDGE}}]});
     let tuning = json!({"n_trials": 3, "space": {"model.alpha": [0.125, 8]}});
     let record = tuned(&dsl, &tuning, &data, &json!({})).unwrap();
     let plain = run(dsl, &data).unwrap();
