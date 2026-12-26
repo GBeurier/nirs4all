@@ -18,7 +18,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import read_dataset
 from nirs4all.hosts import PythonHost
 
-from .core_run import is_empty, materialized, methods_library, record_of, source_bands, take_columns
+from .core_run import is_empty, materialized, methods_library, read_cells, record_of, source_bands, take_columns
 from .results import PredictResult
 
 
@@ -94,7 +94,7 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
         data = data[0]
     rows = np.asarray(data, dtype=float)
     if "metadata" in names:
-        names["metadata"] = {name: [None if is_empty(value) else value for value in cells] for name, cells in dict(names["metadata"]).items()}
+        names["metadata"] = {name: read_cells(cells) for name, cells in dict(names["metadata"]).items()}
     return rows[None, :] if rows.ndim == 1 else rows, names
 
 

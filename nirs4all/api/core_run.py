@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import warnings
 from collections.abc import Collection, Mapping, Sequence
+from datetime import date
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,7 +21,7 @@ import pandas as pd
 from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import DataProvider, MultimodalDataset, is_row_number, name_samples
+from nirs4all_io import DataProvider, MultimodalDataset, is_row_number, metadata_cells, name_samples
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -139,7 +140,7 @@ def _draw(run: NativePipeline, record: dict[str, Any], workspace: Path | None, v
     for number, step in enumerate(run._record["results"]["manifest"]["run"].get("charts", []), start=1):
         keyword, column = step["keyword"], step["column"]
         shown = {**record, "dataset": {**record["dataset"], "sources": [
-            {**source, "array": {**source["array"], "values": np.asarray(source["array"]["values"]).tolist()}} for source in record["dataset"]["sources"]]}}
+            {**source, "array": {**source["array"], "values": cells(source["array"]["values"])}} for source in record["dataset"]["sources"]]}}
         if column is not None:  # This metadata column gives the colours.
             inner = shown["dataset"]
             shown = {**record, "dataset": {**inner, "y": _array([[str(value)] for value in inner["metadata"][column]]), "target_names": [column], "task_type": "classification", "target_mask": None}}
@@ -234,7 +235,7 @@ def sample_names(data: SpectroDataset) -> tuple[dict[int, str], bool]:
     parts = sorted(part for part, ids in samples.items() if len(ids))
     numbers = np.concatenate([samples[part] for part in parts])
     order = np.argsort(numbers)
-    columns = _metadata([data.metadata({"partition": part}) for part in parts], [len(samples[part]) for part in parts], order)
+    columns = _metadata([data.metadata({"partition": part}, include_augmented=False) for part in parts], [len(samples[part]) for part in parts], order)
     names, _ = _named(data, columns, len(order))
     return {int(number): name for number, name in zip(numbers[order], names, strict=True)}, not all(map(is_row_number, names))
 
@@ -253,8 +254,16 @@ def record_of(data: Any, *, new_rows: bool = False) -> dict[str, Any]:
         for source, bands in zip(record["dataset"]["sources"], source_bands(data, new_rows=True), strict=True):
             source["axis_units"] = bands["axis_units"]
     for source in record["dataset"]["sources"]:
-        source["array"]["values"] = np.asarray(source["array"]["values"]).tolist()
+        source["array"]["values"] = cells(source["array"]["values"])
     return dict(record)
+
+
+def cells(x: Any) -> list[Any]:
+    """The rows of a matrix as a record has them, where None is a missing value."""
+    x = np.asarray(x)
+    if x.dtype.kind == "f" and np.isnan(x).any():
+        x = np.where(np.isnan(x), None, x)
+    return list(x.tolist())
 
 
 def item_of(data: Any) -> dict[str, Any]:
@@ -271,7 +280,7 @@ def item_of(data: Any) -> dict[str, Any]:
     parts = sorted(samples)
     rows = np.concatenate([samples[part] for part in parts])
     order, counts = np.argsort(rows), [len(samples[part]) for part in parts]
-    columns = _metadata([data.metadata({"partition": part}) for part in parts], counts, order)
+    columns = _metadata([data.metadata({"partition": part}, include_augmented=False) for part in parts], counts, order)
     for name in {data.repetition, data.groups_column} & set(columns):  # NumPy writes a missing name of a text array as "nan".
         columns[name] = [None if value in ("nan", "NaN") else value for value in columns[name]]
     ids, metadata = _named(data, columns, len(order))
@@ -285,6 +294,8 @@ def item_of(data: Any) -> dict[str, Any]:
         options["groups"] = _labels(columns, data.groups_column, blocks)
     options |= _targets(data, parts, counts, order)
     sources, axes = _sources(data, parts, order)
+    names = dict(zip(rows[order].tolist(), ids, strict=True))
+    ids = [*ids, *_add_copies(data, names, metadata, options, sources)]
     built = io_dataset(sources, sample_ids=ids, name=data.name, metadata=metadata or None, representations=dict.fromkeys(sources, "tabular_numeric"), **axes, **options)
     item: dict[str, Any] = {"dataset": dict(built.to_dict())}
     for source in item["dataset"]["dataset"]["sources"]:  # A matrix goes to Core as it is, and not as text.
@@ -292,7 +303,6 @@ def item_of(data: Any) -> dict[str, Any]:
     if data.aggregate:
         item["aggregate"] = _aggregate(data)
     if folds := [fold for fold in data.folds if len(fold[1])]:
-        names = dict(zip(rows[order].tolist(), ids, strict=True))
         item["folds"] = [
             {"fold_id": f"fold{number}", "train_sample_ids": [names[int(row)] for row in train], "validation_sample_ids": [names[int(row)] for row in validation]}
             for number, (train, validation) in enumerate(folds)
@@ -372,8 +382,6 @@ def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     for name, source in data.sources.items():
         if isinstance(source, RaggedSeriesSource):
             raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths.")
-        if source.values.dtype.kind in "fiu":
-            finite(source.values[np.asarray(source.presence_mask)])
     record = dict(io_dataset(data).to_dict())
     if record["dataset"]["task_type"] == "classification" and data.y is not None and data.y.dtype.kind == "f":
         record["dataset"]["y"] = _array(target_values(data.y, True)["y"].reshape(data.y.shape))
@@ -396,14 +404,14 @@ def _aggregate(data: SpectroDataset) -> dict[str, Any]:
 
 def _sources(data: SpectroDataset, parts: list[str], order: np.ndarray) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     """The features of each source, with their positions and unit when the user gave them."""
-    blocks = [data.x({"partition": part}, layout="2d", concat_source=False) for part in parts]
+    blocks = [data.x({"partition": part}, layout="2d", concat_source=False, include_augmented=False) for part in parts]
     blocks = [block if isinstance(block, list) else [block] for block in blocks]
     described, sources = source_bands(data), {}
     for number, bands in enumerate(described):
         x = np.concatenate([np.asarray(block[number], dtype=float) for block in blocks])
         if len(x) != len(order):
-            raise UnsupportedRecipe("Core does not read a dataset that already has augmented or excluded rows.")
-        sources[bands["name"]] = finite(x[order])
+            raise UnsupportedRecipe("Core does not read a dataset that already has excluded rows: write the filter in the recipe, with `exclude`.")
+        sources[bands["name"]] = x[order]
     return sources, bands_of(described)
 
 
@@ -452,21 +460,39 @@ def take_columns(source: Mapping[str, Any], columns: np.ndarray) -> dict[str, An
     }
 
 
-def finite(x: np.ndarray) -> np.ndarray:
-    if not np.isfinite(x).all():
-        raise UnsupportedRecipe("Core does not read features with missing values yet.")
-    return x
+def _add_copies(data: SpectroDataset, names: dict[int, str], metadata: dict[str, list[Any]], options: dict[str, Any], sources: dict[str, np.ndarray]) -> list[str]:
+    """Add the rows of `augment_samples` after the others and name them. Each one has the target, the metadata and the group of the row that it copies."""
+    copies = data._indexer.get_augmented_for_origins(list(names)).tolist()
+    if not copies:
+        return []
+    places = {row: place for place, row in enumerate(names)}
+    copied = [places[row] for row in data._indexer.get_origins_for_samples(copies)]
+    spectra = data.x_rows(copies, layout="2d", concat_source=False)
+    for name, x in zip(sources, spectra if isinstance(spectra, list) else [spectra], strict=True):
+        sources[name] = np.concatenate([sources[name], np.asarray(x, dtype=float)])
+    for columns in (metadata, options):
+        for name, cells in columns.items():
+            if isinstance(cells, np.ndarray):
+                columns[name] = np.concatenate([cells, cells[copied]])
+            elif isinstance(cells, list) and name != "target_names":
+                columns[name] = cells + [cells[place] for place in copied]
+    ids = list(names.values())
+    options["copy_of"] = [None] * len(ids) + [ids[place] for place in copied]
+    made = [f"{ids[place]}:copy{number}" for number, place in enumerate(copied)]
+    if both := set(made) & set(ids):
+        raise ValueError(f"The sample name {min(both)!r} is the one that a copy of a row gets: write another one.")
+    return made
 
 
 def _targets(data: SpectroDataset, parts: list[str], counts: list[int], order: np.ndarray) -> dict[str, Any]:
     """The targets, and the task that the user declared: without one, the models of the recipe decide. A partition can have no target at all."""
     classes = data.is_classification if data._targets._task_type_forced else None
     task = {} if classes is None else {"task_type": "classification" if classes else "regression"}
-    blocks = [np.asarray(data.y({"partition": part, "y": "raw"})) for part in parts]
+    blocks = [np.asarray(data.y({"partition": part, "y": "raw"}, include_augmented=False)) for part in parts]
     if not (known := [block for block in blocks if len(block)]):
         return task
     if any(len(block) not in (0, count) for block, count in zip(blocks, counts, strict=True)):
-        raise UnsupportedRecipe("Core does not read a dataset that already has augmented or excluded rows.")
+        raise UnsupportedRecipe("Core does not read a dataset that already has excluded rows: write the filter in the recipe, with `exclude`.")
     if classes is None and data._targets.refuse_missing:
         data._targets.refuse_unread()
     if classes is False:  # Numbers written as text. A warning names each cell that is no number.
@@ -479,6 +505,8 @@ def _targets(data: SpectroDataset, parts: list[str], counts: list[int], order: n
 def target_values(y: np.ndarray, classification: bool | None) -> dict[str, Any]:
     """The targets as numbers or text, with the mask of the measured ones. Declared class labels are whole numbers or text, and None declares nothing."""
     y = y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y
+    if y.dtype.kind == "M" or y.dtype == object and any(isinstance(cell, date) for cell in y.flat):  # Classes that are dates have a text.
+        y = np.array(metadata_cells(list(y.flat)), dtype=object).reshape(y.shape)
     missing = pd.isna(y)
     if missing.any():
         y = np.where(missing, y[~missing][0] if not missing.all() else 0, y)
@@ -516,9 +544,9 @@ def _labels(columns: dict[str, list[Any]], name: str, partitions: list[str], alo
     return [_unknown(name, part) if value is None else str(value) for value, part in cells]
 
 
-def is_empty(value: Any) -> bool:
-    """Whether a metadata cell has no value: pandas writes an empty cell of a text column as NaN."""
-    return value is None or value != value or (isinstance(value, str) and not value.strip())
+def read_cells(cells: Any) -> list[Any]:
+    """The cells of a metadata column, or class names: a number, a truth value, a text or None. NumPy writes a missing text as "nan"."""
+    return [None if cell == "nan" else cell for cell in metadata_cells(cells)]
 
 
 def _metadata(tables: list[DataFrame], counts: list[int], order: np.ndarray) -> dict[str, list[Any]]:
@@ -527,7 +555,7 @@ def _metadata(tables: list[DataFrame], counts: list[int], order: np.ndarray) -> 
     for name in dict.fromkeys(name for table in tables for name in table.columns):
         cells = [table[name].to_list() if name in table.columns and len(table) else [None] * count for table, count in zip(tables, counts, strict=True)]
         values = [value for part in cells for value in part]
-        kept = [None if is_empty(value) else value if isinstance(value, (str, int, float)) else str(value) for value in values]
+        kept = read_cells(values)
         columns[str(name)] = [kept[row] for row in order]
     return columns
 
