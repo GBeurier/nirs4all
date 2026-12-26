@@ -38,8 +38,8 @@
       args <- c(args, paste0("--", gsub("_", "-", name, fixed = TRUE)),
                 as.character(flags[[name]]))
   }
-  status <- system2(cli, shQuote(args), stdout = FALSE,
-                    stderr = file.path(directory, "log"))
+  status <- .nirs4all_with_own_r(system2(cli, shQuote(args), stdout = FALSE,
+                                         stderr = file.path(directory, "log")))
   log <- readLines(file.path(directory, "log"), warn = FALSE, encoding = "UTF-8")
   if (!identical(status, 0L) || !file.exists(output))
     stop(paste(log, collapse = "\n"), call. = FALSE)
