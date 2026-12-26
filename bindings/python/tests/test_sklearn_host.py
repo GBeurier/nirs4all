@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import NativePipeline, SklearnHost, run_pipeline
+from nirs4all_core import NativePipeline, SklearnHost, run_pipeline, write_recipe
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
@@ -89,6 +89,31 @@ def test_a_splitter_of_scikit_learn_gives_the_folds():
     assert "`python:sklearn.model_selection.KFold` received 91 (random_state)" in seeds(result)[0]
     with pytest.raises(ValueError, match="GroupKFold.*group"):
         run_pipeline(record, [GroupKFold(3), Ridge()], host=SklearnHost())
+
+
+def test_a_splitter_that_reads_no_feature_can_follow_the_scaler():
+    data = json.loads(json.dumps(RECORD))
+    data["fold_ids"] = [None] * len(data["fold_ids"])
+    splitter = KFold(3, shuffle=True, random_state=4)
+    result = run_pipeline(data, [StandardScaler(), splitter, Ridge(alpha=0.25)], host=SklearnHost())
+    model = make_pipeline(StandardScaler(), Ridge(alpha=0.25))
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: model, splitter.split(X)), rtol=1e-10)
+
+
+def test_a_class_of_n4m_is_written_by_its_name():
+    from n4m import roles
+    from nirs4all_core.methods import UnsupportedRecipe
+
+    def refuse(operator):
+        raise AssertionError(operator)
+
+    snv, sparse = "n4m:preprocessing.scatter.snv", roles.SavitzkyGolay(window_length=7)
+    named = {"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"window_length": 7}}
+    assert write_recipe([roles.SNV, roles.SNV(), "n4m.roles.SNV", sparse], refuse) == [snv, snv, snv, named]
+    kennard = roles.KennardStone(test_size=0.25)
+    assert write_recipe([kennard], refuse) == [{"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}}]
+    with pytest.raises(UnsupportedRecipe, match="n4m.roles"):
+        write_recipe([type("Local", (), {"__module__": "n4m.somewhere"})], refuse)
 
 
 def test_a_classifier_gives_its_probabilities():

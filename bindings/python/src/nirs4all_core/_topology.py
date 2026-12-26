@@ -24,6 +24,8 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "NativeMultimodal",
     "run_multimodal",
     "run_pipeline",
+    "run_pipelines",
+    "write_recipe",
     "Predictions",
     "RunResult",
     "SklearnHost",

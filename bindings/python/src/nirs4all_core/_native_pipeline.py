@@ -42,6 +42,13 @@ class NativePipeline:
         self._cli = cli
         self._methods_library_path = methods_library_path
 
+    @classmethod
+    def _of(cls, record: dict[str, Any], library: str, hosts: list[Any], cli: str | Path | None = None) -> NativePipeline:
+        """The answer of a run, which nobody else holds."""
+        made = cls({}, cli, library, hosts)
+        made._record = record
+        return made
+
     @property
     def outcome(self) -> dict[str, Any]:
         return deepcopy(self._record["training_outcome"])
@@ -131,6 +138,49 @@ class NativePipeline:
         return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path)
 
 
+def run_pipelines(
+    datasets: Sequence[Mapping[str, Any]],
+    pipelines: Sequence[Any],
+    *,
+    source_id: str = "spectra",
+    methods_library_path: str | Path | None = None,
+    run_id: str | None = None,
+    host: Any = None,
+) -> list[NativePipeline]:
+    """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
+
+    An item of ``datasets`` has a ``dataset``, and optional ``operands`` and ``folds``, as
+    `run_pipeline` takes them. The answer has the runs of the first dataset first.
+    """
+    from ._native import run_pipeline_json
+
+    hosts = _hosts(host)
+    request = {
+        "datasets": [{**item, "dataset": _record(item["dataset"])} for item in datasets],
+        "pipelines": [_recipe(pipeline, hosts) for pipeline in pipelines],
+    }
+    library, run_id = _library(methods_library_path), run_id or "run:pipeline:" + uuid4().hex
+    record = json.loads(run_pipeline_json(json.dumps(request), source_id, library, run_id, hosts))
+    return [NativePipeline._of(run, library, hosts) for run in record["runs"]]
+
+
+def _hosts(host: Any) -> list[Any]:
+    return list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
+
+
+def _record(data: Any) -> dict[str, Any]:
+    """The record of a dataset. Core checks the record of a caller itself."""
+    if isinstance(data, Mapping) and str(data.get("schema", "")).startswith("nirs4all.dataset."):
+        return dict(data)
+    return dict(dataset(data).to_dict())
+
+
+def _recipe(pipeline: Any, hosts: Sequence[Any]) -> dict[str, Any]:
+    if not isinstance(pipeline, Mapping):
+        pipeline = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": list(pipeline)}
+    return dict(pipeline) if not hosts else hosts[0].recipe(pipeline)
+
+
 def run_pipeline(
     data: Any,
     pipeline: Mapping[str, Any] | Sequence[Any] | None = None,
@@ -172,15 +222,12 @@ def run_pipeline(
     if (pipeline is None) == (stack is None):
         raise ValueError("Provide exactly one pipeline or stack recipe")
     library = _library(methods_library_path)
-    hosts = list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
-    request: dict[str, Any] = {"dataset": dataset(data).to_dict()}
+    hosts = _hosts(host)
+    request: dict[str, Any] = {"dataset": _record(data)}
     if stack is not None:
         request["stack"] = dict(stack)
     else:
-        assert pipeline is not None
-        if not isinstance(pipeline, Mapping):
-            pipeline = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": list(pipeline)}
-        request["pipeline"] = dict(pipeline) if not hosts else hosts[0].recipe(pipeline)
+        request["pipeline"] = _recipe(pipeline, hosts)
     if operands is not None:
         request["operands"] = dict(operands)
     if folds is not None:
@@ -192,7 +239,7 @@ def run_pipeline(
 
         run_id = run_id or "run:pipeline:" + uuid4().hex
         record = json.loads(run_pipeline_json(json.dumps(request), source_id, library, run_id, hosts))
-        return NativePipeline(record, cli, library, hosts)
+        return NativePipeline._of(record, library, hosts, cli)
     record = _invoke(
         cli,
         "pipeline-run",

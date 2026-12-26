@@ -81,12 +81,12 @@ def test_a_tuple_is_a_list_for_the_generator_and_one_value_as_a_choice():
         expand_spec({"x": 1, "_or_": [object()]})
 
 
-def test_a_draw_without_seed_is_the_draw_of_seed_0_and_says_so():
+def test_a_draw_without_seed_is_the_draw_of_the_default_seed_and_says_so():
     spec = {"_or_": list(range(20)), "count": 4}
-    with pytest.warns(UserWarning, match="the seed 0 is used"):
+    with pytest.warns(UserWarning, match="the seed 91 is used"):
         drawn = expand_spec(spec)
-    assert drawn == expand_spec(spec, seed=0) != expand_spec(spec, seed=1)
-    with pytest.warns(UserWarning, match="the seed 0 is used"):
+    assert drawn == expand_spec(spec, seed=91) != expand_spec(spec, seed=1)
+    with pytest.warns(UserWarning, match="the seed 91 is used"):
         sample = list(expand_spec_iter({"_range_": [1, 600]}, sample_size=5))
     assert len(set(sample)) == 5
     with pytest.raises(ValueError, match="seed must be an integer"):

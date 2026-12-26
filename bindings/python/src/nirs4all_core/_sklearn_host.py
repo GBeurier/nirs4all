@@ -17,6 +17,8 @@ from importlib import import_module
 from itertools import count
 from typing import Any
 
+from ._recipe import write_recipe
+
 
 class SklearnHost:
     """Runs the operators ``python:<module>.<class>`` of one session."""
@@ -30,19 +32,19 @@ class SklearnHost:
 
     def recipe(self, value: Any) -> Any:
         """Write the classes and the objects of a recipe as references. Core refuses those that have no role."""
-        if isinstance(value, Mapping):
-            return {key: self.recipe(item) for key, item in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in value]
-        if hasattr(value, "tolist"):
-            return value.tolist()
+        return write_recipe(value, self.reference)
+
+    def owns(self, operator: Any) -> bool:
+        """Whether this host runs the class or the object `operator`."""
+        return _role(operator) is not None
+
+    def reference(self, value: Any) -> Any:
+        """The name of a class, or of an object with its parameters."""
         cls = value if isinstance(value, type) else type(value)
         name, public = f"{cls.__module__}.{cls.__qualname__}", f"{cls.__module__.split('._')[0]}.{cls.__qualname__}"
         name = public if self._find(public) is cls else name
         if cls is value:
             return f"python:{name}"
-        if value is None or isinstance(value, (str, int, float)):
-            return value
         defaults, params = _defaults(cls), value.get_params(deep=False) if hasattr(value, "get_params") else getattr(value, "__dict__", {})
         if self._find(name) is cls and defaults.keys() <= params.keys():
             params = {key: params[key] for key, default in defaults.items() if params[key] is not default}
@@ -118,6 +120,8 @@ class SklearnHost:
         capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         if role == "splitter":
+            # Every splitter of scikit-learn reads the number of rows, the targets or the groups.
+            capabilities += ["ignores_features"] if cls.__module__.startswith("sklearn.model_selection.") else []
             inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
         else:
             reads = inspect.signature(cls.fit).parameters
