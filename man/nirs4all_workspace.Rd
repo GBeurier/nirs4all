@@ -19,11 +19,12 @@ nirs4all_import_workspace(archive, path)
 \item{path}{The folder, or what a function of this page returned.}
 
 \item{operation}{The operation of Core: \code{find_runs} (\code{dataset}), \code{import_experiment} (\code{artifact}), \code{export_model} (\code{run_id},
-\code{destination}), \code{remove_run} (\code{run_id}), \code{merge} (\code{source}), \code{backup} and \code{pack} (\code{destination}), \code{save_recipe}, \code{read_recipe} and
+\code{destination}), \code{remove_run} (\code{run_id}, \code{expected_revision}), \code{merge} (\code{source}), \code{backup} and \code{pack} (\code{destination}), \code{save_recipe}, \code{read_recipe} and
 \code{remove_recipe} (\code{recipe_id}), \code{find_recipes}, \code{read_record} and \code{read_records} (\code{profile}), \code{query_score_summaries} (\code{run_id}), and
 the others of \code{nirs4all_command("workspace-capabilities")}.}
 
-\item{...}{The fields of the operation. \code{expected_revision} refuses a workspace that changed.}
+\item{...}{The fields of the operation. \code{expected_revision} refuses a workspace that changed since an answer:
+\code{attr(answer, "revision")} has the revision.}
 
 \item{read_only}{Open the workspace without the right to change it.}
 
@@ -41,7 +42,10 @@ JavaScript read the same one.
 }
 \examples{
 \dontrun{
-workspace <- nirs4all_open_workspace("workspace")
+workspace <- nirs4all_create_workspace(tempfile("workspace-"))
+X <- matrix(rnorm(300), 30)
+y <- X[, 1] - X[, 2]
+result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), workspace_path = workspace$path)
 nirs4all_workspace(workspace, "find_runs")
 nirs4all_results(workspace, "top", n = 5)
 }

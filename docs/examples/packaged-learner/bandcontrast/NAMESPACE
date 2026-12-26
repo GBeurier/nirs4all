@@ -1,3 +1,0 @@
-importFrom(R6, R6Class)
-importFrom(mlr3, LearnerRegr)
-export(band_learner)

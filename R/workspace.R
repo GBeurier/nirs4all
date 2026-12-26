@@ -34,7 +34,10 @@ nirs4all_set_active_workspace <- function(path) {
 #'   together, and [nirs4all_model()].
 #' @examples
 #' \dontrun{
-#' workspace <- nirs4all_open_workspace("workspace")
+#' workspace <- nirs4all_create_workspace(tempfile("workspace-"))
+#' X <- matrix(rnorm(300), 30)
+#' y <- X[, 1] - X[, 2]
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), workspace_path = workspace$path)
 #' nirs4all_workspace(workspace, "find_runs")
 #' nirs4all_results(workspace, "top", n = 5)
 #' }
@@ -180,7 +183,10 @@ nirs4all_open_experiment <- function(path) {
 #' @return The path of the picture, or without `file` the description of the chart: its numbers, for your own drawing.
 #' @examples
 #' \dontrun{
-#' nirs4all_chart("observed_predicted", result, file = "observed.png")
+#' X <- matrix(rnorm(300), 30)
+#' y <- X[, 1] - X[, 2]
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), save_artifacts = FALSE)
+#' nirs4all_chart("observed_predicted", result, file = tempfile(fileext = ".png"))
 #' }
 #' @export
 nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...) {

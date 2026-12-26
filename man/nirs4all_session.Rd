@@ -28,7 +28,8 @@ model there, and \code{\link[=nirs4all_predict]{nirs4all_predict()}} and \code{\
 \examples{
 \dontrun{
 session <- nirs4all_session(list(n4m::n4m_pls_regression(n_components = 3L)), n_jobs = 4)
-session$run(list(X = X, y = y))
+X <- matrix(rnorm(300), 30)
+session$run(list(X = X, y = X[, 1] - X[, 2]), save_artifacts = FALSE)
 nirs4all_predict(session, X)
 }
 }

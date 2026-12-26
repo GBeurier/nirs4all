@@ -10,7 +10,8 @@ nirs4all_predict(model, data, sample_ids = NULL)
 \item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
 
 \item{data}{The new rows: a matrix, \code{list(X = X, sample_ids = ids, metadata = columns)}, or a dataset as in
-\code{\link[=nirs4all_run]{nirs4all_run()}}. Several sources need a dataset. No target is read.}
+\code{\link[=nirs4all_run]{nirs4all_run()}}. Several sources need a dataset, and give it no target. Columns with names are matched to those of
+the training data, in any order. Without names they are read by position.}
 
 \item{sample_ids}{The names of the rows of a matrix. By default \code{predict:1}, \code{predict:2}...}
 }
@@ -23,6 +24,11 @@ Predict new rows
 }
 \examples{
 \dontrun{
-nirs4all_predict("model.n4a", X)$y_pred
+X <- matrix(rnorm(300), 30)
+y <- X[, 1] - X[, 2]
+result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), save_artifacts = FALSE)
+model <- tempfile(fileext = ".n4a")
+nirs4all_export(result, model)
+nirs4all_predict(model, X)$y_pred
 }
 }

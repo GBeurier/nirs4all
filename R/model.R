@@ -104,7 +104,12 @@ nirs4all_load_model <- function(path) {
 #'   for classes that have them the probabilities `y_proba`, with one column for each of `class_names`.
 #' @examples
 #' \dontrun{
-#' nirs4all_predict("model.n4a", X)$y_pred
+#' X <- matrix(rnorm(300), 30)
+#' y <- X[, 1] - X[, 2]
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), save_artifacts = FALSE)
+#' model <- tempfile(fileext = ".n4a")
+#' nirs4all_export(result, model)
+#' nirs4all_predict(model, X)$y_pred
 #' }
 #' @export
 nirs4all_predict <- function(model, data, sample_ids = NULL) {

@@ -49,15 +49,21 @@
 #'   or chose the model.
 #' @examples
 #' \dontrun{
-#' calibration <- nirs4all_calibrate(result, list(X = X_new, y = y_new), coverages = c(0.8, 0.9))
+#' X <- matrix(rnorm(300), 30)
+#' y <- X[, 1] - X[, 2]
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), save_artifacts = FALSE)
+#' X_new <- matrix(rnorm(200), 20)
+#' new <- list(X = X_new, y = X_new[, 1] - X_new[, 2], sample_ids = 101:120)
+#' calibration <- nirs4all_calibrate(result, new, coverages = 0.8)
 #' prediction <- nirs4all_predict(result, X)
 #' nirs4all_predict_calibrated(calibration, prediction)$intervals
 #' }
 #' @export
 nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_by = NULL, multi_target_policy = "marginal",
                                small_sample_policy = "error", training_unit_ids = NULL, partition = NULL, archive = NULL)
-  .nirs4all_on_dataset("conformal-pipeline", model, data, partition, list(options = .nirs4all_json(.nirs4all_calibration_options(
-    coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids))), archive)
+  .nirs4all_on_dataset("conformal-pipeline", if (is.null(archive)) .nirs4all_as_model(model) else model, data, partition,
+    list(options = .nirs4all_json(.nirs4all_calibration_options(
+      coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids))), archive)
 
 # The rows of a matrix as lists of numbers.
 .nirs4all_rows <- function(values, what, ids = NULL) {

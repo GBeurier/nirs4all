@@ -86,7 +86,9 @@
 #' @examples
 #' \dontrun{
 #' cat(nirs4all_command("help"))
-#' nirs4all_command("n4a-inspect", list(archive = "model.n4a"))
+#' recipe <- tempfile(fileext = ".yaml")
+#' writeLines("pipeline: [{model: 'n4m:models.pls.pls_regression'}]", recipe)
+#' nirs4all_command("recipe-check", list(input = recipe))
 #' }
 #' @export
 nirs4all_command <- function(command, options = list(), record = NULL) .nirs4all_call(command, options, record)

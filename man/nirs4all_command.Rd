@@ -23,6 +23,8 @@ other commands, such as \code{workspace-merge} or \code{n4a-predict}. \code{nirs
 \examples{
 \dontrun{
 cat(nirs4all_command("help"))
-nirs4all_command("n4a-inspect", list(archive = "model.n4a"))
+recipe <- tempfile(fileext = ".yaml")
+writeLines("pipeline: [{model: 'n4m:models.pls.pls_regression'}]", recipe)
+nirs4all_command("recipe-check", list(input = recipe))
 }
 }

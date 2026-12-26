@@ -11,7 +11,8 @@ nirs4all_run_multimodal(dataset, pipeline, source_policies)
 
 \item{pipeline}{The recipe: a list with \code{steps} and \code{candidates}, or its JSON text.}
 
-\item{source_policies}{One policy for each source: a list with \code{source}, and the fields that Core documents.}
+\item{source_policies}{For each source, \code{list(source_id =, encoder =, missing_policy =)}. The encoder is \code{"identity"}, or
+\code{"ragged_summary"} for series of different lengths. The policy is \code{"reject"} or \code{"zero_with_indicator"}.}
 }
 \value{
 A model for \code{\link[=nirs4all_predict]{nirs4all_predict()}}, \code{\link[=nirs4all_retrain]{nirs4all_retrain()}} and \code{\link[=nirs4all_export]{nirs4all_export()}}.

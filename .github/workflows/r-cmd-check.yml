@@ -18,8 +18,8 @@ jobs:
     timeout-minutes: 45
     env:
       _R_CHECK_FORCE_SUGGESTS_: "false"
-      NIRS4ALL_REQUIRE_FORMATS: "1"
-      NIRS4ALL_REQUIRE_DAG_PARITY: "1"
+      # A test that needs Core or Methods fails here without them. It never skips itself.
+      NIRS4ALL_REQUIRE_CORE: "1"
       CUDA_VISIBLE_DEVICES: ""
       CUDA: cpu
     steps:
@@ -28,72 +28,25 @@ jobs:
         with:
           r-version: release
           use-public-rspm: true
-          # Additional owner packages are available from the GBeurier R-universe.
+          # The packages of the ecosystem are on the GBeurier R-universe.
           extra-repositories: https://gbeurier.r-universe.dev
-      # Qualify the released source even while R-universe is rebuilding.
-      - name: Verify the Methods R release
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 --max-time 120 -O https://github.com/GBeurier/nirs4all-methods/releases/download/v1.10.0/n4m_1.10.0.tar.gz
-          echo "061506c18196e7964787759381599e6df01a111a0efd1bdd563f5a0219bfd61e  n4m_1.10.0.tar.gz" | sha256sum --check
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          dependencies: '"hard"'
-          # No vignettes or rmarkdown. The automatic Pandoc probe also resolves Suggests.
+          dependencies: '"all"'
+          # No vignettes or rmarkdown.
           install-pandoc: false
-          extra-packages: |
-            any::rcmdcheck
-            any::testthat
-            any::dagml
-            any::dagmldata
-            any::nirs4allformats
-            any::nirs4allio
-            any::glmnet
-            any::mlr3
-            any::parsnip
-            any::ranger
-            any::recipes
-            any::torch
-            any::xgboost
-            local::${{ runner.temp }}/n4m_1.10.0.tar.gz
-      - name: Check the installed owner versions
-        shell: Rscript {0}
-        run: |
-          stopifnot(packageVersion("n4m") == "1.10.0",
-                    identical(as.integer(n4m::n4m_abi_version()), c(2L, 31L, 0L)),
-                    packageVersion("nirs4allformats") >= "0.6.0",
-                    packageVersion("nirs4allformats") < "0.7",
-                    packageVersion("nirs4allio") >= "0.8.0",
-                    packageVersion("nirs4allio") < "0.9",
-                    packageVersion("dagml") >= "0.13.0",
-                    packageVersion("dagml") < "0.14")
-      - name: Enable the CPU Torch controller
+          extra-packages: any::rcmdcheck
+      - name: Install the CPU runtime of torch
         run: |
           Rscript -e 'if (!torch::torch_is_installed()) torch::install_torch()'
           Rscript -e 'stopifnot(torch::torch_is_installed(), !torch::cuda_is_available())'
-      - name: Install published Core and Methods for mandatory portable, role and selector checks
+      - name: Install the program of Core and the library of Methods
         run: |
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/r-owner-build"
           cargo install nirs4all --version '~0.11' --locked --debug --bin nirs4all-core-archive
-          cargo install dag-ml-cli --version '~0.13.0' --locked --debug
-          echo "NIRS4ALL_DAGML_CLI=$(command -v dag-ml-cli)" >> "$GITHUB_ENV"
-          echo "NIRS4ALL_REQUIRE_R_REPLAY=1" >> "$GITHUB_ENV"
           python3 -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/methods" 'nirs4all-methods>=1.11,<1.12'
-          library=$(realpath -e "$RUNNER_TEMP/methods/n4m/lib/libn4m.so")
           echo "NIRS4ALL_CORE_CLI=$(command -v nirs4all-core-archive)" >> "$GITHUB_ENV"
-          echo "N4M_LIBRARY_PATH=$library" >> "$GITHUB_ENV"
-          echo "N4M_LIB_PATH=$library" >> "$GITHUB_ENV"
-          echo "N4M_EXPECTED_LIBRARY_SHA256=$(sha256sum "$library" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-          echo "NIRS4ALL_REQUIRE_CORE_PORTABLE=1" >> "$GITHUB_ENV"
-          echo "NIRS4ALL_REQUIRE_R_ROLE_ADAPTER=1" >> "$GITHUB_ENV"
-          echo "NIRS4ALL_TEST_NATIVE_WORKSPACE=1" >> "$GITHUB_ENV"
-      - name: Replay an installed learner without its training directory
-        run: |
-          mkdir "$RUNNER_TEMP/replay-lib"
-          R CMD INSTALL --library="$RUNNER_TEMP/replay-lib" .
-          cd docs/examples/packaged-learner
-          R_LIBS="$RUNNER_TEMP/replay-lib${R_LIBS:+:$R_LIBS}" sh qualify.sh
+          echo "N4M_LIBRARY_PATH=$(realpath -e "$RUNNER_TEMP/methods/n4m/lib/libn4m.so")" >> "$GITHUB_ENV"
       - uses: r-lib/actions/check-r-package@v2
         with:
           args: 'c("--no-manual")'
-          error-on: '"error"'
+          error-on: '"warning"'

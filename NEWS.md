@@ -1,205 +1,61 @@
 # nirs4all 0.12.0
 
-- `nirs4all_run_pipelines()` runs several recipes on several datasets.
-  `nirs4all_pipeline_results()` reads the rows of a run with their parameters, the ranking, the
-  report and the notices, and `nirs4all_pipeline_model()` gives the final model of a row.
-- `nirs4all_run_pipeline()` has `n_jobs`, `checkpoint` and `workspace`.
-- `nirs4all_calibrate_pipeline()`, `nirs4all_predict_intervals()`, `nirs4all_pipeline_robustness()`,
-  `nirs4all_change_spectra()`, `nirs4all_robustness_report()` and `nirs4all_pipeline_explain()`
-  read the model of a run or its `.n4a` file.
-- `nirs4all_load_model()` reads the `.n4a` file of a run or of one fit, `nirs4all_transfer()` keeps
-  its fitted steps on new data, `nirs4all_trained_on()` and `nirs4all_training_columns()` say what
-  it was trained on. `nirs4all_pipeline_export()` writes a `.n4a` file under this suffix.
-- `nirs4all_expand_recipe()` gives the variants of a recipe, and `nirs4all_recipe_keywords()` the
-  words of the recipe language.
-- A pipeline can use the models of R packages, as `r:mixOmics::pls`, `r:pls::plsr`,
-  `r:ranger::ranger`, or a function of your package that returns a `nirs4all_controller()`. Core
-  keeps the folds, the selection and the scores, and calls your R for each fit. The recipe can
-  also name operators of Python, with the path of the Python in `NIRS4ALL_HOST_PYTHON`. The same
-  recipe runs from Python, Octave, Node.js and Rust with the path of `Rscript` in
-  `NIRS4ALL_HOST_R`. See `nirs4all_host()`.
-- `nirs4all_calibrate_predictions()` and `nirs4all_apply_calibration()` give conformal
-  intervals, or sets of classes, from the held-out predictions of any model. Repeated scans
-  of a sample give one score, `unit` names a larger independent unit such as a plot, and
-  `groups` gives each group its own intervals. The calibration can be written in the
-  `.n4a` of its model.
-- The classes of a dataset can be names: a character vector or a factor in `y`, with
-  `dtype` `"<U8"` for names of at most 8 characters. The order of the levels is not used.
-  `nirs4all_pipeline_predict()` and `nirs4all_n4a_predict()` return the predicted names in
-  `labels` and the name of each class number in `class_labels`.
-- `nirs4all_run_pipeline()` accepts a branch `by_metadata`: the rows of each group of a text
-  column of the dataset take their own steps, then one model learns from all rows.
-  `nirs4all_pipeline_predict()` takes the column of the new rows in `metadata`, a data frame
-  or a named list.
-- `nirs4all_run_pipeline()` reads every source of a dataset when `source_id` is absent; it
-  read the source `"spectra"` before. `nirs4all_pipeline_predict()` takes the new rows in
-  `dataset`, for a model of several sources or of repeated scans. `aggregate` adds scores by
-  sample, and `search_checkpoint` keeps the finished trials of a search and continues it.
-- **Changed results.** `nirs4all_run_pipeline()` and the other functions that
-  train in nirs4all Core give the rows to the default folds, to splitters and to
-  fits in the order of your dataset. Core sorted the sample IDs as text first,
-  so renaming the samples changed the folds and the scores. You are affected
-  when your IDs are not in sorted order and you do not declare `fold_ids`.
-  Example: with rows named `s0, s1, s2, ..., s11`, a splitter read
-  `s0, s1, s10, s11, s2, ...`. In one test dataset of 24 rows, shuffling the
-  names moved the default-fold RMSE from 0.593 to 0.703; it now stays at 0.593.
-  Sorted IDs keep every result, and saved models predict as before.
-- **Changed results in most locales.** Sample IDs, groups and text classes take the
-  order of their bytes, as in Python: `B, D, a, c`, and not `a, B, c, D`. Until 0.11.1,
-  the folds of `nirs4all_dag_cv_refit_predict()` with groups of equal sizes, its random
-  forests, and the fingerprints depended on the locale of the R session. Rows and
-  values were always matched by ID. Names in lower case without punctuation keep every
-  result. The levels of predicted text classes follow the same order; a factor keeps yours.
-- **Changed default values.** A new training uses the defaults of n4m 1.11. They changed for
-  AOM and POP PLS, robust, locally weighted, sparse, interval and random-subspace PLS, REP and
-  the filter `filters.y_outlier`. Example: a sparse PLS-DA now gives the class with a linear
-  discriminant; `classifier = "indicator"` gives the former result. NEWS of n4m 1.11 has each
-  value. Parameters that you write yourself do not change.
-- A trained pipeline saved with n4m 1.10 predicts as before, and `nirs4all_retrain()`
-  fits it with the values it was trained with, also when a later version wrote it again.
-  This holds for the files of `nirs4all_save()` and for the exported envelopes.
-  One exception: write `threshold = 1.5` for `filters.y_outlier`, whose old value no
-  file holds. To use the new defaults, fit the recipe with `nirs4all_fit()`; NEWS of
-  n4m 1.11 names the changed values. A file of `nirs4all_save()` with an n4m selector and
-  a learner of another package, such as glmnet, does not say which version wrote it: its
-  retrain takes the new defaults. A saved role recipe that names a parameter which n4m 1.11
-  removed is refused.
-- An archive of `nirs4all_dag_export()` is read by the version that wrote it, so this version
-  refuses those of 0.11.1. Train and export again, or keep the former library for them.
-- `nirs4all_dag_cv_refit_predict()` and `nirs4all_result_compare()` give the `final` row
-  last, after `avg` and `w_avg`. Select the rows by `partition`, not by position.
-- `nirs4all_n4m_method("random_subspace_pls")` runs on fewer than 10 columns: without
-  `features_per_subspace`, each model draws half of the columns.
-- **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
-  (`n4m.SavitzkyGolay`, `preprocessing.savgol`) and omits a value now gets the
-  default of Methods: window 5, order 2, mode `mirror`. It got 11, 3, `interp`,
-  which the class paths of the Python SDK keep. Write the values in the recipe to
-  keep the old numbers. Saved models and `nirs4all_savgol()` do not change.
-- **Changed results.** In `nirs4all_run_portable_pipeline()`, `n4m.Ridge` no longer
-  scales the features by default, as in `nirs4all_fit()` and scikit-learn. Write
-  `scale_x = TRUE` to keep the old numbers.
-- **Changed results.** `nirs4all_n4m_method()` and the recipe names `n4m.RidgePLS` and
-  `n4m.SparseSIMPLS` divide each feature by its standard deviation, as Core does. Without
-  a `ridge_lambda`, `ridge_pls` takes 0.1; it took 1. In an example of the tests, a
-  prediction goes from 1.020 to 1.215 and from 0.991 to 1.214. `scale_x = FALSE`, and
-  `ridge_lambda = 1` for `ridge_pls`, give the old numbers. Files saved before predict
-  and train again as before.
-- **Breaking:** a sample or group ID is any text of 1 to 128 characters without control
-  characters, such as `Lot 1 é/1`. It comes back unchanged. DAG-ML refused spaces and
-  accents. Version 0.11 cannot read an archive with such a name.
-- `nirs4all_run_portable_pipeline()` accepts every recipe that Core accepts, as
-  Python and JavaScript do. R had its own shorter list of models, selectors and
-  parameters: it refused `n4m:models.pls.pcr`, `n4m:selection.uve` or
-  `scale_x` of `n4m.Ridge`. The refusal of a recipe now has the text of Core.
-  `nirs4all_parse_execution_plan(core_cli = )` follows the same rule.
-- A recipe given as a list is refused when it holds an integer of 2^53 or more.
-  R rounded it without a message, so a seed changed the drawn candidates. Give
-  such a recipe as JSON text: `nirs4all_run_pipeline()` keeps it exact.
-- A comparison goes on when the method of one variant fails in cross-validation, for
-  example a PLS with more components than bands. It stopped the run. The variant is
-  left out as a whole and a warning names it with its error. This holds for
-  `nirs4all_run_pipeline()` and `nirs4all_dag_cv_refit_predict()`
-  (`outcome$bundle$scores$failed_variants`). A comparison without any variant that
-  works, a missing package and every other error still stop the run.
-- The warnings of a training in nirs4all Core are shown as R warnings.
-- `nirs4all_run_pipeline()` accepts `folds`, a list of folds by sample ID. A row
-  may be validated several times or never, as in a repeated K-fold or a shuffle
-  split.
-- Experiments no longer hold a second copy of the scores and predictions, so
-  they are smaller. `nirs4all_open_experiment()` reads the format
-  `nirs4all.experiment.v2` and refuses the directories written with nirs4all
-  Core 0.10. `nirs4all_open_workspace()` warns about the runs that another
-  version of nirs4all wrote.
-- **Breaking:** `nirs4all_open_workspace()` and `nirs4all_import_workspace()` read
-  Core projects, which the Python SDK writes since 1.11, with the Core command.
-  Their argument `python` is now `cli`, and `NIRS4ALL_WORKSPACE_PYTHON` is not
-  read. They no longer open the former `store.sqlite` workspaces of the Python
-  SDK. In `nirs4all_workspace_runs()`, `native_run_id` is now `run_id`.
-- `nirs4all_run_pipeline()` and `nirs4all_pipeline_retrain()` say what to pass
-  when `dataset` is a file path or comes from `nirs4all_from_formats()`.
-- `nirs4all_n4a_produce()` accepts `prediction_names`, to archive a survival
-  model such as `models.heads.pls_cox`. Its response is (time, event) and its
-  prediction is one risk, so the archive holds no score.
-- `nirs4all_run_portable_pipeline()` uses the `sample_ids` of a plain-list
-  dataset (it ignored them and reported positional identities) and forwards
-  `axis`, `metadata` and `provenance`. Names that Core does not take, such as
-  `plot 1` or `été`, give a warning and positional identities. A field that has no effect is
-  named in a warning. It refuses what it used to misread: a factor target of a regression recipe (its level codes were
-  fitted), a target given as text or as `TRUE`/`FALSE` (use `as.numeric()`), ragged or null cells (recycled), two target columns, and names of
-  `X` or `y` that contradict the declared rows.
-- `nirs4all_export_pipeline()` writes every number exactly. JSON recipes were
-  rounded to 4 decimals and YAML recipes to 7 digits, so a small penalty could
-  be exported as 0. Export affected recipes again.
-- `nirs4all_export_pipeline(format = "yaml")` writes `true` and `false`. It wrote
-  `yes` and `no`, which Rust and JavaScript read as text. Export recipes with
-  such values again if another language reads them.
-- `nirs4all_run_portable_pipeline()` refuses a target of decimal numbers for a
-  classifier, as `nirs4all_fit()` and Python do. It made one class of each value.
-- `nirs4all_run_portable_pipeline()` and `nirs4all_parse_execution_plan()`
-  accept the Methods sample filters (`n4m:filters.*`), which Core already ran
-  for the other hosts. A local fitted pipeline still refuses them.
-- Portable recipes accept the PLS parameters `scale` and `solver`, which Core
-  already ran for the other hosts. Contradictory values are refused.
-- Sample IDs may be strings, factors or integers on every native prediction,
-  calibration and workspace route. Decimal numbers such as 1.5 are refused. An integer of 2^53 or more, which R rounds,
-  is refused and must be given as a string. Names of `X`, or of the targets
-  given to `nirs4all_conformal_metrics()`, `nirs4all_robustness()` and
-  `nirs4all_fit_role_recipe()`, that name other rows are refused.
-- `nirs4all_n4a_retrain()` has `mode = "transfer"`: the fitted transformers and selectors
-  are kept and only the model is fitted on the new rows, with the numbers of
-  `nirs4all.retrain(mode="transfer")` in Python. `new_model` fits another model. Example:
-  keep the scaler of instrument A and fit the Ridge on 8 samples of instrument B. A
-  transfer has no folds and no score.
-- New `nirs4all_native_json()` returns the exact JSON that Core or DAG-ML wrote
-  for a result. Integers above 2^53 in archive inventories, datasets and result
-  views are kept as text instead of being rounded. This includes unsigned
-  integers of 2^63 or more, such as the seeds of a DAG-ML lineage.
-- Vector arguments of `nirs4all_ranger()` and `nirs4all_ranger_classifier()`,
-  such as `split.select.weights`, work in DAG campaigns.
-- `integer64` values (targets, features, weights, external parameters, IDs)
-  are read exactly, with or without the `bit64` package. They used to become
-  numbers near zero without a message: always for features, and for targets
-  and weights when `bit64` was not loaded. As a number, an `integer64` of 2^53
-  or more is refused. Refit affected models.
-- `nirs4all_load_pipeline()` refuses a JSON or YAML recipe with an integer of
-  2^53 or more. It used to round it, so a seed could change without a message.
-  `nirs4all_import_trained_pipeline()` checks the recipe of an envelope in the
-  same way.
-- **Changed results.** Fits with `nirs4all_parsnip()`, `nirs4all_mlr3()`, their
-  classifiers and `nirs4all_controller()` repeat. These functions have a new
-  argument `seed = 1L`, kept in the controller and used again by
-  `nirs4all_retrain()` and DAG campaigns. The learners used to draw from the
-  random state of your session, so two sessions gave two models. A
-  `set.seed()` before the fit no longer changes the model: use `seed`. Fits and
-  predictions give your random state back.
-- `nirs4all_ranger()` and `nirs4all_ranger_classifier()` with `seed = 0` give
-  the same forest each time. ranger reads 0 as "no seed", so each fit gave
-  another one. Results with any other seed are the same as before.
-- The `random_state` of a portable recipe is the seed of `n4m.BaggingPLS` and
-  `n4m.RandomSubspacePLS` when they have none of their own. It had no effect.
-- `nirs4all_dataset()`, `nirs4all_core_archive()`, the multimodal functions and
-  the DAG campaigns use the executable named by `NIRS4ALL_CORE_CLI` or
-  `NIRS4ALL_DAGML_CLI` before the one on `PATH`, like all other functions. With
-  an older Core on `PATH`, a pipeline on a `nirs4all_dataset()` used that older
-  version without a message.
-- The native CLI now targets Core 0.11. Use `append_prediction` and
-  `read_prediction` for standalone regression predictions, including
-  host-declared split-conformal intervals. Native workflow and archive
-  responses preserve UTF-8 labels even in the C locale.
+The package is now a thin form of nirs4all Core for R: the same functions as in Python, JavaScript and Octave,
+and the controllers of the R packages. The engine that was written in R is gone, with its functions and its files.
 
-- `nirs4all_from_formats()` uses the optional `nirs4allio` package, when it is
-  installed, to validate and assemble the rectangular data. The matrix, target,
-  sample identities, axes and provenance are the same. `nirs4allformats` alone
-  is still enough.
-- This route targets Formats R 0.6 and IO R 0.8. Missing categorical labels,
-  including an explicit missing factor level, are refused.
-- The default CV planner requires DAG-ML 0.13 (R package and CLI). Its
-  interleaved assignments preserve the input order. For grouped CV, R sends
-  the names in byte order to resolve ties between equal sizes.
-  The materialized fold IDs and memberships remain available in the recipe.
-- The package requires `n4m` 1.11 (ABI 2.32) and uses Core 0.11, DAG-ML 0.13 and
-  IO 0.8. The optional Python snapshot bridge targets SDK 1.11 with Python Core
-  0.11.
+**Breaking.** A model saved by an earlier version (`nirs4all_save()`, `.rds`, the envelopes and the archives
+of the DAG functions) cannot be read. Train its recipe again, or keep version 0.11.1 for it.
+
+## The new form of each function
+
+| Before | Now |
+| --- | --- |
+| `nirs4all_pipeline(step, learner = model)`, `nirs4all_fit()`, `nirs4all_run_pipeline()`, `nirs4all_run_pipelines()`, `nirs4all_run_portable_pipeline()`, `nirs4all_dag_cv_refit_predict()`, `nirs4all_native_run()` | `nirs4all_run(list(step, list(model = model)), list(X = X, y = y))` |
+| `nirs4all_snv()`, `nirs4all_msc()`, `nirs4all_savgol()`, `nirs4all_detrend()`, `nirs4all_pls()`, `nirs4all_spa()`, `nirs4all_n4m_method()`, `nirs4all_n4m_selector()`, `nirs4all_native_splitter()` and the other methods of n4m | the functions of `n4m`, as `n4m::n4m_snv()`, or `nirs4all_operator("n4m:...")` |
+| `nirs4all_lm()`, `nirs4all_glmnet()`, `nirs4all_ranger()`, `nirs4all_ranger_classifier()`, `nirs4all_xgboost()`, `nirs4all_xgboost_classifier()` | `nirs4all_operator("stats::lm")`, `"glmnet::glmnet"`, `"ranger::ranger"`, `"xgboost::xgb.train"`. The target says if it learns classes |
+| `nirs4all_mlr3()`, `nirs4all_parsnip()` and their classifiers | the learner or the model itself as a step, or `nirs4all_operator("mlr3::lrn", .key = "regr.rpart")` |
+| `nirs4all_torch_mlp()`, `nirs4all_torch_module()` and their classifiers | `nirs4all_torch()`, `nirs4all_torch(module = )` |
+| `nirs4all_recipes_normalize()` | `nirs4all_recipes(function(recipe) recipes::step_normalize(recipe, recipes::all_predictors()))` |
+| `nirs4all_concat()` | a step `list(concat_transform = list(...))` |
+| `nirs4all_from_formats()` | `nirs4all_dataset(records, target = )` |
+| `nirs4all_pipeline_predict()`, `nirs4all_native_predict()`, `nirs4all_dag_predict()`, `nirs4all_n4a_predict()`, `nirs4all_predict_proba()` and the other `_predict` | `nirs4all_predict()`, whose `y_proba` has the probabilities |
+| `nirs4all_pipeline_retrain()`, `nirs4all_transfer()`, `nirs4all_n4a_retrain()` | `nirs4all_retrain()`, with `mode = "transfer"` to keep the fitted steps |
+| `nirs4all_save()`, `nirs4all_pipeline_save()`, `nirs4all_pipeline_export()`, `nirs4all_export_trained_pipeline()`, `nirs4all_dag_export()` | `nirs4all_export(result, "model.n4a")` |
+| `nirs4all_load()`, `nirs4all_pipeline_load()`, `nirs4all_import_trained_pipeline()`, `nirs4all_dag_import()` | `nirs4all_load_model()` |
+| `nirs4all_export_pipeline()`, `nirs4all_load_pipeline()`, `nirs4all_pipeline_from_portable()` | a recipe is a list or the path of a JSON or YAML file: `nirs4all_run("recipe.yaml", data)` |
+| `nirs4all_pipeline_results()`, `nirs4all_result_view()`, `nirs4all_result_compare()`, `nirs4all_result_predictions()` | `nirs4all_results(result, "top")`, `"best"`, `"query"` or `"report"` |
+| `nirs4all_pipeline_model()`, `nirs4all_workspace_session()` | `nirs4all_model()` |
+| `nirs4all_pipeline_explain()`, `nirs4all_pipeline_robustness()`, `nirs4all_calibrate_pipeline()` | `nirs4all_explain()`, `nirs4all_robustness()`, `nirs4all_calibrate()` |
+| `nirs4all_predict_intervals()`, `nirs4all_export_calibrated()`, `nirs4all_load_calibrated()` | `nirs4all_predict_calibrated()`, `nirs4all_export()`, `nirs4all_load_model()` |
+| `nirs4all_tune()`, `nirs4all_resume_tuning()`, `nirs4all_tuning_predict()` | `nirs4all_run(tuning = list(..., storage = , resume = TRUE))` |
+| `nirs4all_recipe_keywords()`, `nirs4all_generate()`, `nirs4all_expand_template()`, `nirs4all_expand_portable_pipelines()` | `nirs4all_get_keyword_registry()`, `nirs4all_generate_variants()`, `nirs4all_expand_recipe()` |
+| `nirs4all_native_workspace()`, `nirs4all_workspace_runs()`, `nirs4all_workspace_records()`, `nirs4all_workspace_export()` | `nirs4all_workspace(path, "find_runs")`, `"list_records"`, `"pack"` |
+| `nirs4all_native_multimodal_*()`, `nirs4all_multimodal_*()` | `nirs4all_run_multimodal()`, then the functions of every model |
+| `nirs4all_run_procedure_charts()` | `nirs4all_chart()` |
+| `nirs4all_n4a_inspect()` | `nirs4all_inspect_n4a()` |
+| `nirs4all_core_archive()`, `nirs4all_n4a_read()`, `nirs4all_n4a_write()`, `nirs4all_n4a_produce()`, `nirs4all_run_numerical_procedure()` | `nirs4all_command("n4a-read", ...)`: every command of Core |
+
+## Without a new form
+
+- `nirs4all_preprocess()`: the matrix after the steps of a fitted model. The steps of `n4m` give it alone.
+- `nirs4all_native_export()` of a bare model of Methods: `n4m` writes these files.
+- `dag_ml()`, `formats()`, `io()`, `methods()`, `nirs4all_upstreams()`, `nirs4all_execution_profiles()`: load the package that
+  you need.
+- The adapters of DAG-ML written in R: a recipe with `r:` operators runs from every language.
+
+## Also new
+
+- `nirs4all_operator()` names a function of an R package, and a search can change its parameters. `mixOmics`
+  and `pls` have controllers. A model of R receives the weights of the rows, and several targets.
+- A target may be a factor or text. Core orders the classes by name, whatever the order of the levels.
+- Column names are the names of the bands. New rows may have them in another order. A missing band is an error.
+- A `NA` in the spectra reaches the step that replaces it.
+- The seed of a run is always known: `result$run$random_state`.
+- **Changed results.** The folds follow the order of the rows, and not of their names as text. Example: with rows
+  `s0, s1, ..., s11`, a splitter read `s0, s1, s10, s11, s2, ...`. Rows whose names are in sorted order keep their folds.
+- **Changed results.** A new training uses the defaults of n4m 1.11, whose NEWS has each value.
+- A comparison goes on without a variant that fails, and a warning names it.
+- `yaml`, `dagml` and `dagmldata` are not needed. `n4m` is optional: it writes steps as R functions.
 
 # nirs4all 0.11.1
 

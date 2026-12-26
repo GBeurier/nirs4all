@@ -47,7 +47,8 @@ and \code{FALSE} none.}
 \item{selection}{The score of the validation rows that chooses the variant, as \code{list(metric = "r2")}. By default
 \code{rmse}, or \code{balanced_accuracy} for classes.}
 
-\item{tuning}{A search of the parameters of named steps, with \code{space}, \code{metric}, \code{n_trials} and its other options.}
+\item{tuning}{A search of the parameters of named steps, with \code{space}, \code{metric}, \code{n_trials} and its other options.
+\code{storage}, a folder, keeps the trials, and \code{resume = TRUE} goes on with them.}
 
 \item{n_jobs}{How many folds train at the same time, and -1 for one per processor. The scores do not depend on it.}
 
@@ -71,7 +72,7 @@ X <- matrix(rnorm(600), 30)
 y <- X[, 1] - X[, 2]
 recipe <- list(
   n4m::n4m_snv(),
-  list(split = "n4m:splitters.kfold", params = list(n_splits = 3)),
+  list(split = "n4m:splitters.spxy_fold", params = list(n_splits = 3)),
   list(model = n4m::n4m_pls_regression(n_components = 5L)))
 result <- nirs4all_run(recipe, list(X = X, y = y))
 result
