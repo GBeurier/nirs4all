@@ -87,7 +87,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | What must be unseen? | Starting splitters | Reason |
 |---|---|---|
 | Independent samples from one population | `KFold`, `ShuffleSplit`, `RepeatedKFold` | Rotate/resample held-out rows |
-| Physical samples with repeat scans | `GroupKFold`, `GroupedSplitterWrapper` | All scans of a sample stay together |
+| Physical samples with repeat scans | `GroupKFold`, or another splitter with `group_by` beside it | All scans of a sample stay together |
 | Subject, batch or instrument | `GroupKFold`, `GroupShuffleSplit` | Hold out complete deployment units |
 | Rare classes | `StratifiedKFold`, `StratifiedGroupKFold` | Preserve class coverage with grouping if needed |
 | Continuous target coverage | `roles.KBinsStratified`, `roles.BinnedStratifiedGroupKFold` | Balance target bins |
