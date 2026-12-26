@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::methods::SourceColumns;
-use dag_ml_core::{GraphSpec, NodeId, PortKind, DSL_SOURCES_METADATA_KEY, DSL_VIEWS_METADATA_KEY};
+use dag_ml_core::{
+    GraphSpec, NodeId, NodeKind, PortKind, DSL_SOURCES_METADATA_KEY, DSL_VIEWS_METADATA_KEY,
+};
 
 /// The source that each data input takes, the sources that an augmentation changes one by one,
 /// and the names of the views that a join gives to the next steps.
@@ -53,9 +55,13 @@ impl SharedState {
         features: Arc<FeatureSet>,
     ) -> Result<Arc<FeatureSet>> {
         let input = (task.node_plan.node_id.clone(), port.to_string());
-        match self.node_sources.inputs.get(&input) {
-            Some(name) => one_source(&features, name),
-            None => Ok(features),
+        let features = match self.node_sources.inputs.get(&input) {
+            Some(name) => one_source(&features, name)?,
+            None => features,
+        };
+        match task.node_plan.kind {
+            NodeKind::Transform | NodeKind::FeatureJoin => Ok(features),
+            _ => missing_sources::complete(&task.node_plan.node_id, features),
         }
     }
 
@@ -69,26 +75,34 @@ impl SharedState {
         if let Some(names) = self.node_sources.views.get(node) {
             let views = names.iter().map(String::as_str).zip(branches);
             joined.sources = joined_as(
-                views.map(|(name, branch)| (name, branch.fit.x.cols, branch.layout.source_axis())),
+                views.map(|(name, branch)| input(name, branch, branch.layout.source_axis())),
             );
         }
     }
 
-    /// The features of each source that an augmentation changes alone. One entry holds every
-    /// column.
+    /// Whether a later step reads a view of this join alone.
+    pub(super) fn reads_views(&self, node: &NodeId) -> bool {
+        let names = self.node_sources.views.get(node);
+        let mut read = self.node_sources.inputs.values();
+        names.is_some_and(|names| read.any(|name| names.contains(name)))
+    }
+
+    /// The features of each source that an augmentation changes alone, without its presence.
+    /// One entry holds every column.
     pub(super) fn sources_apart(
         &self,
         node: &NodeId,
         features: &Arc<FeatureSet>,
         whole: bool,
     ) -> Result<Vec<Arc<FeatureSet>>> {
-        match self.node_sources.apart.get(node) {
-            Some(names) if !whole => names
-                .iter()
-                .map(|name| one_source(features, name))
-                .collect(),
-            _ => Ok(vec![Arc::clone(features)]),
-        }
+        let names = self.node_sources.apart.get(node);
+        let alone = names.into_iter().flatten();
+        let alone = alone.map(|name| missing_sources::complete(node, one_source(features, name)?));
+        let alone = alone.collect::<Result<Vec<_>>>()?;
+        Ok(match alone.is_empty() || whole {
+            true => vec![Arc::clone(features)],
+            false => alone,
+        })
     }
 }
 
@@ -143,27 +157,38 @@ pub(super) fn joined(branches: &[Arc<FeatureSet>]) -> Vec<SourceColumns> {
             return Vec::new();
         };
         let axis = branch.layout.derived_axis.clone();
-        named.push((source.name.as_str(), branch.fit.x.cols, axis));
+        named.push(input(source.name.as_str(), branch, axis));
     }
-    joined_as(named.into_iter())
+    joined_as(named)
 }
 
-type Axis = Option<Arc<(String, Vec<f64>)>>;
+/// The columns of one input of a join, under this name.
+fn input(name: &str, branch: &FeatureSet, axis: Option<Arc<(String, Vec<f64>)>>) -> SourceColumns {
+    let of = match branch.layout.sources.as_slice() {
+        [source] => Some(source),
+        _ => None,
+    };
+    SourceColumns {
+        name: name.to_owned(),
+        columns: branch.fit.x.cols,
+        axis,
+        presence: of.is_some_and(|source| source.presence),
+        form: of.and_then(|source| source.form.clone()),
+    }
+}
 
-fn joined_as<'a>(inputs: impl Iterator<Item = (&'a str, usize, Axis)>) -> Vec<SourceColumns> {
+fn joined_as(inputs: impl IntoIterator<Item = SourceColumns>) -> Vec<SourceColumns> {
     let mut sources: Vec<SourceColumns> = Vec::new();
-    for (name, columns, axis) in inputs {
-        match sources.last_mut().filter(|last| last.name == name) {
+    for source in inputs {
+        match sources.last_mut().filter(|last| last.name == source.name) {
             // The views of one source repeat its coordinates.
             Some(last) => {
-                last.columns += columns;
+                last.columns += source.columns;
+                last.presence |= source.presence;
                 last.axis = None;
+                last.form = last.form.take().or(source.form);
             }
-            None => sources.push(SourceColumns {
-                name: name.to_owned(),
-                columns,
-                axis,
-            }),
+            None => sources.push(source),
         }
     }
     sources

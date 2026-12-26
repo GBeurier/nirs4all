@@ -167,6 +167,9 @@ fn a_test_row_goes_to_its_group() {
         id.as_str().unwrap()
     );
     assert!(told.contains(&expected), "{told}");
+    let left = &record["results"]["manifest"]["run"]["test_rows_without_prediction"];
+    let reason = "of the `site` `C`, which no training row has";
+    assert_eq!(*left, json!([{"sample_id": id, "reason": reason}]));
 }
 
 /// The rows without a value, and those of a group without a branch, take no part in the
@@ -213,6 +216,48 @@ fn the_training_rows_without_a_branch_are_left_out_and_counted() {
         let told = warnings(&record).join(" ");
         let text = "2 of 12 training rows take no part in the run";
         assert!(told.contains(&format!("{text}: {why}")), "{told}");
+    }
+}
+
+/// A column of whole numbers holds floats when one of its cells is empty. The groups are the same.
+#[test]
+fn a_group_is_the_same_as_a_number_and_as_text() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let numbers = SITES.map(|site| {
+        1 + ["A 1", "B", "Lot é"]
+            .iter()
+            .position(|name| *name == site)
+            .unwrap()
+    });
+    let steps = by_site(json!([{"class": SCALE}]));
+    let trained = |cell: &dyn Fn(usize) -> Value| {
+        let mut data = data();
+        let cells = numbers.map(cell);
+        data["dataset"]["metadata"] = json!({"site": cells});
+        run(steps.clone(), &data).unwrap()
+    };
+    let rows = everything();
+    let texts = trained(&|site| json!(site.to_string()));
+    let expected = ask(
+        &texts,
+        &data(),
+        &rows,
+        json!({"site": numbers.map(|site| site.to_string())}),
+    )
+    .unwrap();
+    for record in [
+        trained(&|site| json!(site as f64)),
+        trained(&|site| json!(site)),
+    ] {
+        assert_eq!(oof(&record), oof(&texts));
+        for cells in [json!(numbers), json!(numbers.map(|site| site as f64))] {
+            assert_eq!(
+                ask(&record, &data(), &rows, json!({"site": cells})).unwrap(),
+                expected
+            );
+        }
     }
 }
 

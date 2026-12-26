@@ -36,7 +36,7 @@ impl SharedState {
         let known = |row: &usize| masks.is_none_or(|masks| masks[*row][0]);
         let known = (0..count).filter(known).collect::<Vec<_>>();
         let values = known.iter().map(|row| y.values[*row]).collect::<Vec<_>>();
-        let classes = self.operands.values().any(|own| !own.classes.is_empty());
+        let classes = self.learns_classes()?;
         let labels = if classes || values.is_empty() {
             values.clone()
         } else {
@@ -81,7 +81,6 @@ impl NativeMethod {
         &self,
         params: &BTreeMap<String, serde_json::Value>,
         training: &[f64],
-        values: &[f64],
     ) -> Result<(Vec<f64>, Vec<f64>)> {
         let failed = |error| operator_error("intervals of the target", error);
         let context = Context::new().map_err(|error| native_error("context", error))?;
@@ -90,15 +89,15 @@ impl NativeMethod {
         params.set("return_centers", &centers).map_err(failed)?;
         let mut intervals = Estimator::new(&context, &self.method_id, Some(&params));
         let intervals = intervals.as_mut().map_err(|error| failed(error.clone()))?;
-        let [learned, asked] = [training, values].map(|values| NumericMatrix {
-            rows: values.len(),
+        let training = NumericMatrix {
+            rows: training.len(),
             cols: 1,
-            values: values.to_vec(),
-        });
+            values: training.to_vec(),
+        };
         intervals
-            .fit(&context, &FitInputs::new(matrix(&learned)?))
+            .fit(&context, &FitInputs::new(matrix(&training)?))
             .map_err(failed)?;
-        let found = intervals.transform(&context, matrix(&asked)?);
+        let found = intervals.transform(&context, matrix(&training)?);
         let found = owned(found.map_err(failed)?);
         if found.cols != 1 {
             return Err(DagMlError::RuntimeValidation(
@@ -109,7 +108,11 @@ impl NativeMethod {
         let result = intervals.fit_result().map_err(failed)?;
         let centers = result.map(|result| result.double_matrix("bin_centers"));
         let centers = centers.transpose().map_err(failed)?;
-        let mut point = training.iter().copied().fold(f64::INFINITY, f64::min);
+        let mut point = training
+            .values
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
         let points = centers.into_iter().flat_map(|centers| centers.data);
         let mut points = points
             .map(|center| {

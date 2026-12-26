@@ -705,7 +705,34 @@ names one source instead.
   `"steps": {"nir": [...], "mir": []}` names those of each one. Every source needs its name.
 - In a branch on all rows, each branch prepares each source. The columns come branch by
   branch, and source by source inside a branch.
-- Every sample needs a row in every source.
+- Every sample needs a row in every source, unless the recipe says what a missing row gives.
+
+`missing_source_policy`, in the options of a merge of sources or beside `by_source`, says it:
+`{"merge": {"sources": {"strategy": "concat", "missing_source_policy": "zero_with_indicator"}}}`.
+
+| Value | Meaning |
+| --- | --- |
+| `error` | Default. The run stops, and names the source and its samples |
+| `zero_with_indicator` | A step learns from the samples that have the source. A missing row gives zeros after the steps of its source. Each source gets one more column, `presence`, with 1 or 0, which goes to the model with the others |
+
+The setting holds for all the sources of the recipe, also when no training sample lacks one,
+since a later prediction may have a sample without it. A warning counts the samples without
+each source. A step that learns stops the run when no training sample of a fold has its
+source. A dataset record gives these rows in its version 2, with a source whose
+`presence_mask` or `sample_ids` leave the samples out.
+
+A source can also be an image, a series with the same times for each sample, or a table with
+words and empty cells. Methods reads rows of numbers, so an operator of the host reads these
+sources, and gets them in their form: `(samples, height, width, channel)`, or a table of
+objects. The new rows of a prediction bring their own words.
+
+- In a branch by source, the first step of such a source is a transformer of the host:
+  `{"branch": {"by_source": true, "steps": {"nir": [...], "image": [TensorPCA(8)]}}}`. Its
+  output is a row of numbers, which any next step reads.
+- A model of the host with the attribute `reads_sources`, such as `MultimodalRegressor` of the
+  Python SDK, takes all the sources apart, by their names. A search names its parameters as
+  those of any model: `model__alpha`, `transformers__image__n_components`.
+- Another step refuses the source by its name.
 
 A prediction takes `dataset` instead of `sample_ids` and `x`: a record with these sources by
 their names, in any order. Core refuses a source that is absent, or that has another width,

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from ._native_workspace import native_workspace
+from ._native_pipeline import _record
 from ._results import Experiment, open_experiment, open_workspace_experiment
 from ._run_result import Predictions
 
@@ -238,18 +239,28 @@ class WorkspaceSession:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def predict(self, X: Any, *, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None = None) -> dict[str, Any]:
+    def predict(
+        self, X: Any = None, *, sample_ids: Any = None, metadata: Mapping[str, Sequence[str]] | None = None, dataset: Any = None
+    ) -> dict[str, Any]:
         """Return points, target and sample order, provenance and any intervals.
 
-        `metadata` gives the text columns that a branch by metadata reads.
+        `metadata` gives the text columns that a branch by metadata reads. `dataset`, in place
+        of the others, has the rows with their sources, names and metadata. A model that reads
+        several sources or repetitions needs it.
         """
         if self.closed:
             raise RuntimeError("workspace session is closed")
         library = self._library or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
-        columns = {} if metadata is None else {"metadata": {name: list(metadata[name]) for name in metadata}}
+        if (X is None) == (dataset is None) or (dataset is not None and (sample_ids is not None or metadata is not None)):
+            raise ValueError("Give `dataset`, or `X` with `sample_ids` and `metadata`")
+        if dataset is not None:
+            rows = {"dataset": _record(dataset)}
+        else:
+            rows = {"x": X.tolist() if hasattr(X, "tolist") else X, "sample_ids": list(sample_ids)}
+            if metadata is not None:
+                rows["metadata"] = {name: list(metadata[name]) for name in metadata}
         answer = self._workspace._read(
-            "predict_matrix", run_id=self._run_id, x=X.tolist() if hasattr(X, "tolist") else X,
-            sample_ids=list(sample_ids), methods_library_path=library, host=self._host, **columns,
+            "predict_matrix", run_id=self._run_id, methods_library_path=library, host=self._host, **rows,
         )["result"]
         for text in answer["metadata"]["warnings"]:
             warnings.warn(text, stacklevel=2)

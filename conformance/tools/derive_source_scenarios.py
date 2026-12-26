@@ -38,8 +38,30 @@ def predict(blocks, chains, y, rows, new):
     return pls(np.hstack(train), y[rows], np.hstack(asked))
 
 
+def predict_present(blocks, chains, y, rows, new):
+    """As `predict`, when a row of NaN is a sample that the block lacks. The steps learn from the
+    other rows. The model reads 0 for this row, and after each block 1 for the rows that it has."""
+    has = lambda table: ~np.isnan(table[:, 0])
+
+    def whole(table, made):
+        out = np.zeros((len(table), made.shape[1] + 1))
+        out[has(table), :-1], out[has(table), -1] = made, 1.0
+        return out
+
+    train, asked = [], []
+    for block, chain, others in zip(blocks, chains, new, strict=True):
+        fit, query = block[rows][has(block[rows])], others[has(others)]
+        for step in chain:
+            fit, query = step(fit, fit), step(fit, query)
+        train.append(whole(block[rows], fit))
+        asked.append(whole(others, query))
+    return pls(np.hstack(train), y[rows], np.hstack(asked))
+
+
 class Case:
     """Declared folds, refit and replay."""
+
+    predict = staticmethod(predict)
 
     def __init__(self, ids, y, folds, parts, new_ids):
         self.ids, self.y, self.folds = np.array(ids), np.array(y, dtype=float), np.array(folds, dtype=object)
@@ -49,13 +71,13 @@ class Case:
         oof = {}
         for label in sorted(set(self.folds[self.train])):
             rows, held = (self.train[(self.folds[self.train] == label) == side] for side in (False, True))
-            values = predict(blocks, chains, self.y, rows, [block[held] for block in blocks])
+            values = self.predict(blocks, chains, self.y, rows, [block[held] for block in blocks])
             oof.update(zip(held, values, strict=True))
         values = np.array([oof[i] for i in self.train])
         return {
             "rmse": rmse(values - self.y[self.train]),
             "oof": dict(zip(self.ids[self.train].tolist(), values.tolist(), strict=True)),
-            "replay": predict(blocks, chains, self.y, self.train, new).tolist(),
+            "replay": self.predict(blocks, chains, self.y, self.train, new).tolist(),
         }
 
     def anchor(self, path, form, wrong):
@@ -116,6 +138,40 @@ def sources(data: Path, anchors: Path) -> None:
     case.anchor(anchors / "native.sources.named.json", (blocks, named, new), {"first_two_exchanged": turned, "no_step": plain})
     before = [[snv], [snv, msc], [snv]]
     case.anchor(anchors / "native.sources.step_before.json", (blocks, before, new), {"without_the_step_before": (blocks, [[], [msc], []], new), "without_the_branch": each})
+
+
+    # The second source lacks a third of the samples, and the third one a few others.
+    ids, lost = raw["sample_ids"], {1: range(1, 40, 3), 2: (4, 17, 30)}
+    asked = {1: (0,), 2: (1,)}
+    for part, rows, names in ((record, lost, ids), (query, asked, new_ids)):
+        dataset = part["dataset"]
+        part |= {"schema": "nirs4all.dataset.v2", "schema_version": 2}
+        dataset["source_alignment"] = "left"
+        named = {entry["name"]: entry for entry in dataset["sources"]}
+        for k, gone in rows.items():
+            entry = named[raw["sources"][k]["name"]]
+            absent = {names[i] for i in gone}
+            keep = [i for i, name in enumerate(entry["sample_ids"]) if name not in absent]
+            entry["sample_ids"] = [entry["sample_ids"][i] for i in keep]
+            entry["array"]["values"] = [entry["array"]["values"][i] for i in keep]
+            entry["array"]["shape"][0] = len(keep)
+    write(data / "dense_three_sources.missing_rows.json", record)
+    write(data / "dense_three_sources.missing_rows.query_record.json", query)
+
+    def without(tables, rows, value):
+        tables = [table.copy() for table in tables]
+        for k, gone in rows.items():
+            tables[k][list(gone)] = value
+        return tables
+
+    chains = [[snv, scale], [scale], [msc]]
+    partial = (without(blocks, lost, np.nan), chains, without(new, asked, np.nan))
+    means = [np.nanmean(table, axis=0) for table in partial[0]]
+    filled = [[np.where(np.isnan(table), mean, table) for table, mean in zip(part, means, strict=True)] for part in partial[::2]]
+    case.predict = predict_present
+    wrong = {"every_row_present": (blocks, chains, new), "mean_row": (filled[0], chains, filled[1])}
+    case.anchor(anchors / "native.sources.missing_rows.json", partial, wrong)
+    del case.predict
 
 
 def scan(x, r):

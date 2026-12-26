@@ -20,6 +20,7 @@ use dag_ml_core::{
 pub(super) type RowLabels = BTreeMap<String, BTreeMap<SampleId, Option<String>>>;
 
 /// What a feature set is in a branch that separates the rows.
+#[derive(Clone)]
 pub(super) enum RowUse {
     /// All the rows of the task, without marks.
     Every,
@@ -349,6 +350,13 @@ impl FeatureStore {
             let bound = self.0.row_labels.write();
             *bound.map_err(|_| lock_poisoned("row branch"))? = Arc::new(labels);
         }
+        Ok(())
+    }
+
+    /// Give the steps the facts of the rows of the next prediction.
+    pub(crate) fn bind_operands(&self, operands: MethodsOperandBindings) -> Result<()> {
+        let bound = self.0.operands.write();
+        *bound.map_err(|_| lock_poisoned("data operands"))? = operands;
         Ok(())
     }
 

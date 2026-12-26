@@ -276,10 +276,12 @@ workspace_operations! {
     },
     read "predict_matrix" => PredictMatrix {
         run_id: String,
-        x: Vec<Vec<f64>>,
-        sample_ids: Vec<String>,
+        x: Option<Vec<Vec<f64>>>,
+        sample_ids: Option<Vec<String>>,
         // The text columns that a branch by metadata reads.
         metadata: Option<Value>,
+        // In place of the three others: the rows with their sources and metadata.
+        dataset: Option<Value>,
     },
 }
 
@@ -1425,10 +1427,16 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             x,
             sample_ids,
             metadata,
+            dataset,
         } => {
             let entry = experiment::select_for_prediction(&db, &run_id)?;
             drop(db);
-            experiment::predict_matrix(root, &entry, library, x, sample_ids, metadata)?
+            let rows = match (dataset, x, sample_ids, metadata) {
+                (Some(dataset), None, None, None) => experiment::Rows::Dataset(dataset),
+                (None, Some(x), Some(ids), metadata) => experiment::Rows::Matrix(x, ids, metadata),
+                _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),
+            };
+            experiment::predict_matrix(root, &entry, library, rows)?
         }
         Predict {
             artifact_id,

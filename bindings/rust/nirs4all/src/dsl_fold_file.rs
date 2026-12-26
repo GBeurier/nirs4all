@@ -42,7 +42,9 @@ pub(super) fn fold_file(step: Option<&Value>) -> Result<Option<FileFolds>, Strin
         (_, Some(folds)) => {
             let folds = Vec::<ListedFold>::deserialize(folds);
             let folds = folds.map_err(|e| format!("the `folds` of `split`: {e}"))?;
-            Ok(Some(folds.into_iter().map(|one| (one.train, one.val)).collect()))
+            Ok(Some(
+                folds.into_iter().map(|one| (one.train, one.val)).collect(),
+            ))
         }
         _ => Ok(None),
     }

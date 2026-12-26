@@ -174,7 +174,10 @@ impl Points {
         run_id: &str,
     ) -> Result<(Self, Value), String> {
         let config = &model["config"];
-        let answer = pipeline.answer(new_rows(config, dataset)?, run_id)?;
+        let signed = &pipeline.package().template.campaign.metadata;
+        let signed = signed.get("raw_source_schema").unwrap_or(&Value::Null);
+        let rows = new_rows(config, signed, dataset)?;
+        let answer = pipeline.answer(rows, run_id)?;
         let source = config["source_id"].as_str().unwrap_or_default();
         let scans = config["repetitions"].as_u64().map(|count| count as usize);
         let reshaped = match scans {

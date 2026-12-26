@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 type TargetCell = (f64, Option<String>);
 
 /// Whether the dataset has targets and does not say what they are.
-pub(super) fn is_undeclared(record: &Value) -> bool {
+pub(crate) fn is_undeclared(record: &Value) -> bool {
     let data = &record["dataset"];
     data["task_type"].is_null() && !data["y"].is_null()
 }
@@ -196,20 +196,30 @@ pub(super) fn decide(
             _ => None,
         }
     };
-    let mut target = Target::read(record)?;
-    let reading = target.reading();
     let chosen = match cut {
         true => RecipeTask {
             task: TrainingTask::Regression,
             nearest_class: false,
         },
-        false => recipe.task(controllers, &task_of, reading)?,
+        false => recipe.task(controllers, &task_of, Target::read(record)?.reading())?,
     };
-    if chosen.task == TrainingTask::Regression {
+    write_task(record, chosen.task, warnings)?;
+    Ok(chosen)
+}
+
+/// Write `task` in a dataset that declares none, with the target that this task learns.
+pub(crate) fn write_task(
+    record: &mut Value,
+    task: TrainingTask,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    let mut target = Target::read(record)?;
+    let reading = target.reading();
+    if task == TrainingTask::Regression {
         target.numbers(warnings)?;
         target.write(record, "float64", |(number, _)| json!(number));
         record["dataset"]["task_type"] = "regression".into();
-        return Ok(chosen);
+        return Ok(());
     }
     let cells = || target.columns.iter().flatten();
     if cells().any(|(_, text)| text.is_some()) {
@@ -233,7 +243,7 @@ pub(super) fn decide(
         return Err("the model is a classifier, and the target has measured values, not classes. Cut the target at points that you write: {\"y_processing\": {\"class\": \"n4m:preprocessing.resampling.range_discretizer\", \"params\": {\"edges\": [10, 12]}}}, or use a regressor".into());
     }
     record["dataset"]["task_type"] = "classification".into();
-    Ok(chosen)
+    Ok(())
 }
 
 #[cfg(test)]

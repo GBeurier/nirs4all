@@ -27,7 +27,7 @@ fn source(data: &Value, name: &str, columns: std::ops::Range<usize>, rows: &[usi
 }
 
 /// Three columns in `swir`, then four in `nir`, with the rows in another order.
-fn two() -> Value {
+pub(super) fn two() -> Value {
     let mut data = data();
     let turned = (0..12).map(|i| (i * 5 + 2) % 12).collect::<Vec<_>>();
     let sources = json!([
@@ -446,4 +446,104 @@ fn an_explanation_reads_each_source() {
     let ends = grouped["groups"].as_array().unwrap().iter();
     let ends = Vec::from_iter(ends.map(|group| group["feature_end"].as_u64().unwrap()));
     assert_eq!(ends, [3, 6, 7]);
+}
+
+/// `two`, without the rows `gone` of `nir`.
+pub(super) fn incomplete(gone: &[usize]) -> Value {
+    let mut data = two();
+    data["schema"] = json!("nirs4all.dataset.v2");
+    data["schema_version"] = json!(2);
+    data["dataset"]["source_alignment"] = json!("left");
+    let gone = gone
+        .iter()
+        .map(|i| data["dataset"]["sample_ids"][*i].clone());
+    let gone = gone.collect::<Vec<_>>();
+    let nir = &mut data["dataset"]["sources"][1];
+    let ids = nir["sample_ids"].as_array().unwrap().clone();
+    let keep = |list: &Value| {
+        let rows = list.as_array().unwrap().iter().zip(&ids);
+        let rows = rows.filter(|(_, id)| !gone.contains(id));
+        Value::from_iter(rows.map(|(row, _)| row.clone()))
+    };
+    let (kept, rows) = (keep(&nir["sample_ids"]), keep(&nir["array"]["values"]));
+    nir["array"]["shape"][0] = json!(ids.len() - gone.len());
+    (nir["sample_ids"], nir["array"]["values"]) = (kept, rows);
+    data
+}
+
+pub(super) fn filled() -> Value {
+    json!({"merge": {"sources": {"strategy": "concat", "missing_source_policy": "zero_with_indicator"}}})
+}
+
+/// The numbers of the steps on incomplete sources are those of the scenario
+/// `native.sources.missing_rows`.
+#[test]
+fn a_source_can_lack_samples() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = incomplete(&[1, 4]);
+    let scale = json!({"class": "n4m:preprocessing.scaling.standard_scale"});
+    let error = fit(json!([scale, ridge()]), &data).unwrap_err();
+    assert!(
+        error.contains(r#""nir" has no row for 2 sample(s)"#),
+        "{error}"
+    );
+    assert!(error.contains("missing_source_policy"), "{error}");
+
+    let views = json!({"concat_transform": [{"class": SNV}, scale]});
+    for steps in [
+        json!([scale, filled(), ridge()]),
+        json!([filled(), scale, ridge()]),
+        json!([views, filled(), ridge()]),
+        json!([{"branch": [[scale], [{"class": SNV}]]}, {"merge": "features"}, filled(), ridge()]),
+    ] {
+        let record = fit(steps.clone(), &data).unwrap_or_else(|error| panic!("{steps}: {error}"));
+        let warnings = record["package"]["warnings"].to_string();
+        let said = warnings.contains("has no row for 2 of 12 samples")
+            || record
+                .to_string()
+                .contains("has no row for 2 of 12 samples");
+        assert!(said, "{steps}");
+        // The hidden rows of new data change nothing, and a source can be absent from all of them.
+        let all = ask(&record, &incomplete(&(0..12).collect::<Vec<_>>())).unwrap();
+        let complete = ask(&record, &two()).unwrap();
+        let some = ask(&record, &data).unwrap();
+        for i in 0..12 {
+            let same = if [1, 4].contains(&i) { &all } else { &complete };
+            assert_eq!(some[i], same[i], "{steps}: {i}");
+        }
+    }
+
+    // Without another source, nothing is known of these samples.
+    let mut alone = data.clone();
+    let sources = alone["dataset"]["sources"].as_array_mut().unwrap();
+    sources.remove(0);
+    let error = fit(json!([scale, ridge()]), &alone).unwrap_err();
+    assert!(
+        error.contains(r#""nir" has no row for 2 sample(s)"#),
+        "{error}"
+    );
+    let error = fit(json!([scale, filled(), ridge()]), &alone).unwrap_err();
+    assert!(
+        error.contains("leave these samples or this source out"),
+        "{error}"
+    );
+
+    // Copies of a source that has every sample, and of one that has not.
+    let noise = json!({"sample_augmentation": {"transformers": [{"class": NOISE}], "count": 1}});
+    let steps = json!([noise, filled(), ridge()]);
+    assert!(fit(steps.clone(), &two()).is_ok());
+    let error = fit(steps, &data).unwrap_err();
+    assert!(
+        error.contains("the source `nir` alone, which lacks 2 sample(s)"),
+        "{error}"
+    );
+    // No training row of a fold has the source.
+    let error = fit(
+        json!([scale, filled(), ridge()]),
+        &incomplete(&(1..12).collect::<Vec<_>>()),
+    );
+    let error = error.unwrap_err();
+    assert!(error.contains("no training sample of the fold"), "{error}");
 }

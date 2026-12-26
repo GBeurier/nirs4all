@@ -107,12 +107,41 @@ impl Layout {
         layout
     }
 
+    /// The layout of the only source without its last column, which is its presence.
+    pub(super) fn without_presence(&self, width: usize) -> Self {
+        let mut layout = self.source(0, 0..width);
+        layout.derived_axis = self.derived_axis.clone();
+        layout.sources[0].presence = false;
+        layout.sources[0].columns = width;
+        layout
+    }
+
+    /// Put the presence of `before` back, after the columns of a step.
+    pub(super) fn add_presence(&mut self, before: &Self) {
+        let name = before.columns.as_ref().and_then(|columns| columns.last());
+        match (&mut self.columns, name) {
+            (Some(columns), Some(name)) => columns.push(name.clone()),
+            (columns, _) => *columns = None,
+        }
+        if let Some([.., last]) = self.blocks.as_deref_mut() {
+            *last += 1;
+        }
+        self.sources = before.sources.clone();
+        for source in &mut self.sources {
+            source.form = None;
+        }
+    }
+
     /// After a step on several sources, no column belongs to one of them.
-    fn stepped(&self) -> Self {
+    pub(super) fn stepped(&self) -> Self {
         let mut layout = self.clone();
         layout.sources.truncate(1);
         if self.sources.len() > 1 {
             layout.sources.clear();
+        }
+        // A step makes numbers.
+        for source in &mut layout.sources {
+            source.form = None;
         }
         layout
     }
@@ -349,6 +378,15 @@ impl Layout {
                     .and_then(|origin| table.get(origin))
             })
             .ok_or_else(|| invalid(format!("missing requested operand for sample {id}")))
+    }
+
+    /// The words of one column of a table, by sample.
+    pub(super) fn words(&self, name: &str, sample_ids: &[SampleId]) -> Vec<Option<&str>> {
+        let Some(column) = self.data.metadata.get(name) else {
+            return Vec::new();
+        };
+        let ids = sample_ids.iter();
+        ids.map(|id| self.get(column, id).ok()?.as_str()).collect()
     }
 
     fn metadata(&self, name: &str) -> Result<&BTreeMap<String, Value>> {
@@ -758,6 +796,7 @@ impl Layout {
                 .transpose()?,
             metadata: self.host_metadata(rows),
             axis: axis.ok().map(|(unit, values)| (unit.to_owned(), values)),
+            sources: Vec::new(),
         })
     }
 

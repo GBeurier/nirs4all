@@ -1,5 +1,7 @@
 //! The `.n4a` of a run of a DSL recipe: written from the record of the run, read back as
 //! that record, and trained again on new data.
+use std::borrow::Cow;
+
 use super::*;
 use crate::n4a::{write_n4a_owned, N4aMember, N4aMemberBytes, N4aMemberInput, N4aWriteRequest};
 use crate::n4a_native_package::read_native_package;
@@ -23,17 +25,6 @@ fn facets(record: &Value) -> ActionResult<(TrainingOutcome, ArtifactFacetExport)
         return Err(unsupported(
             "only the run of a DAG-ML recipe has this archive; n4a-produce writes the one of `steps` with `candidates`",
         ));
-    }
-    // A reader must know the sources, or the repetitions, to refuse other rows.
-    for (key, what) in [
-        ("sources", "several sources"),
-        ("repetitions", "repetitions"),
-    ] {
-        if !record["config"][key].is_null() {
-            return Err(unsupported(format!(
-                "the archive of a model that reads {what}"
-            )));
-        }
     }
     let package: PortablePredictorPackage = validate_pipeline(record).map_err(untrained)?;
     let outcome = TrainingOutcome::deserialize(&record["training_outcome"]).map_err(untrained)?;
@@ -193,16 +184,56 @@ fn kept_states(stored: &StoredTraining, graph: &GraphSpec) -> Result<UnscoredRet
     })
 }
 
-/// Fit the pipeline of the winner once on every new row, without folds and scores.
+/// The new rows with the sources of the model, by name and in its order.
+fn trained_sources<'a>(
+    stored: &StoredTraining,
+    value: &'a Value,
+) -> Result<Cow<'a, Value>, String> {
+    let config = stored.config();
+    let Some(trained) = config["sources"].as_array() else {
+        return Ok(Cow::Borrowed(value));
+    };
+    let given = value["dataset"]["sources"].as_array();
+    let given = given.ok_or("the dataset has no source")?;
+    if let Some(count) = config["repetitions"].as_u64() {
+        // The names of the trained sources are those of the repetitions.
+        let sources = trained.len() / count as usize;
+        if !stored.source_id.is_empty() || given.len() == sources {
+            return Ok(Cow::Borrowed(value));
+        }
+        return Err(format!(
+            "the model reads the repetitions of {sources} source(s), and the dataset has {}: give the same sources",
+            given.len()
+        ));
+    }
+    let names = |sources: &[Value]| Vec::from_iter(sources.iter().map(|s| s["name"].clone()));
+    if names(given) == names(trained) {
+        return Ok(Cow::Borrowed(value));
+    }
+    let kept = names(trained).into_iter().map(|name| {
+        let source = given.iter().find(|source| source["name"] == name);
+        source.cloned().ok_or_else(|| {
+            format!("the model reads the source {name}, and the dataset has none with this name")
+        })
+    });
+    let kept = kept.collect::<Result<Vec<_>, _>>()?;
+    let mut value = value.clone();
+    value["dataset"]["sources"] = json!(kept);
+    Ok(Cow::Owned(value))
+}
+
+/// Fit the pipeline of the winner once on every new row, without folds and scores. `rows`
+/// are those of `value` with the sources of the model.
 fn refit(
     stored: &StoredTraining,
     recipe: &Value,
     value: &Value,
+    rows: &Value,
     request: &NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
     let new_model = match &request.mode {
         RetrainMode::Transfer { new_model } => {
-            stored.check_same_bands(&normalized_record(value)?)?;
+            stored.check_same_bands(&normalized_record(rows)?)?;
             new_model.as_ref()
         }
         RetrainMode::Full => None,
@@ -214,7 +245,7 @@ fn refit(
         false => Ok(UnscoredRetrain::default()),
     };
     let fit = fit_dsl_pipeline(
-        &json!({"dataset": value, "pipeline": recipe}),
+        &json!({"dataset": rows, "pipeline": recipe}),
         &stored.source_id,
         request.runtime.library,
         request.run_id,
@@ -251,15 +282,16 @@ pub(super) fn retrain(
     };
     let value = decode_record(request.record, request.memory_budget)?;
     normalized_record(&value)?;
+    let rows = trained_sources(stored, &value).map_err(NativeActionError::Record)?;
     configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
     if !matches!(
         (&stored.fit, &request.mode),
         (StoredFit::Scored(_), RetrainMode::Full)
     ) {
-        return refit(stored, recipe, &value, &request);
+        return refit(stored, recipe, &value, &rows, &request);
     }
     let run = run_pipeline(
-        &json!({"dataset": value, "pipeline": recipe}),
+        &json!({"dataset": rows, "pipeline": recipe}),
         &stored.source_id,
         request.runtime.library,
         request.run_id,

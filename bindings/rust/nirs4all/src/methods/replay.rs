@@ -11,8 +11,8 @@ use std::sync::Arc;
 use crate::methods::{
     methods_native_controller_ids, register_methods, register_methods_for_graph,
     validate_methods_bundle_controls, FeatureStore, MethodsDatasetOperands,
-    MethodsNativeRegressionController, MethodsOperandBindings, MethodsRuntime, JOINED_SOURCES,
-    METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER,
+    MethodsNativeRegressionController, MethodsOperandBindings, MethodsRuntime, SourceColumns,
+    SourceForm, METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER,
     METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
 };
 use dag_ml_core::data::{
@@ -29,7 +29,9 @@ use dag_ml_core::runtime::{
 };
 use dag_ml_core::training::{LoadedPredictor, PortablePredictorPackage};
 use dag_ml_core::training_runtime::PortableRefitPackageV3;
-use dag_ml_core::{ControllerId, DagMlError, HandleRef, Phase, Result, RunId, SampleId};
+use dag_ml_core::{
+    ControllerId, DagMlError, HandleRef, Phase, Result, RunId, SampleId, SampleRelationSet,
+};
 
 /// Complete, callback-free input for one durable Package V2 Methods replay.
 ///
@@ -76,6 +78,8 @@ pub struct MethodsPortableRefitReplayInputV3<'a> {
 pub(crate) struct MethodsPredictor {
     opened: OpenPredictor<Arc<LoadedPredictor<HandleRef>>, Arc<RuntimeControllerRegistry>>,
     store: FeatureStore,
+    /// The sources that the model reads. Empty for one row of numbers.
+    sources: Vec<SourceColumns>,
     /// What the host says of the states that it loads.
     warnings: Vec<String>,
 }
@@ -124,19 +128,11 @@ impl MethodsPredictor {
         controllers.register(Box::new(MethodsNativeRegressionController::browser_replay(
             runtime.clone(),
         )))?;
-        let mut operands = MethodsOperandBindings::new();
-        if let Some(sources) = package.template.campaign.metadata.get(JOINED_SOURCES) {
-            let data = Arc::new(MethodsDatasetOperands {
-                sources: serde_json::from_value(sources.clone())?,
-                ..MethodsDatasetOperands::default()
-            });
-            let requirements = &package.execution_bundle.data_requirements;
-            operands.extend(requirements.iter().map(|r| (r.key(), data.clone())));
-        }
+        let sources = SourceColumns::signed(&package.template.campaign.metadata)?;
         let store = register_methods_for_graph(
             &mut controllers,
             runtime,
-            operands,
+            MethodsOperandBindings::new(),
             Some(&package.effective_plan.graph_plan.graph),
         )?;
         let opened = OpenPredictor::open(
@@ -148,6 +144,7 @@ impl MethodsPredictor {
         Ok(Self {
             opened,
             store,
+            sources,
             warnings: warnings.into_iter().collect(),
         })
     }
@@ -178,6 +175,8 @@ impl MethodsPredictor {
         diagnostics: BTreeMap<String, serde_json::Value>,
     ) -> Result<TrainingReplayOutcome> {
         warnings.extend(self.warnings.iter().cloned());
+        warnings.sort();
+        warnings.dedup();
         self.on_rows(cohort, run_id, |opened, batch| {
             opened.replay(batch, outcome_id, warnings, diagnostics)
         })
@@ -193,13 +192,12 @@ impl MethodsPredictor {
         ) -> Result<T>,
     ) -> Result<T> {
         // The bindings of one recipe share one source, thus the same relations.
-        let mut rows = Vec::new();
-        for envelope in cohort.envelopes.values() {
-            let test = envelope.predict_cohort.as_ref();
-            let relations = test.map(|test| &test.relations);
-            rows.extend(relations.or(envelope.coordinator_relations.as_ref()));
+        let rows = cohort.envelopes.values().filter_map(new_relations);
+        self.store.bind_rows(&rows.collect::<Vec<_>>())?;
+        if !self.sources.is_empty() {
+            let operands = source_operands(&self.sources, &cohort.envelopes)?;
+            self.store.bind_operands(operands)?;
         }
-        self.store.bind_rows(&rows)?;
         let provider = MethodsPortableReplayProvider::new(cohort.envelopes.clone(), cohort.inputs)?;
         let batch = PredictorBatch {
             request: &cohort.request,
@@ -243,6 +241,38 @@ pub fn execute_loaded_methods_predictor_replay(
     )?;
     predictor.opened.close()?;
     Ok(outcome)
+}
+
+/// The relations of the rows that an envelope brings to a prediction.
+pub(crate) fn new_relations(envelope: &ExternalDataPlanEnvelope) -> Option<&SampleRelationSet> {
+    let new = envelope.predict_cohort.as_ref();
+    let new = new.map(|new| &new.relations);
+    new.or(envelope.coordinator_relations.as_ref())
+}
+
+/// The columns of each source, for each input, with the words of its tables. Empty for
+/// one row of numbers.
+pub(crate) fn source_operands(
+    sources: &[SourceColumns],
+    envelopes: &BTreeMap<String, ExternalDataPlanEnvelope>,
+) -> Result<MethodsOperandBindings> {
+    if sources.is_empty() {
+        return Ok(MethodsOperandBindings::new());
+    }
+    let table = |source: &SourceColumns| matches!(source.form, Some(SourceForm::Table(_)));
+    let table = sources.iter().any(table);
+    let bind = |(key, envelope): (&String, &ExternalDataPlanEnvelope)| {
+        let mut data = MethodsDatasetOperands {
+            sources: sources.to_vec(),
+            ..MethodsDatasetOperands::default()
+        };
+        // The words of the new rows.
+        if let Some(rows) = new_relations(envelope).filter(|_| table) {
+            data.prepare(rows)?;
+        }
+        Ok((key.clone(), std::sync::Arc::new(data)))
+    };
+    envelopes.iter().map(bind).collect()
 }
 
 /// Execute one Methods-only Package V3 full-refit PREDICT replay.
