@@ -109,7 +109,7 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
     """
     options = {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
                "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
-               "unit": unit, "group_by": list(group_by), "classes": _column(classes),
+               "unit": unit, "group_by": [group_by] if isinstance(group_by, str) else list(group_by), "classes": _column(classes),
                "training_ids": _column(training_ids), "training_unit_ids": _column(training_unit_ids)}
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups,
                  origin_ids=origin_ids, augmented=augmented)

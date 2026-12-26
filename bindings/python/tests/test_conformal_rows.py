@@ -31,7 +31,7 @@ def test_arrays_of_repeated_scans():
 def test_groups_and_named_units():
     calibration = core.calibrate_predictions(
         MEASURED, PREDICTED, SCANS, coverages=[0.5], unit="plot", unit_ids=["p", "p", "q", "q", "r", "r"],
-        group_by=["year"], groups={"year": np.array([1, 1, 1, 1, 1, 1])}, training_ids=[], training_unit_ids=[])
+        group_by="year", groups={"year": np.array([1, 1, 1, 1, 1, 1])}, training_ids=[], training_unit_ids=[])
     result = core.apply_calibration(calibration, [0.0], ["d"], unit_ids=["s"], groups={"year": [1.0]})
     assert result["results"][0]["cells"][0][0]["upper"] == 4.0
 
