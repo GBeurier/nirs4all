@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import * as core from 'nirs4all';
+import { batteryRuntime } from './node-battery-runtime.mjs';
 
 const read = async (name) => JSON.parse(await readFile(new URL(`../../../conformance/functions/${name}.json`, import.meta.url), 'utf8'));
 const [cases, train, calibration, fresh, wide] = await Promise.all(['cases', 'train', 'calibration', 'new', 'wide'].map(read));
@@ -138,4 +139,51 @@ test('a recipe gives its variants, and its language its words', native, async ()
   assert.deepEqual((await core.expandRecipe(cases.expand)).variants.map(({ value }) => value), wanted.expanded);
   const words = (await core.recipeKeywords()).map(({ name }) => name);
   for (const word of ['pipeline', '_or_', 'finetune_params']) assert.ok(words.includes(word));
+});
+
+test('the same functions run on a page, which refuses what needs a folder or a program', {
+  skip: !(process.env.NIRS4ALL_METHODS_JS && process.env.NIRS4ALL_IO_JS) && 'the Methods and IO packages are required',
+}, async (t) => {
+  quiet(t);
+  const page = await batteryRuntime();
+  const all = await core.runPipelines([{ dataset: train }], [cases.recipes.search, cases.recipes.failing], page);
+  assert.deepEqual(all.failed.map(({ pipeline, dataset }) => [pipeline, dataset]), [[1, 0]]);
+  const rows = await core.pipelineResults(all);
+  close(rows.map((row) => row.rank_score), wanted.top.map((row) => row.rank_score));
+  assert.deepEqual(rows[0].params, wanted.top[0].params);
+  assert.deepEqual((await core.pipelineResults(all, 'notes')).notices, wanted.notices);
+  const best = await core.pipelineModel(all, rows[0]), archive = await best.toBytes();
+  assert.ok(best instanceof core.BrowserNativePipeline);
+  assert.equal(best.run.random_state.seed, wanted.seed);
+  const loaded = await core.loadModel(archive, page);
+  const other = structuredClone(fresh);
+  other.dataset.partitions.values.fill('predict');
+  other.dataset.y = null; other.dataset.target_names = [];
+  if (other.dataset.target_mask) other.dataset.target_mask = null;
+  for (const model of [best, loaded]) close(values(await model.predict(other, page)), wanted.predict.best);
+
+  const moved = await core.transfer(best, calibration, page);
+  close(values(await moved.predict(fresh)), wanted.transfer);
+  const stored = await core.loadModel((await core.transfer(archive, calibration, { ...page, newModel: cases.new_model })).toBytes(), page);
+  close(values(await stored.predict(X, { sampleIds })), wanted.transfer_new_model);
+  close(values(await (await moved.retrain(train)).predict(fresh)), wanted.retrain_fit);
+  assert.equal(await core.trainedOn(best, train), true);
+  assert.deepEqual(await core.trainingColumns(wide, best), wanted.columns_from_zero);
+
+  const made = await core.calibratePipeline(best, calibration, { ...page, coverages: 0.8, groupBy: 'site' });
+  for (const [site, radius] of Object.entries(wanted.calibrate.radii)) close(made.calibrators[0][site].radii[0].value, radius);
+  const level = (await core.predictIntervals(archive, fresh, made, page)).results[0];
+  close(level.cells.map(([cell]) => cell.lower), wanted.intervals.cells.map(([cell]) => cell.lower));
+  const { mode, slice_by: sliceBy } = wanted.robustness.options;
+  const report = await core.pipelineRobustness(best, fresh, cases.scenarios, { ...page, mode, sliceBy });
+  close(report.scenarios.map(rmse), wanted.robustness.scenarios);
+  const changed = await core.changeSpectra([fresh, calibration], cases.scenarios[1], page);
+  close(changed.map(({ dataset }) => dataset.sources[0].array.values), wanted.changed);
+  assert.deepEqual((await core.expandRecipe(cases.expand, page)).variants.map(({ value }) => value), wanted.expanded);
+  assert.ok((await core.recipeKeywords(page)).some(({ name }) => name === '_or_'));
+
+  await assert.rejects(core.pipelineExplain(best, X, { ...page, sampleIds }), /a page does not explain the model of a recipe/);
+  await assert.rejects(core.pipelineSave(best, 'saved'), /no folder/);
+  await assert.rejects(core.loadModel('model.n4a', page), /from its bytes/);
+  await assert.rejects(core.runPipelines([{ dataset: train }], [cases.recipes.search], { ...page, nJobs: 2 }), /nJobs/);
 });

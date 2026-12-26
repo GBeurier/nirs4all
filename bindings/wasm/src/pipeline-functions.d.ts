@@ -1,5 +1,9 @@
+// These functions run in the program of Core on Node.js. On a page, for a model that a page trained,
+// or with the loaded `methods`, they run in the WebAssembly engine, and give `BrowserNativePipeline`
+// models. A page reads a `.n4a` file from its bytes. It refuses what needs a folder or processes, and
+// `pipelineExplain`, with the reason.
 import type { DslTrainingRecipe, ExplainOptions, NativePipeline, NativePipelineOptions } from './native-pipeline.js';
-import type { BrowserOperands, PipelineAggregate, PipelineFold } from './browser-native-pipeline.js';
+import type { BrowserNativePipeline, BrowserOperands, PipelineAggregate, PipelineFold } from './browser-native-pipeline.js';
 
 /** The path or the bytes of a `.n4a` file. */
 export type ModelFile = string | Uint8Array;
@@ -38,14 +42,15 @@ export interface ResultRequest {
   n?: number; metric?: string; partition?: string; scope?: 'cv' | 'folds' | 'refit'; group_by?: string | string[];
   ascending?: boolean; aggregate?: string; arrays?: boolean; filters?: Record<string, unknown>; naming?: string;
 }
-type Results = NativePipeline | PipelineRuns;
+type Model = NativePipeline | BrowserNativePipeline;
+type Results = Model | PipelineRuns;
 /** Read the scored rows: the best ones by the validation score (`top`), or those with the values of `filters` (`query`). */
 export function pipelineResults(object: Results, name?: 'top' | 'query', request?: ResultRequest): Promise<ResultRow[]>;
 /** `best` is the selected model, `report` the table of the models, `models` the best row of each model name, `notes` the
  * warnings, the notices and the failed recipes, `validate` the scores that are not numbers. */
 export function pipelineResults(object: Results, name: 'best' | 'report' | 'models' | 'notes' | 'validate', request?: ResultRequest): Promise<any>;
 /** The final model of the pipeline that a row names, or one of `runIds`. Without it, the run of the best model. */
-export function pipelineModel(object: Results, row?: string | { run_id?: string; variant_id?: string; model_id?: string; model_name?: string }): Promise<NativePipeline>;
+export function pipelineModel<T extends Results>(object: T, row?: string | { run_id?: string; variant_id?: string; model_id?: string; model_name?: string }): Promise<T extends Model ? T : NativePipeline>;
 /** Save the results and the model of a run as an experiment, which a workspace imports. */
 export function pipelineSave(model: NativePipeline, directory: string): Promise<Record<string, unknown>>;
 /** SHAP values of the predictions, in a `nirs4all.explanation.v1` record. */
@@ -63,11 +68,11 @@ export class FittedModel {
   retrain(dataset: unknown, options?: NativePipelineOptions): Promise<FittedModel>;
 }
 /** Read the `.n4a` file of a run or of one fit. `null` when another part of the ecosystem wrote it. */
-export function loadModel(file: ModelFile, options?: NativePipelineOptions): Promise<NativePipeline | FittedModel | null>;
+export function loadModel(file: ModelFile, options?: NativePipelineOptions): Promise<Model | FittedModel | null>;
 /** Keep the fitted steps of a model and fit its last model once on `dataset`, or `newModel` in its place. */
 export function transfer(model: Results | FittedModel | ModelFile, dataset: unknown, options?: NativePipelineOptions & { newModel?: RecipeStep }): Promise<FittedModel>;
 /** Whether a run trained on `dataset`: the same samples, names, values and partitions. */
-export function trainedOn(model: NativePipeline, dataset: unknown): Promise<boolean>;
+export function trainedOn(model: Model, dataset: unknown): Promise<boolean>;
 /** The columns of each source of `data`, from 0, that hold the bands of a training, in its order. A missing band is refused. */
 export function trainingColumns(data: unknown, trained: unknown, options?: NativePipelineOptions): Promise<number[][]>;
 /** The recipes that the generators of `recipe` stand for, without a run. `start` and `stop` are places from 0, the last one left out. */

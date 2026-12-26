@@ -1,7 +1,8 @@
 classdef NativePipeline
     %NATIVEPIPELINE Native DAG CV/OOF/refit over a live Methods catalog recipe.
-    %   RUN has the warnings, the notices, the seeds and the searches. pipelineResults reads
-    %   the scored rows.
+    %   RUN has the warnings, the notices, the seeds, the searches and, in
+    %   operators, the library and the version that ran each step of another language.
+    %   pipelineResults reads the scored rows.
     properties (SetAccess=private)
         nativeJson
         config

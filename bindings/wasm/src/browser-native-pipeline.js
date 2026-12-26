@@ -11,14 +11,31 @@ const models = new WeakMap();
 const formerOutcome = Symbol('retrain_of');
 const ioPeer = (options) => options.io ?? import('@nirs4all/io-wasm/public-dataset');
 
-export async function executeBrowserMethods(operation, request, options) {
-  const [methods, native, adapter] = await Promise.all([
+async function methodsHost(native, options) {
+  const [methods, adapter] = await Promise.all([
     options.methods ?? loadMethodsWasm(),
-    loadArchiveV2Native(),
     options.estimatorAdapter ?? import('./methods/n4m_estimator_controller.mjs'),
   ]);
   if (options.methods) await methods.loadModule();
-  const host = adapter.N4mWasmEstimatorControllers.bindMethods(methods, native, options);
+  return adapter.N4mWasmEstimatorControllers.bindMethods(methods, native, options);
+}
+
+/** A command of the Core program, with the bytes of a `.n4a` file in place of its path. */
+export async function browserCommand(command, request, options, { library, archive, flags } = {}) {
+  const native = await loadArchiveV2Native();
+  if (command === 'recipe-expand') return { text: native.expand_recipe_json(request) };
+  if (command === 'recipe-keywords') return { text: native.recipe_keywords_json() };
+  for (const name of ['nJobs', 'checkpoint', 'workspace', 'resultsPath'])
+    if (options[name] !== undefined) throw new TypeError(`A page has no processes and no files for ${name}`);
+  const host = library ? await methodsHost(native, options) : undefined;
+  const [text, made] = native.browser_command(command, request, flags?.source_id ?? '',
+    options.runId ?? `run:${command}:${crypto.randomUUID()}`, archive, host);
+  return { text, archive: made };
+}
+
+export async function executeBrowserMethods(operation, request, options) {
+  const native = await loadArchiveV2Native();
+  const host = await methodsHost(native, options);
   return native.browser_methods_json(
     operation,
     request,
@@ -67,6 +84,10 @@ export class BrowserNativePipeline {
   get config() {
     return parseExact(models.get(this).fragments.config_json);
   }
+  /** The warnings, the notices, the seeds and the searches of the run. */
+  get run() {
+    return JSON.parse(models.get(this).text).results?.manifest.run;
+  }
   get outcome() {
     return parseExact(models.get(this).fragments.training_outcome_json);
   }
@@ -78,6 +99,10 @@ export class BrowserNativePipeline {
     const { text, refuse } = models.get(this);
     refuse?.();
     return text;
+  }
+  /** The bytes of the `.n4a` file, which every language reads, for a recipe in the DAG-ML DSL. */
+  async toBytes() {
+    return (await browserCommand('pipeline-archive', this.export(), {})).archive;
   }
   predict(value, options = {}) {
     return predictBrowserPipeline(this, value, options);

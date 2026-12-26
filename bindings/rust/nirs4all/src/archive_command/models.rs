@@ -1,7 +1,7 @@
 //! The commands on a model outside its run: the final model of a row, the `.n4a` file of a run
 //! or of one fit, its predictions, and its training on new rows.
 use super::*;
-use crate::n4a_owner_native::{predict_rows, retrain_model, ModelFile, ModelSource};
+use crate::n4a_owner_native::{predict_rows, retrain_request, ModelFile};
 use crate::read_run::final_model;
 
 /// The options of a command of this file.
@@ -57,17 +57,7 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
         let archive = archive.ok_or("model-predict reads the model of --archive")?;
         return emit_json(values, &predict_rows(&archive, &input, library, run_id)?);
     }
-    let source = match (&archive, input.get("model")) {
-        (Some(archive), None) => ModelSource::Archive(archive),
-        (None, Some(run)) => ModelSource::Run(run),
-        _ => return Err("give the model as --archive or in the input, and not both".into()),
-    };
-    let new_model = input.get("new_model").filter(|model| !model.is_null());
-    let new_model = new_model.map(Value::to_string);
-    let mode = input["mode"].as_str().ok_or("mode must be full or transfer")?;
-    let mode = RetrainMode::parse(mode, new_model.as_deref(), budget)?;
-    let rows = serde_json::to_vec(&input["dataset"])?;
-    let made = retrain_model(source, &rows, mode, library, run_id)?;
+    let made = retrain_request(archive.as_ref(), &input, library, run_id)?;
     let path = Path::new(required(values, "destination")?);
     crate::results::publish_archive(&made.container, path)?;
     for warning in &made.warnings {

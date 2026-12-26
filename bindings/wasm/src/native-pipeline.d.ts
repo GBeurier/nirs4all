@@ -22,7 +22,7 @@ export interface NativeStackRecipe extends BrowserStackRecipe {
   bases: (BrowserStackRecipe['bases'][number] & { role: 'regressor' })[];
 }
 export interface NativeStackRequest { stack: NativeStackRecipe; pipeline?: never; steps?: never; candidates?: never; }
-export interface NativePipelineOptions { cli?: string; methodsLibrary?: string; sourceId?: string; runId?: string; io?: unknown; }
+export interface NativePipelineOptions { cli?: string; methodsLibrary?: string; sourceId?: string; runId?: string; io?: unknown; methods?: unknown; }
 /** Without `method`, an affine pipeline is explained by its coefficients and another one by random orders of its columns. */
 export interface ExplainOptions {
   method?: 'auto' | 'linear' | 'permutation' | 'kernel' | 'exact';
@@ -40,7 +40,12 @@ export class NativePipeline {
   readonly config: Record<string, unknown>;
   readonly outcome: Record<string, unknown>;
   /** The warnings, the notices, the seeds and the searches of the run. */
-  readonly run: { warnings: string[]; notices: string[]; [name: string]: unknown } | undefined;
+  readonly run: {
+    warnings: string[]; notices: string[];
+    /** The library and the version that ran each step of a language. */
+    operators?: Record<string, { operator: string; library: string; version: string; program?: string }>;
+    [name: string]: unknown;
+  } | undefined;
   readonly options: NativePipelineOptions;
   toNativeJSON(): string;
   /** `metadata` gives the text columns that a branch by metadata reads. */

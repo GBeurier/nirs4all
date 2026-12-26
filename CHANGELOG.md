@@ -11,10 +11,20 @@
   `predictIntervals`, `pipelineRobustness`, `changeSpectra`, `robustnessReport`, `loadModel`,
   `transfer`, `trainedOn`, `trainingColumns`, `expandRecipe` and `recipeKeywords`. A model is written
   to and read from a `.n4a` file.
+- These JavaScript functions also run on a page, in the WebAssembly engine, with the bytes of a `.n4a` file in
+  place of its path. A page refuses `pipelineExplain`, `pipelineSave`, `workspace`, `checkpoint`, `nJobs` and
+  the calibration that a `.n4a` file holds, and says why.
+- `docs/SDK_API_PARITY.md` has a line for each of these functions. A test refuses a name that a language
+  does not export.
 - A calibration request can leave out its options: coverage 0.9, `marginal` targets, and `error` for a
   sample that is too small. Every language then has the values of Python.
 - A fitted model of one fit predicts a source of any name, and reads every row of a dataset as a new
   row. Only a source named `spectra` worked, and the rows had to be in the partition `predict`.
+- **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
+  order of your query, as every other language. They sorted them by sample name. The field
+  `point_predictions` of a calibrated prediction is removed: read `point_prediction.values`.
+- A model of the user in Octave or in a JavaScript module gives a warning when its code changed since
+  the training, as a Python one. An operator of R is in a package, whose version is recorded.
 - `run_pipelines` of Python reads the only source of a dataset without its name, as `run_pipeline`.
 - A recipe can name operators of several languages, as `python:sklearn.linear_model.Ridge` and
   `r:mixOmics::pls`, whatever the language that starts the run. Core starts the program that

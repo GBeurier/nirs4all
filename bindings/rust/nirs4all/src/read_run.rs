@@ -29,7 +29,13 @@ pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
             true => Vec::new(),
             false => list("warnings"),
         };
-        warnings.extend(rows[0]["warnings"].as_array().into_iter().flatten().cloned());
+        warnings.extend(
+            rows[0]["warnings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
         rows[0]["warnings"] = json!(warnings);
         rows[0]["failed"] = json!(list("failed"));
     }
@@ -62,7 +68,9 @@ pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String>
         return Ok((**run).clone());
     }
     let mut first = run.map_or(Value::Null, |run| (**run).clone());
-    let others = first.as_object_mut().and_then(|run| run.remove("other_refits"));
+    let others = first
+        .as_object_mut()
+        .and_then(|run| run.remove("other_refits"));
     let others = others.as_ref().and_then(Value::as_array);
     let mut models = std::iter::once(&first).chain(others.into_iter().flatten());
     let model = models.find(|model| {

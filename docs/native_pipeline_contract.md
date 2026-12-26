@@ -624,6 +624,7 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 | `{"name": "report"}` | The table of the models |
 | `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
 | `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
+| `{"name": "notes"}` | `warnings`, `notices` and `failed`, of the runs and of the request |
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
@@ -638,6 +639,10 @@ recipe has a splitter and another one uses the declared validation rows.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
+
+A request with `model`, the answer of `pipeline-run`, in place of `results` reads the runs that it
+holds, one or several. `notes` needs it. `pipeline-model` takes the same `model`, and a `row` of
+these answers, and gives the record of the model of that row. Without `row`, it is the best model.
 
 In Python:
 

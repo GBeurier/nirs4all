@@ -73,6 +73,33 @@ pub fn retrain_model(
     retrain_n4a_native(container, request)
 }
 
+/// [`retrain_model`] from a request with `dataset`, `mode`, `new_model` and, without an
+/// archive, `model`.
+pub fn retrain_request(
+    archive: Option<&OwnedN4a>,
+    request: &Value,
+    library: &Path,
+    run_id: &str,
+) -> ActionResult<NativeRetrained> {
+    let refused = |text: &str| NativeActionError::Record(text.into());
+    let source = match (archive, request.get("model")) {
+        (Some(archive), None) => ModelSource::Archive(archive),
+        (None, Some(run)) => ModelSource::Run(run),
+        _ => {
+            let text = "give the model as an archive or in the request, and not both";
+            return Err(refused(text));
+        }
+    };
+    let new_model = request.get("new_model").filter(|model| !model.is_null());
+    let new_model = new_model.map(Value::to_string);
+    let mode = request["mode"].as_str();
+    let mode = mode.ok_or_else(|| refused("mode must be full or transfer"))?;
+    let budget = N4aMemoryBudget::host_allocator();
+    let mode = RetrainMode::parse(mode, new_model.as_deref(), budget)?;
+    let rows = serde_json::to_vec(&request["dataset"]).map_err(FacetRefusal::from)?;
+    retrain_model(source, &rows, mode, library, run_id)
+}
+
 /// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a
 /// run. `rows` has the record `dataset`, whose rows are all read, or `x`, `sample_ids` and `metadata`.
 pub fn predict_rows(
@@ -88,7 +115,9 @@ pub fn predict_rows(
         (true, false) if fields.is_some_and(|fields| fields.len() == 1) => {
             // Every row is new, whatever its partition.
             let mut record = rows["dataset"].clone();
-            let count = record["dataset"]["sample_ids"].as_array().map_or(0, Vec::len);
+            let count = record["dataset"]["sample_ids"]
+                .as_array()
+                .map_or(0, Vec::len);
             record["dataset"]["partitions"] = predicted(count);
             record
         }
@@ -173,6 +202,9 @@ pub fn predict_model(
 }
 
 fn library_sha256(library: &Path) -> ActionResult<String> {
+    if cfg!(target_arch = "wasm32") {
+        return Ok(String::new()); // The page has loaded its module, which is no file.
+    }
     let bytes = std::fs::read(library);
     let bytes = bytes.map_err(|e| NativeActionError::Record(format!("{}: {e}", library.display())));
     Ok(sha256(&bytes?))

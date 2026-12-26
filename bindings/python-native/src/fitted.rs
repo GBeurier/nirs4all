@@ -2,9 +2,7 @@
 //! their predictions.
 use super::*;
 use dag_ml_core::StateBytes;
-use nirs4all::n4a_owner_native::{
-    host_model, predict_rows, retrain_model, ModelFile, ModelSource,
-};
+use nirs4all::n4a_owner_native::{host_model, predict_rows, retrain_model, ModelFile, ModelSource};
 use pyo3::pybacked::PyBackedBytes;
 
 fn refused(detail: impl std::fmt::Display) -> PyErr {

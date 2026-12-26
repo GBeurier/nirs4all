@@ -133,6 +133,7 @@ export class FittedModel {
     return warned(text);
   }
   async export(path) {
+    if (typeof process === 'undefined' || !process.versions?.node) throw new TypeError('A page has no folder to write in: use toBytes');
     const { writeFile } = await import('node:fs/promises');
     await writeFile(path, this.#archive);
     return path;
