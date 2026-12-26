@@ -64,10 +64,6 @@ class TestAggregationIntegration:
 
         dataset_config = DatasetConfigs(config)
 
-        # Verify the aggregate setting is stored
-        assert dataset_config._aggregates[0] == "sample_id"
-
-        # Get dataset and verify the setting propagates
         dataset = dataset_config.get_dataset_at(0)
         assert dataset.aggregate == "sample_id"
 
@@ -204,8 +200,7 @@ class TestAggregationIntegration:
 
         dataset_config = DatasetConfigs([config1, config2])
 
-        assert dataset_config._aggregates[0] == "sample_id"
-        assert dataset_config._aggregates[1] == "batch_id"
+        assert [dataset_config.get_dataset_at(index).aggregate for index in (0, 1)] == ["sample_id", "batch_id"]
 
 class TestRepetitionAutoAggregation:
     """Test that setting repetition= auto-enables aggregation."""

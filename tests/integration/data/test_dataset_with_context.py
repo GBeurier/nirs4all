@@ -73,7 +73,7 @@ class TestDatasetWithSelector:
         X_aug = np.random.rand(100, 50)
         aug_ids = dataset.augment_samples(
             X_aug,
-            ["raw", "noise"],
+            ["raw"],
             "aug_v1",
             {"partition": "train"},
             count=1
