@@ -9,6 +9,10 @@
   The choices are combined, and a notice gives the number of variants when it is large.
 - Rows with groups, repetitions, origins or independent units need no splitter. One model learns
   from all training rows, and candidates are compared on two folds that alternate over the groups.
+- A recipe can have two splitters before its models. The first one chooses the test rows, when the
+  dataset has none, and the second one makes the folds of the others. The only fold of a file
+  gives the test rows of a recipe without choices. See "Which rows validate" in the
+  [contract](docs/native_pipeline_contract.md).
 - `merge: mean` counts every model of its branches once. A branch can have several models and can
   `exclude` rows that its models do not learn from.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The

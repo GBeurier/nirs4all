@@ -24,6 +24,8 @@ pub(crate) mod dsl_search;
 pub(crate) mod dsl_sources;
 #[path = "dsl_task.rs"]
 pub(crate) mod dsl_task;
+#[path = "dsl_test_split.rs"]
+mod dsl_test_split;
 #[path = "dsl_transfer.rs"]
 mod dsl_transfer;
 #[path = "dsl_units.rs"]

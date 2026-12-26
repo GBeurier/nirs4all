@@ -80,7 +80,7 @@ fn rename(record: &mut Value, part: &str) {
 }
 
 /// Take the validation rows out of the record.
-fn leave_out(record: &mut Value) {
+pub(super) fn leave_out(record: &mut Value) {
     let kept = parts(record).map(|part| part != "val").collect::<Vec<_>>();
     let ids = record["dataset"]["sample_ids"].as_array();
     let left = ids.into_iter().flatten().zip(&kept);

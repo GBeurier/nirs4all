@@ -693,7 +693,7 @@ pub(crate) fn run_dsl_fields(
         Value::Null => dataset["dataset"]["name"].clone(),
         name => name.clone(),
     };
-    let run = || match fit_dsl_fields(dataset, recipe, source_id, library, run_id, None)? {
+    let run = || match fit_dsl_fields(dataset, recipe, source_id, library, run_id, Purpose::Run)? {
         DslFit::Scored(mut run) => {
             let recipe = run["config"]["pipeline"].clone();
             let facts = &mut run["results"]["manifest"]["run"];
@@ -702,7 +702,7 @@ pub(crate) fn run_dsl_fields(
             facts["completed_at"] = json!(crate::clock::now());
             Ok(*run)
         }
-        DslFit::Unscored(..) => unreachable!("only a retrain fits without folds"),
+        _ => unreachable!("the purpose is a run"),
     };
     #[cfg(target_arch = "wasm32")]
     let _ = name;
@@ -720,6 +720,17 @@ pub(crate) enum DslFit {
         Box<DslTrainingRecipe>,
         Vec<String>,
     ),
+    /// The folds of the splitter, before any model.
+    Split(dag_ml_core::FoldSet),
+}
+
+/// What the recipe is read for.
+#[derive(Clone, Copy)]
+enum Purpose<'a> {
+    Run,
+    Retrain(KeepSteps<'a>),
+    /// The folds of its splitter alone.
+    Split,
 }
 
 /// The states that a fit without folds loads, for the graph of its recipe.
@@ -735,7 +746,8 @@ pub(crate) fn fit_dsl_pipeline(
     keep: Option<KeepSteps<'_>>,
 ) -> Result<DslFit, RunError> {
     let (dataset, fields) = split_record(record)?;
-    fit_dsl_fields(dataset, fields, source_id, library, run_id, keep)
+    let purpose = keep.map_or(Purpose::Run, Purpose::Retrain);
+    fit_dsl_fields(dataset, fields, source_id, library, run_id, purpose)
 }
 
 /// Name the language and write the step of each operator of a recipe, and give those of the
@@ -780,7 +792,7 @@ fn fit_dsl_fields(
     source_id: &str,
     library: &Path,
     run_id: &str,
-    keep: Option<KeepSteps<'_>>,
+    purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
     let written = dataset;
     let mut manifest = methods_manifest(library)?;
@@ -810,6 +822,25 @@ fn fit_dsl_fields(
         &mut input.refit_scope,
         &mut warnings,
     )?;
+    let mut applied_steps = Vec::new();
+    let mut notices = Vec::new();
+    if let Some(step) = &needs.test_split {
+        applied_steps.push(step.clone());
+        if super::dsl_test_split::has_test_rows(&given) {
+            warnings.push(super::dsl_test_split::UNUSED.into());
+        } else {
+            let first = input.pipeline.clone().without_fold_split();
+            let mut recipe = recipe.clone();
+            recipe["pipeline"] = json!(first.map_err(|e| e.to_string())?);
+            let split = Purpose::Split;
+            let fit = fit_dsl_fields(&given, recipe, source_id, library, run_id, split)?;
+            let DslFit::Split(folds) = fit else {
+                unreachable!("the purpose is a split");
+            };
+            let told = super::dsl_test_split::hold_out(given.to_mut(), &folds)?;
+            notices.extend(told);
+        }
+    }
     let transfer = needs.transfer.as_ref();
     let transfer = transfer.map(|step| dsl_transfer::choose(step, &given, source_id, library));
     let transfer = transfer.transpose()?;
@@ -829,7 +860,7 @@ fn fit_dsl_fields(
         warnings.extend(transfer.warnings.clone());
     }
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
-    let fold_file = super::dsl_fold_file::fold_file(needs.split.as_ref())?;
+    let mut fold_file = super::dsl_fold_file::fold_file(needs.split.as_ref())?;
     let listed = match &fold_file {
         Some(folds) => super::dsl_fold_file::named_folds(folds, &given["dataset"], None)?,
         None => input.folds.clone().unwrap_or_default(),
@@ -837,6 +868,13 @@ fn fit_dsl_fields(
     if let Some(warning) = super::dsl_groups::separated_groups(&given, &listed, &groups) {
         groups_to_metadata(given.to_mut());
         warnings.push(warning);
+    }
+    applied_steps.extend(needs.split.iter().filter(|_| fold_file.is_some()).cloned());
+    let one = fold_file.as_ref().is_some_and(|folds| folds.len() == 1);
+    if one && !needs.compares && !super::dsl_test_split::has_test_rows(&given) {
+        let told = super::dsl_test_split::hold_out_listed(given.to_mut(), &listed[0])?;
+        notices.extend(told);
+        fold_file = None;
     }
     let tuning = input.pipeline.tuning.as_ref();
     let mut dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
@@ -876,8 +914,6 @@ fn fit_dsl_fields(
         as_written = Some(std::mem::replace(&mut input.pipeline.dsl, left));
         warnings.push("`y_processing` changes the unit of a target, and the classes of this target have none: the run leaves the step out".into());
     }
-    let mut applied_steps = Vec::new();
-    applied_steps.extend(needs.split.iter().filter(|_| fold_file.is_some()).cloned());
     if input.search_checkpoint.is_some() && tuning.is_none() {
         return Err(
             "`search_checkpoint` keeps the trials of `tuning`, and this recipe has none".into(),
@@ -908,7 +944,6 @@ fn fit_dsl_fields(
     for (id, reason) in excluded {
         unplaced.training.entry(id).or_insert(reason);
     }
-    let mut notices = Vec::new();
     let mut cut_points = None;
     if let Some((step, cut)) = &cut {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
@@ -1040,7 +1075,7 @@ fn fit_dsl_fields(
         operators = Operators::new(&catalog, &names, predicted.clone());
         request = compile(&mut operators, &provider, &facts, &targets)?;
     }
-    if keep.is_some() {
+    if let Purpose::Retrain(_) = purpose {
         provider = with_learned_rows(provider, &mut facts, Ok(request), library)?;
         operators = Operators::new(&catalog, &names, predicted);
         request = compile(&mut operators, &provider, &facts, &targets)?;
@@ -1152,7 +1187,7 @@ fn fit_dsl_fields(
     if let Some(session) = host::host_session() {
         let _ = session.run_seed.set((seed, needs.seeded));
     }
-    if let Some(keep) = keep {
+    if let Purpose::Retrain(keep) = purpose {
         request.campaign.split_invocation = None;
         let names = request.options.outputs[0].target_names.clone();
         let retrain = keep(&request.graph)?;
@@ -1162,6 +1197,11 @@ fn fit_dsl_fields(
         return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
     }
     split_rows(&mut request, &provider, library)?;
+    if let Purpose::Split = purpose {
+        let split = request.campaign.split_invocation;
+        let folds = split.and_then(|split| split.fold_set);
+        return Ok(DslFit::Split(folds.ok_or("the splitter makes no folds")?));
+    }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]

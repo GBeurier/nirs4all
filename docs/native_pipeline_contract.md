@@ -856,6 +856,20 @@ partition `val`. A DSL recipe can have a splitter. The first of these that a run
 2. The rows `val`. They are one fold, and the final model does not learn from them.
 3. The folds of the dataset.
 
+Without any of them, two folds alternate over the training rows. Rows of one group, sample, unit
+or origin stay in one fold, and a fold file or a splitter must keep them together too.
+
+A recipe can also choose the test rows of a dataset that has none:
+
+- With two splitters before its models. The first one must split once, as Kennard-Stone does, and
+  reads the spectra after the steps before it. The rows that it holds out are the test rows. The
+  second one makes the folds of the others.
+- With a file or a list of one fold, when the recipe has no choice to make. The validation rows of
+  this fold are the test rows. When the recipe has choices, they choose.
+
+These test rows reach no fit and no choice, and a notice gives their number. When the dataset has
+its own test rows, the first of two splitters is not used, and a warning says so.
+
 A warning gives the number of folds, and of rows `val`, that a run does not use. Each recipe of a
 run is read apart. A recipe with `steps` and `candidates` reads no row of the partition `val`.
 

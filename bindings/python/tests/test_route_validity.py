@@ -521,15 +521,15 @@ def test_group_splitters_keep_related_rows_together(method, relation):
     assert len(fold_sides(outcome)) == 3 and shared_units(outcome, ids, units) == 0
 
 
-def test_related_rows_without_folds_are_refused():
+def test_related_rows_without_folds_stay_together():
     x, y, ids, units = related_case()
     for relation in ("groups", "units", "origins"):
         related = [ids[2 * (i // 2)] for i in range(24)] if relation == "origins" else units
-        with pytest.raises(RuntimeError, match="leakage-safe fold_ids"):
-            core.run_pipeline(record(x, y, ids, **{relation: related}), RECIPE)
+        outcome = core.run_pipeline(record(x, y, ids, **{relation: related}), RECIPE).outcome
+        assert len(fold_sides(outcome)) == 2 and shared_units(outcome, ids, units) == 0
 
 
-@pytest.mark.parametrize("route", ["canonical", "splitter", "group splitter", "dense"])
+@pytest.mark.parametrize("route", ["splitter", "group splitter", "dense"])
 @pytest.mark.parametrize("relation", ["units", "origins"])
 def test_groups_do_not_hide_repeated_units(route, relation):
     """Every declared group is alone, so only the unit or origin joins the replicates."""
@@ -543,7 +543,7 @@ def test_groups_do_not_hide_repeated_units(route, relation):
         recipe["steps"].insert(0, {"method_id": "splitters.spxy_g_fold", "role": "splitter",
                                    "params": {"n_splits": 3}, "fit_inputs": {"groups": {"relations": True}}})
     crossing = f"leaks {'independent unit' if relation == 'units' else 'origin sample'} `u"
-    message = {"canonical": "leakage-safe fold_ids", "dense": "independent samples"}.get(route, crossing)
+    message = "independent samples" if route == "dense" else crossing
     with pytest.raises(RuntimeError, match=message):
         if route == "dense":
             core.run(data, components=[1, 2], preprocessing="raw")
