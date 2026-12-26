@@ -16,9 +16,4 @@ recipe:
   candidates:
     - {alpha: 1.0}
 expect:
-  outcome:
-    refused:
-      default: "invalid type: null, expected f64"
-      r: "X must be a non-empty finite numeric matrix"
-      octave: "Finite numeric matrix required"
-      browser: "Numeric dtype mismatch"
+  outcome: {refused: "1 of 2 rows have missing values (1 cells), and the step `preprocessing.scaling.standard_scale` needs a number in every cell"}

@@ -97,7 +97,8 @@ class Case:
         out = np.full(len(new), np.nan)
         for name in np.unique(new_sites):
             own, asked = rows[self.sites[rows] == name], new_sites == name
-            out[asked] = self.predict(features, model, own, new[asked], new_sites[asked])
+            if len(own):  # A site without a training row has no model, and its rows no prediction.
+                out[asked] = self.predict(features, model, own, new[asked], new_sites[asked])
         return out
 
     def residual(self, features, rows, new, new_sites):
@@ -124,10 +125,11 @@ class Case:
             rows, held = (self.train[(self.folds[self.train] == label) == side] for side in (False, True))
             oof.update(zip(held, fit(features, rows, self.x[held], self.sites[held]), strict=True))
         values = np.array([oof[i] for i in self.train])
+        found = np.isfinite(values)
         new = np.array(self.query["x"]), np.array(self.query["metadata"]["site"])
         return {
-            "rmse": rmse(values - self.y[self.train]),
-            "oof": dict(zip(self.ids[self.train].tolist(), values.tolist(), strict=True)),
+            "rmse": rmse((values - self.y[self.train])[found]),
+            "oof": dict(zip(self.ids[self.train][found].tolist(), values[found].tolist(), strict=True)),
             "replay": fit(features, self.train, *new).tolist(),
             "final": dict(zip(self.ids.tolist(), fit(features, self.train, self.x, self.sites).tolist(), strict=True)),
         }
@@ -213,12 +215,13 @@ def main() -> None:
         anchor(anchors / f"{name}.json", of, branch(steps, of), model, errors(steps, model, of))
     anchor(anchors / "native.branch.by_metadata.candidates.json", case, branch(same), ridge,
            errors(same, ridge), others=[(everywhere(snv), ridge)])
-    wrong = {
-        "steps_learn_from_all_rows": (lambda _, rows, new, __: scale(case.x[case.train], new), ridge, True),
-        "one_model_for_all_rows": (branch(same), ridge),
-        "no_step": (lambda _, __, new, ___: new, ridge, True),
-    }
-    anchor(anchors / "native.models.by_metadata.json", case, everywhere(scale), ridge, wrong, by_site=True)
+    for name, of in (("native.models.by_metadata", case), ("native.models.by_metadata.absent_in_fold", one_fold)):
+        wrong = {
+            "steps_learn_from_all_rows": (lambda _, rows, new, __: scale(case.x[case.train], new), ridge, True),
+            "one_model_for_all_rows": (branch(same, of), ridge),
+            "no_step": (lambda _, __, new, ___: new, ridge, True),
+        }
+        anchor(anchors / f"{name}.json", of, everywhere(scale), ridge, wrong, by_site=True)
     # The negative control: two rows with the label of the other must move the score.
     for features, model, by_site in ((lambda of: branch(same, of), pls, False), (lambda _: everywhere(scale), ridge, True)):
         moved = mistaken.run(features(mistaken), model, by_site)["rmse"]
