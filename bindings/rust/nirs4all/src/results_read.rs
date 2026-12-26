@@ -465,7 +465,8 @@ fn compare(ascending: bool, left: Option<f64>, right: Option<f64>) -> Ordering {
     }
 }
 
-/// The candidates of a scope. A model without a CV average has its only fold there.
+/// The candidates of a scope, without the variants that the run did not rank. A model without
+/// a CV average has its only fold there.
 fn candidates(
     view: &NativeResultsView,
     scope: RankScope,
@@ -504,7 +505,13 @@ fn selection_metric(view: &NativeResultsView) -> &str {
 /// validation, and not on the training rows of its folds.
 fn held_out(view: &NativeResultsView) -> bool {
     view.manifest["run"][HELD_OUT] == true
+    let unranked = view.score_set["failed_variants"].as_array();
+    let unranked = unranked.into_iter().flatten();
+    let unranked = unranked.filter_map(|variant| variant["variant_id"].as_str());
+    let unranked = unranked.collect::<BTreeSet<_>>();
+    let ranks = |row: &NativePredictionRow| !unranked.contains(row.variant_id.as_str());
 }
+        .filter(|row| ranks(row))
 
 /// What to tell when recipes with folds and recipes without them are ranked by scores of
 /// different rows.
@@ -528,6 +535,43 @@ fn other_rows(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<Str
         )
     })
 }
+/// The number of training rows that no fold of the run could predict.
+fn unpredicted(view: &NativeResultsView) -> u64 {
+    let rows = &view.manifest["run"][UNPREDICTED_ROWS];
+    rows.as_u64().unwrap_or_default()
+}
+
+/// Leave out the runs that have a score for fewer rows than another run on the same dataset,
+/// and name them.
+fn leave_unranked_out(
+    rows: &mut Vec<(&NativeResultsView, &NativePredictionRow)>,
+) -> Option<String> {
+    let mut least = BTreeMap::new();
+    for (view, row) in &*rows {
+        let count = least.entry(row.dataset.clone()).or_insert(u64::MAX);
+        *count = unpredicted(view).min(*count);
+    }
+    let mut named = BTreeSet::new();
+    rows.retain(|(view, row)| {
+        let count = unpredicted(view);
+        let ranked = count == least[&row.dataset];
+        if !ranked {
+            let recipe = view.manifest["run"]["pipeline"]
+                .as_str()
+                .unwrap_or_default();
+            let s = if count == 1 { "" } else { "s" };
+            named.insert(format!(
+                "`{recipe}` ({}) has no prediction for {count} training row{s} in \
+                 cross-validation: its score does not compare with those of the ranked recipes",
+                row.model_name
+            ));
+        }
+        ranked
+    });
+    let named = Vec::from_iter(named);
+    (!named.is_empty()).then(|| format!("Not ranked: {}", named.join("; ")))
+}
+
 
 /// The notice for runs on one dataset that were validated on other numbers of rows, as with
 /// declared validation rows in one recipe and folds in another.
@@ -586,6 +630,8 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         .ascending
         .or(direction.map(|objective| objective == MetricObjective::Minimize))
         .ok_or_else(|| format!("the metric `{asked}` has no direction; give `ascending`"))?;
+    let of_folds = ranking.partition == "val";
+    let warning = of_folds.then(|| leave_unranked_out(&mut rows)).flatten();
     let score = |row: &NativePredictionRow| row.scores.get(&ranking.partition)?.get(name)?.as_f64();
     if rows.iter().all(|(_, row)| score(row).is_none()) {
         let kind = known.and_then(|metric| metric.native_selection);
@@ -667,6 +713,9 @@ fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, Str
     let minimizes = |metric: &str| {
         let objective = describe_score_metric(metric).and_then(|metric| metric.objective);
         objective != Some(MetricObjective::Maximize)
+        if let Some(warning) = &warning {
+            value["rank_warning"] = json!(warning);
+        }
     };
     let place = |row: &Value| metrics.iter().position(|metric| row["metric"] == *metric);
     let score = |row: &Value| row["cv_score"].as_f64();

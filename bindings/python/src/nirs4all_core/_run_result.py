@@ -126,7 +126,8 @@ class Predictions:
         for the single folds, or `refit` for the refitted models. The direction comes
         from the metric. With `group_by`, `n` rows for each value of these fields.
         A ranking of errors over several datasets has a `rank_notice` in each row:
-        `group_by="dataset"` ranks inside each one.
+        `group_by="dataset"` ranks inside each one. A run that has a score for fewer rows
+        than another one on the same dataset is not ranked: `rank_warning` names it.
         `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
         makes these scores now: `True` joins the repetitions that the dataset declares, and a
         name joins the rows with one value in this metadata column. `repetition_method` is
@@ -360,7 +361,11 @@ class RunResult:
 
     @property
     def warnings(self) -> list[str]:
-        return self._failures + self._notes("warnings")
+        try:
+            unranked = self.cv_best.get("rank_warning")
+        except ValueError:  # `notices` says it: the recipes have different metrics, so none of them is the best.
+            unranked = None
+        return self._failures + self._notes("warnings") + ([unranked] if unranked else [])
 
     @property
     def notices(self) -> list[str]:

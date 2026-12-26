@@ -162,6 +162,47 @@ fn a_ranking_over_several_datasets_says_that_their_errors_differ() {
     }));
     // Inside each dataset the order means something.
     let inside = json!({"name": "top", "n": 1, "group_by": ["dataset"]});
+/// The model of a group that no fold can fit leaves the hard rows of the group out of the score.
+#[test]
+fn a_run_or_a_variant_scored_on_fewer_rows_is_not_ranked() {
+    let result = |recipe: &str, missing: Option<u64>, score: f64| {
+        let mut run = json!({"metric": "rmse", "pipeline": recipe});
+        if let Some(missing) = missing {
+            run["unpredicted_rows"] = json!(missing);
+        }
+        json!({"manifest": {"run": run}, "score_set": {}, "predictions": [average_row("Ridge", Some(score))]})
+    };
+    let groups = result("groups", Some(16), 0.2);
+    let both = json!([groups, result("plain", None, 1.9)]);
+    let ranked = ask(&both, json!({"name": "top"})).unwrap();
+    assert_eq!(ranked.len(), 1);
+    assert_eq!(ranked[0]["rank_score"], 1.9);
+    let warning = ranked[0]["rank_warning"].as_str().unwrap();
+    assert!(
+        warning.starts_with("Not ranked: `groups` (Ridge) has no prediction for 16 training rows"),
+        "{warning}"
+    );
+    assert!(ranked[0].get("rank_notice").is_none());
+    let best = ask(&both, json!({"name": "best"})).unwrap();
+    assert_eq!(best[0]["cv"]["rank_score"], 1.9);
+    // Alone, or beside a run that misses as many rows, it ranks.
+    let alike = json!([groups, result("others", Some(16), 0.1)]);
+    let ranked = ask(&alike, json!({"name": "top"})).unwrap();
+    assert_eq!(ranked.len(), 2);
+    assert!(ranked[0].get("rank_warning").is_none());
+
+    // Inside a run, the training said which variants it did not rank.
+    let mut run = result("choice", None, 0.2);
+    run["predictions"][0]["variant_id"] = json!("variant:groups");
+    let mut plain = average_row("Ridge", Some(1.9));
+    plain["variant_id"] = json!("variant:plain");
+    run["predictions"].as_array_mut().unwrap().push(plain);
+    run["score_set"] = json!({"failed_variants": [{"variant_id": "variant:groups"}]});
+    let ranked = ask(&run, json!({"name": "top"})).unwrap();
+    assert_eq!(ranked.len(), 1);
+    assert_eq!(ranked[0]["variant_id"], "variant:plain");
+}
+
     let inside = ask(&two, inside).unwrap();
     let names = inside
         .iter()

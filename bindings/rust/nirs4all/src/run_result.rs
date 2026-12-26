@@ -8,7 +8,7 @@ use dag_ml_core::{
     joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
     PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
-    GROUP_MODELS_METADATA_KEY,
+    GROUP_MODELS_METADATA_KEY, UNPREDICTED_ROWS,
 };
 use dag_ml_results::{
     NativePredictionRow, NativeResultsView, ScoreLink, ScoreLinks, ScorePurpose,
@@ -633,6 +633,9 @@ pub(crate) fn run_results(
         let axes = axes.collect::<BTreeMap<_, _>>().into_iter();
         let axes = axes.map(|(model, key)| {
             let tested = reports.keys().any(|k| scope(k) == model && tested(k));
+    if let Some(rows) = outcome.diagnostics.get(UNPREDICTED_ROWS) {
+        manifest["run"][UNPREDICTED_ROWS] = rows.clone();
+    }
             classes.axis(key, tested, facts.class_names)
         });
         manifest["classification_axes"] = axes.collect();
