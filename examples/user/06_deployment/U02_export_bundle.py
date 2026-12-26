@@ -92,7 +92,7 @@ result = nirs4all.run(
     workspace_path=workspace_path, save_artifacts=True, save_charts=False, verbose=0,
 )
 
-print(f"\nModel: {result.best_final['model_name']}")
+print(f"\nModel: {result.final['model_name']}")
 print(f"CV validation RMSE: {result.cv_best_score:.4f}")
 print(f"Held-out test RMSE (assessment only): {result.best_rmse:.4f}")
 
@@ -144,7 +144,7 @@ bundle_prediction = nirs4all.predict(model=bundle_path, data=prediction_dataset)
 print(f"Predictions generated: {len(bundle_prediction.y_pred)} samples")
 print(f"  First 5: {bundle_prediction.flatten()[:5]}")
 
-original_prediction = nirs4all.predict(model=result.best_final, data=prediction_dataset)
+original_prediction = nirs4all.predict(model=result.final, data=prediction_dataset)
 np.testing.assert_allclose(bundle_prediction.y_pred, original_prediction.y_pred, rtol=1e-5)
 print("Bundle predictions match the workspace refit")
 
@@ -205,7 +205,7 @@ model_zoo.mkdir(exist_ok=True)
 print("\nExporting three models ranked by CV validation:")
 ranked_models = sorted(candidates, key=lambda candidate: candidate.cv_best_score)
 for rank, candidate in enumerate(ranked_models, 1):
-    model_name = candidate.best_final["model_name"]
+    model_name = candidate.final["model_name"]
     bundle = candidate.export(model_zoo / f"rank_{rank}_{model_name.lower()}.n4a")
     print(f"  {rank}. {model_name} -> {bundle.name}")
     print(f"     CV validation RMSE: {candidate.cv_best_score:.4f}")

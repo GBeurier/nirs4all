@@ -69,7 +69,7 @@ best = result.best
 
 # Core identification
 print(f"Model: {best['model_name']}")
-print(f"Dataset: {best['dataset_name']}")
+print(f"Dataset: {best['dataset']}")
 print(f"Fold: {best['fold_id']}")
 print(f"Preprocessing: {best.get('preprocessings', 'none')}")
 
@@ -91,7 +91,7 @@ print(f"R²: {row['r2']:.4f}")
 |-------|-------------|
 | `model_name` | Name of the model (e.g., "PLSRegression") |
 | `model_classname` | Class name of the model |
-| `dataset_name` | Dataset name |
+| `dataset` | Dataset name |
 | `fold_id` | Fold number, `avg` or `w_avg` for the fold averages, `final` for the model fitted on all training samples |
 | `preprocessings` | Preprocessing steps applied |
 | `metric` | Primary metric name (e.g., 'rmse') |
@@ -150,7 +150,7 @@ for i, pred in enumerate(result.top(n=3, display_metrics=['rmse', 'r2']), 1):
 print("\n📦 Best prediction details:")
 best = result.best
 print(f"   Model: {best['model_name']}")
-print(f"   Dataset: {best['dataset_name']}")
+print(f"   Dataset: {best['dataset']}")
 print(f"   Fold: {best['fold_id']}")
 print(f"   Metric: {best['metric']}")
 

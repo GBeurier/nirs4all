@@ -102,7 +102,7 @@ result = nirs4all.run(
     verbose=0,
 )
 
-print(f"\nRefit model: {result.best_final['model_name']}")
+print(f"\nRefit model: {result.final['model_name']}")
 print(f"Held-out test RMSE: {result.best_rmse:.4f}")
 
 # =============================================================================

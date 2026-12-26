@@ -56,7 +56,7 @@ You can get the top N predictions **per group** using the `group_by` parameter:
 
 ```python
 # Top 3 per dataset
-top_per_ds = result.top(3, group_by="dataset_name")
+top_per_ds = result.top(3, group_by="dataset")
 for pred in top_per_ds:
     ds = pred["group_key"][0]
     print(f"{ds}: {pred.model_name} - {pred.get('val_score'):.4f}")
@@ -69,7 +69,7 @@ for group_key, preds in grouped.items():
         print(f"  {p.get('val_score'):.4f}")
 
 # Multi-column grouping
-top_combo = result.top(2, group_by=["dataset_name", "model_classname"])
+top_combo = result.top(2, group_by=["dataset", "model_name"])
 ```
 
 ### Filtering
@@ -88,7 +88,7 @@ val_preds = result.filter(partition="val")
 fold0_preds = result.filter(fold_id="0")
 
 # Filter by branch
-branch0_preds = result.filter(branch_id=0)
+snv_preds = result.filter(branch_name="snv")
 
 # Combine filters
 filtered = result.filter(
@@ -206,71 +206,29 @@ print(summary)
 
 ## Prediction Fields Reference
 
-The field names differ slightly between the two contexts:
-
-- **RunResult / Predictions** (in-memory buffer): uses `model_classname`, `id`, `config_name`
-- **WorkspaceStore** (database queries): uses `model_class`, `prediction_id`, `pipeline_id`
-
-The tables below show the **store** field names. When using `result.top()` or `result.filter()`, use the buffer field names (e.g., `model_classname` instead of `model_class`).
-
-### Identification
-
-| Store Field | Buffer Field | Type | Description |
-|-------------|-------------|------|-------------|
-| `prediction_id` | `id` | str | Unique identifier |
-| `pipeline_id` | `pipeline_uid` | str | Parent pipeline identifier |
-| `chain_id` | -- | str | Chain that produced this prediction |
-| `dataset_name` | `dataset_name` | str | Dataset name |
-| `model_name` | `model_name` | str | Short model name (e.g., `"PLSRegression"`) |
-| `model_class` | `model_classname` | str | Fully qualified class name |
-| `fold_id` | `fold_id` | str | Fold identifier (e.g., `"fold_0"`, `"avg"`) |
-| `partition` | `partition` | str | Data partition: `"train"`, `"val"`, or `"test"` |
-
-### Scores
+Each row of `result.top()`, `result.filter()` and `result.predictions` has these fields.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `val_score` | float | Validation score (primary ranking metric) |
-| `test_score` | float | Test score |
-| `train_score` | float | Training score |
-| `metric` | str | Metric name (e.g., `"rmse"`, `"r2"`) |
-| `scores` | dict | Nested dict of all metrics per partition |
-| `best_params` | dict | Hyperparameters selected by `finetune_params` for the final model, on its `final` rows. Empty on the rows of the folds and on the averaged rows |
+| `dataset`, `run_id`, `pipeline` | str | The dataset, the run and the recipe |
+| `variant_id`, `config_name` | str | The variant of the recipe |
+| `model_name`, `model_id` | str | The model, and its step in the recipe |
+| `branch_name` | str or None | The branch of the model |
+| `preprocessings` | str | The steps before the model, as `StandardScaler>PCA` |
+| `steps` | list of dict | The same steps with their parameters |
+| `fold_id` | str | The fold: its number, `avg`, `w_avg`, or `final` for the refitted model. The scores by sample end in `_agg` |
+| `partition` | str | `train`, `val` or `test` |
+| `metric` | str | The metric of the scores, as `rmse` |
+| `val_score`, `test_score`, `train_score` | float or None | The score of each partition |
+| `scores` | dict | All the metrics of each partition |
+| `task_type` | str | `regression` or `classification` |
+| `n_samples`, `n_features` | int | The rows of this partition, and the columns of the dataset |
+| `y_true`, `y_pred` | numpy array | The observed and the predicted values |
+| `y_proba` | numpy array | The class probabilities of a classifier. Their columns follow `class_names` |
+| `sample_indices` | list of int | The rows of the dataset |
 
-### Data Context
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `task_type` | str | `"regression"` or `"classification"` |
-| `n_samples` | int | Number of samples in this partition |
-| `n_features` | int | Number of features (wavelengths) |
-| `preprocessings` | str | Short preprocessing chain summary |
-
-### Branch and Exclusion
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `branch_id` | int or None | Branch index (0-based) |
-| `branch_name` | str or None | Human-readable branch name |
-| `exclusion_count` | int | Number of excluded samples |
-| `exclusion_rate` | float | Fraction of excluded samples (0.0 to 1.0) |
-
-### Timestamps
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `created_at` | datetime | When the prediction was recorded |
-
-### Arrays (loaded on demand)
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `y_true` | numpy array | Ground-truth values |
-| `y_pred` | numpy array | Predicted values |
-| `y_proba` | numpy array or None | Class probabilities (classification with one target) |
-| `sample_indices` | numpy array or None | Original dataset indices |
-| `metadata` | dict | Columns with one value per sample. `physical_sample_id` holds the ID of each row. If the entry has augmented rows, `origin_sample_id` holds the ID of the original sample. An original row has its own ID there |
-| `weights` | numpy array or None | Per-sample weights |
+`load_arrays=False` leaves the arrays out. The parameters that a search found are in
+`result.tuning_best_params` and `result.searches`.
 
 Test rows are in the order of your test data. The `val` and `train` rows of an
 `avg` or `w_avg` entry come fold by fold. Use `sample_indices` to compare them

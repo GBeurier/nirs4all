@@ -388,8 +388,8 @@ top5 = result.top(5, rank_metric="rmse")
 for row in top5:
     print(row["model_name"], row["test_score"], row.get("preprocessings"))
 
-top_per_dataset = result.top(3, rank_metric="rmse", group_by="dataset_name")
-top_per_combo = result.top(2, rank_metric="rmse", group_by=["dataset_name", "model_name"])
+top_per_dataset = result.top(3, rank_metric="rmse", group_by="dataset")
+top_per_combo = result.top(2, rank_metric="rmse", group_by=["dataset", "model_name"])
 
 pls_test_rows = result.filter(model_name="PLSRegression", partition="test")
 branch_rows = result.filter(branch_name="snv")

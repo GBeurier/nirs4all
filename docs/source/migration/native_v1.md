@@ -64,7 +64,7 @@ test measurement. A warning and the persisted `evaluation` metadata identify
 this alias. It supplies no independent evidence for model selection.
 
 For sequential checkpoints on either side of sample augmentation, the last
-declared model is the terminal output. `best_final`, `best` and the exported
+declared model is the terminal output. `final`, `best` and the exported
 predictor refer to that model. Earlier checkpoints keep their predictions
 and scores for inspection. Only the terminal fitted state is exported.
 The evaluation records `selection="declared_terminal"`, `ranked=False`,
@@ -72,7 +72,7 @@ The evaluation records `selection="declared_terminal"`, `ranked=False`,
 could change the exported model when only the test targets changed. This
 correction preserves each model's fit population and measurements.
 An independent batch without validation has no automatic winner. Inspect
-the individual `result.runs` and pass the desired child's `best_final`
+the individual `result.runs` and pass the desired child's `final`
 as `source` to `result.export`. Sorting displayed measurements with `top()`
 does not select a fitted state.
 Generator and HPO variants of this no-splitter profile remain under qualification.

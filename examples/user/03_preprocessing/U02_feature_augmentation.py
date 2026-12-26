@@ -246,7 +246,7 @@ best = result_search.best
 print("\n🏆 Best Preprocessing Chain:")
 print(f"   Chain: {best.get('preprocessings', 'N/A')}")
 print(f"   Model: {best.get('model_name', 'N/A')}")
-print(f"   Dataset: {best.get('dataset_name', 'N/A')}")
+print(f"   Dataset: {best.get('dataset', 'N/A')}")
 print(f"   Fold: {best.get('fold_id', 'N/A')}")
 
 # Get detailed metrics

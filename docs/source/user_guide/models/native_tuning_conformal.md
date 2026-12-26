@@ -183,15 +183,11 @@ The tuned run keeps the optimizer evidence on `RunResult` without pretending
 that development objective values are test scores:
 
 ```python
-print(result.tuning_id)
 print(result.tuning_best_params)
 print(result.tuning_best_value)
 
-tuning_result = result.tuning_result
-if tuning_result is not None:
-    print(tuning_result.optimizer)
-    print(tuning_result.n_trials)
-    tuning_result.save_summary("tuning-summary.json")
+(search,) = result.searches
+print(search["engine"], search["sampler"], len(search["trials"]))
 ```
 
 `TuningResult.summary_artifact()`, `to_summary_json()` and `save_summary()`

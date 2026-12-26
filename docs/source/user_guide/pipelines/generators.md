@@ -434,7 +434,7 @@ The best one is chosen among the 2 that worked. See `failed_variants` of the res
 The workspace keeps these variants with the status `failed` and their error.
 
 A search with `finetune_params` goes on in the same way after a trial that fails. This trial is in
-`result.tuning_results` with the state `"FAIL"` and its error in `trial.diagnostics["error"]`.
+`result.searches`, with its `status`.
 
 The run still stops:
 

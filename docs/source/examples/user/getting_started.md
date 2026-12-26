@@ -90,7 +90,7 @@ Each prediction returned by `result.top()` or `result.best` is a dictionary with
 for pred in result.top(n=3, display_metrics=['rmse', 'r2']):
     # Core identification
     print(f"Model: {pred['model_name']}")
-    print(f"Dataset: {pred['dataset_name']}")
+    print(f"Dataset: {pred['dataset']}")
     print(f"Fold: {pred['fold_id']}")
     print(f"Preprocessing: {pred.get('preprocessings', 'none')}")
 
@@ -113,7 +113,7 @@ for pred in result.top(n=3, display_metrics=['rmse', 'r2']):
 |-------|-------------|
 | `model_name` | Name of the model (e.g., "PLSRegression") |
 | `model_classname` | Class name of the model |
-| `dataset_name` | Dataset used for training |
+| `dataset` | Dataset used for training |
 | `fold_id` | Cross-validation fold index |
 | `preprocessings` | Preprocessing steps applied |
 | `train_score` | Training score (primary metric) |
