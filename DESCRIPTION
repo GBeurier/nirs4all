@@ -3,46 +3,27 @@ Type: Package
 Title: Composable Near-Infrared Spectroscopy Pipelines for R
 Version: 0.12.0
 Authors@R: c(person("Gregory", "Beurier", email = "gregory.beurier@cirad.fr", role = c("aut", "cre")), person("nirs4all", "contributors", role = "ctb"))
-Description: Provides an R-facing pipeline API for near-infrared spectroscopy.
-    Composes portable preprocessing (including local and robust normalization,
-    area normalization, detrending, train-fitted MSC and Savitzky-Golay filtering) and partial
-    least squares operations from 'n4m' with explicit R learner controllers,
-    including native sparse PLS-DA and group-sparse PLS, optional
-    'parsnip' and 'mlr3' regression and classification
-    adapters, 'ranger' probability-forest and optional 'xgboost' regression
-    and classification controllers, and
-    optional CPU 'torch' regression and classification controllers.
-    Offers
-    local fit, predict, portable 'n4m' model and bounded trained-pipeline
-    serialization, and a native
-    'dagml' cross-validation, fixed-candidate selection, refit and replay path
-    for single-node pipelines and optional sequential n4m transform nodes,
-    including fixed-candidate selection and parallel preprocessing branches
-    joined and composed with sequential preprocessing before a model.
-    Native-only n4m refit artifacts are detached into portable N4MM bytes in
-    the DAG bundle; other persisted refit models and transform states remain
-    R sidecars. Both can predict new R samples.
-    Optional 'nirs4allformats' datasets feed local and native paths with
-    numeric or categorical targets while preserving sample and spectral-axis
-    identities. Shared native dense-regression workflows provide out-of-fold
-    selection, resumable hyperparameter search, experiment result views,
-    held-out split conformal calibration and frozen robustness audits.
-    Complete native multimodal predictors preserve aligned raw source schemas
-    and portable fitted state.
+Description: Trains, compares and uses pipelines for near-infrared
+    spectroscopy. A recipe is a list of steps: the preprocessings, splitters
+    and models of 'n4m', and the models of R packages such as 'ranger',
+    'glmnet', 'xgboost', 'mlr3', 'parsnip', 'pls', 'mixOmics' and 'torch', or
+    your own R functions. The program 'nirs4all-core-archive' makes the folds,
+    chooses the best variant, trains the final model and computes the scores,
+    the prediction intervals, the robustness reports and the charts. The model
+    file predicts from R, Python, 'Octave' and JavaScript.
 License: CeCILL (== 2.1) | AGPL (>= 3)
 URL: https://github.com/GBeurier/nirs4all-r
 BugReports: https://github.com/GBeurier/nirs4all-r/issues
 Depends: R (>= 4.1)
-Imports: digest, jsonlite, n4m (>= 1.11.0), stats, tools, utils, yaml
-Suggests: bit64, dagml (>= 0.13.0), dagmldata (>= 0.4.0), glmnet, mixOmics, mlr3,
-    nirs4alldatasets, nirs4allformats (>= 0.6.0), nirs4allio (>= 0.8.0),
-    parsnip, pls, processx, prospectr, R6, ranger, recipes, rpart, testthat,
-    torch, xgboost
+Imports: digest, jsonlite, stats, tools, utils
+Suggests: bit64, glmnet, hardhat, mixOmics, mlr3, n4m (>= 1.11.0),
+    nirs4allformats (>= 0.6.0), nirs4allio (>= 0.8.0), parsnip, pls, processx,
+    prospectr, ranger, recipes, rpart, testthat (>= 3.0.0), torch, xgboost
+Config/testthat/edition: 3
 Additional_repositories: https://gbeurier.r-universe.dev
 Encoding: UTF-8
-SystemRequirements: nirs4all-core-archive (>= 0.11.0) for portable execution,
-    native workspace v1 and archive workflows. Native ZIP archive replay
-    (POSIX) also requires dag-ml-cli (>= 0.13.0). Optional SDK snapshot
-    access requires Python >= 3.11 with nirs4all-core >= 0.11.0 and the
-    full nirs4all SDK (>= 1.11.0).
+Roxygen: list(markdown = TRUE)
+SystemRequirements: nirs4all-core-archive (>= 0.11.0), the program of
+    nirs4all-core, and libn4m, the library of nirs4all-methods
 NeedsCompilation: no
+Config/roxygen2/version: 8.1.2

@@ -1,0 +1,147 @@
+# The one way to Core: its program reads a request in a file and writes its answer in another one.
+
+.nirs4all_cli <- function() {
+  name <- Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")
+  path <- if (file.exists(name)) normalizePath(name) else unname(Sys.which(name))
+  if (!nzchar(path))
+    stop("the program of Core, `", name, "`, is not there: set NIRS4ALL_CORE_CLI to its path", call. = FALSE)
+  path
+}
+
+.nirs4all_library <- function() {
+  path <- Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH"))
+  if (!nzchar(path)) stop("set N4M_LIBRARY_PATH to the library of nirs4all-methods, `libn4m`", call. = FALSE)
+  path
+}
+
+# Core runs the operators `r:package::name` of a recipe in a process of this R, with these
+# libraries. A program that the user chose stays.
+.nirs4all_with_own_r <- function(call) {
+  if (nzchar(Sys.getenv("NIRS4ALL_HOST_R"))) return(call)
+  libs <- Sys.getenv("R_LIBS", NA)
+  on.exit({
+    Sys.unsetenv("NIRS4ALL_HOST_R")
+    if (is.na(libs)) Sys.unsetenv("R_LIBS") else Sys.setenv(R_LIBS = libs)
+  })
+  Sys.setenv(NIRS4ALL_HOST_R = file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript"),
+             R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep))
+  call
+}
+
+.nirs4all_read_text <- function(path) paste(readLines(path, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+
+# `record` is the text of the request, or a list. The answer keeps its exact text.
+.nirs4all_call <- function(command, options = list(), record = NULL) {
+  cli <- .nirs4all_cli()
+  directory <- tempfile("nirs4all-")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  output <- file.path(directory, "output")
+  args <- c(command, "--output", output)
+  if (!is.null(record)) {
+    input <- file.path(directory, "input.json")
+    writeLines(enc2utf8(.nirs4all_json(record)), input, useBytes = TRUE)
+    args <- c(args, "--input", input)
+  }
+  options <- options[!vapply(options, is.null, logical(1))]
+  for (name in names(options))
+    args <- c(args, paste0("--", gsub("_", "-", name, fixed = TRUE)), as.character(options[[name]]))
+  log <- file.path(directory, "log")
+  status <- .nirs4all_with_own_r(system2(cli, shQuote(args), stdout = FALSE, stderr = log))
+  said <- readLines(log, warn = FALSE, encoding = "UTF-8")
+  if (!identical(status, 0L) || !file.exists(output))
+    stop(sub("^Core archive refusal: ", "", paste(said, collapse = "\n")), call. = FALSE)
+  if (length(said)) warning(paste(said, collapse = "\n"), call. = FALSE)
+  text <- .nirs4all_read_text(output)
+  if (!grepl("^\\s*[[{\"0-9tfn-]", text) || !jsonlite::validate(text)) return(text)
+  .nirs4all_with_text(.nirs4all_decode(text), text)
+}
+
+.nirs4all_with_text <- function(value, text) {
+  if (!is.null(value)) attr(value, "native_json") <- structure(text, class = "nirs4all_native_json")
+  value
+}
+
+.nirs4all_warn <- function(result) {
+  for (message in unlist(result$warnings)) warning(message, call. = FALSE)
+  result
+}
+
+.nirs4all_run_id <- function(what) paste0("run:r:", what, ":", basename(tempfile()))
+
+.nirs4all_full_path <- function(path) if (!is.null(path)) normalizePath(path, mustWork = FALSE)
+
+#' Run a command of Core
+#'
+#' The other functions of this package call the program of Core for you. This one gives you its
+#' other commands, such as `workspace-merge` or `n4a-predict`. `nirs4all_command("help")` lists them.
+#' @param command The name of the command.
+#' @param options A named list of its options: `list(run_id = "a")` is `--run-id a`.
+#' @param record What the command reads in `--input`: a list, or JSON text.
+#' @return The answer of the command as a list, or as text when it is no JSON.
+#' @examples
+#' \dontrun{
+#' cat(nirs4all_command("help"))
+#' nirs4all_command("n4a-inspect", list(archive = "model.n4a"))
+#' }
+#' @export
+nirs4all_command <- function(command, options = list(), record = NULL) .nirs4all_call(command, options, record)
+
+# JSON ----------------------------------------------------------------------------------------
+
+# Text goes as it is. Every number keeps its digits, and a missing one is null.
+.nirs4all_json <- function(value) {
+  if (is.character(value) && length(value) == 1L && is.null(attributes(value)) || inherits(value, "nirs4all_native_json"))
+    return(as.vector(unclass(value)))
+  as.character(jsonlite::toJSON(value, auto_unbox = TRUE, digits = I(17L), null = "null", na = "null", force = TRUE))
+}
+
+.nirs4all_quote <- function(value) as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null"))
+
+# An object whose members are JSON texts. A member that is NULL is left out.
+.nirs4all_object <- function(...) {
+  given <- Filter(Negate(is.null), list(...))
+  if (!length(given)) return("{}")
+  paste0("{", paste0('"', names(given), '":', given, collapse = ","), "}")
+}
+
+.nirs4all_maybe <- function(value, write = .nirs4all_json) if (!is.null(value)) write(value)
+
+.nirs4all_empty <- function() structure(list(), names = character())
+
+# Every integer above 2^53 becomes text, because an R double would round it. jsonlite does so up
+# to 2^63 only, and a seed is an unsigned 64-bit integer: the pattern skips strings and quotes
+# the longer integers.
+.nirs4all_decode <- function(text) {
+  if (grepl("[0-9]{19}", text, useBytes = TRUE)) {
+    encoding <- Encoding(text)
+    text <- gsub(paste0('"[^"\\\\]*+(?:\\\\.[^"\\\\]*+)*+"(*SKIP)(*FAIL)|',
+                        '(?<![-+.0-9eE])(-?[0-9]{19,})(?![.0-9eE])'),
+                 '"\\1"', text, perl = TRUE, useBytes = TRUE)
+    Encoding(text) <- encoding
+  }
+  jsonlite::fromJSON(text, simplifyVector = FALSE, bigint_as_char = TRUE)
+}
+
+#' The text of the retained answer is not printed
+#' @noRd
+#' @export
+print.nirs4all_native_json <- function(x, ...) {
+  cat("<JSON of Core, ", nchar(x, "bytes"), " bytes: nirs4all_native_json() returns it>\n", sep = "")
+  invisible(x)
+}
+
+#' The exact JSON that Core wrote for a result
+#'
+#' A result is an R list. R cannot keep every distinction of JSON: a list of one number and a
+#' number, or an integer above 2^53. This function returns the unchanged text of Core, for storage
+#' or exchange.
+#' @param object A result of a function of this package.
+#' @return One JSON text.
+#' @export
+nirs4all_native_json <- function(object) {
+  json <- attr(object, "native_json", exact = TRUE)
+  if (is.null(json) && is.list(object)) json <- object[["native_json"]]
+  if (!is.character(json) || length(json) != 1L) stop("this object holds no JSON of Core", call. = FALSE)
+  as.vector(unclass(json))
+}

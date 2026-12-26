@@ -2,66 +2,6 @@
 # `docs/host_programs.md` in nirs4all-core.
 .nirs4all_host_protocol <- 1L
 
-# The library functions that have a controller here: what makes it for a role,
-# and the function whose parameters a recipe can give.
-.nirs4all_host_operators <- function() list(
-  "mixOmics::pls" = .nirs4all_host_mixomics("pls", "regressor"),
-  "mixOmics::spls" = .nirs4all_host_mixomics("spls", "regressor"),
-  "mixOmics::plsda" = .nirs4all_host_mixomics("plsda", "classifier"),
-  "mixOmics::splsda" = .nirs4all_host_mixomics("splsda", "classifier"),
-  "pls::plsr" = .nirs4all_host_plsr("plsr"),
-  "pls::pcr" = .nirs4all_host_plsr("pcr"),
-  "stats::lm" = list(roles = "regressor", make = function(role) nirs4all_lm),
-  "glmnet::glmnet" = list(roles = "regressor", make = function(role) nirs4all_glmnet),
-  "ranger::ranger" = list(roles = c("regressor", "classifier"), make = function(role)
-    if (identical(role, "classifier")) nirs4all_ranger_classifier else nirs4all_ranger))
-
-.nirs4all_host_mixomics <- function(name, role) {
-  classifies <- identical(role, "classifier")
-  make <- function(ncomp = 2L, ...) {
-    given <- list(...)
-    if (any(c("X", "Y", "mode", "multilevel") %in% names(given)))
-      stop("Core gives the rows, and a model that predicts has the mode \"regression\"")
-    ncomp <- as.integer(ncomp)
-    nirs4all_controller(
-      fit = function(X, y) {
-        colnames(X) <- paste0("x", seq_len(ncol(X)))
-        rownames(X) <- paste0("s", seq_len(nrow(X)))
-        if (!classifies) given$mode <- "regression"
-        do.call(getExportedValue("mixOmics", name), c(list(X, y, ncomp = ncomp), given))
-      },
-      predict = function(state, X) {
-        colnames(X) <- colnames(state$X)
-        rownames(X) <- paste0("s", seq_len(nrow(X)))
-        if (classifies) {
-          found <- stats::predict(state, X, dist = "max.dist")
-          return(factor(found$class$max.dist[, ncomp], levels = levels(state$Y)))
-        }
-        # Rows, targets and numbers of components.
-        found <- stats::predict(state, X)$predict
-        matrix(found[, , ncomp], nrow = nrow(X))
-      },
-      name = paste0("mixOmics:", name), multi_output = !classifies,
-      task = if (classifies) "classification" else "regression")
-  }
-  list(roles = role, make = function(role) make, reads = c("X", "Y", "mode", "multilevel"))
-}
-
-.nirs4all_host_plsr <- function(name) {
-  make <- function(ncomp = 2L, ...) {
-    given <- list(...)
-    if (any(c("formula", "data") %in% names(given))) stop("Core gives the rows")
-    ncomp <- as.integer(ncomp)
-    nirs4all_controller(
-      fit = function(X, y) do.call(getExportedValue("pls", name),
-        c(list(y ~ X, ncomp = ncomp, data = list(X = X, y = y)), given)),
-      predict = function(state, X)
-        matrix(stats::predict(state, newdata = list(X = X), ncomp = ncomp), nrow = nrow(X)),
-      name = paste0("pls:", name), multi_output = TRUE)
-  }
-  list(roles = "regressor", make = function(role) make, reads = c("formula", "data"))
-}
-
 # The function of a reference `package::name`, or NULL.
 .nirs4all_host_function <- function(operator) {
   parts <- strsplit(operator, "::", fixed = TRUE)[[1L]]
@@ -70,47 +10,126 @@
   if (is.function(found)) found
 }
 
-.nirs4all_host_describe <- function(operator) {
+# What this package knows of an operator: a library, a model function of parsnip, or nothing.
+.nirs4all_host_library <- function(operator) {
+  known <- .nirs4all_libraries()[[operator]]
+  if (is.null(known) && startsWith(operator, "parsnip::")) .nirs4all_parsnip_function(sub(".*::", "", operator)) else known
+}
+
+# A function whose first argument has no default takes the rows. Another one makes a controller.
+.nirs4all_takes_rows <- function(found) {
+  first <- formals(args(found))[1L]
+  length(first) == 1L && !identical(names(first), "...") && is.name(first[[1L]]) && !nzchar(as.character(first[[1L]]))
+}
+
+.nirs4all_host_describe <- function(operator, made = NULL) {
+  package <- sub("::.*", "", operator)
+  both <- c("regressor", "classifier")
+  roles_of <- function(tasks) both[match(tasks, c("regression", "classification"))]
+  describe <- function(roles, params = list(), open = FALSE, stateless = FALSE, weights = TRUE) list(
+    roles = as.list(roles), capabilities = as.list(c(if (open) "open_params", if (stateless) "stateless")),
+    inputs = list(y = if (identical(roles, "transformer")) "optional" else "required", sample_weight = if (weights) "optional" else "none"),
+    params = params, library = paste(package, utils::packageVersion(package)))
+  if (identical(operator, .nirs4all_saved)) {
+    roles <- if (is.null(made)) c("transformer", both) else c(if (!is.null(made$transform)) "transformer", if (is.null(made$transform)) roles_of(made$task))
+    return(describe(roles, list(list(name = "object", type = "any")), stateless = !is.null(made) && is.null(made$fit)))
+  }
   found <- .nirs4all_host_function(operator)
   if (is.null(found)) return(NULL)
-  known <- .nirs4all_host_operators()[[operator]]
-  # The function of a package makes a controller, whose task a step checks.
-  roles <- if (is.null(known)) c("regressor", "classifier") else known$roles
-  parameters <- if (is.null(known) || !is.null(known$reads)) as.list(formals(args(found)))
-  if (!is.null(known)) for (role in roles) {
-    own <- as.list(formals(known$make(role)))
-    parameters <- c(parameters, own[setdiff(names(own), names(parameters))])
-  }
-  open <- "..." %in% names(parameters)
-  names <- setdiff(names(parameters), c("...", known$reads))
-  params <- lapply(names, function(name) {
+  known <- .nirs4all_host_library(operator)
+  rows <- is.null(known) && .nirs4all_takes_rows(found)
+  parameters <- as.list(formals(args(found)))
+  parameters[names(known$defaults)] <- known$defaults
+  if (rows) parameters <- parameters[-1L]
+  params <- lapply(setdiff(names(parameters), c("...", known$reserved)), function(name) {
     default <- parameters[[name]]
     plain <- !missing(default) && is.atomic(default) && length(default) == 1L && !is.na(default)
     list(name = name, type = "any", default = if (plain) default)
   })
-  package <- sub("::.*", "", operator)
-  list(roles = as.list(roles), capabilities = as.list(if (open) "open_params"),
-       inputs = list(y = "required"), params = params,
-       library = paste(package, utils::packageVersion(package)))
+  roles <- if (rows) "transformer" else if (is.null(known)) c(both, "transformer") else
+    if (is.null(known$task)) both else roles_of(known$task)
+  describe(roles, params, open = isTRUE(known$open) || "..." %in% names(parameters), stateless = rows)
 }
 
-# The controller of one step. `seed` is for an operator that has this parameter
-# and whose recipe does not give it.
+# The controller of one step.
 .nirs4all_host_controller <- function(call) {
-  known <- .nirs4all_host_operators()[[call$operator]]
-  role <- call$task$role
-  make <- if (is.null(known)) .nirs4all_host_function(call$operator) else known$make(role)
+  operator <- call$operator
   # A list of numbers in the recipe is a vector.
-  params <- lapply(call$params, function(value)
+  given <- lapply(call$params, function(value)
     if (is.list(value) && is.null(names(value)) && all(lengths(value) == 1L)) unlist(value) else value)
-  seeded <- "seed" %in% names(formals(make)) && is.null(params$seed) && !is.null(call$task$seed)
-  if (seeded) params$seed <- call$task$seed
-  made <- do.call(make, params)
+  classifies <- identical(call$task$role, "classifier")
+  known <- .nirs4all_host_library(operator)
+  if (identical(operator, .nirs4all_saved)) {
+    made <- .nirs4all_open_object(given$object)
+  } else if (!is.null(known)) {
+    wrong <- intersect(names(given), known$reserved)
+    if (length(wrong)) stop("Core gives `", wrong[[1L]], "` to `", operator, "`: remove it")
+    given <- c(given, known$defaults[setdiff(names(known$defaults), names(given))])
+    make <- known$make
+    made <- if ("classifies" %in% names(formals(make))) make(given, classifies) else make(given)
+  } else {
+    found <- .nirs4all_host_function(operator)
+    if (is.null(found)) stop("this R has no function `", operator, "`")
+    if (.nirs4all_takes_rows(found)) {
+      made <- nirs4all_controller(transform = function(X) do.call(found, c(list(X), given)))
+    } else made <- do.call(found, given)
+  }
   if (!inherits(made, "nirs4all_controller"))
-    stop("`", call$operator, "` gives no nirs4all_controller(): write a function of a package that returns one")
-  if (!identical(made$task, if (identical(role, "classifier")) "classification" else "regression"))
-    stop("`", call$operator, "` is a controller for ", made$task, ", and this step is a ", role)
-  list(made = made, seeded = if (seeded) "seed" else character())
+    stop("`", operator, "` returns no nirs4all_controller(): write a function that returns one, or use `mlr3::lrn`")
+  if (identical(call$task$role, "transformer")) {
+    if (is.null(made$transform)) stop("`", operator, "` is a model: write it under `model`")
+  } else if (!is.null(call$task$role)) {
+    task <- if (classifies) "classification" else "regression"
+    if (is.null(made$predict) && is.null(made$predict_proba)) stop("`", operator, "` is a transformation, and no model")
+    if (!task %in% made$task) stop("`", operator, "` is for ", made$task, ", and this step is a ", call$task$role)
+  }
+  made
+}
+
+# Evaluates code from a seed. The kinds are fixed, so that a changed RNGkind() does not change
+# the result. This process is only for Core, and nobody else reads its random numbers.
+.nirs4all_seeded <- function(seed, code) {
+  set.seed(seed, "Mersenne-Twister", "Inversion", "Rejection")
+  code
+}
+
+.nirs4all_fit <- function(call, made, x, y) {
+  operator <- call$operator
+  seed <- if (is.null(call$task$seed)) 0L else as.integer(call$task$seed)
+  asks <- names(formals(made$fit))
+  arguments <- list(x)
+  classes <- NULL
+  if (!is.null(y)) {
+    if (identical(call$task$role, "classifier")) {
+      classes <- sort(unique(as.integer(y)))
+      y <- factor(as.integer(y), levels = classes)
+    } else if (ncol(y) == 1L) {
+      y <- as.numeric(y)
+    } else if (is.null(made$transform) && !made$multi_output)
+      stop("`", operator, "` learns one target, and the dataset has ", ncol(y), ": name one with `fit_inputs`")
+    if (length(asks) > 1L) arguments$y <- y
+  }
+  weights <- unlist(call$rows$sample_weight)
+  if ("weights" %in% asks) arguments["weights"] <- list(weights) else
+    if (!is.null(weights)) stop("`", operator, "` reads no weights")
+  if ("seed" %in% asks) arguments$seed <- seed
+  drew <- FALSE
+  state <- if (!is.null(made$fit)) .nirs4all_seeded(seed, {
+    before <- .Random.seed
+    fitted <- do.call(made$fit, arguments)
+    drew <- !identical(before, get0(".Random.seed", envir = globalenv()))
+    fitted
+  })
+  list(model = list(controller = made, classes = classes, state = state, seed = seed),
+       seeded = as.list(c(if ("seed" %in% asks) "seed", if (drew) "set.seed")))
+}
+
+# The numbers of one answer, with a row for each row of x.
+.nirs4all_host_numbers <- function(values, x, operator) {
+  if (is.data.frame(values)) values <- as.matrix(values)
+  if (is.factor(values)) values <- as.character(values)
+  if (NROW(values) != nrow(x)) stop("`", operator, "` gives ", NROW(values), " rows for ", nrow(x))
+  list(matrix = matrix(as.numeric(values), nrow(x)))
 }
 
 # The host of one process: its fitted models, by handle.
@@ -125,41 +144,30 @@
   function(call, x, y, state) {
     handle <- if (!is.null(call$handle)) format(call$handle, scientific = FALSE)
     model <- if (!is.null(handle)) get0(handle, envir = fitted, inherits = FALSE)
+    made <- model$controller
+    ask <- function(f) .nirs4all_seeded(model$seed, if (is.null(made$fit)) f(x) else f(model$state, x))
+    scores <- function() {
+      found <- ask(made$predict_proba)
+      found[, as.character(model$classes), drop = FALSE]
+    }
     switch(call$action,
       describe = {
-        described <- .nirs4all_host_describe(call$operator)
-        if (!is.null(described) && !is.null(call$task$role)) .nirs4all_host_controller(call)
-        list(fields = list(operator = described))
+        made <- if (!is.null(call$task$role)) .nirs4all_host_controller(call)
+        list(fields = list(operator = .nirs4all_host_describe(call$operator, made)))
       },
       fit = {
-        controller <- .nirs4all_host_controller(call)
-        classes <- NULL
-        if (identical(call$task$role, "classifier")) {
-          classes <- sort(unique(as.integer(y)))
-          y <- factor(as.integer(y), levels = classes)
-        } else if (ncol(y) == 1L) {
-          y <- as.numeric(y)
-        } else if (!isTRUE(controller$made$multi_output)) {
-          stop("`", call$operator, "` learns one target, and the dataset has ", ncol(y))
-        }
-        kept <- keep(list(controller = controller$made, classes = classes,
-                          state = controller$made$fit(x, y)))
-        list(fields = c(kept, list(seeded = as.list(controller$seeded))))
+        found <- .nirs4all_fit(call, .nirs4all_host_controller(call), x, y)
+        list(fields = c(keep(found$model), list(seeded = found$seeded)))
       },
-      predict = {
-        values <- model$controller$predict(model$state, x)
-        if (is.factor(values)) values <- as.character(values)
-        list(matrix = matrix(as.numeric(values), nrow = nrow(x)))
-      },
-      predict_proba = if (is.null(model$controller$predict_proba)) list() else {
-        values <- model$controller$predict_proba(model$state, x)
-        list(matrix = unname(values[, as.character(model$classes), drop = FALSE]))
-      },
+      predict = .nirs4all_host_numbers(if (is.null(made$predict))
+        model$classes[max.col(scores(), ties.method = "first")] else ask(made$predict), x, call$operator),
+      predict_proba = if (is.null(made$predict_proba)) list() else .nirs4all_host_numbers(scores(), x, call$operator),
+      transform = .nirs4all_host_numbers(ask(made$transform), x, call$operator),
       # The controller comes from the recipe again, so the state is what the library made.
-      export = list(block = serialize(list(classes = model$classes, state = model$state), NULL)),
+      export = list(block = serialize(model[c("classes", "state", "seed")], NULL)),
       load = {
         saved <- unserialize(state)
-        saved$controller <- .nirs4all_host_controller(call)$made
+        saved$controller <- .nirs4all_host_controller(call)
         list(fields = keep(saved))
       },
       release = {
@@ -206,11 +214,7 @@
 #' your R and your libraries. From another language, set the variable
 #' `NIRS4ALL_HOST_R` to the path of the `Rscript` to use.
 #'
-#' These functions can be the model of a recipe, with their own parameters:
-#' `mixOmics::pls`, `mixOmics::spls`, `mixOmics::plsda`, `mixOmics::splsda`,
-#' `pls::plsr`, `pls::pcr`, `stats::lm`, `glmnet::glmnet` with one `lambda`, and
-#' `ranger::ranger`. So can each exported function of a package that returns a
-#' [nirs4all_controller()].
+#' [nirs4all_operator()] lists the functions that a recipe can name.
 #' @return Nothing. The function ends with its standard input.
 #' @export
 nirs4all_host <- function() {
@@ -220,6 +224,11 @@ nirs4all_host <- function() {
     file("/dev/stdout", "wb", raw = TRUE)
   # What a package prints goes to the error output, and never into an answer.
   sink(stderr())
+  on.exit({
+    sink()
+    close(input)
+    close(output)
+  })
   host <- .nirs4all_host()
   .nirs4all_host_answer(output, list(protocol = .nirs4all_host_protocol, language = "r",
     version = paste0("R ", getRversion())))
