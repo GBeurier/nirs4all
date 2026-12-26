@@ -1,133 +1,82 @@
-# R workflow guide
+# Guide of nirs4all for R
 
-- [Installation and tested versions](../README.md)
-- [Coding agent instructions](../AGENT_OPERATIONS.md)
-- [Portable runner profiles](PORTABLE_RUNNER_PROFILES.md)
-- [Trained pipeline envelopes](PORTABLE_TRAINED_PIPELINES.md)
-- [Package an mlr3 learner, test its folds and reopen it in a fresh R process](examples/packaged-learner/README.md)
+- [Install, and a first model](../README.md)
+- [The words of a recipe](https://github.com/GBeurier/nirs4all-core/blob/main/docs/native_pipeline_contract.md)
+- [What a run guarantees](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SCIENTIFIC_GUARANTEES.md):
+  the rows of each fit, the out-of-fold predictions and the choice of the best variant
+- [The same function in each language](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_API_PARITY.md)
+- [Coding agent instructions](../AGENT_OPERATIONS.md) and [CRAN](CRAN.md)
 
-## Find Core and inspect a project
+## Functions
 
-R package 0.12 targets Core 0.11 and DAG-ML 0.13. Install the separate
-`nirs4all-core-archive` executable for native workflows. On a host with
-Rust and the published Core crate, the installation command is
+| Task | Functions |
+| --- | --- |
+| Train | `nirs4all_run()`, `nirs4all_session()`, `nirs4all_retrain()`, `nirs4all_run_multimodal()` |
+| Describe the data | `nirs4all_dataset()` |
+| Write a recipe | `nirs4all_operator()`, `nirs4all_controller()`, `nirs4all_recipes()`, `nirs4all_torch()` |
+| See its variants | `nirs4all_expand_recipe()`, `nirs4all_generate_variants()`, `nirs4all_get_keyword_registry()` |
+| Read the scores | `nirs4all_results()`, `nirs4all_chart()` |
+| Use a model | `nirs4all_model()`, `nirs4all_predict()`, `nirs4all_export()`, `nirs4all_load_model()`, `nirs4all_inspect_n4a()` |
+| Understand it | `nirs4all_explain()`, `nirs4all_trained_on()`, `nirs4all_training_columns()` |
+| Intervals | `nirs4all_calibrate()`, `nirs4all_predict_calibrated()`, `nirs4all_conformal_metrics()` |
+| Robustness | `nirs4all_robustness()`, `nirs4all_robustness_report()`, `nirs4all_change_spectra()` |
+| Keep the work | `nirs4all_workspace()`, `nirs4all_open_workspace()`, `nirs4all_save_experiment()` |
+| Another command of Core | `nirs4all_command()` |
 
-```sh
-cargo install nirs4all --version '~0.11' --locked --bin nirs4all-core-archive
-```
+## Data
 
-Put its directory on `PATH` or set `NIRS4ALL_CORE_CLI` to the executable's
-absolute path. To override that choice for one workspace call, pass
-`cli =` with the path. Discovery reads the installed command list without
-opening a project or starting a worker. It needs neither Python nor a
-Methods shared library.
-
-```r
-library(nirs4all)
-cap <- nirs4all_native_workspace_capabilities()
-names(cap$operations)
-stopifnot(isTRUE(cap$operations$list$read_only))
-```
-
-If discovery fails, check `Sys.getenv("NIRS4ALL_CORE_CLI")` and
-`Sys.which("nirs4all-core-archive")`. An explicit path takes precedence
-over `PATH`. Check that the selected build provides `workspace-capabilities`.
-See `?nirs4all_native_workspace` for a temporary project and backup example.
-
-## Pack and reopen a native project
-
-Use a native Core project and fresh archive and project destinations.
-A build with `pack`, `unpack` and `predict_matrix` supports the complete
-workspace relocation and Methods replay workflow.
+`nirs4all_run()` and `nirs4all_predict()` take `list(X = X, y = y)` with the arguments of `nirs4all_dataset()`.
+`X` has one row for each spectrum. Its column names are the names of the bands: new rows with names
+may have their columns in another order, and a missing band is an error. `NA` is a missing value.
+A factor, text or a logical vector in `y` is a class, and a number is a measured value.
 
 ```r
 library(nirs4all)
-source <- nirs4all_open_workspace("workspace-source")
-archive <- nirs4all_workspace_export(source, "snapshot.n4w")
-nirs4all_workspace_close(source)
+set.seed(2)
+X <- matrix(rnorm(36 * 4), 36, dimnames = list(NULL, c("1100", "1102", "1104", "1106")))
+y <- 10 + X[, 2] + rnorm(36, sd = 0.1)
+plots <- data.frame(plant = rep(1:12, each = 3), site = rep(c("north", "south"), 18), day = as.Date("2026-05-01") + 0:35)
 
-restored <- nirs4all_import_workspace(archive, "workspace-restored")
-nirs4all_workspace_runs(restored)
-nirs4all_workspace_close(restored)
+# The three scans of a plant stay in the same fold.
+data <- nirs4all_dataset(X, y, sample_ids = sprintf("scan%02d", 1:36), metadata = plots, repetition = "plant")
+folds <- list(split = "n4m:splitters.spxy_g_fold", params = list(n_splits = 3))
+result <- nirs4all_run(list(folds, list(model = nirs4all_operator("stats::lm"))), data, save_artifacts = FALSE)
+nirs4all_predict(result, X[1:2, 4:1])
 ```
 
-For queries or prediction, open a native Core workspace with
-`nirs4all_open_workspace()`. Opening verifies retained objects and pins the
-workspace identity and catalog revision. Reopen after a catalog update.
-Use `nirs4all_workspace_runs()` to list run IDs and
-`nirs4all_workspace_predictions()` to read native prediction blocks. To
-predict, open a run with `nirs4all_workspace_session()` and set
-`N4M_LIBRARY_PATH` to the compatible Methods library. Prediction uses the
-retained fitted model and explicit sample IDs. The Core archive CLI is
-selected through `NIRS4ALL_CORE_CLI`. See `?nirs4all_open_workspace` for the
-`.n4w` export/import and close operations.
+The objects that `nirs4allformats` reads, and the paths of the files of instruments, are datasets too:
+`nirs4all_run(recipe, nirs4all_dataset("spectra.jdx", target = "protein"))`. For a folder of
+files, assemble it with `nirs4allio` and give its record.
 
-## Prepare a mixed R role
+## Your own operators
 
-On POSIX, use `?nirs4all_prepare_mixed_role` for one numeric source from
-a trusted DAG host. The R session needs the installed `nirs4all` and
-`n4m` packages. Preparation checks the manifests and creates a local
-launcher. The worker needs access to Core for fitting and prediction.
-Pass `NIRS4ALL_CORE_CLI` and, for dynamic builds, `N4M_LIBRARY_PATH` to
-the worker environment. Use new private directories for training and
-replay, keep the same wavelength order and omit targets on replay.
-
-For managed R installations on Linux, start with an approved local
-bundle and `?nirs4all_resolve_r_runtime`. Review the lock before calling
-`nirs4all_prepare_r_runtime()`. Check all training nodes against the signed
-request with `nirs4all_bind_training_runtimes()`. For a retained run, see
-`?nirs4all_restore_runtimes`. The host supplies trusted paths and controls
-dispatch. A project receipt alone gives no authority to run code.
-
-## Catalog workflows
-
-Set `NIRS4ALL_CORE_CLI` to the Core 0.11 executable and `N4M_LIBRARY_PATH`
-to a Methods 1.11 library. For chart requests supply its SHA-256 in
-`N4M_EXPECTED_LIBRARY_SHA256`. Full catalog builds enable RFR and MIXEFF.
-With an IO dataset record in the file `train.json`, run
+A controller has `fit` and `predict`, or `transform` for a step before the model. `fit` also
+receives `weights` and `seed` when it has these arguments. A search changes the parameters of an operator that has a name:
+write a function in your package that returns the controller, and name it.
 
 ```r
-dataset <- nirs4all_dataset("train.json")
-recipe <- list(
-  steps = list(list(method_id = "models.regularized.ridge",
-                    role = "regressor", params = list(alpha = 0.1))),
-  candidates = list(list())
-)
-model <- nirs4all_run_pipeline(dataset, recipe)
-nirs4all_pipeline_export(model, "ridge.json")
-restored <- nirs4all_pipeline_load("ridge.json")
-predictions <- nirs4all_pipeline_predict(restored, new_x, sample_ids = new_ids)
+centre <- nirs4all_controller(fit = function(X, y) colMeans(X), transform = function(model, X) sweep(X, 2, model))
+ridge <- nirs4all_controller(
+  fit = function(X, y, weights) solve(crossprod(X, X * weights) + diag(ncol(X)), crossprod(X, y * weights)),
+  predict = function(model, X) X %*% model)
+data <- nirs4all_dataset(X, y, metadata = data.frame(w = rep(1:2, 18)))
+folds <- list(split = "n4m:splitters.spxy_fold", params = list(n_splits = 3))
+recipe <- list(folds, list(preprocessing = centre), list(model = ridge, fit_inputs = list(sample_weight = "w")))
+nirs4all_run(recipe, data, save_artifacts = FALSE)
 ```
 
-Branches, merges, choices and ranges use the DSL of DAG-ML in the same function:
+A model that holds a pointer to memory of another library must give its bytes, as `nirs4all_torch()` does: the
+fitted model is saved by R, and read in another process.
 
-```r
-recipe <- list(
-  schema = "dag-ml.pipeline-dsl.v1",
-  dsl = list(
-    list(branch = list(
-      scatter = list(list(class = "n4m:preprocessing.scatter.snv")),
-      scale = list(list(class = "n4m:preprocessing.scaling.standard_scale")))),
-    list(merge = "features"),
-    list(model = list(class = "n4m:models.regularized.ridge",
-                      params = list(alpha = list(`_or_` = list(0.1, 1)))))
-  )
-)
-```
+## Other languages
 
-Pass sample-keyed operands separately. Use lists for singleton arrays and
-exact JSON when a numeric ID exceeds R's exact integer range. The full
-recipe retains training-only filters and augmentation for retraining.
-A split, mask or analytical result has no predictor. Use
-`nirs4all_run_procedure_charts()` for charts and
-`nirs4all_run_numerical_procedure()` for structured analyses.
-See executable requests for [charts](../tests/catalog-native.R) and for
-[analyses](../tests/testthat/test-numerical-procedure.R).
+Core starts a new R process for each run. A recipe with R models runs from Python, JavaScript, Octave or the command line
+when `NIRS4ALL_HOST_R` has the path of `Rscript`. An R recipe can hold operators of Python
+in the same way, as `py:sklearn.linear_model.Ridge`, with `NIRS4ALL_HOST_PYTHON`. See
+[host programs](https://github.com/GBeurier/nirs4all-core/blob/main/docs/host_programs.md).
 
-For a fixed-length SPA fit use
-`nirs4all_spa(profile = "auswahl_0_9", top_k = 5L, n_components = 2L)`.
-Use `profile = "authors"` for the author's bounded procedure. The two
-profiles accept different parameters. Trained V3 and V5 retain selected
-indices. V4 carries generic selector parameters in `method_params`.
-R presents one-based indices and preserves the zero-based wire values.
-Prediction projects the saved features. Retraining fits a new selector.
+## Limits
+
+- The recipe language has no plain K-fold: use a splitter of Methods, or your own `folds` in the dataset.
+- The splitters, filters and augmentations of a recipe are those of Methods. R gives models and transformations.
+- The model files with R operators need R to predict. Those that have only operators of Methods do not.

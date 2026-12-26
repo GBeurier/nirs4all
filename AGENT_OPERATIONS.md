@@ -2,41 +2,38 @@
 
 ## Locate the change
 
-Read [Contributing](CONTRIBUTING.md), the [tested series](README.md#version-constraints)
-and [profile guide](docs/README.md). Preserve existing edits and use a topic
-branch from the requested base. Trace `nirs4all_run_pipeline()` through
-[R/native_pipeline.R](R/native_pipeline.R). R converts host objects, Core
-binds named operands, DAG-ML schedules folds and Methods owns the fit.
+Read [Contributing](CONTRIBUTING.md) and the [guide](docs/README.md). Preserve existing edits and use a topic
+branch from the requested base. Each function writes a request, calls the program of
+[nirs4all-core](https://github.com/GBeurier/nirs4all-core) through `.nirs4all_call()` in
+[R/command.R](R/command.R), and gives its answer the types of R. Follow
+`nirs4all_run()` in [R/run.R](R/run.R) to see one.
 
-In [the catalog example](tests/catalog-native.R) reverse the keyed weights
-for weighted PLS. Predictions should be unchanged. Removing a training
-weight should fail. Check the user-facing recipe before changing any adapter.
+- A recipe, a fold, a score, a file or a chart is wrong: the owner is Core, DAG-ML or Methods. Fix it there.
+- An R value arrives wrong in Core: [R/dataset.R](R/dataset.R) or [R/recipe.R](R/recipe.R).
+- A model of an R package is wrong or absent: [R/operators.R](R/operators.R).
+
+A representative input is `nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))`:
+its predictions are those of `lm()` on the rows of each fold. A model with one band less in the
+new rows is refused, and the message names the band.
 
 ## Implement and verify
 
-Install the owner versions in [DESCRIPTION](DESCRIPTION) and configure the
-Core CLI and shared library. Set `NIRS4ALL_WORKFLOW_DATASET` to the path of
-Core's `bindings/matlab/tests/fixtures/workflow_dense.json`. The R tests never
-start Python: compare results with base R (`tests/helpers/reference_models.R`),
-an R package, or a stored value with its origin. Run from the package root.
+Install the program of Core and the library of Methods as in the [README](README.md#install), and set
+`NIRS4ALL_CORE_CLI` and `N4M_LIBRARY_PATH`. Run from the root of the package. R operators run in a new process
+with the installed package, so install it again after each change.
 
 ```sh
+Rscript -e 'roxygen2::roxygenise(".", load_code = "source")'   # after a change of a comment
 R CMD INSTALL .
-Rscript tests/catalog-native.R
-Rscript tests/page-examples.R  # runs the examples of README, docs and man
-Rscript tests/native-cross-language.R
-Rscript tests/testthat.R
-Rscript tests/trained-spa-cross-language.R
-Rscript tests/trained-n4m-selectors.R
-Rscript tests/trained-affine-v5.R
+NIRS4ALL_REQUIRE_CORE=1 Rscript -e 'testthat::test_dir("tests/testthat", package = "nirs4all", load_package = "installed")'
+NIRS4ALL_CONFORMANCE=../nirs4all-core/conformance tests/conformance/run.sh
 R CMD build .
 _R_CHECK_FORCE_SUGGESTS_=false R CMD check --no-manual nirs4all_0.12.0.tar.gz
 ```
 
-Check training IDs, factor order, singleton arrays, exact integer transport
-and held-out predictions. Test cold load and fresh retraining separately.
-Keep fixture licenses and provenance. Record optional packages and skipped
-tests. For catalog changes run the [Core comparison](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/catalog/README.md).
+A test of a controller compares it with its library called alone: numbers, classes, weights, several targets,
+and the model read in another process. A test of a rule of the recipe is a shared scenario of Core.
+Tests never start Python. Record the optional packages that are absent and the skipped tests.
 
 ## Prepare and open the PR
 

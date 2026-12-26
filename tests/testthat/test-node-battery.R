@@ -1,22 +1,21 @@
 # Every Methods node: direct n4m call = pipeline = replay of the saved model in a
 # fresh R process. Results must be identical, bit for bit. The nodes, cases and
-# data are the shared battery of all SDKs; tests/fixtures/node_battery_r.json
+# data are the shared battery of all SDKs; battery_refusals.json
 # holds what this host cannot do yet. NIRS4ALL_NODE_BATTERIES names the battery.
-source(test_path("..", "helpers", "node_battery.R"), local = TRUE)
+source(test_path("battery.R"), local = TRUE)
 skip_if_not(nzchar(battery_dir), "NIRS4ALL_NODE_BATTERIES is not set")
 skip_if_not(nzchar(Sys.getenv("NIRS4ALL_CORE_CLI")), "NIRS4ALL_CORE_CLI is not set")
 skip_on_os("windows")
 
 battery <- battery_json("nodes.v0.json")
-declared <- jsonlite::fromJSON(test_path("..", "fixtures", "node_battery_r.json"), simplifyVector = FALSE)$refusals
+declared <- jsonlite::fromJSON(test_path("battery_refusals.json"), simplifyVector = FALSE)$refusals
 entries <- unlist(lapply(battery$nodes, function(node) lapply(node$cases, function(case)
   list(node = node, case = case))), recursive = FALSE)
 names(entries) <- vapply(entries, function(entry) entry$case$id, "")
 pattern <- Sys.getenv("NIRS4ALL_NODE_BATTERY_CASES", ".")
 selected <- entries[grepl(pattern, names(entries))]
 workers <- min(3L, max(1L, parallel::detectCores(), na.rm = TRUE))
-sha <- battery$methods$library_sha256
-replay_script <- test_path("..", "helpers", "node_battery_replay.R")
+replay_script <- test_path("battery_replay.R")
 
 execute <- function(entries) {
   root <- tempfile("battery-")
@@ -24,9 +23,9 @@ execute <- function(entries) {
   on.exit(unlink(root, recursive = TRUE))
   directories <- sprintf("case%04d", seq_along(entries))
   runs <- parallel::mclapply(seq_along(entries), function(i)
-    battery_run(entries[[i]]$node, entries[[i]]$case, file.path(root, directories[i]), sha),
+    battery_run(entries[[i]]$node, entries[[i]]$case, file.path(root, directories[i])),
     mc.cores = workers, mc.preschedule = FALSE)
-  replay <- battery_replay(root, sha, replay_script, workers)[directories]
+  replay <- battery_replay(root, replay_script, workers)[directories]
   names(runs) <- names(replay) <- names(entries)
   list(runs = runs, replay = replay)
 }
