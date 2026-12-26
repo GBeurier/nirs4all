@@ -158,39 +158,40 @@ Supported classification metrics: `balanced_accuracy`, `accuracy`, `f1_score`,
 
 ## Naming Conventions
 
-The scores have two sets of names:
+`result.report()` gives the scores of each model. The `names` of a row are the titles of its
+scores, in one of two sets of words:
 
 ### NIRS Mode (default)
 
 Standard chemometrics terminology.
 
-| Internal key | Display name | Definition |
-|-------------|-------------|-----------|
-| `cv_score` | RMSECV | Pooled OOF RMSE |
-| `test_score` | RMSEP | Test RMSE after refit |
-| `ens_test` | Ens_Test | Ensemble test from avg of K fold models |
-| `w_ens_test` | W_Ens_Test | Weighted ensemble test |
-| `mean_fold_cv` | MF_Val | Mean of per-fold validation RMSEs |
+| Field | Title for RMSE | Title for another metric | Definition |
+|-------|------|------|-----------|
+| `cv_score` | RMSECV | CV_BalAcc | Pooled OOF score |
+| `cv_fold_mean` | MF_Val | MF_Val_BalAcc | Mean of the validation scores of the folds |
+| `test_score` | RMSEP | Test_BalAcc | Test score after refit |
+| `test_average` | Ens_Test | Ens_Test_BalAcc | Test score of the average of the K fold models |
+| `test_weighted_average` | W_Ens_Test | W_Ens_Test_BalAcc | The same with weights |
 
 ### ML Mode
 
 Machine learning terminology.
 
-| Internal key | Display name |
-|-------------|-------------|
+| Field | Title |
+|-------|-------|
 | `cv_score` | CV_Score |
+| `cv_fold_mean` | MF_CV |
 | `test_score` | Test_Score |
-| `ens_test` | Ens_Test_Score |
-| `w_ens_test` | W_Ens_Test_Score |
-| `mean_fold_cv` | MF_CV |
+| `test_average` | Ens_Test_Score |
+| `test_weighted_average` | W_Ens_Test_Score |
 
-Set via `report_naming`:
+Set via `report_naming`, or for one table with `result.report(naming="ml")`:
 
 ```python
 result = nirs4all.run(
     pipeline=pipeline,
     dataset=dataset,
-    report_naming="nirs",  # default; or "ml", "auto"
+    report_naming="nirs",  # default; or "ml"
 )
 ```
 
@@ -291,14 +292,22 @@ Other models refuse it.
 With `verbose=1`, a run with folds ends with one score, `result.cv_best_score`:
 
 ```
-DAG-ML completed: RMSECV=2.145049432532748
+DAG-ML completed: cross-validation rmse=2.145049432532748
 ```
 
-For a table with the metrics of one row, print the summary of this row:
+`result.report()` gives one row for each model, the best cross-validation score first. Core
+computes it:
 
 ```python
-print(result.top(1)[0].summary())
+import pandas as pd
+
+table = pd.DataFrame(result.report())
+print(table[["model_name", "cv_score", "cv_fold_mean", "test_score"]])
 ```
+
+In a row, `partitions` has every metric on the training, validation and test rows, with the
+number, mean, median, range and standard deviation of the true values. `result.predictions` and
+`Predictions.from_workspace(...)` have the same `report()`.
 
 ---
 

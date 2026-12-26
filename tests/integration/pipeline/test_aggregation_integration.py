@@ -3,7 +3,7 @@ Integration tests for dataset-level aggregation by sample ID.
 
 Tests Phase 3 of the aggregation feature: Pipeline Integration.
 Verifies that aggregation settings propagate correctly from DatasetConfigs
-through the pipeline to the TabReportManager.
+through the pipeline to the stored rows.
 """
 
 import shutil
@@ -31,7 +31,6 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline import PipelineConfigs
 from nirs4all.pipeline.config.context import ExecutionContext
 from nirs4all.visualization.predictions import PredictionAnalyzer
-from nirs4all.visualization.reports import TabReportManager
 from tests.fixtures.data_generators import SyntheticNIRSDataGenerator
 from tests.fixtures.data_generators import TestDataManager as DataManager
 
@@ -478,8 +477,7 @@ class TestRepetitionAutoAggregation:
 class TestAggregationReporting:
     """Test aggregated reporting in pipeline output."""
 
-    def test_tab_report_includes_aggregated_rows(self, tmp_path):
-        """Test that TabReportManager includes aggregated rows when aggregate is set."""
+    def test_the_workspace_keeps_the_aggregate_column(self, tmp_path):
         # Create simple dataset without metadata (aggregate by y)
         generator = SyntheticNIRSDataGenerator(random_state=42)
         X, y = generator.generate_regression_data(60)
@@ -520,22 +518,7 @@ class TestAggregationReporting:
         (validation,) = predictions.filter_predictions(partition="val", fold_id="0")
         assert cold["id"] == validation["id"]
         np.testing.assert_array_equal(cold["y_pred"], validation["y_pred"])
-        report, csv = TabReportManager.generate_best_score_tab_report(
-            {"val": cold}, aggregate=predictions.aggregate_column,
-        )
         assert predictions.aggregate_column == "y"
-        assert "Cros Val*" in report
-        table = pd.read_csv(StringIO(csv), keep_default_na=False).set_index("Unnamed: 0")
-        assert list(table.index) == ["Cros Val", "Cros Val*"]
-        truth = np.ravel(cold["y_true"])
-        points = np.ravel(cold["y_pred"])
-        labels = np.unique(truth)
-        expected = np.asarray([points[truth == label].mean() for label in labels])
-        rmse = float(np.sqrt(np.mean((labels - expected) ** 2)))
-        assert table.loc["Cros Val*", "Aggregated"] == "y"
-        assert table.loc["Cros Val*", "Nsample"] == len(labels)
-        assert table.loc["Cros Val*", "RMSE"] == pytest.approx(rmse, abs=5e-4)
-
 
     def test_aggregated_predictions_have_fewer_samples(self):
         """Test that aggregated predictions have fewer samples than raw predictions."""

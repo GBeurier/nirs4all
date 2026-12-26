@@ -120,6 +120,18 @@ print(f"Total predictions: {result.num_predictions}")
 print(result.summary())
 ```
 
+### Report table
+
+`result.report()` gives one row for each model of each dataset, the best cross-validation score
+first. See {doc}`/user_guide/scoring_and_refit` for the names of the scores.
+
+```python
+import pandas as pd
+
+table = pd.DataFrame(result.report())
+print(table[["dataset", "model_name", "cv_score", "test_score"]])
+```
+
 ### Validation
 
 Check for common issues in the run result:

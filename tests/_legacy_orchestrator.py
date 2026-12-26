@@ -23,8 +23,6 @@ from nirs4all.pipeline.analysis.topology import analyze_topology
 from nirs4all.pipeline.config.context import RuntimeContext
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
-from nirs4all.visualization.naming import NamingMode, get_metric_names
-from nirs4all.visualization.reports import TabReportManager
 from tests._legacy_builder import ExecutorBuilder
 from tests._legacy_refit import execute_simple_refit, extract_winning_config
 from tests._legacy_refit.config_extractor import RefitConfig, extract_per_model_configs, extract_top_configs, parse_refit_param
@@ -87,7 +85,7 @@ class PipelineOrchestrator:
         plots_visible: bool = False,
         random_state: int | None = None,
         n_jobs: int = 1,
-        report_naming: NamingMode = "nirs",
+        report_naming: str = "nirs",
         should_stop: Callable[[], bool] | None = None,
     ) -> None:
         """Initialize pipeline orchestrator.
@@ -107,7 +105,7 @@ class PipelineOrchestrator:
             plots_visible: Whether to display plots
             random_state: Random seed for reproducibility propagation
             n_jobs: Number of parallel workers for pipeline variants (1=sequential, -1=all cores)
-            report_naming: Naming convention for metrics in reports ("nirs", "ml", or "auto")
+            report_naming: Naming convention for metrics in reports ("nirs" or "ml")
             should_stop: Optional cooperative-cancellation hook. Polled at
                 run boundaries (each dataset, each sequential pipeline
                 variant, the refit phase); returning ``True`` aborts the run
@@ -304,16 +302,6 @@ class PipelineOrchestrator:
                 logger.warning(
                     f"{len(failed_datasets)}/{n_datasets} dataset(s) failed: "
                     + ", ".join(failed_datasets)
-                )
-
-            # Print global summary of all final models across all datasets
-            if self.mode == "train":
-                pred_index = TabReportManager._build_prediction_index(run_predictions)
-
-                self._print_global_final_summary(
-                    run_predictions,
-                    datasets_predictions,
-                    pred_index=pred_index,
                 )
 
             # Complete run in store (only if we manage the lifecycle)
@@ -632,24 +620,13 @@ class PipelineOrchestrator:
 
         # Persist repetition-aggregated twin predictions (fold_id="<orig>_agg")
         # when the dataset defines an aggregation column. These expose the
-        # same aggregated scores that TabReport shows, through the webapp.
+        # same aggregated scores that the report shows, through the webapp.
         if self.mode == "train" and dataset.aggregate and dataset.aggregate != "y":
             self._save_aggregated_twins(
                 dataset=dataset,
                 run_dataset_predictions=run_dataset_predictions,
                 run_predictions=run_predictions,
             )
-
-        # Print best results for this dataset
-        logger.info(
-            f"Preparing to print results for dataset '{name}': "
-            f"{run_dataset_predictions.num_predictions} predictions"
-        )
-        self._print_best_predictions(
-            run_dataset_predictions,
-            dataset,
-            name,
-        )
 
         # Store dataset prediction info
         datasets_predictions[name] = {
@@ -2101,127 +2078,6 @@ class PipelineOrchestrator:
             metric=refit_config.metric,
         )
 
-    def _print_best_predictions(
-        self,
-        run_dataset_predictions: Predictions,
-        dataset: SpectroDataset,
-        name: str,
-    ) -> None:
-        """Print best predictions for a dataset.
-
-        Reports best CV predictions and refit final scores to the logger.
-        Persistence is handled by :meth:`Predictions.flush` /
-        :class:`WorkspaceStore`.
-        """
-        if run_dataset_predictions.num_predictions == 0:
-            logger.warning(
-                f"No predictions to report for dataset '{name}'. "
-                f"This usually indicates a problem during pipeline execution."
-            )
-            return
-
-        if run_dataset_predictions.num_predictions > 0:
-            # Get aggregation setting from dataset for reporting
-            aggregate_column = dataset.aggregate  # Could be None, 'y', or column name
-            aggregate_method = dataset.aggregate_method  # Could be None, 'mean', 'median', 'vote'
-            aggregate_exclude_outliers = dataset.aggregate_exclude_outliers
-
-            # Check for final (refit) entries
-            refit_entries = run_dataset_predictions.filter_predictions(fold_id="final")
-
-            # Deduplicate: keep one entry per model (prefer "test" partition).
-            # The model controller creates separate entries per partition
-            # (train/test), but the report should show one row per model.
-            if refit_entries:
-                seen: dict[tuple, dict] = {}
-                for e in refit_entries:
-                    key = (e.get("model_name"), e.get("step_idx"), e.get("config_name"))
-                    existing = seen.get(key)
-                    if existing is None or e.get("partition") == "test":
-                        seen[key] = e
-                refit_entries = list(seen.values())
-
-            if refit_entries:
-                dataset_pred_index = TabReportManager._build_prediction_index(run_dataset_predictions)
-                metric = refit_entries[0].get("metric", "rmse")
-                TabReportManager.enrich_refit_entries(refit_entries, dataset_pred_index, metric)
-
-                self._print_refit_report(
-                    run_dataset_predictions, refit_entries, name,
-                    aggregate_column, aggregate_method, aggregate_exclude_outliers,
-                    pred_index=dataset_pred_index,
-                )
-            else:
-                self._print_cv_only_report(
-                    run_dataset_predictions, name,
-                    aggregate_column, aggregate_method, aggregate_exclude_outliers,
-                )
-
-        logger.info("=" * 120)
-
-    @staticmethod
-    def _get_entry_partitions_indexed(
-        predictions: Predictions,
-        entry: dict,
-        pred_index: dict | None,
-    ) -> dict[str, dict[str, Any] | None]:
-        """Get train/val/test partitions for an entry using the index when available."""
-        if pred_index is not None:
-            key = (
-                entry.get("dataset_name"),
-                entry.get("config_name", ""),
-                entry.get("model_name"),
-                entry.get("fold_id", ""),
-                entry.get("step_idx", 0),
-            )
-            result: dict[str, dict[str, Any] | None] | None = pred_index["partitions"].get(key)
-            if result is not None:
-                return result
-        return predictions.get_entry_partitions(entry)
-
-    def _print_refit_report(
-        self,
-        predictions: Predictions,
-        refit_entries: list,
-        name: str,
-        aggregate_column: str | None,
-        aggregate_method: str | None,
-        aggregate_exclude_outliers: bool,
-        pred_index: dict | None = None,
-    ) -> None:
-        """Print structured report when final (refit) entries exist.
-
-        Headline: Final model performance with best final score.
-        Detail: Per-model table (when multiple models), then CV selection summary.
-        """
-        metric = refit_entries[0].get("metric", "rmse")
-        asc = _infer_ascending(metric)
-        rankable = [e for e in refit_entries if e.get("test_score") is not None]
-        if not rankable:
-            return
-
-        rankable.sort(key=lambda e: e["test_score"], reverse=not asc)
-
-        self._enrich_refit_cv_test_scores(predictions, rankable, pred_index)
-
-        best_refit = rankable[0]
-
-        self._print_refit_headline(
-            predictions, rankable, best_refit, name,
-            aggregate_column, aggregate_method, aggregate_exclude_outliers,
-            pred_index,
-        )
-        self._print_refit_per_model_table(
-            predictions, rankable, name, metric, asc,
-            aggregate_column, aggregate_method, aggregate_exclude_outliers,
-            pred_index,
-        )
-        self._print_top_cv_chains(predictions, name, asc)
-        self._print_cv_selection_summary(
-            predictions, name,
-            aggregate_column, aggregate_method, aggregate_exclude_outliers,
-        )
-
     def _enrich_refit_cv_test_scores(
         self,
         predictions: Predictions,
@@ -2256,268 +2112,6 @@ class PipelineOrchestrator:
                 )
                 if w_avg_matches:
                     entry["cv_test_score"] = w_avg_matches[0].get("test_score")
-
-    def _print_refit_headline(
-        self,
-        predictions: Predictions,
-        rankable: list,
-        best_refit: dict,
-        name: str,
-        aggregate_column: str | None,
-        aggregate_method: str | None,
-        aggregate_exclude_outliers: bool,
-        pred_index: dict | None,
-    ) -> None:
-        """Log the final-model headline plus per-model tab reports (refit)."""
-        # --- Headline: Final model performance ---
-        cv_test_str = ""
-        if best_refit.get("cv_test_score") is not None:
-            cv_test_str = f", [cv_test: {best_refit['cv_test_score']:.4f}]"
-        final_msg = (
-            f"Final model performance for dataset '{name}': "
-            f"{Predictions.pred_long_string(best_refit)}{cv_test_str}"
-        )
-        logger.info(final_msg)
-        if self.verbose > 0:
-            logger.success(final_msg)
-
-        if self.enable_tab_reports:
-            refit_partitions = self._get_entry_partitions_indexed(predictions, best_refit, pred_index)
-            if aggregate_column:
-                agg_label = "y (target values)" if aggregate_column == "y" else f"'{aggregate_column}'"
-                method_label = f", method='{aggregate_method}'" if aggregate_method else ""
-                outlier_label = ", exclude_outliers=True" if aggregate_exclude_outliers else ""
-                logger.info(f"Including aggregated scores (by {agg_label}{method_label}{outlier_label}) in report")
-            refit_tab, _ = TabReportManager.generate_best_score_tab_report(
-                refit_partitions,
-                aggregate=aggregate_column,
-                aggregate_method=aggregate_method,
-                aggregate_exclude_outliers=aggregate_exclude_outliers,
-            )
-            logger.info(refit_tab)
-
-            # --- Tab reports for all refitted models ---
-            if len(rankable) > 1:
-                for rank_idx, entry in enumerate(rankable):
-                    if entry is best_refit:
-                        continue
-                    model_name = entry.get("model_name", "unknown")
-                    entry_partitions = self._get_entry_partitions_indexed(predictions, entry, pred_index)
-                    entry_tab, _ = TabReportManager.generate_best_score_tab_report(
-                        entry_partitions,
-                        aggregate=aggregate_column,
-                        aggregate_method=aggregate_method,
-                        aggregate_exclude_outliers=aggregate_exclude_outliers,
-                    )
-                    logger.info(
-                        f"Refit scores for #{rank_idx + 1} '{model_name}' "
-                        f"({Predictions.pred_long_string(entry)}):\n{entry_tab}"
-                    )
-
-    def _print_refit_per_model_table(
-        self,
-        predictions: Predictions,
-        rankable: list,
-        name: str,
-        metric: str,
-        asc: bool,
-        aggregate_column: str | None,
-        aggregate_method: str | None,
-        aggregate_exclude_outliers: bool,
-        pred_index: dict | None,
-    ) -> None:
-        """Log the per-model final-scores summary table for this dataset."""
-        # --- Per-model table for this dataset (always show, even with 1 model) ---
-        if len(rankable) > 0:
-            summary = TabReportManager.generate_per_model_summary(
-                rankable, ascending=asc, metric=metric,
-                aggregate=aggregate_column,
-                aggregate_method=aggregate_method,
-                aggregate_exclude_outliers=aggregate_exclude_outliers,
-                predictions=predictions,
-                report_naming=self.report_naming,
-                pred_index=pred_index,
-                verbose=self.verbose,
-            )
-            model_word = "model" if len(rankable) == 1 else "models"
-
-            # Detect multi-criteria refit from pipeline names
-            refit_suffix = self._detect_refit_criteria(rankable)
-            header = f"Dataset '{name}' - Final scores ({len(rankable)} {model_word})"
-            if refit_suffix:
-                header += f" - {refit_suffix}"
-
-            logger.info("%s:\n%s", header, summary)
-
-    def _print_top_cv_chains(
-        self,
-        predictions: Predictions,
-        name: str,
-        asc: bool,
-    ) -> None:
-        """Log the Top 30 CV chains table (averaged across folds)."""
-        # --- Top 30 CV chains (averaged across folds) ---
-        avg_entries_raw = predictions.top(
-            n=30,
-            ascending=asc,
-            score_scope="folds",
-            rank_partition="val",
-            fold_id="avg",
-        )
-        assert isinstance(avg_entries_raw, list)
-        avg_entries: list[Any] = avg_entries_raw
-
-        if avg_entries:
-            # Determine task type and metric for naming
-            first_entry = avg_entries[0]
-            cv_task_type: str = first_entry.get("task_type", "regression")
-            cv_metric: str = first_entry.get("metric", "rmse")
-            cv_task_str = "regression" if cv_task_type == "regression" else "classification"
-            names = get_metric_names(cast(Any, self.report_naming), cv_task_str, cv_metric)
-
-            rows: list[dict] = []
-            all_fold_ids: set[str] = set()
-            for entry in avg_entries:
-                e_model = entry.get("model_name", "unknown")
-                e_config = entry.get("config_name", "")
-                e_step = entry.get("step_idx", 0)
-                e_preproc = entry.get("preprocessings", "")
-
-                # Build display chain including y_processing when present
-                target_proc = entry.get("target_processing", "")
-                y_label = ""
-                if target_proc and target_proc not in ("numeric", "raw", ""):
-                    # Extract class name(s) from processing chain like "numeric_StandardScaler42"
-                    parts = re.findall(r'_([A-Z][A-Za-z]+)\d+', target_proc)
-                    if parts:
-                        y_label = "y:" + "|".join(parts)
-                chain_display = f"{y_label}>{e_preproc}" if y_label else e_preproc
-
-                # Look up sibling entries (w_avg + individual folds)
-                siblings = predictions.filter_predictions(
-                    model_name=e_model, config_name=e_config, step_idx=e_step,
-                    preprocessings=e_preproc, partition="val", load_arrays=False,
-                )
-
-                w_ens_test: float | None = None
-                fold_scores: dict[str, float | None] = {}
-                for sib in siblings:
-                    fid = str(sib.get("fold_id", ""))
-                    if fid == "w_avg":
-                        w_ens_test = sib.get("test_score")
-                    elif fid not in ("avg", "w_avg", "final") and fid:
-                        fold_scores[fid] = sib.get("val_score")
-                        all_fold_ids.add(fid)
-
-                # Compute MF_Val: mean of per-fold val scores
-                valid_vals = [v for v in fold_scores.values() if v is not None]
-                mf_val = float(np.mean(valid_vals)) if valid_vals else None
-
-                rows.append({
-                    "model": e_model,
-                    "rmsecv": entry.get("val_score"),
-                    "mf_val": mf_val,
-                    "ens_test": entry.get("test_score"),
-                    "w_ens_test": w_ens_test,
-                    "folds": fold_scores,
-                    "chain": chain_display,
-                })
-
-            sorted_fold_ids = sorted(all_fold_ids)
-
-            # Build header with proper naming convention
-            cv_col = names["cv_score"]
-            mfv_col = names["mean_fold_cv"]
-            ens_col = names["ens_test"]
-            wens_col = names["w_ens_test"]
-
-            fold_cols = "".join(f" | {'f' + fid:>7s}" for fid in sorted_fold_ids)
-            header = (
-                f"| {'#':>3s} | {'Model':10s} | {cv_col:>9s} | {mfv_col:>9s}"
-                f" | {ens_col:>9s} | {wens_col:>10s}{fold_cols} | {'Chain':<60s} |"
-            )
-            sep = "-" * len(header)
-
-            logger.info("Top 30 CV chains (ranked by %s) for dataset '%s':", cv_col, name)
-            logger.info(sep)
-            logger.info(header)
-            logger.info(sep)
-
-            def _fmt(v: float | None) -> str:
-                return f"{v:.4f}" if v is not None else "N/A"
-
-            for idx, row in enumerate(rows, 1):
-                fold_vals = "".join(f" | {_fmt(row['folds'].get(fid)):>7s}" for fid in sorted_fold_ids)
-                logger.info(
-                    "| %3d | %10s | %9s | %9s | %9s | %10s%s | %-60s |",
-                    idx, row['model'][:10], _fmt(row['rmsecv']), _fmt(row['mf_val']),
-                    _fmt(row['ens_test']), _fmt(row['w_ens_test']), fold_vals, row['chain'][:60]
-                )
-            logger.info(sep)
-
-    def _print_cv_selection_summary(
-        self,
-        predictions: Predictions,
-        name: str,
-        aggregate_column: str | None,
-        aggregate_method: str | None,
-        aggregate_exclude_outliers: bool,
-    ) -> None:
-        """Log the CV selection summary (best averaged-fold entry)."""
-        # --- Detail: CV selection summary (always visible) ---
-        cv_best = predictions.get_best(
-            ascending=None,
-            score_scope="folds",
-            fold_id="avg",
-        )
-        if cv_best is None:
-            cv_best = predictions.get_best(ascending=None, score_scope="folds")
-        if cv_best:
-            cv_summary_msg = (
-                f"CV selection summary for dataset '{name}': "
-                f"{Predictions.pred_long_string(cv_best)}"
-            )
-            logger.info(cv_summary_msg)
-            if self.verbose > 0:
-                logger.success(cv_summary_msg)
-            if self.enable_tab_reports:
-                cv_partitions = predictions.get_entry_partitions(cv_best)
-                cv_tab, _ = TabReportManager.generate_best_score_tab_report(
-                    cv_partitions,
-                    aggregate=aggregate_column,
-                    aggregate_method=aggregate_method,
-                    aggregate_exclude_outliers=aggregate_exclude_outliers,
-                )
-                logger.info(cv_tab)
-
-    def _print_cv_only_report(
-        self,
-        predictions: Predictions,
-        name: str,
-        aggregate_column: str | None,
-        aggregate_method: str | None,
-        aggregate_exclude_outliers: bool,
-    ) -> None:
-        """Print report when no final (refit) entries exist — CV only."""
-        best = predictions.get_best(ascending=None, score_scope="all")
-        if best is None:
-            return
-        logger.success(f"Best prediction in run for dataset '{name}': {Predictions.pred_long_string(best)}")
-
-        if self.enable_tab_reports:
-            best_by_partition = predictions.get_entry_partitions(best)
-            if aggregate_column:
-                agg_label = "y (target values)" if aggregate_column == "y" else f"'{aggregate_column}'"
-                method_label = f", method='{aggregate_method}'" if aggregate_method else ""
-                outlier_label = ", exclude_outliers=True" if aggregate_exclude_outliers else ""
-                logger.info(f"Including aggregated scores (by {agg_label}{method_label}{outlier_label}) in report")
-            tab_report, _ = TabReportManager.generate_best_score_tab_report(
-                best_by_partition,
-                aggregate=aggregate_column,
-                aggregate_method=aggregate_method,
-                aggregate_exclude_outliers=aggregate_exclude_outliers,
-            )
-            logger.info(tab_report)
 
     def _detect_refit_criteria(self, entries: list[dict]) -> str:
         """Detect and format multi-criteria refit info from pipeline names.
@@ -2598,102 +2192,6 @@ class PipelineOrchestrator:
 
             if is_better:
                 target_chains[model_name] = source_entry
-
-    def _print_global_final_summary(
-        self,
-        run_predictions: Predictions,
-        datasets_predictions: dict,
-        pred_index: dict | None = None,
-    ) -> None:
-        """Print a global summary table of ALL final (refit) models across all datasets.
-
-        This shows a unified view of all models that were refit, regardless of which dataset
-        they belong to. Always displayed (even with verbose=0).
-
-        Args:
-            run_predictions: Global Predictions object with all predictions.
-            datasets_predictions: Dict mapping dataset names to their prediction info.
-        """
-        # Collect all final (refit) entries across all datasets
-        all_refit_entries = run_predictions.filter_predictions(
-            fold_id="final",
-            load_arrays=False
-        )
-
-        if not all_refit_entries:
-            return  # No refit entries to show
-
-        # Filter to entries with valid test scores
-        rankable = [e for e in all_refit_entries if e.get("test_score") is not None]
-        if not rankable:
-            return
-
-        # Deduplicate: keep one entry per (model, step, config) - prefer "test" partition
-        seen: dict[tuple, dict] = {}
-        for e in rankable:
-            key = (e.get("dataset_name"), e.get("model_name"), e.get("step_idx"), e.get("config_name"))
-            existing = seen.get(key)
-            if existing is None or e.get("partition") == "test":
-                seen[key] = e
-        rankable = list(seen.values())
-        if not rankable:
-            return
-
-        # Enrich each entry with cv_test_score from w_avg fold (if available)
-        if pred_index is not None:
-            w_avg_index = pred_index.get("w_avg", {})
-            for entry in rankable:
-                w_avg_key = (entry["dataset_name"], entry.get("config_name"), entry["model_name"], entry.get("step_idx", 0))
-                w_avg_parts = w_avg_index.get(w_avg_key, {})
-                test_entry = w_avg_parts.get("test")
-                if test_entry is not None:
-                    entry["cv_test_score"] = test_entry.get("test_score")
-        else:
-            for entry in rankable:
-                w_avg_matches = run_predictions.filter_predictions(
-                    dataset_name=entry["dataset_name"],
-                    config_name=entry.get("config_name"),
-                    model_name=entry["model_name"],
-                    step_idx=entry.get("step_idx"),
-                    fold_id="w_avg",
-                    partition="test",
-                    load_arrays=False,
-                )
-                if w_avg_matches:
-                    entry["cv_test_score"] = w_avg_matches[0].get("test_score")
-
-        # Get metric and aggregation settings from first entry
-        metric = rankable[0].get("metric", "rmse")
-
-        # Enrich refit entries with CV metrics (RMSECV, mean/wmean fold test)
-        if pred_index is not None:
-            TabReportManager.enrich_refit_entries(rankable, pred_index, metric)
-
-        # Try to get aggregate settings from last dataset processed
-        aggregate_column = self.last_aggregate_column
-        aggregate_method = self.last_aggregate_method
-        aggregate_exclude_outliers = self.last_aggregate_exclude_outliers
-
-        # Generate the global summary table (using pre-built index for efficiency)
-        summary = TabReportManager.generate_per_model_summary(
-            rankable,
-            ascending=_infer_ascending(metric),
-            metric=metric,
-            aggregate=aggregate_column,
-            aggregate_method=aggregate_method,
-            report_naming=self.report_naming,
-            aggregate_exclude_outliers=aggregate_exclude_outliers,
-            predictions=run_predictions,
-            pred_index=pred_index,
-            verbose=self.verbose,
-        )
-
-        if summary:
-            logger.info("=" * 120)
-            logger.info("GLOBAL SUMMARY: All final models (%d models across %d dataset(s))", len(rankable), len(datasets_predictions))
-            logger.info("=" * 120)
-            logger.info(summary)
-            logger.info("=" * 120)
 
     # _execute_single_variant is a module-level function (see below)
     # to avoid pickling the orchestrator (which contains WorkspaceStore with

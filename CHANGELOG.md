@@ -439,6 +439,12 @@ libraries. These parts left it:
   the run or 0, and says so. `get_keyword_registry()` returns the words of a recipe with
   their place, status and text. Its schema and JSON functions, `validate_spec`,
   `_depends_on_` and the Run entities of `nirs4all.pipeline.run` are removed.
+- **Breaking:** Core computes the report table. `result.report()`, also on `Predictions`,
+  gives one row for each model of each dataset: the cross-validation score, the mean of the
+  folds, the test scores, every metric and the statistics of the true values of each
+  partition. `PredictionResult.summary()`, `nirs4all.visualization.reports` and
+  `nirs4all.visualization.naming` are removed, and so is `report_naming="auto"`, which was
+  `"nirs"`. The last line of a run names the metric: `cross-validation rmse=2.14`.
 - **Breaking:** the generation of synthetic spectra is removed: `nirs4all.generate`,
   `nirs4all.synthesis`, `generate_preflight` and the variable `N4A_GENERATE_PLUGIN`. It has no
   replacement in this version.

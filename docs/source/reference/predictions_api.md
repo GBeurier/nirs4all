@@ -67,7 +67,7 @@ nirs4all.run(
     refit=True,           # Refit the best variant; {"top_k": n} refits the best n; False: no refit
     cache=None,           # Leave unset: every CacheConfig is refused
     project=None,         # Optional project name to tag the run with
-    report_naming="nirs", # Metric naming in reports: "nirs", "ml", or "auto"
+    report_naming="nirs", # Titles of the scores in result.report(): "nirs" or "ml"
     **runner_kwargs,
 ) -> RunResult
 ```
@@ -144,6 +144,7 @@ Returned by `nirs4all.run()` and `nirs4all.retrain()`.
 | `export(output_path, format="n4a", source=None, chain_id=None)` | Path | Export model to bundle |
 | `export_model(output_path, source=None, format=None, fold=None)` | Path | Export model artifact only |
 | `summary()` | str | Multi-line summary string |
+| `report(naming=None)` | list[dict] | Report table: one row for each model, with its scores |
 | `validate(...)` | dict | Check for common issues |
 
 **top() keyword arguments:**
@@ -357,7 +358,6 @@ Additional fields are accessible via dict access (e.g., `pred["model_classname"]
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `summary()` | str | Formatted metric table (train/val/test) |
 | `save_to_csv(path_or_file, filename=None)` | None | Save to CSV file |
 | `eval_score(metrics=None)` | dict | Compute metrics for this prediction |
 

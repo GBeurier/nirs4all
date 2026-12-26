@@ -57,6 +57,18 @@ and compare the scores. Six points need care:
 `nirs4all.generate` and `nirs4all.synthesis` are removed, without a replacement in 1.11. To keep a generated dataset,
 write it to files with 1.10. The code stays in the tag `1.10.0` of the repository.
 
+### Reports
+
+Core computes the report table, for all languages.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `result.top(1)[0].summary()` | `result.report()`: one dictionary for each model. `pandas.DataFrame(result.report())` prints it as a table |
+| `nirs4all.visualization.reports.TabReportManager` | `result.report()`, or `Predictions.from_workspace(path).report()` |
+| `nirs4all.visualization.naming` | `names` in each row of `result.report()` |
+| `report_naming="auto"` | `report_naming="nirs"`. It gave the same names |
+| The line `DAG-ML completed: RMSECV=2.14` of a run | `DAG-ML completed: cross-validation rmse=2.14` |
+
 ### Recipes and data that are now refused
 
 Version 1.10 ran these cases and could give a wrong result. The error of 1.11 says what is wrong.

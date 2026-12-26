@@ -158,6 +158,7 @@ tests/integration/api/test_portable_predictor_archive.py::test_reader_rejects_in
 tests/integration/api/test_portable_predictor_archive.py::test_reader_reuses_the_callers_retained_core_proof_instead_of_reopening
 tests/integration/api/test_public_runner_science.py
 tests/integration/api/test_recipe_forms.py
+tests/integration/api/test_report.py
 tests/integration/api/test_root_table_options.py
 tests/integration/api/test_sample_names.py
 tests/integration/api/test_source_list_inputs.py
@@ -1175,7 +1176,6 @@ tests/unit/visualization/test_prediction_analyzer_default_aggregate.py::TestDefa
 tests/unit/visualization/test_prediction_analyzer_default_aggregate.py::TestResolveAggregate
 tests/unit/visualization/test_prediction_analyzer_default_aggregate.py::TestVisualizationMethodsUseDefaultAggregate
 tests/unit/visualization/test_prediction_cache.py
-tests/unit/visualization/test_tab_report_aggregation.py
 tests/unit/workflows/test_publish_workflow.py
 tests/unit/workspace/test_ported_prediction_roundtrip.py
 tests/unit/workspace/test_workspace_compat.py

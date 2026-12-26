@@ -24,7 +24,7 @@ A run prints one line at the start and one line at the end:
 
 ```
 [INFO] Training pipeline with engine='dag-ml'
-[SUCCESS] DAG-ML completed: RMSECV=0.3810
+[SUCCESS] DAG-ML completed: cross-validation rmse=0.3810
 ```
 
 The scores of all models are in the result, not in the log. See
