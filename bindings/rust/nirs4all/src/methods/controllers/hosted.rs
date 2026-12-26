@@ -164,12 +164,33 @@ impl HostNode {
         })
     }
 
+    /// Refuse a block that does not have one row for each of the `rows` of its call.
+    fn check_rows(
+        &self,
+        action: HostAction,
+        values: Option<&NumericMatrix>,
+        rows: Option<usize>,
+    ) -> Result<()> {
+        let Some((values, rows)) = values.zip(rows) else {
+            return Ok(());
+        };
+        if values.rows != rows || values.values.len() != values.rows * values.cols {
+            let id = &self.info.method_id;
+            return Err(DagMlError::RuntimeValidation(format!(
+                "`{id}` returned {} rows for {rows} in {action:?}",
+                values.rows
+            )));
+        }
+        Ok(())
+    }
+
     fn fitted(self: &Arc<Self>, action: HostAction, answer: HostAnswer) -> Result<Fitted> {
         Ok(Fitted::Host(HostState {
             handle: self.answered(action, answer.handle)?,
             classes: answer.classes,
             node: Arc::clone(self),
             unread: false,
+            trained: answer.values,
         }))
     }
 
@@ -179,7 +200,9 @@ impl HostNode {
         rows: HostRows<'_>,
         start: Option<&[u8]>,
     ) -> Result<Fitted> {
+        let trained = rows.x.map(|x| x.rows);
         let answer = self.call(HostAction::Fit, None, rows, start)?;
+        self.check_rows(HostAction::Fit, answer.values.as_ref(), trained)?;
         self.fitted(HostAction::Fit, answer)
     }
 
@@ -220,6 +243,8 @@ pub(super) struct HostState {
     classes: Option<Vec<i64>>,
     /// Nothing reads the stored state, so the host does not have to export it.
     unread: bool,
+    /// The rows of the fit, when the operator gives them another form than those of `transform`.
+    trained: Option<NumericMatrix>,
 }
 
 impl Drop for HostState {
@@ -257,15 +282,7 @@ impl HostState {
             ..HostRows::default()
         };
         let answer = self.node.call(action, Some(self.handle), rows, None)?;
-        if let Some(values) = &answer.values {
-            if values.rows != x.rows || values.values.len() != values.rows * values.cols {
-                let id = &self.node.info.method_id;
-                return Err(DagMlError::RuntimeValidation(format!(
-                    "`{id}` returned {} rows for {} in {action:?}",
-                    values.rows, x.rows
-                )));
-            }
-        }
+        (self.node).check_rows(action, answer.values.as_ref(), Some(x.rows))?;
         Ok(answer.values)
     }
 
@@ -302,6 +319,35 @@ impl Fitted {
         if let Self::Host(state) = self {
             state.unread = true;
         }
+    }
+
+    /// The rows of the fit, when the operator gives them another form than those of `transform`:
+    /// in the order of `rows`, of which the fit read those that `taught` marks.
+    pub(super) fn take_trained(
+        &mut self,
+        context: &Context,
+        rows: &NumericView,
+        taught: Option<&[bool]>,
+    ) -> Result<Option<NumericMatrix>> {
+        let Self::Host(state) = self else {
+            return Ok(None);
+        };
+        let (trained, taught) = match (state.trained.take(), taught) {
+            (Some(trained), Some(taught)) => (trained, taught),
+            (trained, _) => return Ok(trained),
+        };
+        let mut every = self.transform(context, &rows.x, &rows.sample_ids)?;
+        if every.cols != trained.cols {
+            return Err(DagMlError::RuntimeValidation(format!(
+                "a transformer gave {} columns to the rows of its fit and {} to the others",
+                trained.cols, every.cols
+            )));
+        }
+        let taught = taught.iter().enumerate().filter(|(_, taught)| **taught);
+        for ((row, _), values) in taught.zip(trained.values.chunks(trained.cols.max(1))) {
+            every.values[row * trained.cols..][..trained.cols].copy_from_slice(values);
+        }
+        Ok(Some(every))
     }
 
     /// The state that another fit of this operator can start from.

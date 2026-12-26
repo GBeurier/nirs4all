@@ -15,9 +15,9 @@ from nirs4all_core import NativePipeline, SklearnHost, run_pipeline, write_recip
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier, StackingRegressor
 from sklearn.feature_selection import RFE, SelectFromModel, SelectKBest, f_regression
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import LogisticRegression, RANSACRegressor, Ridge
 from sklearn.model_selection import (
     GridSearchCV,
     GroupKFold,
@@ -31,7 +31,7 @@ from sklearn.model_selection import (
 )
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import FeatureUnion, make_pipeline
-from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler, TargetEncoder
 from sklearn.tree import DecisionTreeRegressor
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
@@ -630,3 +630,65 @@ def test_a_model_of_scikit_learn_is_explained():
     np.testing.assert_allclose(np.array(record["attributions"])[:, :, 0].sum(axis=1), moved, atol=1e-9)
     with pytest.raises(ValueError, match="affine"):
         forest.explain(x, method="linear")
+
+
+def test_the_model_learns_from_the_fit_transform_of_the_training_rows():
+    """`TargetEncoder` gives the training rows other values than `transform`: those of its own folds."""
+    record = json.loads(json.dumps(RECORD))
+    x = np.array([[row % 4, row % 3, value] for row, (value, *_) in enumerate(X)], dtype=float)
+    record["dataset"]["sources"][0]["array"]["values"] = [*x.tolist(), *x[:2].tolist()]
+    model = lambda: make_pipeline(TargetEncoder(cv=2, random_state=0), Ridge(alpha=0.1))
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        expected[held] = np.ravel(model().fit(x[train], Y[train].ravel()).predict(x[held]))
+    result = run_pipeline(record, [TargetEncoder(cv=2, random_state=0), Ridge(alpha=0.1)], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+    twice = make_pipeline(TargetEncoder(cv=2, random_state=0).fit(x[FOLDS[0][0]], Y[FOLDS[0][0]].ravel()))
+    assert not np.allclose(twice.transform(x[FOLDS[0][0]]), TargetEncoder(cv=2, random_state=0).fit_transform(x[FOLDS[0][0]], Y[FOLDS[0][0]].ravel()))
+
+
+@pytest.mark.parametrize("model", [
+    lambda: StackingRegressor([("a", Ridge()), ("b", DecisionTreeRegressor(max_depth=2, random_state=0))], cv=2),
+    lambda: RANSACRegressor(Ridge(), min_samples=5, random_state=0),  # A default is infinite.
+])
+def test_a_bare_model_is_the_model_of_the_recipe(model):
+    result = run_pipeline(RECORD, [StandardScaler(), model()], host=SklearnHost())
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        expected[held] = make_pipeline(StandardScaler(), model()).fit(X[train], Y[train].ravel()).predict(X[held])
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+
+
+class Named(RegressorMixin, BaseEstimator):
+    """A model whose methods name the identities of the rows."""
+
+    def fit(self, X, y, sample_ids=None, groups=None):
+        self.model_ = Ridge().fit(X, y)
+        self.seen_ = [list(map(str, sample_ids)), None if groups is None else list(map(str, groups))]
+        assert len(sample_ids) == len(X)
+        return self
+
+    def predict(self, X, sample_ids=None):
+        assert len(sample_ids) == len(X)
+        return self.model_.predict(X)
+
+
+def test_a_model_receives_the_names_and_the_groups_of_its_rows():
+    result = run_pipeline(RECORD, [Named()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
+
+
+def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():
+    record = json.loads(json.dumps(RECORD))
+    lots = np.array([row % 3 * 2 + row // 3 % 2 for row in range(12)])  # Two lots of two rows in each fold.
+    names = [f"lot {lot}" for lot in lots]
+    record["dataset"]["groups"] = {"dtype": "<U8", "shape": [14], "values": [*names, "lot 8", "lot 9"]}
+    search = lambda cv: GridSearchCV(Ridge(), {"alpha": [0.01, 1.0, 100.0]}, cv=cv)
+    result = run_pipeline(record, [search(GroupKFold(2))], host=SklearnHost())
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        expected[held] = search(GroupKFold(2)).fit(X[train], Y[train].ravel(), groups=lots[train]).predict(X[held])
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+    told = lambda result: [text for text in result._record["results"]["manifest"]["run"]["warnings"] if "own `cv`" in text]
+    assert not told(result)
+    assert len(told(run_pipeline(record, [search(3)], host=SklearnHost()))) == 1

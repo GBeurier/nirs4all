@@ -226,7 +226,8 @@ impl SharedState {
             }
             return Ok(features);
         }
-        if features.fit_scoring.is_some() {
+        let raw = features.fit_scoring.as_ref();
+        if raw.is_some_and(|raw| raw.sample_ids != features.fit.sample_ids) {
             let reason = "cannot follow a training augmentation";
             return Err(branch.key.invalid(reason.into()));
         }
@@ -240,8 +241,8 @@ impl SharedState {
                 Ok(label.ok_or_else(lost)?.as_ref() == Some(value))
             }
         };
-        let mut views = Vec::with_capacity(3);
-        for rows in features.views() {
+        let mut views = Vec::with_capacity(4);
+        for rows in features.views().into_iter().chain([raw]) {
             let take = rows.map(|rows| {
                 rows.sample_ids
                     .iter()
@@ -253,6 +254,7 @@ impl SharedState {
                     .map(|(rows, take)| keep_rows(rows, &take)),
             );
         }
+        let taken = views.pop().flatten();
         let (test, validation) = (views.pop().flatten(), views.pop().flatten());
         let fit = views.pop().flatten();
         let own = fit.filter(|rows| task.phase == Phase::Predict || !rows.sample_ids.is_empty());
@@ -261,12 +263,13 @@ impl SharedState {
             key: branch.key.clone(),
             borrowed: own.is_none(),
         });
+        let fit_scoring = own.as_ref().map_or_else(|| raw.cloned(), |_| taken);
         Ok(Arc::new(FeatureSet {
             layout: features.layout.clone(),
             fit: own.unwrap_or_else(|| features.fit.clone()),
             validation,
             test,
-            fit_scoring: None,
+            fit_scoring,
             mixed_targets: features.mixed_targets,
             rows,
         }))
@@ -466,7 +469,7 @@ impl MethodsEstimatorController {
 
 /// Put the rows of the chains back in the order of the input of the branch. `None`
 /// when the inputs are not the chains of a branch that separates the rows.
-pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>> {
+pub(super) fn join_rows<'a>(inputs: &'a [Arc<FeatureSet>]) -> Result<Option<FeatureSet>> {
     let mut chains = Vec::with_capacity(inputs.len());
     for input in inputs {
         if let RowUse::Part(part) = &input.rows {
@@ -528,16 +531,21 @@ pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>
         Some((_, cols, layout)) => (cols, layout),
         None => (whole.fit.x.cols, chains[chains.len() - 1].1.layout.clone()),
     };
+    // The last partition holds the training rows as their score reads them.
+    let view = |set: &'a FeatureSet, partition: usize| match set.views().get(partition) {
+        Some(rows) => *rows,
+        None => set.fit_scoring.as_ref().or(Some(&set.fit)),
+    };
     let place = |partition: usize| {
-        let Some(all) = whole.views()[partition] else {
+        let Some(all) = view(whole, partition) else {
             return Ok(None);
         };
         // The training rows of a chain that has none are the rows of the others.
         let own = chains
             .iter()
-            .filter(|(part, _)| partition > 0 || !part.borrowed);
+            .filter(|(part, _)| matches!(partition, 1 | 2) || !part.borrowed);
         let mut rows = own
-            .filter_map(|(_, chain)| chain.views()[partition])
+            .filter_map(|(_, chain)| view(chain, partition))
             .map(|rows| {
                 rows.sample_ids
                     .iter()
@@ -568,8 +576,11 @@ pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>
         fit: place(0)?.expect("a feature set has training rows"),
         validation: place(1)?,
         test: place(2)?,
+        fit_scoring: match chains.iter().any(|(_, chain)| chain.fit_scoring.is_some()) {
+            true => place(3)?,
+            false => None,
+        },
         layout,
-        fit_scoring: None,
         mixed_targets: whole.mixed_targets,
         rows: RowUse::Every,
     }))

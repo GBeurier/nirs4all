@@ -1024,6 +1024,27 @@ impl NodeMethod {
                 .any(|key| self.info.inputs.get(*key).is_some_and(|v| v == "required"))
     }
 
+    /// The rows that a fit on `data` reads, when some have no target. None: every row.
+    fn taught(&self, data: &NumericView) -> Result<Option<Vec<bool>>> {
+        let masks = data.y_validity_masks.as_ref();
+        let masks = masks.filter(|masks| masks.iter().any(|row| row.contains(&false)));
+        let Some(masks) = masks.filter(|_| self.supervised()) else {
+            return Ok(None);
+        };
+        if data.target_names.len() != 1 {
+            return Err(DagMlError::RuntimeValidation(
+                "partial targets require one native model node per target".into(),
+            ));
+        }
+        let taught = masks.iter().map(|row| row[0]).collect::<Vec<_>>();
+        if !taught.contains(&true) {
+            return Err(DagMlError::RuntimeValidation(
+                "native model has no observed training target in this fold".into(),
+            ));
+        }
+        Ok(Some(taught))
+    }
+
     fn target_rows<'a>(&self, data: &'a NumericView) -> Result<Cow<'a, NumericView>> {
         let Some(target) = self.declared.y.as_ref().or(self.declared.labels.as_ref()) else {
             return Ok(Cow::Borrowed(data));
@@ -1072,32 +1093,8 @@ impl NodeMethod {
                 self.method_id
             )));
         }
-        let filtered;
-        let data = if let Some(masks) = data
-            .y_validity_masks
-            .as_ref()
-            .filter(|masks| masks.iter().any(|row| row.contains(&false)))
-        {
-            if self.supervised() {
-                if data.target_names.len() != 1 {
-                    return Err(DagMlError::RuntimeValidation(
-                        "partial targets require one native model node per target".into(),
-                    ));
-                }
-                let keep = masks.iter().map(|row| row[0]).collect::<Vec<_>>();
-                if !keep.iter().any(|value| *value) {
-                    return Err(DagMlError::RuntimeValidation(
-                        "native model has no observed training target in this fold".into(),
-                    ));
-                }
-                filtered = keep_rows(data, &keep);
-                &filtered
-            } else {
-                data
-            }
-        } else {
-            data
-        };
+        let filtered = self.taught(data)?.map(|taught| keep_rows(data, &taught));
+        let data = filtered.as_ref().unwrap_or(data);
         if let Some(host) = &self.host {
             let mut rows = layout.host_rows(&self.info, &self.declared, data, None)?;
             rows.watch = host.watching_rows(layout, data)?;
@@ -1105,8 +1102,8 @@ impl NodeMethod {
         }
         let mut estimator = self.estimator(context)?;
         layout.invoke(&self.info, &self.declared, data, scope, None, |inputs| {
-            operator_clock(|| estimator.fit(context, inputs))
-                .map_err(|error| operator_error("fit", error))
+            let step = |error| operator_error(&format!("`{}` fit", self.info.method_id), error);
+            operator_clock(|| estimator.fit(context, inputs)).map_err(step)
         })?;
         Ok(Fitted::Native(estimator))
     }
@@ -1676,8 +1673,12 @@ impl MethodsEstimatorController {
                 fold_id: None,
                 params: &step.params,
             };
-            let fitted = method.fit(context, &rows, &layout, scope)?;
-            let x = fitted.transform(context, &rows.x, &rows.sample_ids)?;
+            let mut fitted = method.fit(context, &rows, &layout, scope)?;
+            let taught = method.taught(&*method.target_rows(&rows)?)?;
+            let x = match fitted.take_trained(context, &rows, taught.as_deref())? {
+                Some(x) => x,
+                None => fitted.transform(context, &rows.x, &rows.sample_ids)?,
+            };
             layout = match &fitted {
                 Fitted::Native(estimator) => layout.transformed(
                     &method.info,
@@ -2000,7 +2001,7 @@ impl MethodsEstimatorController {
         let present = Present::of(task, features)?;
         let features = present.as_ref().map_or(&**features, |rows| &rows.features);
         method.reads(&task.node_plan.node_id, &features.layout)?;
-        let (estimator, artifact) = match task.phase {
+        let (mut estimator, artifact) = match task.phase {
             Phase::FitCv | Phase::Refit => {
                 let estimator = match self.kept(task).first() {
                     Some(state) => method.import(&context, state)?,
@@ -2036,6 +2037,10 @@ impl MethodsEstimatorController {
                 None
             };
         self.shared.note_borrowed_fit(task, &method.info, features);
+        let taught = method.taught(&*method.target_rows(&features.fit)?);
+        let trained = estimator.take_trained(&context, &features.fit, taught?.as_deref())?;
+        // The next steps learn from these rows, and the training score reads those of `transform`.
+        let raw = trained.is_some().then_some(&features.fit);
         let apply = |dataset: &NumericView| -> Result<NumericView> {
             // A partition can have no row for this chain of a branch, or in this source.
             let some_rows = features.rows.whole().is_some() || present.is_some();
@@ -2065,7 +2070,10 @@ impl MethodsEstimatorController {
         };
         // Fitted on (possibly augmented) fit rows; the same learned state
         // transforms the raw scoring view and the prediction rows.
-        let fit = apply(&features.fit)?;
+        let fit = match trained {
+            Some(rows) => with_features(&features.fit, rows),
+            None => apply(&features.fit)?,
+        };
         let mut scores = Scores::default();
         let mut output = FeatureSet {
             layout: match &estimator {
@@ -2090,7 +2098,9 @@ impl MethodsEstimatorController {
                 .map(|rows| scores.on_test_rows(task, rows, &features.fit, apply))
                 .transpose()?
                 .map(|(rows, _)| rows),
-            fit_scoring: features.fit_scoring.as_ref().map(apply).transpose()?,
+            fit_scoring: (features.fit_scoring.as_ref().or(raw))
+                .map(apply)
+                .transpose()?,
             mixed_targets: features.mixed_targets,
             rows: features.rows.after_transform(),
         };

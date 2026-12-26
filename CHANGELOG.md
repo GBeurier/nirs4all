@@ -2,6 +2,27 @@
 
 ## [0.11.0] - Unreleased
 
+- A model now learns from what `fit_transform` gives for the training rows, when the
+  `fit_transform` of a transformer of the host differs from `fit` and `transform`. This is the
+  case of `TargetEncoder`, whose training values come from folds of its own. Before, the model
+  learned from values that had seen the target of their own row. The rows to validate, to test
+  and to predict still go through `transform`. In the host protocol, the answer of `fit` can
+  hold these rows.
+- A stack or another predictor of scikit-learn with a `transform` is a model when it stands bare
+  in a recipe. A parameter whose default is infinite no longer stops the run.
+- A model of the host whose `fit` or `predict` names `sample_ids` or `groups` receives those of
+  its rows, and a search of scikit-learn whose `cv` reads groups receives them too.
+- A warning gives the number of samples or groups that have rows on the two sides of the inner
+  folds of an operator, such as `StackingRegressor(cv=5)`. Another one counts the groups that
+  have rows in the training part and in the test part.
+- When an operator of one recipe fails in the cross-validation of a call with several recipes or
+  datasets, the others go on. The answer lists the failed ones in `failed`, and `warnings` says
+  so. In Python, see `failed_recipes` of `RunResult`. The call fails when no recipe worked. The
+  run IDs now have the number of the pair in the call.
+- A ranking by sample uses the method that the run declares in `aggregate`, or the mean. Before,
+  it always used the mean.
+- Each row of a result has `best_params`, the parameters that the search of its fold, or of the
+  final model, chose.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
   n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without
