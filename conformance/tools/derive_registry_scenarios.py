@@ -425,10 +425,17 @@ def weighted_pls(fit, y, rows, weight, components, reference):
     return yc + (rows - xc) @ (w @ np.linalg.solve(p.T @ w, np.array(slopes)))
 
 
-def units_count_once(record, query, unit):
+def alternating(rows, blocks):
+    """Two folds without a splitter: the blocks alternate, in the order of their first rows."""
+    turn = {name: k % 2 for k, name in enumerate(dict.fromkeys(blocks[i] for i in rows))}
+    return [[i for i in rows if turn[blocks[i]] == fold] for fold in (0, 1)]
+
+
+def units_count_once(record, query, unit, held=None):
     """The n rows of a unit weigh 1/n in each fit, and a score takes the mean prediction of each unit."""
     ids, x, y, train = parse(record)
-    held, unit, qx = declared(record, ids, train), np.array(unit), np.asarray(query["x"], dtype=float)
+    given = held
+    held, unit, qx = held or declared(record, ids, train), np.array(unit), np.asarray(query["x"], dtype=float)
     snv = lambda rows: (rows - rows.mean(1, keepdims=True)) / rows.std(1, ddof=1, keepdims=True)
     share = np.array([1 / np.sum(unit[train] == name) for name in unit])
     runs = {}
@@ -455,6 +462,7 @@ def units_count_once(record, query, unit):
     return {
         "provenance": provenance("owner-composition", "weights 1/n and one mean prediction for each unit", **checks),
         "selection": {"ranked_scores": sorted(score for score, *_ in own.values()), "selected_patch": {"n_components": best}},
+        **({"folds": [sorted(ids[i] for i in rows) for rows in held]} if given else {}),
         "oof": {ids[i]: float(value) for i, value in zip(train, own[best][2], strict=True)},
         "replay": {"sample_ids": query["sample_ids"], "values": own[best][3].tolist()},
     }
@@ -492,6 +500,8 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     unfolded = copy.deepcopy(grouped)
     unfolded["fold_ids"] = [None] * 40
     write(data / "native_spectra_grouped_no_folds.json", unfolded)
+    msc_ridge = ([("msc", {})], ridge, [{}])
+    anchor("native.groups.no_folds", *msc_ridge, "two folds that alternate over the declared specimens", rec=unfolded, held=alternating(train, groups), groups_not_split=True)
     order = train  # splitters read the training rows in dataset order
     held = [[order[k] for k in valid] for _, valid in roles.SPXYGroupFold(n_splits=3).split(x[order], y[order], groups=np.unique([groups[i] for i in order], return_inverse=True)[1])]
     assert all({groups[i] for i in valid}.isdisjoint(groups[i] for i in train if i not in valid) for valid in held)
@@ -508,6 +518,7 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     by_origin["origin_ids"] = pair
     write(data / "native_spectra_hidden_units.json", by_unit)
     write(data / "native_spectra_hidden_origins.json", by_origin)
+    anchor("native.groups.hidden_origins_no_folds", *msc_ridge, "two folds that alternate over the origins", rec=by_origin, held=alternating(train, pair))
     held = [valid for _, valid in roles.SPXYGroupFold(n_splits=3).split(x[train], y[train], groups=np.arange(len(train)))]
     assert any(len({pair[train[k]] for k in valid}) * 2 > len(valid) for valid in held), "the splitter keeps every pair"
     safe = copy.deepcopy(by_unit)
@@ -522,6 +533,9 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     safe["fold_ids"] = [None if i not in train else "abc"[int(unit[i][1:]) % 3] for i in range(40)]
     write(data / "native_spectra_hidden_units_folds.json", safe)
     write(anchors / "native.groups.hidden_units_declared_folds.json", units_count_once(safe, query, unit))
+    unsplit = {**safe, "fold_ids": [None] * 40}
+    write(data / "native_spectra_hidden_units_no_folds.json", unsplit)
+    write(anchors / "native.groups.hidden_units_no_folds.json", units_count_once(unsplit, query, unit, alternating(train, unit)))
     crossed = copy.deepcopy(by_unit)
     crossed["fold_ids"] = folds
     write(data / "native_spectra_unit_across_folds.json", crossed)

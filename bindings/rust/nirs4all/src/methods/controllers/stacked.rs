@@ -1,7 +1,8 @@
 //! The final model of a stack. DAG-ML gives it the predictions of the branch models:
 //! for a training row those of models that did not see the row, and apart from them the
 //! ones of the held-out rows. They replace the features that the model reads, or follow them
-//! in a stack that keeps features, so every Methods model can end a stack.
+//! in a stack that keeps features, so every Methods model can end a stack. With steps after
+//! the merge, the same table is the input of these steps.
 
 use super::*;
 use dag_ml_core::runtime::StackingDelivery;
@@ -73,6 +74,59 @@ impl SharedState {
             mixed_targets: false,
             rows: RowUse::Every,
         }))
+    }
+}
+
+/// The controller of the joins of predictions. The table of a stack is the features of the
+/// next steps; DAG-ML computes every other join itself.
+pub(super) struct PredictionJoin {
+    id: ControllerId,
+    shared: Arc<SharedState>,
+}
+
+impl PredictionJoin {
+    pub(super) fn new(shared: Arc<SharedState>) -> Result<Self> {
+        let id = ControllerId::new(crate::methods::METHODS_RESIDUAL_FUSION_CONTROLLER)?;
+        Ok(Self { id, shared })
+    }
+}
+
+impl RuntimeController for PredictionJoin {
+    fn controller_id(&self) -> &ControllerId {
+        &self.id
+    }
+
+    fn retain_run_resources(
+        &self,
+        run_id: &RunId,
+        variant_id: Option<&VariantId>,
+    ) -> Result<Option<Arc<dyn std::fmt::Debug + Send + Sync>>> {
+        retain_feature_store(&self.shared, run_id, variant_id)
+    }
+
+    fn invoke_with_data_provider(
+        &self,
+        task: &NodeTask,
+        provider: &dyn RuntimeDataProvider,
+    ) -> Result<NodeResult> {
+        if task.stacking_features.is_empty() {
+            return self.invoke(task);
+        }
+        let rows = self.shared.input_features(
+            task,
+            provider,
+            crate::methods::residual::feature_port(task),
+            false,
+        )?;
+        let table = self.shared.stacked(task, rows)?;
+        self.shared.emit_table(task, &self.id, table)
+    }
+
+    fn invoke(&self, task: &NodeTask) -> Result<NodeResult> {
+        let node = &task.node_plan.node_id;
+        Err(DagMlError::RuntimeValidation(format!(
+            "`{node}` joins predictions in a way that DAG-ML does not compute"
+        )))
     }
 }
 

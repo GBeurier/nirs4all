@@ -924,11 +924,16 @@ impl Layout {
         };
         let blocks = match &decl.blocks {
             Some(Columns::Sizes(v)) => Some(v.clone()),
-            Some(Columns::Source { source: true }) => Some(
-                self.blocks
-                    .clone()
-                    .ok_or_else(|| invalid("source block layout invalidated"))?,
-            ),
+            Some(Columns::Source { source: true }) => {
+                Some(self.blocks.clone().ok_or_else(|| {
+                    invalid(format!(
+                        "{} reads one block of columns for each source, and a step before it \
+                             made other columns from all of them: apply the step to each source, \
+                             or give the number of columns of each block in `blocks`",
+                        method.method_id
+                    ))
+                })?)
+            }
             Some(Columns::Features { features }) => Some(contiguous(&self.features(features)?)?),
             Some(_) => return Err(invalid("invalid block source")),
             None => None,

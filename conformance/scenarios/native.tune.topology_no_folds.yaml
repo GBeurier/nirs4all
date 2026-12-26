@@ -1,0 +1,47 @@
+schema: nirs4all.test-scenario.v0
+id: native.tune.topology_no_folds
+title: "A search on grouped rows without folds uses two folds that alternate over the groups"
+families: [T04, T05]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/api/test_structural_hpo_preprocessing_chains.py"
+  adaptation: "The data of host.tune.topology, without folds: the four groups in turn give its two group folds, and the Methods scaler and models."
+route: native
+data: data/composition_batches_12x3.record_no_folds.json
+query: data/composition_batches.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - _or_: [null, {class: "n4m:preprocessing.scaling.standard_scale"}]
+    - model:
+        _or_:
+          - {class: "n4m:models.regularized.ridge", params: {scale_x: false}}
+          - {class: "n4m:models.pls.pls_regression", params: {scale_x: false, scale_y: false}}
+  tuning:
+    engine: n4m
+    sampler: random
+    seed: 17
+    metric: rmse
+    direction: minimize
+    n_trials: 24
+    space:
+      model.alpha: [0.125, 8.0]
+      model.n_components: {type: int, low: 1, high: 2}
+# The search ranks on the mean of the fold scores (0.398). The reported score pools the rows (0.423). The
+# recipe gives neither alpha nor n_components: the first trial changes both the structure and the parameter.
+expect:
+  outcome: run
+  anchor: anchors/native.tune.topology.json
+  search: {atol: 1.0e-10}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: anchor, groups: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
+hosts:
+  browser:
+    pending: {refused: "the browser engine does not search yet; use Node.js", gap: "The WebAssembly engine has no search; the Node.js functions run it"}
