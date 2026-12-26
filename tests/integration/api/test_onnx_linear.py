@@ -129,10 +129,15 @@ def test_export_onnx_linear_refuses_unsupported_or_unfitted_estimators(data) -> 
     with pytest.raises(NotFittedError):
         nirs4all.export_onnx_linear(Ridge(), **options)
 
-    scaler = StandardScaler().fit(x)
-    narrower_ridge = Ridge().fit(x[:, :2], y)
+
+def test_export_onnx_linear_refuses_a_scaler_of_another_width(data) -> None:
+    pytest.importorskip("skl2onnx", exc_type=ModuleNotFoundError)
+    x, y = data
+    pipeline = make_pipeline(StandardScaler().fit(x), Ridge().fit(x[:, :2], y))
     with pytest.raises(ValueError):
-        nirs4all.export_onnx_linear(make_pipeline(scaler, narrower_ridge), **options)
+        nirs4all.export_onnx_linear(
+            pipeline, feature_names=_FEATURES, target_names=_TARGETS, input_representation=_REPRESENTATION, output_representation=_OUTPUT_REPRESENTATION,
+        )
 
 
 def test_export_onnx_linear_float64_collinear_nirs() -> None:
