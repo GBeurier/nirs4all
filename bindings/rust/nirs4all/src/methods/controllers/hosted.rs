@@ -477,7 +477,7 @@ impl Fitted {
             content_fingerprint: Some(format!("{:x}", Sha256::digest(&bytes))),
             size_bytes: Some(bytes.len() as u64),
             plugin: (!native).then(|| method.method_id.clone()),
-            plugin_version: method.info.library.clone(),
+            plugin_version: method.info.writer(),
             abi_major: native.then_some(METHODS_ABI_MAJOR),
             abi_min_minor: native.then_some(METHODS_N4ME_MIN_ABI_MINOR),
             native_predictor_descriptor: None,
