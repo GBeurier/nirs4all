@@ -25,15 +25,27 @@ to change. No other engine tries it.
 | `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
 | `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
-| The pipeline diagram, the candlestick chart, the summary of branches | No replacement |
 | `MultimodalRegressor(target_policy=..., backend=...)` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay |
 | `repetition_spec`, `relations` and representations of several sources in a configuration | `nirs4all_io.MultimodalDataset`, which joins the sources by sample |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
+| `StackingConfig(test_aggregation=TestAggregation.MEAN)`, which read new rows with the final base models | Leave `test_aggregation` out. `MEAN` is now the mean of the models of the folds |
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
 | `weights` in a merge of sources | 1.10 did not read them. Multiply the columns of a source in its list of the `by_source` branch |
 | A `RaggedSeriesSource` as a source of a run | Its summary, `RaggedSeriesEncoder(...).fit_transform(source.values)`, as a `TensorSource` |
 | `on_incompatible` in a merge of sources | Sources of several widths have no stack: `{"merge": {"sources": "concat"}}` |
 | `source_0` in a recipe, for a source with an `id` in `DatasetConfigs.from_io` | The `id` |
+| `DatasetConfigs.from_io_infer(path)` | `plan = nirs4all_io.infer(path)`, then `DatasetConfigs.from_io(plan)` |
+| `DatasetConfigs.from_spectrodataset(dataset)`, `.from_spectrodatasets(datasets)` | `DatasetConfigs(dataset)`, `DatasetConfigs(datasets)` |
+| `dataset.metadata()` as a Polars table, and a Polars table in `add_metadata` | A pandas table. Write `table.to_pandas()` for your own Polars tables |
+| `dataset.x(layout="3d")`, `"2d_interleaved"`, `"3d_transpose"`, `features_processings`, `add_features`, `replace_features`, `add_merged_features` | A dataset has one matrix for each source. Preprocess in the recipe |
+| `dataset.add_samples_batch(list_of_rows, ...)` | `dataset.add_samples(np.stack(list_of_rows), ...)` |
+| `dataset.keep_sources(...)` | `add_samples` with the matrices of `x(concat_source=False)` that you keep |
+| `dataset.add_processed_targets(...)`, `dataset.y({"y": "scaled"})` | `{"y_processing": ...}` in the recipe. `y()` gives the values of the user, and the numbers of the classes |
+| `dataset.add_tag`, `remove_tag`, `has_tag`, `tag_info` | `dataset.set_tag(name, ids, values)`, `get_tag(name)` and `tags` |
+| `x`, `y` or `metadata` with `include_excluded` | Remove it: a dataset has no excluded rows. The step `exclude` leaves rows out of the training of a run |
+| `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()` and `str(dataset)`. `content_hash` has no replacement |
+| `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
+| `HeaderUnit`, `FeatureLayout`, `FeatureSource` | The texts `"nm"` and `"cm-1"`. The other two have no replacement |
 | A `by_source` branch with one model for each source and no merge | `{"merge": "mean"}` after it, or one run for each source |
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
@@ -180,11 +192,12 @@ Import `chart` from `nirs4all.visualization`.
 | `analyzer.plot_histogram(display_metric="r2")` | `chart("score_distribution", result, metric="r2")` |
 | `analyzer.plot_heatmap("model_name", "preprocessings")` | `chart("score_heatmap", result, x="model", y="steps")` |
 | `analyzer.plot_branch_heatmap(y_var="fold_id")` | `chart("score_heatmap", result, x="steps", y="fold", scope="cv")` |
+| `analyzer.plot_candlestick("model_name")` | `chart("candlestick", result, x="model", scope="cv")` |
+| `branch_summary` of a result, `PipelineDiagram` | `chart("branch_summary", result)`, `chart("pipeline_diagram", result)` |
 | `aggregate="sample_id"` | `by_repetition="sample_id"` |
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
 | The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
-| The charts `spectral_distribution`, `augment_chart`, `augment_details_chart` and `exclusion_chart`, the options of the chart steps, and a chart after the step that changes its rows | `chart("spectra", dataset=...)` on the prepared rows |
-| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout, and options of 1.10 are refused |
+| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step has the options `include_excluded` and `highlight_excluded` only |
 
 A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
 normalised scores. The charts are matplotlib figures only when you ask for them, or when the run has `plots_visible=True`.
@@ -197,15 +210,15 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | --- | --- |
 | `config validate pipeline.yaml`, `dataset validate data.yaml` | `recipe-check --input pipeline.yaml`, `dataset-check --input data.yaml`. Only the run checks the classes and their parameters |
 | `dataset inspect`, `dataset export` | `dataset-check`. `nirs4all_io.infer("data.csv")` finds the delimiter of a file |
-| `dataset diff a.yaml b.yaml` | Compare the output of `dataset-check` for each file |
+| `dataset diff a.yaml b.yaml` | `dataset-diff --input a.yaml --other b.yaml` |
 | `config schema`, `keyword-registry` | `recipe-keywords` |
 | `workspace init trial`, `inspect`, `list-runs` | `workspace-create --workspace trial`, `workspace-inspect`, `workspace-runs` |
 | `workspace query-best --evaluation-metric rmse -n 5` | `workspace-best --metric rmse --count 5`. The rank is given for each dataset |
-| `workspace filter`, `workspace stats` | `workspace-predictions`, `workspace-statistics`. There is no filter on the scores |
+| `workspace filter --test-score 0.8`, `workspace stats` | `workspace-predictions --partition test --min-score 0.8`, `workspace-statistics` |
 | `Predictions.merge_stores`, `remove_run`, `PipelineLibrary` in Python | `open_workspace(path)` with `merge`, `remove_run`, `save_recipe`: see {doc}`/reference/storage` |
 | `workspace tuning`, `conformal` or `robustness` with `list` or `show` | `workspace-records`, `workspace-record` |
 | `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness` |
-| `robustness-report --format html` | `nirs4all.robustness_rows(report).to_html(path)` |
+| `robustness-report report.json --format html` | `robustness-report --input report.json --format html`. The page is one table, with a row for each scenario and slice |
 | `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | Removed |
 | `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load` |
 | `workflow retrain`, `workflow export` | `n4a-retrain`, or `retrain` and `export` of `nirs4all_core` |
@@ -247,11 +260,11 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | 1.10 | 1.11 |
 | --- | --- |
 | A relative path in a JSON or YAML file started at the folder where Python runs | It starts at the folder of the JSON or YAML file |
-| `.xls`, `.tar`, `.tar.gz`, `.tar.bz2`, `.csv.bz2` and `.csv.xz` files | Save as `.xlsx`, `.csv`, `.csv.gz` or `.zip` |
-| MATLAB files of version 7.3 | Save with `-v7` |
 | The first array of an `.npz` or `.mat` file that holds several | Name it with `key` or `variable` |
 | `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
 | `folds` in a configuration was refused | The run uses these folds |
+| Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `wavelengths_nm()` and the steps that need wavelengths ask for `header_unit` |
+| `aggregate_outlier_threshold` was stored, and the scores used 0.95 | Another threshold than 0.95 is refused |
 | `nirs4all.data.loaders`, `parsers`, `detection`, `schema` and `serialization` | Removed. Use `DatasetConfigs`, or `nirs4all_io` for the specification |
 
 ## Results that move without a message
@@ -358,6 +371,9 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | --- | --- | --- | --- |
 | Targets read as text, for example with a cell `<LOD` | 11.8 | 32.2 | The model learned the rank of the text. The cell is now a missing target, with a warning |
 | A test file with the same bands in another order | 4.33 | 1.14 | Bands were matched by position, not by name |
+| `dataset.x({"site": "A"})`, a selector on a metadata column | all the rows | the rows of site A | The selector was ignored |
+| `dataset.x({"sample": [id of a copy]})` after `augment_samples` | the spectrum of the origin | the spectrum of the copy | The copy was read as its origin |
+| An empty text among classes | a class | a missing target | |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
 | An `n4m` augmenter such as `LinearDrift`, without a seed | 1 random change | 1 for each row | All rows got the same change |
 | `{"exclude": [filter]}` after SNV | 4.51 | 4.81 | The filter judged the spectra before SNV. Place it before SNV for the old result |

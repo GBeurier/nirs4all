@@ -1,6 +1,6 @@
 # Chart nodes: ask a concrete question of the current data
 
-Chart steps draw the dataset of a run: its spectra, its targets and its folds. They give pictures, not features for the model.
+Chart steps draw the rows of a run at their place in the recipe: the spectra, the targets, the folds, the removed rows and the copies. They give pictures, not features for the model.
 
 A fold chart of 12 rows and three folds shows **four validation rows per fold**. It does not establish that group leakage is absent.
 
@@ -92,11 +92,15 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 | Keyword (aliases) | Question it answers | Interpretation limit |
 |---|---|---|
 | `chart_2d` (`2d_chart`, `chart_3d`, `3d_chart`) | What do the spectra look like? | A visible difference is not a predictive score |
+| `spectral_distribution` (`spectra_dist`) | Do the test spectra lie in the range of the training spectra? | A range hides the shape of each spectrum |
 | `y_chart` (`chart_y`) | Is the target population uneven or truncated? | The distribution alone does not show representative sampling |
 | `fold_chart` (`chart_fold`, `fold_<column>`) | Which observations validate each fit? | Similar targets do not prove that no information leaks |
+| `exclusion_chart` | Which rows did `exclude` remove, and where do they lie? | A row far from the others is not always an error |
+| `augment_chart` (`augmentation_chart`), `augment_details_chart` | How far are the copies from their originals? | A credible copy does not prove a better model |
 
-Write a chart before the steps that change the rows that it shows. A chart after such a step is refused, and so
-is a chart with options. {doc}`/user_guide/visualization/in_pipeline_charts` shows how to draw prepared spectra.
+A chart shows what the next step receives in the final fit. After an `exclude`, `{"chart_2d": {"include_excluded": true}}`
+also shows the removed rows, and `highlight_excluded` gives them their own colour.
+{doc}`/user_guide/visualization/in_pipeline_charts` has an example.
 
 **Expected result:** one picture for each chart step in the folder `charts` of the workspace.
 

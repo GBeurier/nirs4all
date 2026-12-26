@@ -133,21 +133,7 @@ def robustness_rows(report: Mapping[str, Any]) -> pd.DataFrame:
 
     ``to_markdown``, ``to_html`` and ``to_parquet`` of the table write it to a file.
     """
-    rows = []
-    for case in (report["reference"], *report["scenarios"]):
-        scenario = (case.get("scenario") or {"id": "unchanged"})["id"]
-        for part in (case, *case["slices"]):
-            levels = (part.get("conformal") or {}).get("results") or [None]
-            for index, target in enumerate(part["metrics"]):
-                for level in levels:
-                    if level is not None and len(level["columns"]) == 1 and len(part["metrics"]) > 1 and level["columns"] != [index]:
-                        continue
-                    conformal = {} if level is None else {
-                        "coverage": level["coverage"], "observed_coverage": level["unit_coverage"],
-                        "mean_width": (level.get("row_metrics") or {}).get("mean_width"), "guarantee": part["conformal"]["guarantee"]}
-                    rows.append({"scenario": scenario, **part.get("slice", {}), "target": target["target"],
-                                 "n_samples": target["n_samples"], **target["metrics"], **conformal})
-    return pd.DataFrame(rows)
+    return pd.DataFrame(core.robustness_rows(report))
 
 
 def save_workspace_robustness_report(

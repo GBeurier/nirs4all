@@ -137,7 +137,7 @@ dataset = DatasetConfigs(
 | `delimiter` | str | `";"` | Column separator |
 | `decimal_separator` | str | `"."` | Decimal point character |
 | `has_header` | bool | `True` | First row is header |
-| `header_unit` | str | `"cm-1"` | Unit of the column names. Declare `"nm"` for wavelengths: the unit is not detected |
+| `header_unit` | str | `None` | Unit of the column names, `"nm"` or `"cm-1"`. It is not detected: a step that needs it asks for it |
 | `signal_type` | str | `"auto"` | Spectral signal type |
 | `na_policy` | str | `"auto"` | Missing value handling |
 | `target_column` | str | `None` | Target column name (combined files) |

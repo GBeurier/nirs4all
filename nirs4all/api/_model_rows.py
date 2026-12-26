@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 from nirs4all_io import is_row_number
 from nirs4all_io.public_dataset import dataset
-from sklearn.pipeline import Pipeline
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
@@ -100,11 +99,11 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
     return LabelledRows(X, _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, chosen, data.repetition or data.specimen_column, named=named,
-                        bands=source_bands(data, new_rows=True))
+                        bands=source_bands(data))
 
 
-def _samples(data: SpectroDataset, selector: dict[str, Any]) -> list[int]:
-    """The numbers of the selected samples, without the copies of an augmentation."""
+def _samples(data: SpectroDataset, selector: dict[str, Any]) -> list[Any]:
+    """The ids of the selected samples, without the copies of an augmentation."""
     return [sample for sample, origin in zip(data.index_column("sample", selector), data.index_column("origin", selector), strict=True) if sample == origin]
 
 

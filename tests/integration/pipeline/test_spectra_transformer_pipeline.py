@@ -6,7 +6,7 @@ Tests end-to-end pipeline execution with wavelength-aware transformers.
 
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from dag_ml import DagMlRuntimeError
 from n4m import roles
@@ -231,7 +231,7 @@ class TestSpectraTransformerPipeline:
         data.add_samples(x[train], indexes={"partition": "train"}, headers=wavelengths.astype(str).tolist(), header_unit="nm")
         data.add_samples(x[held], indexes={"partition": "test"})
         data.add_targets(y[np.r_[train, held]])
-        data.add_metadata(pl.DataFrame({"observation": ids}))
+        data.add_metadata(pd.DataFrame({"observation": ids}))
         data.set_identity_columns(observation_id="observation")
         pipeline = [
             WavelengthDependentScaler(target_wavelength=1500.0, boost_factor=1.5),

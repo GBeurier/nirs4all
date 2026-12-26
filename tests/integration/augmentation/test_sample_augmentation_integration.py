@@ -69,8 +69,8 @@ class TestSampleAugmentationIntegration:
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         assert result.num_predictions > 0
-        with pytest.raises(ValueError, match="write the chart first"):
-            nirs4all.run([*pipeline[1:2], "fold_chart", *pipeline[2:]], dataset_config, verbose=0)
+        later = nirs4all.run([*pipeline[1:2], "fold_chart", *pipeline[2:]], dataset_config, verbose=0)
+        assert later.best_rmse == result.best_rmse
 
     def test_balanced_augmentation_with_binning(self, test_data_manager):
         """Test balanced augmentation with target binning."""

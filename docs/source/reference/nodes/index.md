@@ -61,6 +61,7 @@ and {doc}`model` first. Then add views, paths or searches as your question requi
 | `auto_transfer_preproc` | {doc}`auto_transfer_preproc` |
 | `chart_2d`, `chart_3d`, `y_chart`, `chart_y` | {doc}`charts` |
 | `fold_chart`, `chart_fold`, `fold_*` | {doc}`charts` |
+| `spectral_distribution`, `exclusion_chart`, `augment_chart`, `augment_details_chart` | {doc}`charts` |
 | `_or_`, `_range_`, `_log_range_`, `_grid_`, `_zip_`, `_cartesian_`, `_chain_`, `_sample_` | {doc}`generators` |
 | `pick`, `arrange`, `then_pick`, `then_arrange`, `count` | {doc}`/reference/generator_keywords` |
 | `_seed_`, `_weights_`, `_mutex_`, `_requires_`, `_exclude_`, `_preset_` | {doc}`/reference/generator_keywords` |

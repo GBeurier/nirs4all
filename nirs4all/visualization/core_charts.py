@@ -76,6 +76,9 @@ class Chart:
             colors = mpl.cm.ScalarMappable(mpl.colors.Normalize(*ends), palette if ends[0] == scale["low"] else palette.reversed())
         shown: dict[str | None, Any] = {}
         for series in panel["series"]:
+            if series["kind"] == "boxes":
+                Chart._boxes(axes, series, legend)
+                return
             name = series["color"].get("category")
             values = np.array(series["color"].get("values", []), dtype=np.float64)
 
@@ -90,6 +93,9 @@ class Chart:
                     place = (np.full(len(x), at if name else values[at]), line) if depth else (line,)
                     artist, = axes.plot(x, *place, style, color=own, linewidth=1.5 if series["dashed"] else 0.8)
                     shown.setdefault(series["names"][at] if series["dashed"] else name, artist)
+            elif series["kind"] == "band":
+                low, high = (np.asarray(series[side], dtype=np.float64) for side in ("low", "high"))
+                shown.setdefault(name, axes.fill_between(x, low, high, color=legend[name], alpha=0.25, linewidth=0))
             elif series["kind"] == "points":
                 shown.setdefault(name, axes.scatter(x, series["y"], s=14, color=color(len(x)), alpha=0.7))
             elif series["kind"] == "bars":
@@ -101,7 +107,8 @@ class Chart:
                 axes.imshow(cells, aspect="auto")
                 for row, line in enumerate(texts):
                     for column, text in enumerate(line):
-                        light = cells[row, column, :3] @ (0.299, 0.587, 0.114) > 0.55
+                        red, green, blue, filled = cells[row, column]
+                        light = not filled or 0.299 * red + 0.587 * green + 0.114 * blue > 0.55
                         axes.text(column, row, text, ha="center", va="center", color="black" if light else "white")
         axes.set_title(textwrap.fill(panel["title"], 60), fontsize="medium")
         for side in ("x", "y"):
@@ -128,6 +135,25 @@ class Chart:
             axes.legend(named.values(), named.keys(), fontsize="small")
 
 
+    @staticmethod
+    def _boxes(axes: Axes, series: dict[str, Any], legend: dict[str, str]) -> None:
+        """Boxes with texts and the lines between them, from top to bottom."""
+        from matplotlib.patches import Patch, Rectangle
+
+        places = list(zip(series["x"], series["y"], strict=True))
+        for start, end in series["links"]:
+            (x1, y1), (x2, y2) = places[start], places[end]
+            axes.plot([x1, x2], [y1 + 0.35, y2 - 0.35], color="#6b7280", linewidth=1.2, zorder=1)
+        kinds = series["color"]["categories"]
+        for (x, y), lines, kind in zip(places, series["texts"], kinds, strict=True):
+            axes.add_patch(Rectangle((x - 0.45, y - 0.35), 0.9, 0.7, facecolor=legend[kind], edgecolor="#374151", zorder=2))
+            axes.text(x, y, "\n".join(lines), ha="center", va="center", fontsize="x-small", zorder=3)
+        axes.set(xlim=(min(series["x"]) - 0.6, max(series["x"]) + 0.6), ylim=(max(series["y"]) + 0.6, min(series["y"]) - 0.6))
+        axes.set_axis_off()
+        used = {kind: Patch(facecolor=legend[kind], label=kind) for kind in kinds}
+        axes.legend(handles=list(used.values()), fontsize="small", ncols=len(used), loc="upper center", bbox_to_anchor=(0.5, 0))
+
+
 def chart(
     name: str,
     result: Any = None,
@@ -141,7 +167,10 @@ def chart(
     """Make a chart of a run or of a dataset. Core computes every number.
 
     Charts of a ``result``: ``observed_predicted``, ``residuals``, ``top_models``, ``confusion_matrix``,
-    ``score_heatmap`` and ``score_distribution``. Charts of a ``dataset``: ``spectra``, ``folds`` and ``targets``.
+    ``score_heatmap``, ``score_distribution``, ``candlestick``, ``branch_summary`` and ``pipeline_diagram``. Charts of a
+    ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``
+    of a run too, ``spectral_distribution`` shows each fold and ``exclusion_chart`` the rows that the run removed.
+    ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only.
 
     Args:
         name: The name of the chart.
@@ -163,15 +192,15 @@ def chart(
     """
     from nirs4all_core import chart as core_chart
 
-    from nirs4all.data.core_record import core_dataset, core_folds
+    from nirs4all.api.core_run import in_text, item_of
     from nirs4all.data.dataset import SpectroDataset
 
     if by_repetition:
         options["by_sample"] = {"column": None if by_repetition is True else by_repetition, "method": repetition_method, "exclude_outliers": repetition_exclude_outliers}
     if isinstance(dataset, SpectroDataset):
-        folds = dataset.folds
-        dataset = core_dataset(dataset)
-        result = core_folds(folds) if folds else result
+        item = item_of(dataset)
+        dataset = in_text(item["dataset"])
+        result = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"]}}}} if "folds" in item else result
     description = core_chart(name, result, dataset, **options)
     if by_repetition:
         description["title"] += ", scans joined" + ("" if by_repetition is True else f" by {by_repetition}")
