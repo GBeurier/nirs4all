@@ -1,14 +1,19 @@
 # In-Pipeline Charts
 
-A chart step draws the dataset of a run. Core computes the chart, and `run` writes the picture in the workspace.
+A chart step draws the rows of a run at its place in the recipe. Core computes the chart, and `run` writes the
+picture in the workspace.
 
 | Step | Chart |
 |------|-------|
 | `chart_2d` | The spectra |
-| `chart_3d` | The same chart as `chart_2d` |
+| `chart_3d` | The spectra, along the target in a third dimension |
+| `spectral_distribution` | The range, the quartiles and the mean of the training and test spectra |
 | `y_chart`, or `chart_y` | The target values |
 | `fold_chart`, or `chart_fold` | The training and validation rows of each fold, with the colors of the targets |
 | `fold_<column>` | The folds, with the colors of a metadata column, such as `fold_breed` |
+| `exclusion_chart` | The rows that the `exclude` steps before it removed, among those that stay |
+| `augment_chart` | The copies of `sample_augmentation` over their originals |
+| `augment_details_chart` | The originals, then the copies of each operator |
 
 ```python
 from n4m import roles
@@ -59,25 +64,47 @@ result = nirs4all.run(
 
 ## Where to write a chart
 
-A chart shows the rows of the dataset, so write it before the steps that change them. `run` refuses
-`chart_2d` after a preprocessing step, and any chart after `exclude` or `sample_augmentation`. A chart step
-has no options.
-
-To look at prepared spectra, apply the step to the dataset and draw the result:
+A chart shows what the next step receives in the final fit, the one on all training rows. A preprocessing step
+before it is fitted on the training rows only, and the test rows are transformed with it. The chart has a panel for
+each source and for each branch that is open, so write it after the branch and not inside it. After a choice such as `_or_`, it shows the choice that won.
 
 ```python
 import numpy as np
+import nirs4all
 from n4m import roles
-from nirs4all.data import SpectroDataset
-from nirs4all.visualization import chart
+from sklearn.model_selection import KFold
 
-spectra = np.random.default_rng(0).normal(size=(20, 50)).cumsum(axis=1)
-prepared = SpectroDataset("after_snv")
-prepared.add_samples(roles.SNV().fit_transform(spectra), {"partition": "train"})
-prepared.add_targets(spectra[:, 10])
+rng = np.random.default_rng(0)
+X = rng.normal(size=(60, 50)).cumsum(axis=1)
+y = X[:, 10] + rng.normal(0, 0.1, 60)
+y[7] = 80.0
 
-chart("spectra", dataset=prepared).save("after_snv.svg")
+pipeline = [
+    {"exclude": roles.YOutlierFilter()},
+    "exclusion_chart",
+    {"chart_2d": {"include_excluded": True, "highlight_excluded": True}},
+    {"sample_augmentation": {"transformers": [roles.GaussianNoise()], "count": 2}},
+    "augment_chart",
+    KFold(3),
+    roles.SNV(),
+    "chart_2d",
+    {"model": roles.Ridge()},
+]
+result = nirs4all.run(pipeline, (X, y), workspace_path="workspace")
 ```
+
+![Rows that an exclude step removed](../../assets/exclusion_chart.png)
+
+![Copies over their originals](../../assets/augment_chart.png)
+
+![The copies of each operator](../../assets/augment_details_chart.png)
+
+After an `exclude`, a chart leaves the removed rows out. `include_excluded` shows them too, and `highlight_excluded`
+gives them their own colour. Write such a chart before a step that changes the columns, because a removed row does not
+go through the next steps.
+
+A chart never changes a fit, a fold or a score. A chart that cannot be drawn leaves the run as it is, and
+`result.notices` says why: for example, a run with `refit=False` has no final fit to show.
 
 ## Show or skip the charts
 
@@ -88,6 +115,6 @@ chart("spectra", dataset=prepared).save("after_snv.svg")
 
 ## See Also
 
-- {doc}`prediction_charts` - Charts of the results of a run
+- {doc}`prediction_charts` - Charts of the results of a run, and its diagram
 - {doc}`shap` - Explanation of a model
 - {doc}`/user_guide/preprocessing/overview` - Preprocessing techniques

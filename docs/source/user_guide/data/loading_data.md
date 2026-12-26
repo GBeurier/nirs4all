@@ -157,11 +157,11 @@ models require independent inner folds and are refused on this route.
 | Format | Extensions | Notes |
 |--------|-----------|-------|
 | CSV | `.csv` | Most common; configurable delimiter |
-| Excel | `.xlsx` | The first sheet, or the one that `sheet_name` names. Save an old `.xls` file as `.xlsx` |
-| MATLAB | `.mat` | Name the array with `variable` when the file holds several. Save with `-v7`: files of version 7.3 are refused |
+| Excel | `.xlsx`, `.xls` | The first sheet, or the one that `sheet_name` names |
+| MATLAB | `.mat` | Name the array with `variable` when the file holds several |
 | NumPy | `.npy`, `.npz` | Name the array with `key` when an `.npz` file holds several |
 | Parquet | `.parquet` | Columnar format, efficient for large data |
-| Compressed | `.csv.gz`, `.zip` | Name the file with `member` when a `.zip` holds several |
+| Compressed | `.csv.gz`, `.csv.bz2`, `.csv.xz`, `.zip`, `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz` | Name the file with `member` when an archive holds several. |
 
 The paths in a JSON or YAML configuration are relative to that file. The paths in a Python
 dictionary are relative to the working directory.

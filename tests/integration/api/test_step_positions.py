@@ -209,18 +209,14 @@ def test_unknown_augmentation_settings_are_refused(tmp_path: Path, data: Any, op
         _run(tmp_path, data, [{"sample_augmentation": {"transformers": [roles.GaussianNoise()], **options}}, {"model": Ridge()}])
 
 
-@pytest.mark.parametrize(("steps", "drawn"), [
-    ([{"exclude": [_quality()]}, StandardScaler(), "chart_2d"], True),
-    ([{"exclude": _quality()}, {"exclusion_chart": {}}], False),
-    ([StandardScaler(), {"exclude": [_quality()]}, "chart_2d"], False),
+@pytest.mark.parametrize("steps", [
+    [{"exclude": [_quality()]}, StandardScaler(), "chart_2d"],
+    [{"exclude": _quality()}, {"exclusion_chart": {}}],
+    [StandardScaler(), {"exclude": [_quality()]}, "chart_2d"],
 ], ids=["after a transform", "after a bare filter", "after a transformed filter"])
-def test_a_chart_after_an_exclusion_changes_no_prediction(tmp_path: Path, data: Any, steps: list[Any], drawn: bool) -> None:
+def test_a_chart_after_an_exclusion_changes_no_prediction(tmp_path: Path, data: Any, steps: list[Any]) -> None:
     with _run(tmp_path / "plain", data, [*steps[:-1], {"model": Ridge()}]) as plain:
         expected = _predictions(plain)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        result = _run(tmp_path / "chart", data, [*steps, {"model": Ridge()}], save_charts=True)
-    with result:
+    with _run(tmp_path / "chart", data, [*steps, {"model": Ridge()}], save_charts=True) as result:
         np.testing.assert_array_equal(_predictions(result), expected)
-    assert bool(list((tmp_path / "chart").glob("charts/*/*.png"))) is drawn
-    assert any("is not drawn" in str(item.message) for item in caught) is not drawn
+    assert len(list((tmp_path / "chart").glob("charts/*/*.png"))) == 1
