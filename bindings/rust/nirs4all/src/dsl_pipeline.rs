@@ -328,7 +328,9 @@ fn write_searched(
             }
         }
         if !params.contains_key(name) {
-            let default = param.default.clone().ok_or_else(|| {
+            // The default of a host parameter can be nothing, as `max_depth` in scikit-learn.
+            let nothing = (param.param_type == "any").then_some(Value::Null);
+            let default = param.default.clone().or(nothing).ok_or_else(|| {
                 format!("`{name}` has no default; write a value, which the search replaces")
             })?;
             params.insert(name.into(), default);

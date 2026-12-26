@@ -127,15 +127,12 @@ class SklearnHost:
         return {"roles": [role], "capabilities": capabilities, "inputs": inputs, "params": params}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
-        """A new unfitted operator. A number that a generator wrote as 3.0 is 3 for an integer."""
+        """A new unfitted operator. A number keeps its type: ``max_samples=1.0`` is all rows, and 1 is one row."""
         found = self._find(name)
-        defaults = _defaults(found if isinstance(found, type) else type(found))
         values = {}
         for key, item in params.items():
             if isinstance(item, dict) and isinstance(item.get("class"), str):
                 item = self._make(item["class"].removeprefix("python:"), item.get("params") or {})
-            elif isinstance(item, float) and item.is_integer() and type(defaults.get(key)) in (int, type(None)):
-                item = int(item)
             values[key] = item
         if isinstance(found, type):
             return found(**values)

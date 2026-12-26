@@ -18,6 +18,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
+from sklearn.tree import DecisionTreeRegressor
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 
@@ -164,3 +165,19 @@ def test_a_stored_model_needs_its_host(tmp_path):
     path = run_pipeline(RECORD, [Ridge()], host=SklearnHost()).export(tmp_path / "model.json")
     with pytest.raises((RuntimeError, ValueError), match="needs a `python` host that has it"):
         NativePipeline.load(path).predict(X)
+
+
+def test_a_number_keeps_its_type():
+    # For max_samples, 1.0 is all rows and 1 is one row.
+    host = SklearnHost()
+    recipe = host.recipe(RandomForestRegressor(max_samples=1.0))
+    made = host._make(recipe["class"].removeprefix("python:"), json.loads(json.dumps(recipe["params"])))
+    assert repr(made.max_samples) == "1.0"
+    generated = run_pipeline(RECORD, pipeline=[{"_range_": [1, 3], "param": "max_depth", "model": DecisionTreeRegressor(random_state=1)}], host=host)
+    assert len(generated.outcome["oof_averages"]) >= 1
+
+
+def test_a_search_replaces_a_parameter_without_default():
+    space = {"engine": "n4m", "n_trials": 3, "seed": 3, "model_params": {"max_depth": {"type": "int", "low": 1, "high": 4}}}
+    result = run_pipeline(RECORD, pipeline=[{"model": DecisionTreeRegressor(random_state=1), "finetune_params": space}], host=SklearnHost())
+    assert np.isfinite(held_out(result)).all()
