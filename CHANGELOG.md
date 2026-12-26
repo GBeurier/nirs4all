@@ -142,6 +142,8 @@
   gives sets of classes, and a partition of the dataset can calibrate alone. Core knows the
   samples that fitted the model or chose it among several, and names them when they calibrate.
   The calibration goes in the `.n4a` file of the model.
+  A file whose training rows had no name says that the overlap is not checked: `s12` is the
+  number of a row, and another dataset has a row with this number too.
 - `pipeline_robustness` in Python, and the command `robustness-pipeline`, measure the model of
   a recipe run on a labelled dataset after a change of its spectra: noise, offset, slope,
   scale, shift, or any augmentation of Methods. The model and its calibration stay as they are

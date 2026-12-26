@@ -77,6 +77,19 @@ def test_a_model_is_calibrated_by_leaf_in_each_site(data, step, host):
     assert level["n_units"] == 20
 
 
+@pytest.mark.parametrize("prefix, overlap", [("t", "none"), ("s", "not checked"), ("a" * 64 + ".s", "not checked")])
+def test_a_file_whose_training_rows_had_no_name_cannot_tell_new_rows(data, tmp_path, prefix, overlap):
+    """`s12` is the number of a row. Its first training rows calibrate here under other names."""
+    x, y = data["train"]
+    result = core.run_pipeline(record(prefix, x, y), [{"model": NATIVE}])
+    path = result.export(tmp_path / "model.n4a")
+    points = Ridge(alpha=1.0).fit(x, y).predict(x)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        calibration = core.calibrate_predictions(y, points, [f"new{i}" for i in range(30)], model=path, archive=tmp_path / "calibrated.n4a")
+    assert calibration["training_overlap"] == overlap and len(caught) == (overlap != "none")
+
+
 def test_the_run_knows_the_samples_that_made_its_model(data):
     x, y = data["train"]
     result = core.RunResult(core.run_pipeline(record("t", x, y), [{"model": NATIVE}]))
