@@ -1,7 +1,11 @@
 """The Python call of Core's calibration on rows. Core's own tests prove the science."""
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import warnings
+from pathlib import Path
 
 import nirs4all_core as core
 import numpy as np
@@ -59,3 +63,20 @@ def test_refusals_name_the_row():
         core.calibrate_predictions(truth, PREDICTED, SCANS, coverages=[0.5])
     with pytest.raises(Exception, match="coverage 0.9 needs 9"):
         core.calibrate_predictions(MEASURED, PREDICTED, SCANS)
+
+
+def test_another_process_applies_the_calibration_of_a_file(tmp_path):
+    data = json.loads((Path(__file__).parents[3] / "conformance/scenarios/data/workflow_dense_12x7.json").read_text())
+    model, calibrated = tmp_path / "model.n4a", tmp_path / "calibrated.n4a"
+    core.run(data, archive=model)
+    calibration = core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5], model=model, archive=calibrated)
+    # The file knows its training samples.
+    assert calibration["training_overlap"] == "none"
+    script = "import json, sys, nirs4all_core as core; print(json.dumps(core.apply_calibration(sys.argv[1], [0.0], ['d'])))"
+    result = subprocess.run([sys.executable, "-c", script, str(calibrated)], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout) == core.apply_calibration(calibration, [0.0], ["d"])
+
+    trained = data["dataset"]["sample_ids"][0]
+    with pytest.warns(UserWarning, match=f"1 of 3 calibration samples .* model: {trained}"):
+        core.calibrate_predictions(MEASURED, PREDICTED, [trained, trained, *SCANS[2:]], coverages=[0.5],
+                                   model=model, archive=tmp_path / "overlap.n4a")

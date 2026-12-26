@@ -21,7 +21,8 @@
   Node.js. Repeated scans of a sample, or the samples of a plot or another named unit, give
   one score. `group_by` gives each group its own intervals. A model with classes gives sets
   of classes. Calibration samples that trained the model give a warning with their number,
-  and the guarantee is marked `invalidated`. See
+  and the guarantee is marked `invalidated`. The calibration can be written in the `.n4a`
+  of its model, which gives the training samples that it records. See
   [prediction intervals](docs/SCIENTIFIC_GUARANTEES.md#prediction-intervals).
 - Native projects can publish and reopen complete snapshots across hosts.
   Inspection of run history, scores and typed records does not load fitted

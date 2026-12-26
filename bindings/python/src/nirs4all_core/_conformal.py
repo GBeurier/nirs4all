@@ -94,14 +94,16 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
                           unit: str | None = None, unit_ids: Any = None,
                           group_by: Any = (), groups: Any = None, classes: Any = (),
                           origin_ids: Any = None, augmented: Any = None, training_ids: Any = None,
-                          training_unit_ids: Any = None, cli: str | Path | None = None) -> dict[str, Any]:
+                          training_unit_ids: Any = None, model: str | Path | None = None,
+                          archive: str | Path | None = None, cli: str | Path | None = None) -> dict[str, Any]:
     """Calibrate intervals or class sets from the held-out predictions of any model.
 
     Rows of one ``sample_ids`` value are repeated scans and give one score. ``unit`` names a
     larger independent unit, such as ``"plot"``, that ``unit_ids`` holds. ``group_by`` names
     columns of ``groups`` whose values have their own radius. With ``classes``, ``y_pred``
     holds one probability per class. ``training_ids`` are the samples of the model, which
-    invalidate the guarantee when they are calibration rows too.
+    invalidate the guarantee when they are calibration rows too. With ``model``, a ``.n4a``,
+    the calibration is written with it to ``archive``.
     """
     options = {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
                "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
@@ -109,17 +111,23 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
                "training_ids": _column(training_ids), "training_unit_ids": _column(training_unit_ids)}
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups,
                  origin_ids=origin_ids, augmented=augmented)
-    calibration = _invoke(cli, "conformal-predictions", {"rows": rows, "options": options})
+    calibration = _invoke(cli, "conformal-predictions", {"rows": rows, "options": options},
+                          archive=model, destination=archive)
     for message in calibration["warnings"]:
         warnings.warn(message, UserWarning, stacklevel=2)
     return calibration
 
 
-def apply_calibration(calibration: dict[str, Any], y_pred: Any, sample_ids: Any, *, y_true: Any = None,
+def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sample_ids: Any, *, y_true: Any = None,
                       unit_ids: Any = None, groups: Any = None, origin_ids: Any = None,
                       cli: str | Path | None = None) -> dict[str, Any]:
-    """Intervals or class sets of new predictions, and their coverage when ``y_true`` is known."""
+    """Intervals or class sets of new predictions, and their coverage when ``y_true`` is known.
+
+    ``calibration`` is the one of ``calibrate_predictions``, or the ``.n4a`` that holds it.
+    """
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids)
+    if isinstance(calibration, (str, Path)):
+        return _invoke(cli, "conformal-predictions", {"rows": rows}, archive=calibration)
     return _invoke(cli, "conformal-predictions", {"rows": rows, "calibration": calibration})
 
 

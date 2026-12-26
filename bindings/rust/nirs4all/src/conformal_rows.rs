@@ -371,10 +371,10 @@ impl PredictionCalibration {
 /// is applied to them.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ConformalRequest {
-    rows: ConformalRows,
-    options: Option<ConformalOptions>,
-    calibration: Option<Value>,
+pub(crate) struct ConformalRequest {
+    pub(crate) rows: ConformalRows,
+    pub(crate) options: Option<ConformalOptions>,
+    pub(crate) calibration: Option<Value>,
 }
 
 pub fn conformal_request(request: &str) -> Result<Value, String> {

@@ -1,6 +1,6 @@
 //! Thin public calibration over DAG-ML's authenticated replay and kernels.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::methods::MethodsPlsController;
@@ -17,7 +17,12 @@ pub use crate::conformal_rows::{
     calibrate_predictions, conformal_request, ConformalOptions, ConformalRows,
     PredictionCalibration,
 };
+use crate::conformal_rows::{ConformalRequest, PREDICTION_CALIBRATION_SCHEMA};
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
+use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemoryBudget};
+use crate::n4a_file::{
+    open_n4a_file, write_n4a_file, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
+};
 use crate::n4a_native_package::LoadedNativePackage;
 use crate::n4a_owner_portable::validate_independent_record;
 use crate::native_methods_replay::configure_methods_runtime_for_source;
@@ -354,6 +359,132 @@ pub fn calibrate_archive_from_file(
         "calibration_replay": replay, "archive_sha256": reference.archive_sha256(),
         "model_archive": input.archive_path, "training_outcome": training}),
     )
+}
+
+const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
+
+/// Identity of each model of a file: a calibration belongs to these models only.
+fn model_identities(manifest: &N4aManifest) -> BTreeMap<String, String> {
+    let models = manifest.artifacts.iter();
+    let models = models.filter(|a| matches!(a.kind, ArtifactKind::Model | ArtifactKind::FullRefit));
+    models
+        .map(|a| (a.id.clone(), a.identity.fingerprint.clone()))
+        .collect()
+}
+
+/// Calibrate the model of a `.n4a` from its predictions, and write a new file that holds
+/// both. The training samples and groups that a native model records are added to the ones
+/// of `options`.
+pub fn calibrate_n4a_predictions(
+    source: &Path,
+    rows: &ConformalRows,
+    mut options: ConformalOptions,
+    destination: &Path,
+    budget: N4aMemoryBudget,
+) -> Result<PredictionCalibration, String> {
+    let file = open_n4a_file(source, budget).map_err(|e| e.to_string())?;
+    // A file of a host model has no native owner proof: its training samples stay unknown.
+    let snapshot = crate::n4a_owner::owner_snapshot(&file, budget).ok();
+    let proofs = snapshot
+        .iter()
+        .flat_map(|s| s.context.owner_proofs.values());
+    for proof in proofs {
+        let (mut samples, mut groups) = (BTreeSet::new(), BTreeSet::new());
+        if let Some(package) = proof.predictor_package() {
+            for entry in &package.training_influence.entries {
+                samples.extend(entry.physical_sample_ids.iter().map(ToString::to_string));
+                samples.extend(entry.origin_sample_ids.iter().map(ToString::to_string));
+                groups.extend(entry.group_ids.iter().map(ToString::to_string));
+            }
+        }
+        if let Some(package) = proof.initial_refit_package() {
+            for record in &package.training_relations.records {
+                samples.insert(record.sample_id.to_string());
+                samples.extend(record.origin_sample_id.iter().map(ToString::to_string));
+                groups.extend(record.group_id.iter().map(ToString::to_string));
+            }
+        }
+        if !samples.is_empty() {
+            let known = options.training_ids.get_or_insert_with(BTreeSet::new);
+            known.extend(samples);
+        }
+        if !groups.is_empty() {
+            let known = options.training_unit_ids.get_or_insert_with(BTreeSet::new);
+            known.extend(groups);
+        }
+    }
+    let mut manifest = file.metadata().manifest().clone();
+    let mut calibration = calibrate_predictions(rows, &options)?;
+    calibration.models = model_identities(&manifest);
+    if calibration.models.is_empty() {
+        return Err("the file holds no model to calibrate".into());
+    }
+    let bytes = serde_json::to_vec(&calibration).map_err(|e| e.to_string())?;
+    let sha256 = crate::archive_codec::sha256(&bytes);
+    let artifact = json!({
+        "id": "conformal-calibration", "kind": "attachment", "owner": "nirs4all-core",
+        "content_type": {"id": PREDICTION_CALIBRATION_SCHEMA, "version": 1},
+        "identity": {"owner": "nirs4all-core", "schema": PREDICTION_CALIBRATION_SCHEMA,
+            "schema_version": 1, "fingerprint_profile": "sha256", "fingerprint": sha256},
+        "storage": {"kind": "embedded", "root_member": CALIBRATION_MEMBER,
+            "member_paths": [CALIBRATION_MEMBER]},
+        "requirements": null,
+    });
+    let artifact = serde_json::from_value(artifact).map_err(|e| e.to_string())?;
+    manifest.artifacts.push(artifact);
+    manifest.members.push(N4aMember {
+        path: CALIBRATION_MEMBER.into(),
+        byte_length: bytes.len() as u64,
+        sha256,
+    });
+    let member = N4aStreamInput {
+        path: CALIBRATION_MEMBER,
+        source: &bytes,
+    };
+    let request = N4aStreamRequest {
+        manifest,
+        members: vec![member],
+        base: Some(N4aStreamBase::File(&file)),
+    };
+    write_n4a_file(destination, request, budget).map_err(|e| e.to_string())?;
+    Ok(calibration)
+}
+
+/// Read the calibration of a `.n4a`, for the models that it was made with.
+pub fn load_n4a_calibration(
+    path: &Path,
+    budget: N4aMemoryBudget,
+) -> Result<PredictionCalibration, String> {
+    let file = open_n4a_file(path, budget).map_err(|e| e.to_string())?;
+    let bytes = file
+        .read_member(CALIBRATION_MEMBER, budget)
+        .map_err(|e| format!("the file has no readable calibration of predictions: {e}"))?;
+    let value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let calibration = PredictionCalibration::from_value(value)?;
+    if calibration.models != model_identities(file.metadata().manifest()) {
+        return Err("the models of the file changed after their calibration".into());
+    }
+    Ok(calibration)
+}
+
+/// [`conformal_request`] with a `.n4a`: `options` calibrate its model and write both to
+/// `destination`, and rows alone receive the calibration that `archive` holds.
+pub fn conformal_archive_request(
+    request: &str,
+    archive: &Path,
+    destination: Option<&Path>,
+    budget: N4aMemoryBudget,
+) -> Result<Value, String> {
+    let request: ConformalRequest = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    let rows = &request.rows;
+    match (request.options, request.calibration, destination) {
+        (Some(options), None, Some(destination)) => {
+            calibrate_n4a_predictions(archive, rows, options, destination, budget)
+                .map(|calibration| json!(calibration))
+        }
+        (None, None, None) => load_n4a_calibration(archive, budget)?.apply(rows),
+        _ => Err("with an archive, give options and a destination, or rows alone".into()),
+    }
 }
 
 pub use crate::conformal_json::{

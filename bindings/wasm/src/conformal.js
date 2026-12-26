@@ -181,14 +181,19 @@ async function nativeMethodsCalibrationReplay(bytes, record, pkg, packageJson, a
   } finally { adapter.close(); }
 }
 
-/** Calibrate intervals or class sets from the held-out predictions of any model. */
+/** Calibrate intervals or class sets from the held-out predictions of any model.
+ *  With `model`, a `.n4a`, the calibration is written with it to `archive`. */
 export async function calibratePredictions(rows, calibrationOptions, options = {}) {
-  const calibration = JSON.parse(await invoke('conformal-predictions', { rows, options: calibrationOptions }, options));
+  const calibration = JSON.parse(await invoke('conformal-predictions', { rows, options: calibrationOptions }, options,
+    { archive: options.model, destination: options.archive }));
   for (const warning of calibration.warnings) console.warn(warning);
   return calibration;
 }
 
-/** Intervals or class sets of new predictions, and their coverage when the rows hold `truth`. */
+/** Intervals or class sets of new predictions, and their coverage when the rows hold `truth`.
+ *  `calibration` is the one of `calibratePredictions`, or the path of the `.n4a` that holds it. */
 export async function applyCalibration(calibration, rows, options = {}) {
-  return JSON.parse(await invoke('conformal-predictions', { rows, calibration }, options));
+  const stored = typeof calibration === 'string';
+  return JSON.parse(await invoke('conformal-predictions', stored ? { rows } : { rows, calibration }, options,
+    stored ? { archive: calibration } : {}));
 }

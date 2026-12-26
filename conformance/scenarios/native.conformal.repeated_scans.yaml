@@ -22,8 +22,3 @@ expect:
   cross_host:
     fields: []
     numeric_atol: 0.0
-hosts:
-  python:
-    pending: {refused: "unknown route conformal-rows", gap: "The launcher of the Python SDK does not call nirs4all_core.calibrate_predictions and apply_calibration yet"}
-  r:
-    pending: {refused: "unknown route conformal-rows", gap: "The R SDK has no function for this calibration yet"}

@@ -166,7 +166,13 @@ fn options(
         "generate" | "conformal-metrics" => &["input", "output"],
         "robustness" => &["input", "archive", "methods-library", "run-id", "output"],
         "conformal-load" | "tuning-load" => &["archive", "output"],
-        "conformal-predictions" => &["input", "output"],
+        "conformal-predictions" => &[
+            "input",
+            "archive",
+            "destination",
+            "output",
+            "memory-budget-bytes",
+        ],
         "tuning-run" => &[
             "input",
             "source-id",
@@ -977,7 +983,15 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     }
     if command == "conformal-predictions" {
         let request = read_json_transport(Path::new(required(values, "input")?))?;
-        return emit_json(values, &crate::conformal::conformal_request(&request)?);
+        let destination = values.get("destination").map(Path::new);
+        let result = match values.get("archive").map(Path::new) {
+            Some(archive) => {
+                let budget = memory_budget(values)?;
+                crate::conformal::conformal_archive_request(&request, archive, destination, budget)?
+            }
+            None => crate::conformal::conformal_request(&request)?,
+        };
+        return emit_json(values, &result);
     }
     if command == "conformal-metrics" {
         let input: Value =

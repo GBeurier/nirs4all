@@ -18,8 +18,3 @@ recipe:
   training_unit_ids: []
 expect:
   outcome: {refused: "group [\"south\"] has 3 independent units, coverage 0.8 needs 4"}
-hosts:
-  python:
-    pending: {refused: "unknown route conformal-rows", gap: "The launcher of the Python SDK does not call nirs4all_core.calibrate_predictions and apply_calibration yet"}
-  r:
-    pending: {refused: "unknown route conformal-rows", gap: "The R SDK has no function for this calibration yet"}

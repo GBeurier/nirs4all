@@ -50,6 +50,6 @@ export interface ConformalOptions {
   training_ids?: string[];
   training_unit_ids?: string[];
 }
-/** Node only: it starts the native Core program. */
-export function calibratePredictions(rows: ConformalRows, calibrationOptions: ConformalOptions, options?: { cli?: string }): Promise<Record<string, unknown>>;
-export function applyCalibration(calibration: Record<string, unknown>, rows: ConformalRows, options?: { cli?: string }): Promise<Record<string, unknown>>;
+/** Node only: it starts the native Core program. With `model`, a `.n4a`, the calibration is written with it to `archive`. */
+export function calibratePredictions(rows: ConformalRows, calibrationOptions: ConformalOptions, options?: { cli?: string; model?: string; archive?: string }): Promise<Record<string, unknown>>;
+export function applyCalibration(calibration: Record<string, unknown> | string, rows: ConformalRows, options?: { cli?: string }): Promise<Record<string, unknown>>;

@@ -18,8 +18,3 @@ recipe:
   training_unit_ids: []
 expect:
   outcome: {refused: "group key \"[\\\"east\\\"]\" at row 1 has no calibrated radius"}
-hosts:
-  python:
-    pending: {refused: "unknown route conformal-rows", gap: "The launcher of the Python SDK does not call nirs4all_core.calibrate_predictions and apply_calibration yet"}
-  r:
-    pending: {refused: "unknown route conformal-rows", gap: "The R SDK has no function for this calibration yet"}
