@@ -388,7 +388,7 @@ def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     for name, source in data.sources.items():
         if isinstance(source, RaggedSeriesSource):
             raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths. "
-                                    "Give their summary as the source: `TensorSource(RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False)).fit_transform(source.values), "
+                                    "Give their summary as the source: `TensorSource(RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).fit_transform(source.values), "
                                     "source.sample_ids, representation_id=\"tabular_numeric\")`. It summarizes each series alone, so no fold learns from another.")
     record = dict(io_dataset(data).to_dict())
     if record["dataset"]["task_type"] == "classification" and data.y is not None and data.y.dtype.kind == "f":

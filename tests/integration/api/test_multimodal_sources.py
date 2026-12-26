@@ -141,7 +141,7 @@ def test_series_of_other_lengths_are_learned_and_predicted(tmp_path: Path) -> No
 
     def summarized(cohort: MultimodalDataset) -> MultimodalDataset:
         series = cohort.sources["series"]
-        table = RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False)).fit_transform(series.values)
+        table = RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).fit_transform(series.values)
         return _with(cohort, series=TensorSource(table, series.sample_ids, representation_id="tabular_numeric"))
 
     model = MultimodalRegressor(_transforms(series=StandardScaler()), Ridge(0.2))
