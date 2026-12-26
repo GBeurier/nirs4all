@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 223 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 234 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -103,6 +103,7 @@ complete example.
 | `origin` | Where the case comes from, with any `adaptation` |
 | `route` | The public operation to call, see below |
 | `data`, `query` | Dataset in the format of its owner, and the rows to predict |
+| `sample_rows` | One row for each sample, for the verifier, when the recipe puts the repetitions of `data` side by side |
 | `operands`, `folds`, `retrain_data`, `recipe_file`, `calibration`, `query_record` | Optional inputs of some routes |
 | `operations` | `fit`, `export`, `load`, `predict`, `retrain`, `calibrate`, `metrics` |
 | `recipe` | The recipe of the owner, unchanged. Never code of a language |

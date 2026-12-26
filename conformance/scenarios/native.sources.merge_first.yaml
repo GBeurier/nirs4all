@@ -1,0 +1,32 @@
+schema: nirs4all.test-scenario.v0
+id: native.sources.merge_first
+title: "Sources joined before a step"
+families: [T02]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_multi_source.py::multi_source_sources_concat_then_rf"
+  adaptation: "SNV and a PLS replace the forest. Declared folds replace the splitter."
+route: native
+data: data/dense_three_sources.json
+query_record: data/dense_three_sources.reversed.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {merge: {sources: concat}}
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The step reads the whole row. SNV on each source gives 0.216 instead of 0.193.
+expect:
+  outcome: run
+  anchor: anchors/native.sources.merge_first.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,18 @@
+schema: nirs4all.test-scenario.v0
+id: native.repetitions.unequal_refused
+title: "Samples with different numbers of scans"
+families: [T04]
+origin:
+  kind: new
+  ref: "tools/derive_source_scenarios.py"
+route: native
+data: data/native_scans_40x3.uneven.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {rep_to_sources: specimen}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome: {refused: 'samples have different numbers of repetitions: 2 for 2 sample(s), 3 for 33 sample(s), 4 for 1 sample(s); expected 3. Write `on_unequal`: `drop` or `truncate`'}

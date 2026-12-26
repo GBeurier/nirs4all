@@ -1,0 +1,31 @@
+schema: nirs4all.test-scenario.v0
+id: native.repetitions.truncate
+title: "Samples with two, three and four scans, cut to two"
+families: [T04]
+origin:
+  kind: new
+  ref: "tools/derive_source_scenarios.py"
+route: native
+data: data/native_scans_40x3.uneven.json
+query_record: data/native_scans_40x3.query_record.json
+sample_rows: data/native_scans_40x3.samples.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {rep_to_sources: {column: specimen, on_unequal: truncate}}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The smallest number of scans of a training sample is two. The query has three scans for each sample.
+expect:
+  outcome: run
+  anchor: anchors/native.repetitions.truncate.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

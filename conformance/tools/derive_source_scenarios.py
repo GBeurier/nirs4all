@@ -1,0 +1,209 @@
+"""Data and anchors of the scenarios with several sources and with repeated scans.
+
+    python derive_source_scenarios.py [<scenarios-dir>]
+
+The expected values use NumPy and scikit-learn only. No nirs4all, DAG-ML or
+Methods code runs here. Each block of columns is prepared alone, with the steps
+written below, and the model reads the blocks side by side. Each anchor also
+stores what a wrong implementation would give, to show that the scenario tells
+the difference.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import sklearn
+from derive_metadata_scenarios import msc, pls, rmse, scale, snv
+from derive_registry_scenarios import source, spectra, write
+
+PACK = Path(__file__).resolve().parents[1]
+# The scans of a sample are close: a mistake moves the RMSE by 3e-4 or more, and the tolerance is 1e-10.
+MARGIN = 2e-4
+
+
+def predict(blocks, chains, y, rows, new):
+    """`chains` has the steps of each block. Every step learns from `rows` of its block."""
+    train, asked = [], []
+    for block, chain, others in zip(blocks, chains, new, strict=True):
+        fit = block[rows]
+        for step in chain:
+            fit, others = step(fit, fit), step(fit, others)
+        train.append(fit)
+        asked.append(others)
+    return pls(np.hstack(train), y[rows], np.hstack(asked))
+
+
+class Case:
+    """Declared folds, refit and replay."""
+
+    def __init__(self, ids, y, folds, parts, new_ids):
+        self.ids, self.y, self.folds = np.array(ids), np.array(y, dtype=float), np.array(folds, dtype=object)
+        self.train, self.new_ids = np.flatnonzero(np.array(parts) == "train"), new_ids
+
+    def run(self, blocks, chains, new):
+        oof = {}
+        for label in sorted(set(self.folds[self.train])):
+            rows, held = (self.train[(self.folds[self.train] == label) == side] for side in (False, True))
+            values = predict(blocks, chains, self.y, rows, [block[held] for block in blocks])
+            oof.update(zip(held, values, strict=True))
+        values = np.array([oof[i] for i in self.train])
+        return {
+            "rmse": rmse(values - self.y[self.train]),
+            "oof": dict(zip(self.ids[self.train].tolist(), values.tolist(), strict=True)),
+            "replay": predict(blocks, chains, self.y, self.train, new).tolist(),
+        }
+
+    def anchor(self, path, form, wrong):
+        result = self.run(*form)
+        wrong = {name: self.run(*other)["rmse"] for name, other in wrong.items()}
+        assert all(abs(result["rmse"] - other) > MARGIN for other in wrong.values()), (path.name, result["rmse"], wrong)
+        write(path, {
+            "provenance": {
+                "kind": "independent-reference",
+                "source": "tools/derive_source_scenarios.py: steps of each block in NumPy, model of scikit-learn",
+                "numpy": np.__version__, "scikit_learn": sklearn.__version__,
+            },
+            "selection": {"ranked_scores": [result["rmse"]], "selected_patch": {}},
+            "oof": result["oof"],
+            "other_scores": wrong,
+            "replay": {"sample_ids": self.new_ids, "values": result["replay"]},
+        }, 1)
+        print("   ", result["rmse"], wrong)
+
+
+def sources(data: Path, anchors: Path) -> None:
+    """The three sources of `dense_three_sources.json`, each with its rows in its own order."""
+    record, query = (json.loads((data / f"dense_three_sources{end}.json").read_text()) for end in ("", ".query_record"))
+    raw = record["dataset"]
+
+    def matrix(part, ids):
+        place = {name: i for i, name in enumerate(part["sample_ids"])}
+        return np.array(part["array"]["values"], dtype=float)[[place[name] for name in ids]]
+
+    new_ids = query["dataset"]["sample_ids"]
+    case = Case(raw["sample_ids"], raw["y"]["values"], record["fold_ids"], raw["partitions"]["values"], new_ids)
+    blocks = [matrix(part, raw["sample_ids"]) for part in raw["sources"]]
+    new = [matrix(part, new_ids) for part in query["dataset"]["sources"]]
+    # New rows give the sources by name: the file has them in another order.
+    query["dataset"]["sources"].reverse()
+    write(data / "dense_three_sources.reversed.query_record.json", query)
+
+    # A model that is trained again reads the same training rows, and other test rows.
+    other = copy.deepcopy(record)
+    parts = dict(zip(raw["sample_ids"], raw["partitions"]["values"], strict=True))
+    for part in other["dataset"]["sources"]:
+        values = part["array"]["values"]
+        part["array"]["values"] = [
+            row if parts[name] == "train" else [1.5 * v for v in row] for name, row in zip(part["sample_ids"], values, strict=True)
+        ]
+    write(data / "dense_three_sources.other_test.json", other)
+
+    whole, new_whole = [np.hstack(blocks)], [np.hstack(new)]
+    each = (blocks, [[snv]] * 3, new)
+    joined = (whole, [[snv]], new_whole)
+    plain = (blocks, [[]] * 3, new)
+    first = (blocks[:1], [[snv]], new[:1])
+    case.anchor(anchors / "native.sources.by_source.json", each, {"joined_first": joined, "no_step": plain, "first_source": first})
+    case.anchor(anchors / "native.sources.model_only.json", plain, {"first_source": (blocks[:1], [[]], new[:1])})
+    case.anchor(anchors / "native.sources.merge_first.json", joined, {"each_source_alone": each})
+    named = [[], [scale, snv], [msc]]
+    turned = [blocks[1], blocks[0], blocks[2]], named, [new[1], new[0], new[2]]
+    case.anchor(anchors / "native.sources.named.json", (blocks, named, new), {"first_two_exchanged": turned, "no_step": plain})
+    before = [[snv], [snv, msc], [snv]]
+    case.anchor(anchors / "native.sources.step_before.json", (blocks, before, new), {"without_the_step_before": (blocks, [[], [msc], []], new), "without_the_branch": each})
+
+
+def scan(x, r):
+    """The scan `r` of each sample: another gain, and a wave of its own."""
+    i, j = np.arange(len(x))[:, None], np.arange(x.shape[1])[None, :]
+    return x * (1 + 0.01 * r) + 0.02 * np.sin(0.7 * i + 1.3 * j + 2.1 * r)
+
+
+def scans(x, y, ids, folds, parts, rows, *, name, y_of=lambda i, r: 0.0):
+    """One dataset row for each (sample, scan) of `rows`. The column `specimen` names the sample."""
+    tables = {r: scan(x, r) for _, r in rows}
+    names = [f"scan-{(k * 37 + 11) % 997:03}" for k in range(len(rows))]
+    values = np.array([tables[r][i] for i, r in rows])
+    y = None if y is None else np.array([y[i] + y_of(i, r) for i, r in rows])
+    return {
+        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": names, "fold_ids": [folds[i] for i, _ in rows],
+        "dataset": {
+            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": name,
+            "sample_ids": names, "sources": [source("spectra", values, names)],
+            "y": None if y is None else {"dtype": "float64", "shape": [len(rows)], "values": y.tolist()},
+            "groups": None,
+            "partitions": {"dtype": "<U7", "shape": [len(rows)], "values": [parts[i] for i, _ in rows]},
+            "target_names": ["y"], "task_type": "regression",
+            "metadata": {"specimen": [ids[i] for i, _ in rows]},
+        },
+    }
+
+
+def repetitions(data: Path, anchors: Path) -> None:
+    """Three scans of 10 wavelengths for each of 40 samples."""
+    x, y, ids, folds, parts = spectra(json.loads((data / "portable_dense_40x28.json").read_text()))
+    x = x[:, :10]
+    record = lambda rows, **options: scans(x, y, ids, folds, parts, rows, **options)  # noqa: E731
+    even = [(i, r) for r in range(3) for i in range(40)]
+    write(data / "native_scans_40x3.json", record(even, name="scans-40x3"))
+    # The new samples: four test samples, whose scans come mixed. The scans of a sample keep their order.
+    test = np.flatnonzero(np.array(parts) == "test")
+    picks = [int(test[k]) for k in (2, 0, 3, 1)]
+    mixed = [(picks[(k * 3 + k // 4) % 4], k // 4) for k in range(12)]
+    assert sorted(mixed) == sorted((i, r) for i in picks for r in range(3))
+    asked = list(dict.fromkeys(i for i, _ in mixed))
+
+    def query(rows, name):
+        new = scans(x, None, ids, [None] * 40, ["predict"] * 40, rows, name="new-scans")
+        write(data / name, new)
+
+    query(mixed, "native_scans_40x3.query_record.json")
+    case = Case(ids, y, folds, parts, [ids[i] for i in asked])
+
+    def samples(name, left_out=()):
+        """The rows that the training must have, for the verifier."""
+        keep = [i for i in range(40) if i not in left_out]
+        cells = lambda values: {"values": [values[i] for i in keep]}  # noqa: E731
+        ds = {"sample_ids": cells(ids)["values"], "partitions": cells(parts), "y": cells([float(v) for v in y])}
+        write(data / name, {"dataset": ds, "fold_ids": [folds[i] for i in keep]})
+
+    samples("native_scans_40x3.samples.json")
+    tables = [scan(x, r) for r in range(3)]
+    new = [table[asked] for table in tables]
+    whole, new_whole = [np.hstack(tables)], [np.hstack(new)]
+    plain, each = (tables, [[]] * 3, new), (tables, [[snv]] * 3, new)
+    one = (tables[:1], [[]], new[:1])
+    mean = ([np.mean(tables, axis=0)], [[]], [np.mean(new, axis=0)])
+    case.anchor(anchors / "native.repetitions.to_sources.json", plain, {"first_scan": one, "mean_scan": mean})
+    joined = (whole, [[snv]], new_whole)
+    case.anchor(anchors / "native.repetitions.step.json", each, {"joined_first": joined, "no_step": plain})
+
+    # Two training samples have two scans, and one has four.
+    row = {name: i for i, name in enumerate(ids)}
+    short, long = {row["nir-36"], row["nir-20"]}, row["nir-33"]
+    uneven = [(i, r) for i, r in even if not (i in short and r == 2)] + [(long, 3)]
+    write(data / "native_scans_40x3.uneven.json", record(uneven, name="scans-uneven"))
+    case.anchor(anchors / "native.repetitions.truncate.json", (tables[:2], [[]] * 2, new[:2]), {"all_scans": plain})
+    kept = copy.copy(case)
+    samples("native_scans_40x3.even_samples.json", {*short, long})
+    kept.train = np.array([i for i in case.train if i not in {*short, long}])
+    kept.anchor(anchors / "native.repetitions.drop.json", plain, {"two_scans": (tables[:2], [[]] * 2, new[:2])})
+    broken = record(even, name="scans-folds")
+    first = [k for k, (i, _) in enumerate(even) if i == row["nir-36"]]
+    broken["fold_ids"][first[1]] = next(f for f in "abc" if f != folds[row["nir-36"]])
+    write(data / "native_scans_40x3.split_sample.json", broken)
+
+
+def main() -> None:
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
+    sources(out / "data", out / "anchors")
+    repetitions(out / "data", out / "anchors")
+
+
+if __name__ == "__main__":
+    main()

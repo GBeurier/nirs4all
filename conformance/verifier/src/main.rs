@@ -1321,7 +1321,9 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
     let difference = &scenario["hosts"][observation["host"].as_str().unwrap_or("")]["difference"];
     let own = &difference["anchor"];
     let anchor = input(if own.is_null() { &expect["anchor"] } else { own });
-    let mut data = input(&scenario["data"]);
+    // One row for each sample, when the recipe puts the repeated rows of `data` side by side.
+    let samples = &scenario["sample_rows"];
+    let mut data = input(if samples.is_null() { &scenario["data"] } else { samples });
     match scenario["route"].as_str() {
         Some("native") | Some("native-stack") | Some("native-tune") => {
             data["listed_folds"] = input(&scenario["folds"])["folds"].clone();
