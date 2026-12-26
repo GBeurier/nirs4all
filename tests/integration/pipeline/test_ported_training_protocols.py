@@ -291,7 +291,7 @@ def test_classifier_labels_probabilities_and_scores_match_direct_fits(steps: lis
         rows = _rows(result)
         assert result.cv_best_score == rows["val", "avg"]["val_score"]
     scopes = [(("val", str(i)), fit, ids) for i, (fit, ids) in enumerate(SHUFFLE.split(x[:TRAIN]))]
-    votes: dict[int, list[int]] = {}
+    repeated: dict[int, list[np.ndarray]] = {}
     for key, fit, ids in [*scopes, (("test", "final"), np.arange(TRAIN), np.arange(TRAIN, TOTAL))]:
         row = rows[key]
         indices = np.asarray(row["sample_indices"])
@@ -301,10 +301,10 @@ def test_classifier_labels_probabilities_and_scores_match_direct_fits(steps: lis
         np.testing.assert_allclose(row["y_proba"], fitted.predict_proba(x[indices]), atol=TOLERANCE)
         assert row[f"{key[0]}_score"] == pytest.approx(balanced_accuracy_score(y[indices], fitted.predict(x[indices])), abs=1e-9)
         if key[0] == "val":
-            for index, label in zip(indices, fitted.predict(x[indices]), strict=True):
-                votes.setdefault(int(index), []).append(int(label))
-    measured = sorted(votes)
-    labels = [int(np.bincount(votes[index]).argmax()) for index in measured]
+            for index, values in zip(indices, fitted.predict_proba(x[indices]), strict=True):
+                repeated.setdefault(int(index), []).append(values)
+    measured = sorted(repeated)  # A row that several folds validate has the best class of its mean probabilities.
+    labels = [int(np.mean(repeated[index], axis=0).argmax()) for index in measured]
     assert rows["val", "avg"]["val_score"] == pytest.approx(balanced_accuracy_score(y[measured], labels), abs=1e-9)
 
 

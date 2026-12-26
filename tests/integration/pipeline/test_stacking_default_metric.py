@@ -73,9 +73,9 @@ def test_the_best_classifiers_have_the_best_balanced_accuracy(
     seed: int, names: list[int], shares: list[float], select: Any, count: int, metric: dict[str, str], tmp_path: Path,
 ) -> None:
     x, y = _cohort(seed, names, shares)
-    chosen = sorted(np.argsort(-_fold_scores(x, y))[:count])
+    chosen = np.argsort(-_fold_scores(x, y))[:count]  # The columns are in the order of the ranks.
     models = [*(_bases()[index] for index in chosen), GaussianNB()]
-    reference = StackingClassifier([(str(index), model) for index, model in enumerate(models)], cv=_splitter(), stack_method="predict",
+    reference = StackingClassifier([(str(index), model) for index, model in enumerate(models)], cv=_splitter(), stack_method="predict_proba",
                                    final_estimator=DecisionTreeClassifier(random_state=0)).fit(x[:TRAIN], y[:TRAIN])
     row = _final_row(x, y, {"select": select, **metric}, {}, DecisionTreeClassifier(random_state=0), tmp_path)
     np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(x[TRAIN:]))

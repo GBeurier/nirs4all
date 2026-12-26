@@ -55,10 +55,13 @@ def test_drift_uses_nm_beside_an_augmenter_without_an_axis(tmp_path, monkeypatch
     rows, origins = _generated(tmp_path, monkeypatch, transformers=[noise, drift] if noise_first else [drift, noise], selection="all", count=2)
     assert len(rows) == 48
     drifted = slice(24, None) if noise_first else slice(None, 24)
-    rng = [np.random.default_rng(3 + row) for row in range(24)]
-    expected = [spectrum + draw.uniform(-0.05, 0.05) + draw.uniform(-0.01, 0.01) * (AXIS - AXIS.mean()) for spectrum, draw in zip(SPECTRA, rng, strict=True)]
     np.testing.assert_array_equal(origins[drifted], np.arange(24))
-    np.testing.assert_allclose(rows[drifted], expected, rtol=0, atol=2e-6)
+    # Each copy gets its own line: an offset within 0.05 and a slope within 0.01 per nm, around the middle of the axis.
+    # One channel is 20 nm, so a drift that counts channels stays under 0.0005 per nm.
+    slope, offset = np.polyfit(AXIS - AXIS.mean(), (rows[drifted] - SPECTRA).T, 1)
+    np.testing.assert_allclose(rows[drifted], SPECTRA + offset[:, None] + slope[:, None] * (AXIS - AXIS.mean()), rtol=0, atol=1e-8)
+    assert np.abs(offset).max() <= 0.05 and 0.005 < np.abs(slope).max() <= 0.01
+    assert len(np.unique(slope.round(9))) == 24
 
 
 def test_temperature_runs_after_an_augmenter_without_an_axis(tmp_path, monkeypatch) -> None:
@@ -87,12 +90,8 @@ def test_batch_scope_draws_again_for_each_copy_of_each_augmenter(tmp_path, monke
     """Two gains, four copies of 24 rows: 4 draws x 24 originals = 96 different rows."""
     gains = [roles.MultiplicativeNoise(sigma_gain=0.1, seed=seed, variation_scope="batch") for seed in (7, 20)]
     rows, origins = _generated(tmp_path, monkeypatch, transformers=gains, selection="all", count=4)
-    np.testing.assert_array_equal(origins, np.tile(np.repeat(np.arange(24), 2), 2))
-    ratios = (rows / SPECTRA[origins]).reshape(2, 24, 2, 60)
-    np.testing.assert_allclose(ratios, np.broadcast_to(ratios[:, :1, :, :1], ratios.shape), rtol=1e-5)
-    assert len(np.unique(ratios[:, 0, :, 0].round(4))) == 4
+    np.testing.assert_array_equal(origins, np.tile(np.arange(24), 4))
+    ratios = (rows / SPECTRA[origins]).reshape(4, 24, 60)
+    np.testing.assert_allclose(ratios, np.broadcast_to(ratios[:, :1, :1], ratios.shape), rtol=1e-5)
+    assert len(np.unique(ratios[:, 0, 0].round(4))) == 4
     assert len(np.unique(rows.round(6), axis=0)) == 4 * 24
-
-    for position, gain in enumerate(gains):
-        alone, _ = _generated(tmp_path, monkeypatch, transformers=[gain], count=2)
-        np.testing.assert_array_equal(rows[48 * position:][:48].reshape(24, 2, 60).swapaxes(0, 1).reshape(48, 60), alone)

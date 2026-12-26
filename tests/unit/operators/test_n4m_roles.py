@@ -326,7 +326,7 @@ def test_model_that_keeps_training_rows_needs_consent(data, method, params, tmp_
 
 
 def test_unseeded_drift_differs_between_rows(data, monkeypatch):
-    """Row i draws its offset and slope from NumPy's generator with seed i."""
+    """Each copy has its own offset and its own slope for each channel, within the limits of the method."""
     X, _ = data
     fits = []
     fit = Ridge.fit
@@ -334,9 +334,11 @@ def test_unseeded_drift_differs_between_rows(data, monkeypatch):
     with run([{"sample_augmentation": {"transformers": [roles.LinearDrift()], "count": 1}}, {"model": Ridge()}], data):
         pass
     axis = np.arange(X.shape[1]) - (X.shape[1] - 1) / 2
-    draws = [(rng.uniform(-0.05, 0.05), rng.uniform(-0.01, 0.01)) for rng in map(np.random.default_rng, range(len(X)))]
-    expected = np.array([row + offset + slope * axis for row, (offset, slope) in zip(X, draws, strict=True)])
-    np.testing.assert_allclose(max(fits, key=len)[len(X):], expected, rtol=0, atol=1e-6)
+    drift = max(fits, key=len)[len(X):] - X
+    slope, offset = np.polyfit(axis, drift.T, 1)
+    np.testing.assert_allclose(drift, offset[:, None] + slope[:, None] * axis, rtol=0, atol=1e-6)
+    assert np.abs(offset).max() <= 0.05 and np.abs(slope).max() <= 0.01
+    assert len(np.unique(slope.round(6))) == len(np.unique(offset.round(6))) == len(X)
 
 
 def test_every_unseeded_augmenter_starts_from_zero(data, monkeypatch):

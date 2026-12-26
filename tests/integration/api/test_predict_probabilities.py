@@ -71,13 +71,13 @@ def test_methods_classifier(spectra: Any, tmp_path: Path) -> None:
     check(path, new, direct.predict_proba(new.astype(float)), classes, 1e-9)
 
 
-@pytest.mark.parametrize("meta_input", ["labels", "probabilities"])
+@pytest.mark.parametrize("meta_input", ["default", "named"])
 def test_stacked_classifier(spectra: Any, tmp_path: Path, meta_input: str) -> None:
     """The meta-model learns from out-of-fold base outputs, then reads refitted base models."""
     x, y, new = spectra
     classes, codes = np.unique(y, return_inverse=True)
     merge: Any = "predictions"
-    if meta_input == "probabilities":
+    if meta_input == "named":
         merge = {"predictions": [{"branch": 0, "proba": True}, {"branch": 1, "proba": True}]}
     path = exported([
         FOLDS,
@@ -87,10 +87,9 @@ def test_stacked_classifier(spectra: Any, tmp_path: Path, meta_input: str) -> No
     ], x, y, tmp_path)
 
     bases = [make_pipeline(StandardScaler(), LogisticRegression()), LogisticRegression(C=0.1)]
-    method = "predict" if meta_input == "labels" else "predict_proba"
     folds = list(FOLDS.split(x, codes))
-    oof = np.column_stack([cross_val_predict(base, x, codes, cv=folds, method=method) for base in bases])
-    query = np.column_stack([getattr(base.fit(x, codes), method)(new) for base in bases])
+    oof = np.column_stack([cross_val_predict(base, x, codes, cv=folds, method="predict_proba") for base in bases])
+    query = np.column_stack([base.fit(x, codes).predict_proba(new) for base in bases])
     direct = LogisticRegression().fit(oof, codes)
     check(path, new, direct.predict_proba(query), classes, 1e-5)
 
