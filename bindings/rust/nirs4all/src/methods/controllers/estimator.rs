@@ -2060,7 +2060,11 @@ impl MethodsEstimatorController {
                 estimator.transform(&context, &dataset.x, &dataset.sample_ids)?
             };
             let output = with_features(dataset, transformed);
-            output.validate("transform output", false)?;
+            let label = format!(
+                "output of `{}` at step `{}`",
+                method.method_id, task.node_plan.node_id
+            );
+            output.validate(&label, false)?;
             Ok(output)
         };
         // Fitted on (possibly augmented) fit rows; the same learned state
