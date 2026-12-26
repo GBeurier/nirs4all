@@ -48,10 +48,11 @@ impl NodeMethod {
     /// Fit a step on the target: its columns are the features of the operator.
     fn fit_target(&self, context: &Context, y: &NumericMatrix) -> Result<Fitted> {
         if let Some(host) = &self.host {
-            return host.fit(HostRows {
+            let rows = HostRows {
                 x: Some(y),
                 ..HostRows::default()
-            });
+            };
+            return host.fit(rows, None);
         }
         let mut estimator = self.estimator(context)?;
         let inputs = FitInputs::new(matrix(y)?);

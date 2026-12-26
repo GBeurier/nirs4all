@@ -123,6 +123,7 @@ fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
     let request = json!({"dataset": data(), "pipeline": recipe("one", 2), "workspace": root});
     let watcher = crate::runs::RunWatcher {
         on_task: Arc::new(|_| ()),
+        on_trial: Arc::new(|_| ()),
         stop: Arc::new(|| true),
     };
     let error = crate::runs::watch(watcher, || run(&request, "run:one")).unwrap_err();

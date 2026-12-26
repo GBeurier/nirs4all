@@ -9,6 +9,8 @@ mod dsl_cut_target;
 mod dsl_fold_file;
 #[path = "dsl_groups.rs"]
 mod dsl_groups;
+#[path = "dsl_metadata_filter.rs"]
+mod dsl_metadata_filter;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
@@ -20,10 +22,10 @@ pub(crate) mod dsl_search;
 pub(crate) mod dsl_sources;
 #[path = "dsl_task.rs"]
 mod dsl_task;
-#[path = "dsl_unplaced_rows.rs"]
-pub(crate) mod dsl_unplaced_rows;
 #[path = "dsl_transfer.rs"]
 mod dsl_transfer;
+#[path = "dsl_unplaced_rows.rs"]
+pub(crate) mod dsl_unplaced_rows;
 #[path = "fitted_pipeline.rs"]
 mod fitted_pipeline;
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,6 +1,7 @@
 //! `tuning` in a DSL recipe. Each trial is compared with a plain run of the same
 //! pipeline with fixed parameters, which knows nothing of the search.
 use super::*;
+use std::sync::{Arc, Mutex};
 
 const LDA: &str = "n4m:models.classification.pls_lda";
 const LOGISTIC: &str = "n4m:models.classification.pls_logistic";
@@ -775,6 +776,42 @@ fn a_search_continues_the_trials_of_its_checkpoint() {
     plain["search_checkpoint"] = file["search_checkpoint"].clone();
     let error = run_pipeline(&plain, "spectra", &library(), "search-test").unwrap_err();
     assert!(error.message.contains("this recipe has none"), "{error}");
+}
+
+/// The caller stops a search after two trials, and the same file continues it.
+#[test]
+fn the_caller_receives_each_trial_and_can_stop_the_search() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let file = json!({"search_checkpoint": folder.path().join("search.json")});
+    let data = data();
+    let tuning = json!({"n_trials": 5, "sampler": "random", "seed": 3,
+        "space": {"model.alpha": {"type": "float", "low": 0.1, "high": 10}}});
+    let followed = |stop_at: usize| {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let (seen, asked) = (Arc::clone(&told), Arc::clone(&told));
+        let watcher = crate::runs::RunWatcher {
+            on_task: Arc::new(|_| ()),
+            on_trial: Arc::new(move |found| seen.lock().unwrap().push(found.trials.len())),
+            stop: Arc::new(move || asked.lock().unwrap().last() == Some(&stop_at)),
+        };
+        let search = || Ok(tuned(&models(), &tuning, &data, &file)?);
+        let done = crate::runs::watch(watcher, search);
+        let told = told.lock().unwrap().clone();
+        (done, told)
+    };
+    let (stopped, told) = followed(2);
+    let error = stopped.unwrap_err();
+    assert!(error.stopped, "{error}");
+    let text = "the search is cancelled between trials, after 2 of them";
+    assert!(error.message.contains(text), "{error}");
+    assert_eq!(told, [1, 2]);
+    let (resumed, told) = followed(usize::MAX);
+    assert_eq!(told, [3, 4, 5]);
+    let whole = tuned(&models(), &tuning, &data, &json!({})).unwrap();
+    assert_eq!(oof(&resumed.unwrap()), oof(&whole));
 }
 
 #[test]

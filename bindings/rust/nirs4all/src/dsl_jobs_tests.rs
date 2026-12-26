@@ -46,6 +46,7 @@ fn watched_run(toy: &Arc<Toy>, stop_at: usize, run_id: &str, record: &Value) -> 
             assert!(event.task.folds_done <= event.task.folds_total);
             count.fetch_add(1, Ordering::SeqCst);
         }),
+        on_trial: Arc::new(|_| ()),
         stop: Arc::new(move || asked.load(Ordering::SeqCst) >= stop_at),
     };
     let run = || {
@@ -89,6 +90,11 @@ fn recipes() -> Vec<(&'static str, Value)> {
         (
             "mixed random",
             json!([copies("toy:lib.Shift"), {"_or_": [ridge(), {"class": "toy:lib.Noise"}]}]),
+        ),
+        (
+            "warm start",
+            json!([CENTER, {"_grid_": {"slope": [0.1, 1.0]}, "model": LINE,
+                "refit_params": {"slope": 3.0, "warm_start": true, "warm_start_fold": "fold1"}}]),
         ),
         (
             "stack",

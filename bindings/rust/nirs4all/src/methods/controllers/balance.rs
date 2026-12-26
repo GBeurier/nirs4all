@@ -74,6 +74,54 @@ pub(crate) fn interval_between(edges: &[f64], values: &[f64]) -> Result<Vec<f64>
     numbered(&context, CUT_POINTS, &params, values)
 }
 
+impl NativeMethod {
+    /// Learn intervals from `training`: the number of the interval of each of `values`, and
+    /// the points between the intervals.
+    pub(crate) fn learned_intervals(
+        &self,
+        params: &BTreeMap<String, serde_json::Value>,
+        training: &[f64],
+        values: &[f64],
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
+        let failed = |error| operator_error("intervals of the target", error);
+        let context = Context::new().map_err(|error| native_error("context", error))?;
+        let mut params = self.procedure_params(&context, params)?;
+        let centers = ParamValue::Bool(true);
+        params.set("return_centers", &centers).map_err(failed)?;
+        let mut intervals = Estimator::new(&context, &self.method_id, Some(&params));
+        let intervals = intervals.as_mut().map_err(|error| failed(error.clone()))?;
+        let [learned, asked] = [training, values].map(|values| NumericMatrix {
+            rows: values.len(),
+            cols: 1,
+            values: values.to_vec(),
+        });
+        intervals
+            .fit(&context, &FitInputs::new(matrix(&learned)?))
+            .map_err(failed)?;
+        let found = intervals.transform(&context, matrix(&asked)?);
+        let found = owned(found.map_err(failed)?);
+        if found.cols != 1 {
+            return Err(DagMlError::RuntimeValidation(
+                "a target has one number for each class: write `encode: ordinal`".into(),
+            ));
+        }
+        // Methods gives the middle of each interval, and the first one starts at the minimum.
+        let result = intervals.fit_result().map_err(failed)?;
+        let centers = result.map(|result| result.double_matrix("bin_centers"));
+        let centers = centers.transpose().map_err(failed)?;
+        let mut point = training.iter().copied().fold(f64::INFINITY, f64::min);
+        let points = centers.into_iter().flat_map(|centers| centers.data);
+        let mut points = points
+            .map(|center| {
+                point = 2.0 * center - point;
+                point
+            })
+            .collect::<Vec<_>>();
+        points.pop();
+        Ok((found.values, points))
+    }
+}
+
 fn numbered(
     context: &Context,
     method: &str,
