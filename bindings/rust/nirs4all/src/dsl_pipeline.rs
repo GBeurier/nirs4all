@@ -76,7 +76,7 @@ struct Input {
 pub(crate) const LEARNED_TASK: &str = "learned_task";
 /// The classes of each target that the training rows have, when they are numbers. The names of
 /// other classes are in the output of the model.
-const CLASS_VALUES: &str = "class_values";
+pub(crate) const CLASS_VALUES: &str = "class_values";
 
 struct Catalog {
     manifest: N4mManifest,
@@ -1366,7 +1366,8 @@ fn fit_dsl_fields(
         .outputs
         .first()
         .map(|output| &output.binding.target_names);
-    let class_names = class_names.and_then(|names| provider.categories(names.first()?));
+    let class_names = class_names.into_iter().flatten();
+    let class_names = class_names.map(|name| provider.categories(name).unwrap_or_default());
     notices.extend(crate::run_options::checkpoint_notice());
     let mut results = crate::run_result::run_results(
         &training,
@@ -1378,7 +1379,7 @@ fn fit_dsl_fields(
             metadata: &features.dataset["dataset"]["metadata"],
             feature_count: provider.feature_count(),
             others: &others,
-            class_names: class_names.unwrap_or_default(),
+            class_names: class_names.collect(),
             seed_notice: host::host_session().and_then(|session| session.notice()),
             notices,
         },

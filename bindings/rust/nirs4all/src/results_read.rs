@@ -440,7 +440,9 @@ fn shown(
         let names = axis["label_names"].as_array().into_iter().chain(held_out);
         names.flatten().cloned().collect::<Vec<_>>()
     });
-    fields.insert("class_names".into(), json!(names));
+    let by_target = &view.manifest["run"][TARGET_CLASS_NAMES];
+    let names = names.map_or_else(|| by_target.clone(), |names| json!(names));
+    fields.insert("class_names".into(), names);
     if !arrays {
         fields.retain(|name, _| !ARRAYS.contains(&name.as_str()));
         return Ok(value);

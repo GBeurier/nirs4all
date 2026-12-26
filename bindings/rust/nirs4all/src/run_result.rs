@@ -43,8 +43,8 @@ pub(crate) struct RunFacts<'a> {
     pub others: &'a [TrainingOutcome],
     /// The metadata columns of the dataset, with one value for each row.
     pub metadata: &'a Value,
-    /// Class names by class number, empty when the numbers are the classes.
-    pub class_names: &'a [String],
+    /// The class names of each target by class number, empty when the numbers are the classes.
+    pub class_names: Vec<&'a [String]>,
     /// The seeds that the operators of a host received. The outcome has it as a warning.
     pub seed_notice: Option<String>,
     /// Other facts of the run that the user should know.
@@ -639,11 +639,27 @@ pub(crate) fn run_results(
         let axes = axes.collect::<BTreeMap<_, _>>().into_iter();
         let axes = axes.map(|(model, key)| {
             let tested = reports.keys().any(|k| scope(k) == model && tested(k));
-            classes.axis(key, tested, facts.class_names)
+            classes.axis(key, tested, facts.class_names[0])
         });
         manifest["classification_axes"] = axes.collect();
         // The rows hold class numbers. These are the target values that they stand for.
         manifest["run"]["class_values"] = json!(classes.values);
+    } else if facts.class_names.len() > 1 {
+        // The targets have no common axis, so each one has its own list.
+        let numbers = metadata
+            .get(crate::pipeline_workflow::dsl_pipeline::CLASS_VALUES)
+            .and_then(Value::as_array);
+        let numbers = |target: usize| numbers?.get(target)?.as_array();
+        let names = facts.class_names.iter().enumerate();
+        let text = |number: &Value| match number.as_f64() {
+            Some(whole) if whole.fract() == 0.0 => (whole as i64).to_string(),
+            _ => number.to_string(),
+        };
+        let names = names.map(|(target, names)| match numbers(target) {
+            Some(numbers) if names.is_empty() => numbers.iter().map(text).collect(),
+            _ => names.to_vec(),
+        });
+        manifest["run"][TARGET_CLASS_NAMES] = json!(names.collect::<Vec<_>>());
     }
     let policy = &outcome.effective_plan.campaign.aggregation_policy;
     if policy.grouping_key.is_some() {

@@ -490,6 +490,8 @@ A prediction of such a model has two more keys:
 | `class_labels` | The name of each class number, from 0. It is also the order of the probability columns |
 
 The other values of the answer stay numbers: `1` is the second name of `class_labels`.
+With several targets, `labels` has one list of names for each row, and `class_labels` one list
+for each target. `class_names` of a result row has the same form.
 When the classes are numbers, there is no `labels`, and `class_labels` has these numbers beside
 the probabilities.
 In the example, `class_labels` is `["Oat", "wheat", "épeautre"]`: the names of the
