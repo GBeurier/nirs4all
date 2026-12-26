@@ -561,3 +561,59 @@ fn a_source_can_lack_samples() {
     let error = error.unwrap_err();
     assert!(error.contains("no training sample of the fold"), "{error}");
 }
+
+/// A model on each source: one candidate for each, which reads its source alone.
+#[test]
+fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = two();
+    let alone = |index: usize| {
+        let mut data = data.clone();
+        let source = data["dataset"]["sources"][index].take();
+        data["dataset"]["sources"] = json!([source]);
+        data
+    };
+    let snv = json!({"class": SNV});
+    let dsl = json!([by_source(json!([snv, ridge()]))]);
+    let record = fit(dsl.clone(), &data).unwrap();
+    let finals = (0..2).map(|i| fit(json!([snv, ridge()]), &alone(i)).unwrap());
+    let finals = finals.collect::<Vec<_>>();
+    let error = |record: &Value| {
+        let y = data["dataset"]["y"]["values"].as_array().unwrap();
+        let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+        let target = |id: &String| y[ids.iter().position(|other| other == id).unwrap()].as_f64();
+        let all = oof(record);
+        assert_eq!(all[0].len(), 12);
+        let errors = all[0].iter().map(|(id, row)| (row[0] - target(id).unwrap()).powi(2));
+        errors.sum::<f64>()
+    };
+    let best = usize::from(error(&finals[1]) < error(&finals[0]));
+    assert_eq!(oof(&record), [oof(&finals[0]), oof(&finals[1])].concat());
+
+    // The file of the winner reads its source, in a dataset or as a matrix.
+    let expected = ask(&finals[best], &alone(best)).unwrap();
+    assert_eq!(ask(&record, &data).unwrap(), expected);
+    assert_eq!(ask(&record, &alone(best)).unwrap(), expected);
+    let source = &data["dataset"]["sources"][best];
+    let request = json!({
+        "model": record, "sample_ids": source["sample_ids"], "x": source["array"]["values"],
+    });
+    let given = predict_pipeline(&request, &library(), "one-source").unwrap();
+    let given = &given["outputs"][0]["predictions"][0];
+    let place = |id: &Value| {
+        let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+        ids.iter().position(|other| other == id).unwrap()
+    };
+    let ids = given["sample_ids"].as_array().unwrap().iter();
+    for (id, row) in ids.zip(given["values"].as_array().unwrap()) {
+        assert_eq!(*row, expected[place(id)]);
+    }
+    let other = ask(&record, &alone(1 - best)).unwrap_err();
+    assert!(other.contains("the model reads the source"), "{other}");
+
+    // `merge: auto` is the same recipe.
+    let merged = json!([dsl[0], {"merge": "auto"}]);
+    assert_eq!(oof(&fit(merged, &data).unwrap()), oof(&record));
+}

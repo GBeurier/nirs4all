@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use dag_ml_core::NumericMatrix;
+use dag_ml_core::{GraphSpec, NumericMatrix, PortKind, DSL_SOURCES_METADATA_KEY};
 use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -224,6 +224,52 @@ impl AsRead {
     }
 }
 
+/// The key of a source of a model that no step of its graph reads.
+const UNREAD: &str = "unread";
+
+/// The configuration of a model, where each source that no step of `graph` reads is marked: a
+/// model of one source predicts new rows without the other ones.
+pub(crate) fn with_unread(mut config: Value, graph: &GraphSpec) -> Value {
+    let mut read = Vec::new();
+    for node in &graph.nodes {
+        let names = node.metadata.get(DSL_SOURCES_METADATA_KEY);
+        read.extend(names.and_then(Value::as_array).into_iter().flatten());
+        let inputs = node.ports.inputs.iter();
+        let fed = |port: &str| {
+            let mut edges = graph.edges.iter().map(|edge| &edge.target);
+            edges.any(|to| to.node_id == node.id && to.port_name == port)
+        };
+        let mut raw = inputs.filter(|port| port.kind == PortKind::Data && !fed(&port.name));
+        if names.is_none() && raw.next().is_some() {
+            return config;
+        }
+    }
+    let sources = config["sources"].as_array_mut();
+    for schema in sources.into_iter().flatten() {
+        if !read.contains(&&schema["name"]) {
+            schema[UNREAD] = json!(true);
+        }
+    }
+    config
+}
+
+/// Zeros for a source that no step reads. A table of words has none.
+fn zeros(schema: &Value, sample_ids: &Value) -> Option<Value> {
+    let shape = schema["shape"].as_array().filter(|_| !io::is_table(schema))?;
+    let lengths = shape.iter().skip(1).map(Value::as_u64);
+    let lengths = lengths.collect::<Option<Vec<_>>>()?;
+    let zeros = |values: Value, length: &u64| json!(vec![values; *length as usize]);
+    let row = lengths.iter().rev().fold(json!(0.0), zeros);
+    let rows = sample_ids.as_array()?.len() as u64;
+    let mut source = schema.clone();
+    let fields = source.as_object_mut()?;
+    fields.retain(|key, _| !["shape", "dtype", UNREAD].contains(&key.as_str()));
+    source["sample_ids"] = sample_ids.clone();
+    let shape = [&[rows][..], &lengths].concat();
+    source["array"] = json!({"dtype": schema["dtype"], "values": zeros(row, &rows), "shape": shape});
+    Some(source)
+}
+
 pub(crate) fn as_read(config: &Value, dataset: &Value) -> Result<AsRead, String> {
     let count = config["repetitions"].as_u64().map(|count| count as usize);
     let source_id = config["source_id"].as_str().unwrap_or_default();
@@ -244,6 +290,12 @@ pub(crate) fn as_read(config: &Value, dataset: &Value) -> Result<AsRead, String>
     if let Some(trained) = trained {
         for schema in trained {
             let name = &schema["name"];
+            if schema[UNREAD] == true {
+                if let Some(source) = zeros(schema, &record["dataset"]["sample_ids"]) {
+                    sources.push(source);
+                    continue;
+                }
+            }
             let source = find(name).ok_or_else(|| {
                 format!(
                     "the model reads the source {name}, and the dataset has none with this name"
@@ -318,6 +370,47 @@ fn same_variables(record: &Value, name: &str, schema: &Value) -> Result<(), Stri
     Ok(())
 }
 
+/// The matrix of the only source that a model reads, among zeros for the other ones.
+fn only_source(
+    sources: &[Value],
+    presence: bool,
+    x: NumericMatrix,
+) -> Result<NumericMatrix, String> {
+    let read = sources.iter().filter(|source| source[UNREAD] != true);
+    let read = read.map(|source| &source["name"]).collect::<Vec<_>>();
+    if presence || read.len() != 1 {
+        return Err(format!(
+            "this model reads the sources {}; give `dataset`, with each source by its name",
+            json!(read)
+        ));
+    }
+    let mut parts = [0; 3];
+    for schema in sources {
+        let width = SourceColumns::of_schema(schema, false);
+        let width = width.ok_or("a source has no name or no shape")?.columns;
+        let part = match schema[UNREAD] == true {
+            false => 1,
+            true if parts[1] == 0 => 0,
+            true => 2,
+        };
+        parts[part] += width;
+    }
+    let [before, width, after] = parts;
+    if x.cols != width {
+        return Err(format!(
+            "the matrix has {} columns; the source {} of the training has {width}",
+            x.cols, read[0]
+        ));
+    }
+    let rows = x.values.chunks(width);
+    let rows = rows.map(|row| [&vec![0.0; before], row, &vec![0.0; after]].concat());
+    Ok(NumericMatrix {
+        values: rows.flatten().collect(),
+        cols: before + width + after,
+        rows: x.rows,
+    })
+}
+
 /// The rows of one matrix for the model of `config`, when it reads one source.
 pub(crate) fn matrix_rows(
     config: &Value,
@@ -330,13 +423,10 @@ pub(crate) fn matrix_rows(
             "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
         ));
     }
-    if let Some(sources) = config["sources"].as_array() {
-        let names = sources.iter().map(|source| &source["name"]);
-        return Err(format!(
-            "this model reads the sources {}; give `dataset`, with each source by its name",
-            json!(names.collect::<Vec<_>>())
-        ));
-    }
+    let x = match config["sources"].as_array() {
+        Some(sources) => only_source(sources, config["presence"] == true, x)?,
+        None => x,
+    };
     Ok(NewRows {
         sample_ids,
         x,

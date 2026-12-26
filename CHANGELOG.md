@@ -2,6 +2,11 @@
 
 ## [0.11.0] - Unreleased
 
+- A model in each list of a branch by source, without a merge or with `merge: auto` as the last
+  step, is one candidate for each source. The file of the winner reads its source alone: new rows
+  need neither the other sources nor a dataset record, and one matrix is enough.
+- Each group of a branch by metadata, and each source of a branch by source, has its own choice.
+  The choices are combined, and a notice gives the number of variants when it is large.
 - A dataset record can keep rows for the validation, with the partition `val`. Without a splitter
   they are one holdout, which the final model does not learn from. A splitter in the recipe wins
   over them and over the folds of the dataset, which was refused, and a warning gives the number of

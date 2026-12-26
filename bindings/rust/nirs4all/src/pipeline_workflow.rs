@@ -56,7 +56,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dag_ml_core::artifact_facets::{build_training_artifact_facets, ArtifactFacetExport};
-use dag_ml_core::{ControllerManifest, PortablePredictorPackage, TrainingOutcome, TrainingRequest};
+use dag_ml_core::{
+    ControllerManifest, GraphSpec, PortablePredictorPackage, TrainingOutcome, TrainingRequest,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -876,9 +878,16 @@ fn read_rows(
         ));
     }
     let config = &record["model"]["config"];
+    let template = &record["model"]["package"]["template"];
+    let config = match config["sources"].is_array() {
+        true => {
+            let graph = GraphSpec::deserialize(&template["graph"]).map_err(|e| e.to_string())?;
+            &dsl_sources::with_unread(config.clone(), &graph)
+        }
+        false => config,
+    };
     if from_dataset {
-        let campaign = &record["model"]["package"]["template"]["campaign"];
-        let signed = &campaign["metadata"]["raw_source_schema"];
+        let signed = &template["campaign"]["metadata"]["raw_source_schema"];
         dsl_sources::new_rows(config, signed, &record["dataset"])
     } else {
         let sample_ids = Vec::deserialize(&record["sample_ids"]).map_err(|e| e.to_string())?;
