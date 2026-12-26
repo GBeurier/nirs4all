@@ -44,13 +44,14 @@ def searched(model, options, *before, record=RECORD, **step):
     return pipeline, RunResult(pipeline).searches
 
 
-def check(searches, model, folds=INNER):
+def check(searches, model, folds=INNER, given=None):
     """Every trial has the score that scikit-learn gives, and the first best one wins."""
     assert len(searches) == len(folds)
     for search, inner in zip(searches, folds, strict=True):
         scores = [score(model(**trial["params"]), inner) for trial in search["trials"]]
         np.testing.assert_allclose([trial["score"] for trial in search["trials"]], scores, rtol=0, atol=1e-10)
-        assert search["params"] == search["trials"][int(np.argmin([trial["score"] for trial in search["trials"]]))]["params"]
+        # `given` has what every trial receives and the search does not choose.
+        assert search["params"] | (given or {}) == search["trials"][int(np.argmin([trial["score"] for trial in search["trials"]]))]["params"]
 
 
 def test_the_default_engine_searches_a_host_model():
@@ -118,7 +119,7 @@ class Weighted(RegressorMixin, BaseEstimator):
 def test_a_dictionary_and_the_parameters_of_the_trials_and_of_the_final_model():
     options = {"sampler": "grid", "model_params": {"settings": {"alpha": [0.1, 5.0]}}, "train_params": {"rounds": 2, "verbose": 0}}
     pipeline, searches = searched(Weighted({"alpha": 1.0, "fit_intercept": True}), options, refit_params={"rounds": 3})
-    check(searches, lambda settings__alpha, rounds=1: Weighted({"alpha": settings__alpha, "fit_intercept": True}, rounds))
+    check(searches, lambda settings__alpha, rounds=1: Weighted({"alpha": settings__alpha, "fit_intercept": True}, rounds), given={"rounds": 2})
     assert all(trial["params"]["rounds"] == 2 for search in searches for trial in search["trials"])
     final = Weighted({"alpha": searches[-1]["params"]["settings__alpha"], "fit_intercept": True}, 3).fit(X, Y)
     predicted = np.ravel(pipeline.predict(X)["outputs"][0]["predictions"][0]["values"])
