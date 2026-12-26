@@ -37,7 +37,7 @@ def test_augmentation_checkpoint_keeps_the_declared_terminal(tmp_path: Path, wit
             rows = {r["model_name"]: r for r in result.predictions.to_dicts() if r["partition"] == partition}
             assert rows.keys() == {"LinearRegression", "DummyRegressor"}
             checkpoints.append({name: row["y_pred"] for name, row in rows.items()})
-            selected = result.best_final
+            selected = result.final
             assert result.best["model_name"] == selected["model_name"] == "DummyRegressor"
             assert selected["partition"] == partition
             scope = selected["result_metadata"]["evaluation"]
@@ -68,13 +68,13 @@ def test_no_split_batch_does_not_rank_independent_outputs_by_heldout_targets(tmp
         variants, data, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
     ) as batch:
         assert len(batch.runs) == 2
-        assert all(child.best_final for child in batch.runs)
-        assert batch.best_final == batch.best == {}
+        assert all(child.final for child in batch.runs)
+        assert batch.final == batch.best == {}
         assert np.isnan(batch.best_score)
         with pytest.raises(ValueError, match="Cannot identify the source run"):
             batch.export(tmp_path / "ambiguous.n4a")
         for index, child in enumerate(batch.runs):
-            selected = child.best_final
+            selected = child.final
             archive = batch.export(tmp_path / f"chosen-{index}.n4a", source=selected)
             actual = nirs4all.predict(archive, x[18:])
             np.testing.assert_allclose(np.ravel(actual.y_pred), np.ravel(selected["y_pred"]), atol=1e-5)

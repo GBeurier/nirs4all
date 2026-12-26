@@ -215,7 +215,7 @@ def test_choices_after_an_augmentation_are_compared_on_the_measured_rows(step: d
     assert best == 5  # The last choice: a run that reads the first one only is wrong.
     pipeline = [splitter, {"sample_augmentation": {"transformers": [_Shift()], "count": 1, "selection": "all"}}, step]
     with nirs4all.run(pipeline, (x, y, {"train": 36}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        final = result.best_final
+        final = result.final
         assert result.cv_best_score == pytest.approx(errors[best], rel=1e-6)
     np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(best, np.arange(36), np.asarray(final["sample_indices"])), rtol=1e-6)
 

@@ -49,7 +49,7 @@ def test_fold_key_roundtrip_trace_chain_store_replay(tmp_path, monkeypatch):
         workspace_path=path, engine="dag-ml", refit=True, save_artifacts=True, save_charts=False, verbose=0,
     ) as result:
         (run,) = result.per_dataset.values()
-        chain_id = result.best_final["chain_id"]
+        chain_id = result.final["chain_id"]
         observed = {(row["partition"], str(row["fold_id"])): row["id"] for row in result.predictions.to_dicts()}
 
     with WorkspaceStore.open_readonly(path) as store, open_workspace(path) as workspace:

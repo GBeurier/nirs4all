@@ -39,7 +39,7 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
         save_charts=False, verbose=0, random_state=23, workspace_path=path,
     ) as result:
         live_selection = result.cv_best_score
-        live_refit = result.best_final
+        live_refit = result.final
 
     with open_workspace(path) as workspace:
         run, = workspace.runs()

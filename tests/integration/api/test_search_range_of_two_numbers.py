@@ -46,7 +46,7 @@ def _search(space: Any, path: Path, **options: Any) -> tuple[set[int], int]:
     TRIED.clear()
     search = {"n_trials": 12, "sampler": "grid", "seed": 1, "model_params": {"n_components": space}, **options}
     with nirs4all.run([KFold(3), {"model": CountedPLS(), "finetune_params": search}], _data(), workspace_path=path, save_charts=False, verbose=0) as result:
-        return set(TRIED), result.best_final["best_params"]["n_components"]
+        return set(TRIED), result.final["best_params"]["n_components"]
 
 
 def _best_by_hand(candidates: list[int]) -> int:

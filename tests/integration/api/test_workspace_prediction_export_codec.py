@@ -72,7 +72,7 @@ def test_native_typed_truth_decisions_and_probability_columns(tmp_path, labels):
         [StratifiedKFold(2), DecisionTreeClassifier(max_depth=1, random_state=8)], dataset,
         workspace_path=project, save_artifacts=False, save_charts=False, verbose=0,
     ) as trained:
-        final = trained.best_final
+        final = trained.final
         assert final is not None
         for field in ("y_true", "y_pred"):
             np.testing.assert_array_equal(Predictions.classification_labels(final, field), labels)

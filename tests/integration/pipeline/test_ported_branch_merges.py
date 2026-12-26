@@ -316,8 +316,8 @@ def _check_merge(case: Case, cohort: tuple[Rows, Rows, Rows], tmp_path: Path, mo
             _check(mine["test", "final"], test, _terminal_points(case, terminal, x, y, train, refit_splits, folds, x[test]), y)
             fold_scores.append(np.mean(scores))
         winner = case.terminals[int(np.argmin(fold_scores))]
-        assert result.best_final["model_name"].removeprefix("MetaModel_") == type(winner).__name__
-        assert not result.best_final["branch_name"]
+        assert result.final["model_name"].removeprefix("MetaModel_") == type(winner).__name__
+        assert not result.final["branch_name"]
         archive = result.export(tmp_path / "merged.n4a")
 
     for cls in (roles.SNV, roles.MSC, roles.SavitzkyGolay, FirstDerivative, StandardScaler, MinMaxScaler, PCA, PLSRegression, Ridge, Lasso, LinearRegression):

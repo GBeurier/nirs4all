@@ -54,7 +54,7 @@ def test_workspace_chain_explain_reuses_exact_refit(tmp_path, monkeypatch, model
     with nirs4all.run(
         recipe, (X, y), engine="dag-ml", workspace_path=workspace, save_artifacts=True, save_charts=False, verbose=0,
     ) as result:
-        selected = result.best_final
+        selected = result.final
         fold_row = result.predictions.filter_predictions(partition="val", fold_id="0")[0]
         chain_id = selected["chain_id"]
         catalog = native_workspace(workspace, "list", read_only=True)

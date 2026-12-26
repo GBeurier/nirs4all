@@ -133,7 +133,7 @@ class TestAutoMergeBySource:
                 assert row["test_score"] == pytest.approx(np.sqrt(np.mean(error**2)))
             # Test observations can evaluate each authored output, never choose between them.
             assert np.isnan(result.cv_best_score) and np.isnan(result.best_rmse)
-            assert not result.best and not result.best_final
+            assert not result.best and not result.final
 
     def test_merge_true(self, test_data_manager):
         """{"merge": True} resolves to source concat for by_source."""

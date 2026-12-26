@@ -67,7 +67,7 @@ def test_ids_and_positions_give_the_same_run_file_and_workspace(recipe: str, tmp
     for names in (POSITIONS, IDS):
         workspace, archive = tmp_path / names[0], tmp_path / f"{names[0]}.n4a"
         with nirs4all.run(RECIPES[recipe](names), data, workspace_path=workspace, save_charts=False, verbose=0) as result:
-            rows, selected = _rows(result), {"chain_id": result.best_final["chain_id"], "workspace_path": workspace}
+            rows, selected = _rows(result), {"chain_id": result.final["chain_id"], "workspace_path": workspace}
             result.export(archive)
         reopened = nirs4all.predict(selected, new, trust_host_state=True, verbose=0).y_pred
         from_file = nirs4all.predict(archive, new, verbose=0).y_pred

@@ -108,7 +108,7 @@ def test_choices_before_a_network_keep_its_layers_and_weights(tmp_path):
     def run(steps, name):
         return nirs4all.run([KFold(3), *steps], (X, y, {"train": 30}), verbose=0, save_charts=False, random_state=0, gpu_devices=[], workspace_path=tmp_path / name)
 
-    final = run([{"_or_": [MinMaxScaler(), StandardScaler()]}, model], "scalers").best_final
+    final = run([{"_or_": [MinMaxScaler(), StandardScaler()]}, model], "scalers").final
     expected = line.predict(StandardScaler().fit(X[:30]).transform(X[final["sample_indices"]]))
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, atol=1e-5)
     with pytest.raises(UnsupportedShapeError, match="Networks do not run as choices. Give one recipe"):

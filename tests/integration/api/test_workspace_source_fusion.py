@@ -63,7 +63,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
         expected_cv = np.sqrt(np.mean(np.square(oof - truth[train])))
         assert result.cv_best_score == pytest.approx(expected_cv, abs=1e-5)
         assert result.best_rmse == pytest.approx(np.sqrt(np.mean(np.square(heldout - truth[test]))), abs=1e-5)
-        selected = result.best_final
+        selected = result.final
         with patch("joblib.load", side_effect=AssertionError("live prediction loaded a model")):
             live = nirs4all.predict(selected, request, verbose=0)
         assert list(live.sample_ids) == ids
@@ -108,9 +108,9 @@ def test_fusion_without_test_uses_measured_training_points_and_validation_select
     fitted = np.mean([Ridge(alpha=alpha).fit(x, truth).predict(x) for alpha in alphas], axis=0)
     path = tmp_path / "train"
     with nirs4all.run(recipe, (x, truth), engine="dag-ml", workspace_path=path, save_charts=False, verbose=0) as result:
-        assert result.best_final["partition"] == "train"
-        assert result.best_final["val_score"] == pytest.approx(result.cv_best_score)
-        assert result.best_final["train_score"] != pytest.approx(result.cv_best_score)
+        assert result.final["partition"] == "train"
+        assert result.final["val_score"] == pytest.approx(result.cv_best_score)
+        assert result.final["train_score"] != pytest.approx(result.cv_best_score)
     with open_workspace(path) as workspace:
         (run,) = workspace.runs()
         rows = workspace.query_predictions(run["run_id"])
@@ -134,7 +134,7 @@ def test_typed_source_fusion_reorders_an_inference_cohort_by_sensor_and_sample_i
     recipe = [GroupKFold(3), {"branch": {"by_source": True, "steps": [Ridge(alpha=1.7)]}}, {"merge": "mean"}]
     path = tmp_path / "typed"
     with nirs4all.run(recipe, cohort, engine="dag-ml", workspace_path=path, save_charts=False, verbose=0) as result:
-        selected = result.best_final
+        selected = result.final
         assert selected["partition"] == "test"
     rows = [80, 74, 76]
     ids = [cohort.sample_ids[row] for row in rows]
@@ -173,7 +173,7 @@ def test_workspace_keeps_unsplit_source_models_separate_and_unranked(tmp_path, s
         recipe, dataset, engine="dag-ml", workspace_path=path, save_artifacts=True, save_charts=False, verbose=0,
     ) as result:
         assert np.isnan(result.cv_best_score)
-        assert not result.best_final
+        assert not result.final
         assert not result.best and np.isnan(result.best_rmse)
         assert not result.predictions.top(1, score_scope="refit")
         rows = [row for row in result.predictions.to_dicts() if row["partition"] == "test"]
