@@ -492,11 +492,12 @@ def test_run_scores_per_sample_and_refuses_an_aggregate_that_is_no_column(tmp_pa
     per_sample = sample_scores(run(DatasetConfigs({**cfg, "aggregate": "sample_id"}), "dict"))
     assert per_sample["fold0_agg"][0] == 4  # 8 scans
     assert sample_scores(run(DatasetConfigs.from_io(_io_spec(cfg, aggregate={"by": "sample_id"})), "io")) == per_sample
-    assert sample_scores(run(DatasetConfigs({**cfg, "aggregate": "y"}), "y")) == {}
+    with pytest.raises(ValueError, match="by a metadata column, and not by the target"):
+        run(DatasetConfigs({**cfg, "aggregate": "y"}), "y")
 
     # With a right ``repetition``, SDK 1.10.0 reported the scores per scan as scores per sample.
     for settings in ({}, {"repetition": "sample_id"}):
-        with pytest.raises(ValueError, match=r"'smaple_id' is not a column of the metadata; columns: \['sample_id', 'batch'\]"):
+        with pytest.raises(ValueError, match="`smaple_id`. Its (metadata )?columns: sample_id, batch"):
             run(DatasetConfigs({**cfg, **settings, "aggregate": "smaple_id"}), "wrong")
 
 

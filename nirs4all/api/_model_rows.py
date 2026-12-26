@@ -162,7 +162,9 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
         return lambda rows, X: predict_on_core(fitted, X if rows.bands is None else replace(rows, X=X).record(), {})
     if not hasattr(model, "predict"):
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, or the `.n4a` file of result.export")
-    last = model.steps[-1][1] if isinstance(model, Pipeline) else model  # A pipeline gives its arguments to its last step.
+    last = model
+    while hasattr(last, "steps"):  # A `Pipeline` gives these inputs to its last step.
+        last = last.steps[-1][1]
     named = set(inspect.signature(last.predict).parameters) & {"sample_ids", "metadata"}
 
     def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:

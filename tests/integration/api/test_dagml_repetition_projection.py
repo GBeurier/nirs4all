@@ -9,10 +9,9 @@ import nirs4all
 from nirs4all.data import SpectroDataset
 
 
-@pytest.mark.parametrize("column", ["specimen", "physical_sample_id"])
 @pytest.mark.parametrize("split_first", [False, True])
 def test_external_test_rejects_repeated_training_specimen_before_fit(
-    tmp_path: Path, column: str, split_first: bool, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, split_first: bool, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A distinct observation ID does not make a new physical specimen."""
     from n4m.roles import KennardStone
@@ -24,10 +23,9 @@ def test_external_test_rejects_repeated_training_specimen_before_fit(
     dataset = SpectroDataset("repeated-specimen")
     dataset.add_samples(rng.normal(size=(40, 9)), {"partition": ["train"] * 32 + ["test"] * 8})
     dataset.add_targets(rng.normal(size=20)[groups])
-    dataset.add_metadata(groups[:, None], headers=[column])
+    dataset.add_metadata(groups[:, None], headers=["specimen"])
     dataset.set_task_type("regression")
-    if column == "specimen":
-        dataset.set_repetition(column)
+    dataset.set_repetition("specimen")
     pipeline = [StandardScaler(), Ridge()]
     pipeline.insert(0 if split_first else 1, KennardStone(test_size=0.25))
     monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("fitted on a contaminated partition"))

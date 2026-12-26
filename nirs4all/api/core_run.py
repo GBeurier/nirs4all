@@ -11,7 +11,7 @@ import os
 import warnings
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date
-from itertools import pairwise
+from itertools import pairwise, product
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -120,8 +120,10 @@ def run_on_core(
     for notice in result.notices:
         logger.info(notice)
     result.artifacts_path = workspace
-    for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
-        _draw(run, records[position // len(recipes)]["dataset"], workspace, visible)
+    failed = {(entry["dataset"], entry["pipeline"]) for entry in runs.failed}
+    places = [place for place in product(range(len(records)), range(len(recipes))) if place not in failed]
+    for (position, _), run in zip(places, runs, strict=True):
+        _draw(run, records[position]["dataset"], workspace, visible)
     return result
 
 

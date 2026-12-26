@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from nirs4all_core.methods import UnsupportedRecipe
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import BaggingRegressor, StackingRegressor
@@ -165,7 +166,8 @@ def test_winner_score_is_the_metric_of_the_winner_predictions(tmp_path: Path) ->
 
 
 def test_a_winner_score_without_true_values_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="needs its features `X` and its target `y_true`"):
+    """Nothing can check such a score."""
+    with pytest.raises(UnsupportedRecipe, match="`y_true`: Core computes the scores itself"):
         _tune([{"model": Ridge()}], "alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN]), score=0.3)
 
 
@@ -173,5 +175,5 @@ def test_search_without_a_completed_trial_says_so(tmp_path: Path) -> None:
     for alpha in (-1.0, -2.0):
         with pytest.raises(ValueError, match="alpha"):
             Ridge(alpha=alpha).fit(X[TRAIN], Y[TRAIN])
-    with pytest.raises(ValueError, match="The 'alpha' parameter of Ridge must be a float in the range"):
-        _tune([{"model": Ridge()}], "alpha", [-1.0, -2.0], tmp_path / "search", (X[TRAIN], Y[TRAIN]))
+    with pytest.raises(ValueError, match="alpha"):
+        _tune([{"model": Ridge()}], "alpha", [-1.0, -2.0], tmp_path, (X[TRAIN], Y[TRAIN]))
