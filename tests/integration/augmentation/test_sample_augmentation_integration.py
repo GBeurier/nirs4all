@@ -46,7 +46,7 @@ class TestSampleAugmentationIntegration:
         manager.cleanup()
 
     def test_standard_augmentation(self, test_data_manager):
-        """Test standard sample augmentation with fixed count."""
+        """A chart shows the rows of the dataset, so it stands before the copies."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         pipeline = [
@@ -59,8 +59,8 @@ class TestSampleAugmentationIntegration:
                     "random_state": 42
                 }
             },
-            "fold_chart",
             {"split": GroupKFold(n_splits=2), "group_by": "Sample_ID"},
+            {"model": Ridge()},
         ]
 
         pipeline_config = pipeline
@@ -68,8 +68,9 @@ class TestSampleAugmentationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        # Should complete without errors
-        assert result.num_predictions >= 0
+        assert result.num_predictions > 0
+        with pytest.raises(ValueError, match="write the chart first"):
+            nirs4all.run([*pipeline[1:2], "fold_chart", *pipeline[2:]], dataset_config, verbose=0)
 
     def test_balanced_augmentation_with_binning(self, test_data_manager):
         """Test balanced augmentation with target binning."""
@@ -89,9 +90,8 @@ class TestSampleAugmentationIntegration:
                     "random_state": 42,
                 }
             },
-            "fold_chart",
             {"split": GroupKFold(n_splits=2), "group": "Sample_ID"},
-            "fold_chart",
+            Ridge(),
         ]
 
         pipeline_config = pipeline
@@ -99,7 +99,7 @@ class TestSampleAugmentationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert result.num_predictions >= 0
+        assert result.num_predictions > 0
 
     def test_augmentation_with_classification(self, test_data_manager):
         """Test augmentation with classification model."""
@@ -194,6 +194,7 @@ class TestSampleAugmentationIntegration:
                     "random_state": 42,
                 }
             },
+            Ridge(),
         ]
 
         pipeline_config = pipeline
@@ -201,7 +202,7 @@ class TestSampleAugmentationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert result.num_predictions >= 0
+        assert result.num_predictions > 0
 
     def test_augmentation_with_sample_balancing(self, test_data_manager):
         """Test augmentation with sample-level balancing."""
@@ -218,6 +219,7 @@ class TestSampleAugmentationIntegration:
                     "random_state": 42,
                 }
             },
+            Ridge(),
         ]
 
         pipeline_config = pipeline
@@ -225,4 +227,4 @@ class TestSampleAugmentationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert result.num_predictions >= 0
+        assert result.num_predictions > 0

@@ -15,7 +15,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LassoCV, LogisticRegression, Ridge, RidgeCV
-from sklearn.model_selection import GridSearchCV, KFold, ShuffleSplit
+from sklearn.model_selection import GridSearchCV, KFold, ShuffleSplit, cross_val_score
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
@@ -299,7 +299,11 @@ def test_the_training_settings_of_a_search_keep_number_keys(tmp_path):
     search = {"n_trials": 1, "sampler": "grid", "model_params": {"C": [0.3]}, "train_params": {"class_weight": {0: 1, 1: 40}}}
     with _run([KFold(3), {"model": LogisticRegression(), "finetune_params": search}], tmp_path, (X, labels)) as result:
         score = result.cv_best_score
-        assert result.searches[0]["trials"][0]["params"] == {"C": 0.3, "class_weight.0": 1, "class_weight.1": 40}
+        trial = result.searches[0]["trials"][0]
+        assert trial["params"] == {"C": 0.3}  # What the search chose
+        fit = next(KFold(3).split(X))[0]  # The search of the first fold reads its training rows.
+        weighted = LogisticRegression(C=0.3, class_weight={0: 1, 1: 40})
+        assert trial["score"] == pytest.approx(cross_val_score(weighted, X[fit], labels[fit], cv=KFold(3), scoring="balanced_accuracy").mean())
     with _run([KFold(3), LogisticRegression(C=0.3)], tmp_path, (X, labels)) as result:  # These settings serve the search only.
         assert score == result.cv_best_score
 

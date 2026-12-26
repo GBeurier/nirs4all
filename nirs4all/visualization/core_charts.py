@@ -161,7 +161,7 @@ def chart(
     *,
     by_repetition: bool | str | None = None,
     repetition_method: str | None = None,
-    repetition_exclude_outliers: bool = False,
+    repetition_exclude_outliers: bool | None = None,
     **options: Any,
 ) -> Chart:
     """Make a chart of a run or of a dataset. Core computes every number.
@@ -178,7 +178,7 @@ def chart(
             ``result.per_dataset``.
         dataset: A ``SpectroDataset`` or a dataset of Core. With a ``result``, the name of the dataset to show.
         by_repetition: Join the predictions of the scans of a specimen, as ``Predictions.top`` does.
-        repetition_method: ``"mean"``, ``"median"`` or ``"vote"``.
+        repetition_method: ``"mean"``, ``"median"`` or ``"vote"``: by default the one that the dataset declares, or the mean.
         repetition_exclude_outliers: Leave out the outliers of a specimen.
         **options: ``metric``, ``rank_partition`` (``"val"`` by default), ``partition``, ``scope`` (``"refit"``,
             ``"cv"``, ``"average"`` or ``"all"``), ``k`` models, ``model``, ``bins``, and for the heatmap ``x``, ``y``
@@ -192,15 +192,15 @@ def chart(
     """
     from nirs4all_core import chart as core_chart
 
-    from nirs4all.data.core_record import core_dataset, core_folds
+    from nirs4all.api.core_run import in_text, item_of
     from nirs4all.data.dataset import SpectroDataset
 
     if by_repetition:
-        options["by_sample"] = {"column": None if by_repetition is True else by_repetition, "method": repetition_method or "mean", "exclude_outliers": repetition_exclude_outliers}
+        options["by_sample"] = {"column": None if by_repetition is True else by_repetition, "method": repetition_method, "exclude_outliers": repetition_exclude_outliers}
     if isinstance(dataset, SpectroDataset):
-        folds = dataset.folds
-        dataset = core_dataset(dataset)
-        result = core_folds(folds) if folds else result
+        item = item_of(dataset)
+        dataset = in_text(item["dataset"])
+        result = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"]}}}} if "folds" in item else result
     description = core_chart(name, result, dataset, **options)
     if by_repetition:
         description["title"] += ", scans joined" + ("" if by_repetition is True else f" by {by_repetition}")

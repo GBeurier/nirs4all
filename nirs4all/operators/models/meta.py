@@ -27,6 +27,16 @@ class BranchScope(StrEnum):
     ALL_BRANCHES = "all_branches"
 
 
+class TestAggregation(StrEnum):
+    """The models of the folds that a stack reads for new rows."""
+
+    __test__ = False
+
+    MEAN = "mean"
+    WEIGHTED_MEAN = "weighted_mean"
+    BEST_FOLD = "best_fold"
+
+
 @dataclass
 class StackingConfig:
     """Which models a stack can read.
@@ -35,13 +45,19 @@ class StackingConfig:
         branch_scope: A stack at the end of a branch reads this branch. A stack after the `branch` step reads all of them, and
             needs `BranchScope.ALL_BRANCHES`.
         allow_meta_sources: Whether a stack reads the stacks before it.
+        test_aggregation: What the stack reads for new rows. By default, the models fitted on all the training rows. With
+            `TestAggregation`, the models of the folds: their mean, their mean weighted by their validation scores, or the best
+            one. The `.n4a` file then holds these models too.
     """
 
     branch_scope: BranchScope = BranchScope.CURRENT_ONLY
     allow_meta_sources: bool = True
+    test_aggregation: TestAggregation | None = None
 
     def __post_init__(self) -> None:
         self.branch_scope = BranchScope(self.branch_scope)
+        if self.test_aggregation is not None:
+            self.test_aggregation = TestAggregation(self.test_aggregation)
 
 
 class MetaModel(BaseEstimator):
@@ -50,7 +66,8 @@ class MetaModel(BaseEstimator):
     Args:
         model: The model of the stack. By default, `Ridge()`.
         source_models: `"all"`, or the names of the models to read.
-        use_proba: Whether the stack of a classification reads the probabilities, and not the classes.
+        use_proba: A stack of classifiers always reads the probabilities, as the numbers of classes have no order. The value
+            ``True`` also refuses a stack of regressors.
         stacking_config: Which branches and stacks it reads.
         selector: A choice of models by their validation score or their class. It replaces `source_models`.
         name: The name of the stack in the results.
@@ -99,6 +116,10 @@ class MetaModel(BaseEstimator):
         if not (merged and entry == {"select": "all"}):
             before = before[:-1] if merged else before
             before = [*before, {"merge": "predictions" if entry == {"select": "all"} else {"predictions": [entry]}}]
+        if config.test_aggregation is not None:
+            merge = before[-1]["merge"]
+            read = dict(merge) if isinstance(merge, Mapping) else {"predictions": "all"}
+            before = [*before[:-1], {**before[-1], "merge": {**read, "test_aggregation": config.test_aggregation.value}}]
         model = Ridge() if self.model is None else self.model
         return [*before, {"name": self.name or f"MetaModel_{type(model).__name__}", **step, "model": model}]
 

@@ -18,46 +18,37 @@ Understanding how NIRS4ALL manages data is crucial. The data layer is designed t
 
 ## The Central Data Object: SpectroDataset
 
-Everything revolves around `SpectroDataset` — the core data container. It's not just a wrapper around NumPy arrays. It's a carefully designed facade over several internal components.
+Everything revolves around `SpectroDataset`. It shows the rows of a dataset as NumPy arrays, and
+holds what the user declared about them. It has the parts of the dataset record of `nirs4all-io`,
+which a run gives to Core. The state of a run, as its preprocessed spectra, is not in it.
 
-### Internal Composition
+### Parts
 
-```mermaid
-flowchart TD
-    A[SpectroDataset] --> B[Features Block]
-    A --> C[Targets Block]
-    A --> D[Metadata Block]
-    A --> E[Indexer]
-    A --> F[Fold Assignments]
-    A --> G[Signal Type State]
-    A --> H[Aggregation and Repetition State]
+| Part | Read it with |
+| --- | --- |
+| One matrix of 64-bit numbers for each source, with the names of its columns and their unit | `x()`, `headers()`, `header_unit()` |
+| Targets, one column for each | `y()` |
+| Metadata, one row for each sample | `metadata()`, `metadata_column()` |
+| The id, the partition and the origin of each row | `index_column()` |
+| Tags of the user | `get_tag()` |
+| Folds | `folds` |
+| Repetition, groups and independent units | `repetition`, `identity_columns`, `independent_unit_ids` |
+| How predictions are joined | `aggregate`, `aggregate_method` |
 
-    B --> B1[FeatureSource 0: NIR]
-    B --> B2[FeatureSource 1: Markers]
-    B --> B3[FeatureSource N: ...]
-
-    E --> E1[sample_id]
-    E --> E2[origin_id]
-    E --> E3[partition]
-    E --> E4[group]
-    E --> E5[tags]
-    E --> E6[excluded flag]
-```
-
-This decomposition separates **value arrays** from **index semantics**, keeping retrieval logic explicit and mutation logic controlled.
+The rows keep the order in which they were added.
 
 ## Sample Identity Model
 
-The index tracks two critical identifiers:
+Each row has two identifiers, which `index_column` reads:
 
-- **`sample_id`** — unique row identifier
-- **`origin_id`** — identifier of the base sample (for augmented samples)
+- **`sample`**: the id of the row, given by the user, or its number
+- **`origin`**: the id of the row that it copies, or its own
 
 ::::{admonition} Key Insight
 :class: tip
 
-- Base samples have `sample_id == origin_id`
-- Augmented samples have `sample_id != origin_id`
+- Base samples have `sample == origin`
+- Augmented samples have `sample != origin`
 
 This enables a crucial behavior: augmented samples can have different `X` values, but `y` maps back to the origin. This preserves label consistency.
 ::::
@@ -72,7 +63,7 @@ This enables a crucial behavior: augmented samples can have different `X` values
 # During training:
 # - All 500 samples are used
 # - Augmented samples have different X values
-# - But y values map back to their origin_id
+# - But y values map back to their origin
 
 # During splitting:
 # - Only 100 base samples determine train/test
@@ -84,7 +75,7 @@ This enables a crucial behavior: augmented samples can have different `X` values
 A dataset can carry **one or many sources**. Each source can have:
 - Distinct feature dimensionality (1000 wavelengths vs 20 chemical markers)
 - Different headers (wavelength units vs marker names)
-- Independent processing chains
+- An independent preprocessing in the recipe
 
 At retrieval time, you can:
 - Keep sources separate (for multi-input models)
@@ -106,85 +97,29 @@ flowchart LR
     F --> G[Model]
 ```
 
-## Processing Dimension Model
+## Retrieval
 
-Features are not simply 2D arrays (samples × features). Internally, each `FeatureSource` stores a **3D array**:
+`x`, `y`, `metadata`, `metadata_column` and `index_column` take one selector. Its entries are:
 
-**Shape**: `samples × processings × features`
-
-::::{admonition} Why 3D?
-:class: note
-
-This allows multiple preprocessing variants to coexist without overwriting earlier processings.
-
-**Example:**
-- Processing 0: Raw spectra
-- Processing 1: SNV-corrected
-- Processing 2: SNV + Savitzky-Golay derivative
-
-When a merge operation needs a flattened representation, it can collapse the processing/source structure.
-::::
-
-This supports:
-- Branch workflows (compare multiple preprocessing paths)
-- Feature augmentation (add derived features)
-- Stacking (use processed features from multiple branches)
-
-## Retrieval Semantics
-
-When you retrieve data from a `SpectroDataset`, you have fine-grained control:
-
-| Control | Purpose |
+| Entry | Rows |
 | --- | --- |
-| `partition` | Select train, val, or test subsets |
-| `processing` | Select specific processing chains |
-| `layout` | Control output tensor shape (2d, 3d, etc.) |
-| `include_augmented` | Include/exclude augmented samples |
-| `include_excluded` | Include/exclude flagged-out samples |
-| `source_index` | Select a specific source |
+| `{"partition": "train"}` | Those of a partition: `train`, `val`, `test` or `predict` |
+| `{"sample": [0, 4]}` | Those with these ids |
+| `{"site": ["A", "B"]}` | Those with one of these values in a metadata column or a tag |
 
-**Why so many controls?**
+Several entries select the rows that match all of them. An unknown name is refused.
 
-Because a wrong default can leak information or break alignment. For example, to look at
-the rows that a model learns from:
+```python
+X = dataset.x({"partition": "train", "site": "A"})
+y = dataset.y({"partition": "train", "site": "A"})
+blocks = dataset.x({"partition": "train"}, concat_source=False)  # one matrix for each source
+measured = dataset.x({"partition": "train"}, include_augmented=False)
+```
 
-- `include_augmented=True` keeps the synthetic rows
-- `include_excluded=False` leaves out the excluded rows
-- `partition="train"` leaves out the test rows
+`y` gives numbers, and the number of its class for a text. `dataset.y({"y": "raw"})` gives the values of the user.
 
-In a run, Core makes these choices.
-
-## Layout Semantics
-
-**Layout** is a contract between data retrieval and operator expectations. It changes tensor organization without changing scientific meaning.
-
-| Layout | Enum value | Conceptual shape | Typical consumer |
-| --- | --- | --- | --- |
-| `2d` | `FLAT_2D` | samples × (processings * features) | Classical ML, sklearn estimators |
-| `2d_interleaved` | `FLAT_2D_INTERLEAVED` | samples × (features * processings) | Models expecting ordered channel alternation |
-| `3d` | `VOLUME_3D` | samples × processings × features | Deep learning, custom tensor operators |
-| `3d_transpose` | `VOLUME_3D_TRANSPOSE` | samples × features × processings | DL variants needing feature-major memory order |
-
-**Why layout exists:**
-
-NIRS workflows mix classical regression models, deep models, multi-source inputs, and feature-augmented channels. One fixed layout would force repeated ad hoc reshaping. Explicit layout keeps train/predict symmetry easier to maintain.
-
-::::{admonition} Practical Rules
-:class: tip
-
-1. Choose layout based on consumer contract, not one-step convenience
-2. Keep layout stable across train and predict for a given chain
-3. Treat layout as part of the reproducibility fingerprint — different layout can produce different fitted artifacts
-::::
-
-<details>
-<summary><strong>Advanced: Failure Modes to Avoid</strong></summary>
-
-- Training with `3d` and predicting with `2d` → shape mismatch
-- Silent transpose mismatches → incorrect feature ordering
-- Merging branches with incompatible tensor orientation → crash or wrong results
-
-</details>
+`x` has the layout `2d`, one row for each sample. A run keeps the preprocessed spectra in Core: a model that takes several
+processings as a tensor declares it in its step (see {doc}`/reference/nodes/operator_step`).
 
 ## Augmented Sample Handling
 
@@ -198,19 +133,13 @@ This keeps augmentation powerful without breaking target consistency.
 
 ## Excluded Sample Handling
 
-Samples can be marked as **excluded**. Exclusion is an index flag, not immediate deletion:
-
-- Arrays remain structurally stable
-- Selection can omit excluded samples by default
-- Diagnostics can re-include excluded samples when needed
-
-**Why not delete immediately?**
-
-Some stages need full-shape updates (e.g., computing outlier scores for all samples), while others need filtered training subsets (e.g., model fitting without outliers).
+The step `exclude` of a recipe leaves rows out of the training of a run. The dataset does not change: each fold decides
+from its own training rows, and the validation and test rows stay.
 
 ## Tags as Data-State Annotations
 
-**Tags** are first-class computed columns in index space. They annotate samples without removing them.
+**Tags** are marks on rows. They annotate samples without removing them. In a recipe, the step `tag` computes them for the
+branches of a run. `dataset.set_tag(name, ids, values)` puts your own marks on a dataset, for its selectors.
 
 **Use cases:**
 - Mark outliers for analysis (without excluding them)
@@ -301,10 +230,11 @@ Spectral data comes in different physical representations. The `SignalType` enum
 | Special types | `kubelka_munk`, `log_1_r`, `log_1_t` |
 | Detection states | `auto`, `unknown`, `preprocessed` |
 
-Header units (`HeaderUnit` enum):
+Header units:
 - `cm-1` (wavenumber)
 - `nm` (wavelength)
 - `none`, `text`, `index`
+- `None` when nobody declared a unit
 
 **Why this matters:**
 
@@ -340,13 +270,7 @@ Leakage prevention is **layered**, not a single control:
 flowchart LR
     A[Raw Sources] --> B[Loaders and Parsers]
     B --> C[SpectroDataset]
-    C --> D[Indexer]
-    C --> E[Features]
-    C --> F[Targets]
-    C --> G[Metadata]
-    D --> H[Selectors]
-    H --> I[Partitioned Retrieval]
-    I --> J[Core]
+    C --> J[Core]
     J --> M[Predictions]
     M --> N[Workspace]
 ```

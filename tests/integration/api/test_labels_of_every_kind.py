@@ -57,7 +57,8 @@ def test_classes_in_an_object_array(tmp_path: Path, names: list[Any]) -> None:
     codes = np.unique(classes, return_inverse=True)[1]
     with _run([KFold(3), RandomForestClassifier(20, random_state=0)], (X, classes), tmp_path) as result:
         file = result.export(tmp_path / "model.n4a")
-    expected = np.unique(classes)[RandomForestClassifier(20, random_state=0).fit(X, codes).predict(NEW)]
+    names = [str(name) if isinstance(name, datetime.date) else name for name in np.unique(classes)]  # A model file holds the text of a date.
+    expected = np.array(names, dtype=object)[RandomForestClassifier(20, random_state=0).fit(X, codes).predict(NEW)]
     assert np.ravel(nirs4all.predict(file, NEW).y_pred).tolist() == expected.tolist()
 
 

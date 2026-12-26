@@ -6,7 +6,7 @@ import warnings
 from typing import Any
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Lasso, LinearRegression, Ridge
@@ -28,7 +28,7 @@ def _dataset(n_train: int, metadata: dict[str, list[Any]], *, repetition: str | 
     for partition, rows in (("train", slice(0, n_train)), ("test", slice(n_train, total))):
         dataset.add_samples(X[rows], {"partition": partition}, headers=[str(1000 + i) for i in range(X.shape[1])], header_unit="nm")
         dataset.add_targets(y[rows])
-        dataset.add_metadata(pl.DataFrame({name: values[rows] for name, values in metadata.items()}))
+        dataset.add_metadata(pd.DataFrame({name: values[rows] for name, values in metadata.items()}))
     if repetition:
         dataset.set_repetition(repetition)
     return dataset
@@ -229,7 +229,7 @@ def test_ignore_repetition_changes_no_fold_and_says_so() -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = _run([{"split": split, "ignore_repetition": True}, Ridge()], _dataset(24, {"sample": samples}, repetition="sample", X=X))
-    assert sum("'ignore_repetition' has no effect" in str(item.message) for item in caught) == 1
+    assert sum("`ignore_repetition`: the option has no effect" in str(item.message) for item in caught) == 1
     folds = _validation_rows(result)
     assert sorted(folds.values()) == sorted(_validation_rows(expected).values())
     assert all((row ^ 1) in fold for fold in folds.values() for row in fold)

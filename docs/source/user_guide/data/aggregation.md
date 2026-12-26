@@ -228,6 +228,19 @@ chart("top_models", result, k=3, by_repetition="sample_id").save("top_models.svg
 chart("score_heatmap", result, x="model", y="steps", by_repetition="sample_id").save("heatmap.svg")
 ```
 
+## Units That Count Once
+
+A repetition keeps the scans of a sample together, and each scan counts once in the scores. When some plants have
+15 rows and others have one, the scores follow the first ones. `set_independent_unit_ids` gives every plant the same
+weight in the scores of the run and in the choice of the best model:
+
+```python
+dataset.set_independent_unit_ids("plant")   # a metadata column
+```
+
+The rows of a unit must have one target, and stay in one partition. Use a splitter that keeps them in one fold, such as
+`{"split": GroupKFold(3), "group_by": "plant"}`.
+
 ## Repetition Details
 
 ### Statistics and Groups
@@ -309,15 +322,15 @@ the same settings as constructor options.
 
   Get whether outliers are left out before the aggregation.
 
-- `dataset.aggregate_outlier_threshold` → float
-
-  Get the stored threshold (0-1). The scores per sample always use 0.95, which is the limit 3.5 of the modified z-score.
-
 ### Methods
 
 - `dataset.set_repetition(column: Optional[str])` → None
 
   Set the column name identifying sample repetitions. Pass None to disable. Note: when using `DatasetConfigs(repetition=...)`, aggregation is automatically enabled.
+
+- `dataset.set_independent_unit_ids(column: Optional[str])` → None
+
+  Name the metadata column whose rows count once in the scores. `dataset.independent_unit_ids` reads it.
 
 - `dataset.set_aggregate(value: Union[str, bool, None])` → None
 
@@ -329,7 +342,7 @@ the same settings as constructor options.
 
 - `dataset.set_aggregate_exclude_outliers(value: bool, threshold: float = 0.95)` → None
 
-  Leave out outliers before the aggregation, by the modified z-score. See [Aggregation Method](#aggregation-method).
+  Leave out outliers before the aggregation, by the modified z-score. The only threshold is 0.95, which is the limit 3.5 of that score: another one is refused. See [Aggregation Method](#aggregation-method).
 
 ## See Also
 

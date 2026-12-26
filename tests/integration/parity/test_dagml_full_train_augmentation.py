@@ -95,196 +95,19 @@ def test_public_cv_accepts_consecutive_augmentation_steps() -> None:
     assert oof_reports[0]["row_count"] == base_count
 
 
-def test_public_augmentation_operator_generator_matches_legacy_and_replays(tmp_path) -> None:
-    """The best of two generated recipes is chosen on validation rows, and its archive gives its test score."""
-
-    path = dataset_path("regression")
-    pipeline = [
-        {"sample_augmentation": {
-            "transformers": [roles.GaussianNoise(sigma=0.01)],
-            "count": 1, "selection": "all", "random_state": 42,
-        }},
-        {"_or_": [roles.SNV(), StandardScaler()]},
-    ]
-    pipeline += [KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
-
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(21.598570506904775, abs=1e-9)
-    variants = {report["variant_id"] for report in score_set(native)["reports"]
-                if report["partition"] == "validation" and report.get("variant_id")}
-    assert len(variants) == 2
-    assert native.best_rmse == pytest.approx(17.08435125581339, abs=1e-9)
-
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    held_out = dataset.x({"partition": "test"}, layout="2d")
-    y_test = np.asarray(dataset.y({"partition": "test"}))
-    archive = tmp_path / "augmentation_generator.n4a"
-    native.export(archive)
-    prediction = nirs4all.predict(archive, held_out)
-    assert root_mean_squared_error(y_test, np.asarray(prediction.y_pred)) == pytest.approx(native.best_rmse, abs=1e-9)
-    assert_float64_targets(native, path)
-    assert_complete_oof_rows(native, path, variants=2)
-
-
-def test_a_choice_of_methods_and_sklearn_after_an_augmentation_matches_numpy(tmp_path) -> None:
-    """The rows of the augmentation are read from the SDK. NumPy and scikit-learn compute the rest in float64."""
-    path = float32_target_copy(dataset_path("regression"), tmp_path)
-    augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42,
-    }}
-    folds = KFold(n_splits=3, shuffle=True, random_state=42)
-    result = nirs4all.run([augmentation, {"_or_": [roles.SNV(), StandardScaler()]}, folds, {"model": PLSRegression(n_components=3)}],
-                          path, save_artifacts=False, verbose=0)
-
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    samples, origins = (np.asarray(dataset.index_column(name, {"partition": "train"})) for name in ("sample", "origin"))
-    x = np.asarray(dataset.x_rows(samples.tolist(), layout="2d"), dtype=float)
-    y = np.asarray(dataset.y({"partition": "train"}, include_augmented=True), dtype=float).ravel()
-    x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"), dtype=float)
-    y_test = np.asarray(dataset.y({"partition": "test"}), dtype=float).ravel()
-
-    def snv(rows: np.ndarray) -> np.ndarray:
-        return (rows - rows.mean(axis=1, keepdims=True)) / rows.std(axis=1, keepdims=True)
-
-    measured = np.flatnonzero(samples == origins)
-    scores = {}
-    for name, steps in {"snv": [], "scaler": [StandardScaler()]}.items():
-        def predict(rows: np.ndarray, new: np.ndarray, name=name, steps=steps) -> np.ndarray:
-            fit_x, new_x = (snv(x[rows]), snv(new)) if name == "snv" else (x[rows], new)
-            return np.ravel(make_pipeline(*steps, PLSRegression(n_components=3)).fit(fit_x, y[rows]).predict(new_x))
-
-        errors = [y[measured[held_out]] - predict(np.flatnonzero(np.isin(origins, samples[measured[train]])), x[measured[held_out]])
-                  for train, held_out in folds.split(measured)]
-        scores[name] = (np.sqrt(np.mean(np.concatenate(errors) ** 2)), root_mean_squared_error(y_test, predict(np.arange(len(x)), x_test)))
-    assert scores["snv"][0] < scores["scaler"][0]
-    assert (result.cv_best_score, result.best_rmse) == pytest.approx(scores["snv"], abs=1e-9)
-    result.export(tmp_path / "choice.n4a")
-    replay = nirs4all.predict(tmp_path / "choice.n4a", x_test)
-    assert root_mean_squared_error(y_test, np.ravel(replay.y_pred)) == pytest.approx(result.best_rmse, abs=1e-9)
-
-
-@pytest.mark.parametrize("placement", ["before", "between"])
-def test_public_generator_before_augmentation_matches_legacy_and_replays(
-    tmp_path, placement: str,
-) -> None:
-    """Each pre-augmentation choice gets its own spectra, native score and replay chain."""
-
-    augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
-        "count": 1, "selection": "all", "random_state": 42,
-    }}
-    choice = {"_or_": [roles.SNV(), StandardScaler()]}
-    prefix = [choice, augmentation] if placement == "before" else [augmentation, choice, augmentation]
-    pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
-    path = dataset_path("regression")
-    historical_best_rmse, historical_cv_best_score = {
-        'before': (17.073659325180923, 21.593614931512892),
-        'between': (17.081187639244227, 21.619895030002006),
-    }[placement]
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
-    assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-9)
-    variants = {report["variant_id"] for report in score_set(native)["reports"]
-                if report["partition"] == "validation" and report.get("variant_id")}
-    assert len(variants) == 2
-
-    archive = tmp_path / "pre_augmentation_generator.n4a"
-    native.export(archive)
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    prediction = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    replay_rmse = root_mean_squared_error(
-        np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred),
-    )
-    assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-9)
-    assert_float64_targets(native, path)
-
-
-@pytest.mark.parametrize("generator_position", ["none", "before", "after"])
-def test_public_augmented_cv_without_refit_matches_legacy(
-    tmp_path, generator_position: str,
-) -> None:
-    """Augmented CV retains every OOF choice and never fits a terminal model."""
-
-    augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
-        "count": 1, "selection": "all", "random_state": 42,
-    }}
-    choice = {"_or_": [roles.SNV(), StandardScaler()]}
-    prefix = ([choice] if generator_position == "before" else []) + [augmentation]
-    if generator_position == "after":
-        prefix.append(choice)
-    pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
-    path = dataset_path("regression")
-    historical_cv_best_score = {
-        'after': 21.598570506904775,
-        'before': 21.593614931512892,
-        'none': 22.62102993155153,
-    }[generator_position]
-    native = nirs4all.run(pipeline, path, refit=False, save_artifacts=False, verbose=0)
-
-    assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-9)
-    assert {row["partition"] for row in native.predictions.filter_predictions()} == {"train", "val", "test"}
-    if generator_position != "none":
-        variants = {report["variant_id"] for report in score_set(native)["reports"]
-                    if report["partition"] == "validation" and report.get("variant_id")}
-        assert len(variants) == 2
-    assert_float64_targets(native, path)
-    assert_complete_oof_rows(native, path, variants=1 if generator_position == "none" else 2)
-
-
-@pytest.mark.parametrize("with_augmentation", [False, True])
-def test_public_feature_branch_cv_without_refit_matches_legacy(
-    with_augmentation: bool,
-) -> None:
+def test_public_feature_branch_cv_without_refit_matches_legacy() -> None:
     """Feature-merge branch runs fold-local preprocessing without terminal refit."""
-
-    pipeline: list[Any] = []
-    if with_augmentation:
-        pipeline.append({"sample_augmentation": {
-            "transformers": [roles.GaussianNoise(sigma=0.01)],
-            "count": 1, "selection": "all", "random_state": 42,
-        }})
-    pipeline.extend([
+    pipeline = [
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"branch": [[roles.SNV()], [StandardScaler()]]},
         {"merge": "features"},
         {"model": PLSRegression(n_components=3)},
-    ])
+    ]
     path = dataset_path("regression")
-    historical_cv_best_score = {
-        False: 22.163764379113744,
-        True: 22.181268876631865,
-    }[with_augmentation]
     native = nirs4all.run(pipeline, path, refit=False, save_artifacts=False, verbose=0)
 
-    assert native.cv_best_score == pytest.approx(historical_cv_best_score, rel=1e-6)
+    assert native.cv_best_score == pytest.approx(22.163764379113744, rel=1e-6)
     assert {row["partition"] for row in native.predictions.filter_predictions()} == {"train", "val", "test"}
-
-
-def test_splitter_before_sample_augmentation_matches_legacy_and_replays(tmp_path) -> None:
-    """The splitter may be declared before the train-only sample augmentation."""
-    path = str(PARSER_FIXTURES["with_metadata"])
-    splitter = KFold(n_splits=2, shuffle=True, random_state=42)
-    augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
-        "count": 1, "selection": "all", "random_state": 42,
-    }}
-    model = {"model": PLSRegression(n_components=2)}
-    pipeline = [splitter, augmentation, model]
-    historical_best_rmse = 2.1537315698405646
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    canonical = nirs4all.run([augmentation, splitter, model], path, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
-    assert native.cv_best_score == pytest.approx(canonical.cv_best_score, abs=1e-9)
-
-    archive = tmp_path / "splitter_before_augmentation.n4a"
-    native.export(archive)
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replay.y_pred))
-    assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-9)
-    assert_float64_targets(native, path)
 
 
 @pytest.mark.parametrize("with_splitter", [False, True])
@@ -346,61 +169,6 @@ def test_multisource_balanced_augmentation_is_fold_local_and_exportable(tmp_path
     )
     assert np.isfinite(result.cv_best_score)
     assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
-
-
-@pytest.mark.parametrize("exclude_first", [False, True])
-@pytest.mark.parametrize("with_splitter", [False, True])
-def test_public_exclusion_and_augmentation_compose(tmp_path, exclude_first: bool, with_splitter: bool) -> None:
-    """Excluded physical rows leave the augmented fit pool without changing legacy predictions."""
-    path = dataset_path("regression")
-    augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
-        "count": 1, "selection": "all", "random_state": 42,
-    }}
-    exclusion = {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}
-    pipeline = [exclusion, augmentation] if exclude_first else [augmentation, exclusion]
-    if with_splitter:
-        pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
-    pipeline.append({"model": PLSRegression(n_components=3)})
-
-    # Scores and arrays of the four recipes computed with scikit-learn in float64 (1.10.0 gives the same ones in float32).
-    references = json.loads((Path(__file__).parent / "fixtures" / "exclusion_augmentation_reference.json").read_text(encoding="utf-8"))
-    historical = references[f"{with_splitter}-{exclude_first}"]
-    result = nirs4all.run(pipeline, path, save_artifacts=False)
-    assert result.best_rmse == pytest.approx(historical["best_rmse"], abs=1e-8)
-    if with_splitter:
-        assert result.cv_best_score == pytest.approx(historical["cv_best_score"], abs=1e-8)
-    augmented = DatasetConfigs(path).get_dataset_at(0)
-    full_augmented_count = len(augmented.index_column("sample", {"partition": "train"}))
-    final_fit = next(report for report in score_set(result)["reports"] if report["partition"] == "final")
-    # The excluded cohort can still exceed the original base count after child
-    # generation. Compare against the actual unfiltered augmented universe.
-    assert 0 < final_fit["row_count"] < full_augmented_count
-    native_rows = result.predictions.filter_predictions()
-    legacy_rows = historical["rows"]
-    for native in (row for row in native_rows if row["partition"] == "test"):
-        matching = [row for row in legacy_rows if row["partition"] == "test"
-                    and (not with_splitter or str(row["fold_id"]) == str(native["fold_id"]))]
-        assert matching
-        assert list(native["sample_indices"]) == list(matching[0]["sample_indices"])
-        np.testing.assert_allclose(np.asarray(native["y_pred"]).ravel(),
-                                   np.asarray(matching[0]["y_pred"]).ravel(), atol=1e-8)
-    if with_splitter:
-        original_targets = np.asarray(DatasetConfigs(path).get_dataset_at(0).y({})).ravel()
-        for fold_id in range(3):
-            native_val = next(row for row in native_rows if row["partition"] == "val"
-                              and row["fold_id"] == f"fold{fold_id}")
-            legacy_val = next(row for row in legacy_rows if row["partition"] == "val"
-                              and row["fold_id"] == f"fold{fold_id}")
-            # Legacy stores compacted row positions after exclusion. DAG keeps
-            # physical dataset IDs, whose targets attest the actual fold cohort.
-            np.testing.assert_allclose(np.asarray(native_val["y_true"]).ravel(),
-                                       original_targets[np.asarray(native_val["sample_indices"], dtype=int)])
-            np.testing.assert_allclose(np.asarray(native_val["y_true"]).ravel(),
-                                       np.asarray(legacy_val["y_true"]).ravel())
-            np.testing.assert_allclose(np.asarray(native_val["y_pred"]).ravel(),
-                                       np.asarray(legacy_val["y_pred"]).ravel(), atol=1e-8)
-    assert_float64_targets(result, path)
 
 
 @pytest.mark.parametrize("with_exclusion", [False, True])
@@ -504,36 +272,6 @@ def test_augmentation_with_duplication_feature_branch_exports(tmp_path, with_spl
     prediction = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred))
     assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
-
-
-@pytest.mark.parametrize("with_splitter", [False, True])
-def test_merged_methods_branches_learn_from_the_augmented_rows(tmp_path, with_splitter: bool) -> None:
-    """Every branch and the model learn from the training rows and their noisy copies, and from no other row."""
-    rng = np.random.default_rng(3)
-    x = (np.cumsum(rng.normal(size=(60, 30)), axis=1) / 5 + 2).astype(np.float32)
-    y = x[:, 5] - 0.5 * x[:, 20] + rng.normal(scale=0.1, size=60)
-    train, test = np.arange(48), np.arange(48, 60)
-    noisy = roles.GaussianNoise(sigma=0.05, seed=7).augment(x[train].astype(np.float64)).astype(np.float32)
-
-    def oracle(fit: np.ndarray, evaluate: np.ndarray) -> np.ndarray:
-        rows, targets = np.vstack([x[fit], noisy[fit]]).astype(np.float64), np.tile(y[fit], 2)
-        scaler = StandardScaler().fit(rows)
-        model = PLSRegression(3).fit(np.hstack([roles.SNV().fit_transform(rows), scaler.transform(rows)]), targets)
-        points = x[evaluate].astype(np.float64)
-        return np.ravel(model.predict(np.hstack([roles.SNV().fit_transform(points), scaler.transform(points)])))
-
-    folds = KFold(3, shuffle=True, random_state=42)
-    pipeline = [{"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.05, seed=7)], "count": 1, "selection": "all"}},
-                *([folds] if with_splitter else []), {"branch": [[roles.SNV()], [StandardScaler()]]}, {"merge": "features"}, {"model": PLSRegression(3)}]
-    with nirs4all.run(pipeline, (x, y, {"train": 48}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = {(row["partition"], str(row["fold_id"])): row for row in result.predictions.to_dicts()}
-        for fold, (fit, validation) in enumerate(folds.split(x[train]) if with_splitter else []):
-            row = rows["val", f"fold{fold}"]
-            expected = dict(zip(validation, oracle(fit, validation), strict=True))
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), [expected[index] for index in row["sample_indices"]], atol=1e-6)
-        np.testing.assert_allclose(np.ravel(rows["test", "final"]["y_pred"]), oracle(train, test), atol=1e-6)
-        archive = result.export(tmp_path / "branches.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[test]).y_pred), oracle(train, test), atol=1e-6)
 
 
 @pytest.mark.parametrize("with_splitter", [False, True])

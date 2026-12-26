@@ -57,7 +57,7 @@ def test_snv_on_each_source_refuses_the_cell(value: float, tmp_path: Path) -> No
     corrected = np.hstack([(part - part.mean(axis=1, keepdims=True)) / part.std(axis=1, keepdims=True) for part in sources])
     held_out = cross_val_predict(_model(), corrected, y, cv=KFold(4))
     assert run(5.0) == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-3)
-    with pytest.raises(Exception, match="1 of .* rows have (missing|infinite) values, and the step 'n4m:preprocessing.scatter.snv' spreads them"):
+    with pytest.raises(Exception, match="1 of .* rows of the source .* have missing values .* step .preprocessing.scatter.snv. needs a number in every cell|has 1 infinite value"):
         run(value)
 
 

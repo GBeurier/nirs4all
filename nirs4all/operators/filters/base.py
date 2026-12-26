@@ -341,6 +341,8 @@ class CompositeFilter(SampleFilter):
         for f in self.filters:
             if isinstance(f, type):
                 raise TypeError(f"CompositeFilter combines filters, and `{f.__name__}` is a class. Write an instance: `{f.__name__}()`.")
+            if isinstance(f, dict):
+                raise TypeError(f"CompositeFilter combines filters, and {f} is a dictionary. Write an instance, or the list of the filters in `exclude`, which reads dictionaries.")
             f.fit(X, y)
         return self
 

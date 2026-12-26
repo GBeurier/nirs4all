@@ -99,13 +99,18 @@ def _named_scans(names: np.ndarray) -> tuple[SpectroDataset, np.ndarray, np.ndar
     return dataset, y, predicted
 
 
-def test_an_empty_name_is_refused() -> None:
+def test_a_row_without_a_name_is_one_specimen() -> None:
     names = np.array([f"s{index // 2:02d}" for index in range(24)], dtype=object)
     names[[3, 8]] = None
-    dataset, *_ = _named_scans(names)
+    dataset, y, predicted = _named_scans(names)
     dataset.set_aggregate("sid")
-    with pytest.raises(ValueError, match="2 row.s. have no value in `sid`"):
-        nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, save_artifacts=False, save_charts=False)
+    with pytest.warns(UserWarning, match="2 of 24 rows have no value in `sid`"):
+        result = nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, save_artifacts=False, save_charts=False)
+    units = np.array([name or f"alone {index}" for index, name in enumerate(names)], dtype=object)
+    means = np.array([(y[units == unit].mean(), predicted[units == unit].mean()) for unit in np.unique(units.astype(str))])
+    assert len(means) == 14
+    row, = result.predictions.top(1, by_repetition="sid")
+    assert row["val_score"] == pytest.approx(_rmse(*means.T), abs=1e-6)
 
 
 def test_the_workspace_stores_numpy_numbers_as_names(tmp_path: Path) -> None:

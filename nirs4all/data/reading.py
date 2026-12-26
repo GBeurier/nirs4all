@@ -16,8 +16,6 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from nirs4all.data._features.feature_constants import AssumedUnit
-from nirs4all.data.bands import loaded_bands, project
 from nirs4all.data.dataset import SpectroDataset
 
 _SETTINGS = ("task_type", "aggregate", "aggregate_method", "aggregate_exclude_outliers", "repetition")
@@ -133,70 +131,26 @@ def _name(config: Any, keys: dict[str, Any], spec: dict[str, Any]) -> str:
 def read(spec: Any, name: str | None = None, *, limits: Any = "unlimited") -> SpectroDataset:
     """Load a specification, or another input of ``nirs4all_io.load``, as a ``SpectroDataset``.
 
-    Validation and test spectra take the bands of the training spectra (see :mod:`nirs4all.data.bands`).
+    Validation and test spectra take the bands of the training spectra, by the rule that IO has for new rows.
     ``limits`` are the ``LoadLimits`` of IO; ``None`` gives its defaults.
 
     Raises:
         ValueError: If the files do not give one dataset with aligned rows and bands.
     """
-    described: dict[str, Any] = {}
-
-    def align(full: dict[str, Any], parts: list[str]) -> dict[str, list[tuple[int, list[int]]]]:
-        blocks = full["blocks"]
-        parts = [part for part in ("train", "val", "test", "predict") if part in parts]
-        _refuse_unusable(spec, full, parts)
-        _pair_targets(blocks, parts)
-        order = {part: _sources(blocks[parts[0]], blocks[part], parts[0], part) for part in parts}
-        bands = {part: [loaded_bands(full, part, source) for source in order[part]] for part in parts}
-        training = bands[parts[0]]
-        described.update(parts=parts, training=training)
-        columns = {part: [project(first, other, f"{part} data of source {slot}") for slot, (first, other) in enumerate(zip(training, bands[part], strict=True))] for part in parts}
-        for part in parts:
-            for slot, (first, found) in enumerate(zip(training, columns[part], strict=True)):
-                if len(first["kept"]) != len(found):
-                    raise ValueError(f"Feature dimension mismatch for source {slot}: {parts[0]} has {len(first['kept'])}, {part} has {len(found)}")
-        return {part: list(zip(order[part], columns[part], strict=True)) for part in parts}
-
-    with warnings.catch_warnings():  # IO pairs the targets of each partition, after it added the samples of all of them.
-        warnings.filterwarnings("ignore", message=r"The \d+ rows of targets belong to the partition")
-        dataset: SpectroDataset = nio.load(spec, target="spectrodataset", name=name, align=align, limits=limits)
-    if all(re.fullmatch(r"(train|val|test)_x(_\d+)?", source) for source in dataset.source_ids):
-        dataset.source_ids = []  # IO made these names from the keys of the configuration.
-    training = described.get("training", [])
-    for source, bands in zip(dataset._features.sources, training, strict=True):
-        if bands["unit"] is None:
-            # Positions of columns without names are no wavelengths.
-            made_up = bands["names"] is None and not bands["sample"]
-            headers = source.headers or []
-            source._header_mgr.set_headers([f"feature_{name}" for name in headers] if made_up else headers, unit=AssumedUnit("cm-1"))
-    # The names of complete files are the headers of the dataset.
-    if any(len(bands["kept"]) < bands["width"] or not bands["names"] or bands["sample"] for bands in training):
-        dataset._removed_bands = training
-    dataset._may_contain_nan = dataset.has_nan
-    dataset._targets.refuse_missing = any(_policy(spec, source) == "abort" for source in _sources_with(spec, "targets"))
-    return dataset
-
-
-def _sources(first: dict[str, Any], block: dict[str, Any], first_part: str, part: str) -> list[int]:
-    """Pair the sources of a partition with those of the first one, by name if they have the same names."""
-    names, given = first["source_ids"], block["source_ids"]
-    if len(names) != len(given):
-        raise ValueError(f"{first_part.capitalize()}/{part} source count mismatch: {len(names)} and {len(given)}")
-    return [given.index(name) for name in names] if set(names) == set(given) else list(range(len(names)))
-
-
-def _refuse_unusable(spec: Any, full: dict[str, Any], parts: list[str]) -> None:
-    """Refuse text among the spectra, and targets that belong to no training row."""
+    package = nio.load(spec, target="dataset_package", name=name, limits=limits)
     for source in _sources_with(spec, "features"):
-        text = full.get("findings", {}).get(source["id"], {}).get("text_in_features")
+        text = package.findings.get(source["id"], {}).get("text_in_features")
         if text and _policy(spec, source) in {"auto", "abort"}:
             raise ValueError(
                 f"{source['input']} has text among the spectra: column {text['column']!r}, row {text['row'] + 1}: {text['text']!r}. "
                 "Remove this column, name it in 'train_group' or as a target, or declare an na_policy that reads text as a missing value."
             )
-    labelled = {part: full["blocks"][part]["y"] is not None for part in parts}
-    if "train" in parts and not labelled["train"] and (part := next((part for part in parts if labelled[part]), None)):
-        raise ValueError(f"Labeled {part} with unlabeled train is not supported. Provide training targets or a test-only dataset.")
+    dataset: SpectroDataset = nio.load(package, target="spectrodataset")
+    if all(re.fullmatch(r"(train|val|test)_x(_\d+)?", source) for source in dataset.source_ids):
+        dataset.source_ids = []  # IO made these names from the keys of the configuration.
+    if any(_policy(spec, source) == "abort" for source in _sources_with(spec, "targets")):
+        dataset.refuse_missing_targets()
+    return dataset
 
 
 def _refuse_incomplete_validation(spec: dict[str, Any]) -> None:
@@ -205,21 +159,6 @@ def _refuse_incomplete_validation(spec: dict[str, Any]) -> None:
     beside_training = "val" not in held["features"] or "train" in held["features"]
     if beside_training and ("val" in held["features"]) != ("val" in held["targets"]):
         raise ValueError("A declared validation partition requires both val_x and val_y (or val_y_filter for embedded targets)")
-
-
-def _pair_targets(blocks: dict[str, Any], parts: list[str]) -> None:
-    """Pair the targets of the partitions by position if they have no name in common."""
-    labelled = [part for part in parts if blocks[part]["y"] is not None]
-    for part in labelled[1:]:
-        first, block = blocks[labelled[0]], blocks[part]
-        names, given = first["y_headers"], block["y_headers"]
-        if len(names) != len(given) or set(names) & set(given):
-            continue
-        if not any(re.fullmatch(r"[-+\d.,e]+", name) for name in (*names, *given)):
-            warnings.warn(f"The {part} data has the targets {given} and the {labelled[0]} data has {names}. They are paired by position.", UserWarning, stacklevel=6)
-        block["y_headers"] = names
-        for column, name in zip(block["y"]["columns"], names, strict=True):
-            column["name"] = name
 
 
 def _sources_with(spec: Any, role: str) -> list[dict[str, Any]]:

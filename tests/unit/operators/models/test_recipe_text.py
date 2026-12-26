@@ -59,6 +59,17 @@ def test_a_stack_after_a_branch_keeps_the_merge_of_the_recipe():
         MetaModel(LAST, source_models=["Ridge"]).recipe_steps(chosen, {})
 
 
+def test_the_models_of_the_folds_are_a_choice_of_the_merge():
+    config = StackingConfig(branch_scope="all_branches", test_aggregation="best_fold")
+    rule = {"test_aggregation": "best_fold"}
+    assert merge_of(MetaModel(LAST, stacking_config=config))[1] == {"predictions": "all", **rule}
+    assert merge_of(MetaModel(LAST, source_models=["R"], stacking_config=config))[1] == {"predictions": [{"select": ["R"]}], **rule}
+    chosen = [BRANCH, {"merge": {"predictions": [{"branch": 0}]}}]
+    assert merge_of(MetaModel(LAST, stacking_config=config), chosen)[1] == {"predictions": [{"branch": 0}], **rule}
+    with pytest.raises(ValueError, match="median"):
+        StackingConfig(test_aggregation="median")
+
+
 def test_a_residual_model_is_a_residual_step():
     base, learner = PLSRegression(1), Ridge()
     *before, step = ResidualModel(base, learner, lam=0.5, gate=False).recipe_steps(BASES, {"model": None})

@@ -40,7 +40,7 @@ register(
         pipeline_factory=_factory_baseline_for_aggregate,
         dataset_kwargs={
             "repetition": "sample_id",
-            "aggregate": True,
+            "aggregate": "sample_id",
             "aggregate_method": "mean",
         },
         tags=_AGG,
@@ -56,7 +56,7 @@ register(
         pipeline_factory=_factory_baseline_for_aggregate,
         dataset_kwargs={
             "repetition": "sample_id",
-            "aggregate": True,
+            "aggregate": "sample_id",
             "aggregate_method": "median",
         },
         tags=_AGG,
@@ -73,7 +73,7 @@ register(
         pipeline_factory=_factory_baseline_for_aggregate,
         dataset_kwargs={
             "repetition": "sample_id",
-            "aggregate": True,
+            "aggregate": "sample_id",
             "aggregate_method": "mean",
             "aggregate_exclude_outliers": True,
         },

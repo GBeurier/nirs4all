@@ -95,7 +95,15 @@ There are always two inner folds, whatever the splitter of the recipe. The rows 
 
 The outer folds can still leave training rows without validation. `ShuffleSplit(n_splits=5, test_size=0.2)` validates about two thirds of them, and the cross-validation score then covers only these rows. Use a k-fold splitter to validate every row.
 
-On new samples, the meta-model reads the predictions of the base models fitted on all the training rows.
+On new samples, the meta-model reads the predictions of the base models fitted on all the training rows. It can read the base models of the folds instead:
+
+```python
+from nirs4all.operators.models import MetaModel, StackingConfig, TestAggregation
+
+meta = MetaModel(Ridge(), stacking_config=StackingConfig(test_aggregation=TestAggregation.WEIGHTED_MEAN))
+```
+
+`MEAN` is the mean of the fold models, `WEIGHTED_MEAN` weighs them by their validation scores, and `BEST_FOLD` takes the best one for each base model. In a recipe, write the same choice in the merge: `{"merge": {"predictions": "all", "test_aggregation": "weighted_mean"}}`. The validation scores do not change. The `.n4a` file also holds the fold models, so with five folds the base models take about six times the space.
 
 ### Branches
 
@@ -128,6 +136,7 @@ from nirs4all.operators.models import BranchScope, StackingConfig
 config = StackingConfig(
     branch_scope=BranchScope.CURRENT_ONLY,  # The branches that the stack reads
     allow_meta_sources=True,                # Whether a stack reads the stacks before it
+    test_aggregation=None,                  # The models that predict new rows: None for the final ones
 )
 ```
 
@@ -350,6 +359,7 @@ class MetaModel:
 |-------|---------|---------|
 | `branch_scope` | `CURRENT_ONLY`, or `ALL_BRANCHES` after a branch step | `CURRENT_ONLY` |
 | `allow_meta_sources` | Whether a stack reads the stacks before it | `True` |
+| `test_aggregation` | For new rows, read the fold models (`MEAN`, `WEIGHTED_MEAN`, `BEST_FOLD`), or the final models with `None` | `None` |
 
 ## See Also
 

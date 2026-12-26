@@ -79,6 +79,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Runs in Core
 
+- In a list of recipes or datasets, one that fails in cross-validation no longer stops the
+  others. A warning says which one, and `result.failed_recipes` has its message.
+- The model learns from `fit_transform` of a transformer that treats its training rows in another
+  way, such as `TargetEncoder`. Its scores change, because the old ones read the target.
+- `train_params` of the last model of a stack are used in the folds too. The scores of such a
+  recipe change.
+- `StackingRegressor(cv=...)` or `GridSearchCV(cv=...)` gives a warning when its own folds can
+  separate the scans of a specimen.
+- `top(by_repetition=...)` uses the method that the dataset declares, such as the median.
+- A stack of classifiers reads the probabilities of its models, with or without
+  `use_proba=True`. 1.10 read the numbers of the classes by default, which have no order.
+- A list can hold a regression and a classification. It has no best recipe, and a notice says so.
+- When one recipe of a list has a splitter and another one uses the `val` rows, a notice tells
+  that their scores come from other rows. 1.10 always chose the recipe with the splitter.
 - `nirs4all.run` gives each recipe to `nirs4all-core`, and returns its
   `RunResult`. An error in the recipe is raised at once.
   - The folds, the selection, the final fit and the scores are those of

@@ -71,7 +71,7 @@ def test_public_dag_run_fails_closed(spectro: SpectroDataset, tmp_path: Path) ->
 def test_public_augmentation_then_plain_cv_preserves_input(spectro: SpectroDataset) -> None:
     from nirs4all import run
 
-    original_hash = spectro.content_hash()
+    original = spectro.x()
     augmentation = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1}}
     for prefix in ([augmentation], []):
         result = run([*prefix, KFold(3), {"model": Ridge()}], spectro, save_artifacts=False, save_charts=False, verbose=0)
@@ -79,7 +79,7 @@ def test_public_augmentation_then_plain_cv_preserves_input(spectro: SpectroDatas
         try:
             assert result.num_predictions > 0
             assert spectro.num_samples == 24
-            assert spectro.content_hash() == original_hash
+            np.testing.assert_array_equal(spectro.x(), original)
         finally:
             result.close()
 

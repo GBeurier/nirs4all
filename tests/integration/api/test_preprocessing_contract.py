@@ -51,7 +51,7 @@ def test_public_sample_augmentation_refuses_unmixed_targets(tmp_path, engine, ki
         nirs4all.run(pipeline, dataset, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False)
     np.testing.assert_array_equal(dataset.x({}), before.x({}))
     np.testing.assert_array_equal(dataset.y({}), before.y({}))
-    assert dataset._indexer.df.equals(before._indexer.df)
+    assert dataset.index_column("sample") == before.index_column("sample")
 
 
 @pytest.mark.parametrize("merge_position", ["before_selector", "after_selector"])
@@ -245,7 +245,7 @@ def test_supervised_source_branch_routing_fits_only_fold_training_rows(tmp_path,
     for actual, original in zip(dataset.x({}, concat_source=False), before.x({}, concat_source=False), strict=True):
         np.testing.assert_array_equal(actual, original)
     np.testing.assert_array_equal(dataset.y({}), before.y({}))
-    assert dataset._indexer.df.equals(before._indexer.df)
+    assert dataset.index_column("sample") == before.index_column("sample")
 
 
 def test_augmentation_before_preprocessing_keeps_fold_children_local(tmp_path):

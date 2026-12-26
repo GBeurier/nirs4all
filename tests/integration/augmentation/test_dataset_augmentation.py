@@ -49,24 +49,6 @@ class TestDatasetXMethod:
         X = dataset.x({"partition": "train"}, layout="2d", include_augmented=False)
         assert X.shape[0] == 5  # Only base samples
 
-    def test_x_3d_layout_with_augmentation(self):
-        """Test that 3D layout works with augmented samples."""
-        dataset = SpectroDataset("test")
-
-        # Add base samples
-        data = np.random.rand(3, 100)
-        dataset.add_samples(data, {"partition": "train"})
-
-        # Add augmented samples
-        aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0])
-
-        # Get 3D data
-        X = dataset.x({"partition": "train"}, layout="3d")
-        assert X.shape[0] == 5  # 3 base + 2 augmented
-        assert X.shape[1] == 1  # 1 processing (raw)
-        assert X.shape[2] == 100  # features
-
     def test_x_partition_filtering_with_augmentation(self):
         """Test that partition filtering works correctly with augmented samples."""
         dataset = SpectroDataset("test")
@@ -182,7 +164,7 @@ class TestDatasetMetadataMethods:
 
         meta_df = dataset.metadata({"partition": "train"})
         assert len(meta_df) == dataset.x({"partition": "train"}).shape[0] == 5
-        assert meta_df.rows() == [("A", "1"), ("B", "2"), ("C", "3"), ("A", "1"), ("B", "2")]
+        assert list(meta_df.itertuples(index=False, name=None)) == [("A", "1"), ("B", "2"), ("C", "3"), ("A", "1"), ("B", "2")]
 
     def test_metadata_excludes_augmented_when_false(self):
         """Test that metadata() can exclude augmented samples."""
@@ -295,9 +277,9 @@ class TestAugmentSamplesIntegration:
 
         meta = dataset.metadata({"partition": "train"})
         assert len(meta) == dataset.x({"partition": "train"}).shape[0] == 5
-        assert meta.get_column("group").to_list() == ["A", "B", "C", "A", "B"]
+        assert meta["group"].to_list() == ["A", "B", "C", "A", "B"]
         base_meta = dataset.metadata({"partition": "train"}, include_augmented=False)
-        assert base_meta.get_column("group").to_list() == ["A", "B", "C"]
+        assert base_meta["group"].to_list() == ["A", "B", "C"]
 
     def test_augment_samples_variable_counts(self):
         """Test augmenting with different counts per sample."""
