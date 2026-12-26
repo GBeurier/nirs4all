@@ -16,14 +16,14 @@ recipe:
     - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
     - {class: "n4m:preprocessing.scatter.snv"}
     - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}, train_params: {n_components: 4}, refit_params: {n_components: 4, use_all_partitions: true}}
-# The pipeline and its numbers are those of `native.splitter.kennard_stone`.
+# The numbers are those of the same recipe with these values in `params`.
 expect:
   outcome: run
-  anchor: anchors/native.splitter.kennard_stone.json
+  anchor: anchors/native.option.refit_params.json
   selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
   oof: {atol: 1.0e-10}
   scores: {kind: regression, atol: 1.0e-12}
-  fit_scope: {folds: anchor, refit: fold_train}
+  fit_scope: {folds: anchor}
   replay: {atol: 1.0e-10}
   cross_host:
     fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
