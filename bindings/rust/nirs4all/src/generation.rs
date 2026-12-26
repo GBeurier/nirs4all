@@ -1,10 +1,15 @@
-//! Host option adaptation to native variant enumeration and seeded sampling.
+//! Host option adaptation to native variant enumeration and seeded sampling, and the
+//! expansion of recipe generators by DAG-ML for every host.
 
-use dag_ml_core::{
-    GenerationChoice, GenerationConstraints, GenerationDimension, GenerationSpec,
-    GenerationStrategy,
+use dag_ml_core::generation::template::{
+    resolve_presets, unmatched_constraint_members, OrderedTemplate, TemplatePage, TemplateSpec,
+    TemplateValue, ORDERED_PYTHON_V1,
 };
-use serde::Deserialize;
+use dag_ml_core::{
+    DslTrainingRecipe, GenerationChoice, GenerationConstraints, GenerationDimension,
+    GenerationSpec, GenerationStrategy,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -74,9 +79,261 @@ pub fn generate_variants_json(input: &str) -> Result<String, String> {
     serde_json::to_string(&variants).map_err(|error| error.to_string())
 }
 
+/// Seed of a random generator when neither the recipe nor the host gives one.
+const DEFAULT_SEED: u64 = 0;
+
+fn default_seed_text(seed: u64) -> String {
+    format!(
+        "A generator draws at random and has no seed, so the seed {seed} is used: the same recipe \
+         gives the same choices again. Give a seed, or write `_seed_` beside the generator, for \
+         other choices."
+    )
+}
+
+/// Give a recipe with an unseeded draw the seed of its run, or else the default one. The
+/// request signs it. Returns the text for the user when nobody gave a seed.
+pub(crate) fn seed_draws(recipe: &mut DslTrainingRecipe) -> Result<Option<String>, String> {
+    let unseeded = |recipe: &DslTrainingRecipe| recipe.draws_unseeded().map_err(|e| e.to_string());
+    if recipe.generation.entropy.is_some() || !unseeded(recipe)? {
+        return Ok(None);
+    }
+    let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
+    let run = dsl.get("root_seed").and_then(Value::as_u64);
+    let seed = recipe.generation.seed.or(run).unwrap_or(DEFAULT_SEED);
+    let given = recipe.generation.seed.replace(seed).or(run).is_some();
+    // `_seed_: null` refuses the seed of the run.
+    if unseeded(recipe)? {
+        recipe.generation.entropy = Some(seed);
+    }
+    Ok((!given).then(|| default_seed_text(seed)))
+}
+
+/// A template to expand. `recipe` applies the rules of a run, see
+/// [`OrderedTemplate::compile_recipe`]. `sample` keeps that number of variants, drawn at random.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpansionRequest {
+    template: TemplateValue,
+    #[serde(default)]
+    presets: Option<TemplateValue>,
+    #[serde(default)]
+    recipe: bool,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    constraint_key: Option<String>,
+    #[serde(default)]
+    sample: Option<usize>,
+    #[serde(default)]
+    start: usize,
+    #[serde(default)]
+    stop: Option<usize>,
+}
+
+fn strict<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, String> {
+    dag_ml_core::parse_typed_json(input).map_err(|error| error.to_string())?;
+    // Through `Value`, the keys would lose their written order.
+    serde_json::from_str(input).map_err(|error| error.to_string())
+}
+
+/// The variants of a template, which a host reads page by page.
+pub struct RecipeExpansion {
+    template: OrderedTemplate,
+    /// The drawn variants, when the request samples them.
+    sample: Option<Vec<usize>>,
+    /// The first page of the request.
+    window: (usize, Option<usize>),
+    warnings: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ExpansionPage<'a> {
+    #[serde(flatten)]
+    page: TemplatePage,
+    warnings: &'a [String],
+}
+
+impl RecipeExpansion {
+    pub fn new(input: &str) -> Result<Self, String> {
+        let request: ExpansionRequest = strict(input)?;
+        let template = match &request.presets {
+            Some(presets) => resolve_presets(&request.template, presets)?,
+            None => request.template,
+        };
+        let compile = match request.recipe {
+            true => OrderedTemplate::compile_recipe,
+            false => OrderedTemplate::compile,
+        };
+        let compile = |seed| {
+            compile(TemplateSpec {
+                profile: ORDERED_PYTHON_V1.into(),
+                template: template.clone(),
+                constraint_key: request.constraint_key.clone(),
+                seed,
+                entropy: seed.unwrap_or(DEFAULT_SEED),
+            })
+        };
+        let mut expanded = compile(request.seed)?;
+        let drawn = request.sample.is_some() || expanded.draws_unseeded();
+        let unseeded = drawn && request.seed.is_none();
+        if unseeded && expanded.draws_unseeded() {
+            expanded = compile(Some(DEFAULT_SEED))?;
+        }
+        let sample = request.sample.map(|count| expanded.reservoir(count));
+        let warnings = unseeded.then(|| default_seed_text(DEFAULT_SEED));
+        Ok(Self {
+            template: expanded,
+            sample,
+            window: (request.start, request.stop),
+            warnings: warnings.into_iter().collect(),
+        })
+    }
+
+    pub fn total_count(&self) -> usize {
+        self.sample.as_ref().map_or(self.template.len(), Vec::len)
+    }
+
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Variants `start` to `stop`, excluded, as JSON with their choices.
+    pub fn page_json(&self, start: usize, stop: Option<usize>) -> Result<String, String> {
+        let page = match &self.sample {
+            None => self.template.page(start, stop)?,
+            Some(drawn) => {
+                let stop = stop.unwrap_or(drawn.len()).min(drawn.len());
+                let mut page = self.template.page(0, Some(0))?;
+                for index in drawn.get(start..stop).unwrap_or_default() {
+                    let one = self.template.page(*index, Some(index + 1))?;
+                    page.variants.extend(one.variants);
+                }
+                page
+            }
+        };
+        let warnings = &self.warnings;
+        serde_json::to_string(&ExpansionPage { page, warnings }).map_err(|error| error.to_string())
+    }
+}
+
+/// Expand a template: `{"template", "presets"?, "recipe"?, "seed"?, "sample"?, "start"?, "stop"?}`.
+pub fn expand_recipe_json(input: &str) -> Result<String, String> {
+    let expansion = RecipeExpansion::new(input)?;
+    let (start, stop) = expansion.window;
+    expansion.page_json(start, stop)
+}
+
+/// The number of variants of a template before its constraints remove some of them.
+pub fn count_recipe(template: &str, recipe: bool) -> Result<usize, String> {
+    match recipe {
+        true => OrderedTemplate::estimate_recipe(template, ORDERED_PYTHON_V1),
+        false => OrderedTemplate::estimate(template, ORDERED_PYTHON_V1),
+    }
+}
+
+/// Replace the `_preset_` names of a template by their definitions.
+pub fn resolve_presets_json(template: &str, presets: &str) -> Result<String, String> {
+    let resolved = resolve_presets(&strict(template)?, &strict(presets)?)?;
+    serde_json::to_string(&resolved).map_err(|error| error.to_string())
+}
+
+/// The texts about constraints that name no choice of their generator.
+pub fn recipe_warnings(template: &str) -> Result<Vec<String>, String> {
+    Ok(unmatched_constraint_members(&strict(template)?))
+}
+
+/// The words of the recipe language, as DAG-ML publishes them.
+pub fn recipe_keywords_json() -> Result<String, String> {
+    serde_json::to_string(&dag_ml_core::recipe_keywords()).map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expanded(request: &str) -> (Vec<String>, Vec<String>) {
+        let page: Value = serde_json::from_str(&expand_recipe_json(request).unwrap()).unwrap();
+        let values = page["variants"].as_array().unwrap().iter();
+        let warnings = page["warnings"].as_array().unwrap().iter();
+        let text = |value: &Value| value.to_string();
+        (
+            values.map(|variant| text(&variant["value"])).collect(),
+            warnings.map(text).collect(),
+        )
+    }
+
+    #[test]
+    fn a_draw_without_seed_uses_the_default_one_and_says_so() {
+        let request = |more: &str| {
+            format!(r#"{{"template":{{"_or_":[1,2,3,4,5,6,7,8],"count":3}},"recipe":true{more}}}"#)
+        };
+        let (values, warnings) = expanded(&request(""));
+        assert_eq!(values.len(), 3);
+        assert!(warnings.len() == 1 && warnings[0].contains("the seed 0 is used"));
+        assert_eq!(expanded(&request(r#","seed":0"#)), (values, vec![]));
+        // `random.Random(5).sample(range(1, 9), 3)` of Python.
+        assert_eq!(
+            expanded(&request(r#","seed":5"#)),
+            (vec!["5".into(), "6".into(), "3".into()], vec![])
+        );
+        let ordered = expanded(r#"{"template":{"_or_":[1,2]}}"#);
+        assert_eq!(ordered, (vec!["1".into(), "2".into()], vec![]));
+    }
+
+    #[test]
+    fn a_sample_of_the_variants_is_read_by_page() {
+        let request = r#"{"template":{"_range_":[1,50]},"sample":4,"seed":9}"#;
+        let all = expanded(request).0;
+        let expansion = RecipeExpansion::new(request).unwrap();
+        assert_eq!((expansion.total_count(), all.len()), (4, 4));
+        let last: Value = serde_json::from_str(&expansion.page_json(3, None).unwrap()).unwrap();
+        assert_eq!(last["variants"][0]["value"].to_string(), all[3]);
+        assert_eq!(last["total_count"], 50);
+    }
+
+    #[test]
+    fn presets_and_the_rules_of_a_run_reach_the_owner() {
+        let template = r#"{"model":{"class":"A","params":{"z":1}},"_grid_":{"_preset_":"g"}}"#;
+        let request = format!(
+            r#"{{"template":{template},"presets":{{"g":{{"b":[1,2],"a":[0]}}}},"recipe":true}}"#
+        );
+        // The written order of the keys stays.
+        assert!(expand_recipe_json(&request)
+            .unwrap()
+            .contains(r#"{"model":{"class":"A","params":{"z":1,"b":2,"a":0}}}"#));
+        let resolved = resolve_presets_json(template, r#"{"g":{"b":[1,2],"a":[0]}}"#).unwrap();
+        assert_eq!(count_recipe(&resolved, true).unwrap(), 2);
+        assert!(recipe_keywords_json()
+            .unwrap()
+            .contains(r#""name":"_preset_""#));
+        let unmatched = r#"{"_or_":["A"],"_mutex_":[["B"]]}"#;
+        assert!(recipe_warnings(unmatched).unwrap()[0].contains("'B' not in choices"));
+    }
+
+    #[test]
+    fn an_unseeded_draw_of_a_run_takes_its_seed_from_the_run() {
+        let recipe = |more: &str, dsl: &str| -> DslTrainingRecipe {
+            serde_json::from_str(&format!(
+                r#"{{"schema":"dag-ml.pipeline-dsl.v1","dsl":{dsl},
+                    "generation":{{"profile":"ordered-python-v1"{more}}}}}"#
+            ))
+            .unwrap()
+        };
+        let draw = r#"[{"_or_":["a","b","c"],"count":1}]"#;
+        let run = r#"{"root_seed":7,"pipeline":[{"_or_":["a","b","c"],"count":1}]}"#;
+        let own = r#"[{"_or_":["a","b","c"],"count":1,"_seed_":null}]"#;
+        for (mut recipe, seeds, told) in [
+            (recipe("", draw), (Some(0), None), true),
+            (recipe("", run), (Some(7), None), false),
+            (recipe(r#","seed":3"#, draw), (Some(3), None), false),
+            (recipe(r#","seed":3"#, own), (Some(3), Some(3)), false),
+            (recipe("", r#"[{"_or_":["a","b"]}]"#), (None, None), false),
+        ] {
+            assert_eq!(seed_draws(&mut recipe).unwrap().is_some(), told);
+            let generation = &recipe.generation;
+            assert_eq!((generation.seed, generation.entropy), seeds);
+        }
+    }
 
     #[test]
     fn constrained_shaped_random_choices_keep_native_identities() {

@@ -1208,3 +1208,23 @@ fn a_row_branch_refuses_what_it_cannot_do() {
         "a stack after a branch by filter, tag or metadata does not run",
     );
 }
+
+#[test]
+fn a_run_records_the_default_seed_and_the_constraints_without_effect() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let steps = |more: Value| {
+        let mut choice = json!({"_or_": [{"class": SNV}, {"class": SCALE}], "count": 1});
+        for (key, value) in more.as_object().unwrap() {
+            choice[key] = value.clone();
+        }
+        json!([choice, {"model": {"class": RIDGE, "params": {"scale_x": false}}}])
+    };
+    let told = warnings(&run(steps(json!({"_mutex_": [["snw", "msc"]]})), &data()).unwrap());
+    let has = |text: &str| told.iter().any(|warning| warning.contains(text));
+    assert!(has("the seed 0 is used"), "{told:?}");
+    assert!(has("_mutex_[0][0]: 'snw' not in choices"), "{told:?}");
+    let seeded = warnings(&run(steps(json!({"_seed_": 4})), &data()).unwrap());
+    assert!(!seeded.iter().any(|warning| warning.contains("seed")));
+}

@@ -7,7 +7,7 @@ use dag_ml_core::{
     compile_training_request_with, joins_models, ControllerId, DagMlError, DslOperatorBinding,
     DslTrainingRecipe, DslTuningOptions, DslTuningRangeKind, DslTuningValues, GraphSpec, NodeKind,
     NodeSpec, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
-    TrainingDataFacts, TrainingTargetFacts, TrainingTask,
+    TrainingDataFacts, TrainingTargetFacts, TrainingTask, DSL_SURVIVORS_METADATA_KEY,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -466,8 +466,9 @@ pub(super) fn run_dsl_pipeline(
     if let Some(session) = host::host_session() {
         host::bind_references(&mut record["pipeline"]["dsl"], &session, &mut hosted)?;
     }
-    let input: Input = Deserialize::deserialize(&record)
+    let mut input: Input = Deserialize::deserialize(&record)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
+    let mut warnings = Vec::from_iter(crate::generation::seed_draws(&mut input.pipeline)?);
     if !input.pipeline.refit {
         return Err("a native pipeline exports its refitted model; `refit` must be true".into());
     }
@@ -628,16 +629,23 @@ pub(super) fn run_dsl_pipeline(
         .as_ref()
         .map_or(&request, |search| &search.request)
         .clone();
-    let (training, package) = execute_described_training(
-        &provider,
-        library,
-        run_id,
-        &request,
-        |training| match search {
-            Some(search) => search.describe(training),
-            None => Ok(training),
-        },
-    )?;
+    let survivors = request.campaign.metadata.get(DSL_SURVIVORS_METADATA_KEY);
+    let unmatched = survivors.and_then(|record| record["warnings"].as_array());
+    let unmatched = unmatched.into_iter().flatten();
+    warnings.extend(unmatched.filter_map(Value::as_str).map(String::from));
+    let (training, package) =
+        execute_described_training(&provider, library, run_id, &request, |training| {
+            let mut training = match search {
+                Some(search) => search.describe(training)?,
+                None => training,
+            };
+            if !warnings.is_empty() {
+                training.warnings.extend(warnings);
+                training.warnings.sort();
+                training.outcome_fingerprint = training.compute_fingerprint()?;
+            }
+            Ok(training)
+        })?;
     let class_names = training
         .outputs
         .first()

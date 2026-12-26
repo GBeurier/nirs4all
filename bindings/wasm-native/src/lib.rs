@@ -34,6 +34,8 @@ mod native_pipeline_contract;
 #[path = "../../rust/nirs4all/src/conformal_json.rs"]
 mod public_conformal;
 mod public_generation;
+#[cfg(target_arch = "wasm32")]
+use public_generation::generation;
 #[path = "../../rust/nirs4all/src/result_projection.rs"]
 mod public_results;
 #[path = "../../rust/nirs4all/src/robustness_json.rs"]

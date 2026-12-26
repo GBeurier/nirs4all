@@ -98,6 +98,8 @@ fn options(
             | "experiment-save"
             | "publish-directory"
             | "generate"
+            | "recipe-expand"
+            | "recipe-keywords"
             | "tuning-run"
             | "tuning-load"
             | "conformal-calibrate"
@@ -167,7 +169,8 @@ fn options(
             "methods-library-sha256",
             "output",
         ],
-        "generate" | "conformal-metrics" => &["input", "output"],
+        "generate" | "recipe-expand" | "conformal-metrics" => &["input", "output"],
+        "recipe-keywords" => &["output"],
         "robustness" => &["input", "archive", "methods-library", "run-id", "output"],
         "conformal-load" | "tuning-load" => &["archive", "output"],
         "conformal-predictions" => &[
@@ -962,6 +965,15 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             &json!({"schema": "nirs4all.generation.v1", "variants": variants, "seed_decimals": seeds}),
         );
     }
+    if command == "recipe-expand" {
+        let input = read_json_transport(Path::new(required(values, "input")?))?;
+        let page = crate::generation::expand_recipe_json(&input)?;
+        return emit_bytes(values, page.as_bytes());
+    }
+    if command == "recipe-keywords" {
+        let keywords = serde_json::from_str(&crate::generation::recipe_keywords_json()?)?;
+        return emit_json(values, &keywords);
+    }
     if command == "tuning-run" {
         return tuning_run(values);
     }
@@ -1412,11 +1424,14 @@ fn text_option<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<
 }
 
 fn emit_json(values: &BTreeMap<String, OsString>, value: &Value) -> Result<()> {
-    let output = serde_json::to_vec_pretty(value)?;
+    emit_bytes(values, &serde_json::to_vec_pretty(value)?)
+}
+
+fn emit_bytes(values: &BTreeMap<String, OsString>, output: &[u8]) -> Result<()> {
     if let Some(path) = values.get("output") {
-        write_new(Path::new(path), &output)
+        write_new(Path::new(path), output)
     } else {
-        std::io::stdout().write_all(&output)?;
+        std::io::stdout().write_all(output)?;
         Ok(())
     }
 }
