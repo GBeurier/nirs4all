@@ -1,5 +1,17 @@
 # nirs4all 0.12.0
 
+- `nirs4all_run_pipelines()` runs several recipes on several datasets.
+  `nirs4all_pipeline_results()` reads the rows of a run with their parameters, the ranking, the
+  report and the notices, and `nirs4all_pipeline_model()` gives the final model of a row.
+- `nirs4all_run_pipeline()` has `n_jobs`, `checkpoint` and `workspace`.
+- `nirs4all_calibrate_pipeline()`, `nirs4all_predict_intervals()`, `nirs4all_pipeline_robustness()`,
+  `nirs4all_change_spectra()`, `nirs4all_robustness_report()` and `nirs4all_pipeline_explain()`
+  read the model of a run or its `.n4a` file.
+- `nirs4all_load_model()` reads the `.n4a` file of a run or of one fit, `nirs4all_transfer()` keeps
+  its fitted steps on new data, `nirs4all_trained_on()` and `nirs4all_training_columns()` say what
+  it was trained on. `nirs4all_pipeline_export()` writes a `.n4a` file under this suffix.
+- `nirs4all_expand_recipe()` gives the variants of a recipe, and `nirs4all_recipe_keywords()` the
+  words of the recipe language.
 - `nirs4all_calibrate_predictions()` and `nirs4all_apply_calibration()` give conformal
   intervals, or sets of classes, from the held-out predictions of any model. Repeated scans
   of a sample give one score, `unit` names a larger independent unit such as a plot, and
