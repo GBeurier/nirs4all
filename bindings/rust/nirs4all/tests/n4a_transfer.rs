@@ -440,7 +440,7 @@ fn a_model_of_text_classes_gives_the_names_back() {
         &labels(old(), &codes.map(|code| code as i64)),
     );
     let (none, expected) = answer(&numbers.container);
-    assert!(none.is_empty());
+    assert!(none.concat().is_empty());
     let source = train(steps(), json!([{}]), &text(old(), &codes, &names));
     let (found, replay) = answer(&source.container);
     assert_eq!(found, [names]);
@@ -472,7 +472,7 @@ fn a_model_of_text_classes_gives_the_names_back() {
         None,
     )
     .unwrap();
-    assert!(answer(&made.container).0.is_empty());
+    assert!(answer(&made.container).0.concat().is_empty());
 }
 
 /// A model saved without folds, whose output has a name of its own.
