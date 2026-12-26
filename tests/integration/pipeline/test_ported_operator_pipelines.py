@@ -59,11 +59,11 @@ def _scopes(x: np.ndarray) -> dict[tuple[str, str], np.ndarray]:
 
 
 def _matches(rows: list[dict[str, Any]], model: Any, cohort: Any, *, final: bool = True) -> bool:
-    """Whether each fold, and the final model that the best one gets, equal ``model`` fitted on their training rows."""
+    """Whether each fold, and the final model, equal ``model`` fitted on their training rows."""
     x, y = cohort
     measured = {(row["partition"], str(row["fold_id"])): row for row in rows}
     for scope, fit in _scopes(x).items():
-        if scope == ("test", "final") and not (final and scope in measured):
+        if scope == ("test", "final") and not final:
             continue
         indices = np.asarray(measured[scope]["sample_indices"])
         if set(indices) & set(fit):

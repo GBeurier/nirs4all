@@ -78,7 +78,7 @@ def test_two_model_checkpoints_preserve_final_predictions_and_archive(tmp_path, 
         assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         native_rows = native.predictions.filter_predictions()
         legacy_rows = historical["rows"]
-        for model in (native.cv_best["model_name"],):
+        for model in historical["models"]:
             native_final = next(row for row in native_rows if row["model_name"] == model
                                 and row["partition"] == "test" and row["fold_id"] == "final")
             legacy_final = next(row for row in legacy_rows if row["model_name"] == model
@@ -107,7 +107,7 @@ def test_exclusion_between_model_checkpoints_preserves_original_folds_and_refits
         assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         native_rows = native.predictions.filter_predictions()
         legacy_rows = historical["rows"]
-        for model in (native.cv_best["model_name"],):
+        for model in historical["models"]:
             native_final = next(row for row in native_rows if row["model_name"] == model
                                 and row["partition"] == "test" and row["fold_id"] == "final")
             legacy_final = next(row for row in legacy_rows if row["model_name"] == model
@@ -165,8 +165,6 @@ def test_shared_branch_terminal_fits_and_replays_its_own_preprocessing(tmp_path,
             scores[name] = np.sqrt(np.mean([(y[sample] - np.mean(values)) ** 2 for sample, values in oof.items()]))
             average, = [r for r in rows if r["branch_name"] == name and r["partition"] == "val" and r["fold_id"] == "avg"]
             assert average["val_score"] == pytest.approx(scores[name], abs=1e-5)
-            if name != native.cv_best["branch_name"]:  # Only the best branch has a final model
-                continue
             final, = [r for r in rows if r["branch_name"] == name and r["partition"] == "test" and r["fold_id"] == "final"]
             np.testing.assert_array_equal(final["sample_indices"], np.arange(80, 100))
             expected = make_pipeline(transform(), Ridge(alpha=1.0)).fit(x[:80], y[:80]).predict(x[80:])
@@ -196,7 +194,7 @@ def test_model_before_a_feature_merge_is_an_extra_output(tmp_path) -> None:
     features = np.asarray(native_data.x({"partition": "train"}, layout="2d"))
     targets = np.asarray(native_data.y({"partition": "train"})).ravel()
     merged = make_pipeline(FeatureUnion([("standard", StandardScaler()), ("minmax", MinMaxScaler())]), Ridge(alpha=0.3))
-    native = nirs4all.run(_pipeline("merge"), native_data, refit={"top_k": 3},
+    native = nirs4all.run(_pipeline("merge"), native_data,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert native.get_models() == ["PLSRegression", "Ridge"]

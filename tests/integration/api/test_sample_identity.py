@@ -149,17 +149,15 @@ def test_each_branch_fits_its_own_steps_inside_each_fold(tmp_path: Path, definit
                 ids = np.asarray(row["sample_indices"])
                 np.testing.assert_array_equal(np.sort(ids), held)
                 np.testing.assert_allclose(np.ravel(row["y_pred"]), fitted.predict(x[ids]), **TOLERANCE)
-                for row in _rows(result, partition="test", fold_id=f"fold{fold}", branch_name=branch):
-                    np.testing.assert_allclose(np.ravel(row["y_pred"]), test_folds[-1], **TOLERANCE)
-            if branch != result.best["branch_name"]:  # only the best branch has test rows and a final model
-                continue
+                (row,) = _rows(result, partition="test", fold_id=f"fold{fold}", branch_name=branch)
+                np.testing.assert_allclose(np.ravel(row["y_pred"]), test_folds[-1], **TOLERANCE)
             (average,) = _rows(result, partition="test", fold_id="avg", branch_name=branch)
             np.testing.assert_allclose(np.ravel(average["y_pred"]), np.mean(test_folds, axis=0), **TOLERANCE)
 
             expected = _estimator(steps, model).fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:])
             (final,) = _rows(result, partition="test", fold_id="final", branch_name=branch)
             np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, **TOLERANCE)
-            archive = result.export(tmp_path / "branch.n4a")
+            archive = result.export(tmp_path / f"{branch}.n4a", source=final)
             replay = nirs4all.predict(archive, x[N_TRAIN:])
             np.testing.assert_allclose(np.ravel(replay.y_pred), expected, **TOLERANCE)
 
