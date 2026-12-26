@@ -307,6 +307,44 @@ class TestSessionContextManager:
             assert result1.num_predictions > 0
             assert result2.num_predictions > 0
 
+    def test_an_option_of_a_run_wins_over_that_of_the_session(self, tmp_path):
+        x = np.random.default_rng(3).normal(size=(24, 4))
+        shared = {"verbose": 0, "save_charts": False, "refit": False, "random_state": 5, "workspace_path": tmp_path / "session"}
+        with nirs4all.session([MinMaxScaler(), PLSRegression(n_components=2)], "shared", **shared) as s:
+            of_session, own = s.run((x, x[:, 0])), s.run((x, x[:, 0]), refit=True, random_state=6, workspace_path=tmp_path / "own")
+        for result, seed, refitted, folder in ((of_session, 5, False, "session"), (own, 6, True, "own")):
+            assert result.random_state["seed"] == seed
+            assert bool(result.filter(fold_id="final")) == refitted
+            with nirs4all.workspace.open_workspace(tmp_path / folder) as workspace:
+                assert [run["run_id"] for run in workspace.find_runs()] == [result.run_id]
+
+    def test_a_failed_run_keeps_the_model_of_the_session(self):
+        x = np.random.default_rng(3).normal(size=(24, 4))
+        s = nirs4all.Session([PLSRegression(n_components=2)], verbose=0, save_charts=False, save_artifacts=False)
+        assert not s.is_trained
+        s.run((x, x[:, 0]))
+        expected = s.predict(x).values
+        with pytest.raises(ValueError, match="n_components"):
+            s.run((x[:, :1], x[:, 0]))
+        assert s.is_trained
+        np.testing.assert_array_equal(s.predict(x).values, expected)
+
+    def test_a_run_changes_neither_the_arrays_nor_the_steps_of_the_caller(self):
+        x = np.random.default_rng(3).normal(size=(24, 4))
+        y = x[:, 0] * 3 + 1
+        arrays, scale, target, model = (x.copy(), y.copy()), MinMaxScaler(), MinMaxScaler(), PLSRegression(n_components=2)
+        nirs4all.run([scale, {"y_processing": target}, model], (x, y), verbose=0, save_charts=False, save_artifacts=False)
+        np.testing.assert_array_equal(x, arrays[0])
+        np.testing.assert_array_equal(y, arrays[1])
+        assert not [name for step in (scale, target, model) for name in vars(step) if name.endswith("_")]
+
+    def test_a_quiet_run_prints_nothing(self, capfd):
+        x = np.random.default_rng(3).normal(size=(24, 4))
+        for verbose in (0, 1):
+            nirs4all.run([PLSRegression(n_components=2)], (x, x[:, 0]), verbose=verbose, save_charts=False, save_artifacts=False)
+            printed = capfd.readouterr()
+            assert bool(printed.out + printed.err) == bool(verbose)
+
     def test_session_never_creates_a_runner(self):
 
         with nirs4all.session(verbose=0) as session:

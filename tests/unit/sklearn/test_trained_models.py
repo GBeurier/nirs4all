@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import pytest
 from sklearn.base import clone, is_classifier
@@ -37,6 +39,13 @@ def test_a_regression_model_predicts_and_scores_as_scikit_learn(regression, tmp_
         assert model.model_name == "Ridge"
         np.testing.assert_allclose(np.ravel(model.predict(X)), expected, rtol=1e-9)
         assert model.score(X, y) == pytest.approx(r2_score(y, expected))
+
+
+def test_a_clone_and_a_copy_predict_as_the_trained_model(regression):
+    model = NIRSPipeline.from_result(regression)
+    expected = model.predict(X)
+    for other in (clone(model), copy.deepcopy(model)):
+        np.testing.assert_array_equal(other.predict(X), expected)
 
 
 def test_a_classification_model_gives_the_probability_of_each_class():

@@ -589,8 +589,8 @@ libraries. These parts left it:
   `PredictionAnalyzer.plot_top_k`, `plot_confusion_matrix`, `plot_histogram`, `plot_heatmap`
   and `plot_branch_heatmap` are removed, and so are the chart classes behind them and
   `nirs4all.visualization.chart_utils`. The steps `chart_2d`, `fold_chart` and `y_chart` keep
-  the picture of Core. Their only option is `include_excluded`; an unknown one is refused, as
-  are `highlight_excluded` and `layout`. A step gives one picture for all sources.
+  the picture of Core. They have no option left: `include_excluded`, `highlight_excluded` and
+  `layout` are refused, as is an unknown one. A step gives one picture for all sources.
 - **Breaking:** `nirs4all` starts the commands of Core: `recipe-check`, `dataset-check`,
   `workspace-runs`, `workspace-best` and the others that `nirs4all help` lists. They have named
   options and print JSON. The groups `workspace`, `config`, `dataset`, `artifacts`, `workflow`,
