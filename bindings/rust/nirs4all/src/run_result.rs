@@ -312,6 +312,16 @@ impl<'a> Classes<'a> {
     }
 }
 
+/// The name of a branch: the one of the recipe, or the group of a branch by metadata.
+fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
+    let group = metadata.get("dsl_branch_selector");
+    let group = group.and_then(|selector| selector["metadata"].as_object());
+    let group = group.filter(|columns| columns.len() == 1);
+    let group = group.and_then(|columns| columns.values().next().filter(|name| name.is_string()));
+    let named = group.or(metadata.get("dsl_branch"));
+    named.cloned().unwrap_or_default()
+}
+
 /// The models of the run: name, operator, parameters and the steps before each one.
 fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String, Value> {
     let operator = |node: &NodeId| {
@@ -344,7 +354,7 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         let mut model = operator(node).unwrap_or_else(|| json!({"name": node}));
         model["steps"] = steps.filter_map(operator).collect();
         let own = graph.nodes.iter().find(|other| other.id == *node);
-        model["branch"] = own.map_or(Value::Null, |own| json!(own.metadata.get("dsl_branch")));
+        model["branch"] = own.map_or(Value::Null, |own| branch_name(&own.metadata));
         // A base model of a stack is not a pipeline to compare with the others.
         model["feeds_model"] = json!(graph.edges.iter().any(|e| e.source.node_id == *node));
         found.insert(node.to_string(), model);

@@ -525,8 +525,8 @@ rows of the results show them as `dataset` and `pipeline`.
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
-also has `branch_name`, `preprocessings`, `n_samples` and `n_features`, and `query` filters by
-`branch_name`.
+also has `branch_name` (for a branch by metadata, the group), `preprocessings`, `n_samples` and
+`n_features`, and `query` filters by `branch_name`.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.

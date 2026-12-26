@@ -2916,7 +2916,11 @@ fn fill_matrices(
     matrices: &[pyo3::buffer::PyBuffer<f64>],
 ) -> PyResult<()> {
     let invalid = pyo3::exceptions::PyValueError::new_err::<&str>;
-    let datasets = request["datasets"].as_array_mut().into_iter().flatten();
+    let datasets = request
+        .get_mut("datasets")
+        .and_then(serde_json::Value::as_array_mut)
+        .into_iter()
+        .flatten();
     let sources =
         datasets.filter_map(|item| item.pointer_mut("/dataset/dataset/sources")?.as_array_mut());
     for source in sources.flatten() {
