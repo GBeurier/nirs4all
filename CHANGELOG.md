@@ -302,8 +302,13 @@
   workspace keep them. `score_sample_ids` names the training rows that score the trials and
   that no model learns from. A `conformal_...` metric chooses the parameters by the width or the
   coverage of the intervals, with `calibration_data`, whose rows train and score nothing.
-  `search_checkpoint` also takes the folder and the name of a
-  study: `{"storage": ..., "study_name": ..., "resume": true}`.
+- `recipe-variants` lists the variants of a recipe without a run, with what each one changes from the
+  first one in words. `recipe-expand` gives these words with `changes: true`.
+- `results-read` has two more questions: `compare` scores pairs of rows on the samples that both
+  predict, and `summary` gives the mean and the spread of the scores of each branch. `weights` of a
+  `w_avg` row gives the part of each fold.
+- `search_checkpoint` also takes the folder and the name of a study:
+  `{"storage": ..., "study_name": ..., "resume": true}`.
 - `explain_pipeline`, the command `pipeline-explain` and `NativePipeline.explain` in Python,
   Octave and Node.js give the SHAP values of the predictions of any model, native or of a host
   language, or of a `.n4a` file. Methods computes them. A pipeline whose steps are all affine

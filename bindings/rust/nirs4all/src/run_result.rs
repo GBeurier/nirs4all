@@ -350,6 +350,20 @@ pub(crate) fn widths(widths: Vec<crate::methods::ModelWidth>) -> Value {
     found
 }
 
+/// The part of each fold in a `w_avg`, by variant, node and partition.
+fn fold_weights(given: &Value, selected: &str) -> Result<Value, String> {
+    let given: Vec<dag_ml_core::FoldWeights> =
+        serde_json::from_value(given.clone()).map_err(|e| e.to_string())?;
+    let mut found = json!({});
+    for own in given {
+        let role = role(&own.partition).ok_or("the weights of other rows")?;
+        let weights = own.weights.iter();
+        let weights = weights.map(|(fold, weight)| (shown_name(fold.as_str()), json!(weight)));
+        found[selected][own.producer_node.as_str()][role] = Value::Object(weights.collect());
+    }
+    Ok(found)
+}
+
 /// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
 /// of a generator is no branch.
 pub(crate) fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
@@ -671,6 +685,9 @@ pub(crate) fn run_results(
     let split = outcome.effective_plan.campaign.split_invocation.as_ref();
     if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain) {
         manifest["run"][HELD_OUT] = json!(true);
+    }
+    if let Some(weights) = outcome.diagnostics.get(dag_ml_core::FOLD_WEIGHTS) {
+        manifest["run"][dag_ml_core::FOLD_WEIGHTS] = fold_weights(weights, selected.as_str())?;
     }
     if let Some(models) = outcome.diagnostics.get(FINAL_MODEL_OF_FOLD) {
         manifest["run"][FINAL_MODEL_OF_FOLD] = models.clone();

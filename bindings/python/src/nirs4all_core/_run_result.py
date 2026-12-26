@@ -55,7 +55,8 @@ class Predictions:
 
     One row is one model of one variant on one fold and one partition: `train`,
     `val` or `test`. `fold_id` is a fold, `avg` or `w_avg` for the averages over
-    folds, or `final` for the refitted model. A run with `aggregate` has a second row
+    folds, or `final` for the refitted model. `weights` of a `w_avg` row on the train or the test
+    rows gives the part of each fold, and the other rows have none. A run with `aggregate` has a second row
     with one prediction for each sample: its `fold_id` ends in `_agg`.
     """
 
@@ -163,6 +164,38 @@ class Predictions:
         entries = self._answers("models")
         return [{**entry, **{name: entry[name] and self._row(entry[name]) for name in ("cv_entry", "final_entry")}} for entry in entries]
 
+    def compare(
+        self,
+        *rows: Mapping[str, str],
+        metric: str | None = None,
+        partition: str = "val",
+        by_repetition: bool | str | None = None,
+        repetition_method: str | None = None,
+        repetition_exclude_outliers: bool | None = None,
+    ) -> list[dict[str, Any]]:
+        """Compare each pair of `rows` on the samples that both predict.
+
+        A row is a mapping of filters that names it: `{"branch_name": "snv"}`. Without
+        `fold_id`, it is the average over the folds, or the final model on another
+        `partition`. Each answer has `first`, `second`, their scores on the common samples,
+        their `difference` (first minus second), which one is `better`, `n_rows`, and
+        `n_units`, the number of independent samples. `by_repetition` is that of `top`.
+        """
+        aggregate = _by_sample(by_repetition, repetition_method, repetition_exclude_outliers)
+        return self._answers("compare", rows=[dict(row) for row in rows], metric=metric, partition=partition, aggregate=aggregate)
+
+    def score_summary(
+        self, by: str | Sequence[str] = "branch_name", metrics: Sequence[str] = (), *, partition: str = "val", score_scope: str = "folds", **filters: str
+    ) -> list[dict[str, Any]]:
+        """The mean and the spread of the scores of each branch, the best mean first.
+
+        `by` names the row fields that make a group. `scores` of each answer has the `count`,
+        `mean`, `sd` (the population value), `min` and `max` of each metric over the rows of the group: the
+        single folds, or those of another `score_scope`. The first metric ranks.
+        """
+        by = [by] if isinstance(by, str) else list(by)
+        return self._answers("summary", by=by, metrics=[metrics] if isinstance(metrics, str) else list(metrics), partition=partition, scope=score_scope, filters=filters)
+
     def notes(self) -> dict[str, list[str]]:
         """`warnings`, and in `notices` what Core set and what limits the ranking of `best`."""
         return dict(self._answers("notes")[0])
@@ -263,6 +296,14 @@ class RunResult:
     def top(self, n: int | None = 5, **options: Any) -> list[dict[str, Any]]:
         """See `Predictions.top`."""
         return self.predictions.top(n, **options)
+
+    def compare(self, *rows: Mapping[str, str], **options: Any) -> list[dict[str, Any]]:
+        """See `Predictions.compare`."""
+        return self.predictions.compare(*rows, **options)
+
+    def score_summary(self, by: str | Sequence[str] = "branch_name", metrics: Sequence[str] = (), **options: Any) -> list[dict[str, Any]]:
+        """See `Predictions.score_summary`."""
+        return self.predictions.score_summary(by, metrics, **options)
 
     def filter(self, **filters: Any) -> list[dict[str, Any]]:
         """See `Predictions.filter_predictions`."""

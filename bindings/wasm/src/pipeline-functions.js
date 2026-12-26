@@ -207,11 +207,12 @@ export async function trainingColumns(data, trained, options = {}) {
 }
 
 /** The recipes that the generators of `recipe` stand for, without a run. `start` and `stop` are
- * places from 0, the last one left out. */
+ * places from 0, the last one left out. `changes` adds in words the steps of the `first` one, and
+ * the `changes` of each variant from it. */
 export async function expandRecipe(recipe, options = {}) {
-  const { seed, sample, start, stop } = options;
+  const { seed, sample, start, stop, changes } = options;
   const { text } = await ask('recipe-expand', { template: json(recipe), recipe: 'true', seed: json(seed), sample: json(sample),
-    start: json(start), stop: json(stop) }, options);
+    start: json(start), stop: json(stop), changes: json(changes) }, options);
   return warned(text);
 }
 

@@ -1,7 +1,9 @@
 function result = pipelineResults(object, name, request)
 %PIPELINERESULTS Read the scored rows of runPipeline or runPipelines.
 %   NAME is 'top' (the best rows by the validation score, by default), 'best' (the selected
-%   model), 'query' (the rows with the values of 'filters'), 'report' (the table of the
+%   model), 'query' (the rows with the values of 'filters'), 'compare' (each pair of the rows
+%   that the cell array 'rows' names by filters, on the samples that both predict), 'summary'
+%   (the mean and the spread of 'metrics' by the row fields 'by'), 'report' (the table of the
 %   models), 'models' (the best row of each model name), 'notes' (the warnings, the notices
 %   and the failed recipes), 'validate' (the scores that are not numbers), 'classes' (the
 %   classes of the final model in the order of its probabilities: a cell array of names, or numbers)
@@ -17,6 +19,9 @@ if ~(isa(object, 'nirs4all.NativePipeline') || (isstruct(object) && isfield(obje
 end
 request.name = name;
 if isfield(request, 'group_by') && ischar(request.group_by), request.group_by = {request.group_by}; end
+for field = {'by', 'metrics'}
+    if isfield(request, field{1}) && ischar(request.(field{1})), request.(field{1}) = {request.(field{1})}; end
+end
 if any(strcmp(name, {'top', 'query'})) && ~isfield(request, 'arrays'), request.arrays = true; end
 record = nirs4all.requestJSON('model', object.nativeJson, 'request', nirs4all.nativeJSON(request));
 answer = nirs4all.workflowCli(object.coreCli, 'results-read', record, struct());

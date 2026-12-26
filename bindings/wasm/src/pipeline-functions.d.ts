@@ -51,6 +51,15 @@ export interface StepTable {
   node: string; name: string | null; branch: string | null; sample_ids: string[]; values: (number | null)[][];
   sources: { name: string | null; columns: number; feature_names: (string | null)[] | null; unit: string | null; coordinates: number[] | null }[];
 }
+export interface ScoreDifference {
+  first: Record<string, string | null>; second: Record<string, string | null>; dataset: string; partition: string; metric: string;
+  first_score: number; second_score: number; difference: number; better: 'first' | 'second' | null; n_rows: number; n_units: number;
+}
+/** Each field of `by` stands beside these ones. */
+export interface ScoreSummary {
+  [field: string]: unknown; count: number; partition: string; rank: number;
+  scores: Record<string, { count: number; mean: number | null; sd: number | null; min: number | null; max: number | null }>;
+}
 type Model = NativePipeline | BrowserNativePipeline;
 type Results = Model | PipelineRuns;
 /** Read the scored rows: the best ones by the validation score (`top`), or those with the values of `filters` (`query`). */
@@ -61,6 +70,10 @@ export function pipelineResults(object: Results, name?: 'top' | 'query', request
 export function pipelineResults(object: Results, name: 'classes'): Promise<Array<string | number>>;
 /** The steps of the final model before its models. A step of the kind `y_transform` is on the target. */
 export function pipelineResults(object: Results, name: 'steps'): Promise<PipelineStep[]>;
+/** Each pair of `rows`, named by filters, on the samples that both predict. `difference` is first minus second. */
+export function pipelineResults(object: Results, name: 'compare', request: { rows: Record<string, string>[]; metric?: string; partition?: string; aggregate?: PipelineAggregate }): Promise<ScoreDifference[]>;
+/** The mean and the spread of the scores of each branch, or of the rows with one value of the fields `by`. */
+export function pipelineResults(object: Results, name: 'summary', request?: { by?: string[]; metrics?: string[]; partition?: string; scope?: 'cv' | 'folds' | 'refit'; filters?: Record<string, string> }): Promise<ScoreSummary[]>;
 export function pipelineResults(object: Results, name: 'best' | 'report' | 'models' | 'notes' | 'validate', request?: ResultRequest): Promise<any>;
 /** The final model of the pipeline that a row names, or one of `runIds`. Without it, the run of the best model. */
 export function pipelineModel<T extends Results>(object: T, row?: string | { run_id?: string; variant_id?: string; model_id?: string; model_name?: string }): Promise<T extends Model ? T : NativePipeline>;
@@ -91,8 +104,9 @@ export function transfer(model: Results | FittedModel | ModelFile, dataset: unkn
 export function trainedOn(model: Model, dataset: unknown): Promise<boolean>;
 /** The columns of each source of `data`, from 0, that hold the bands of a training, in its order. A missing band is refused. */
 export function trainingColumns(data: unknown, trained: unknown, options?: NativePipelineOptions): Promise<number[][]>;
-/** The recipes that the generators of `recipe` stand for, without a run. `start` and `stop` are places from 0, the last one left out. */
-export function expandRecipe(recipe: RecipeStep[], options?: { cli?: string; seed?: number; sample?: number; start?: number; stop?: number }): Promise<{ total_count: number; variants: { value: RecipeStep[] }[]; [name: string]: unknown }>;
+/** The recipes that the generators of `recipe` stand for, without a run. `start` and `stop` are places from 0, the last one left out.
+ * With `changes: true`, `first` has the steps of the first variant in words, and `changes` what each variant changes from it. */
+export function expandRecipe(recipe: RecipeStep[], options?: { cli?: string; seed?: number; sample?: number; start?: number; stop?: number; changes?: boolean }): Promise<{ total_count: number; first?: string[]; variants: { value: RecipeStep[]; changes?: string[] }[]; [name: string]: unknown }>;
 /** The words of the recipe language. */
 export function recipeKeywords(options?: { cli?: string }): Promise<{ name: string; place: string; status: string; text: string }[]>;
 

@@ -170,6 +170,8 @@ test('a run keeps its checkpoint and its workspace, whatever the number of worke
 
 test('a recipe gives its variants, and its language its words', native, async () => {
   assert.deepEqual((await core.expandRecipe(cases.expand)).variants.map(({ value }) => value), wanted.expanded);
+  const told = await core.expandRecipe([{ model: 'ridge', alpha: { _or_: [1, 2] } }], { changes: true });
+  assert.deepEqual([told.first, told.variants[1].changes], [['ridge(alpha=1)'], ['step 1 (ridge): alpha 2, was 1']]);
   const words = (await core.recipeKeywords()).map(({ name }) => name);
   for (const word of ['pipeline', '_or_', 'finetune_params']) assert.ok(words.includes(word));
 });

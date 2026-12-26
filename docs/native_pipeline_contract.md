@@ -652,6 +652,8 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 | `{"name": "top", "n": 5}` | The best rows by the validation score |
 | `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
 | `{"name": "report"}` | The table of the models |
+| `{"name": "compare", "rows": [{"branch_name": "snv"}, {"branch_name": "msc"}]}` | For each pair of rows: their scores on the samples that both predict, `difference` (first minus second), `better`, `n_rows` and `n_units`, the number of independent samples |
+| `{"name": "summary", "by": ["branch_name"], "metrics": ["rmse"]}` | For each group of rows: `count`, `mean`, `sd` (population), `min` and `max` of the scores over the single folds, and its `rank` |
 | `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
 | `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
 | `{"name": "classes"}` | `classes` of the final model, names or numbers, in the order of its probabilities. A regression has none |
@@ -661,7 +663,14 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
 also has `branch_name` (for a branch by metadata, the group), `params` (those of its model, as
 written), `best_params` (those that the search of its fold chose), `preprocessings`, `n_samples` and
-`n_features`, and `query` filters by `branch_name`.
+`n_features`, and `query` filters by `branch_name`. `weights` of a `w_avg` row on the train or the
+test rows gives the part of each fold, from its validation score. The other rows have none: on
+the validation rows, one model predicts each row, so `w_avg` is `avg`.
+
+In `compare`, each of `rows` has the filters of `query` and must name one row. Without `fold_id` it
+is the average over the folds, or the final model when `partition` is `test`. `metric` is the
+selection metric by default. A score on all common samples together can differ from the mean of
+the scores of the folds. The answer has no confidence interval.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
 `rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
