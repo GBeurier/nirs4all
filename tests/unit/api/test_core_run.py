@@ -1,5 +1,7 @@
 """`nirs4all.run` through Core: what the SDK writes for Core, and the refusals that go to the Python engine."""
 
+import json
+
 import numpy as np
 import polars as pl
 import pytest
@@ -120,7 +122,17 @@ def test_a_missing_class_is_not_a_class(missing):
         core_run.target_values(labels, True)
 
 
-def test_a_recipe_with_steps_and_pipeline_is_refused():
-    """One of the two lists ran, and nothing said that the other one did not."""
+@pytest.mark.parametrize("form", ["mapping", "text", "file"])
+def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
+    """A file lost its keys, and a mapping with `random_state` went to the Python engine."""
+    def write(recipe):
+        text = json.dumps(recipe)
+        (tmp_path / "recipe.json").write_text(text)
+        return {"mapping": recipe, "text": text, "file": tmp_path / "recipe.json"}[form]
+
+    steps = [{"class": "sklearn.linear_model.Ridge"}]
+    for given, seed in ((None, 7), (3, 3)):
+        dsl = core_run.recipe_of(write({"random_state": 7, "other": 1, "pipeline": steps}), PythonHost(), random_state=given)["dsl"]
+        assert dsl["root_seed"] == seed and dsl["other"] == 1 and "random_state" not in dsl
     with pytest.raises(ValueError, match="either 'steps' or 'pipeline', not both"):
-        core_run.recipe_of({"steps": [], "pipeline": []}, None)
+        core_run.recipe_of(write({"steps": steps, "pipeline": steps}), PythonHost())

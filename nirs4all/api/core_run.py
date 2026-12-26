@@ -18,6 +18,7 @@ from weakref import WeakValueDictionary
 
 import n4m
 import numpy as np
+import yaml
 from n4m import roles
 from nirs4all_core import NativePipeline, RunResult, native_workspace, run_pipelines
 from nirs4all_core import dataset as io_dataset
@@ -117,11 +118,18 @@ def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | N
     """Write a recipe of the user in the language of DAG-ML."""
     if refit not in (True, False, None):
         raise UnsupportedRecipe("The options of `refit` are not in the recipe language yet.")
+    steps = pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(str(pipeline) if isinstance(pipeline, Path) else pipeline)
+    if isinstance(pipeline, (str, Path)):  # The steps are read, so the file or the text is correct.
+        text = Path(pipeline).read_text(encoding="utf-8") if str(pipeline).lower().endswith((".json", ".yaml", ".yml")) else str(pipeline)
+        try:
+            pipeline = json.loads(text)
+        except ValueError:
+            pipeline = yaml.safe_load(text)
     root = {key: value for key, value in pipeline.items() if key not in ("pipeline", "steps", "name")} if isinstance(pipeline, Mapping) else {}
     if isinstance(pipeline, Mapping) and {"pipeline", "steps"} <= pipeline.keys():
         raise ValueError("A recipe has either 'steps' or 'pipeline', not both: they hold the same list of steps.")
-    seed = root.pop("random_state", None) if random_state is None else random_state
-    steps = pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(str(pipeline) if isinstance(pipeline, Path) else pipeline)
+    written = root.pop("random_state", None)
+    seed = written if random_state is None else random_state
     kept = [step for step in steps if step is not None and not _is_chart(step)]
     if charts and len(kept) < sum(step is not None for step in steps):
         raise UnsupportedRecipe("A step that draws a chart needs `save_charts=False`: Core draws charts from the result.")
