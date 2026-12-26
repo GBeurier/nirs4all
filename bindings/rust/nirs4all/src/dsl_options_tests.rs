@@ -82,9 +82,16 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
         assert!(error.contains(message), "{error}");
     }
     let mut empty = data.clone();
-    empty["dataset"]["metadata"]["batch"][3] = json!(" ");
-    let error = run(recipe(json!({"group_by": "batch"})), &empty).unwrap_err();
-    assert!(error.contains("has no `batch`"), "{error}");
+    for row in [3, 8] {
+        empty["dataset"]["metadata"]["batch"][row] = Value::Null;
+    }
+    let record = run(recipe(json!({"group_by": "batch"})), &empty).unwrap();
+    let warnings = record["training_outcome"]["warnings"].to_string();
+    let empty = "2 of 12 training rows have no label in 'batch'";
+    assert!(warnings.contains(empty), "{warnings}");
+    let fold = &record["training_outcome"]["effective_plan"]["fold_set"]["folds"][0];
+    let trained = fold["train_sample_ids"].as_array().unwrap();
+    assert_eq!(trained.contains(&names[3]), trained.contains(&names[8]));
 }
 
 #[test]
@@ -139,6 +146,42 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     let plain = run(recipe(json!({})), &data).unwrap();
     assert_eq!(oof(&named), oof(&plain));
     assert_eq!(predict(&named), predict(&plain));
+
+    // Positions of the axis in the other unit: the values are those of the same columns.
+    let waves = (0..width).map(|at| 11000.0 + 100.0 * at as f64);
+    let waves = waves.collect::<Vec<_>>();
+    let mut at = |unit: &str, axis: &[f64], grids: &[Value]| {
+        let source = &mut data["dataset"]["sources"][0];
+        source["axis_units"] = json!({"wavelength": unit});
+        source["axis_coordinates"] = json!({"wavelength": axis});
+        let id = "n4m:preprocessing.resampling.resampler";
+        let steps = grids
+            .iter()
+            .map(|params| json!({"class": id, "params": params}));
+        let mut steps = steps.collect::<Vec<_>>();
+        steps.push(json!({"model": {"class": RIDGE}}));
+        run(json!(steps), &data)
+    };
+    let same = |one: &Value, other: &Value| {
+        for (one, other) in oof(one).iter().zip(oof(other)) {
+            for (row, values) in one {
+                assert!((values[0] - other[row][0]).abs() < 1e-8, "{row}");
+            }
+        }
+    };
+    let nm = waves.iter().map(|wave| 1e7 / wave).collect::<Vec<_>>();
+    let grid = json!({"target_wavelengths": [11100.0, 11250.0, 11400.0]});
+    let plain = at("cm-1", &waves, std::slice::from_ref(&grid)).unwrap();
+    let mut in_waves = grid.clone();
+    in_waves["axis_unit"] = json!("cm-1");
+    same(&plain, &at("nm", &nm, &[in_waves]).unwrap());
+    let refused = at("nm", &nm, std::slice::from_ref(&grid)).unwrap_err();
+    assert!(refused.contains("an axis from 909.0909"), "{refused}");
+
+    // A second grid reads the positions of the first one.
+    let ends = json!({"target_wavelengths": [11100.0, 11400.0]});
+    let alone = at("cm-1", &waves, std::slice::from_ref(&ends)).unwrap();
+    same(&alone, &at("cm-1", &waves, &[grid, ends]).unwrap());
 }
 
 #[test]
@@ -185,5 +228,109 @@ fn a_split_reads_the_folds_of_a_file() {
 
     std::fs::write(&path, r#"[{"train": [0, 1, 2], "val": [12]}]"#).unwrap();
     let refused = run(recipe, &data).unwrap_err();
-    assert!(refused.contains("names the training row 12"), "{refused}");
+    assert!(refused.contains("name the training row 12"), "{refused}");
+}
+
+/// Kennard-Stone after a scaling measures the distances on the scaled spectra. The models
+/// still scale with their own training rows.
+#[test]
+fn a_splitter_reads_the_spectra_after_the_steps_before_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = no_labels(data());
+    let width = data["dataset"]["sources"][0]["array"]["shape"][1]
+        .as_u64()
+        .unwrap() as usize;
+    let rows = data["dataset"]["sources"][0]["array"]["values"]
+        .as_array_mut()
+        .unwrap();
+    // One wide column rules the distances of the raw spectra.
+    for row in rows.iter_mut() {
+        row[0] = json!(row[0].as_f64().unwrap() * 1e3);
+    }
+    let mut scaled = data.clone();
+    let rows = scaled["dataset"]["sources"][0]["array"]["values"]
+        .as_array_mut()
+        .unwrap();
+    for column in 0..width {
+        let values = rows.iter().map(|row| row[column].as_f64().unwrap());
+        let values = values.collect::<Vec<_>>();
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let spread = values.iter().map(|x| (x - mean).powi(2)).sum::<f64>();
+        let spread = (spread / values.len() as f64).sqrt();
+        for (row, value) in rows.iter_mut().zip(values) {
+            row[column] = json!((value - mean) / spread);
+        }
+    }
+    let split =
+        json!({"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.3}}});
+    let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 1.0}}});
+    let folds = |record: &Value| {
+        let fold = record["training_outcome"]["effective_plan"]["fold_set"]["folds"][0].clone();
+        let ids = |name: &str| serde_json::from_value::<BTreeSet<String>>(fold[name].clone());
+        (
+            ids("train_sample_ids").unwrap(),
+            ids("validation_sample_ids").unwrap(),
+        )
+    };
+    let record = run(json!([{"class": SCALE}, split, ridge]), &data).unwrap();
+    let by_hand = run(json!([split, ridge]), &scaled).unwrap();
+    assert_eq!(folds(&record), folds(&by_hand));
+    let raw = run(json!([split, {"class": SCALE}, ridge]), &data).unwrap();
+    assert_ne!(folds(&record), folds(&raw));
+    // The scaling of all the rows is for the distances alone.
+    assert_ne!(oof(&record), oof(&by_hand));
+
+    let selector =
+        json!({"class": "n4m:selection.spa", "params": {"procedure": "qr_prefix_mlr", "m_min": 2}});
+    for before in [
+        json!({"branch": [[{"class": SNV}], [{"class": SCALE}]]}),
+        selector,
+    ] {
+        let mut steps = vec![before.clone()];
+        if before.get("branch").is_some() {
+            steps.push(json!({"merge": "features"}));
+        }
+        steps.extend([split.clone(), ridge.clone()]);
+        let refused = run(json!(steps), &data).unwrap_err();
+        assert!(refused.contains("write `split` before"), "{refused}");
+    }
+}
+
+/// Folds that the recipe lists separate the groups: the run obeys them, and says it.
+#[test]
+fn listed_folds_that_separate_groups_run_with_the_numbers() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = no_labels(data());
+    let batch = (0..12).map(|row| if row < 4 { "a" } else { "b" });
+    data["dataset"]["metadata"] = json!({"batch": batch.collect::<Vec<_>>()});
+    let part = |rows: std::ops::Range<usize>| rows.collect::<Vec<_>>();
+    let folds = json!([
+        {"train": part(4..12), "val": part(0..4)},
+        {"train": part(0..6), "val": part(6..12)},
+    ]);
+    let recipe = |split: Value| {
+        let mut split = json!({"split": split});
+        split["group_by"] = json!("batch");
+        json!([split, {"model": {"class": RIDGE}}])
+    };
+    let record = run(recipe(json!({"folds": folds})), &data).unwrap();
+    let told = warnings(&record).join(" ");
+    let expected = "1 of 2 groups of 'batch' are in both the training and the validation part of a fold (1 of 2 folds)";
+    assert!(told.contains(expected), "{told}");
+    let plain = json!([{"split": {"folds": folds}}, {"model": {"class": RIDGE}}]);
+    let plain = run(plain, &data).unwrap();
+    assert_eq!(oof(&record), oof(&plain));
+    assert!(!warnings(&plain).join(" ").contains("groups of"));
+
+    // The scans of one sample are never separated.
+    data["origin_ids"][5] = data["origin_ids"][6].clone();
+    let refused = run(recipe(json!({"folds": folds})), &data).unwrap_err();
+    assert!(
+        refused.contains("leak 1 of 11 samples or groups"),
+        "{refused}"
+    );
 }

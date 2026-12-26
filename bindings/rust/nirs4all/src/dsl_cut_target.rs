@@ -46,6 +46,27 @@ pub(super) fn take_cut(dsl: &mut Value) -> Result<Option<Vec<f64>>, String> {
     Ok(Some(edges))
 }
 
+/// Take the steps that change the unit of the target out of a recipe that learns classes, which
+/// have no unit. A step that makes classes stays: the compiler says what to write for it.
+pub(super) fn take_units(dsl: &mut Value) -> bool {
+    match dsl {
+        Value::Array(steps) => steps
+            .iter_mut()
+            .fold(false, |any, step| take_units(step) | any),
+        Value::Object(step) => match step.get("y_processing") {
+            Some(operator) if operator.to_string().contains("discretizer") => false,
+            Some(_) => {
+                *dsl = Value::Null;
+                true
+            }
+            None => step
+                .values_mut()
+                .fold(false, |any, inner| take_units(inner) | any),
+        },
+        _ => false,
+    }
+}
+
 /// Replace the targets of a dataset record by the number of their interval.
 pub(super) fn cut_targets(record: &mut Value, edges: &[f64]) -> Result<(), String> {
     fn numbers<'a>(cell: &'a mut Value, found: &mut Vec<&'a mut Value>) {

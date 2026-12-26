@@ -1,7 +1,9 @@
-//! A `split` that names a file: IO reads its folds, which are numbers of training rows.
+//! A `split` that lists its folds, or names a file with them that IO reads. The folds are
+//! numbers of training rows.
 use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_crate::materialize::{fold_file_format, parse_fold_file};
+use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -16,23 +18,46 @@ pub(super) fn steps(dsl: &mut Value) -> Option<&mut Vec<Value>> {
     dsl.get_mut("pipeline")?.as_array_mut()
 }
 
-/// The browser has no files: the dataset gives the folds.
+/// The browser has no files: the recipe or the dataset gives the folds.
 #[cfg(target_arch = "wasm32")]
-pub(super) fn take_fold_file(_: &mut Value) -> Result<Option<FileFolds>, String> {
+fn folds_of_file(_: &str) -> Result<Option<FileFolds>, String> {
     Ok(None)
 }
 
-/// Read the fold file of the recipe. An empty step keeps the place of the others.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn take_fold_file(dsl: &mut Value) -> Result<Option<FileFolds>, String> {
+fn folds_of_file(path: &str) -> Result<Option<FileFolds>, String> {
+    let path = Path::new(path);
+    if fold_file_format(path).is_none() {
+        return Ok(None);
+    }
+    let folds = parse_fold_file(path, "auto");
+    folds.map(Some).map_err(|e| e.to_string())
+}
+
+/// One fold of `{"split": {"folds": [...]}}`, as the JSON fold file writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListedFold {
+    train: Vec<i64>,
+    val: Vec<i64>,
+}
+
+/// Take the folds that the recipe declares. An empty step keeps the place of the others.
+pub(super) fn take_folds(dsl: &mut Value) -> Result<Option<FileFolds>, String> {
     for step in steps(dsl).into_iter().flatten() {
-        let Some(path) = step.get("split").and_then(Value::as_str).map(Path::new) else {
-            continue;
+        let split = step.get("split").unwrap_or(&Value::Null);
+        let folds = match (split.as_str(), split.get("folds")) {
+            (Some(path), _) => folds_of_file(path)?,
+            (_, Some(folds)) => {
+                let folds = Vec::<ListedFold>::deserialize(folds);
+                let folds = folds.map_err(|e| format!("the `folds` of `split`: {e}"))?;
+                Some(folds.into_iter().map(|one| (one.train, one.val)).collect())
+            }
+            _ => None,
         };
-        if fold_file_format(path).is_some() {
-            let folds = parse_fold_file(path, "auto").map_err(|e| e.to_string())?;
+        if folds.is_some() {
             *step = Value::Null;
-            return Ok(Some(folds));
+            return Ok(folds);
         }
     }
     Ok(None)
@@ -50,12 +75,12 @@ pub(super) fn take_splitter(dsl: &mut Value) {
     }
 }
 
-/// The folds by sample ID, as a request lists them. A row that does not train, for example
-/// without a target, stays out.
+/// The folds by sample ID, as a request lists them. A row that is not in `trained`, for
+/// example without a target, stays out.
 pub(super) fn named_folds(
     folds: &FileFolds,
     record: &Value,
-    trained: &BTreeSet<&str>,
+    trained: Option<&BTreeSet<&str>>,
 ) -> Result<Value, String> {
     let ids = record["sample_ids"].as_array().into_iter().flatten();
     let parts = record["partitions"]["values"].as_array();
@@ -67,7 +92,7 @@ pub(super) fn named_folds(
             let found = usize::try_from(*number).ok().and_then(|row| rows.get(row));
             found.copied().ok_or_else(|| {
                 format!(
-                    "the fold file names the training row {number}, and the dataset has {} \
+                    "the folds of the recipe name the training row {number}, and the dataset has {} \
                      training rows, counted from 0",
                     rows.len()
                 )
@@ -76,7 +101,7 @@ pub(super) fn named_folds(
         let found = numbers.iter().map(row).collect::<Result<Vec<_>, _>>()?;
         Ok(found
             .into_iter()
-            .filter(|id| trained.contains(id))
+            .filter(|id| trained.is_none_or(|trained| trained.contains(id)))
             .collect())
     };
     let folds = folds.iter().enumerate().map(|(fold, (train, validation))| {

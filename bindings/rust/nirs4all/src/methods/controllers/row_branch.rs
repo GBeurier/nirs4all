@@ -12,11 +12,12 @@
 
 use super::*;
 use dag_ml_core::{
-    BranchViewPlan, GraphSpec, NodeId, SampleId, SampleRelationSet, ROW_MARK_FLAGGED, ROW_MARK_KEPT,
+    BranchViewPlan, CellText, GraphSpec, NodeId, SampleId, SampleRelationSet, ROW_MARK_FLAGGED,
+    ROW_MARK_KEPT,
 };
 
-/// The text of each row, by metadata column.
-pub(super) type RowLabels = BTreeMap<String, BTreeMap<SampleId, String>>;
+/// The text of each row, by metadata column. A row without a value has none.
+pub(super) type RowLabels = BTreeMap<String, BTreeMap<SampleId, Option<String>>>;
 
 /// What a feature set is in a branch that separates the rows.
 pub(super) enum RowUse {
@@ -100,12 +101,14 @@ pub(super) fn row_branches(graph: &GraphSpec) -> Result<BTreeMap<NodeId, RowBran
                     "has no filter that gives the marks {tags:?}"
                 )))
             }
-            ([], Some((column, serde_json::Value::String(value))))
-                if plain && metadata.len() == 1 =>
+            ([], Some((column, value)))
+                if plain
+                    && metadata.len() == 1
+                    && !(value.is_null() || value.is_array() || value.is_object()) =>
             {
                 RowKey::Value {
                     column: column.clone(),
-                    value: value.clone(),
+                    value: value.cell_text().unwrap_or_default(),
                 }
             }
             _ => {
@@ -146,7 +149,7 @@ fn row_labels(
     relations: &[&SampleRelationSet],
 ) -> Result<RowLabels> {
     let mut labels = RowLabels::new();
-    let mut groups = BTreeMap::<&String, BTreeSet<&String>>::new();
+    let mut groups = BTreeMap::<&String, BTreeSet<&str>>::new();
     for branch in branches.values() {
         if let RowKey::Value { column, value } = &branch.key {
             groups.entry(column).or_default().insert(value);
@@ -155,18 +158,18 @@ fn row_labels(
     for (column, groups) in groups {
         let records = relations.iter().flat_map(|set| &set.records);
         if !records.clone().any(|row| row.metadata.contains_key(column)) {
-            let reason = "needs this metadata column, with one text for each row";
+            let reason = "needs this metadata column";
             return Err(invalid_by(column, reason.into()));
         }
         let (mut rows, mut lost) = (BTreeMap::new(), BTreeSet::new());
         for record in records {
             let id = &record.sample_id;
-            let value = record.metadata.get(column).and_then(|cell| cell.as_str());
-            let group = groups.iter().find(|group| Some(group.as_str()) == value);
-            let same = |other: &String| Some(other.as_str()) == value;
-            match (group, value) {
-                (Some(group), _) if rows.get(id).is_none_or(same) => {
-                    rows.insert(id.clone(), group.to_string());
+            let value = record.metadata.get(column).and_then(CellText::cell_text);
+            let value = value.as_deref();
+            let same = |other: &Option<String>| other.as_deref() == value;
+            match (value.is_some_and(|value| groups.contains(value)), value) {
+                (true, _) if rows.get(id).is_none_or(same) => {
+                    rows.insert(id.clone(), value.map(str::to_string));
                 }
                 (_, Some(value)) => drop(lost.insert(format!("`{id}` of `{value}`"))),
                 (_, None) => drop(lost.insert(format!("`{id}` without a value"))),
@@ -175,7 +178,9 @@ fn row_labels(
         if !lost.is_empty() {
             let count = lost.len();
             let shown = lost.into_iter().take(10).collect::<Vec<_>>().join(", ");
-            return Err(invalid_by(column, format!("has no group for {count} row(s): {shown}. The groups of the training rows are {groups:?}")));
+            let known = groups.iter().map(|group| format!("`{group}`"));
+            let known = known.collect::<Vec<_>>().join(", ");
+            return Err(invalid_by(column, format!("has no group for {count} row(s): {shown}. The groups of the training rows are {known}")));
         }
         labels.insert(column.clone(), rows);
     }
@@ -219,7 +224,7 @@ impl SharedState {
                 let labels = self.row_labels.get().and_then(|labels| labels.get(column));
                 let label = labels.and_then(|labels| labels.get(id));
                 let lost = || invalid_by(column, format!("has no relation for the row `{id}`"));
-                Ok(label.ok_or_else(lost)? == value)
+                Ok(label.ok_or_else(lost)?.as_ref() == Some(value))
             }
         };
         let mut views = Vec::with_capacity(3);
@@ -296,6 +301,26 @@ impl SharedState {
     }
 }
 
+impl SharedState {
+    /// Remember a model whose `predict_proba` is no distribution over its classes.
+    pub(super) fn note_left_out(&self, task: &NodeTask, method: &NodeMethod) -> Result<()> {
+        let id = method.method_id.as_str();
+        let name = id.rsplit_once('.').map_or(id, |(_, name)| name);
+        let place = task.fold_id.as_ref().map(|id| {
+            let id = id.as_str();
+            let number = id.strip_prefix("fold:split:campaign:").unwrap_or(id);
+            format!("in fold {number}")
+        });
+        self.left_out
+            .lock()
+            .map_err(|_| lock_poisoned("class probabilities"))?
+            .entry(name.to_string())
+            .or_default()
+            .insert(place.unwrap_or_else(|| "in the final model".into()));
+        Ok(())
+    }
+}
+
 impl FeatureStore {
     /// Give the branches by metadata the relations of every row of the run,
     /// before the first fit or prediction.
@@ -306,9 +331,9 @@ impl FeatureStore {
             let steps = self.0.augmentations.iter();
             for column in steps.filter_map(|step| step.balance.as_ref()) {
                 let records = relations.iter().flat_map(|set| &set.records);
-                let rows = records.filter_map(|row| {
-                    let text = row.metadata.get(column)?.as_str()?;
-                    Some((row.sample_id.clone(), text.to_string()))
+                let rows = records.map(|row| {
+                    let text = row.metadata.get(column).and_then(CellText::cell_text);
+                    (row.sample_id.clone(), text)
                 });
                 labels.insert(column.clone(), rows.collect());
             }
@@ -331,7 +356,14 @@ impl FeatureStore {
         let steps = steps.filter_map(SampleAugmentation::warning);
         let notice = crate::methods::host::host_session();
         let notice = notice.and_then(|session| session.notice());
+        let left_out = self.0.left_out.lock();
+        let left_out = left_out.map_err(|_| lock_poisoned("class probabilities"))?;
+        let left_out = left_out.iter().map(|(name, places)| {
+            let places = places.iter().cloned().collect::<Vec<_>>().join(", ");
+            format!("The class probabilities of {name} are left out: {places}. Its `predict_proba` must give one column for each class of `classes_`, and rows that sum to one. The predicted classes are kept, and an average over the folds counts votes.")
+        });
         let warnings = fits.iter().map(warning).chain(steps).chain(notice);
+        let warnings = warnings.chain(left_out);
         Ok(warnings.collect::<BTreeSet<_>>().into_iter().collect())
     }
 }
@@ -356,7 +388,8 @@ impl MethodsEstimatorController {
         let mut marks = BTreeMap::new();
         let estimator = match task.phase {
             Phase::FitCv | Phase::Refit => {
-                let estimator = method.fit(&context, &features.fit, &features.layout, task)?;
+                let estimator =
+                    method.fit(&context, &features.fit, &features.layout, task.into())?;
                 if task.phase == Phase::Refit && marks_new_rows {
                     artifact = Some(self.refit_artifact(task, &context, &estimator, method)?);
                 }
@@ -369,7 +402,7 @@ impl MethodsEstimatorController {
             phase => return Err(unsupported_phase(task, phase)),
         };
         if let Some(estimator) = &estimator {
-            let mark = |rows: &NumericView| estimator.mask(&context, rows, None);
+            let mark = |rows: &NumericView| estimator.mask(&context, &features.layout, rows, None);
             let fit = match marks_new_rows {
                 true => mark(&features.fit)?,
                 false => self.kept_training_rows(task, method, features, &context, estimator)?,
@@ -540,11 +573,14 @@ mod tests {
         };
         let names = |selector| node(selector).unwrap().len();
         assert_eq!(names(serde_json::json!({"source_ids": ["nir"]})), 0);
-        assert_eq!(names(serde_json::json!({"metadata": {"site": "A"}})), 1);
+        for site in [serde_json::json!("A"), serde_json::json!(1)] {
+            assert_eq!(names(serde_json::json!({"metadata": {"site": site}})), 1);
+        }
         for selector in [
             serde_json::json!({"filter": {"column": "site"}}),
             serde_json::json!({"metadata": {"site": "A", "batch": "B"}}),
-            serde_json::json!({"metadata": {"site": 1}}),
+            serde_json::json!({"metadata": {"site": ["A"]}}),
+            serde_json::json!({"metadata": {"site": null}}),
             serde_json::json!({"metadata": {"site": "A"}, "tags": ["kept"]}),
             serde_json::json!({"metadata": {"site": "A"}, "source_ids": ["nir"]}),
             serde_json::json!({"tags": ["kept"], "filter": {"column": "site"}}),

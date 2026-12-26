@@ -865,7 +865,8 @@ fn listed_folds_that_break_a_rule_are_refused() {
     );
     refused(&folds, &test_row, &named);
 
-    // Rows 0 and 4 share a group, an independent unit or an origin.
+    // Rows 0 and 4 share a group, an independent unit or an origin. Folds that separate a
+    // group run with a warning (`listed_folds_that_separate_groups_run_with_the_numbers`).
     let pairs = |prefix: &str| -> Value {
         (0..12)
             .map(|i| format!("{prefix}{}", if i == 4 { 0 } else { i }))
@@ -880,7 +881,9 @@ fn listed_folds_that_break_a_rule_are_refused() {
     let mut origins = clean.clone();
     origins["origin_ids"] = pairs("o");
     for (data, label) in [(groups, "group"), (units, "unit"), (origins, "origin")] {
-        refused(&folds, &data, "across train/validation");
+        if label != "group" {
+            refused(&folds, &data, "across train/validation");
+        }
         for run in run_listed(&together, &data) {
             assert_eq!(average(&run.unwrap()).0.len(), 8, "{label}");
         }

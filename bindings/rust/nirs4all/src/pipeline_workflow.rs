@@ -18,6 +18,10 @@ pub(crate) mod dsl_repetitions;
 pub(crate) mod dsl_search;
 #[path = "dsl_sources.rs"]
 pub(crate) mod dsl_sources;
+#[path = "dsl_task.rs"]
+mod dsl_task;
+#[path = "dsl_unplaced_rows.rs"]
+mod dsl_unplaced_rows;
 #[path = "pipeline_result.rs"]
 mod pipeline_result;
 #[path = "stack_recipe.rs"]

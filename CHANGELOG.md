@@ -2,6 +2,29 @@
 
 ## [0.11.0] - Unreleased
 
+- The models of a recipe decide its task when the dataset declares none: a regressor learns
+  whole numbers as measured values and a classifier learns them as classes. A declared
+  task wins, and a recipe that contradicts it is refused. In a choice between regressors and
+  classifiers without a declared task, a regressor predicts the nearest class.
+- A splitter that reads the spectra, such as `kennard_stone`, reads them after the steps
+  before it. A splitter of a host that reads them does the same.
+- `{"split": {"folds": [{"train": [...], "val": [...]}]}}` lists the folds in the recipe, as
+  numbers of training rows. Folds that separate the scans of one sample are refused. Folds that separate a group run
+  with a warning that gives the numbers.
+- A metadata cell can be a text, a number, a truth value or null. The training rows that no
+  branch by metadata takes, without a value or of a group without a branch, take no part in
+  the run, and the test rows without a trained group have no prediction. A warning gives the
+  numbers. A prediction for such a row is refused. Rows without a value are one group of
+  `group_by`, with a warning.
+- A step with an `axis_unit` reads the axis of the dataset in that unit, between `nm`, `um` and
+  `cm-1`. A second `resampler` reads the axis that the first one wrote.
+- A filter of a host that judges the spectra alone can choose a branch, and it receives the
+  metadata of the rows when it asks for them. A transformer of Python with
+  `_requires_wavelengths` receives the wavelengths in `nm`.
+- A parameter of Python such as `class_weight={0: 1, 1: 40}` keeps its number keys in the
+  recipe, so its model can be trained again from an archive.
+- The refusal of a parameter of Methods says what it must be, or lists the parameters of the
+  method when the name is unknown.
 - Core describes and draws charts: `observed_predicted`, `residuals`, `top_models`,
   `confusion_matrix`, `score_heatmap`, `score_distribution`, `spectra`, `folds` and `targets`.
   A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can

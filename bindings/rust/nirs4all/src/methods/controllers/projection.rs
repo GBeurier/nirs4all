@@ -200,7 +200,15 @@ impl Layout {
             layout.blocks = None;
             layout.derived_axis = None;
         }
-        if let Some(spec) = axis {
+        let of_source = AxisRef::Source {
+            source: true,
+            unit: None,
+        };
+        let needed = method
+            .inputs
+            .get("axis")
+            .is_some_and(|need| need == "required");
+        if let Some(spec) = axis.or(needed.then_some(&of_source)) {
             if let Some((unit, values)) =
                 crate::n4m_roles::output_axis(estimator, &method.method_id, fit.x.cols)
                     .map_err(invalid)?
@@ -551,6 +559,24 @@ impl Layout {
     }
 }
 
+/// The positions of an axis in another unit: `nm`, `um` or `cm-1`.
+fn in_unit(values: Vec<f64>, from: &str, to: &str) -> Option<Vec<f64>> {
+    let nm = |unit: &str, value: f64| match unit {
+        "nm" => Some(value),
+        "um" => Some(value * 1e3),
+        "cm-1" => Some(1e7 / value),
+        _ => None,
+    };
+    let values = values.into_iter().map(|value| {
+        let value = nm(from, value)?;
+        match to {
+            "um" => Some(value / 1e3),
+            _ => nm(to, value), // The way back from nm is the same.
+        }
+    });
+    values.collect()
+}
+
 fn contiguous(groups: &[i64]) -> Result<Vec<i64>> {
     let mut seen = BTreeSet::new();
     let mut sizes = Vec::new();
@@ -639,6 +665,18 @@ impl Layout {
         Some(y)
     }
 
+    /// The metadata columns that have a cell for each of these rows.
+    pub fn host_metadata<'a>(&'a self, rows: &NumericView) -> BTreeMap<&'a str, Vec<&'a Value>> {
+        let of_rows = |column: &'a BTreeMap<String, Value>| {
+            let values = rows.sample_ids.iter().map(|id| self.get(column, id));
+            values.collect::<Result<Vec<_>>>().ok()
+        };
+        let metadata = self.data.metadata.iter();
+        let metadata =
+            metadata.filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)));
+        metadata.collect()
+    }
+
     /// The rows of a fit or of a split for the host, with what the dataset knows of them.
     /// The host selects; only declared weights are weights.
     pub fn host_rows<'a>(
@@ -657,11 +695,6 @@ impl Layout {
             (None, None) => self.codes(&RowOperand::Relations(true), rows, false).ok(),
         };
         let weights = decl.sample_weight.as_ref();
-        let of_rows = |column: &'a BTreeMap<String, Value>| {
-            let values = rows.sample_ids.iter().map(|id| self.get(column, id));
-            values.collect::<Result<Vec<_>>>().ok()
-        };
-        let metadata = self.data.metadata.iter();
         let whole_axis = AxisRef::Source {
             source: true,
             unit: None,
@@ -676,9 +709,7 @@ impl Layout {
             sample_weight: weights
                 .map(|spec| self.numbers(spec, rows, true))
                 .transpose()?,
-            metadata: metadata
-                .filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)))
-                .collect(),
+            metadata: self.host_metadata(rows),
             axis: axis.ok().map(|(unit, values)| (unit.to_owned(), values)),
         })
     }
@@ -794,17 +825,25 @@ impl Layout {
                         .or_else(|| method.param(key).and_then(|p| p.default.as_ref()))
                         .and_then(Value::as_str)
                 };
-                if from_params("axis_unit")
+                let physical = method.roles.contains(&N4mRole::Augmenter)
+                    && method.inputs["axis"] == "required";
+                let asked = from_params("axis_unit")
                     .or_else(|| from_params("source_unit"))
-                    .is_some_and(|u| u != "unspecified" && u != unit)
-                    || unit.is_empty()
-                    || (method.roles.contains(&N4mRole::Augmenter)
-                        && method.inputs["axis"] == "required"
-                        && unit != "nm")
-                {
-                    return Err(invalid("incompatible axis unit"));
+                    .filter(|asked| *asked != "unspecified")
+                    .or(physical.then_some("nm"));
+                match asked {
+                    Some(asked) if asked != unit => in_unit(values, unit, asked).ok_or_else(|| {
+                        invalid(format!(
+                            "{} reads an axis in {asked}, and the axis of the spectra is in `{unit}`",
+                            method.method_id
+                        ))
+                    }),
+                    _ if unit.is_empty() => Err(invalid(format!(
+                        "{} needs the unit of the axis of the spectra: give it in `axis_units`",
+                        method.method_id
+                    ))),
+                    _ => Ok(values),
                 }
-                Ok(values)
             })
             .transpose()?;
         let target = decl
@@ -915,7 +954,14 @@ impl Layout {
                 )));
             }
         }
-        call(&bound.bind(matrix(&rows.x)?))
+        call(&bound.bind(matrix(&rows.x)?)).map_err(|mut error| {
+            if let (DagMlError::OperatorFailure { message, .. }, Some([first, .., last])) =
+                (&mut error, axis.as_deref())
+            {
+                *message += &format!(". It received an axis from {first} to {last}");
+            }
+            error
+        })
     }
 }
 

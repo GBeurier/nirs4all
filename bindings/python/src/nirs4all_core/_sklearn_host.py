@@ -81,8 +81,11 @@ class SklearnHost:
 
     def _text(self, value: Any) -> Any:
         """A parameter as JSON, which `_read` reads back with the same types, or a TypeError."""
-        if isinstance(value, dict) and not {"class", "tuple"} & value.keys():
-            value = {key: self._text(item) for key, item in value.items()}
+        if isinstance(value, dict) and not {"class", "tuple", "dict"} & value.keys():
+            if not all(isinstance(key, str) for key in value):  # JSON would write the class 0 as "0".
+                value = {"dict": [[self._text(key), self._text(item)] for key, item in value.items()]}
+            else:
+                value = {key: self._text(item) for key, item in value.items()}
         elif type(value) in (list, tuple):
             items = [self._text(item) for item in value]
             value = {"tuple": items} if isinstance(value, tuple) else items
@@ -129,9 +132,14 @@ class SklearnHost:
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
                 y = y.astype(int) if classifies else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
-                fitted.fit(x, *([] if y is None else [y]), **weight)
+                known = {}
+                if getattr(fitted, "_requires_wavelengths", False) and (nm := _wavelengths(rows["axis"])) is not None:
+                    known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
+                fitted.fit(x, *([] if y is None else [y]), **weight, **known)
             elif action == "mask":
-                block = np.asarray(fitted.get_mask(x, *([] if y is None else [y])), dtype=bool)
+                known = {column: np.asarray(cells) for column, cells in rows["metadata"].items()}
+                known = {"metadata": known} if "metadata" in inspect.signature(fitted.get_mask).parameters else {}
+                block = np.asarray(fitted.get_mask(x, *([] if y is None else [y]), **known), dtype=bool)
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
@@ -143,9 +151,14 @@ class SklearnHost:
         return json.dumps({"shape": block.shape, "seeded": seeded}), block.tobytes()
 
     def _keep(self, fitted: Any, seeded: list[str], classifies: bool) -> tuple[str, None]:
+        import numpy as np
+
         handle = next(self._handles)
         self._fitted[handle] = fitted
-        classes = [int(label) for label in fitted.classes_] if classifies else None
+        # A classifier of several targets has a list of classes for each one.
+        known = getattr(fitted, "classes_", None) if classifies else None
+        several = known is None or any(np.ndim(label) for label in known)
+        classes = None if several else [int(label) for label in known]
         return json.dumps({"handle": handle, "classes": classes, "seeded": seeded}), None
 
     def _find(self, name: str) -> Any:
@@ -182,6 +195,8 @@ class SklearnHost:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
             inputs |= {"y": "required"} if role in ("regressor", "classifier") else {}
+            if role == "sample_filter" and (y := inspect.signature(cls.get_mask).parameters.get("y")):
+                inputs["y"] = "required" if y.default is y.empty else "optional"
         # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
         inside = hasattr(found, "get_params") and not isinstance(found, type)
         params = found.get_params() if inside else _defaults(cls)
@@ -198,6 +213,8 @@ class SklearnHost:
         values = {key: self._read(item) for key, item in params.items()}
         if isinstance(found, type):
             own = _defaults(found)
+            # A file has no tuples: `[0, 1]` for a parameter such as `feature_range=(0, 1)` is one.
+            values = {key: tuple(item) if isinstance(item, list) and isinstance(own.get(key), tuple) else item for key, item in values.items()}
             made = found(**{key: item for key, item in values.items() if key in own or "__" not in key})
             values = {key: item for key, item in values.items() if key not in own and "__" in key}
         else:
@@ -227,6 +244,8 @@ class SklearnHost:
             return self._make(item["class"].removeprefix("python:"), item.get("params") or {})
         if item.keys() == {"tuple"}:
             return tuple(self._read(item["tuple"]))
+        if item.keys() == {"dict"} and isinstance(item["dict"], list):
+            return {self._read(key): self._read(value) for key, value in item["dict"]}
         return {key: self._read(value) for key, value in item.items()}
 
 
@@ -263,6 +282,17 @@ def _role(operator: Any) -> str | None:
     cls = operator if isinstance(operator, type) else type(operator)
     known = any(base.__name__ == "ClassifierMixin" for base in cls.__mro__)
     return "classifier" if known or (cls is not operator and is_classifier(operator)) else "regressor"
+
+
+def _wavelengths(axis: tuple[str, list[float]] | None) -> Any:
+    """The positions of the columns in nm, when the spectra have an axis."""
+    import numpy as np
+
+    if axis is None:
+        return None
+    unit, values = axis
+    positions = np.asarray(values, dtype=float)
+    return {"nm": lambda: positions, "um": lambda: positions * 1e3, "cm-1": lambda: 1e7 / positions}.get(unit, lambda: None)()
 
 
 def _defaults(cls: type) -> dict[str, Any]:

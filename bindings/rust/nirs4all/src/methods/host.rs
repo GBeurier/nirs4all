@@ -245,7 +245,10 @@ impl HostSession {
             return format!("this session has no host of its language, only {hosts}");
         }
         let host = self.host(reference).unwrap_or(&self.hosts[0]);
-        format!("the `{}` host does not have it", host.language())
+        format!(
+            "the `{}` host does not have it: check the names of its module and of its class",
+            host.language()
+        )
     }
 
     pub(crate) fn note_seed(&self, seed: ReceivedSeed) {

@@ -1879,7 +1879,8 @@ pub(crate) fn provider_linear_facts(
         .coordinator_relations
         .as_ref()
         .is_some_and(|relations| relations.records.len() != provider.relations().records.len());
-    if !dataset.folds.is_empty() {
+    let of_dataset = !dataset.folds.is_empty() && !provider.renames_folds();
+    if of_dataset {
         // IO fold positions are train-relative in the row order of the dataset.
         // Check them against the declared observation IDs, through the relations.
         if mixed && input_sample_ids.is_none() {
@@ -1931,7 +1932,9 @@ pub(crate) fn provider_linear_facts(
     }
     let (mut declared_folds, declared_fold_ids) =
         provider.listed_folds(input_sample_ids.as_deref());
-    declared_folds.extend(dataset.folds.iter().cloned());
+    if of_dataset {
+        declared_folds.extend(dataset.folds.iter().cloned());
+    }
     Ok(NativeLinearPipelineFacts {
         envelope: provider.external_envelope().clone(),
         relations: provider.relations().clone(),

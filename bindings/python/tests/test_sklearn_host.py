@@ -244,6 +244,14 @@ def test_a_number_keeps_its_type():
     assert len(generated.outcome["oof_averages"]) >= 1
 
 
+def test_a_dictionary_keeps_the_type_of_its_keys():
+    host = SklearnHost()
+    recipe = host.recipe([{"model": LogisticRegression(class_weight={0: 1.0, 1: 40.0})}])
+    params = recipe[0]["model"]["params"]
+    assert params == {"class_weight": {"dict": [[0, 1.0], [1, 40.0]]}}
+    assert SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight == {0: 1.0, 1: 40.0}
+
+
 def test_a_search_replaces_a_parameter_without_default():
     space = {"engine": "n4m", "n_trials": 3, "seed": 3, "model_params": {"max_depth": {"type": "int", "low": 1, "high": 4}}}
     result = run_pipeline(RECORD, pipeline=[{"model": DecisionTreeRegressor(random_state=1), "finetune_params": space}], host=SklearnHost())

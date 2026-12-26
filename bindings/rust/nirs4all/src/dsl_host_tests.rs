@@ -52,7 +52,7 @@ fn operator(name: &str) -> Option<Value> {
         "lib.Shift" => ("augmenter", json!([]), json!({"y": "optional"})),
         "lib.Root" => ("transformer", json!([]), json!({})),
         "lib.Low" => ("sample_filter", json!([]), json!({})),
-        "lib.LowTarget" => ("sample_filter", json!([]), json!({"y": "optional"})),
+        "lib.LowTarget" => ("sample_filter", json!([]), json!({"y": "required"})),
         "lib.Line" | "lib.Noise" | "lib.Broken" => (
             "regressor",
             json!([]),
