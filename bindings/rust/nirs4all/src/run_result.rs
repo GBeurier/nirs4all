@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::FINAL_MODEL_OF_FOLD;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
+    branch_name, joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
     PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
     GROUP_MODELS_METADATA_KEY, UNPREDICTED_ROWS,
@@ -38,13 +38,16 @@ pub(crate) struct RunFacts<'a> {
     pub task_type: &'a str,
     /// The graph of every variant; the outcome keeps the selected one.
     pub graph: &'a GraphSpec,
-    /// Every row of the dataset, in its order.
+    /// The names of all the rows of the dataset, in its order. A run can leave rows out, and
+    /// `sample_indices` of the results count them.
+    pub sample_ids: Vec<&'a str>,
+    /// The rows that the run reads, in the order of the dataset.
     pub rows: &'a SampleRelationSet,
     pub feature_count: usize,
     /// The refits of the other pipelines: those of `top_k`, and the best variant of each other
     /// model that the recipe writes.
     pub others: &'a [TrainingOutcome],
-    /// The metadata columns of the dataset, with one value for each row.
+    /// The metadata columns of the dataset, with one value for each of `rows`.
     pub metadata: &'a Value,
     /// The class names of each target by class number, empty when the numbers are the classes.
     pub class_names: Vec<&'a [String]>,
@@ -347,19 +350,6 @@ pub(crate) fn widths(widths: Vec<crate::methods::ModelWidth>) -> Value {
     found
 }
 
-/// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
-/// of a generator is no branch.
-pub(crate) fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
-    let group = metadata.get("dsl_branch_selector");
-    let group = group.and_then(|selector| selector["metadata"].as_object());
-    let group = group.filter(|columns| columns.len() == 1);
-    let group = group.and_then(|columns| columns.values().next().filter(|name| name.is_string()));
-    let choice = metadata.get("dsl_generator_choice");
-    let branch = metadata.get("dsl_branch");
-    let named = group.or(branch.filter(|name| Some(*name) != choice));
-    named.cloned().unwrap_or_default()
-}
-
 /// The name of a merge that ends a recipe: `mean of PLS, Ridge`, or `Ridge by site` for one
 /// model for each group of a metadata column.
 fn join_name(node: &NodeSpec, models: &[String]) -> String {
@@ -426,7 +416,7 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         }
         model["steps"] = steps.filter_map(operator).collect();
         model["preprocessings"] = json!(text);
-        model["branch"] = own.map_or(Value::Null, |own| branch_name(&own.metadata));
+        model["branch"] = json!(own.and_then(|own| branch_name(&own.metadata)));
         // The model of a group trains and is exported with those of the other groups.
         let joins = |node: &&NodeSpec| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY);
         let after = graph.edges.iter().filter(|e| e.source.node_id == *node);
@@ -490,8 +480,8 @@ pub(crate) fn run_results(
     let classes = classification
         .then(|| Classes::of(&reports, &arrays))
         .flatten();
-    let positions = facts.rows.records.iter().zip(0_i64..);
-    let positions: BTreeMap<_, _> = positions.map(|(r, i)| (r.sample_id.as_str(), i)).collect();
+    let positions = facts.sample_ids.iter().copied().zip(0_i64..);
+    let positions = positions.collect::<BTreeMap<_, _>>();
     let metadata = &outcome.effective_plan.campaign.metadata;
     let random_state = metadata.get(RANDOM_STATE).unwrap_or(&Value::Null);
     let seed = &random_state["seed"];
@@ -603,10 +593,24 @@ pub(crate) fn run_results(
     }
     let scores = serde_json::to_value(&score_set).map_err(|e| e.to_string())?;
     let masked = rows.iter().any(|row| row.y_true_mask.is_some());
+    let read = facts.rows.records.iter().enumerate();
+    let read = read.map(|(at, row)| (row.sample_id.as_str(), at));
+    let read = read.collect::<BTreeMap<_, _>>();
+    // The place in `rows` of each row of the dataset.
+    let places = facts.sample_ids.iter().map(|id| read.get(id).copied());
+    let places = places.collect::<Vec<_>>();
     let column = |value: fn(&dag_ml_core::SampleRelation) -> Option<String>| {
-        let values = facts.rows.records.iter().map(value).collect::<Vec<_>>();
+        let values = places.iter().map(|at| value(&facts.rows.records[(*at)?]));
+        let values = values.collect::<Vec<_>>();
         values.iter().any(Option::is_some).then_some(values)
     };
+    let columns = facts.metadata.as_object().map(|columns| {
+        let columns = columns.iter().map(|(name, cells)| {
+            let cells = places.iter().map(|at| at.map(|at| cells[at].clone()));
+            (name, cells.collect::<Vec<_>>())
+        });
+        columns.collect::<BTreeMap<_, _>>()
+    });
     let trained = std::iter::once(outcome).chain(facts.others);
     let warnings = trained.clone().flat_map(|member| &member.warnings);
     let warnings = warnings.filter(|text| !notices.contains(text));
@@ -631,7 +635,7 @@ pub(crate) fn run_results(
                 "group": column(|row| row.group_id.as_ref().map(ToString::to_string)),
                 "repetition": column(|row| row.origin_sample_id.as_ref()
                     .filter(|origin| **origin != row.sample_id).map(ToString::to_string)),
-                "metadata": facts.metadata,
+                "metadata": columns,
             },
         },
     });

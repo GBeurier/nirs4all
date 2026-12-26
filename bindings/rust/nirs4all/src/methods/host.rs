@@ -515,6 +515,7 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
         crate::methods::NEAREST_CLASS,
         dag_ml_core::COMBINED_FILTERS_PARAM,
         dag_ml_core::SPLIT_STEPS_PARAM,
+        dag_ml_core::GROUP_VALUES_PARAM,
         dag_ml_core::FILL_MISSING_PARAM,
     ] {
         params.remove(reserved);

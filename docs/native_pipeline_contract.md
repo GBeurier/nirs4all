@@ -49,6 +49,9 @@ Core adds these rules:
   `test_size: 0.25` on 12 batches holds out 3 batches. The rows of a partition without a
   value in the column are one group, and a warning gives their number. `groups` names the
   groups of the dataset.
+- `group_features` beside `group_by` changes the spectrum of a group: `mean`, `median` or
+  `first`, its first row. `group_target` is `mean`, `mode` (the most frequent value) or `first`.
+  Example: `{"split": ..., "group_by": "batch", "group_features": "median"}`.
 - Without `group_by`, a splitter that reads groups receives those of the dataset. One that
   reads none, such as `KFold`, shares out the rows, and a warning says that the groups are not
   used. The scans of one sample still stay in one part.
@@ -149,9 +152,11 @@ Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B 
 - An operator of a host library, such as a scikit-learn transformer, learns from the
   original rows of the fit and then changes a copy of them, once for each number of copy.
 - Refused before any fit: `balance: y` with several targets, a balance column without a text for
-  each row, a mixing augmenter such as Mixup beside another one or with `balance`, a filter
-  after the copies, and a branch, a list of views or a model for each group after the copies.
-  Write the step after the merge.
+  each row, a mixing augmenter such as Mixup beside another one or with `balance`, and `exclude`
+  or a branch by filter, tag or metadata after a mixing augmenter: a mix follows neither of its
+  two rows.
+- After the other augmenters, `exclude`, `tag` and a branch by filter judge the original rows.
+  A copy is removed with its row, and goes to the branch or to the group of its row.
 - In `steps`, an augmenter with an `augmentation_policy` keeps its rule: one copy of each
   row, with one draw for all of them. Several of them can follow each other.
 
@@ -164,7 +169,7 @@ copies in `copy_of`, beside `origin_ids`, with `null` for the measured rows:
 
 A copy is a training row with the target, the origin and the fold of its row. It trains in each fit that
 its row trains, and nothing else reads it: no fold, splitter, filter, score or search. A filter
-that removes a row removes its copies. A branch by filter, tag or metadata refuses copies.
+that removes a row removes its copies. In a branch by filter, tag or metadata, a copy goes with its row.
 
 ### Search pipelines and parameters
 
@@ -566,7 +571,9 @@ A second model can learn what the first one misses. The step is the last of the 
 The prediction is `base + lam * gate * learner`, with `lam` 1 by default.
 
 - The learner fits the target minus the prediction of the base. Two inner folds give
-  these predictions, so no row is predicted by a base that was fitted on it.
+  these predictions, so no row is predicted by a base that was fitted on it. On few rows, a
+  model of such a fold can have too few of them: `inner_cv` beside the steps makes more folds.
+- After `merge: all`, both models read the features and the predictions of the branches.
 - `gate: auto`, the default, computes the weight of the learner between 0 and 1 from
   out-of-fold corrections. With `gate: false` the weight is 1, and a number is taken
   as it is. `execution_bundle.metadata.residual_gates` lists the automatic weights.
@@ -638,6 +645,7 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 | `{"name": "report"}` | The table of the models |
 | `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
 | `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
+| `{"name": "classes"}` | `classes` of the final model, names or numbers, in the order of its probabilities. A regression has none |
 | `{"name": "notes"}` | `warnings`, `notices` and `failed`, of the runs and of the request |
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
@@ -796,6 +804,12 @@ names one source instead.
 | --- | --- |
 | `error` | Default. The run stops, and names the source and its samples |
 | `zero_with_indicator` | A step learns from the samples that have the source. A missing row gives zeros after the steps of its source. Each source gets one more column, `presence`, with 1 or 0, which goes to the model with the others |
+
+A model of one source below a stack learns from the samples that have it. Its prediction for the
+others is 0, beside one more column of 1 or 0 that the final model reads: `{"branch": {"by_source":
+true, "missing_source_policy": "zero_with_indicator", "steps": [...]}}`, then `{"merge":
+"predictions"}` and the final model. All the models below such a stack read one source each. A mean
+of the models needs every source.
 
 The setting holds for all the sources of the recipe, also when no training sample lacks one,
 since a later prediction may have a sample without it. A warning counts the samples without

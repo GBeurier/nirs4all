@@ -6,6 +6,7 @@ import warnings
 from collections.abc import Callable, Mapping
 from enum import Enum
 from importlib import import_module
+from numbers import Integral, Real
 from typing import Any
 
 #: The keys that hold steps. The other lists hold operators of one step, as `concat_transform`.
@@ -145,16 +146,23 @@ def _search(options: Any) -> Any:
     """The options of a search, with its ranges written as objects."""
     if not isinstance(options, Mapping):
         return options
-    read = {"model_params": _ranges, "space": _ranges, "train_params": _settings}
+    read = {"model_params": _space, "space": _space, "train_params": _settings}
     return {key: read[key](item) if key in read else item for key, item in options.items()}
+
+
+#: The keys of a dictionary that describes the values of one parameter. Another one holds parameters.
+_VALUES = {"type", "min", "low", "choices", "values", "options"}
+
+
+def _space(params: Any) -> Any:
+    return {name: _ranges(item) for name, item in params.items()} if isinstance(params, Mapping) else params
 
 
 def _settings(params: Any) -> Any:
     """The training parameters of the trials. A dictionary reaches the model as written, and it is no search space."""
     if not isinstance(params, Mapping):
         return params
-    ranges = {"type", "min", "low", "choices", "values", "options"}
-    return {name: _as_written(item) if isinstance(item, Mapping) and not ranges & item.keys() else _ranges(item) for name, item in params.items()}
+    return {name: _as_written(item) if isinstance(item, Mapping) and not _VALUES & item.keys() else _ranges(item) for name, item in params.items()}
 
 
 def _as_written(value: Any) -> Any:
@@ -168,13 +176,15 @@ def _as_written(value: Any) -> Any:
 
 
 def _ranges(values: Any) -> Any:
-    """A tuple of two numbers is a range, and JSON has lists only. A dictionary with other keys than names is one value."""
+    """The values of one parameter. A tuple of two numbers is a range, and JSON has lists only. A dictionary with other keys than names is one value."""
     if isinstance(values, Mapping) and not all(isinstance(key, str) for key in values):
         return {"dict": [[key, item] for key, item in values.items()]}
+    if isinstance(values, Mapping) and _VALUES & values.keys():  # Its choices are values, and only the length of a tuple can be a range.
+        return {key: _ranges(item) if key == "length" else item for key, item in values.items()}
     if isinstance(values, Mapping):
-        return {key: _ranges(item) for key, item in values.items()}
-    if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
-        return {"type": "int" if all(type(item) is int for item in values) else "float", "low": values[0], "high": values[1]}
+        return _space(values)
+    if isinstance(values, tuple) and len(values) == 2 and all(isinstance(item, Real) and not isinstance(item, bool) for item in values):
+        return {"type": "int" if all(isinstance(item, Integral) for item in values) else "float", "low": values[0], "high": values[1]}
     return values
 
 

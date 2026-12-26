@@ -373,10 +373,13 @@ impl Layout {
         );
     }
 
+    /// The row that a copy of a training row comes from. A mix of two rows has none.
+    pub(super) fn copied_row(&self, id: &SampleId) -> Option<&str> {
+        self.parents.get(id.as_str()).map(String::as_str)
+    }
+
     fn key<'a>(&'a self, id: &'a SampleId) -> &'a str {
-        self.parents
-            .get(id.as_str())
-            .map_or(id.as_str(), String::as_str)
+        self.copied_row(id).unwrap_or(id.as_str())
     }
 
     fn get<'a, T>(&self, table: &'a BTreeMap<String, T>, id: &SampleId) -> Result<&'a T> {

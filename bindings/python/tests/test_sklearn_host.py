@@ -213,6 +213,24 @@ def test_a_class_of_n4m_is_written_by_its_name():
         write_recipe([type("Local", (), {"__module__": "n4m.somewhere"})], refuse)
 
 
+def test_a_tuple_of_two_numbers_is_a_range_and_the_choices_of_a_search_are_values():
+    def written(values):
+        recipe = [{"model": "n4m:models.pls", "finetune_params": {"model_params": {"choices": values, "inner": {"k": values}}}}]
+        params = write_recipe(recipe, None)[0]["finetune_params"]["model_params"]
+        assert params["choices"] == params["inner"]["k"]
+        return json.loads(json.dumps(params["choices"]))
+
+    whole = {"type": "int", "low": 1, "high": 6}
+    assert written((1, 6)) == written((np.int64(1), np.int64(6))) == whole
+    assert written((np.float64(0.5), 2)) == {"type": "float", "low": 0.5, "high": 2}
+    assert written(("int", 1, 6)) == ["int", 1, 6]
+    assert written([1, 6]) == [1, 6]
+    assert written((True, False)) == [True, False]
+    assert written({"type": "categorical", "choices": (1, 6)}) == {"type": "categorical", "choices": [1, 6]}
+    tuples = {"type": "sorted_tuple", "low": 0.0, "high": 1.0}
+    assert written({**tuples, "length": (2, 4)}) == {**tuples, "length": {"type": "int", "low": 2, "high": 4}}
+
+
 def test_a_classifier_gives_its_probabilities():
     result = run_pipeline(CLASSES, [RandomForestClassifier(n_estimators=5, random_state=1)], host=SklearnHost())
     y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]

@@ -625,14 +625,18 @@ fn check_augmentations(
             }
             _ => {}
         }
-        let mut next = vec![&node.id];
+        let mixes = catalog.method(node.params["method_id"].as_str().unwrap_or_default())?;
+        let mut next = Vec::from_iter(mixes.makes_targets().then_some(&node.id));
         while let Some(id) = next.pop() {
             let edges = graph.edges.iter().filter(|edge| &edge.source.node_id == id);
             next.extend(edges.map(|edge| &edge.target.node_id));
             let node = graph.nodes.iter().find(|node| &node.id == id);
-            if node.is_some_and(|node| node.metadata.contains_key("dsl_branch_view_plan")) {
+            let separates = |node: &dag_ml_core::NodeSpec| {
+                node.kind == NodeKind::Exclude || node.metadata.contains_key("dsl_branch_view_plan")
+            };
+            if node.is_some_and(separates) {
                 return Err(RunError::unsupported(refused(
-                    "copies cannot go through a branch by filter, tag or metadata; write the step after the merge",
+                    "a mix of two rows follows neither of them in `exclude` or in a branch by filter, tag or metadata; write the augmentation after them",
                 )));
             }
         }
@@ -669,6 +673,7 @@ fn data_facts(
         source_ids: vec![facts.source_id.clone()],
         joined_sources: Vec::new(),
         presence_columns: false,
+        absent_samples: BTreeMap::new(),
         copied_rows: false,
         repetition_step: None,
         targets: facts
@@ -1130,7 +1135,7 @@ fn fit_dsl_fields(
         let provider = provider
             .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
             .with_test_rows(&unplaced.test)?
-            .with_sources(&features.columns);
+            .with_sources(&features.columns, &features.absent);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
@@ -1149,6 +1154,9 @@ fn fit_dsl_fields(
         }
         data.copied_rows = !provider.operands.copies.is_empty();
         data.presence_columns = features.columns.iter().any(|source| source.presence);
+        if data.presence_columns && !data.joined_sources.is_empty() {
+            data.absent_samples = provider.absent_training_samples();
+        }
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
         // A fit without folds has cut its rows already.
@@ -1443,12 +1451,23 @@ fn fit_dsl_fields(
     let class_names = class_names.into_iter().flatten();
     let class_names = class_names.map(|name| provider.categories(name).unwrap_or_default());
     notices.extend(crate::run_options::checkpoint_notice());
+    let named = written["dataset"]["sample_ids"].as_array();
+    let named = named
+        .filter(|_| repetitions.is_none())
+        .into_iter()
+        .flatten();
+    let mut sample_ids = named.filter_map(Value::as_str).collect::<Vec<_>>();
+    if sample_ids.is_empty() {
+        let rows = provider.dataset_rows().records.iter();
+        sample_ids.extend(rows.map(|row| row.sample_id.as_str()));
+    }
     let mut results = crate::run_result::run_results(
         &training,
         &crate::run_result::RunFacts {
             dataset: &dataset.name,
             task_type: &dataset.task_type,
             graph: &request.graph,
+            sample_ids,
             rows: provider.dataset_rows(),
             metadata: &features.dataset["dataset"]["metadata"],
             feature_count: provider.feature_count(),

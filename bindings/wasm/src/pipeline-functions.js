@@ -57,7 +57,7 @@ const shaped = (row) => {
 };
 
 /** Read the scored rows of a run or of several: `top`, `best`, `query`, `report`, `models`,
- * `notes` or `validate`. */
+ * `notes`, `validate` or `classes` (those of the final model, in the order of its probabilities). */
 export async function pipelineResults(object, name = 'top', request = {}) {
   const asked = { ...request, name };
   if (typeof asked.group_by === 'string') asked.group_by = [asked.group_by];
@@ -65,6 +65,7 @@ export async function pipelineResults(object, name = 'top', request = {}) {
   const { text } = await ask('results-read', { model: object.toNativeJSON(), request: json(asked) }, settings(object), { of: object });
   const { rows } = JSON.parse(text);
   if (name === 'best') return Object.fromEntries(Object.entries(rows[0]).map(([part, row]) => [part, shaped(row)]));
+  if (name === 'classes') return rows[0].classes;
   if (name === 'notes' || name === 'validate') return rows[0];
   if (name === 'models') return rows.map((entry) => ({ ...entry, cv_entry: shaped(entry.cv_entry), final_entry: shaped(entry.final_entry) }));
   return rows.map(shaped);

@@ -15,9 +15,4 @@ recipe:
   candidates:
     - {alpha: 1.0}
 expect:
-  outcome:
-    refused:
-      default: "Array scalar incompatible with dtype"
-      python: "values must contain numbers for dtype float64"
-      node: "Numeric dtype mismatch"
-      browser: "Numeric dtype mismatch"
+  outcome: {refused: "1 of 6 rows have missing values (1 cells), and the step `preprocessing.scaling.standard_scale` needs a number in every cell"}

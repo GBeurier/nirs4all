@@ -86,14 +86,8 @@ class NativePipeline:
     def classes(self) -> list[Any]:
         """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression,
         and one list for each target when there are several."""
-        package = self._record["package"] or {}
-        for output in package.get("output_bindings", [])[-1:]:
-            named = output["class_labels"]
-            numbers = package["template"]["campaign"]["metadata"].get("class_values", [[] for _ in named])
-            whole = [[int(number) if float(number).is_integer() else number for number in values] for values in numbers]
-            classes = [list(names) or values for names, values in zip(named, whole, strict=True)]
-            return classes[0] if len(classes) == 1 else classes
-        return []
+        request = {"model": self._record, "request": {"name": "classes"}}
+        return list(_invoke(self._cli, "results-read", request)["rows"][0]["classes"])
 
     @property
     def refits(self) -> list[NativePipeline]:
