@@ -35,7 +35,7 @@ def robustness(model: Workflow | CalibratedWorkflow | str | Path, x: Any, y: Any
 
 def _audit(calibration: Any, slice_by: Any, training_ids: Any) -> dict[str, Any]:
     audit = {"slice_by": [slice_by] if isinstance(slice_by, str) else list(slice_by),
-             "training_ids": _column(training_ids if training_ids is not None else [])}
+             "training_ids": _column(training_ids)}
     if isinstance(calibration, dict) and "dataset" in calibration:
         options = dict(calibration)
         data, partition = dataset(options.pop("dataset")).to_dict(), options.pop("partition", None)
@@ -46,7 +46,7 @@ def _audit(calibration: Any, slice_by: Any, training_ids: Any) -> dict[str, Any]
 def pipeline_robustness(model: NativePipeline | RunResult | str | Path, data: Any, scenarios: Any, *,
                         mode: str = "clean_frozen", partition: str | None = None, slice_by: Any = (),
                         calibration: dict[str, Any] | None = None, training: Any = None, sources: Any = None,
-                        training_ids: Any = (), operands: dict[str, Any] | None = None, host: Any = None,
+                        training_ids: Any = None, operands: dict[str, Any] | None = None, host: Any = None,
                         methods_library_path: str | Path | None = None,
                         cli: str | Path | None = None) -> dict[str, Any]:
     """Errors of the model of a recipe run on a labelled dataset, as it is and after each scenario.
@@ -83,14 +83,15 @@ def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = No
 
 def robustness_report(data: Any, reference: dict[str, Any], scenarios: Any, *, mode: str = "clean_frozen",
                       partition: str | None = None, slice_by: Any = (), calibration: dict[str, Any] | None = None,
-                      training_ids: Any = (), methods_library_path: str | Path | None = None,
+                      training_ids: Any = None, methods_library_path: str | Path | None = None,
                       cli: str | Path | None = None) -> dict[str, Any]:
     """The report of ``pipeline_robustness`` from the predictions of a model outside a recipe.
 
     ``reference`` and each of ``scenarios`` are ``{"scenario": ..., "points": {"sample_ids": ...,
     "values": ...}, "calibration": ...}``, where ``calibration`` holds the points of the
     calibration rows. A classifier gives one probability per class, and ``classes`` in its points.
-    Predict the datasets of ``change_spectra``.
+    Predict the datasets of ``change_spectra``. ``training_ids`` are the samples of the model: without
+    them, ``trained_samples`` is None and ``training_overlap`` is ``"not checked"``.
     """
     request = _audit(calibration, slice_by, training_ids) | {
         "dataset": dataset(data).to_dict(), "partition": partition, "mode": mode,

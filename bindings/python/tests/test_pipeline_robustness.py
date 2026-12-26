@@ -127,6 +127,9 @@ def test_predictions_of_an_outside_model_have_the_same_report(cohorts, mode):
         for left, right in zip(one["conformal"]["results"], two["conformal"]["results"]):
             assert left["n_covered_units"] == right["n_covered_units"]
             np.testing.assert_allclose(left["row_metrics"]["mean_width"], right["row_metrics"]["mean_width"], rtol=1e-9)
+    # Nobody knows which samples trained the model: the report says it, and does not count zero.
+    unknown = core.robustness_report(record("n", *new), case(), [], calibration=calibration)["reference"]
+    assert unknown["trained_samples"] is None and unknown["conformal"]["training_overlap"] == "not checked"
 
 
 @pytest.mark.parametrize("classifier", [LogisticRegression(), RidgeClassifier()])

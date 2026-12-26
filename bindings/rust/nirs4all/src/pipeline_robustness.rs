@@ -229,9 +229,9 @@ struct Audit {
     calibration: Option<Cohort>,
     /// A calibration that exists already, for `clean_frozen`.
     calibrated: Option<Value>,
-    /// Samples that trained the model, when the model does not say it.
-    #[serde(default)]
-    training_ids: BTreeSet<String>,
+    /// Samples that trained the model, when it does not say it. Without them nobody can check
+    /// whether the model has seen the rows, and the report says so.
+    training_ids: Option<BTreeSet<String>>,
 }
 
 /// The predictions of a model for the rows of a dataset, which is given beside them.
@@ -262,7 +262,7 @@ impl Audit {
     fn calibrate(
         &self,
         predicted: Option<Predicted>,
-        known: &BTreeSet<String>,
+        known: Option<&BTreeSet<String>>,
     ) -> Result<Option<PredictionCalibration>, String> {
         let (Some(cohort), Some((points, record))) = (&self.calibration, predicted) else {
             let stored = self.calibrated.clone();
@@ -271,11 +271,10 @@ impl Audit {
         let mut options = cohort.options.clone();
         let part = cohort.partition.as_deref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
-        let known = known.iter().cloned();
-        options
-            .training_ids
-            .get_or_insert_with(BTreeSet::new)
-            .extend(known);
+        if let Some(known) = known {
+            let all = options.training_ids.get_or_insert_with(BTreeSet::new);
+            all.extend(known.iter().cloned());
+        }
         calibrate_predictions(&rows, &options).map(Some)
     }
 
@@ -284,7 +283,7 @@ impl Audit {
         &self,
         (points, record): &Predicted,
         calibration: Option<&PredictionCalibration>,
-        known: &BTreeSet<String>,
+        known: Option<&BTreeSet<String>>,
         shifted: bool,
     ) -> Result<Value, String> {
         let mut options = calibration.map_or_else(no_intervals, |c| c.options.clone());
@@ -333,7 +332,8 @@ impl Audit {
             .iter()
             .flatten()
             .collect::<BTreeSet<_>>();
-        result["trained_samples"] = json!(names.iter().filter(|id| known.contains(**id)).count());
+        let trained = known.map(|known| names.iter().filter(|id| known.contains(**id)).count());
+        result["trained_samples"] = json!(trained);
         Ok(result)
     }
 
@@ -487,7 +487,7 @@ pub fn robustness_pipeline(
         Ok::<_, String>(
             known
                 .into_iter()
-                .chain(audit.training_ids.clone())
+                .chain(audit.training_ids.iter().flatten().cloned())
                 .collect::<BTreeSet<_>>(),
         )
     };
@@ -496,9 +496,9 @@ pub fn robustness_pipeline(
     let rows = cohort
         .map(|dataset| predict(model, dataset, "calibration"))
         .transpose()?;
-    let calibration = audit.calibrate(rows, &trained)?;
+    let calibration = audit.calibrate(rows, Some(&trained))?;
     let clean = predict(model, &audit.dataset, "reference")?;
-    let reference = audit.read(&clean, calibration.as_ref(), &trained, false)?;
+    let reference = audit.read(&clean, calibration.as_ref(), Some(&trained), false)?;
     let mut results = Vec::new();
     for (at, scenario) in request.scenarios.iter().enumerate() {
         let recalibrated = cohort.filter(|_| audit.mode != Mode::CleanFrozen);
@@ -525,7 +525,7 @@ pub fn robustness_pipeline(
         let own = match recalibrated {
             Some(_) => {
                 let rows = predict(model, &changed[1], &format!("calibration:{at}"))?;
-                audit.calibrate(Some(rows), &known)?
+                audit.calibrate(Some(rows), Some(&known))?
             }
             None => None,
         };
@@ -534,7 +534,7 @@ pub fn robustness_pipeline(
         let mut result = audit.read(
             &rows,
             own.as_ref().or(calibration.as_ref().filter(|_| !refit)),
-            &known,
+            Some(&known),
             shifted,
         )?;
         result["scenario"] = json!(scenario);
@@ -570,7 +570,7 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
     if audit.mode == Mode::StructuralRefit {
         return Err("structural_refit needs a model trained by run_pipeline, whose recipe can be fitted again".into());
     }
-    let known = &audit.training_ids;
+    let known = audit.training_ids.as_ref();
     let evaluated = io::normalize_dataset(&audit.dataset)?;
     let cohort = audit.calibration.as_ref();
     let cohort = cohort

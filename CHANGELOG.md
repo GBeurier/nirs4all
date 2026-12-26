@@ -87,7 +87,8 @@
   then calibrated (`structural_refit`). It accepts the operators of Methods and of a host. The
   report has the metrics of Methods, the coverage and width of the intervals, and the same for
   each value of the metadata columns in `slice_by`. A model outside a recipe has the same report
-  with `change_spectra` and `robustness_report`, without `structural_refit`.
+  with `change_spectra` and `robustness_report`, without `structural_refit`. Without `training_ids`, that
+  report says that nobody could check whether the model has seen the rows.
 - A calibration unit can have rows in several groups, such as a plot measured in two seasons.
   It has one score in each group, and the coverage is promised in each group alone; a warning
   says so. `apply_calibration` counts such a unit once in each group, and gives the coverage of
