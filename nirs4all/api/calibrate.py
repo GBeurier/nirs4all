@@ -10,8 +10,9 @@ from typing import Any, cast
 
 import numpy as np
 
-from nirs4all.api._model_rows import LabelledRows, comparable, labelled_rows, named_rows, names, predictor, training_samples
+from nirs4all.api._model_rows import LabelledRows, comparable, core_run_of, labelled_rows, metadata_column, named_rows, names, predictor, training_samples, training_units
 from nirs4all.api.result import PredictResult, _matching_sample_ids, _prediction_row_ids
+from nirs4all.hosts import PythonHost
 from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 
 
@@ -72,15 +73,19 @@ def calibrate(
     """
     import nirs4all_core as core
 
-    if isinstance(model, (core.RunResult, core.NativePipeline)):
-        if training_ids is not None:
-            raise ValueError("a result of nirs4all_core.run_pipeline knows its training samples: omit training_ids")
-        if not (isinstance(data, Mapping) and "schema" in data):
-            rows = named_rows(data, selector)
-            data, unit = rows.record(), unit if unit is not None else rows.unit
-        return _calibrated(
-            core.calibrate_pipeline, model, data, coverages=coverages, unit=unit, group_by=names(group_by), multi_target_policy=multi_target_policy,
-            small_sample_policy=small_sample_policy, training_unit_ids=training_unit_ids, archive=archive)
+    if (run := core_run_of(model)) is not None:
+        known_rows = named_rows(run, data, selector)
+        if known_rows is not None:
+            if training_ids is not None:
+                raise ValueError("a run of Core knows its training samples: omit training_ids")
+            if isinstance(known_rows, LabelledRows):
+                data, unit = known_rows.record(), unit if unit is not None else known_rows.unit
+                if training_unit_ids is None:
+                    training_unit_ids = training_units(known_rows, known_rows.trained, unit)
+            return _calibrated(
+                core.calibrate_pipeline, run if archive is None else model, data, host=PythonHost(), coverages=coverages, unit=unit,
+                group_by=names(group_by), multi_target_policy=multi_target_policy, small_sample_policy=small_sample_policy,
+                training_unit_ids=training_unit_ids, archive=archive)
     rows = labelled_rows(data, selector)
     points = predictor(model, workspace_path)(rows, rows.X)
     if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "biuf":
@@ -89,12 +94,12 @@ def calibrate(
     rows.read_numbers()
     unit = unit if unit is not None else rows.unit
     known = training_ids if training_ids is not None else comparable(training_samples(model, workspace_path), rows)
-    if known is not None and training_unit_ids is None and unit is not None and rows.spectro is not None:
-        training_unit_ids = _units_of(rows.spectro, set(known), unit)
+    if training_unit_ids is None:
+        training_unit_ids = training_units(rows, None if known is None else set(known), unit)
     return _calibrated(
         core.calibrate_predictions, rows.y, points.y_pred, rows.sample_ids, coverages=coverages, multi_target_policy=multi_target_policy,
-        small_sample_policy=small_sample_policy, unit=unit, unit_ids=None if unit is None else _column(rows, unit),
-        group_by=names(group_by), groups={name: _column(rows, name) for name in names(group_by)},
+        small_sample_policy=small_sample_policy, unit=unit, unit_ids=None if unit is None else metadata_column(rows, unit),
+        group_by=names(group_by), groups={name: metadata_column(rows, name) for name in names(group_by)},
         training_ids=None if known is None else sorted(known), training_unit_ids=training_unit_ids,
         model=None if archive is None else model, archive=archive)
 
@@ -107,18 +112,6 @@ def _calibrated(function: Any, *args: Any, **options: Any) -> dict[str, Any]:
     for entry in caught:
         warnings.warn(entry.message, UserWarning, stacklevel=3)
     return calibration
-
-
-def _column(rows: LabelledRows, name: str) -> list[Any]:
-    if name not in rows.metadata:
-        raise ValueError(f"the rows have no metadata column {name!r}. Their columns are: {', '.join(rows.metadata) or 'none'}")
-    return rows.metadata[name]
-
-
-def _units_of(spectro: Any, known: set[str], unit: str) -> list[Any]:
-    """The units of the training samples that are in the dataset of the calibration rows."""
-    rows = labelled_rows(spectro)
-    return sorted({str(value) for sample, value in zip(rows.sample_ids, _column(rows, unit), strict=True) if sample in known})
 
 
 def predict_calibrated(

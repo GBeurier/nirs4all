@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from nirs4all.api._model_rows import LabelledRows, comparable, labelled_rows, named_rows, names, predictor, training_samples
+from nirs4all.api._model_rows import LabelledRows, comparable, core_run_of, labelled_rows, named_rows, names, predictor, training_samples, training_units
 from nirs4all.api.result import PredictResult, _prediction_row_ids, load_workspace_predict_result
+from nirs4all.hosts import PythonHost
 from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 
 if TYPE_CHECKING:
@@ -67,19 +68,19 @@ def robustness(
     cohort = options.pop("data") if options is not None and "data" in options else None
     if options is not None and cohort is None and "calibrators" not in options:
         raise ValueError("calibration needs `data`, the labelled rows to calibrate with, or a calibration of nirs4all.calibrate")
-    if isinstance(model, (core.RunResult, core.NativePipeline)):
-        if cohort is not None and not (isinstance(cohort, Mapping) and "schema" in cohort):
-            cohort = named_rows(cohort)
-            _default_unit(cast(dict[str, Any], options), cohort)
-            cohort = cohort.record()
-
-        def record(rows: Any, chosen: Mapping[str, Any] | None = None) -> Any:
-            return rows if isinstance(rows, Mapping) and "schema" in rows else named_rows(rows, chosen).record()
-
-        return cast(dict[str, Any], core.pipeline_robustness(
-            model, record(data, selector), scenarios, mode=mode, slice_by=slice_by,
-            calibration=options if cohort is None else {**cast(dict[str, Any], options), "dataset": cohort},
-            training=None if training is None else record(training), training_ids=training_ids))
+    if (run := core_run_of(model)) is not None:
+        rows, held_out, again = [None if part is None else named_rows(run, part, chosen) for part, chosen in ((data, selector), (cohort, None), (training, None))]
+        if all(part is None or known is not None for part, known in ((data, rows), (cohort, held_out), (training, again))):
+            if isinstance(held_out, LabelledRows):
+                chosen_options = cast(dict[str, Any], options)
+                _default_unit(chosen_options, held_out)
+                chosen_options.setdefault("training_unit_ids", training_units(held_out, held_out.trained, chosen_options.get("unit")))
+            given = [part.record() if isinstance(part, LabelledRows) else part for part in (rows, held_out, again)]
+            return cast(dict[str, Any], core.pipeline_robustness(
+                run, given[0], scenarios, host=PythonHost(), mode=mode, slice_by=slice_by, training=given[2], training_ids=training_ids,
+                calibration=options if cohort is None else {**cast(dict[str, Any], options), "dataset": given[1]}))
+        if mode == "structural_refit":
+            raise ValueError("structural_refit compares the samples of its rows: name them, with sample_ids or dataset.set_identity_columns(sample_id=...), here and in the run")
     if training is not None or mode == "structural_refit":
         raise ValueError("structural_refit fits a recipe again: give the result of nirs4all_core.run_pipeline, not a model without its recipe")
     ask = predictor(model, workspace_path)

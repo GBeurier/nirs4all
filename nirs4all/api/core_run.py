@@ -14,7 +14,7 @@ import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from weakref import WeakValueDictionary
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 import n4m
 import numpy as np
@@ -40,8 +40,12 @@ RESERVED = {
     "sample_id", "observation_id", "origin_id", "input_origin_id", "group_id", "independent_unit_id", "repetition_id",
     "partition", "fold_id",
 }
+#: The name of a row that the user gave no name.
+GENERATED = "s{}"
 #: The runs of this process that somebody still holds, by the `run_id` of their rows.
 RUNS: WeakValueDictionary[str, NativePipeline] = WeakValueDictionary()
+#: The content of the dataset that trained each of these runs.
+CONTENTS: WeakKeyDictionary[NativePipeline, str] = WeakKeyDictionary()
 
 
 def methods_library() -> str:
@@ -78,23 +82,29 @@ def run_on_core(
         search = Tuning(pipelines[0], datasets[0], tuning)
         pipelines = [search.steps]
     host = PythonHost()
+    contents: list[str] = []
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit, charts=charts) for pipeline in pipelines]
     if search is not None:
         recipes[0] |= host.recipe({"tuning": search.options()})
         records = [search.record()]
     else:
         text = json.dumps(recipes)
-        records = [{"dataset": record_of(one, text)} for data in datasets for one in _each(data)]
+        sources = [materialized(one) for data in datasets for one in _each(data)]
+        records = [{"dataset": record_of(source, text)} for source in sources]
+        contents = [source.content_hash() for source in sources]
     for position, record in enumerate(records):  # The results name a dataset, so two datasets have two names.
         inner = record["dataset"]["dataset"]
         if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
             inner["name"] += f"_{position + 1}"
     runs = run_pipelines(records, recipes, host=host, methods_library_path=methods_library())
-    for run in runs:
+    for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
         manifest = run._record["results"]["manifest"]
         RUNS[manifest["run_id"]] = run
-        for found in manifest["run"]["searches"] if search is not None else []:
-            search.rename(found)
+        if contents:
+            CONTENTS[run] = contents[position // len(recipes)]
+        if search is not None:
+            for found in manifest["run"]["searches"]:
+                search.rename(found)
     result = RunResult(runs)
     for warning in result.warnings:
         warnings.warn(warning, UserWarning, stacklevel=2)
@@ -133,8 +143,8 @@ def _is_chart(step: Any) -> bool:
     return any(isinstance(key, str) and CHART.match(key) for key in keys)
 
 
-def record_of(data: Any, recipe: str) -> dict[str, Any]:
-    """Write a dataset of the user as the record of IO. `recipe` is the text of the recipes that read it."""
+def materialized(data: Any) -> SpectroDataset:
+    """Read a dataset of the user."""
     from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 
     if not isinstance(data, (str, Path, Mapping, tuple, np.ndarray, SpectroDataset, DatasetConfigs)):
@@ -142,6 +152,37 @@ def record_of(data: Any, recipe: str) -> dict[str, Any]:
     data = _materialize_dataset(str(data) if isinstance(data, Path) else data)
     if type(data) is not SpectroDataset or data.features_sources() != 1:
         raise UnsupportedRecipe("Core does not take several sources from Python yet.")
+    return data
+
+
+def names_in(run: NativePipeline, data: SpectroDataset) -> dict[int, str] | None:
+    """The name that `run` has for each sample of `data`, or None when nobody can know them.
+
+    A name of the user is the same sample in every dataset. A run without names numbered its rows, so
+    it knows the rows of a dataset with the same content only.
+    """
+    samples = data._partition_samples()
+    parts = sorted(part for part, ids in samples.items() if len(ids))
+    numbers = np.concatenate([samples[part] for part in parts])
+    order = np.argsort(numbers)
+    generated = [GENERATED.format(row) for row in range(len(order))]
+    if training_samples(run) <= set(generated):
+        names = generated if CONTENTS.get(run) == data.content_hash() else None
+    else:
+        names, _ = _sample_ids(data, _metadata([data.metadata({"partition": part}) for part in parts], order), len(order), "")
+        names = None if names == generated else names
+    return None if names is None else {int(number): name for number, name in zip(numbers[order], names, strict=True)}
+
+
+def training_samples(run: NativePipeline) -> set[str]:
+    """The names of the samples that trained or chose the model of a run."""
+    entries = run._record["training_outcome"]["training_influence"]["entries"]
+    return {name for entry in entries for name in entry["physical_sample_ids"]}
+
+
+def record_of(data: Any, recipe: str) -> dict[str, Any]:
+    """Write a dataset of the user as the record of IO. `recipe` is the text of the recipes that read it."""
+    data = materialized(data)
     if data.aggregate or data.num_folds:
         raise UnsupportedRecipe("The aggregation and the folds of a dataset do not reach Core yet.")
     if len(data.features_processings(0)) > 1:
@@ -227,7 +268,7 @@ def _metadata(tables: list[DataFrame], order: np.ndarray) -> dict[str, list[str 
 
 def _sample_ids(data: SpectroDataset, columns: dict[str, list[str | None]], rows: int, recipe: str) -> tuple[list[str], dict[str, list[str | None]]]:
     """The names of the samples: those of the user when they are unique, else their numbers."""
-    ids = [f"s{row}" for row in range(rows)]
+    ids = [GENERATED.format(row) for row in range(rows)]
     for name in (data.identity_columns.get("observation_id"), data.identity_columns.get("sample_id"), "sample_id"):
         values = columns.get(name or "", [])
         if values and None not in values and len(set(values)) == rows:

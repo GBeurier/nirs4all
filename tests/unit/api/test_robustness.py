@@ -108,8 +108,9 @@ def test_a_result_of_core_is_fitted_again(data):
     result = core.run_pipeline(labelled_rows(training).record(), [{"model": Ridge()}], host=core.SklearnHost())
     scale = {"kind": "spectral_scale", "severity": 0.3}
     report = nirs4all.robustness(result, new, scenarios=[scale], mode="structural_refit", training=training)
-    with pytest.raises(ValueError, match="name the samples of these rows"):
-        nirs4all.robustness(result, new[:2])
+    assert nirs4all.robustness(result, new[:2])["reference"]["trained_samples"] is None
+    with pytest.raises(ValueError, match="structural_refit compares the samples of its rows: name them"):
+        nirs4all.robustness(result, new[:2], mode="structural_refit", training=training)
     again = Ridge().fit(1.3 * X[:40], y[:40])
     assert score(report["reference"]) == pytest.approx(rmse(y[40:], Ridge().fit(X[:40], y[:40]).predict(X[40:])))
     assert score(report["scenarios"][0]) == pytest.approx(rmse(y[40:], again.predict(1.3 * X[40:])))

@@ -6,33 +6,69 @@ A model of Core is the result of `nirs4all.run`, a row of this result, or its `.
 from __future__ import annotations
 
 import json
-import tempfile
 from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import uuid4
 
 import numpy as np
-from nirs4all_core import NativePipeline, RunResult, open_n4a_file, retrain_n4a_native
+from nirs4all_core import NativePipeline, RunResult, open_n4a_file, predict_n4a_native, retrain_n4a_native
+from nirs4all_core import dataset as io_dataset
 
 from nirs4all.hosts import PythonHost
 
-from .core_run import RUNS, methods_library, record_of
+from .core_run import CONTENTS, RUNS, materialized, methods_library, record_of
 from .result import PredictResult
 
 #: The member that only the archive of a recipe run has.
 RECIPE = "recipe.json"
 
 
-def core_model(source: Any) -> NativePipeline | None:
+class TransferredModel:
+    """A model that a transfer fitted once, without folds and scores. Its archive is all that it has."""
+
+    def __init__(self, archive: bytes) -> None:
+        self._archive = archive
+
+    def __enter__(self) -> TransferredModel:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Nothing to free: `retrain` gives this model or a `RunResult`, and both take `with`."""
+
+    def export(self, path: str | Path) -> Path:
+        """Write the `.n4a` file of the model. As every export of Core, it replaces no file."""
+        with Path(path).open("xb") as file:
+            file.write(self._archive)
+        return Path(path)
+
+    def predict(self, x: Any, *, sample_ids: Any = None) -> dict[str, Any]:
+        """The answer of Core for new rows, as `RunResult.predict` gives it."""
+        ids = [f"predict:{row}" for row in range(len(x))] if sample_ids is None else [str(name) for name in sample_ids]
+        record = io_dataset({"spectra": x}, sample_ids=ids, partitions=["predict"] * len(ids), representations={"spectra": "tabular_numeric"})
+        given = predict_n4a_native(
+            self._archive, record=json.dumps(record.to_dict()).encode(), entrypoint="predict-external", require_training_schema=False, source_id="spectra",
+            partition="predict", request_id="request:predict", run_id=f"run:predict:{uuid4().hex}", host=PythonHost(), **_runtime(),
+        )
+        (output,) = given["replay"]["outputs"]
+        block = output["prediction"]
+        order = {name: row for row, name in enumerate(block["sample_ids"])}
+        values = [block["values"][order[name]] for name in ids]
+        return {"outputs": [{"predictions": [{**block, "sample_ids": ids, "values": values}]}], "class_labels": given["class_labels"]}
+
+
+def core_model(source: Any) -> NativePipeline | TransferredModel | None:
     """The model of Core that `source` names, or None when another part of the SDK made it."""
+    if isinstance(source, TransferredModel):
+        return source
     if isinstance(source, RunResult):
         return source.pipeline
     if isinstance(source, Mapping) and {"run_id", "variant_id", "refit_context"} <= source.keys():
         return _model_of_row(source)
-    if isinstance(source, (str, Path)) and Path(source).suffix == ".n4a" and Path(source).is_file() and _is_recipe_run(Path(source)):
-        return NativePipeline.load(source, methods_library_path=methods_library(), host=PythonHost())
+    if isinstance(source, (str, Path)) and Path(source).suffix == ".n4a" and Path(source).is_file():
+        return _model_of_file(Path(source))
     return None
 
 
@@ -46,15 +82,25 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline | None:
     return run
 
 
-def _is_recipe_run(path: Path) -> bool:
+def _model_of_file(path: Path) -> NativePipeline | TransferredModel | None:
     try:
         with open_n4a_file(path) as file:
-            return any(member["path"] == RECIPE for member in json.loads(file.manifest_bytes())["members"])
+            manifest = json.loads(file.manifest_bytes())
     except ValueError:  # Not a container of this version: its reader says so.
-        return False
+        return None
+    if not any(member["path"] == RECIPE for member in manifest["members"]):
+        return None
+    if not any(artifact["kind"] == "score" for artifact in manifest["artifacts"]):
+        return TransferredModel(path.read_bytes())
+    return NativePipeline.load(path, methods_library_path=methods_library(), host=PythonHost())
 
 
-def predict(model: NativePipeline, data: Any, options: Mapping[str, Any]) -> PredictResult:
+def _runtime() -> dict[str, Any]:
+    library = methods_library()
+    return {"methods_library_path": library, "methods_library_sha256": sha256(Path(library).read_bytes()).hexdigest()}
+
+
+def predict(model: NativePipeline | TransferredModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     _refuse(options)
     rows, names = _rows(data)
@@ -91,36 +137,36 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     return rows[None, :] if rows.ndim == 1 else rows, names
 
 
-def retrain(model: NativePipeline, data: Any, options: Mapping[str, Any], *, mode: str, new_model: Any = None) -> RunResult | NativePipeline:
+def retrain(model: NativePipeline | TransferredModel, data: Any, options: Mapping[str, Any], *, mode: str, new_model: Any = None) -> RunResult | TransferredModel:
     """Fit the recipe of a model on new data (`full`), or its last model only (`transfer`).
 
     A full training has folds and scores, and gives a `RunResult`. A transfer is one fit on all the rows, without
     scores, and gives the model.
     """
     _refuse(options)
-    host = PythonHost()
-    record = record_of(data, "")
-    if mode == "full":
-        if new_model is not None:
-            raise ValueError("`new_model` needs `mode='transfer'`: a full training fits the recipe as it is.")
+    source = materialized(data)
+    record = record_of(source, "")
+    if mode not in ("full", "transfer"):
+        raise ValueError(f"mode='{mode}' is not available. Use 'full', or 'transfer' to keep the fitted steps before the model.")
+    if mode == "full" and new_model is not None:
+        raise ValueError("`new_model` needs `mode='transfer'`: a full training fits the recipe as it is.")
+    if mode == "full" and isinstance(model, NativePipeline):
         again = model.retrain(record)
         RUNS[again._record["results"]["manifest"]["run_id"]] = again
+        CONTENTS[again] = source.content_hash()
         return RunResult(again)
-    if mode != "transfer":
-        raise ValueError(f"mode='{mode}' is not available. Use 'full', or 'transfer' to keep the fitted steps before the model.")
-    library = methods_library()
-    with tempfile.TemporaryDirectory(prefix="nirs4all-transfer-") as folder:
-        source, target = Path(folder) / "source.n4a", Path(folder) / "model.n4a"
-        model.export(source)
-        name = uuid4().hex
-        made = retrain_n4a_native(
-            source.read_bytes(), record=json.dumps(record).encode(), methods_library_path=library,
-            methods_library_sha256=sha256(Path(library).read_bytes()).hexdigest(), run_id=f"run:transfer:{name}",
-            container_id=f"archive:{name}", host=host, mode=mode,
-            new_model=None if new_model is None else new_model if isinstance(new_model, Mapping) else {"model": new_model},
-        )
-        target.write_bytes(made["archive_bytes"])
-        return NativePipeline.load(target, methods_library_path=library, host=host)
+    name = uuid4().hex
+    made = retrain_n4a_native(
+        _archive(model), record=json.dumps(record).encode(), run_id=f"run:retrain:{name}", container_id=f"archive:{name}",
+        embed_training_record=False, host=PythonHost(), mode=mode,
+        new_model=new_model if new_model is None or isinstance(new_model, Mapping) else {"model": new_model}, **_runtime(),
+    )
+    return TransferredModel(made["archive_bytes"])
+
+
+def _archive(model: NativePipeline | TransferredModel) -> bytes:
+    with TemporaryDirectory(prefix="nirs4all-model-") as folder:
+        return model.export(Path(folder) / "model.n4a").read_bytes()
 
 
 def _refuse(options: Mapping[str, Any]) -> None:

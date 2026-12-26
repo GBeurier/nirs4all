@@ -127,8 +127,8 @@ def test_a_result_of_core_is_calibrated_by_core(data):
     training = {"X": X[:30], "y": y[:30], "sample_ids": [f"t{at}" for at in range(30)]}
     result = core.run_pipeline(labelled_rows(training).record(), [{"model": Ridge()}], host=core.SklearnHost())
     for unnamed, selector in (((X[30:60], y[30:60]), None), (spectro(X, y, {"test": 90}), {"partition": "test"})):
-        with pytest.raises(ValueError, match="name the samples of these rows"):
-            nirs4all.calibrate(result, unnamed, selector=selector)
+        with pytest.warns(UserWarning, match="nobody could check"):
+            assert nirs4all.calibrate(result, unnamed, selector=selector, coverages=0.8)["training_overlap"] == "not checked"
     calibration = nirs4all.calibrate(result, (X[30:60], y[30:60], [f"cal{at}" for at in range(30)]), coverages=0.8)
     model = Ridge().fit(X[:30], y[:30])
     prediction = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)

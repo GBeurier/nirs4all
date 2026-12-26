@@ -218,7 +218,7 @@ def predict(
         options = {key: value for key, value in runner_kwargs.items() if key not in ("engine", "allow_fallback", "plots_visible", "methods_library_path")}
         if "sample_ids" in options:
             data = {"X": data, "sample_ids": options.pop("sample_ids")}
-        options |= {"chain_id": chain_id, "output": output, "all_predictions": all_predictions, "session": session, "coverage": coverage, "save_to_workspace": save_to_workspace}
+        options |= {"chain_id": chain_id, "output": output, "all_predictions": all_predictions, "session": session, "save_to_workspace": save_to_workspace}
         return predict_on_core(fitted, data, options)
 
     requested_engine = runner_kwargs.pop("engine", None)

@@ -22,6 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The rows have `dataset`, `variant_id` and `model_id`. They have no
     `chain_id` and no `branch_name`.
   - A recipe without a splitter has a validation score, from two folds.
+  - `tuning` is the search of Core. `searches` of the result gives its trials,
+    and `tuning_best_params` the chosen values under the names that you wrote.
+    `score_data` is one validation fold, and the final model learns from its
+    rows too. The rows of `winner` are test rows, scored by Core. `storage` is
+    a folder, and `study_name` the file of the trials in it.
+  - `exclude` judges the spectra as the steps before it left them, also after
+    `feature_augmentation`, `concat_transform`, a choice of transforms and in
+    a search. The Python engine judged the original spectra there, with a
+    warning.
+  - `nirs4all.calibrate` warns when the calibration rows trained the model of
+    the result. `nirs4all.explain` does not read this result yet.
+  - `nirs4all.predict` and `nirs4all.retrain` take this result, the row of its
+    final model, or the `.n4a` file of its `export`. A transfer gives a model
+    without scores, which `predict` takes and `export` writes.
 - `nirs4all.hosts.PythonHost` gives each operator to the Python library that
   runs it: PyTorch, TensorFlow, JAX, AutoGluon, then scikit-learn. A network is a factory
   with the decorator `framework`, or an object of its library.
@@ -1428,9 +1442,9 @@ refused now get a message that says what to write instead.
 - **The samples of the model are checked.** `training_overlap` says how many
   calibration samples trained or chose the model, and the guarantee is
   `invalidated` when there are some. When the names cannot be compared, for
-  example for rows without names, it says `not checked`, with a warning.
-  A result of `nirs4all_core.run_pipeline` knows its samples, and asks for the
-  names of your rows.
+  example for a run on rows without names and another dataset, it says
+  `not checked`, with a warning. Give the names in a `sample_id` column of the
+  metadata.
 - Sets of classes for a classifier: `nirs4all_core.calibrate_predictions` with
   `classes=`.
 - `predict(coverage=...)` and `predict(model, {"y_pred": ...})` are removed:

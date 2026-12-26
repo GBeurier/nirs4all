@@ -79,8 +79,9 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | `load_workspace_calibrated_predict_result(...)` | `predict_calibrated(load_workspace_calibrated_result("ws", "a"), y_pred, ids)` |
 | `TuningCalibration(coverage=0.9)`, `result.calibrated` | `TuningCalibration(coverages=0.9)`, `result.prediction`, and `result.calibration` for the record |
 
-The model must not have seen the calibration samples. A result of a run knows its samples. For an estimator or a file,
-give `training_ids`, or the calibration says `not checked`. Calibrations saved by 1.10 are not read: make them again.
+The model must not have seen the calibration samples. A result of a run and its `.n4a` file know their samples. They compare
+names: give them in a `sample_id` column of the metadata, for the run and for the calibration rows. For an estimator, give
+`training_ids`. Without names, the calibration says `not checked`, except for rows of the dataset of the run itself. Calibrations saved by 1.10 are not read: make them again.
 
 ### Robustness reports
 

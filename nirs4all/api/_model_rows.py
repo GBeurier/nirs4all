@@ -9,8 +9,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+import nirs4all_core as core
 import numpy as np
+from nirs4all_core import NativePipeline
 
+from nirs4all.api import core_run
+from nirs4all.api.core_model import TransferredModel, core_model
 from nirs4all.api.result import PredictResult, RunResult, _matching_sample_ids, _prediction_row_ids
 from nirs4all.data.bands import matrix_bands
 from nirs4all.data.config import DatasetConfigs
@@ -30,6 +34,8 @@ class LabelledRows:
     selector: dict[str, Any] = field(default_factory=dict)
     unit: str | None = None
     """The column that names the physical sample of each row, when the dataset declares repeated scans."""
+    trained: set[str] | None = None
+    """The samples of ``spectro`` that trained a run of Core, or None when some of them are not in this dataset."""
     named: bool = True
     """False when the names are only row numbers, which say nothing about the samples of another set."""
 
@@ -42,7 +48,9 @@ class LabelledRows:
         """The same rows as a public dataset record, which Core reads."""
         from nirs4all_io.public_dataset import dataset
 
-        rows = [f"row{at}" for at in range(len(self.sample_ids))] if len(set(self.sample_ids)) < len(self.sample_ids) else self.sample_ids
+        rows = self.sample_ids
+        if len(set(rows)) < len(rows):
+            rows = [f"row{at}" for at in range(len(rows))]
         made = dataset({"spectra": self.X}, sample_ids=rows, origin_ids=self.sample_ids, y=self.y, metadata=self.metadata or None)
         return cast(dict[str, Any], made.to_dict())
 
@@ -90,13 +98,57 @@ def _column_of(y: np.ndarray) -> np.ndarray:
     return y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y
 
 
-def named_rows(data: Any, selector: Mapping[str, Any] | None = None) -> LabelledRows:
-    """Rows for a model of ``nirs4all_core.run_pipeline``, which knows its training samples by name."""
-    rows = labelled_rows(data, selector)
-    if not rows.named or any(_GENERATED.match(name) for name in rows.sample_ids):
-        raise ValueError("name the samples of these rows, with sample_ids or dataset.set_identity_columns(sample_id=...): "
-                         "Core compares these names with those of the samples that trained the model")
+def _is_record(data: Any) -> bool:
+    """A public dataset record holds the names that its author gave."""
+    return isinstance(data, Mapping) and "schema" in data
+
+
+def core_run_of(model: Any) -> NativePipeline | None:
+    """The run of Core that made this model, which knows its training samples. A result, its rows and its file name it."""
+    run = model if isinstance(model, NativePipeline) else core_model(model)
+    return run if isinstance(run, NativePipeline) else None
+
+
+def named_rows(run: NativePipeline, data: Any, selector: Mapping[str, Any] | None = None) -> LabelledRows | Mapping[str, Any] | None:
+    """Rows under the names that a run of Core has for its samples, or None when these names cannot be compared.
+
+    A run on rows without names numbers them. Such numbers mean something for the same dataset only.
+    """
+    if _is_record(data):
+        return cast(Mapping[str, Any], data)
+    rows, trained = labelled_rows(data, selector), core_run.training_samples(run)
+    if rows.spectro is None:
+        return rows if rows.named and not all(_NUMBERED.fullmatch(name) for name in trained) else None
+    spectro = rows.spectro
+    known = core_run.names_in(run, spectro)
+    if known is None:
+        return None
+
+    def of_the_run(selector: dict[str, Any]) -> list[str]:
+        pairs = zip(spectro.index_column("sample", selector), spectro.index_column("origin", selector), strict=True)
+        return [known[sample] for sample, origin in pairs if sample == origin]
+
+    if trained <= set(known.values()):
+        rows.trained = {name for name, own in zip(labelled_rows(spectro).sample_ids, of_the_run({}), strict=True) if own in trained}
+    rows.sample_ids = of_the_run(rows.selector)
     return rows
+
+
+def training_units(rows: LabelledRows, trained: set[str] | None, unit: str | None) -> list[str] | None:
+    """The units of the training samples that are in the dataset of these rows, or None when nobody can know them."""
+    if unit is None or trained is None or rows.spectro is None:
+        return None
+    whole = labelled_rows(rows.spectro)
+    if not trained <= set(whole.sample_ids):
+        return None
+    return sorted({str(value) for sample, value in zip(whole.sample_ids, metadata_column(whole, unit), strict=True) if sample in trained})
+
+
+def metadata_column(rows: LabelledRows, name: str) -> list[Any]:
+    """A metadata column of the rows."""
+    if name not in rows.metadata:
+        raise ValueError(f"the rows have no metadata column {name!r}. Their columns are: {', '.join(rows.metadata) or 'none'}")
+    return rows.metadata[name]
 
 
 def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[[LabelledRows, np.ndarray], PredictResult]:
@@ -104,7 +156,9 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
 
     The matrix can differ from the spectra of its rows: these give the names and the wavelengths.
     """
-    if hasattr(model, "predict") and not isinstance(model, RunResult):
+    if isinstance(model, NativePipeline):
+        model = core.RunResult(model)
+    if hasattr(model, "predict") and not isinstance(model, (RunResult, core.RunResult, TransferredModel)):
         from nirs4all.pipeline.dagml.pipeline_objective import _predict_with_optional_identity
 
         def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:
@@ -126,6 +180,8 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
     return replay
 
 
+#: The names that a run of Core gives to rows without a name.
+_NUMBERED = re.compile(core_run.GENERATED.format(r"\d+"))
 _GENERATED = re.compile(r"(?:n4a\.)?[0-9a-f]{64}(?=\.s\d+$)")
 
 
