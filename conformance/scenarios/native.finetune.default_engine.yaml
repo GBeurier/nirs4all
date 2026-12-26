@@ -1,0 +1,36 @@
+schema: nirs4all.test-scenario.v0
+id: native.finetune.default_engine
+title: "`finetune_params` without `engine`, with the short form of a range, gives the same choices in every language"
+families: [T04, T05]
+origin:
+  kind: new
+  ref: "scikit-learn: every number of components on every inner fold"
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - model: {class: "n4m:models.pls.pls_regression", params: {solver: nipals, scale_x: true, scale_y: true}}
+      finetune_params:
+        sampler: grid
+        model_params: {n_components: [int, 1, 7]}
+# The choices of native.finetune.declared_folds, whose anchor holds the scores of the seven values.
+expect:
+  outcome: run
+  anchor: anchors/native.finetune.declared_folds.json
+  fold_searches: {atol: 1.0e-10}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
+hosts:
+  browser:
+    pending: {refused: "the browser engine does not search yet; use Node.js", gap: "The WebAssembly engine has no search; the Node.js functions run it"}

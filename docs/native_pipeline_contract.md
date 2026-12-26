@@ -123,8 +123,8 @@ Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B 
 
 ### Search pipelines and parameters
 
-`tuning` beside `dsl` searches the generated pipelines and the numeric parameters of
-their models together, with the optimisers of Methods:
+`tuning` beside `dsl` searches the generated pipelines, the steps and the parameters of
+the operators together. Without `engine`, the optimiser of Methods proposes the trials:
 
 ```json
 {
@@ -137,7 +137,7 @@ their models together, with the optimisers of Methods:
     ]}}
   ],
   "tuning": {
-    "engine": "n4m", "sampler": "tpe", "pruner": "median", "seed": 17, "n_trials": 40,
+    "sampler": "tpe", "pruner": "median", "seed": 17, "n_trials": 40,
     "space": {
       "model.alpha": {"type": "float", "low": 0.01, "high": 10, "log": true},
       "model.n_components": [1, 2, 4, 8]
@@ -146,25 +146,38 @@ their models together, with the optimisers of Methods:
 }
 ```
 
-- A name of `space` is `model.<parameter>`, with a list of numbers or a range
-  `{type, low, high, step, log}` of type `int` or `float`. A trial gives a value only
-  to the parameters that its model has. A parameter that no model has is refused.
-- Write any other choice with `_or_`: a text setting, or the settings of a
-  preprocessing step.
-- `sampler` is `tpe` (default), `random`, `sobol`, `lhs`, `ternary`, `ga`, `pso`, `cmaes`
-  or `gp_ei`. `pruner` is `none` (default), `median`, `asha`, `hyperband` or `racing`. The
-  default of `seed` is 0, and of `n_trials` 50.
+- A name of `space` is `model.<parameter>`, `<name>.<parameter>` for the step with this
+  `name`, or the `name` of a step alone. Its value is a list, a range
+  `{type, low, high, step, log}` of type `int` or `float`, or a short form such as
+  `[int, 1, 7]`. A trial gives a value only to the parameters that its operators have. A
+  parameter that no operator has is refused.
+- The name of a step alone takes a list of operators. `passthrough` leaves the step out.
+- `sampler` is `tpe` (default), `random`, `sobol`, `lhs`, `ternary`, `ga`, `pso`, `cmaes`,
+  `gp_ei` or `grid`. `pruner` is `none` (default), `median`, `asha`, `hyperband` or
+  `racing`. The default of `seed` is 0, and of `n_trials` 50.
+- `grid` tries each combination once, in the order of the recipe. A range of type `float`
+  needs a `step`. Without `n_trials`, the whole grid is tried.
+- `engine: optuna` proposes with Optuna, in the Python SDK only. The folds and the scores
+  stay those of this page. Another language refuses it.
 - Every trial has the same folds. The rank is the mean of the fold scores, and a tie
   goes to the first trial. A failed or pruned trial never wins. Test rows are not read.
 - `variant_records` of the outcome gives each trial: its steps, its values, its status
   and its score. `diagnostics.tuning` gives the winner. The score of the winner is
   optimistic, because the search chose it: use test rows for an independent score.
+- `results.manifest.run.searches` gives the engine, the sampler, the pruner and the seed
+  that the search used, its best parameters, and the parameters, the state, the score and
+  the time of each trial.
+- `search_checkpoint` beside `pipeline`, the option `search_checkpoint` of `run_pipeline` or
+  `searchCheckpoint` of `runPipeline`, names a file that keeps the finished trials of
+  `tuning`. A run that finds the file does not fit these trials again and tries the rest of
+  `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options
+  are refused.
 - A retrain searches again on the new rows, with the same seed.
 - The browser engine refuses `tuning`. Each pipeline has one model: a stack is refused.
 
 ### Search the parameters inside each fold
 
-`finetune_params` in the model step searches the numeric parameters of this model once
+`finetune_params` in the model step searches the parameters of this model once
 for each fold, then once for the final model:
 
 ```json
@@ -175,7 +188,7 @@ for each fold, then once for the final model:
     {
       "model": {"class": "n4m:models.pls.pls_regression"},
       "finetune_params": {
-        "engine": "n4m", "sampler": "sobol", "n_trials": 14,
+        "sampler": "sobol", "n_trials": 14,
         "model_params": {"n_components": {"type": "int", "low": 1, "high": 7}}
       }
     }
@@ -192,16 +205,19 @@ for each fold, then once for the final model:
 - The final model has a search of its own, on all the training rows with the folds of the
   run. When a splitter gives one fold, the final model takes the winner of this fold.
 - `model_params` has the names of the parameters without `model.`. The values and
-  `sampler`, `pruner`, `seed` and `n_trials` are those of `tuning`. `metric` is RMSE or
+  `engine`, `sampler`, `pruner`, `seed` and `n_trials` are those of `tuning`. `metric` is RMSE or
   balanced accuracy when it is absent. `eval_mode` joins the scores of the inner folds:
   `mean` (default) or `best`.
+- `approach: single` or `individual` ranks the trials on one part of 20 % of the training
+  rows, drawn with the seed, in place of the inner folds (`grouped`, the default).
+- `refit_params` beside `finetune_params` changes parameters of the final model only.
 - `fold_searches` of the outcome gives each search: its fold, its winner in `params`, the
   score of the winner and every trial. The final model has no `fold_id`.
 - With `_or_`, each pipeline has its own searches.
 - Three folds and 50 trials make 450 fits for the searches: 2 inner folds for each of
   the 3 folds, and 3 for the final model.
 - A retrain searches again on the new rows, with the same seed.
-- Refused: a recipe without `engine: n4m`, a search on a step that is not a model, a
+- Refused: a search on a step that is not a model (use `tuning`), a
   model in a branch or a stack, `tuning` in the same recipe, and the browser engine.
 
 ### Rows of a filter in their own branch

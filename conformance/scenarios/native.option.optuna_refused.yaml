@@ -1,6 +1,6 @@
 schema: nirs4all.test-scenario.v0
-id: native.option.finetune_params_refused
-title: "`finetune_params` without `engine` is refused: Python would use Optuna, which no other host has"
+id: native.option.optuna_refused
+title: "`engine: optuna` is refused where no Python host runs"
 families: [T03]
 origin:
   kind: legacy
@@ -15,9 +15,9 @@ recipe:
     - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
     - {class: "n4m:preprocessing.scatter.snv"}
     - model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}
-      finetune_params: {n_trials: 4, sampler: tpe, metric: rmse}
+      finetune_params: {engine: optuna, n_trials: 4, sampler: tpe, metric: rmse, model_params: {n_components: [int, 1, 6]}}
 expect:
-  outcome: {refused: "write `engine: n4m`; without it the Python SDK uses Optuna, which runs in Python only"}
+  outcome: {refused: "`engine: optuna` needs the Python SDK; write `engine: n4m`, which runs in every language"}
 hosts:
   browser:
     pending: {refused: "the browser engine does not search yet; use Node.js", gap: "The WebAssembly engine has no search; the Node.js functions run it"}

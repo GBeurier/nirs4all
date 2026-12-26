@@ -82,8 +82,14 @@
   with the trials and the winner that the Python SDK gives. The outcome holds each
   trial with its score. See
   [Search pipelines and parameters](docs/native_pipeline_contract.md#search-pipelines-and-parameters).
-- A model step of a recipe in the DAG-ML DSL accepts `finetune_params` with
-  `engine: n4m`: a search of its parameters inside each fold, on the training rows of this
+- A search without `engine` uses the optimiser of Methods, in every language. A search
+  takes `sampler: grid`, the operators of the host language, and `engine: optuna` when a
+  Python host runs: Optuna proposes, and Core fits and scores each trial. `tuning` also
+  searches the steps that have a `name` and their parameters. `results.manifest.run.searches`
+  gives the engine, the seed, the best parameters and every trial of each search, and
+  `RunResult.searches` reads it in Python. `search_checkpoint` beside `pipeline` names a file
+  of the finished trials of `tuning`, with which a run that stopped continues.
+- A model step of a recipe in the DAG-ML DSL accepts `finetune_params`: a search of its parameters inside each fold, on the training rows of this
   fold only, and one for the final model. The outcome holds each search in
   `fold_searches`. See
   [Search the parameters inside each fold](docs/native_pipeline_contract.md#search-the-parameters-inside-each-fold).
