@@ -939,7 +939,6 @@ fn fit_dsl_fields(
         nearest_class: false,
     };
     let undeclared = super::dsl_task::is_undeclared(&given);
-    let mut notices = Vec::new();
     if undeclared {
         let controllers = Catalog::controllers(&mut manifest.clone(), chosen.task)?;
         chosen = super::dsl_task::decide(

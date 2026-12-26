@@ -129,11 +129,11 @@ fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
     };
     let error = crate::runs::watch(watcher, || run(&request, "run:one")).unwrap_err();
     assert!(error.stopped, "{error}");
-    let mut two_splits = request;
+    let mut splits = request;
     let split = json!({"split": "n4m:splitters.kennard_stone"});
-    let model = two_splits["pipeline"]["dsl"]["pipeline"][1].take();
-    two_splits["pipeline"]["dsl"] = json!([split, split, model]);
-    let error = run(&two_splits, "run:two").unwrap_err();
+    let model = splits["pipeline"]["dsl"]["pipeline"][1].take();
+    splits["pipeline"]["dsl"] = json!([split, split, split, model]);
+    let error = run(&splits, "run:two").unwrap_err();
     assert!(error.unsupported, "{error}");
     assert_eq!(command(&root, "workspace-runs", &[]).unwrap(), json!([]));
     let stack = json!({"stack": {}, "dataset": data(), "workspace": root});
