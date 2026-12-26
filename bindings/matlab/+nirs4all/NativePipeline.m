@@ -1,46 +1,41 @@
 classdef NativePipeline
     %NATIVEPIPELINE Native DAG CV/OOF/refit over a live Methods catalog recipe.
-    % JSON Package V2 transport; this product envelope is distinct from .n4a.
+    %   RUN has the warnings, the notices, the seeds and the searches. pipelineResults reads
+    %   the scored rows.
     properties (SetAccess=private)
         nativeJson
         config
         outcome
+        run
         coreCli
         methodsLibrary
     end
     methods (Access=private)
         function self = NativePipeline(record, nativeJson, cli, library)
             self.nativeJson = nativeJson; self.config = record.config;
-            self.outcome = record.training_outcome; self.coreCli = cli; self.methodsLibrary = library;
+            self.outcome = record.training_outcome;
+            if isfield(record, 'results'), self.run = record.results.manifest.run; end
+            self.coreCli = cli; self.methodsLibrary = library;
         end
         function [result, nativeJson] = ask(self, what, X, varargin)
             p = inputParser; addParameter(p, 'sampleIds', {}); addParameter(p, 'metadata', []);
             addParameter(p, 'dataset', []); addParameter(p, 'explain', []);
             addParameter(p, 'methodsLibrary', self.methodsLibrary);
             parse(p, varargin{:}); options = p.Results;
-            if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIBRARY_PATH'); end
-            if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIB_PATH'); end
-            if ~isempty(options.dataset)
-                if ~isempty(X) || ~isempty(options.sampleIds) || ~isempty(options.metadata)
-                    error('nirs4all:Pipeline', 'dataset holds the rows, the sample names and the metadata');
-                end
-                record = ['{"model":' self.nativeJson ',"dataset":' nirs4all.datasetJSON(options.dataset)];
-            else
-                if isempty(options.sampleIds), options.sampleIds = arrayfun(@(i) sprintf('predict:%d', i), 0:size(X,1)-1, 'UniformOutput', false); end
-                record = ['{"model":' self.nativeJson ',"x":' nirs4all.featuresJSON(X) ',"sample_ids":' nirs4all.sampleIdsJSON(options.sampleIds)];
-            end
-            if ~isempty(options.metadata)
-                record = [record ',"metadata":' nirs4all.nativeObjectJSON(options.metadata)];
-            end
-            if ~isempty(options.explain)
-                record = [record ',"options":' nirs4all.nativeObjectJSON(options.explain)];
-            end
-            record = [record '}'];
+            library = nirs4all.methodsLibrary(options.methodsLibrary);
+            [names, texts] = nirs4all.rowsJSON(X, options); members = [names; texts];
+            explain = ''; if ~isempty(options.explain), explain = nirs4all.nativeObjectJSON(options.explain); end
+            record = nirs4all.requestJSON('model', self.nativeJson, members{:}, 'options', explain);
             [~, id] = fileparts(tempname());
-            [result, nativeJson] = nirs4all.workflowCli(self.coreCli, ['pipeline-' what], record, struct('methods_library', options.methodsLibrary, 'run_id', ['run:matlab:' what ':' id]));
+            [result, nativeJson] = nirs4all.workflowCli(self.coreCli, ['pipeline-' what], record, struct('methods_library', library, 'run_id', ['run:matlab:' what ':' id]));
+            nirs4all.showWarnings(result);
         end
     end
     methods (Static)
+        function self = fromRecord(record, nativeJson, cli, library)
+            %FROMRECORD Model of a record that Core wrote.
+            self = nirs4all.NativePipeline(record, nativeJson, cli, library);
+        end
         function self = fit(recipe, dataset, varargin)
             %FIT Train a recipe. Without 'sourceId', a recipe in the DAG-ML DSL reads every
             %   source of the dataset. The other recipes read one source, and need its name
@@ -102,10 +97,13 @@ classdef NativePipeline
             end
         end
         function self = load(path, varargin)
+            %LOAD Read the .n4a file of a run, or its JSON record under another suffix.
             p = inputParser; addParameter(p, 'cli', '');
             addParameter(p, 'methodsLibrary', getenv('N4M_LIBRARY_PATH')); parse(p, varargin{:}); options = p.Results;
             if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIB_PATH'); end
-            [record, nativeJson, cli] = nirs4all.workflowCli(p.Results.cli, 'pipeline-load', fileread(path), struct());
+            text = ''; flags = struct();
+            if isArchive(path), flags.archive = path; else, text = fileread(path); end
+            [record, nativeJson, cli] = nirs4all.workflowCli(options.cli, 'pipeline-load', text, flags);
             self = nirs4all.NativePipeline(record, nativeJson, cli, options.methodsLibrary);
         end
     end
@@ -124,7 +122,10 @@ classdef NativePipeline
             [result, nativeJson] = self.ask('explain', X, varargin{:});
         end
         function path = export(self, path)
-            nirs4all.workflowCli(self.coreCli, 'pipeline-export', self.nativeJson, struct('destination', path));
+            %EXPORT Write the .n4a file, which every language reads, for a recipe in the DAG-ML
+            %   DSL, or the JSON record under another suffix.
+            operation = 'pipeline-export'; if isArchive(path), operation = 'pipeline-archive'; end
+            nirs4all.workflowCli(self.coreCli, operation, self.nativeJson, struct('destination', path));
         end
         function bytes = exportAffine(self)
             %EXPORTAFFINE Export eligible scalar stacks as native N4MM bytes.
@@ -150,4 +151,8 @@ classdef NativePipeline
             model = nirs4all.NativePipeline(result, nativeJson, cli, options.methodsLibrary);
         end
     end
+end
+
+function answer = isArchive(path)
+[~, ~, suffix] = fileparts(path); answer = strcmp(suffix, '.n4a');
 end

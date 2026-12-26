@@ -6,6 +6,11 @@
   the final model of a row, `model-file`, `model-predict` and `model-retrain` read the `.n4a` file
   of a run or of one fit, and the request `notes` of `results-read` gives the warnings, the notices
   and the failed recipes. Python reads its notes there too.
+- MATLAB and Octave run several recipes (`runPipelines`), read the rows and the final model of each
+  one (`pipelineResults`, `pipelineModel`), and have `pipelineExplain`, `calibratePipeline`,
+  `predictIntervals`, `pipelineRobustness`, `changeSpectra`, `robustnessReport`, `loadModel`,
+  `transfer`, `trainedOn`, `trainingColumns`, `expandRecipe` and `recipeKeywords`. A model is written
+  to and read from a `.n4a` file.
 - A fitted model of one fit predicts a source of any name, and reads every row of a dataset as a new
   row. Only a source named `spectra` worked, and the rows had to be in the partition `predict`.
 - `run_pipelines` of Python reads the only source of a dataset without its name, as `run_pipeline`.
