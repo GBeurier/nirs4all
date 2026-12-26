@@ -44,6 +44,32 @@
   that the recipe left out, with the task that the models decided, and with the classes that
   `range_discretizer` cut. Such a file was refused. A transfer of a recipe with a branch by
   metadata runs too.
+- `retrain_model`, `predict_model` and `ModelFile` in Rust, `load_model`, `transfer` and
+  `FittedModel` in Python: say what a `.n4a` file holds, fit the last model again on other data
+  with the steps of a run, and predict. `new_model` can be an operator alone. The number of
+  each class stands beside the probabilities in `class_labels` when the classes are numbers.
+- `RunResult.export_model` in Python writes the fitted model of the host language alone, with
+  joblib, and refuses a model of Methods, which `export` writes.
+- The results answer `models`, each model name with its best scores, and `validate`. `best`
+  and `top` over several datasets say that their errors have no common scale, and
+  `group_by: ["dataset"]` ranks inside each one. A mean of models has the name of its models,
+  as `mean of Ridge, PLSRegression`.
+- `results_path` beside a recipe names a folder that gets the scores, the predictions and the
+  model of each run.
+- `validation_split` and `patience` of a network use training rows that DAG-ML draws: with the
+  seed of the fit, by class for a classifier, and with the rows of one sample or group on the
+  same side. The host receives them with the fit, as `watch`.
+- The notice of the seeds is one sentence. `random_state.fits` has them all.
+- An operator that a recipe writes alone in a list of steps has the step of its role:
+  `split` for a splitter, `model` for a regressor or a classifier, also when it can
+  transform. This holds for the methods of Methods and for the operators of a host.
+- `charts: true` beside a recipe writes its chart steps in the results
+  (`manifest.run.charts`), for the host to draw. The other runs leave them out. The second
+  dataset of one name has another name in the results: `corn_2`.
+- `tuning` takes the names that a user writes, as `ridge__alpha`, and its results and the
+  workspace keep them. `score_sample_ids` names the training rows that score the trials and
+  that no model learns from. `search_checkpoint` also takes the folder and the name of a
+  study: `{"storage": ..., "study_name": ..., "resume": true}`.
 - `explain_pipeline`, the command `pipeline-explain` and `NativePipeline.explain` in Python,
   Octave and Node.js give the SHAP values of the predictions of any model, native or of a host
   language, or of a `.n4a` file. Methods computes them. A pipeline whose steps are all affine

@@ -3,6 +3,7 @@
 //! The record has `datasets`, each one with its `dataset` and its optional `folds` and
 //! `operands`, and `pipelines`. The answer holds the complete record of each pair, datasets
 //! first. `results-read` ranks the results of all of them together.
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
@@ -96,6 +97,7 @@ pub(crate) fn run_pairs(
         return Err(format!("`{key}` belongs in an item of `datasets`").into());
     }
     let mut runs = Vec::new();
+    let names = distinct_names(datasets);
     for (d, dataset) in datasets.iter().enumerate() {
         if let Some(key) = keys(dataset).find(|key| key.starts_with("pipeline") || *key == "stack")
         {
@@ -115,9 +117,16 @@ pub(crate) fn run_pairs(
             let pair = format!("pipelines[{p}] on datasets[{d}]");
             let run = || {
                 if pipeline.get("schema").is_some() {
+                    if let Some(name) = &names[d] {
+                        one.insert("dataset_name".into(), json!(name));
+                    }
                     return run_dsl_fields(numbers, one.into(), source_id, library, &run_id);
                 }
-                one.insert("dataset".into(), numbers.clone());
+                let mut numbers = numbers.clone();
+                if let Some(name) = &names[d] {
+                    numbers["dataset"]["name"] = json!(name);
+                }
+                one.insert("dataset".into(), numbers);
                 crate::pipeline_workflow::run_pipeline(&one.into(), source_id, library, &run_id)
             };
             let run = at_place(&pair, || crate::methods::host::with_same_hosts(run));
@@ -128,6 +137,21 @@ pub(crate) fn run_pairs(
         }
     }
     Ok(json!({"schema": RUNS_SCHEMA, "schema_version": 1, "runs": runs}))
+}
+
+/// Another name for each dataset that has the name of one before it: the results name the
+/// dataset of each row. The second `corn` of a call is `corn_2` when it is its second dataset.
+fn distinct_names(datasets: &[Value]) -> Vec<Option<String>> {
+    let mut known = BTreeSet::new();
+    let names = (1..).zip(datasets).map(|(place, dataset)| {
+        let own = dataset["dataset"]["dataset"]["name"].as_str()?;
+        let mut name = own.to_string();
+        while !known.insert(name.clone()) {
+            name += &format!("_{place}");
+        }
+        (name != own).then_some(name)
+    });
+    names.collect()
 }
 
 fn keys(record: &Value) -> impl Iterator<Item = &str> {

@@ -71,6 +71,27 @@ fn each_recipe_runs_on_each_dataset_and_one_ranking_holds_them_all() {
 }
 
 #[test]
+fn datasets_of_one_name_have_two_names_in_the_results() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let ridge = recipe("ridge", "n4m:models.regularized.ridge");
+    let datasets = json!([{"dataset": data()}, {"dataset": data()}, {"dataset": data()}]);
+    let record = json!({"datasets": datasets, "pipelines": [ridge], "workspace": folder.path()});
+    let record = run(record).unwrap();
+    let own = data()["dataset"]["name"].as_str().unwrap().to_string();
+    let runs = record["runs"].as_array().unwrap().iter();
+    let names = runs.map(|run| {
+        run["results"]["manifest"]["run"]["dataset"]
+            .as_str()
+            .unwrap()
+    });
+    let expected = [own.clone(), format!("{own}_2"), format!("{own}_3")];
+    assert_eq!(names.collect::<Vec<_>>(), expected);
+}
+
+#[test]
 fn runs_with_different_metrics_need_a_metric_or_a_dataset() {
     if !crate::methods::test_runtime::available() {
         return;

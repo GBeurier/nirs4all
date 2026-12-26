@@ -22,6 +22,8 @@ use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 /// Kind of the artifacts that hold the bytes of a host model. `plugin` names its operator, and
 /// `plugin_version` the library that wrote it.
 pub const HOST_ESTIMATOR_ARTIFACT_KIND: &str = "host_estimator";
+/// An operator whose training is watched by some of its rows.
+pub(crate) const WATCHED_TRAINING: &str = "watched_training";
 /// `kind` of a host operator beside the methods of Methods.
 pub(crate) const HOST_METHOD_KIND: &str = "host";
 /// Seed of the run, that Core writes for a host splitter.
@@ -125,6 +127,9 @@ pub struct HostRows<'a> {
     /// capability `reads_sources` and for a source that is not a row of numbers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<HostSource<'a>>,
+    /// The positions of the rows that watch the training and teach nothing, for an operator
+    /// with `watched_training`. None: every row trains the model.
+    pub watch: Option<Vec<usize>>,
 }
 
 /// The columns of one source.
@@ -208,7 +213,10 @@ pub struct HostOperator {
     /// that a model, and `affine_transform` that a transformer, answers `x B + c`: an
     /// explanation then reads its coefficients. `discretizer` says that a transformer answers
     /// the number of an interval, so a `y_processing` step with it makes classes.
-    /// `reads_sources`: the operator takes each source apart, in the form that it has.
+    /// `watched_training` asks for the rows that watch a fit: its step takes
+    /// `validation_split` and `patience`, and the default of the parameter `validation_split`
+    /// is the part of a fit without them. `reads_sources`: the operator takes each source
+    /// apart, in the form that it has.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required`, `optional` or `none`, for `x`, `y`, `sample_weight`, `groups` and
@@ -253,8 +261,6 @@ pub(crate) struct ReceivedSeed {
     pub received: Vec<String>,
     pub seed: u64,
 }
-/// Seeds that one step shows in the notice. The results of the run hold them all.
-const SHOWN_SEEDS: usize = 20;
 
 /// The hosts of one run or prediction, and the seeds that their operators received.
 pub(crate) struct HostSession {
@@ -316,38 +322,11 @@ impl HostSession {
             true => format!("seed {run} of the run"),
             false => format!("no random_state given: seed {run} used for the run"),
         };
-        let steps = seeds.chunk_by(|left, right| left.step == right.step);
-        let steps = steps.map(|step| {
-            let ReceivedSeed {
-                step: name,
-                operator,
-                received,
-                seed,
-                ..
-            } = &step[0];
-            let received = received.join(", ");
-            let start = format!("step `{name}` `{operator}` received");
-            if step.iter().all(|other| other.seed == *seed) {
-                return format!("{start} {seed} ({received})");
-            }
-            let several = step.iter().any(|one| one.variant_id != step[0].variant_id);
-            let shown = step.iter().take(SHOWN_SEEDS).map(|one| {
-                let variant = one.variant_id.as_ref().filter(|_| several);
-                let variant = variant.map(|id| format!("variant `{id}`, "));
-                let variant = variant.unwrap_or_default();
-                match &one.fold_id {
-                    Some(fold) => format!("{} for {variant}fold `{fold}`", one.seed),
-                    None => format!("{} for {variant}the refit", one.seed),
-                }
-            });
-            let shown = shown.collect::<Vec<_>>().join(", ");
-            let more = match step.len().saturating_sub(SHOWN_SEEDS) {
-                0 => String::new(),
-                more => format!(" and {more} others, in `random_state` of the results"),
-            };
-            format!("{start} its own seed in each fit ({received}): {shown}{more}")
-        });
-        Some(format!("{run}; {}", steps.collect::<Vec<_>>().join("; ")))
+        let operators = seeds.iter().map(|seed| format!("`{}`", seed.operator));
+        let operators = Vec::from_iter(operators.collect::<BTreeSet<_>>()).join(", ");
+        Some(format!(
+            "{run}; each fit of {operators} received a seed made from it, and `random_state.fits` of the results lists them"
+        ))
     }
 }
 

@@ -505,6 +505,8 @@ fn the_models_of_the_groups_share_the_scale_of_the_target() {
         &data,
     )
     .unwrap();
+    let mut rows = record["results"]["predictions"].as_array().unwrap().iter();
+    assert!(rows.any(|row| row["model_name"] == "ridge by site"));
     let new = (100..106).collect::<Vec<_>>();
     let asked = ask_groups(&record, &new);
     for site in ["A 1", "B", "Lot é"] {

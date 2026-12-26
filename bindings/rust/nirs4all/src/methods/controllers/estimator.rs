@@ -1099,7 +1099,8 @@ impl NodeMethod {
             data
         };
         if let Some(host) = &self.host {
-            let rows = layout.host_rows(&self.info, &self.declared, data, None)?;
+            let mut rows = layout.host_rows(&self.info, &self.declared, data, None)?;
+            rows.watch = host.watching_rows(layout, data)?;
             return host.fit(rows, start);
         }
         let mut estimator = self.estimator(context)?;

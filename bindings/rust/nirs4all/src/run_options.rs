@@ -1,6 +1,7 @@
 //! How a recipe run computes: `n_jobs`, its workers, `checkpoint`, the file of its finished
-//! folds, and `workspace`, where the run is kept. None changes a score, so they are no part
-//! of the recipe, of the signed request or of the results.
+//! folds, `workspace`, where the run is kept, and `results_path`, the folder that gets one
+//! experiment for each run. None changes a score, so they are no part of the recipe, of the
+//! signed request or of the results.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,12 +14,13 @@ use crate::methods::host::{host_session, with_hosts, Host};
 use crate::methods::MethodsRuntime;
 use crate::runs::RunError;
 
-pub(crate) const RUN_OPTIONS: [&str; 3] = ["n_jobs", "checkpoint", "workspace"];
+pub(crate) const RUN_OPTIONS: [&str; 4] = ["n_jobs", "checkpoint", "workspace", "results_path"];
 
 pub(crate) struct RunOptions {
     workers: usize,
     checkpoint: Option<RunCheckpoint>,
     workspace: Option<PathBuf>,
+    results_path: Option<PathBuf>,
     /// The hosts of the workers that ended, for the next training of the run.
     idle: Mutex<Vec<Vec<Arc<dyn Host>>>>,
 }
@@ -73,19 +75,23 @@ pub(crate) fn with_options<T>(
         Some(Some(path)) if !path.is_empty() => Ok(Some(path)),
         Some(_) => Err(format!("`{name}` must be a path")),
     };
-    let (jobs, checkpoint, workspace) = (given("n_jobs"), path("checkpoint")?, path("workspace")?);
-    let workers = jobs.map_or(Ok(1), workers)?;
-    let files = checkpoint.is_some() || workspace.is_some();
+    let (checkpoint, workspace) = (path("checkpoint")?, path("workspace")?);
+    let results_path = path("results_path")?;
+    let workers = given("n_jobs").map_or(Ok(1), workers)?;
+    let files = [checkpoint, workspace, results_path]
+        .iter()
+        .any(Option::is_some);
     if cfg!(target_arch = "wasm32") && (workers > 1 || files) {
         return Err(RunError::unsupported(
-            "a run in WebAssembly has one worker and no file: leave out `checkpoint` and \
-             `workspace`, and set `n_jobs` to 1",
+            "a run in WebAssembly has one worker and no file: leave out `checkpoint`, \
+             `workspace` and `results_path`, and set `n_jobs` to 1",
         ));
     }
     let options = RunOptions {
         workers,
         checkpoint: checkpoint.map(RunCheckpoint::open).transpose()?,
         workspace: workspace.map(PathBuf::from),
+        results_path: results_path.map(PathBuf::from),
         idle: Mutex::default(),
     };
     let current = Current {
@@ -109,6 +115,12 @@ fn workers(jobs: &Value) -> Result<usize, String> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn workspace() -> Option<PathBuf> {
     CURRENT.with_borrow(|current| current.options.as_ref()?.workspace.clone())
+}
+
+/// The folder that gets one experiment for each run of this call.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn results_path() -> Option<PathBuf> {
+    CURRENT.with_borrow(|current| current.options.as_ref()?.results_path.clone())
 }
 
 /// Whether the run keeps its finished folds.

@@ -166,6 +166,8 @@ fn an_average_gives_the_values_of_scikit_learn() {
     let spelled = json!({"predictions": "all", "aggregate": "mean"});
     for dsl in [average(json!("mean")), average(spelled), on_target] {
         let record = run(dsl, &data).unwrap();
+        let mut named = record["results"]["predictions"].as_array().unwrap().iter();
+        assert!(named.any(|row| row["model_name"] == "mean of 2 pls_regression"));
         let rows = held_out(&record);
         assert_eq!(rows.len(), 36);
         assert_near(error(&rows, &data), 0.876060831528);

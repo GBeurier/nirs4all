@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import pickle
 from collections.abc import Iterable, Mapping, Sequence
 from functools import cached_property
 from pathlib import Path
@@ -15,7 +16,16 @@ from ._workflow import _invoke
 _ARRAYS = ("y_true", "y_pred", "y_proba")
 
 
-def _row(row: dict[str, Any]) -> dict[str, Any]:
+class ResultRow(dict[str, Any]):
+    """One row of a result. `run` is the run that made it, whose model can predict."""
+
+    run: NativePipeline | None = None
+
+    def __reduce__(self) -> tuple[type, tuple[dict[str, Any]]]:
+        return dict, (dict(self),)
+
+
+def _shaped(row: dict[str, Any]) -> dict[str, Any]:
     """Give the arrays of a row their shape. The values of one target are a vector."""
     if "y_pred" in row:
         import numpy as np
@@ -47,9 +57,12 @@ class Predictions:
     with one prediction for each sample: its `fold_id` ends in `_agg`.
     """
 
-    def __init__(self, results: Mapping[str, Any] | Sequence[Mapping[str, Any]], cli: str | Path | None = None) -> None:
+    def __init__(
+        self, results: Mapping[str, Any] | Sequence[Mapping[str, Any]], cli: str | Path | None = None, runs: Mapping[str, NativePipeline] | None = None
+    ) -> None:
         self._results = [results] if isinstance(results, Mapping) else list(results)
         self._cli = cli
+        self._runs = runs or {}
 
     @cached_property
     def _reader(self) -> Any:
@@ -65,12 +78,17 @@ class Predictions:
         return list(_invoke(self._cli, "results-read", {"results": self._results, "request": request})["rows"])
 
     def _ask(self, name: str, **request: Any) -> list[dict[str, Any]]:
-        return [_row(row) for row in self._answers(name, **request)]
+        return [self._row(row) for row in self._answers(name, **request)]
+
+    def _row(self, row: dict[str, Any]) -> ResultRow:
+        shown = ResultRow(_shaped(row))
+        shown.run = self._runs.get(str(row.get("run_id")))
+        return shown
 
     def best(self, metric: str | None = None, **filters: str) -> dict[str, dict[str, Any] | None]:
         """`final`, the refitted model that cross-validation selected, and `cv`, the best
         model in cross-validation. The test scores take no part."""
-        return {scope: row and _row(row) for scope, row in self._answers("best", metric=metric, filters=filters)[0].items()}
+        return {scope: row and self._row(row) for scope, row in self._answers("best", metric=metric, filters=filters)[0].items()}
 
     def filter_predictions(self, *, load_arrays: bool = True, **filters: str) -> list[dict[str, Any]]:
         """Rows that have every given value.
@@ -102,6 +120,8 @@ class Predictions:
         `score_scope` is `cv` for one row per model (its average over the folds), `folds`
         for the single folds, or `refit` for the refitted models. The direction comes
         from the metric. With `group_by`, `n` rows for each value of these fields.
+        A ranking of errors over several datasets has a `rank_notice` in each row:
+        `group_by="dataset"` ranks inside each one.
         `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
         makes these scores now: `True` joins the repetitions that the dataset declares, and a
         name joins the rows with one value in this metadata column. `repetition_method` is
@@ -129,6 +149,16 @@ class Predictions:
         `naming="ml"`, they are the words of machine learning.
         """
         return self._ask("report", naming=naming)
+
+    def models(self) -> list[dict[str, Any]]:
+        """For each `model_name`: `cv_entry`, its best row in cross-validation, `final_entry`, its
+        refitted row when `best` is this model, their scores and their `metric`."""
+        entries = self._answers("models")
+        return [{**entry, **{name: entry[name] and self._row(entry[name]) for name in ("cv_entry", "final_entry")}} for entry in entries]
+
+    def validate(self) -> dict[str, Any]:
+        """See `RunResult.validate`."""
+        return dict(self._answers("validate")[0])
 
     @property
     def num_predictions(self) -> int:
@@ -171,7 +201,7 @@ class RunResult:
         self.pipelines = [pipelines] if isinstance(pipelines, NativePipeline) else list(pipelines)
         # `_record` and not `to_dict`: a copy of every array would serve nothing.
         self._runs = {run._record["results"]["manifest"]["run_id"]: run for run in self.pipelines}
-        self.predictions = Predictions([run._record["results"] for run in self.pipelines], self.pipelines[0]._cli)
+        self.predictions = Predictions([run._record["results"] for run in self.pipelines], self.pipelines[0]._cli, self._runs)
         #: The workspace that keeps the runs, when they are saved in one.
         self.artifacts_path: Path | None = None
 
@@ -285,18 +315,10 @@ class RunResult:
     @property
     def models(self) -> dict[str, dict[str, Any]]:
         """The best row of each model name, with its refitted row when it has one."""
-        final = self.final or {}
         found = {}
-        for row in self.top(1, group_by="model_name") or [final]:
-            same = all(final.get(name) == row[name] for name in ("run_id", "variant_id", "model_id"))
-            refitted = final if same else {}
-            found[row["model_name"]] = {
-                "cv_entry": row,
-                "cv_score": self._number(row["val_score"]),
-                "final_entry": refitted or None,
-                "final_score": self._number(refitted.get("test_score")),
-                "metric": row["metric"],
-            }
+        for entry in self.predictions.models():
+            entry |= {score: self._number(entry[score]) for score in ("cv_score", "final_score")}
+            found[entry.pop("model_name")] = entry
         return found
 
     @property
@@ -332,8 +354,9 @@ class RunResult:
 
     @property
     def notices(self) -> list[str]:
-        """What Core set because the recipe did not."""
-        return self._notes("notices")
+        """What Core set because the recipe did not, and what limits the ranking of `best`."""
+        mixed = self.cv_best.get("rank_notice")
+        return self._notes("notices") + ([mixed] if mixed else [])
 
     @property
     def random_state(self) -> dict[str, Any]:
@@ -347,13 +370,10 @@ class RunResult:
 
     def validate(self, *, raise_on_failure: bool = True) -> dict[str, Any]:
         """Look for runs without predictions and for scores that are not numbers."""
-        rows = self.filter(load_arrays=False)
-        broken = sum(any(math.isnan(score or 0.0) for part in row["scores"].values() for score in part.values()) for row in rows)
-        issues = [] if rows else ["no predictions"]
-        issues += [f"{broken} of {len(rows)} predictions have a score that is not a number"] if broken else []
-        if issues and raise_on_failure:
-            raise ValueError("; ".join(issues))
-        return {"valid": not issues, "issues": issues, "nan_count": broken, "total_count": len(rows)}
+        found = self.predictions.validate()
+        if found["issues"] and raise_on_failure:
+            raise ValueError("; ".join(found["issues"]))
+        return found
 
     def summary(self) -> str:
         """The datasets, the models and the scores of `best`, as text."""
@@ -402,6 +422,21 @@ class RunResult:
         """Write the model of `source`, a row of this result, else the best one: see `NativePipeline.export`."""
         model = self.pipeline if source is None else self.model_of(source)
         return model.export(path)
+
+    def export_model(self, path: str | Path, source: Mapping[str, Any] | None = None) -> Path:
+        """Write the fitted model of `source`, else of `best`, alone: the object of its Python library, with joblib.
+
+        It has no other step of the recipe, so it reads the rows as the last step left them. A model of
+        Methods is refused: `export` writes the complete pipeline, which every language reads.
+        """
+        import joblib
+
+        from ._native import host_model_state
+
+        model = self.pipeline if source is None else self.model_of(source)
+        # The bytes come from the fit of this run, by the host of this process.
+        joblib.dump(pickle.loads(host_model_state(json.dumps(model._record))), path)
+        return Path(path)
 
     def save(self, path: str | Path) -> dict[str, Any]:
         """Save the results and the model of `best` as an experiment, which a workspace imports."""
