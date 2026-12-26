@@ -23,6 +23,12 @@
 - Steps can stand between `merge: predictions` and the final model: a scaler, a projection, several
   models or a residual model read the predictions as features. They learn from predictions of rows
   that the branch models did not see.
+- The `train_params` of a residual model and of the final model of a stack are used. Before, the fit
+  took the parameters of the model without a word.
+- A branch can be empty, `[[], [snv]]`: it gives the features that enter the branches. The model of
+  each group of a branch by metadata can follow a step on the target.
+- Python: `StackingRegressor` and `StackingClassifier` without a final model are models. They were
+  read as transformers.
 - `merge: mean` counts every model of its branches once. A branch can have several models and can
   `exclude` rows that its models do not learn from.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The

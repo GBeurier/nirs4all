@@ -577,6 +577,58 @@ fn classifiers_give_their_mean_and_one_model_for_each_group() {
     }
 }
 
+/// Two ways to write the same fits.
+#[test]
+fn a_short_form_gives_the_values_of_the_long_one() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let residual = |learner: Value, options: Value| {
+        let mut step = json!({"base": pls(1)["model"], "learner": learner["model"], "gate": false});
+        let step_options = step.as_object_mut().unwrap();
+        step_options.extend(options.as_object().unwrap().clone());
+        json!([{"residual": step}])
+    };
+    let trained = |alpha: f64| {
+        let mut step = ridge(0.5);
+        step["train_params"] = json!({"alpha": alpha});
+        stack(step)
+    };
+    let scale = json!({"class": SCALE});
+    let snv = json!({"class": SNV});
+    let merge = json!({"merge": "features"});
+    let options = json!({"train_params": {"alpha": 4.0}});
+    for (short, long) in [
+        // A branch without steps gives the features that enter the branches.
+        (
+            json!([scale, {"branch": [[], [snv]]}, merge, ridge(0.5)]),
+            json!([{"branch": [[scale], [scale, snv]]}, merge, ridge(0.5)]),
+        ),
+        // The parameters of a fit win over those of the model, also in a model that reads others.
+        (
+            residual(ridge(1.0), options),
+            residual(ridge(4.0), json!({})),
+        ),
+        (trained(9.0), stack(ridge(9.0))),
+    ] {
+        let data = spectra();
+        let [short, long] = [short, long].map(|dsl| held_out(&run(dsl, &data).unwrap()));
+        assert!(short.keys().eq(long.keys()));
+        let [short, long] = [short, long].map(|rows| rows.into_values().collect::<Vec<_>>());
+        assert_rows(&short, &long);
+    }
+    // A ridge follows the scale of its target, so the steps on it change nothing.
+    let model = json!({"model": {"class": "n4m:models.regularized.ridge",
+        "params": {"alpha": 1.0, "scale_x": false}}});
+    let steps = json!([scale, {"y_processing": scale}, model]);
+    assert_anchor(
+        "native.models.by_metadata",
+        json!([{"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}]),
+        "native_sites_40x28",
+        "native_sites_40x28.query",
+    );
+}
+
 #[test]
 fn stacks_that_cannot_run_are_refused_before_any_fit() {
     if !crate::methods::test_runtime::available() {
