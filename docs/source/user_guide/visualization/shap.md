@@ -31,6 +31,10 @@ By default, Core computes the values with nirs4all-methods, in the same way for 
 | `"permutation"` | every model | sampled. The values of a row still add up exactly |
 | `"kernel"` | every model | sampled, or exact when its budget holds every combination |
 | `"exact"` | every model with at most 16 groups | every combination of the groups |
+| `"lime"` | every model | sampled. The coefficients of a local ridge model on hidden groups |
+| `"occlusion"` | every model | the change of the prediction when one group is hidden |
+
+The values of `lime` and `occlusion` do not add up to the prediction of a row.
 
 SNV is not affine, because it divides a spectrum by its own standard deviation. A recipe with
 SNV is therefore sampled. `explainer_type="linear"` is refused for it and names the step.
@@ -48,7 +52,8 @@ wavelengths hold nearly the same information, so with more than 20 columns it hi
 | `background_indices` | all rows | The rows that the background is drawn from |
 | `sample_indices` | all rows | The rows to explain |
 | `baseline` | `"background"` | What replaces hidden columns: the background rows, their `"mean"`, or a line between the visible neighbours (`"interpolate"`) |
-| `n_permutations`, `n_coalitions` | 10, automatic | The budget of `permutation` and `kernel`. A larger one is slower and more precise |
+| `n_permutations`, `n_coalitions` | 10, automatic | The budget of `permutation` (`n_permutations`), `kernel` and `lime` (`n_coalitions`). A larger one is slower and more precise |
+| `lime_kernel_width`, `lime_ridge` | automatic, 1 | For `lime`: the width of the kernel that weighs the draws, and the penalty on the coefficients |
 | `seed` | 91 | The seed of the draws. The same call gives the same values |
 | `output` | the first | A target or a class, by its name or its number |
 | `feature_names` | those of the data | Names of the columns |

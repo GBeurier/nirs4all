@@ -1,7 +1,7 @@
 """Samples with a missing selected target are kept, never trained or scored, and predicted.
 
-A training run excludes them through DAG-ML's ``FoldSet.target_missing_sample_ids``; the caller's
-dataset keeps every sample, and the refit model predicts the excluded ones in a ``prediction`` row.
+A run leaves them out of its folds and says it; the caller's dataset keeps every sample, and
+``nirs4all.predict`` gives their values. Test rows without a target are predicted and not scored.
 """
 
 from __future__ import annotations
@@ -52,10 +52,6 @@ def _dataset(features: np.ndarray, targets: np.ndarray, test: tuple[np.ndarray, 
 
 def _run(pipeline: list[Any], dataset: Any, **options: Any) -> Any:
     return nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, **options)
-
-
-def _prediction_rows(result: Any) -> list[dict[str, Any]]:
-    return result.predictions.filter_predictions(partition="prediction")
 
 
 def test_a_class_named_none_in_a_csv_file_is_reported(tmp_path: Path) -> None:
@@ -131,7 +127,7 @@ def test_metadata_branches_and_augmentation_leave_out_the_rows_without_a_target(
         assert np.isfinite(nirs4all.predict(result, new).y_pred).all()
 
 
-def test_independent_source_outputs_each_predict_missing_targets() -> None:
+def test_the_model_of_each_source_predicts_the_rows_without_a_target(tmp_path: Path) -> None:
     rng = np.random.default_rng(11)
     first, second = rng.normal(size=(40, 10)), rng.normal(size=(40, 6))
     targets = first[:, 0] + second[:, 0]
@@ -142,12 +138,14 @@ def test_independent_source_outputs_each_predict_missing_targets() -> None:
     names = ["source_0", "source_1"]
     pipeline = [KFold(2), {"branch": {"by_source": True, "steps": {name: [{"model": Ridge()}] for name in names}}}, {"merge": "auto"}]
 
-    rows = {row["branch_name"]: row for row in _prediction_rows(_run(pipeline, dataset))}
+    result = _run(pipeline, dataset)
+    rows = {row["branch_name"]: row for row in result.predictions.filter_predictions(partition="train", fold_id="final")}
 
     observed = [index for index in range(40) if index not in (2, 9)]
     for name, features in zip(names, (first, second), strict=True):
         reference = Ridge().fit(features[observed], targets[observed]).predict(features[[2, 9]])
-        np.testing.assert_allclose(rows[name]["y_pred"], reference, rtol=1e-6, atol=1e-6)
+        archive = result.export(tmp_path / f"{name}.n4a", source=rows[name])
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, features[[2, 9]]).y_pred), reference, rtol=1e-6)
 
 
 def test_fold_files_ignore_held_out_samples(tmp_path) -> None:

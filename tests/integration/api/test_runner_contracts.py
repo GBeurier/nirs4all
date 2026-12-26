@@ -43,7 +43,7 @@ def _rmse(truth: np.ndarray, predicted: np.ndarray) -> float:
     return float(np.sqrt(np.mean((np.ravel(truth) - np.ravel(predicted)) ** 2)))
 
 
-def _assert_matches_sklearn(result, estimator, x, y, folds, *, model_name: str | None = None, dataset_name: str | None = None, final: bool = True) -> None:
+def _assert_matches_sklearn(result, estimator, x, y, folds, *, model_name: str | None = None, dataset_name: str | None = None) -> None:
     """Compare every fold and the final fit with independent estimators."""
     filters = {key: value for key, value in {"model_name": model_name, "dataset_name": dataset_name}.items() if value}
     train_x, train_y = x[:N_TRAIN], y[:N_TRAIN]
@@ -55,9 +55,6 @@ def _assert_matches_sklearn(result, estimator, x, y, folds, *, model_name: str |
         expected = clone(estimator).fit(train_x[fit], train_y[fit]).predict(train_x[ids])
         np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected), rtol=1e-5, atol=1e-5)
         assert row["val_score"] == pytest.approx(_rmse(train_y[ids], expected), abs=1e-5)
-    if not final:
-        assert not _rows(result, fold_id="final", **filters)
-        return
     (row,) = _rows(result, partition="test", fold_id="final", **filters)
     np.testing.assert_array_equal(row["sample_indices"], np.arange(N_TRAIN, len(x)))
     np.testing.assert_array_equal(np.ravel(row["y_true"]), y[N_TRAIN:])
@@ -108,7 +105,7 @@ def test_every_model_is_scored_and_the_lowest_cv_error_wins(tmp_path: Path) -> N
     branches = {"branch": {name: [{"model": models[name], "name": name}] for name in order}}
     with _run([KFold(3), branches], (x, y, {"train": N_TRAIN}), tmp_path / "workspace") as result:
         for name, model in models.items():
-            _assert_matches_sklearn(result, model, x, y, folds, model_name=name, final=name == "ridge")
+            _assert_matches_sklearn(result, model, x, y, folds, model_name=name)
         assert min(scores, key=scores.get) == "ridge"
         assert result.cv_best["model_name"] == "ridge"
         assert result.cv_best_score == pytest.approx(scores["ridge"], abs=1e-5)
