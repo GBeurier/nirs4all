@@ -600,6 +600,55 @@ fn an_augmenter_reads_the_wavelengths_in_nm_when_the_spectra_have_them() {
     }
 }
 
+/// The copies of a spectrum written from the last wavelength to the first are the same copies.
+#[test]
+fn the_direction_of_the_wavelengths_changes_no_copy() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let nm = [1100.0, 1110.0, 1130.0, 1160.0, 1200.0, 1250.0, 1310.0];
+    let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 1.0, "scale_x": false}}});
+    let of = |falling: bool, recipe: Value| {
+        let mut data = data();
+        let source = &mut data["dataset"]["sources"][0];
+        let mut positions = nm.to_vec();
+        if falling {
+            positions.reverse();
+            for row in source["array"]["values"].as_array_mut().unwrap() {
+                row.as_array_mut().unwrap().reverse();
+            }
+        }
+        source["axis_units"] = json!({"wavelength": "nm"});
+        source["axis_coordinates"] = json!({"wavelength": positions});
+        oof(&run(recipe, &data).unwrap())
+    };
+    let plain = of(false, json!([ridge]));
+    for (id, params) in [
+        (
+            "wavelength.wavelength_shift",
+            json!({"shift_lo": 4.0, "shift_hi": 9.0}),
+        ),
+        (
+            "wavelength.wavelength_stretch",
+            json!({"stretch_lo": 1.01, "stretch_hi": 1.05}),
+        ),
+        ("wavelength.local_warp", json!({"max_shift": 9.0})),
+        ("scattering.instrument_broaden", json!({"fwhm": 30.0})),
+    ] {
+        let class = format!("n4m:augmentation.{id}");
+        let step = json!({"sample_augmentation": {
+            "transformers": [{"class": class, "params": params}], "random_state": 5}});
+        let recipe = json!([step, ridge]);
+        let rising = of(false, recipe.clone());
+        for (left, right) in of(true, recipe).iter().zip(&rising) {
+            for (row, value) in right {
+                assert!((left[row][0] - value[0]).abs() < 1e-9, "{id} {row}");
+            }
+        }
+        assert_ne!(rising, plain, "{id}");
+    }
+}
+
 /// The copy of a row by a transformer is the transformed row.
 #[test]
 fn a_transformer_makes_copies() {
