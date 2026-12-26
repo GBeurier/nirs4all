@@ -30,9 +30,9 @@ to change. No other engine tries it.
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
 | `StackingConfig(test_aggregation=TestAggregation.MEAN)`, which read new rows with the final base models | Leave `test_aggregation` out. `MEAN` is now the mean of the models of the folds |
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
-| `value_mapping` and `min_samples` of a `by_metadata` branch | No replacement: write a metadata column with the wanted groups |
-| A list of filters, or a named filter without its branch, in `tag` | One `{"tag": {"name": filter}}` just before each `by_tag` branch |
-| `{"merge": {"sources": "stack"}}`, `"dict"`, and weights or a choice of sources | `{"merge": {"sources": "concat"}}` |
+| `weights` in a merge of sources | 1.10 did not read them. Multiply the columns of a source in its list of the `by_source` branch |
+| A `RaggedSeriesSource` as a source of a run | Its summary, `RaggedSeriesEncoder(...).fit_transform(source.values)`, as a `TensorSource` |
+| `on_incompatible` in a merge of sources | Sources of several widths have no stack: `{"merge": {"sources": "concat"}}` |
 | `source_0` in a recipe, for a source with an `id` in `DatasetConfigs.from_io` | The `id` |
 | `DatasetConfigs.from_io_infer(path)` | `plan = nirs4all_io.infer(path)`, then `DatasetConfigs.from_io(plan)` |
 | `DatasetConfigs.from_spectrodataset(dataset)`, `.from_spectrodatasets(datasets)` | `DatasetConfigs(dataset)`, `DatasetConfigs(datasets)` |

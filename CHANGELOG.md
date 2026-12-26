@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Metrics and forms of 1.10
+
+- Each row of a result has every metric of 1.10, and `top`, `report`, the charts and the new option
+  `selection` of `nirs4all.run` accept each of them: `selection={"metric": "r2"}`.
+- A partition with your own name, as `new instrument`, reaches the fit of a transfer method with
+  `fit_inputs: {"target_partition": ...}`, and no fold and no score.
+- `by_metadata` takes `values` and `min_samples`. A merge of sources takes `stack`, `dict` and a list of
+  sources. A network reads a stack as one channel for each source.
+- `NIRSPipelineClassifier.from_bundle(path).classes_` gives classes that are numbers too.
+- `result.export("model_v1.2")` writes `model_v1.2.n4a`, and `model.pkl` is refused with the name to write.
+- A search tries the members of an `Enum`.
+- A result says that it is closed when you predict after `close()`.
 ### Models of R in a recipe
 
 - A recipe can name a model of an R package beside the objects of Python, as

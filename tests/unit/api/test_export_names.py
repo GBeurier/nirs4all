@@ -30,7 +30,7 @@ def test_two_versions_of_a_model_keep_two_files(tmp_path, stored):
             assert path == tmp_path / written
             np.testing.assert_allclose(nirs4all.predict(path, X).y_pred.ravel(), PLSRegression(2).fit(X, Y).predict(X).ravel(), rtol=1e-6)
         for name in ("model.pkl", "model.joblib", "model.n4a.py"):
-            with pytest.raises(ValueError, match="'model.n4a'"):
+            with pytest.raises(RuntimeError, match="'model.n4a'"):
                 result.export(tmp_path / name)
     assert {path.name for path in tmp_path.glob("*.*")} == {"model_v1.2.n4a", "model_v1.3.n4a", "model.n4a", "other.n4a"}
 

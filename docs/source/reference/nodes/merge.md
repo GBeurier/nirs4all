@@ -396,7 +396,15 @@ merge_step = {"merge": {"sources": "concat"}}
 
 ::::
 
-The merge joins every source of the branch. To leave a source out, leave it out of the dataset.
+| Form | What the next step reads |
+|---|---|
+| `concat` | The columns of the sources side by side |
+| `stack` | An array of sources x columns for each sample. A network reads one channel for each source. The sources have one width. A step that reads a table is refused |
+| `dict` | Each source under its name, for a model that reads the sources apart. Another step reads the columns side by side |
+| A list such as `["nir", "markers"]` | These sources alone, in this order. `_or_` compares several lists |
+
+An object gives a form and a list together: `{"sources": {"strategy": "stack", "sources": ["nir", "mir"], "output_name": "pair"}}`.
+A merge has no weights: multiply the columns of a source in its list of the branch.
 
 ## Enumerate merge options
 
@@ -404,7 +412,7 @@ The merge joins every source of the branch. To leave a source out, leave it out 
 |---|---|---|
 | `features` | All branch features, indices, or `{branches: [...]}` | `all` or explicit indices |
 | `predictions` | Base predictions, indices, per-branch selection | `all` for a small stack |
-| `sources` | `concat`: the columns of all sources side by side | `concat` |
+| `sources` | `concat`, `stack`, `dict`, or a list of sources | `concat` |
 | `concat` | Reassemble separated rows when true | `merge: concat` shorthand |
 | `include_original` | Retain inputs from before branching | False unless needed |
 | `test_aggregation` | For new rows, a stack reads the models of the folds: `mean`, `weighted_mean`, `best_fold` | The models fitted on all the training rows |

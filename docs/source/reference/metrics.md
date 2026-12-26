@@ -4,9 +4,10 @@ This page documents all evaluation metrics available in NIRS4ALL.
 
 ## Overview
 
-A run scores each row with the metrics of its task: `rmse`, `mse`, `mae` and `r2` for a
-regression, `balanced_accuracy`, `accuracy` and `f1` for a classification. They can rank the
-rows. [Computing the other metrics](#the-other-metrics) gives the other ones of this page.
+Each row of a result has every metric of this page for its task, in `scores`. Each of them can
+rank the rows with `result.top(rank_metric=...)`, and select the model of a run with
+`nirs4all.run(..., selection={"metric": "r2"})`. ROC AUC and log loss need a model that gives
+probabilities. A metric without a value is absent, as a correlation with constant predictions.
 The model decides the task, see [Task Type](../user_guide/data/loading_data.md#task-type).
 
 | Task Type | Default Metric | Direction |
@@ -181,21 +182,29 @@ top_by_r2 = result.top(n=5, rank_metric='r2')
 top_by_mae = result.top(n=5, rank_metric='mae')
 ```
 
-### The Other Metrics
+`bias` has no best direction, as 0 is its best value. Say the order: `result.top(rank_metric="bias",
+ascending=True)`. It cannot select a model.
 
-`regression_diagnostics` and `classification_diagnostics` compute every metric of this page
-from the measured and the predicted values:
+### Selecting by Another Metric
+
+```python
+# The model with the best pooled R² in cross-validation gets the refit
+result = nirs4all.run(pipeline, dataset, selection={"metric": "r2"})
+```
+
+### Values without a Run
+
+`regression_diagnostics` and `classification_diagnostics` compute the metrics of measured and
+predicted values that do not come from a run:
 
 ```python
 from nirs4all_core import regression_diagnostics
 
-best = result.best
-metrics = regression_diagnostics(best["y_true"], best["y_pred"])
+metrics = regression_diagnostics(measured, predicted)
 print(metrics["sep"], metrics["rpd"], metrics["bias"])
 ```
 
-ROC AUC and log loss need the probabilities:
-`classification_diagnostics(y_true, y_proba, prediction_kind="probabilities")`.
+For probabilities, write `classification_diagnostics(y_true, y_proba, prediction_kind="probabilities")`.
 
 ---
 
@@ -227,7 +236,6 @@ ROC AUC and log loss need the probabilities:
 
 ```python
 import nirs4all
-from nirs4all_core import regression_diagnostics
 
 # Run pipeline
 result = nirs4all.run(
@@ -248,12 +256,8 @@ for pred in result.top(n=5):
     print(f"    R²: {pred['scores']['val']['r2']:.4f}")
     print(f"    MAE: {pred['scores']['val']['mae']:.4f}")
 
-# Compute all metrics for best model
-best = result.best
-all_metrics = regression_diagnostics(best["y_true"], best["y_pred"])
-
 print("\n📈 All Regression Metrics:")
-for metric, value in all_metrics.items():
+for metric, value in result.cv_best["scores"]["val"].items():
     print(f"  {metric}: {value:.4f}")
 ```
 
