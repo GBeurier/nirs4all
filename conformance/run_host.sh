@@ -16,7 +16,16 @@ ids=()
 read -ra patterns <<< "${SCENARIOS:-*}"
 for pattern in "${patterns[@]}"; do
     for scenario in "$pack"/scenarios/$pattern.yaml; do
-        [ ! -e "$scenario" ] || ids+=("$(basename "$scenario" .yaml)")
+        [ -e "$scenario" ] || continue
+        id="$(basename "$scenario" .yaml)"
+        # A recipe that names a language needs its program, but on the host of this language.
+        for language in python r; do
+            program="NIRS4ALL_HOST_${language^^}"
+            if [ "$host" != "$language" ] && [ -z "${!program:-}" ] && grep -q "\"$language:" "$scenario"; then
+                echo "$host $id: SKIP, set $program"; continue 2
+            fi
+        done
+        ids+=("$id")
     done
 done
 saved="$("${PYTHON3:-python3}" "$pack/archives/check.py" plan "$out")"

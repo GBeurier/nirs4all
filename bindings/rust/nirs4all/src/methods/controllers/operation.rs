@@ -29,6 +29,12 @@ impl FeatureStore {
         self.0.kept.set(states).expect("a new feature store");
     }
 
+    /// Let the steps note what the charts of the recipe show.
+    pub(crate) fn show(&self, shown: &Arc<ShownSteps>) {
+        let shown = self.0.shown.set(Arc::clone(shown));
+        assert!(shown.is_ok(), "a new feature store");
+    }
+
     /// The terminal input is the authorized REFIT handle, after filters,
     /// feature projection and any training-only augmentation.
     fn procedure(

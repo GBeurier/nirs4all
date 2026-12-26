@@ -27,7 +27,8 @@ def chart(name: str, result: Any = None, dataset: Any = None, *,
     """Describe a chart of a pipeline result, an experiment or a dataset (`nirs4all.chart.v1`).
 
     Names: observed_predicted, residuals, top_models, confusion_matrix, score_heatmap,
-    score_distribution, spectra, folds and targets. ``options`` are those of Core's
+    score_distribution, candlestick, branch_summary, pipeline_diagram, spectra,
+    spectral_distribution, folds, targets and exclusion_chart. ``options`` are those of Core's
     ``ChartOptions``. Core computes every number; bins, means and quantiles use Methods.
     With a ``result``, ``dataset`` can be the name of the dataset to show.
     """

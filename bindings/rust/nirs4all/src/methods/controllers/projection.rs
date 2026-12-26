@@ -1083,8 +1083,9 @@ impl Layout {
             {
                 if name == "axis" {
                     return Err(invalid(format!(
-                        "{} needs the wavelengths of the spectra: give them in \
-                         `axis_coordinates` of the source, with their unit in `axis_units`",
+                        "{} needs the wavelengths of the spectra with their unit: give \
+                         `header_unit` in the dataset configuration, or `axis_coordinates` and \
+                         `axis_units` of the source in a record",
                         method.method_id
                     )));
                 }

@@ -1,47 +1,182 @@
 //! Charts of a public dataset record: spectra, folds and targets.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nirs4all_io_crate::core::public_dataset::normalize_dataset;
 use serde_json::{json, Value};
 
-use super::numbers::bins;
+use super::numbers::{bins, principal_plane, summary, Summary};
 use super::*;
 
-/// A validated record with the first target of its samples. A class is its index in `classes`.
-struct Samples {
-    record: Value,
-    ids: Vec<String>,
-    values: Vec<f64>,
-    classes: Vec<String>,
-    partitions: Vec<String>,
-    label: String,
+/// Samples with the value that gives their colour. A class is its index in `classes`.
+#[derive(Clone)]
+pub(super) struct Samples {
+    pub ids: Vec<String>,
+    pub values: Vec<f64>,
+    pub classes: Vec<String>,
+    pub partitions: Vec<String>,
+    pub label: String,
+    fold_ids: Vec<String>,
+    /// Rows that an `exclude` step removed.
+    pub removed: BTreeSet<usize>,
+    /// The operator that made each copy.
+    pub copies: BTreeMap<usize, String>,
+    /// What the steps before a chart change in the training rows, by fold. The final fit has no
+    /// name.
+    pub changes: BTreeMap<String, Change>,
 }
 
-fn read(record: &Value) -> Result<Samples> {
+/// What some steps change in the training rows of one fit.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Change {
+    pub removed: BTreeSet<String>,
+    /// The original of each copy. A mix has a second one, and the share of the first.
+    pub copies: Vec<(String, Option<(String, f64)>)>,
+}
+
+/// The columns of one source, and one line for each sample.
+#[derive(Clone)]
+pub(super) struct Block {
+    pub name: String,
+    pub label: &'static str,
+    pub unit: Option<String>,
+    pub x: Vec<f64>,
+    pub rows: Vec<Vec<Option<f64>>>,
+}
+
+/// The rows of a dataset, or those of a step.
+#[derive(Clone)]
+pub(super) struct Table {
+    /// The branch that the rows come from.
+    pub branch: Option<String>,
+    pub samples: Samples,
+    pub blocks: Vec<Block>,
+}
+
+impl Block {
+    /// `unit` and `known` describe the columns, when they have coordinates.
+    pub fn new(
+        name: String,
+        unit: Option<&str>,
+        known: Option<Vec<f64>>,
+        rows: Vec<Vec<Option<f64>>>,
+        width: usize,
+    ) -> Self {
+        let known = known.filter(|known| known.len() == width);
+        let unit = unit.filter(|_| known.is_some());
+        let label = match unit {
+            Some("cm-1") => "Wavenumber",
+            Some("nm" | "um") => "Wavelength",
+            _ => "Features",
+        };
+        Self {
+            name,
+            label,
+            unit: unit.map(str::to_owned),
+            x: known.unwrap_or_else(|| (0..width).map(|at| at as f64).collect()),
+            rows,
+        }
+    }
+
+    fn panel(&self, title: String, series: Vec<Series>, scale: Option<ColorScale>) -> Panel {
+        Panel {
+            title,
+            series,
+            x: Axis {
+                unit: self.unit.clone(),
+                reversed: self.x.first() > self.x.last(),
+                ..axis(self.label, None)
+            },
+            y: axis("Intensity", None),
+            color_scale: scale,
+        }
+    }
+
+    fn lines(&self, samples: &Samples, rows: &[usize], color: Color) -> Series {
+        let y = rows.iter().map(|row| self.rows[*row].clone()).collect();
+        Series {
+            marks: Marks::Lines {
+                x: self.x.clone(),
+                y,
+                dashed: false,
+            },
+            color,
+            names: rows.iter().map(|row| samples.ids[*row].clone()).collect(),
+        }
+    }
+}
+
+impl Table {
+    /// The name of a source, after the one of its branch.
+    fn name(&self, block: &Block) -> String {
+        match &self.branch {
+            Some(branch) if block.name.is_empty() => branch.clone(),
+            Some(branch) => format!("{branch}, {}", block.name),
+            None => block.name.clone(),
+        }
+    }
+}
+
+/// Every source of every table, or a refusal when none has one line for each sample.
+fn blocks(tables: &[Table]) -> Result<Vec<(&Table, &Block)>> {
+    let blocks = tables.iter();
+    let blocks = blocks.flat_map(|table| table.blocks.iter().map(move |block| (table, block)));
+    let blocks = Vec::from_iter(blocks);
+    if blocks.is_empty() {
+        return Err("the dataset has no source with one row for each sample".into());
+    }
+    Ok(blocks)
+}
+
+/// Read a public dataset record. The colours come from the first target, or from the metadata
+/// column `by`.
+pub(super) fn read(record: &Value, by: Option<&str>) -> Result<Table> {
     let record = normalize_dataset(record)
         .map_err(|error| format!("this chart needs a public `dataset` record: {error}"))?;
     let data = &record["dataset"];
-    let cells = items(&data["y"]["values"]).iter();
-    let first = cells.map(|row| row.get(0).unwrap_or(row));
-    let known = items(&data["target_mask"]["values"]);
-    let hidden =
-        |row: usize| known.get(row).map(|row| row.get(0).unwrap_or(row)) == Some(&json!(false));
-    let first = first
-        .enumerate()
-        .map(|(row, cell)| if hidden(row) { &Value::Null } else { cell });
-    let cells: Vec<&Value> = first.collect();
-    if cells.iter().all(|cell| cell.is_null()) {
+    let cells: Vec<Value> = match by {
+        Some(column) => {
+            let cells = data["metadata"][column].as_array();
+            let cells = cells.ok_or_else(|| format!("no metadata column `{column}`"))?;
+            let text = |cell: &Value| match cell {
+                Value::String(_) => cell.clone(),
+                Value::Null => json!("none"),
+                other => json!(other.to_string()),
+            };
+            cells.iter().map(text).collect()
+        }
+        None => {
+            let known = items(&data["target_mask"]["values"]);
+            let first = |row: &Value| row.get(0).unwrap_or(row).clone();
+            let hidden = |row: usize| known.get(row).map(first) == Some(json!(false));
+            let cells = items(&data["y"]["values"]).iter().enumerate();
+            let cell = |(row, cell)| {
+                if hidden(row) {
+                    Value::Null
+                } else {
+                    first(cell)
+                }
+            };
+            cells.map(cell).collect()
+        }
+    };
+    if cells.iter().all(Value::is_null) {
         return Err("this chart needs a dataset with targets".into());
     }
     let mut levels: Vec<Value> = Vec::new();
     let task = data["task_type"].as_str().unwrap_or_default();
-    if task.contains("class") || cells.iter().any(|cell| cell.is_string()) {
-        let known = cells.iter().filter(|cell| !cell.is_null());
-        levels = known.map(|cell| (*cell).clone()).collect();
-        levels.sort_by(|a, b| {
-            let numbers = a.as_f64().partial_cmp(&b.as_f64());
-            numbers.unwrap().then_with(|| a.as_str().cmp(&b.as_str()))
+    if by.is_some() || task.contains("class") || cells.iter().any(Value::is_string) {
+        levels = cells
+            .iter()
+            .filter(|cell| !cell.is_null())
+            .cloned()
+            .collect();
+        levels.sort_by(|a, b| match (a.as_f64(), b.as_f64()) {
+            (Some(a), Some(b)) => a.total_cmp(&b),
+            _ => a.as_str().cmp(&b.as_str()),
         });
+        if by.is_some() {
+            levels.sort_by_cached_key(|cell| natural(cell.as_str().unwrap_or_default()));
+        }
         levels.dedup();
     }
     let code = |cell: &Value| match levels.iter().position(|level| level == cell) {
@@ -49,15 +184,42 @@ fn read(record: &Value) -> Result<Samples> {
         class => class.map(|class| class as f64),
     };
     let values = cells.iter().map(|cell| code(cell).unwrap_or(f64::NAN));
-    Ok(Samples {
+    let target = strings(&data["target_names"]).into_iter().next();
+    let samples = Samples {
         ids: strings(&data["sample_ids"]),
         values: values.collect(),
         classes: strings(&Value::Array(levels.clone())),
         partitions: strings(&data["partitions"]["values"]),
-        label: strings(&data["target_names"])
-            .first()
-            .map_or("y".into(), String::clone),
-        record,
+        label: by.map(str::to_owned).or(target).unwrap_or("y".into()),
+        fold_ids: strings(&record["fold_ids"]),
+        removed: BTreeSet::new(),
+        copies: BTreeMap::new(),
+        changes: BTreeMap::new(),
+    };
+    let sources = items(&data["sources"]).iter().filter_map(|source| {
+        let [_, width] = items(&source["array"]["shape"]) else {
+            return None;
+        };
+        let kind = source["axes"][1].as_str().unwrap_or_default();
+        let known = items(&source["axis_coordinates"][kind]).iter();
+        let known = known.filter_map(Value::as_f64).collect();
+        let line = |line: &Value| items(line).iter().map(Value::as_f64).collect();
+        let name = source["name"].as_str().unwrap_or_default().to_owned();
+        let unit = source["axis_units"][kind].as_str();
+        let rows = items(&source["array"]["values"]).iter().map(line).collect();
+        Some(Block::new(
+            name,
+            unit,
+            Some(known),
+            rows,
+            width.as_u64()? as usize,
+        ))
+    });
+    let blocks = sources.collect();
+    Ok(Table {
+        branch: None,
+        samples,
+        blocks,
     })
 }
 
@@ -83,17 +245,46 @@ impl Samples {
         rows
     }
 
+    pub fn partition(&self, row: usize) -> &str {
+        self.partitions.get(row).map_or("train", String::as_str)
+    }
+
     fn rows(&self, partition: Option<&str>) -> Vec<usize> {
-        let own = |row: usize| self.partitions.get(row).map_or("train", String::as_str);
         let rows = 0..self.ids.len();
-        self.sort(
-            rows.filter(|row| partition.is_none_or(|name| own(*row) == name))
-                .collect(),
-        )
+        let rows = rows.filter(|row| partition.is_none_or(|name| self.partition(*row) == name));
+        self.sort(rows.collect())
+    }
+
+    /// Put the changes of each fold in its training rows. A copy becomes a row of its own.
+    fn change(&mut self, folds: &mut [(String, [Vec<usize>; 2])]) {
+        let ids = self.ids.iter().enumerate();
+        let at: BTreeMap<String, usize> = ids.map(|(row, id)| (id.clone(), row)).collect();
+        let changes = std::mem::take(&mut self.changes);
+        for (fold, [train, _]) in folds {
+            let Some(change) = changes.get(fold) else {
+                continue;
+            };
+            train.retain(|row| !change.removed.contains(&self.ids[*row]));
+            for (origin, mix) in &change.copies {
+                let Some(origin) = at.get(origin) else {
+                    continue;
+                };
+                let mut value = self.values[*origin];
+                if let Some((partner, share)) = mix {
+                    let partner = at.get(partner).map_or(f64::NAN, |row| self.values[*row]);
+                    value = share * value + (1.0 - share) * partner;
+                }
+                train.push(self.ids.len());
+                self.ids.push(self.ids[*origin].clone());
+                self.values.push(value);
+                self.partitions.push("copy".into());
+            }
+            *train = self.sort(std::mem::take(train));
+        }
     }
 
     /// Where a run read the rows of the partition `val`: in its folds, or as its test rows.
-    fn place_validation(&mut self, result: &Value) {
+    pub fn place_validation(&mut self, result: &Value) {
         let folds = items(&result["training_outcome"]["effective_plan"]["fold_set"]["folds"]);
         let held = folds.iter();
         let held: Vec<_> = held
@@ -137,21 +328,24 @@ impl Samples {
         sets.collect()
     }
 
-    /// Training and validation rows of each fold: those of the run, or those of the dataset.
-    fn folds(&self, result: &Value) -> Vec<[Vec<usize>; 2]> {
+    /// The name and the training and validation rows of each fold: those of the run, or those of
+    /// the dataset.
+    fn folds(&self, result: &Value) -> Vec<(String, [Vec<usize>; 2])> {
         let run = &result["training_outcome"]["effective_plan"]["fold_set"]["folds"];
-        let mut folds: Vec<[Vec<usize>; 2]> = Vec::new();
+        let mut folds: Vec<(String, [Vec<usize>; 2])> = Vec::new();
         let ids = self.ids.iter().enumerate();
         let at: BTreeMap<&str, usize> = ids.map(|(row, id)| (id.as_str(), row)).collect();
         for fold in items(run) {
-            folds.push(["train_sample_ids", "validation_sample_ids"].map(|side| {
+            let sides = ["train_sample_ids", "validation_sample_ids"].map(|side| {
                 let ids = strings(&fold[side]);
                 ids.iter()
                     .filter_map(|id| at.get(id.as_str()).copied())
                     .collect()
-            }));
+            });
+            let name = fold["fold_id"].as_str().unwrap_or_default();
+            folds.push((name.to_owned(), sides));
         }
-        let labels = strings(&self.record["fold_ids"]);
+        let labels = &self.fold_ids;
         if folds.is_empty() {
             let mut names: Vec<&String> = labels.iter().filter(|name| *name != "null").collect();
             names.sort_by_cached_key(|name| (natural(name), name.to_string()));
@@ -159,100 +353,226 @@ impl Samples {
             for name in names {
                 let known = (0..labels.len()).filter(|row| labels[*row] != "null");
                 let (own, others) = known.partition(|row| labels[*row] == *name);
-                folds.push([others, own]);
+                folds.push((name.clone(), [others, own]));
             }
         }
         folds
             .into_iter()
-            .map(|sides| sides.map(|rows| self.sort(rows)))
+            .map(|(name, sides)| (name, sides.map(|rows| self.sort(rows))))
             .collect()
     }
 }
 
-pub(super) fn spectra(record: &Value, options: &ChartOptions) -> Result<Chart> {
-    let samples = read(record)?;
-    let rows = samples.rows(options.partition.as_deref());
+/// One panel for each source, with one line for each sample. The removed rows have a colour of
+/// their own when `highlight` asks for it.
+pub(super) fn spectra(tables: &[Table], partition: Option<&str>, highlight: bool) -> Result<Chart> {
     let mut panels = Vec::new();
-    for source in items(&samples.record["dataset"]["sources"]) {
-        let spectra = items(&source["array"]["values"]);
-        let shape = items(&source["array"]["shape"]);
-        let Some(width) = shape
-            .get(1)
-            .and_then(Value::as_u64)
-            .filter(|_| shape.len() == 2)
-        else {
-            continue;
-        };
-        let kind = source["axes"][1].as_str().unwrap_or_default();
-        let known: Vec<f64> = items(&source["axis_coordinates"][kind])
-            .iter()
-            .filter_map(Value::as_f64)
-            .collect();
-        let is_known = known.len() as u64 == width;
-        let unit = source["axis_units"][kind].as_str().filter(|_| is_known);
-        let label = match unit {
-            Some("cm-1") => "Wavenumber",
-            Some("nm" | "um") => "Wavelength",
-            _ => "Features",
-        };
-        let x = if is_known {
-            known
-        } else {
-            (0..width).map(|at| at as f64).collect()
-        };
-        let lines = samples.colored(&rows).into_iter().map(|(rows, color)| {
-            let line = |row: &usize| items(&spectra[*row]).iter().map(Value::as_f64).collect();
-            let (x, y) = (x.clone(), rows.iter().map(line).collect());
-            let names = rows.iter().map(|row| samples.ids[*row].clone()).collect();
-            Series {
-                marks: Marks::Lines {
-                    x,
-                    y,
-                    dashed: false,
-                },
-                color,
-                names,
-            }
-        });
-        let name = source["name"].as_str().unwrap_or_default();
-        panels.push(Panel {
-            title: format!("{name} ({} samples × {width} features)", rows.len()),
-            series: lines.collect(),
-            x: Axis {
-                unit: unit.map(str::to_owned),
-                reversed: x.first() > x.last(),
-                ..axis(label, None)
-            },
-            y: axis("Intensity", None),
-            color_scale: samples.color_scale(),
-        });
-    }
-    if panels.is_empty() {
-        return Err("the dataset has no source with one row for each sample".into());
+    for (table, block) in blocks(tables)? {
+        let samples = &table.samples;
+        let rows = samples.rows(partition);
+        let apart = |row: &usize| highlight && samples.removed.contains(row);
+        let (removed, kept): (Vec<usize>, Vec<_>) = rows.iter().partition(|row| apart(row));
+        let kept = samples.colored(&kept).into_iter();
+        let mut series =
+            Vec::from_iter(kept.map(|(rows, color)| block.lines(samples, &rows, color)));
+        if !removed.is_empty() {
+            series.push(block.lines(samples, &removed, Color::Category("excluded".into())));
+        }
+        let (name, width) = (table.name(block), block.x.len());
+        let title = format!("{name} ({} samples × {width} features)", rows.len());
+        panels.push(block.panel(title, series, samples.color_scale()));
     }
     Ok(figure("Spectra".into(), 1, panels))
 }
 
-pub(super) fn folds(record: &Value, result: &Value) -> Result<Chart> {
-    let mut samples = read(record)?;
-    samples.place_validation(result);
-    let (folds, test) = (samples.folds(result), samples.rows(Some("test")));
-    let (label, title) = match (folds.len(), test.is_empty()) {
-        (0, _) => ("Data Split", "Distribution - Train/Test Split".into()),
-        (count, true) => (
-            "Folds (T=Train, V=Validation)",
-            format!("Distribution Across {count} CV Folds"),
-        ),
-        (count, _) => (
-            "CV Folds (T=Train, V=Validation) + Test Partition",
-            format!("Distribution Across {count} CV Folds"),
-        ),
-    };
-    let mut bars: Vec<(String, Vec<usize>)> = Vec::new();
-    if folds.is_empty() {
-        bars.push(("Train".into(), samples.rows(Some("train"))));
+/// The spread of the spectra of each set of rows: from the smallest to the largest value, the
+/// quartiles and the mean. With the folds of `result`, each fold has its panel.
+pub(super) fn spectral_distribution(tables: &[Table], result: &Value) -> Result<Chart> {
+    let mut panels = Vec::new();
+    for (table, block) in blocks(tables)? {
+        let samples = &table.samples;
+        let part = |name: &str| (name.to_owned(), samples.rows(Some(name)));
+        let mut sets = Vec::new();
+        let folds = samples.folds(result);
+        for (at, (_, [train, validation])) in folds.into_iter().enumerate() {
+            let sides = [("train".into(), train), ("validation".into(), validation)];
+            sets.push((format!(", fold {}", at + 1), sides.to_vec()));
+        }
+        let (train, test) = (part("train"), part("test"));
+        if sets.is_empty() {
+            sets.push((String::new(), vec![train, test]));
+        } else if !test.1.is_empty() {
+            sets.push((", test rows".into(), vec![train, test]));
+        }
+        for (suffix, sides) in sets {
+            let mut series = Vec::new();
+            let mut counts = Vec::new();
+            for (name, rows) in sides.iter().filter(|(_, rows)| !rows.is_empty()) {
+                counts.push(format!("{} {name}", rows.len()));
+                let columns = (0..block.x.len()).map(|column| {
+                    let cells = rows.iter().filter_map(|row| block.rows[*row][column]);
+                    summary(&Vec::from_iter(cells))
+                });
+                let columns = columns.collect::<Result<Vec<_>>>()?;
+                let of = |read: fn(&Summary) -> f64| {
+                    let cells = columns.iter().map(|column| column.as_ref().map(read));
+                    cells.collect::<Vec<_>>()
+                };
+                let band = |low: Vec<_>, high: Vec<_>| {
+                    let x = block.x.clone();
+                    series_of(Marks::Band { x, low, high }, name)
+                };
+                series.push(band(of(|s| s.min), of(|s| s.max)));
+                series.push(band(of(|s| s.quartiles[0]), of(|s| s.quartiles[2])));
+                let mean = Marks::Lines {
+                    x: block.x.clone(),
+                    y: vec![of(|s| s.mean)],
+                    dashed: false,
+                };
+                series.push(series_of(mean, name));
+            }
+            let title = format!("{}{suffix} ({})", table.name(block), counts.join(", "));
+            panels.push(block.panel(title, series, None));
+        }
     }
-    for (fold, [train, validation]) in folds.into_iter().enumerate() {
+    let columns = if panels.len() == 4 {
+        2
+    } else {
+        panels.len().min(3)
+    };
+    let title = "Range, quartiles and mean of the spectra".into();
+    Ok(figure(title, columns, panels))
+}
+
+fn series_of(marks: Marks, color: &str) -> Series {
+    series(marks, color, vec![])
+}
+
+/// At most 50 of these rows, at equal distances.
+fn some(rows: Vec<usize>) -> Vec<usize> {
+    let step = rows.len().div_ceil(50).max(1);
+    rows.into_iter().step_by(step).collect()
+}
+
+/// The training spectra and their copies. With `details`, each operator has its panel.
+pub(super) fn augmentation(tables: &[Table], details: bool) -> Result<Chart> {
+    let mut panels = Vec::new();
+    for (table, block) in blocks(tables)? {
+        let (samples, name) = (&table.samples, table.name(block));
+        let copy = |row: &usize| samples.copies.contains_key(row);
+        let train = samples.rows(Some("train")).into_iter();
+        let (copies, originals): (Vec<_>, Vec<_>) = train.partition(copy);
+        let count = originals.len();
+        let title = format!("{name} ({count} originals, {} copies)", copies.len());
+        let first = |color: &str| {
+            let rows = some(originals.clone());
+            block.lines(samples, &rows, Color::Category(color.into()))
+        };
+        if !details {
+            let copies = block.lines(samples, &some(copies), Color::Category("copy".into()));
+            panels.push(block.panel(title, vec![first("original"), copies], None));
+            continue;
+        }
+        let mut operators: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for row in copies {
+            operators
+                .entry(&samples.copies[&row])
+                .or_default()
+                .push(row);
+        }
+        let title = format!("{name} originals ({count} samples)");
+        panels.push(block.panel(title, vec![first("original")], None));
+        for (operator, rows) in operators {
+            let short = operator.rsplit(['.', ':']).next().unwrap_or(operator);
+            let title = format!("{name} {short} ({} copies)", rows.len());
+            let copies = block.lines(samples, &some(rows), Color::Category("copy".into()));
+            panels.push(block.panel(title, vec![first("original"), copies], None));
+        }
+    }
+    let columns = if panels.len() == 4 {
+        2
+    } else {
+        panels.len().min(3)
+    };
+    Ok(figure(
+        "Copies of the training spectra".into(),
+        columns,
+        panels,
+    ))
+}
+
+/// The training rows in the plane of their first two principal components: those that the
+/// `exclude` steps keep, and those that they remove.
+pub(super) fn exclusion(tables: &[Table]) -> Result<Chart> {
+    let mut panels = Vec::new();
+    for table in tables {
+        let samples = &table.samples;
+        blocks(std::slice::from_ref(table))?;
+        let trains =
+            |row: &usize| samples.partition(*row) == "train" || samples.removed.contains(row);
+        let rows = (0..samples.ids.len()).filter(trains).collect::<Vec<_>>();
+        let cells = rows
+            .iter()
+            .flat_map(|row| table.blocks.iter().flat_map(|b| &b.rows[*row]));
+        let cells = cells.map(|cell| cell.ok_or("this chart needs spectra without missing values"));
+        let cells = cells.collect::<std::result::Result<Vec<_>, _>>()?;
+        let (scores, shares) = principal_plane(&cells, rows.len())?;
+        let points = |removed: bool, color: &str| {
+            let own = rows.iter().zip(&scores);
+            let own = own.filter(|(row, _)| samples.removed.contains(row) == removed);
+            let (own, places): (Vec<&usize>, Vec<&[f64; 2]>) = own.unzip();
+            let (x, y) = places.into_iter().map(|[x, y]| (*x, *y)).unzip();
+            let names = own.iter().map(|row| samples.ids[**row].clone()).collect();
+            series(Marks::Points { x, y }, color, names)
+        };
+        let removed = samples.removed.len();
+        let share = 100.0 * removed as f64 / rows.len() as f64;
+        let label = |at: usize| axis(&format!("PC{} ({:.1} %)", at + 1, 100.0 * shares[at]), None);
+        let title = format!("{removed} of {} rows removed ({share:.1} %)", rows.len());
+        panels.push(Panel {
+            title: table
+                .branch
+                .iter()
+                .cloned()
+                .chain([title])
+                .collect::<Vec<_>>()
+                .join(", "),
+            x: label(0),
+            y: label(1),
+            color_scale: None,
+            series: vec![points(false, "included"), points(true, "excluded")],
+        });
+    }
+    let columns = panels.len().min(3);
+    Ok(figure("Rows removed by `exclude`".into(), columns, panels))
+}
+
+pub(super) fn folds(mut samples: Samples, result: &Value) -> Result<Chart> {
+    let mut folds = samples.folds(result);
+    let mut test = samples.rows(Some("test"));
+    if folds.is_empty() {
+        let train = samples.rows(Some("train"));
+        let mut only = [(String::new(), [train, std::mem::take(&mut test)])];
+        samples.change(&mut only);
+        let [(_, [train, tested])] = only;
+        return Ok(stacks(
+            &samples,
+            "Data Split",
+            "Distribution - Train/Test Split".into(),
+            {
+                let test = (!tested.is_empty()).then_some(("Test".into(), tested));
+                [("Train".into(), train)].into_iter().chain(test).collect()
+            },
+        ));
+    }
+    samples.change(&mut folds);
+    let label = match test.is_empty() {
+        true => "Folds (T=Train, V=Validation)",
+        false => "CV Folds (T=Train, V=Validation) + Test Partition",
+    };
+    let title = format!("Distribution Across {} CV Folds", folds.len());
+    let mut bars: Vec<(String, Vec<usize>)> = Vec::new();
+    for (fold, (_, [train, validation])) in folds.into_iter().enumerate() {
         bars.extend([
             (format!("T{fold}"), train),
             (format!("V{fold}"), validation),
@@ -261,6 +581,11 @@ pub(super) fn folds(record: &Value, result: &Value) -> Result<Chart> {
     if !test.is_empty() {
         bars.push(("Test".into(), test));
     }
+    Ok(stacks(&samples, label, title, bars))
+}
+
+/// One bar for each set of rows, with one segment for each sample.
+fn stacks(samples: &Samples, label: &str, title: String, bars: Vec<(String, Vec<usize>)>) -> Chart {
     // One segment for each sample, the smallest target at the bottom.
     let mut series = Vec::new();
     for (at, (_, rows)) in bars.iter().enumerate() {
@@ -290,17 +615,22 @@ pub(super) fn folds(record: &Value, result: &Value) -> Result<Chart> {
         color_scale: samples.color_scale(),
         series,
     };
-    Ok(figure(title, 1, vec![panel]))
+    figure(title, 1, vec![panel])
 }
 
-pub(super) fn targets(record: &Value, result: &Value) -> Result<Chart> {
-    let mut samples = read(record)?;
-    samples.place_validation(result);
-    let test = samples.of(&samples.rows(Some("test")));
+pub(super) fn targets(mut samples: Samples, result: &Value) -> Result<Chart> {
+    let mut folds = samples.folds(result);
+    let test = samples.rows(Some("test"));
+    folds.push((String::new(), [samples.rows(Some("train")), test]));
+    samples.change(&mut folds);
+    let [train, test] = folds
+        .pop()
+        .expect("the final fit")
+        .1
+        .map(|rows| samples.of(&rows));
     let mut parts: Vec<(String, &str)> = Vec::new();
     let mut sets: Vec<Vec<f64>> = Vec::new();
-    let folds = samples.folds(result);
-    for (fold, sides) in folds.iter().enumerate().filter(|_| folds.len() > 1) {
+    for (fold, (_, sides)) in folds.iter().enumerate().filter(|_| folds.len() > 1) {
         parts.push((
             format!("Fold {} - Val (n={})", fold + 1, sides[1].len()),
             "validation",
@@ -309,7 +639,7 @@ pub(super) fn targets(record: &Value, result: &Value) -> Result<Chart> {
     }
     if parts.is_empty() || !test.is_empty() {
         parts.push((format!("Test Partition (n={})", test.len()), "test"));
-        sets.extend([samples.of(&samples.rows(Some("train"))), test]);
+        sets.extend([train, test]);
     }
     let mut levels = sets.concat();
     levels.sort_by(f64::total_cmp);

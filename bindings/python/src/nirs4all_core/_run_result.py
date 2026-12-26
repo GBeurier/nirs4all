@@ -370,6 +370,12 @@ class RunResult:
         each step in `steps`, and the seed of each fit of an operator of the host in `fits`."""
         return dict(self.pipeline._record["results"]["manifest"]["run"]["random_state"])
 
+    @property
+    def operators(self) -> dict[str, dict[str, Any]]:
+        """For each step of `best` that a library of a language ran: its `operator`, the
+        `library` and the `version` of the language, and the path of its `program`."""
+        return dict(self.pipeline._record["results"]["manifest"]["run"].get("operators", {}))
+
     def report(self, naming: str = "nirs") -> list[dict[str, Any]]:
         """See `Predictions.report`."""
         return self.predictions.report(naming)

@@ -18,6 +18,7 @@ nirs4all help
 | `recipe-expand`, `generate` | Give the variants themselves. |
 | `recipe-keywords` | Lists the words that a recipe can hold. |
 | `dataset-check --input dataset.yaml` | Shows how IO reads a dataset file or a folder, the files that are missing and the keys that nothing reads. |
+| `dataset-diff --input a.yaml --other b.yaml` | Lists the places where IO reads two dataset files differently, such as `sources[0].params.delimiter`. |
 
 ## Runs of a workspace
 
@@ -29,9 +30,10 @@ Every command takes `--workspace DIR`.
 | `workspace-inspect` | Gives the identity and the revision, and counts the runs, failed runs, recipes, datasets, predictions and records. |
 | `workspace-runs` | Lists the runs by date with their name, status (`finished` or `failed`), dates, datasets, models, metric, number of variants and selected variant, or their error. |
 | `workspace-best` | Ranks the models of all runs. |
-| `workspace-predictions` | Lists the predictions with their scores, without their values. Options: `--run-id`, `--dataset`, `--model`, `--partition`, `--fold`. |
+| `workspace-predictions` | Lists the predictions with their scores, without their values. Options: `--run-id`, `--dataset`, `--model`, `--partition`, `--fold`, and `--min-score` and `--max-score`, which act on the metric that selected the model. |
 | `workspace-statistics` | Counts the models of each dataset and gives the mean, lowest and highest score. |
 | `workspace-records` | Lists the saved tuning, conformal and robustness results. `--profile` keeps one kind. |
+| `robustness-report --input report.json` | Writes a robustness report as a page: one row for each scenario, slice, target and coverage. `--format` is `markdown`, `html`, or `json` for the rows with every metric. `--workspace trial --record-id leaves` reads a report of a workspace instead. |
 | `workspace-record` | Shows one of them: `--profile` and `--record-id`. |
 | `workspace-recipes` | Lists the named recipes. Options: `--category`, `--tag`, `--text`. |
 | `workspace-recipe` | Shows the recipe `--recipe-id`. |

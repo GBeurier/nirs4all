@@ -2623,7 +2623,10 @@ fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
 /// Execute the shared archive command transport from a CLI or host binding.
 /// The arguments exclude the executable name and use the same strict parser.
 pub fn execute_archive_command(args: impl IntoIterator<Item = OsString>) -> Result<()> {
-    options(args).and_then(|(command, values)| execute(&command, &values))
+    // Each language is a program that the environment names.
+    crate::methods::host::with_hosts(Vec::new(), || {
+        options(args).and_then(|(command, values)| execute(&command, &values))
+    })
 }
 
 #[cfg(test)]

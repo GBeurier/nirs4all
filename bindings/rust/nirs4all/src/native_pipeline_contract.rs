@@ -33,7 +33,7 @@ pub(crate) fn validate_run(
         "package",
     ];
     if record.as_object().is_none_or(|o| {
-        let more = ["results", "other_refits"];
+        let more = ["results", "other_refits", "charts"];
         let more = more.iter().filter(|key| dsl && o.contains_key(**key));
         let count = keys.len() + usize::from(!former) + more.count();
         let states = former || o.get("states").is_some_and(Value::is_object);

@@ -616,7 +616,6 @@ impl Hosted {
             "parameters": parameters.collect::<dag_ml_core::Result<Vec<_>>>()?,
             "structures": structures.collect::<Vec<_>>(), "force_params": forced,
         });
-        let host = host.clone();
         let answer = call(host.as_ref(), HostAction::OpenStudy, None, config)?;
         let handle = answer.handle;
         let handle = handle.ok_or_else(|| optuna("the host gives no study"))?;

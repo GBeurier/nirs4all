@@ -1,0 +1,351 @@
+//! The chart steps of a recipe: each one shows the rows that the step after it receives in the
+//! final fit.
+use dag_ml_core::runtime::{FitObservation, LineageRecord};
+use dag_ml_core::{
+    DslChartPlace, DslChartStep, FoldSet, NodeId, NodeKind, Phase, TrainingOutcome, VariantId,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::data::{Block, Change, Table};
+use super::*;
+use crate::methods::{ShownSteps, StepRows};
+use crate::pipeline_workflow::dsl_unplaced_rows::EXCLUDED_ROWS;
+
+/// What a run reads: the dataset as the user gave it, the one after its repetitions are joined,
+/// and the training rows that an `exclude` step on the metadata removed before the folds.
+pub(crate) struct Rows {
+    given: Value,
+    read: Option<Value>,
+    pub(crate) excluded: Vec<(Value, Vec<String>)>,
+}
+
+impl Rows {
+    pub(crate) fn new(given: &Value, read: Option<&Value>) -> Self {
+        Self {
+            given: given.clone(),
+            read: read.cloned(),
+            excluded: Vec::new(),
+        }
+    }
+}
+
+/// The charts of a run that has its final fit.
+pub(crate) struct StepCharts<'a> {
+    pub rows: &'a Rows,
+    /// The steps of the recipe, without its charts.
+    pub steps: &'a [Value],
+    pub outcome: &'a TrainingOutcome,
+    pub shown: &'a ShownSteps,
+}
+
+/// What the nodes of these lineage records changed in the rows of each fit.
+fn changes<'a>(
+    records: impl Iterator<Item = &'a LineageRecord>,
+    folds: Option<&FoldSet>,
+) -> BTreeMap<String, Change> {
+    let mut changes: BTreeMap<String, Change> = BTreeMap::new();
+    for record in records {
+        let fold = match (record.phase, &record.fold_id) {
+            (Phase::FitCv, Some(fold)) => fold.to_string(),
+            (Phase::Refit, _) => String::new(),
+            _ => continue,
+        };
+        let change = changes.entry(fold).or_default();
+        match &record.fit_observation {
+            Some(FitObservation::SampleFilter { removed_sample_ids }) => {
+                let removed = removed_sample_ids.iter().map(ToString::to_string);
+                change.removed.extend(removed);
+            }
+            Some(FitObservation::SampleAugmentation {
+                mixing, origins, ..
+            }) => {
+                // Without a list, each training row that is still there has one copy.
+                let trained = || {
+                    let own = folds.into_iter().flat_map(|folds| &folds.folds);
+                    let own = own.filter(|fold| Some(&fold.fold_id) == record.fold_id.as_ref());
+                    let ids = own.flat_map(|fold| &fold.train_sample_ids);
+                    ids.map(ToString::to_string).collect::<Vec<_>>()
+                };
+                let mut origins = match origins {
+                    Some(origins) => origins.iter().map(ToString::to_string).collect(),
+                    None => trained(),
+                };
+                origins.retain(|id| !change.removed.contains(id));
+                let mut mixing = mixing.iter().flatten();
+                let copies = origins.into_iter().map(|origin| {
+                    let mix = mixing.next();
+                    let mix = mix.map(|mix| (mix.partner.to_string(), mix.primary_weight));
+                    (origin, mix)
+                });
+                change.copies.extend(copies);
+            }
+            None => {}
+        }
+    }
+    changes
+}
+
+impl StepCharts<'_> {
+    /// Draw `step`, which stands at `place` of the pipeline that won.
+    pub(crate) fn describe(&self, step: &DslChartStep, place: &DslChartPlace) -> Result<Chart> {
+        let record = match step.before {
+            0 => &self.rows.given,
+            _ => self.rows.read.as_ref().unwrap_or(&self.rows.given),
+        };
+        let mut table = data::read(record, step.column.as_deref())?;
+        // A step on the metadata removes its rows before the folds.
+        let steps = &self.steps[..step.before.min(self.steps.len())];
+        let excluded = self.rows.excluded.iter();
+        let excluded = excluded.filter(|(own, _)| steps.contains(own));
+        let excluded = excluded.flat_map(|(_, ids)| ids).cloned();
+        let excluded = excluded.collect::<BTreeSet<String>>();
+        let mut chart = if matches!(step.chart, "folds" | "targets") {
+            let own = self.outcome.lineage.iter().filter(|record| {
+                place.before.contains(&record.node_id)
+                    && record
+                        .variant_id
+                        .as_ref()
+                        .is_none_or(|own| *own == *self.variant())
+            });
+            let folds = self.outcome.effective_plan.fold_set.as_ref();
+            let mut changes = changes(own, folds);
+            changes
+                .entry(String::new())
+                .or_default()
+                .removed
+                .extend(excluded);
+            if step.include_excluded {
+                changes
+                    .values_mut()
+                    .for_each(|change| change.removed.clear());
+            }
+            table.samples.changes = changes;
+            let result = json!({"training_outcome": {"effective_plan": {
+                "fold_set": self.outcome.effective_plan.fold_set,
+            }}});
+            match step.chart {
+                "folds" => data::folds(table.samples, &result),
+                _ => data::targets(table.samples, &result),
+            }
+        } else {
+            let marks = step.include_excluded || step.chart == "exclusion_chart";
+            let tables = match place.shown.is_empty() {
+                true => vec![without(table, &excluded, marks)],
+                false => self.after(&table, step, place, marks.then_some(&excluded))?,
+            };
+            match step.chart {
+                "spectra" => data::spectra(&tables, None, step.highlight_excluded),
+                "spectral_distribution" => data::spectral_distribution(&tables, &Value::Null),
+                "exclusion_chart" => data::exclusion(&tables),
+                name => data::augmentation(&tables, name == "augment_details_chart"),
+            }
+        }?;
+        chart.chart = step.chart.into();
+        Ok(chart)
+    }
+
+    fn variant(&self) -> &VariantId {
+        &self.outcome.selected_variant_id
+    }
+
+    /// The rows after the nodes of `place`, with those that its filters removed when `removed`
+    /// has the ones of the metadata.
+    fn after(
+        &self,
+        table: &Table,
+        step: &DslChartStep,
+        place: &DslChartPlace,
+        removed: Option<&BTreeSet<String>>,
+    ) -> Result<Vec<Table>> {
+        let copies = self.shown.copies();
+        let graph = &self.outcome.effective_plan.graph_plan.graph;
+        let mut before = graph
+            .nodes
+            .iter()
+            .filter(|node| place.before.contains(&node.id));
+        let transformed = before.any(|node| node.kind == NodeKind::Transform);
+        if transformed && removed.is_some_and(|ids| !ids.is_empty()) {
+            return Err("the rows that `exclude` removes by their metadata did not go through the steps before it: write this `exclude` first".into());
+        }
+        let variants = [Some(self.variant()), None];
+        let find =
+            |node: &NodeId, read: &dyn Fn(Option<&VariantId>, &NodeId) -> Option<StepRows>| {
+                variants.iter().find_map(|variant| read(*variant, node))
+            };
+        let mut left_out = Vec::new();
+        for node in place.before.iter().filter(|_| removed.is_some()) {
+            left_out.extend(find(node, &|variant, node| {
+                self.shown.removed(variant, node)
+            }));
+        }
+        let mut tables = Vec::new();
+        for node in &place.shown {
+            let rows = find(node, &|variant, node| self.shown.rows(variant, node));
+            let rows = rows.ok_or_else(|| {
+                let refit = self.outcome.refit.requested;
+                match refit {
+                    true => format!("the final fit gave no rows at `{node}`"),
+                    false => {
+                        "it shows the rows of the final fit, and the recipe has `refit: false`"
+                            .into()
+                    }
+                }
+            })?;
+            let mut made = table_of(table, &rows, &copies);
+            if place.shown.len() > 1 {
+                let own = graph.nodes.iter().find(|own| own.id == *node);
+                let name = own.map(|own| crate::run_result::branch_name(&own.metadata));
+                let name = name.and_then(|name| name.as_str().map(str::to_owned));
+                made.branch = Some(name.unwrap_or_else(|| format!("branch {}", tables.len() + 1)));
+            }
+            for rows in &left_out {
+                add_removed(&mut made, &table_of(table, rows, &copies))?;
+            }
+            if let Some(ids) = removed.filter(|ids| !ids.is_empty()) {
+                add_removed(&mut made, &only(table, ids))?;
+            }
+            tables.push(made);
+        }
+        let copied = tables.iter().any(|table| !table.samples.copies.is_empty());
+        if step.chart.starts_with("augment") && !copied {
+            return Err("no step before it makes copies of the training rows".into());
+        }
+        Ok(tables)
+    }
+}
+
+/// The rows of a step. A copy has the target of its original, or the mixed one.
+fn table_of(
+    base: &Table,
+    rows: &StepRows,
+    copies: &BTreeMap<String, crate::methods::StepCopy>,
+) -> Table {
+    let known = base.samples.ids.iter().enumerate();
+    let known = known.map(|(row, id)| (id.as_str(), row));
+    let known = known.collect::<BTreeMap<_, _>>();
+    let mut samples = base.samples.clone();
+    samples.values.clear();
+    samples.partitions.clear();
+    for (row, id) in rows.ids.iter().enumerate() {
+        let copy = copies.get(id);
+        let origin = copy.map_or(id.as_str(), |copy| &copy.origin);
+        let own = known.get(origin).map(|row| base.samples.values[*row]);
+        let mixed = rows.mixed.as_ref().and_then(|values| values.get(row));
+        let value = mixed.copied().or(own).unwrap_or(f64::NAN);
+        samples.values.push(value);
+        let part = if row < rows.trained { "train" } else { "test" };
+        samples.partitions.push(part.into());
+        if let Some(copy) = copy {
+            samples.copies.insert(row, copy.operator.clone());
+        }
+    }
+    samples.ids.clone_from(&rows.ids);
+    let mut from = 0;
+    let mut blocks = Vec::new();
+    for source in &rows.sources {
+        let width = source.columns - usize::from(source.presence);
+        let cells = |line: &[f64]| {
+            let own = line[from..from + width].iter();
+            own.map(|cell| cell.is_finite().then_some(*cell)).collect()
+        };
+        let lines = rows.x.chunks(rows.columns.max(1)).map(cells).collect();
+        from += source.columns;
+        // An image or a table has no line to draw.
+        if source.form.is_none() {
+            let name = match (source.name.as_str(), &base.blocks[..]) {
+                ("", [only]) => only.name.clone(),
+                (name, _) => name.to_owned(),
+            };
+            let axis = source.axis.as_deref();
+            let known = axis.map(|axis| axis.1.clone());
+            blocks.push(Block::new(
+                name,
+                axis.map(|axis| axis.0.as_str()),
+                known,
+                lines,
+                width,
+            ));
+        }
+    }
+    Table {
+        branch: None,
+        samples,
+        blocks,
+    }
+}
+
+/// The rows of `table` with these names.
+fn only(table: &Table, ids: &BTreeSet<String>) -> Table {
+    let samples = &table.samples;
+    let rows = (0..samples.ids.len()).filter(|row| ids.contains(&samples.ids[*row]));
+    let rows = Vec::from_iter(rows);
+    let mut own = table.clone();
+    own.samples.ids = rows.iter().map(|row| samples.ids[*row].clone()).collect();
+    own.samples.values = rows.iter().map(|row| samples.values[*row]).collect();
+    own.samples.partitions = vec!["train".into(); rows.len()];
+    for (own, block) in own.blocks.iter_mut().zip(&table.blocks) {
+        own.rows = rows.iter().map(|row| block.rows[*row].clone()).collect();
+    }
+    own
+}
+
+fn add_removed(table: &mut Table, removed: &Table) -> Result<()> {
+    let widths = |table: &Table| Vec::from_iter(table.blocks.iter().map(|block| block.x.len()));
+    if widths(table) != widths(removed) {
+        return Err("the removed rows have other columns than the rows at this place".into());
+    }
+    let first = table.samples.ids.len();
+    let samples = &mut table.samples;
+    samples.ids.extend_from_slice(&removed.samples.ids);
+    samples.values.extend_from_slice(&removed.samples.values);
+    samples
+        .partitions
+        .extend_from_slice(&removed.samples.partitions);
+    samples
+        .removed
+        .extend(first..first + removed.samples.ids.len());
+    for (block, removed) in table.blocks.iter_mut().zip(&removed.blocks) {
+        block.rows.extend_from_slice(&removed.rows);
+    }
+    Ok(())
+}
+
+/// The rows of a dataset after a step that removes `excluded`: marked, or left out.
+fn without(mut table: Table, excluded: &BTreeSet<String>, marks: bool) -> Table {
+    let ids = table.samples.ids.iter().enumerate();
+    let removed = ids
+        .filter(|(_, id)| excluded.contains(*id))
+        .map(|(row, _)| row);
+    let removed = removed.collect::<BTreeSet<_>>();
+    match marks {
+        true => table.samples.removed = removed,
+        // A row without a value is in no chart.
+        false => removed
+            .iter()
+            .for_each(|row| table.samples.values[*row] = f64::NAN),
+    }
+    table
+}
+
+/// The rows that the `exclude` steps of a stored run removed, on the spectra of its dataset.
+pub(super) fn exclusion(dataset: &Value, result: &Value) -> Result<Chart> {
+    // Only these parts: a record can come without the bytes of its states.
+    let outcome = &result["training_outcome"];
+    let lineage = Vec::<LineageRecord>::deserialize(&outcome["lineage"])
+        .map_err(|_| "this chart needs the `result` of a run beside its `dataset`")?;
+    let selected = outcome["selected_variant_id"].as_str();
+    let own = lineage.iter().filter(|record| {
+        let variant = record.variant_id.as_ref();
+        record.phase == Phase::Refit && variant.is_none_or(|own| Some(own.as_str()) == selected)
+    });
+    let mut removed = changes(own, None).remove("").unwrap_or_default().removed;
+    let metadata = &outcome["effective_plan"]["campaign"]["metadata"];
+    let before = metadata.get(EXCLUDED_ROWS).and_then(Value::as_object);
+    removed.extend(before.into_iter().flatten().map(|(id, _)| id.clone()));
+    if removed.is_empty() {
+        return Err("no `exclude` step of this run removed a row".into());
+    }
+    let table = data::read(dataset, None)?;
+    data::exclusion(&[without(table, &removed, true)])
+}

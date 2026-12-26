@@ -9,6 +9,8 @@ pub(crate) use controllers::{
 pub mod facets;
 pub use facets::*;
 pub mod host;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod host_process;
 
 #[cfg(feature = "methods-linked")]
 mod linkage;

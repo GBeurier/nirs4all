@@ -10,14 +10,15 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use dag_ml_core::runtime::NumericMatrix;
 use dag_ml_core::{
-    DagMlError, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices, StateBytes,
+    DagMlError, GraphSpec, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices, StateBytes,
 };
 use serde::{Deserialize, Serialize, Serializer};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 
@@ -31,7 +32,7 @@ pub(crate) const HOST_METHOD_KIND: &str = "host";
 /// Seed of the run, that Core writes for a host splitter.
 pub(crate) const HOST_SEED_PARAM: &str = "host_seed";
 
-/// The libraries of one language.
+/// The libraries of one language. `host_process::HostProgram` is the one of another program.
 pub trait Host: Send + Sync {
     /// Namespace of its operators: `python` for `python:sklearn.linear_model.Ridge`.
     fn language(&self) -> &str;
@@ -40,6 +41,10 @@ pub trait Host: Send + Sync {
     /// time. None: this host takes the calls of several threads together.
     fn worker(&self) -> Result<Option<Arc<dyn Host>>, HostError> {
         Ok(None)
+    }
+    /// The path of the interpreter and its name with its version, as `R 4.4.1`.
+    fn program(&self) -> Option<(PathBuf, String)> {
+        None
     }
 }
 
@@ -271,45 +276,112 @@ pub(crate) struct ReceivedSeed {
     pub seed: u64,
 }
 
+/// One host for each language of a run. The programs of other languages join them when a
+/// recipe names them.
+pub(crate) type Hosts = Arc<Mutex<Vec<Arc<dyn Host>>>>;
+
 /// The hosts of one run or prediction, and the seeds that their operators received.
 pub(crate) struct HostSession {
-    hosts: Vec<Arc<dyn Host>>,
+    /// The language of the operators that a recipe names without a language.
+    caller: Option<String>,
+    hosts: Hosts,
     /// Seed of the run, and whether the user gave it.
     pub(crate) run_seed: OnceLock<(u64, bool)>,
     seeds: Mutex<BTreeSet<ReceivedSeed>>,
 }
 
 impl HostSession {
-    /// The host of the language of this reference.
-    pub(crate) fn host(&self, reference: &str) -> Option<&Arc<dyn Host>> {
+    fn new(caller: Option<String>, hosts: Hosts) -> Arc<Self> {
+        Arc::new(Self {
+            caller,
+            hosts,
+            run_seed: OnceLock::new(),
+            seeds: Mutex::default(),
+        })
+    }
+
+    fn hosts(&self) -> MutexGuard<'_, Vec<Arc<dyn Host>>> {
+        self.hosts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The host of the language of this reference: one of the caller, or the program that the
+    /// environment names.
+    pub(crate) fn host(&self, reference: &str) -> Option<Arc<dyn Host>> {
         let language = language(reference)?;
-        self.hosts.iter().find(|host| host.language() == language)
+        let hosts = self.hosts();
+        let known = hosts.iter().find(|host| host.language() == language);
+        #[cfg(not(target_arch = "wasm32"))]
+        if known.is_none() {
+            let program = super::host_process::HostProgram::of_environment(language)?;
+            let program: Arc<dyn Host> = Arc::new(program);
+            let mut hosts = hosts;
+            hosts.push(Arc::clone(&program));
+            return Some(program);
+        }
+        known.cloned()
+    }
+
+    pub(crate) fn has_hosts(&self) -> bool {
+        !self.hosts().is_empty()
+    }
+
+    /// For each step of a host: its operator, the library and the program that ran it.
+    pub(crate) fn operators(&self, graph: &GraphSpec) -> Result<Value, String> {
+        let mut operators = serde_json::Map::new();
+        for node in &graph.nodes {
+            let id = node.params.get(dag_ml_core::ESTIMATOR_METHOD_PARAM);
+            let Some(id) = id.and_then(Value::as_str) else {
+                continue;
+            };
+            let (Some(host), Some(method)) = (self.host(id), host_method(self, id)?) else {
+                continue;
+            };
+            let (program, version) = host.program().unzip();
+            operators.insert(
+                node.id.to_string(),
+                json!({"operator": id, "library": method.library, "code": method.code,
+                    "program": program, "version": version}),
+            );
+        }
+        Ok(operators.into())
     }
 
     /// Why no host runs this reference.
     pub(crate) fn refusal(&self, reference: &str) -> String {
-        if language(reference).is_some() && self.host(reference).is_none() {
-            let hosts = self
-                .hosts
-                .iter()
-                .map(|host| format!("`{}`", host.language()));
-            let hosts = hosts.collect::<Vec<_>>().join(", ");
-            return format!("this session has no host of its language, only {hosts}");
+        let Some(language) = language(reference).or(self.caller.as_deref()) else {
+            return "this session has no host for the operators of another library: write its language before its name, as in `python:sklearn.linear_model.Ridge`".into();
+        };
+        if self.host(&format!("{language}:")).is_some() {
+            return format!(
+                "the `{language}` host does not have it: check the names of its module and of its class"
+            );
         }
-        let host = self.host(reference).unwrap_or(&self.hosts[0]);
-        format!(
-            "the `{}` host does not have it: check the names of its module and of its class",
-            host.language()
-        )
+        let hosts = self.hosts();
+        let hosts = hosts.iter().map(|host| format!("`{}`", host.language()));
+        let mut hosts = hosts.collect::<Vec<_>>().join(", ");
+        if !hosts.is_empty() {
+            hosts.insert_str(0, ", only ");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let advice = super::host_process::advice(language);
+        #[cfg(target_arch = "wasm32")]
+        let advice = "a web page starts no other program";
+        format!("this session has no host of its language{hosts}: {advice}")
     }
 
     /// The hosts of one worker thread of a run.
-    pub(crate) fn worker_hosts(&self) -> Result<Vec<Arc<dyn Host>>, String> {
-        let hosts = self.hosts.iter().map(|host| match host.worker() {
+    pub(crate) fn worker_hosts(&self) -> Result<Hosts, String> {
+        let hosts = self.hosts();
+        let hosts = hosts.iter().map(|host| match host.worker() {
             Ok(own) => Ok(own.unwrap_or_else(|| Arc::clone(host))),
             Err(error) => Err(error.message),
         });
-        hosts.collect()
+        Ok(Arc::new(Mutex::new(hosts.collect::<Result<_, _>>()?)))
+    }
+
+    /// Run a part of this session on these hosts, with its own seeds.
+    pub(crate) fn with<T>(&self, hosts: Hosts, run: impl FnOnce() -> T) -> T {
+        during(Self::new(self.caller.clone(), hosts), run)
     }
 
     pub(crate) fn note_seed(&self, seed: ReceivedSeed) {
@@ -344,22 +416,21 @@ thread_local! {
 }
 
 /// Run one workflow with these hosts, one for each language. The first one is the caller's:
-/// it has the operators that a recipe names without a language.
+/// it has the operators that a recipe names without a language. For another language, Core
+/// starts the program that the variable `NIRS4ALL_HOST_<LANGUAGE>` names.
 pub fn with_hosts<T>(hosts: Vec<Arc<dyn Host>>, run: impl FnOnce() -> T) -> T {
+    let caller = hosts.first().map(|host| host.language().to_string());
+    during(HostSession::new(caller, Arc::new(Mutex::new(hosts))), run)
+}
+
+fn during<T>(session: Arc<HostSession>, run: impl FnOnce() -> T) -> T {
     struct Restore(Option<Arc<HostSession>>);
     impl Drop for Restore {
         fn drop(&mut self) {
             SESSION.set(self.0.take());
         }
     }
-    let session = (!hosts.is_empty()).then(|| {
-        Arc::new(HostSession {
-            hosts,
-            run_seed: OnceLock::new(),
-            seeds: Mutex::default(),
-        })
-    });
-    let _before = Restore(SESSION.replace(session));
+    let _before = Restore(SESSION.replace(Some(session)));
     run()
 }
 
@@ -369,8 +440,10 @@ pub(crate) fn host_session() -> Option<Arc<HostSession>> {
 
 /// Run one workflow of several with the hosts of this session and its own seeds.
 pub(crate) fn with_same_hosts<T>(run: impl FnOnce() -> T) -> T {
-    let session = host_session();
-    with_hosts(session.map_or(Vec::new(), |s| s.hosts.clone()), run)
+    match host_session() {
+        Some(session) => session.with(Arc::clone(&session.hosts), run),
+        None => run(),
+    }
 }
 
 /// The operator `reference` of a host, as a method beside those of Methods.
@@ -481,7 +554,7 @@ impl<'a> HostRun<'a> {
         let host = session.as_ref().and_then(|session| session.host(reference));
         let host = host.ok_or_else(|| format!("`{reference}` needs the host of its language"))?;
         let mut run = Self {
-            host: Arc::clone(host),
+            host,
             reference,
             params,
             task: HostTask {
@@ -563,8 +636,15 @@ pub(crate) fn admit_host_states<'a>(
         let method = method.transpose().map_err(DagMlError::RuntimeValidation)?;
         let Some(method) = method.flatten() else {
             let library = written.map(|library| format!(" of {library}"));
+            #[cfg(not(target_arch = "wasm32"))]
+            let advice = format!(
+                ". From another language, {}",
+                super::host_process::advice(language)
+            );
+            #[cfg(target_arch = "wasm32")]
+            let advice = "";
             return Err(DagMlError::RuntimeValidation(format!(
-                "`{id}`{} at step `{}` needs a `{language}` host that has it: predict and retrain from {language}, with this library installed. The scores, the recipe and the inventory need no host",
+                "`{id}`{} at step `{}` needs a `{language}` host that has it: predict and retrain from {language}, with this library installed{advice}. The scores, the recipe and the inventory need no host",
                 library.unwrap_or_default(),
                 record.node_id,
             )));
@@ -621,7 +701,10 @@ pub(crate) fn bind_references(
         Value::String(text) if !text.starts_with("n4m:") && text.contains(['.', ':']) => {
             let reference = match language(text) {
                 Some(_) => text.clone(),
-                None => format!("{}:{text}", session.hosts[0].language()),
+                None => match &session.caller {
+                    Some(caller) => format!("{caller}:{text}"),
+                    None => return Ok(()),
+                },
             };
             if !found.contains_key(&reference) {
                 let Some(method) = host_method(session, &reference)? else {
