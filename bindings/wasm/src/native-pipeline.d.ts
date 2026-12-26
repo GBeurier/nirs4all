@@ -25,11 +25,12 @@ export interface NativeStackRequest { stack: NativeStackRecipe; pipeline?: never
 export interface NativePipelineOptions { cli?: string; methodsLibrary?: string; sourceId?: string; runId?: string; io?: unknown; methods?: unknown; }
 /** Without `method`, an affine pipeline is explained by its coefficients and another one by random orders of its columns. */
 export interface ExplainOptions {
-  method?: 'auto' | 'linear' | 'permutation' | 'kernel' | 'exact';
+  method?: 'auto' | 'linear' | 'permutation' | 'kernel' | 'exact' | 'lime' | 'occlusion';
   /** What replaces the hidden columns. */
   baseline?: 'background' | 'mean' | 'interpolate';
   sample_indices?: number[]; background_indices?: number[]; n_background?: number;
   n_permutations?: number; n_coalitions?: number; seed?: number;
+  lime_kernel_width?: number; lime_ridge?: number;
   group_width?: number; group_ranges?: [number, number][];
   /** A target or a class, by its index or its name. */
   output?: number | string; feature_names?: string[];
@@ -61,9 +62,11 @@ export class NativePipeline {
 }
 /** One finished task of a run. `fold_id` is absent in the refit. */
 export interface PipelineTask { node_id: string; phase: string; variant_id?: string; fold_id?: string; elapsed_ns?: number; folds_done: number; folds_total: number; }
-/** `searchCheckpoint` names a file that keeps the finished trials of `tuning`. A run that finds this file continues its search.
+/** `scoreData` is a dataset with the rows that score the trials of `tuning`, in place of folds: no model learns from them.
+ * `testData` is a dataset with test rows. Both have the sources of `data`.
+ * `searchCheckpoint` names a file that keeps the finished trials of `tuning`. A run that finds this file continues its search.
  * `nJobs` is the number of workers of the cross-validation, and -1 is one for each processor. The scores do not depend on it.
  * `checkpoint` names a file that keeps the finished folds: the same call goes on after a stop. `workspace` names the
  * folder of a workspace, created when it is absent, which keeps the run, also a failed one. `progress` receives each finished
  * task, and an error that it throws stops the run. */
-export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | DslTrainingRecipe | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands; folds?: PipelineFold[]; searchCheckpoint?: string; aggregate?: PipelineAggregate; nJobs?: number; checkpoint?: string; workspace?: string; progress?: (task: PipelineTask) => void }): Promise<NativePipeline>;
+export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | DslTrainingRecipe | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands; folds?: PipelineFold[]; scoreData?: unknown; testData?: unknown; searchCheckpoint?: string; aggregate?: PipelineAggregate; nJobs?: number; checkpoint?: string; workspace?: string; progress?: (task: PipelineTask) => void }): Promise<NativePipeline>;

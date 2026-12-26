@@ -85,6 +85,8 @@ export interface BrowserRuntimeOptions {
   /** The number of default folds, or the folds of a pipeline as a list. */
   folds?: number | PipelineFold[];
   aggregate?: PipelineAggregate;
+  /** A dataset with test rows, with the sources of the first one. The browser has no search, so no rows that score its trials. */
+  testData?: unknown;
   runId?: string;
   dagMl?: unknown;
   methods?: unknown;

@@ -7,6 +7,7 @@ use crate::methods::{
     SourceColumns,
 };
 use dag_ml_core::SampleId;
+use nirs4all_io_core::bands::in_unit;
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -638,12 +639,8 @@ impl Layout {
         if !method.uses("axis") || !matches!(spec, AxisRef::Source { unit: None, .. }) {
             return None;
         }
-        let (unit, mut values) = self.axis_values(spec).ok()?;
-        match unit {
-            "nm" => (),
-            "cm-1" => values.iter_mut().for_each(|value| *value = 1e7 / *value),
-            _ => return None,
-        }
+        let (unit, values) = self.axis_values(spec).ok()?;
+        let mut values = in_unit(&values, unit, "nm")?;
         let mut layout = self.clone();
         let falls = values.len() > 1 && values.windows(2).all(|pair| pair[0] > pair[1]);
         if falls {
@@ -669,24 +666,6 @@ impl Layout {
             })
             .collect()
     }
-}
-
-/// The positions of an axis in another unit: `nm`, `um` or `cm-1`.
-fn in_unit(values: Vec<f64>, from: &str, to: &str) -> Option<Vec<f64>> {
-    let nm = |unit: &str, value: f64| match unit {
-        "nm" => Some(value),
-        "um" => Some(value * 1e3),
-        "cm-1" => Some(1e7 / value),
-        _ => None,
-    };
-    let values = values.into_iter().map(|value| {
-        let value = nm(from, value)?;
-        match to {
-            "um" => Some(value / 1e3),
-            _ => nm(to, value), // The way back from nm is the same.
-        }
-    });
-    values.collect()
 }
 
 fn contiguous(groups: &[i64]) -> Result<Vec<i64>> {
@@ -822,7 +801,12 @@ impl Layout {
                 .map(|spec| self.numbers(spec, rows, true))
                 .transpose()?,
             metadata: self.host_metadata(rows),
-            axis: axis.ok().map(|(unit, values)| (unit.to_owned(), values)),
+            axis: axis
+                .ok()
+                .map(|(unit, values)| match in_unit(&values, unit, "nm") {
+                    Some(values) => ("nm".to_owned(), values),
+                    None => (unit.to_owned(), values),
+                }),
             sources: Vec::new(),
             watch: None,
         })
@@ -984,7 +968,7 @@ impl Layout {
                     .filter(|asked| *asked != "unspecified")
                     .or(physical.then_some("nm"));
                 match asked {
-                    Some(asked) if asked != unit => in_unit(values, unit, asked).ok_or_else(|| {
+                    Some(asked) if asked != unit => in_unit(&values, unit, asked).ok_or_else(|| {
                         invalid(format!(
                             "{} reads an axis in {asked}, and the axis of the spectra is in `{unit}`",
                             method.method_id

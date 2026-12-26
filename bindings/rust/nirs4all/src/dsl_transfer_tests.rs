@@ -162,7 +162,7 @@ fn a_search_that_cannot_run_says_what_to_change() {
             "not a transformer",
         ),
         (search(json!({"preset": "fast"})), &data, "preset"),
-        (search(json!({"top_k": 0})), &data, "start at 1"),
+        (search(json!({"top_k": 0})), &data, "`top_k` starts at 1"),
         (
             json!([{"_or_": [step, {"class": SNV}]}, model]),
             &data,

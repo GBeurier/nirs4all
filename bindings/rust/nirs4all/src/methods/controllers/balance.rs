@@ -5,7 +5,6 @@ use super::*;
 use dag_ml_core::{BalanceRows, IntervalBalancing, IntervalStrategy, TargetIntervals};
 
 const DISCRETIZER: &str = "preprocessing.resampling.kbins_discretizer";
-const CUT_POINTS: &str = "preprocessing.resampling.range_discretizer";
 
 impl SharedState {
     /// The first `count` rows are the originals of this fit; none are read without `balance`.
@@ -60,91 +59,65 @@ fn interval_of(context: &Context, options: &TargetIntervals, values: &[f64]) -> 
         IntervalStrategy::EqualWidth => "uniform",
         IntervalStrategy::Quantile => "quantile",
     };
-    let params = [
-        ("n_bins", ParamValue::Int(options.bins as i64)),
-        ("strategy", ParamValue::Enum(strategy.into())),
-    ];
-    numbered(context, DISCRETIZER, &params, values)
+    let points = bin_points(context, options.bins, strategy, values)?;
+    let interval = |value: &f64| points.partition_point(|point| point <= value) as f64;
+    Ok(values.iter().map(interval).collect())
 }
 
-/// The number of the interval of each value between the points `edges`.
-pub(crate) fn interval_between(edges: &[f64], values: &[f64]) -> Result<Vec<f64>> {
-    let context = Context::new().map_err(|error| native_error("context", error))?;
-    let params = [("edges", ParamValue::DoubleArray(edges.to_vec()))];
-    numbered(&context, CUT_POINTS, &params, values)
+/// The points between the `count` bins that Methods makes of `values`. The bin of a value is
+/// the number of points that are not above it.
+pub(crate) fn bin_points(
+    context: &Context,
+    count: usize,
+    strategy: &str,
+    values: &[f64],
+) -> Result<Vec<f64>> {
+    let mut params = Params::new(context, DISCRETIZER).map_err(cut_error)?;
+    let count = ParamValue::Int(count as i64);
+    params.set("n_bins", &count).map_err(cut_error)?;
+    let strategy = ParamValue::Enum(strategy.into());
+    params.set("strategy", &strategy).map_err(cut_error)?;
+    points_between(context, params, values)
+}
+
+fn cut_error(error: n4m::Error) -> DagMlError {
+    operator_error("intervals of the target", error)
+}
+
+fn points_between(context: &Context, mut params: Params, values: &[f64]) -> Result<Vec<f64>> {
+    let edges = ParamValue::Bool(true);
+    params.set("return_centers", &edges).map_err(cut_error)?;
+    let mut bins = Estimator::new(context, DISCRETIZER, Some(&params)).map_err(cut_error)?;
+    let values = MatrixRef::row_major(values, values.len(), 1).map_err(cut_error)?;
+    let inputs = FitInputs::new(values);
+    bins.fit(context, &inputs).map_err(cut_error)?;
+    let learned = bins.fit_result().map_err(cut_error)?;
+    let edges = learned.map(|learned| learned.double_matrix("bin_edges"));
+    let mut edges = edges
+        .transpose()
+        .map_err(cut_error)?
+        .map_or(Vec::new(), |edges| edges.data);
+    edges.pop();
+    Ok(edges.split_off(edges.len().min(1)))
 }
 
 impl NativeMethod {
-    /// Learn intervals from `training`: the number of the interval of each of `values`, and
-    /// the points between the intervals.
-    pub(crate) fn learned_intervals(
+    /// The points between the bins that this discretizer learns from `training`.
+    pub(crate) fn cut_points(
         &self,
         params: &BTreeMap<String, serde_json::Value>,
         training: &[f64],
-    ) -> Result<(Vec<f64>, Vec<f64>)> {
-        let failed = |error| operator_error("intervals of the target", error);
+    ) -> Result<Vec<f64>> {
         let context = Context::new().map_err(|error| native_error("context", error))?;
-        let mut params = self.procedure_params(&context, params)?;
-        let centers = ParamValue::Bool(true);
-        params.set("return_centers", &centers).map_err(failed)?;
-        let mut intervals = Estimator::new(&context, &self.method_id, Some(&params));
-        let intervals = intervals.as_mut().map_err(|error| failed(error.clone()))?;
-        let training = NumericMatrix {
-            rows: training.len(),
-            cols: 1,
-            values: training.to_vec(),
-        };
-        intervals
-            .fit(&context, &FitInputs::new(matrix(&training)?))
-            .map_err(failed)?;
-        let found = intervals.transform(&context, matrix(&training)?);
-        let found = owned(found.map_err(failed)?);
-        if found.cols != 1 {
+        let known = self.procedure_params(&context, params)?;
+        if params
+            .get("encode")
+            .is_some_and(|encode| encode != "ordinal")
+        {
             return Err(DagMlError::RuntimeValidation(
                 "a target has one number for each class: write `encode: ordinal`".into(),
             ));
         }
-        // Methods gives the middle of each interval, and the first one starts at the minimum.
-        let result = intervals.fit_result().map_err(failed)?;
-        let centers = result.map(|result| result.double_matrix("bin_centers"));
-        let centers = centers.transpose().map_err(failed)?;
-        let mut point = training
-            .values
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-        let points = centers.into_iter().flat_map(|centers| centers.data);
-        let mut points = points
-            .map(|center| {
-                point = 2.0 * center - point;
-                point
-            })
-            .collect::<Vec<_>>();
-        points.pop();
-        Ok((found.values, points))
+        points_between(&context, known, training)
     }
-}
-
-fn numbered(
-    context: &Context,
-    method: &str,
-    options: &[(&str, ParamValue)],
-    values: &[f64],
-) -> Result<Vec<f64>> {
-    let failed = |error| operator_error("intervals of the target", error);
-    let mut params = Params::new(context, method).map_err(failed)?;
-    for (name, value) in options {
-        params.set(name, value).map_err(failed)?;
-    }
-    let mut intervals = Estimator::new(context, method, Some(&params)).map_err(failed)?;
-    let values = NumericMatrix {
-        rows: values.len(),
-        cols: 1,
-        values: values.to_vec(),
-    };
-    let values = matrix(&values)?;
-    let inputs = FitInputs::new(values);
-    intervals.fit(context, &inputs).map_err(failed)?;
-    let found = intervals.transform(context, values).map_err(failed)?;
-    Ok(owned(found).values)
 }
