@@ -351,6 +351,7 @@ impl FeatureStore {
             super::super::residual::feature_port(task),
             false,
         )?;
+        let input = super::missing_values::filled(task, input);
         super::source_forms::refuse_forms(
             &task.node_plan.node_id,
             &input.layout,
@@ -374,7 +375,7 @@ impl FeatureStore {
             let width = output.fit.cols;
             let aligned = output.column_aligned && input.fit.x.cols == width;
             let project = |view: &NumericView, x: NumericMatrix| {
-                x.validate("host transform")?;
+                x.validate_features("host transform")?;
                 if x.rows != view.sample_ids.len() || x.cols != width {
                     return Err(DagMlError::RuntimeValidation(
                         "host transform changed sample count or prediction width".into(),

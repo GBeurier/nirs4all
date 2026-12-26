@@ -31,7 +31,8 @@ pub(super) fn unmeasured_rows(
     let parts = data["partitions"]["values"].as_array();
     let rows = ids.zip(masks).enumerate();
     rows.filter_map(move |(row, (id, mask))| {
-        let trains = parts.is_none_or(|parts| parts[row] == "train");
+        let copied = !record["copy_of"][row].is_null();
+        let trains = parts.is_none_or(|parts| parts[row] == "train") && !copied;
         let several = matches!(mask, Value::Array(cells) if cells.len() > 1);
         let reason = match mask {
             Value::Array(cells) if cells.contains(&Value::Bool(true)) => {
@@ -78,7 +79,8 @@ pub(crate) fn unplaced_rows(
     let ids = data["sample_ids"].as_array().into_iter().flatten();
     let ids = ids.map(|id| id.as_str().unwrap_or_default());
     let parts = data["partitions"]["values"].as_array();
-    let trains = |row: usize| parts.is_none_or(|parts| parts[row] == "train");
+    let copied = |row: usize| !record["copy_of"][row].is_null();
+    let trains = |row: usize| parts.is_none_or(|parts| parts[row] == "train") && !copied(row);
     let tests = |row: usize| parts.is_some_and(|parts| parts[row] == "test");
     let rows = ids.enumerate().collect::<Vec<_>>();
     for branch in branches.into_iter().flatten() {

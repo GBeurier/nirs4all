@@ -8,6 +8,26 @@
 - `copy.deepcopy` of the results of a run works in Python after they were read. It stopped with
   "cannot pickle 'builtins.ResultsReader' object".
 - The refusal of a step that gives a value that is not finite names the operator and the step.
+- A dataset record can have rows that are copies of other rows, named in `copy_of`. A recipe of the
+  DSL trains with them where their row trains, in the folds and in the final model, and no fold,
+  score, filter or splitter reads them. See "Copies of training rows" in the
+  [contract](docs/native_pipeline_contract.md).
+- The features can have missing values, as `null` or NaN. Host operators receive NaN. A method of
+  Methods that does not take them is refused, with its name, its source and the number of cells.
+  `"na_policy": "replace"` beside a step fills them with `fill_value`. See "Missing values in the
+  features" in the [contract](docs/native_pipeline_contract.md).
+- The scikit-learn host gives the target to a transformer whatever name its `fit` has for it, the
+  names of the samples to a `fit` or a `predict` with the argument `sample_ids`, and the groups to
+  a model with grouped folds of its own, such as `GridSearchCV(cv=GroupKFold(3))`. Probabilities
+  computed in single precision are kept: their sum misses one by a rounding.
+- A model is explained on rows with missing values: a missing cell moves as the others do and
+  reaches the model as missing. Only the baseline `background` takes them.
+- `force_layout: 2d` beside a network is an option of its host, which then gives the rows as a
+  table. Every other operator receives a table without it.
+- `balance` accepts a transformer as its augmenter. A method that reads the target does not mix it.
+- The numbers of a fold file count every row of the dataset, not the training rows. Up to one row in
+  ten that the dataset does not have is left out with a warning; more are refused.
+- A classifier runs when its training rows have one class, and a warning says so.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
   n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without

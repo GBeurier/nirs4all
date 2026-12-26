@@ -1,6 +1,6 @@
 //! Recipe references and provider data. Only references belong in a DAG node.
 use super::{N4mManifestMethod, METHODS_ESTIMATOR_FIT_INPUTS_PARAM};
-use dag_ml_core::{DagMlError, Result, SampleRelationSet};
+use dag_ml_core::{DagMlError, Result, SampleId, SampleRelationSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +22,10 @@ pub struct MethodsDatasetOperands {
     pub population: BTreeSet<String>,
     #[serde(skip)]
     pub origins: BTreeMap<String, String>,
+    /// The copies that the dataset has, each with the training row that it copies. A fit of
+    /// this row reads them too.
+    #[serde(skip)]
+    pub copies: BTreeMap<SampleId, SampleId>,
     #[serde(skip)]
     pub groups: BTreeMap<String, String>,
     #[serde(skip)]

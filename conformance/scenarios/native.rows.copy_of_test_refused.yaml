@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: native.rows.copy_of_test_refused
+title: "A copy of a Test row cannot train a model"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_rows_scenarios.py"
+route: native
+data: data/native_spectra_48x28.copy_of_test.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {preprocessing: {class: "n4m:preprocessing.scaling.standard_scale"}}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+expect:
+  outcome: {refused: "a copy can only train a model"}

@@ -34,7 +34,9 @@ pub(super) fn leave_out(
     let ids = data["sample_ids"].as_array().into_iter().flatten();
     let ids = ids.map(|id| id.as_str().unwrap_or_default());
     let parts = data["partitions"]["values"].as_array();
-    let trains = |row: &usize| parts.is_none_or(|parts| parts[*row] == "train");
+    // A copy follows the row that it copies.
+    let copied = |row: &usize| !record["copy_of"][*row].is_null();
+    let trains = |row: &usize| parts.is_none_or(|parts| parts[*row] == "train") && !copied(row);
     let (rows, ids): (Vec<_>, Vec<_>) = ids.enumerate().filter(|(row, _)| trains(row)).unzip();
     let sample_ids = ids.iter().map(|id| SampleId::new(*id));
     let sample_ids = sample_ids

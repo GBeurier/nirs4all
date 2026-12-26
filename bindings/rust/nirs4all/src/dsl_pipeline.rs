@@ -295,6 +295,7 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             Ok::<_, String>(method.inputs.get("x").is_none_or(|need| need != "none"))
         };
+        let fill = params.remove(dag_ml_core::FILL_MISSING_PARAM);
         let before_split = params.remove(SPLIT_STEPS_PARAM);
         let before_split = match operator.kind == NodeKind::Split && reads_spectra()? {
             true => before_split,
@@ -371,6 +372,10 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             write_searched(operator.searched, method, params)?;
         }
+        // Every operator but some networks receives a table without the option.
+        if (self.catalog.method(method_id)?.param("force_layout")).is_none() {
+            params.remove("force_layout");
+        }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
             role: role.into(),
@@ -399,6 +404,7 @@ impl<'a> Operators<'a> {
         }
 
         params.extend(before_split.map(|steps| (SPLIT_STEPS_PARAM.into(), steps)));
+        params.extend(fill.map(|value| (dag_ml_core::FILL_MISSING_PARAM.into(), value)));
         if operator.kind == NodeKind::Model && self.target_names.len() > 1 {
             if let Some(name) = &self.predicted {
                 let index = self.target_names.iter().position(|other| other == name);
@@ -542,14 +548,11 @@ fn check_augmentations(
         for params in std::iter::once(&node.params).chain(others) {
             let id = params["method_id"].as_str().unwrap_or_default();
             let method = catalog.method(id)?;
-            // An operator of a host reads the target in its fit and changes X only.
-            let native = method.kind.as_deref() != Some(host::HOST_METHOD_KIND);
-            let y = method.inputs.get("y").filter(|_| native);
             let alone = step.augmenters.is_empty() && step.balance.is_none();
-            if !alone && y.is_some_and(|y| y != "none") {
+            if !alone && method.makes_targets() {
                 return Err(refused(&format!("`{id}` mixes the targets of two rows; use it alone in its step and without `balance`")).into());
             }
-            if weigh_units && y.is_some_and(|y| y != "none") {
+            if weigh_units && method.makes_targets() {
                 return Err(refused(&format!("`{id}` mixes the targets of two rows, which can be of two independent units, and each unit counts once: use an augmenter that changes the spectra only")).into());
             }
         }
@@ -618,6 +621,7 @@ fn data_facts(
         source_ids: vec![facts.source_id.clone()],
         joined_sources: Vec::new(),
         presence_columns: false,
+        copied_rows: false,
         repetition_step: None,
         targets: facts
             .target_names
@@ -829,9 +833,15 @@ fn fit_dsl_fields(
         warnings.extend(transfer.warnings.clone());
     }
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
-    let fold_file = super::dsl_fold_file::fold_file(needs.split.as_ref())?;
+    let mut fold_file = super::dsl_fold_file::fold_file(needs.split.as_ref())?;
+    if let Some(folds) = &mut fold_file {
+        warnings.extend(super::dsl_fold_file::keep_known_rows(
+            folds,
+            &given["dataset"],
+        )?);
+    }
     let listed = match &fold_file {
-        Some(folds) => super::dsl_fold_file::named_folds(folds, &given["dataset"], None)?,
+        Some(folds) => super::dsl_fold_file::named_folds(folds, &given["dataset"], None),
         None => input.folds.clone().unwrap_or_default(),
     };
     if let Some(warning) = super::dsl_groups::separated_groups(&given, &listed, &groups) {
@@ -968,7 +978,6 @@ fn fit_dsl_fields(
             let trained = trained.map(|row| row.sample_id.as_str()).collect();
             super::dsl_fold_file::named_folds(folds, &features.dataset["dataset"], Some(&trained))
         });
-        let from_file = from_file.transpose()?;
         let provider = provider
             .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
             .with_test_rows(&unplaced.test)?
@@ -989,6 +998,7 @@ fn fit_dsl_fields(
         if joined.len() > 1 {
             data.joined_sources.clone_from(&joined);
         }
+        data.copied_rows = !provider.operands.copies.is_empty();
         data.presence_columns = features.columns.iter().any(|source| source.presence);
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
@@ -1063,6 +1073,11 @@ fn fit_dsl_fields(
         let recipe = input.pipeline.signed_value().map_err(|e| e.to_string())?;
         let metadata = &mut request.campaign.metadata;
         metadata.insert(DSL_TRAINING_RECIPE_METADATA_KEY.into(), recipe);
+    }
+    for (name, classes) in names.iter().zip(provider.class_labels()) {
+        if let (TrainingTask::Classification, [only]) = (task, classes.as_slice()) {
+            warnings.push(format!("The training rows have one class of `{name}`, `{only}`: the model predicts it for every row, and the scores compare nothing"));
+        }
     }
     warnings.extend(check_augmentations(
         &request.graph,

@@ -139,7 +139,7 @@ def test_a_matrix_of_numpy_predicts_as_its_rows_in_json(steps, monkeypatch):
     assert model.predict(whole)["outputs"] == model.predict(whole.astype(float).tolist())["outputs"]
     hole = X.copy()
     hole[3, 1] = np.nan
-    with pytest.raises((ValueError, RuntimeError), match="finite"):
+    with pytest.raises((ValueError, RuntimeError), match="missing values|contains NaN"):
         model.predict(hole)
     with pytest.raises((ValueError, RuntimeError)):
         model.predict(X[:, :1])
@@ -716,3 +716,75 @@ def test_a_model_of_scikit_learn_is_explained():
     np.testing.assert_allclose(np.array(record["attributions"])[:, :, 0].sum(axis=1), moved, atol=1e-9)
     with pytest.raises(ValueError, match="affine"):
         forest.explain(x, method="linear")
+
+
+class NamedRidge(Ridge):
+    """A model whose fit and prediction ask for the names of the samples."""
+
+    seen: list[tuple[str, list[str]]] = []
+
+    def fit(self, x, y, sample_ids=None):
+        self.seen.append(("fit", list(sample_ids)))
+        return super().fit(x, y)
+
+    def predict(self, x, sample_ids=None):
+        self.seen.append(("predict", list(sample_ids)))
+        return super().predict(x)
+
+
+def test_a_model_that_asks_for_the_names_of_the_samples_gets_them():
+    NamedRidge.seen.clear()
+    result = run_pipeline(RECORD, [NamedRidge()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-12)
+    for train, held in FOLDS:
+        assert ("fit", [f"r{row}" for row in train]) in NamedRidge.seen
+        assert ("predict", [f"r{row}" for row in held]) in NamedRidge.seen
+
+
+def test_a_model_with_folds_of_its_own_keeps_the_groups_together():
+    """`cv=GroupKFold` inside a model needs the groups of the training rows."""
+    record = copy.deepcopy(RECORD)
+    groups = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
+    record["dataset"]["groups"] = {"values": [f"g{group}" for group in [*groups, 6, 6]], "shape": [14], "dtype": "<U2"}
+    record["fold_ids"] = [None] * 14
+    model = GridSearchCV(Ridge(), {"alpha": [0.01, 1.0, 100.0]}, cv=GroupKFold(3))
+    result = run_pipeline(record, [GroupKFold(2), model], host=SklearnHost())
+    expected = np.empty(12)
+    for train, held in GroupKFold(2).split(X, Y, groups):
+        expected[held] = clone(model).fit(X[train], Y[train], groups=groups[train]).predict(X[held])
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(predicted(result, X), clone(model).fit(X, Y, groups=groups).predict(X), rtol=0, atol=1e-9)
+    with pytest.raises(ValueError, match="no group of the training rows has two of them: give the groups"):
+        run_pipeline({**RECORD, "dataset": {**RECORD["dataset"], "groups": None}}, [model], host=SklearnHost())
+
+
+class SelectorOfFeatures(TransformerMixin, BaseEstimator):
+    """A transformer that learns from the target and does not call it ``y``."""
+
+    def fit(self, features, labels):
+        self.kept_ = SelectKBest(f_regression, k=1).fit(features, labels).get_support()
+        return self
+
+    def transform(self, features):
+        return features[:, self.kept_]
+
+
+def test_a_transformer_learns_from_the_target_under_any_name():
+    result = run_pipeline(RECORD, [SelectorOfFeatures(), Ridge()], host=SklearnHost())
+    model = lambda: make_pipeline(SelectKBest(f_regression, k=1), Ridge())
+    np.testing.assert_allclose(held_out(result), by_hand(model), rtol=0, atol=1e-12)
+
+
+class SinglePrecision(GaussianNB):
+    """The sum of its probabilities is one within the rounding of float32."""
+
+    def predict_proba(self, x):
+        given = super().predict_proba(x)
+        return given * (1 - 5e-6)
+
+
+def test_probabilities_of_single_precision_are_kept_as_they_are():
+    result = run_pipeline(CLASSES, [SinglePrecision()], host=SklearnHost())
+    y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]
+    block = result.predict(X)["classification_probabilities"][0]
+    np.testing.assert_allclose(block["values"], SinglePrecision().fit(X, y).predict_proba(X), rtol=0, atol=1e-12)
