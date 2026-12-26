@@ -30,8 +30,8 @@ classes = fileread(fullfile(data, '..', 'scenarios', 'data', 'native_spectra_tex
 recipe = ['{"schema":"dag-ml.pipeline-dsl.v1","dsl":{"id":"classes","pipeline":[{"model":' ...
     '{"class":"n4m:models.classification.pls_logistic","params":{"n_components":1}}}]}}'];
 classified = nirs4all.runPipelines({struct('dataset', classes)}, {recipe});
-names = jsondecode(classes).dataset.y.values;
-assert(isequal(sort(nirs4all.pipelineResults(classified, 'classes')(:)), unique(names(:))));
+found = nirs4all.pipelineResults(classified, 'classes'); names = jsondecode(classes); names = names.dataset.y.values;
+assert(isequal(sort(found(:)), unique(names(:))));
 result = nirs4all.pipelineResults(runs, 'best');
 assert(strcmp(result.final.variant_id, wanted.best_variant));
 picked = nirs4all.pipelineResults(runs, 'query', struct('filters', struct('partition', 'val', 'fold_id', 'avg')));
