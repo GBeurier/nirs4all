@@ -246,8 +246,9 @@ training rows of the new record:
   parameters of the model must be fixed: a recipe with `finetune_params` or `tuning` needs
   `new_model`, or mode `full`. A recipe with several models, such as a stack, needs mode
   `full`: its last model learns from out-of-fold predictions.
-- The new rows need the bands of the first training. Other bands are refused with
-  "the new data does not match the fitted estimator". The type `float32` or `float64`
+- The new rows need the bands of the first training, in any order. Core reads them as those of a
+  prediction (see "Bands of new rows" in `native_pipeline_contract.md`) and refuses other bands
+  by their name. The type `float32` or `float64`
   may differ.
 - A second transfer starts from the kept states. A `full` retrain after a transfer fits
   every step again, also without folds.

@@ -128,7 +128,7 @@ pub fn robustness_archive_loaded(
                     outcome_id: format!("outcome:robustness:{}:{index}", input.run_id),
                     run_id: RunId::new(format!("{}:{index}", input.run_id))
                         .map_err(|e| e.to_string())?,
-                    warnings: vec![],
+                    warnings: cohort.warnings.clone(),
                     diagnostics: cohort.diagnostics.clone(),
                 },
             )

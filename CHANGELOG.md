@@ -7,6 +7,14 @@
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without
   a word. A step that learns from the rows and takes no weights is refused by its name, with
   what to do instead: see "Independent units" in `docs/native_pipeline_contract.md`.
+- New rows are read by their wavelengths or names, and no longer by the place of their columns.
+  Predictions, explanations, calibrations, robustness reports and transfers accept bands in
+  another order. They leave out the bands that the training does not have, with a warning, and
+  refuse a band that is absent, by its name. Before, some of them refused another order and others
+  read the wrong bands without a word. A matrix has no names: it is read by position, with a
+  warning when the model knows its bands. `training_columns` in Python, or the command
+  `training-columns`, gives the columns that a model reads. The robustness report and the
+  intervals of a dataset have a list `warnings`.
 - A dataset record can keep rows for the validation, with the partition `val`. Without a splitter
   they are one holdout, which the final model does not learn from. A splitter in the recipe wins
   over them and over the folds of the dataset, which was refused, and a warning gives the number of

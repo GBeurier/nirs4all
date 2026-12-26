@@ -511,7 +511,7 @@ fn what_a_transfer_cannot_do_is_refused() {
     let source = first();
     let narrow = record(&scenario!("data/composition_transfer_8x2.json"), "train");
     const BANDS: &str = "the new data does not match the fitted estimator: \
-                         its bands differ from the training data";
+                         the bands of `spectra` differ from the training data";
     assert!(refusal(&source, &narrow, None).contains(BANDS));
     let bands = |mut record: Value, bands: [f64; 3]| {
         record["dataset"]["sources"][0]["axis_units"] = json!({"wavelength": "nm"});
@@ -521,9 +521,12 @@ fn what_a_transfer_cannot_do_is_refused() {
     let steps = json!([scale(), ridge(1.0)]);
     let named = train(steps, json!([{}]), &bands(old(), [1100.0, 1200.0, 1300.0])).container;
     transfer(&named, &bands(new(), [1100.0, 1200.0, 1300.0]));
-    for other in [[1500.0, 1600.0, 1700.0], [1300.0, 1200.0, 1100.0]] {
-        assert!(refusal(&named, &bands(new(), other), None).contains(BANDS));
-    }
+    let other = refusal(&named, &bands(new(), [1500.0, 1600.0, 1700.0]), None);
+    assert!(
+        other.contains("the new data does not match the fitted estimator")
+            && other.contains("lacks 3 band(s) of the training data: 1100, 1200, 1300"),
+        "{other}"
+    );
 
     let classes = labels(new(), &[0, 1, 0, 1, 0, 1, 1, 0]);
     assert!(refusal(&source, &classes, None).contains("role/task_type disagree"));

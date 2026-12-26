@@ -892,9 +892,9 @@ fn read_rows(
         ));
     }
     let config = &record["model"]["config"];
+    let campaign = &record["model"]["package"]["template"]["campaign"];
+    let signed = &campaign["metadata"]["raw_source_schema"];
     if from_dataset {
-        let campaign = &record["model"]["package"]["template"]["campaign"];
-        let signed = &campaign["metadata"]["raw_source_schema"];
         dsl_sources::new_rows(config, signed, &record["dataset"])
     } else {
         let sample_ids = Vec::deserialize(&record["sample_ids"]).map_err(|e| e.to_string())?;
@@ -902,7 +902,8 @@ fn read_rows(
             Some(x) => x,
             None => dsl_sources::read_matrix(&record["x"])?,
         };
-        dsl_sources::matrix_rows(config, sample_ids, x, metadata.cloned().unwrap_or_default())
+        let metadata = metadata.cloned().unwrap_or_default();
+        dsl_sources::matrix_rows(config, signed, sample_ids, x, metadata)
     }
 }
 
