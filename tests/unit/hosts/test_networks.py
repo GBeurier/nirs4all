@@ -83,7 +83,7 @@ def descent(x, y, epochs, rate):
     return lambda new: np.column_stack([new, np.ones(len(new))]) @ weights
 
 
-OPTIONS = {"epochs": 30, "batch_size": 64, "optimizer": "SGD", "lr": 0.05}
+OPTIONS = {"epochs": 30, "verbose": 1, "batch_size": 64, "optimizer": "SGD", "lr": 0.05}
 
 
 @pytest.mark.parametrize("network", ["factory", "object"])
@@ -97,6 +97,35 @@ def test_a_network_learns_the_rows_of_each_fold(network):
     np.testing.assert_allclose(held_out(result), expected, atol=2e-5)
     scaler = StandardScaler().fit(X)
     np.testing.assert_allclose(predicted(result), descent(scaler.transform(X), Y, 30, 0.05)(scaler.transform(X)), atol=2e-5)
+
+
+def test_the_seed_of_each_fit_orders_its_batches():
+    """The first weights and the batches of a training by hand with this seed give the same held-out numbers."""
+    seeds = {}
+
+    class Spy(PythonHost):
+        def __call__(self, fields, x, y, state):
+            call = json.loads(fields)
+            if call["action"] == "fit":
+                seeds[call["task"]["fold_id"]] = call["task"]["seed"]
+            return super().__call__(fields, x, y, state)
+
+    result = run_pipeline(data(), [{"model": Watched, "params": {"epochs": 4, "batch_size": 5, "lr": 0.01}}], host=Spy((TorchHost(), SklearnHost())))
+    assert len(set(seeds.values())) == 4
+    expected = np.empty(ROWS)
+    for fold, (train, held) in enumerate(FOLDS):
+        torch.manual_seed(seeds[f"fold:declared:{fold}"])
+        network = Watched((1, 6))
+        adam = torch.optim.Adam(network.parameters(), lr=0.01)
+        rows = torch.utils.data.TensorDataset(torch.tensor(X[train][:, None], dtype=torch.float32), torch.tensor(Y[train][:, None], dtype=torch.float32))
+        batches = torch.utils.data.DataLoader(rows, batch_size=5, shuffle=True)
+        for _ in range(4):
+            for x, y in batches:
+                adam.zero_grad()
+                torch.nn.functional.mse_loss(network(x), y).backward()
+                adam.step()
+        expected[held] = network.eval()(torch.tensor(X[held][:, None], dtype=torch.float32)).detach().numpy()[:, 0]
+    np.testing.assert_allclose(held_out(result), expected, atol=1e-6)
 
 
 def test_the_seed_of_core_repeats_a_run_and_leaves_the_generators_alone():

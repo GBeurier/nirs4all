@@ -16,7 +16,7 @@ class JaxNetwork(Network):
     framework = "jax"
     framework_module = "jax"
     library = "flax"
-    training = frozenset({"epochs", "batch_size", "patience", "validation_split", "optimizer", "lr", "learning_rate", "loss"})
+    training = frozenset({"epochs", "verbose", "batch_size", "patience", "validation_split", "optimizer", "lr", "learning_rate", "loss"})
 
     @staticmethod
     def is_model(cls: type) -> bool:

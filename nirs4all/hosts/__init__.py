@@ -2,8 +2,8 @@
 
 Core keeps the folds, the seeds, the selection and the scores. It calls a host for each fit, transform and
 prediction of an operator that Methods does not have. `PythonHost` is the one host of Python that Core sees. It
-gives each call to the member that runs the class of the operator: scikit-learn today, then one member for each
-other library.
+gives each call to the member that runs the class of the operator: PyTorch, TensorFlow, JAX, AutoGluon, then
+scikit-learn.
 """
 
 from __future__ import annotations
@@ -14,6 +14,11 @@ from importlib import import_module
 from typing import Any, Protocol
 
 from nirs4all_core import SklearnHost, write_recipe
+
+from .autogluon import AutoGluonHost, write_autogluon
+from .jax import JaxHost
+from .pytorch import TorchHost
+from .tensorflow import TensorFlowHost
 
 
 class HostMember(Protocol):
@@ -43,12 +48,12 @@ class PythonHost:
 
     def __init__(self, members: Sequence[HostMember] | None = None) -> None:
         # scikit-learn comes last: many libraries offer estimators with its interface.
-        self.members: tuple[HostMember, ...] = tuple(members) if members is not None else (SklearnHost(),)
+        self.members: tuple[HostMember, ...] = tuple(members) if members is not None else (TorchHost(), TensorFlowHost(), JaxHost(), AutoGluonHost(), SklearnHost())
         self._names: dict[str, HostMember] = {}
 
     def recipe(self, value: Any) -> Any:
         """Write a recipe with its classes and objects by name."""
-        written = write_recipe(value, self.reference)
+        written = write_recipe(write_autogluon(value), self.reference)
         for name in _class_names(written):  # A name in the text is checked as the class itself.
             if (operator := _imported(name)) is not None and self._owner(operator) is None:
                 self.reference(operator)

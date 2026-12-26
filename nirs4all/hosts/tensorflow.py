@@ -17,7 +17,7 @@ class TensorFlowNetwork(Network):
     framework_module = "tensorflow"
     library = "tensorflow"
     training = frozenset({
-        "epochs", "batch_size", "patience", "validation_split", "optimizer", "lr", "learning_rate", "loss", "metrics", "compile", "fit", "early_stopping", "cyclic_lr", "cyclic_lr_params",
+        "epochs", "verbose", "batch_size", "patience", "validation_split", "optimizer", "lr", "learning_rate", "loss", "metrics", "compile", "fit", "early_stopping", "cyclic_lr", "cyclic_lr_params",
         "reduce_lr_on_plateau", "reduce_lr_on_plateau_params", "best_model_memory",
     })
 
@@ -44,8 +44,9 @@ class TensorFlowNetwork(Network):
         else:
             if "compile" not in options:
                 options = {"optimizer": "adam", "learning_rate": options.pop("lr", 0.001), **options}
-            if hasattr(self, "classes_") and "loss" not in {**options.get("compile", {}), **options} and network.output_shape[-1] != 1:
-                options["loss"] = "sparse_categorical_crossentropy"
+            if hasattr(self, "classes_") and network.output_shape[-1] != 1:  # The targets are class numbers.
+                named = {**options.get("compile", {}), **options}
+                options |= {key: value for key, value in {"loss": "sparse_categorical_crossentropy", "metrics": ["accuracy"]}.items() if key not in named}
         controller = TensorFlowModelController()
         x, y = controller._prepare_data(x, y, {})
         model = controller._train_model(network, x, y, **options, task_type=task)
@@ -85,7 +86,7 @@ class TensorFlowNetwork(Network):
             raise ValueError(f"The network has one output for {classes} classes. Give it one output per class, with a softmax.")
         if self.logits:
             found = np.exp(-np.logaddexp(0, -found)) if found.shape[1] == 1 else np.exp(found - found.max(axis=1, keepdims=True))
-        elif (found < 0).any() or (found.shape[1] == 1 and (found > 1).any()):
+        elif not (found >= 0).all() or not ((found <= 1).all() if found.shape[1] == 1 else (found.sum(axis=1) > 0).all()):
             raise ValueError("The outputs of the network are not probabilities. End it with a softmax, or with a sigmoid for one output, or use a loss with `from_logits=True`.")
         if found.shape[1] == 1:
             return np.column_stack([1 - found, found])

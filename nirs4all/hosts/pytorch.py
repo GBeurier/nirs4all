@@ -17,7 +17,7 @@ class TorchNetwork(Network):
     framework = "pytorch"
     framework_module = "torch"
     library = "torch"
-    training = frozenset({"epochs", "batch_size", "patience", "validation_split", "optimizer", "lr", "learning_rate", "loss", "device"})
+    training = frozenset({"epochs", "verbose", "batch_size", "patience", "validation_split", "optimizer", "lr", "learning_rate", "loss", "device"})
 
     @staticmethod
     def is_model(cls: type) -> bool:

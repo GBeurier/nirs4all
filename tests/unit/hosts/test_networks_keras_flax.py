@@ -156,16 +156,24 @@ def test_logits_are_read_with_the_loss_of_the_network():
 
     from nirs4all.hosts.tensorflow import TensorFlowNetwork
 
-    model = keras.Sequential([keras.layers.Input((6, 1)), keras.layers.Flatten(), keras.layers.Dense(2)])
-    model.compile(optimizer=keras.optimizers.Adam(0.05), loss=keras.losses.SparseCategoricalCrossentropy(from_logits=True))
-    result = run([{"model": model, "params": {"epochs": 100, "batch_size": 64}}], CLASSES)
+    model = keras.Sequential([keras.layers.Input((6, 1)), keras.layers.Flatten(), keras.layers.Dense(2, kernel_initializer="zeros")])
+    model.compile(optimizer=keras.optimizers.SGD(0.5), loss=keras.losses.SparseCategoricalCrossentropy(from_logits=True))
+    result = run([{"model": model, "params": {"epochs": 100, "batch_size": 64, "validation_split": 0}}], CLASSES)
+    design, truth, weights = np.column_stack([X, np.ones(ROWS)]), np.eye(2)[(CLASSES == 7).astype(int)], np.zeros((7, 2))
+    for _ in range(100):  # A softmax regression by hand.
+        powers = np.exp(design @ weights)
+        weights -= 0.5 / ROWS * design.T @ (powers / powers.sum(axis=1, keepdims=True) - truth)
+    powers = np.exp(design @ weights)
     shares = np.array(result.predict(X)["classification_probabilities"][0]["values"])
-    assert (shares >= 0).all() and np.mean(np.array([3, 7])[shares.argmax(axis=1)] == CLASSES) > 0.9
+    np.testing.assert_allclose(shares, powers / powers.sum(axis=1, keepdims=True), atol=1e-4)
     network = TensorFlowNetwork(f"{__name__}.keras_line", {"epochs": 1, "outputs": 2})
     network.seed = 1
     network.fit(X, CLASSES)
     with pytest.raises(ValueError, match="End it with a softmax"):
-        network.predict(X * 100)
+        network.predict(X)  # This line stays at 0 for every class.
+    network.model.set_weights([np.eye(6, 2), np.zeros(2)])
+    with pytest.raises(ValueError, match="End it with a softmax"):
+        network.predict(X)
 
 
 @needs["jax"]
