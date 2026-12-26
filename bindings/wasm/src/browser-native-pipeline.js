@@ -29,7 +29,7 @@ export async function executeBrowserMethods(operation, request, options) {
 }
 
 export async function runBrowserPipeline(value, options = {}) {
-  const { pipeline, stack, operands, aggregate, predictionNames, seed = 91, folds = 2, [formerOutcome]: former = '' } = options;
+  const { pipeline, stack, operands, aggregate, testData, predictionNames, seed = 91, folds = 2, [formerOutcome]: former = '' } = options;
   const list = Array.isArray(folds) ? folds : undefined;
   if (!Number.isSafeInteger(seed) || seed < 0 || (!list && (!Number.isSafeInteger(folds) || folds < 2)))
     throw new TypeError('Safe nonnegative seed and at least two folds required');
@@ -49,7 +49,7 @@ export async function runBrowserPipeline(value, options = {}) {
     throw new TypeError('Classification IDs must be exactly representable integers before storage conversion');
   // The IO measurements are binary64. Recipe integer tokens and keyed
   // metadata use BigInt when the value cannot round-trip through Number.
-  const config = exactJson({ pipeline, stack, operands, folds: list, aggregate, prediction_names: predictionNames }, true);
+  const config = exactJson({ pipeline, stack, operands, folds: list, aggregate, test_data: testData?.toJSON?.() ?? testData, prediction_names: predictionNames }, true);
   const request = config.slice(0, -1) + former + ',"dataset":' + exactJson(dataset) + '}';
   const text = await executeBrowserMethods('train', request, { ...options, sourceId, schema });
   if (JSON.parse(text).schema === 'nirs4all.native-operation.v1') return parseExact(text);

@@ -73,7 +73,8 @@ pub(crate) fn bin_points(
     values: &[f64],
 ) -> Result<Vec<f64>> {
     let mut params = Params::new(context, DISCRETIZER).map_err(cut_error)?;
-    params.set_int("n_bins", count as i64).map_err(cut_error)?;
+    let count = ParamValue::Int(count as i64);
+    params.set("n_bins", &count).map_err(cut_error)?;
     let strategy = ParamValue::Enum(strategy.into());
     params.set("strategy", &strategy).map_err(cut_error)?;
     points_between(context, params, values)

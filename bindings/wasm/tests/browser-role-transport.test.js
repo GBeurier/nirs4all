@@ -80,3 +80,42 @@ test('browser transport gives the middle of each learned interval', async (t) =>
   // Two intervals of the same width between 0 and 4: [0, 2] and [2, 4].
   assert.deepEqual([...call('entry', call('fitResult', model), 'bin_centers').data], [1, 3]);
 });
+
+test('the browser session of the transfer choice gives the ranking of the procedure of Methods', async (t) => {
+  const artifact = requireMethodsArtifact(t);
+  if (!artifact) return;
+  const methods = await import(artifact.indexUrl.href);
+  await methods.loadModule();
+  const call = bindOperations(methods, {}, {});
+  const first = matrix(data.x_train);
+  const second = { ...first, data: first.data.map((value, at) => 1.3 * value + 0.2 + 0.01 * Math.sin(at)) };
+  const context = call('transferContext');
+  const settings = { ...JSON.parse(call('transferOptions', context)), n_components: 3, depth: 2 };
+  assert.equal(settings.centroid_weight, 0.4);
+  const steps = JSON.parse(call('transferCandidates', context)).map((text) => JSON.parse(text));
+  const session = call('transferOpen', context, first, second, JSON.stringify(steps.map((_, at) => [at])), JSON.stringify(settings));
+  t.after(() => call('transferClose', context, session));
+  for (;;) {
+    const [, chain] = JSON.parse(call('transferNext', context, session));
+    if (chain.length === 0) break;
+    let pair = [first, second];
+    try {
+      for (const { method_id, params } of chain.map((at) => steps[at])) {
+        const step = call('create', method_id, JSON.stringify(params));
+        call('fit', step, pair[0], {});
+        pair = pair.map((rows) => call('transform', step, rows));
+        call('dispose', step);
+      }
+    } catch {
+      call('transferLeaveOut', context, session);
+      continue;
+    }
+    call('transferSubmit', context, session, ...pair);
+  }
+  const found = call('transferResult', context, session);
+  const { seed, ...params } = settings;
+  const whole = call('procedure', 'utilities.transfer_choice', JSON.stringify(params), first, { XTarget: second });
+  for (const name of ['scores', 'measures', 'chain_steps', 'chain_offsets']) {
+    assert.deepEqual(call('entry', found, name), call('entry', whole, name), name);
+  }
+});
