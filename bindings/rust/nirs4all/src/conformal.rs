@@ -431,7 +431,10 @@ pub fn calibrate_n4a_predictions(
                 groups.extend(record.group_id.iter().map(ToString::to_string));
             }
         }
-        let mut names = rows.sample_ids.iter().chain(rows.origin_ids.iter().flatten());
+        let mut names = rows
+            .sample_ids
+            .iter()
+            .chain(rows.origin_ids.iter().flatten());
         let seen = names.any(|name| samples.contains(name));
         // Without a shared name, "none" needs names that mean the same thing on both sides.
         if seen || !samples.is_empty() && same_naming(&samples, &rows.sample_ids) {
