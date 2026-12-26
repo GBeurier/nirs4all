@@ -19,8 +19,8 @@ use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ControllerManifest,
     ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NumericMatrix, NumericView,
     Phase, PortablePredictorPackage, PredictCohortConstructionRequest, PredictCohortRole,
-    RefitArtifactRecord, SampleId, SampleRelationSet, TrainingOutcome, TrainingReplayRequest,
-    TrainingRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
+    RefitArtifactRecord, SampleId, SampleRelationSet, StateBytes, TrainingOutcome,
+    TrainingReplayRequest, TrainingRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
 use nirs4all_io_core::{canonical_json::parse_json_value, public_dataset as io};
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
@@ -31,7 +31,7 @@ use crate::archive_codec::sha256;
 use crate::n4a::*;
 use crate::n4a_owner::{inspect_n4a_semantics, owner_snapshot, OwnerContentInspection};
 use crate::n4a_physical::{scan_json_charged, try_copy, Ledger};
-use crate::native_pipeline_contract::validate_pipeline;
+use crate::native_pipeline_contract::validate_parts;
 
 // File-relative path: this helper follows the module into every crate mounting it.
 #[path = "io_package_provider.rs"]
@@ -387,13 +387,16 @@ pub(crate) fn complete_owner_snapshot<C: N4aMemberBytes>(
         ledger.charge(member.byte_length)?;
     }
     let inspected = owner_snapshot(container, budget)?;
-    let mut members = BTreeMap::new();
+    let mut members = inspected.states;
     for member in &metadata.manifest().members {
+        if members.contains_key(&member.path) {
+            continue;
+        }
         let bytes = match container.member_bytes(&member.path)? {
             Cow::Borrowed(bytes) => try_copy(bytes)?,
             Cow::Owned(bytes) => bytes,
         };
-        members.insert(member.path.clone(), bytes);
+        members.insert(member.path.clone(), bytes.into());
     }
     Ok((
         ArtifactFacetExport {
@@ -469,8 +472,12 @@ fn validate_closed_native_profile(
     recipe: &StoredRecipe,
     source_id: &str,
 ) -> ActionResult<()> {
-    validate_pipeline(&recipe.record(package, outcome, source_id))
-        .map_err(|detail| mismatch(format!("canonical recipe contract: {detail}")))?;
+    validate_parts(
+        &recipe.record(package, outcome, source_id),
+        outcome,
+        package,
+    )
+    .map_err(|detail| mismatch(format!("canonical recipe contract: {detail}")))?;
     if package
         .artifact_bindings
         .iter()
@@ -658,7 +665,7 @@ impl StoredFit {
     }
 
     /// The state of every fitted step.
-    pub(crate) fn states(&self) -> Vec<(&RefitArtifactRecord, &Vec<u8>)> {
+    pub(crate) fn states(&self) -> Vec<(&RefitArtifactRecord, &StateBytes)> {
         let (records, states): (Vec<_>, _) = match self {
             Self::Scored(outcome) => {
                 let bundle = &outcome.execution_bundle;
@@ -710,7 +717,7 @@ pub(crate) fn read_stored_training<C: N4aMemberBytes>(
     snapshot.validate()?;
     let mut stored =
         stored_training_from_owner_context(&snapshot.graph, &snapshot.context, &opaque_links)?;
-    let recipe = snapshot.members.get(RECIPE_MEMBER).map(Vec::as_slice);
+    let recipe = snapshot.members.get(RECIPE_MEMBER).map(|bytes| &**bytes);
     stored.recipe = stored.recipe.with_written(recipe)?;
     Ok(stored)
 }
@@ -1373,7 +1380,7 @@ pub(crate) fn validate_carry(
     }
     let mut claimed: BTreeSet<String> = baseline.members.keys().cloned().collect();
     for (path, bytes) in &baseline.members {
-        if container.member(path).is_none_or(|m| m.bytes != bytes) {
+        if container.member(path).is_none_or(|m| *m.bytes != **bytes) {
             return Err(mismatch(
                 "source owner member differs from complete regenerated closure",
             ));
@@ -1480,7 +1487,11 @@ pub(crate) fn compose(
                     .member(path)
                     .ok_or_else(|| mismatch("carried anchor bytes absent"))?
                     .bytes;
-                if fresh.members.insert(path.clone(), bytes.to_vec()).is_some() {
+                if fresh
+                    .members
+                    .insert(path.clone(), bytes.to_vec().into())
+                    .is_some()
+                {
                     return Err(mismatch("fresh member/anchor collision"));
                 }
             }
@@ -2455,7 +2466,7 @@ pub fn prepare_predict_portable(
         PortableCohort { envelopes },
     )?;
     Ok(PortablePredictPlan {
-        package_json: std::str::from_utf8(proof.original_bytes())
+        package_json: std::str::from_utf8(&proof.complete_json()?)
             .map_err(|e| NativeActionError::Record(e.to_string()))?
             .to_string(),
         request_json,

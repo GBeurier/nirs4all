@@ -108,7 +108,7 @@ use dag_ml_core::runtime::{
 use dag_ml_core::{
     ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, LineageId,
     OtherOperator, Phase, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
-    RegressionTargetBlock, Result, RunId, SampleAugmentation, SampleId, VariantId,
+    RegressionTargetBlock, Result, RunId, SampleAugmentation, SampleId, StateBytes, VariantId,
     COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
 };
 
@@ -765,7 +765,7 @@ impl ScopedFeatures {
     }
 }
 
-pub(crate) type KeptStates = BTreeMap<dag_ml_core::NodeId, Vec<Vec<u8>>>;
+pub(crate) type KeptStates = BTreeMap<dag_ml_core::NodeId, Vec<StateBytes>>;
 
 struct SharedState {
     children: Vec<(dag_ml_core::SampleId, dag_ml_core::SampleId)>,
@@ -776,8 +776,8 @@ struct SharedState {
     catalog: NativeCatalog,
     next_handle: AtomicU64,
     features: Mutex<BTreeMap<FeatureScope, ScopedFeatures>>,
-    exported: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
-    hydrated: Mutex<BTreeMap<u64, Arc<[u8]>>>,
+    exported: Mutex<BTreeMap<ArtifactId, StateBytes>>,
+    hydrated: Mutex<BTreeMap<u64, StateBytes>>,
     /// Steps of a saved model that a REFIT loads instead of fitting them.
     kept: OnceLock<KeptStates>,
     // Same node/phase/fold take-once key as the linear classifier hook.
@@ -798,7 +798,7 @@ struct SharedState {
 }
 
 type StartKey = (dag_ml_core::NodeId, Option<dag_ml_core::VariantId>);
-type Starts = BTreeMap<StartKey, Vec<u8>>;
+type Starts = BTreeMap<StartKey, StateBytes>;
 
 fn start_of(task: &NodeTask) -> StartKey {
     (task.node_plan.node_id.clone(), task.variant_id.clone())
@@ -1984,7 +1984,7 @@ impl MethodsEstimatorController {
     }
 
     /// The states that this REFIT loads for the node.
-    fn kept(&self, task: &NodeTask) -> &[Vec<u8>] {
+    fn kept(&self, task: &NodeTask) -> &[StateBytes] {
         let kept = self.shared.kept.get();
         kept.and_then(|states| states.get(&task.node_plan.node_id))
             .map_or(&[], Vec::as_slice)
@@ -3188,7 +3188,7 @@ impl RuntimeController for MethodsEstimatorController {
             .remove(&(node_id.clone(), phase, fold_id.cloned())))
     }
 
-    fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<Vec<u8>>> {
+    fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<StateBytes>> {
         Ok(self
             .shared
             .exported
@@ -3237,7 +3237,7 @@ impl RuntimeController for MethodsEstimatorController {
     fn hydrate_artifact_payload(
         &self,
         request: &ArtifactMaterializationRequest,
-        payload: &[u8],
+        payload: &StateBytes,
     ) -> Result<HandleRef> {
         let artifact = &request.artifact;
         let native = artifact.kind == NATIVE_ESTIMATOR_ARTIFACT_KIND;
@@ -3255,8 +3255,7 @@ impl RuntimeController for MethodsEstimatorController {
                 artifact.id
             )));
         }
-        if artifact.content_fingerprint.as_deref()
-            != Some(format!("{:x}", Sha256::digest(payload)).as_str())
+        if artifact.content_fingerprint.as_deref() != Some(payload.sha256())
             || artifact.size_bytes != Some(payload.len() as u64)
         {
             return Err(DagMlError::RuntimeValidation(format!(
@@ -3276,7 +3275,7 @@ impl RuntimeController for MethodsEstimatorController {
             .hydrated
             .lock()
             .map_err(|_| lock_poisoned("hydrated N4ME"))?
-            .insert(handle.handle, payload.into());
+            .insert(handle.handle, payload.clone());
         Ok(handle)
     }
 
@@ -3744,7 +3743,7 @@ mod tests {
     /// Replay store hydrating raw payloads through their owning controller.
     struct HydratingStore<'a> {
         controllers: &'a RuntimeControllerRegistry,
-        payloads: &'a BTreeMap<ArtifactId, Vec<u8>>,
+        payloads: &'a BTreeMap<ArtifactId, StateBytes>,
     }
 
     impl RuntimeArtifactStore for HydratingStore<'_> {
@@ -3900,7 +3899,7 @@ mod tests {
         cv: RunContext,
         refit: RunContext,
         refit_results: Vec<NodeResult>,
-        payloads: BTreeMap<String, Vec<u8>>,
+        payloads: BTreeMap<String, StateBytes>,
     }
 
     fn run_fit_cv_and_refit(plan: &ExecutionPlan, provider: &Provider) -> HoldoutRun {
@@ -5361,7 +5360,7 @@ mod tests {
     fn replay_predict(
         plan: &ExecutionPlan,
         records: Vec<dag_ml_core::bundle::RefitArtifactRecord>,
-        payloads: BTreeMap<ArtifactId, Vec<u8>>,
+        payloads: BTreeMap<ArtifactId, StateBytes>,
         provider: &Provider,
     ) -> Vec<PredictionBlock> {
         replay_results(plan, records, payloads, provider)
@@ -5373,7 +5372,7 @@ mod tests {
     fn replay_results(
         plan: &ExecutionPlan,
         records: Vec<dag_ml_core::bundle::RefitArtifactRecord>,
-        payloads: BTreeMap<ArtifactId, Vec<u8>>,
+        payloads: BTreeMap<ArtifactId, StateBytes>,
         provider: &Provider,
     ) -> Vec<NodeResult> {
         let mut bundle = build_execution_bundle(
@@ -6655,7 +6654,7 @@ mod tests {
         let predictions = replay_predict(
             &plan,
             vec![record],
-            BTreeMap::from([(artifact.id, payload)]),
+            BTreeMap::from([(artifact.id, payload.into())]),
             &provider,
         );
         (

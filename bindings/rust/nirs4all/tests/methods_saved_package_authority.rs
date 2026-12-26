@@ -471,7 +471,7 @@ fn attached_and_loaded_execution_refuse_before_callbacks() {
         fn hydrate_artifact_payload(
             &self,
             _: &ArtifactMaterializationRequest,
-            _: &[u8],
+            _: &StateBytes,
         ) -> Result<HandleRef> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Err(DagMlError::RuntimeValidation("unexpected callback".into()))

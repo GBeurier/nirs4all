@@ -1231,7 +1231,8 @@ fn admission_refuses_supplied_state_and_non_model_support_before_request() {
         let ArtifactFacetStorage::Embedded { root_member, .. } = &artifact.storage else {
             panic!("embedded");
         };
-        export.members.get_mut(root_member).unwrap().push(b' ');
+        let root = export.members.get_mut(root_member).unwrap();
+        *root = [&**root, b" "].concat().into();
         let package = package();
         let cohort = metadata_cohort(&package);
         let request = request(&package, &cohort);
@@ -1260,7 +1261,10 @@ fn admission_refuses_supplied_state_and_non_model_support_before_request() {
         &export.members,
     )
     .unwrap();
-    export.members.get_mut(&states[0].member_path).unwrap()[0] ^= 1;
+    let state = export.members.get_mut(&states[0].member_path).unwrap();
+    let mut bytes = state.to_vec();
+    bytes[0] ^= 1;
+    *state = bytes.into();
     let package = package();
     let cohort = metadata_cohort(&package);
     let request = request(&package, &cohort);
@@ -1393,7 +1397,7 @@ mod calibration {
         .map(|state| {
             (
                 state.member_path.clone(),
-                export.members[&state.member_path].clone(),
+                export.members[&state.member_path].to_vec(),
             )
         })
         .collect()

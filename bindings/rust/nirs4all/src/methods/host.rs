@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dag_ml_core::runtime::NumericMatrix;
-use dag_ml_core::{DagMlError, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices};
+use dag_ml_core::{
+    DagMlError, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices, StateBytes,
+};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
@@ -171,13 +173,13 @@ pub struct HostAnswer {
     pub values: Option<NumericMatrix>,
     /// Block of bytes.
     #[serde(skip)]
-    pub state: Vec<u8>,
+    pub state: Option<StateBytes>,
 }
 
 impl HostAnswer {
     /// Read one answer frame: its JSON fields and its block, little-endian binary64 for a
     /// matrix.
-    pub fn from_frame(fields: &str, block: &[u8]) -> Result<Self, HostError> {
+    pub fn from_frame(fields: &str, block: StateBytes) -> Result<Self, HostError> {
         let invalid = |message: String| HostError {
             message: format!("invalid answer of the host: {message}"),
             refused: false,
@@ -192,7 +194,7 @@ impl HostAnswer {
                 answer.values = Some(NumericMatrix { rows, cols, values });
             }
             Some(shape) => return Err(invalid(format!("{} bytes for {shape:?}", block.len()))),
-            None => answer.state = block.to_vec(),
+            None => answer.state = Some(block),
         }
         Ok(answer)
     }

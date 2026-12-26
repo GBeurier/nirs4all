@@ -3,6 +3,7 @@
 use super::*;
 use crate::archive_codec::sha256;
 use crate::pipeline_workflow::class_names;
+use dag_ml_core::StateBytes;
 use serde_json::{json, Value};
 
 /// What the file of a model holds.
@@ -137,7 +138,7 @@ impl ModelPrediction {
 
 /// The fitted model of a run without its other steps, as the host of its operator stored
 /// it. A model of Methods has no such object: `.n4a` is its file.
-pub fn host_model(run: &Value) -> Result<Vec<u8>, String> {
+pub fn host_model(run: &Value) -> Result<StateBytes, String> {
     let package = crate::native_pipeline_contract::validate_pipeline(run)?;
     let (bundle, node) = (
         &package.execution_bundle,

@@ -10,6 +10,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from . import _states
 from ._native_pipeline import NativePipeline
 from ._workflow import _invoke
 
@@ -435,7 +436,9 @@ class RunResult:
 
         model = self.pipeline if source is None else self.model_of(source)
         # The bytes come from the fit of this run, by the host of this process.
-        joblib.dump(pickle.loads(host_model_state(json.dumps(model._record))), path)
+        states: list[bytes] = []
+        text = _states.dumps(model._record, states)
+        joblib.dump(pickle.loads(host_model_state(text, states)), path)
         return Path(path)
 
     def save(self, path: str | Path) -> dict[str, Any]:

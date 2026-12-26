@@ -1249,10 +1249,9 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     // The models of all targets have one recipe, and so the same former defaults.
                     let first = &model["target_models"][0]["model"];
                     if first["schema"] == "nirs4all.native-pipeline.v1" {
-                        let outcome = &first["training_outcome"];
                         let recipe = serde_json::from_value(pipeline)?;
                         let recipe =
-                            crate::pipeline_workflow::former_recipe(recipe, outcome, library)?;
+                            crate::pipeline_workflow::former_recipe(recipe, first, library)?;
                         pipeline = serde_json::to_value(recipe)?;
                     }
                     crate::multimodal_workflow::run_multimodal(
@@ -1320,6 +1319,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or_else(|| Path::new("."));
                 let mut file = tempfile::NamedTempFile::new_in(parent)?;
+                let record = crate::run_states::complete(record)?;
                 serde_json::to_writer(file.as_file_mut(), &record)?;
                 file.as_file_mut().sync_all()?;
                 file.persist(path)?;
@@ -1436,10 +1436,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         )
     };
     // These are transport files, not an alternate persisted package: preserve
-    // the exact signed bytes, and remove them on success and on every refusal.
+    // the exact signed content, and remove them on success and on every refusal.
     let temporary = tempfile::tempdir()?;
     let package_path = temporary.path().join("package.json");
-    write_new(&package_path, package)?;
+    write_new(&package_path, &package)?;
     let mut process = Command::new(required(values, "dag-cli")?);
     process
         .arg(native_command)

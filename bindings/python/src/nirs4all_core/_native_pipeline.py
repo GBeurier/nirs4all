@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from . import _states
 from ._dataset import dataset as _dataset
 from ._workflow import _invoke
 
@@ -51,7 +52,7 @@ class NativePipeline:
         methods_library_path: str | Path | None = None,
         host: Any = None,
     ) -> None:
-        self._record = deepcopy(dict(record))
+        self._record = _states.read(deepcopy(dict(record)))
         self._hosts = _hosts(host)
         self._cli = cli
         self._methods_library_path = methods_library_path
@@ -80,7 +81,8 @@ class NativePipeline:
         return [NativePipeline(record, self._cli, self._methods_library_path, self._hosts) for record in records]
 
     def to_dict(self) -> dict[str, Any]:
-        return deepcopy(self._record)
+        """The record of the run, which `json` can write: its fitted states are base64."""
+        return _states.complete(self._record)
 
     def predict(
         self,
@@ -169,7 +171,9 @@ class NativePipeline:
 
             ask = getattr(_native, f"{what}_pipeline_json")
             beside = [list(matrices)] if matrices else []
-            return _warned(json.loads(ask(json.dumps(record), library, run_id, self._hosts, *beside)))
+            states: list[bytes] = []
+            text = _states.dumps(record, states)
+            return _warned(json.loads(ask(text, library, run_id, self._hosts, *beside, states=states)))
         return _warned(
             _invoke(cli or self._cli, f"pipeline-{what}", record, methods_library=library, run_id=run_id)
         )
@@ -187,7 +191,7 @@ class NativePipeline:
             data,
             config.get("pipeline"),
             stack=config.get("stack"),
-            _retrain_of=self.outcome if former else None,
+            _retrain_of=self._record if former else None,
             **(
                 {
                     "source_id": config["source_id"],
@@ -208,7 +212,7 @@ class NativePipeline:
         """
         path = Path(path)
         command = "pipeline-archive" if path.suffix == ".n4a" else "pipeline-export"
-        _invoke(self._cli, command, self.to_dict(), destination=path.resolve())
+        _invoke(self._cli, command, self._record, destination=path.resolve())
         return path
 
     @classmethod
@@ -280,8 +284,9 @@ def run_pipelines(
         matrices.append(value)
         return {"matrix": len(matrices) - 1}
 
-    text = json.dumps(request, default=named)
-    record = json.loads(run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices, trials))
+    text = _states.dumps(request, default=named)
+    answer, states = run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices, trials)
+    record = _states.read(json.loads(answer), states)
     return [NativePipeline._of(run, library, hosts) for run in record["runs"]]
 
 
@@ -414,7 +419,10 @@ def run_pipeline(
         from ._native import run_pipeline_json
 
         run_id = run_id or "run:pipeline:" + uuid4().hex
-        record = json.loads(run_pipeline_json(json.dumps(request), source_id or "", library, run_id, hosts, progress, [], trials))
+        states: list[bytes] = []
+        text = _states.dumps(request, states)
+        answer, made = run_pipeline_json(text, source_id or "", library, run_id, hosts, progress, [], trials, states)
+        record = _states.read(json.loads(answer), made)
         return NativePipeline._of(record, library, hosts, cli)
     record = _invoke(
         cli,

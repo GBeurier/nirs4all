@@ -436,13 +436,10 @@ fn selected_training_export(
             .context
             .owner_proofs
             .get(id)
-            .map(|p| p.original_bytes())
+            .cloned()
             .ok_or_else(|| mismatch("owner root proof absent"))
     };
-    Ok(build_training_artifact_facets_from_bytes(
-        root(result)?,
-        root(model)?,
-    )?)
+    Ok(build_training_proofs(root(result)?, root(model)?)?)
 }
 
 pub struct NativeProduceRequest<'a> {

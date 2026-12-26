@@ -81,7 +81,7 @@ impl FittedTarget {
         context: &Context,
         steps: &TargetSteps,
         (rows, layout): (&NumericView, &Layout),
-        kept: &[Vec<u8>],
+        kept: &[StateBytes],
     ) -> Result<(Option<NumericView>, Self)> {
         let mut fitted = Self(Vec::new());
         let Some(y) = rows.y.as_ref().filter(|_| !steps.is_empty()) else {

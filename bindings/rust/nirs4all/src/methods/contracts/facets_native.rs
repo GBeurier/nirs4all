@@ -7,8 +7,8 @@ use dag_ml_core::facet_refusal::*;
 use dag_ml_core::GraphSpec;
 use dag_ml_core::{ArtifactBackend, FittedArtifactMode};
 use dag_ml_core::{
-    ArtifactLoadMode, ExecutionPlan, PortablePredictorPackage, PortableRefitPackageV3,
-    TrainingOutcome,
+    ArtifactLoadMode, ExecutionPlan, FittedStates, PortablePredictorPackage,
+    PortableRefitPackageV3, StateBytes, StatesBeside, TrainingOutcome,
 };
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Core supplies verified member bytes and charges its own host memory budget.
 /// This interface neither opens containers nor grants execution admission.
 pub trait FacetMemberSource {
-    fn read_member(&self, path: &str) -> FacetResult<Vec<u8>>;
+    fn read_member(&self, path: &str) -> FacetResult<StateBytes>;
 }
 
 /// A requirement derived from validated owner content, never a manifest hint.
@@ -70,7 +70,7 @@ fn state_path(path: &str, folder: &str, extension: &str) -> bool {
 
 fn native_requirements(
     records: &[dag_ml_core::RefitArtifactRecord],
-    raw_artifact_payloads: &BTreeMap<dag_ml_core::ArtifactId, Vec<u8>>,
+    raw_artifact_payloads: &FittedStates,
 ) -> FacetResult<Vec<NativeRuntimeRequirement>> {
     let mut requirements = Vec::new();
     for record in records {
@@ -125,7 +125,7 @@ fn native_requirements(
 fn native_records(
     plan: &ExecutionPlan,
     records: &[dag_ml_core::RefitArtifactRecord],
-    raw_artifact_payloads: &BTreeMap<dag_ml_core::ArtifactId, Vec<u8>>,
+    raw_artifact_payloads: &FittedStates,
     child: bool,
 ) -> FacetResult<()> {
     let mut ids = BTreeSet::new();
@@ -149,7 +149,7 @@ fn native_records(
         }
         if artifact.backend != Some(ArtifactBackend::Raw)
             || artifact.size_bytes != Some(bytes.len() as u64)
-            || artifact.content_fingerprint.as_deref() != Some(facet_sha256(bytes).as_str())
+            || artifact.content_fingerprint.as_deref() != Some(bytes.sha256())
         {
             return Err(mismatch("native raw payload, size or fingerprint mismatch"));
         }
@@ -327,8 +327,16 @@ pub fn build_native_predictor_facets(
     outcome_bytes: &[u8],
     package_bytes: &[u8],
 ) -> FacetResult<ArtifactFacetExport> {
-    let outcome = native_proof(FACET_TRAINING_OUTCOME, 2, outcome_bytes)?;
-    let package = native_proof(FACET_PREDICTOR_PACKAGE, 2, package_bytes)?;
+    native_predictor_facets(outcome_bytes, package_bytes, &StatesBeside::new())
+}
+
+fn native_predictor_facets(
+    outcome_bytes: &[u8],
+    package_bytes: &[u8],
+    states: &StatesBeside,
+) -> FacetResult<ArtifactFacetExport> {
+    let outcome = native_proof(FACET_TRAINING_OUTCOME, 2, outcome_bytes, states)?;
+    let package = native_proof(FACET_PREDICTOR_PACKAGE, 2, package_bytes, states)?;
     native_predictor(
         outcome
             .training_outcome()
@@ -342,7 +350,14 @@ pub fn build_native_predictor_facets(
 
 /// Standalone target-bound child. No parent, source score or RefitOf is invented.
 pub fn build_native_refit_facets(package_bytes: &[u8]) -> FacetResult<ArtifactFacetExport> {
-    let proof = native_proof(FACET_REFIT_V3, 3, package_bytes)?;
+    native_refit_facets(package_bytes, &StatesBeside::new())
+}
+
+fn native_refit_facets(
+    package_bytes: &[u8],
+    states: &StatesBeside,
+) -> FacetResult<ArtifactFacetExport> {
+    let proof = native_proof(FACET_REFIT_V3, 3, package_bytes, states)?;
     let package = proof
         .refit_package()
         .ok_or_else(|| error("expected refit package"))?;
@@ -350,9 +365,17 @@ pub fn build_native_refit_facets(package_bytes: &[u8]) -> FacetResult<ArtifactFa
     build_standalone_refit_proofs(proof)
 }
 
-fn native_proof(id: &str, version: u32, bytes: &[u8]) -> FacetResult<ValidatedOwnerArtifact> {
-    validate_owner_facet_bytes(&FacetContentType::new(id, version), bytes)?
-        .ok_or_else(|| unsupported_payload(id))
+fn native_proof(
+    id: &str,
+    version: u32,
+    bytes: &[u8],
+    states: &StatesBeside,
+) -> FacetResult<ValidatedOwnerArtifact> {
+    let proof = trained_owner_proof(id, bytes, states)?;
+    if proof.content_type().version != version {
+        return Err(unsupported_payload(id));
+    }
+    Ok(proof)
 }
 
 fn embedded_root<'a>(graph: &'a ArtifactFacetGraph, id: &str) -> FacetResult<&'a str> {
@@ -384,14 +407,21 @@ pub fn validate_selected_native_closure(
     let root_path = embedded_root(graph, root_id)?;
     let root_bytes = source.read_member(root_path)?;
     let mut members = BTreeMap::from([(root_path.to_owned(), root_bytes)]);
+    let mut states = StatesBeside::new();
+    let of_root = |(artifact, _): &(&ArtifactFacet, _)| artifact.id == root_id;
+    for (_, path) in graph.state_member_paths().filter(of_root) {
+        let state = source.read_member(path)?;
+        states.insert(state.sha256().to_owned(), state.clone());
+        members.insert(path.clone(), state);
+    }
     let expected = if root_id == "model" {
         let outcome_path = embedded_root(graph, "result")?;
         if let Entry::Vacant(entry) = members.entry(outcome_path.to_owned()) {
             entry.insert(source.read_member(outcome_path)?);
         }
-        build_native_predictor_facets(&members[outcome_path], &members[root_path])?
+        native_predictor_facets(&members[outcome_path], &members[root_path], &states)?
     } else {
-        build_native_refit_facets(&members[root_path])?
+        native_refit_facets(&members[root_path], &states)?
     };
     let selected = expected
         .graph
@@ -434,14 +464,14 @@ pub fn validate_selected_native_closure(
             let proof = &expected.context.owner_proofs[&actual.id];
             let actual_proof;
             let proof = if matches!(actual.id.as_str(), "model" | "full_refit" | "result") {
-                if proof.original_bytes() != members[root_member] {
+                if *proof.original_bytes() != *members[root_member] {
                     return Err(mismatch("native root/evidence exact bytes changed"));
                 }
                 proof
             } else {
-                actual_proof =
-                    validate_owner_facet_bytes(&actual.content_type, &members[root_member])?
-                        .ok_or_else(|| unsupported_payload(actual.content_type.id.clone()))?;
+                let json = &members[root_member];
+                actual_proof = validate_owner_facet_beside(&actual.content_type, json, &states)?
+                    .ok_or_else(|| unsupported_payload(actual.content_type.id.clone()))?;
                 &actual_proof
             };
             // Root/evidence bytes are exactly those supplied to the rebuilding
@@ -517,7 +547,7 @@ mod tests {
                 "uri":format!("artifacts/{digest}.json"), "content_fingerprint":digest,
                 "size_bytes":raw.len(), "abi_major":2, "abi_min_minor":17}
         })).unwrap();
-        let raw_payloads = BTreeMap::from([(record.artifact.id.clone(), raw)]);
+        let raw_payloads = BTreeMap::from([(record.artifact.id.clone(), raw.into())]);
         let requirements =
             native_requirements(std::slice::from_ref(&record), &raw_payloads).unwrap();
         assert_eq!(
@@ -616,9 +646,14 @@ mod legacy_semantics_tests {
         )
     }
 
-    struct Members(BTreeMap<String, Vec<u8>>);
+    /// A state of a bundle of version 2.
+    fn as_numbers(state: &[u8]) -> StateBytes {
+        serde_json::from_value(json!(state)).unwrap()
+    }
+
+    struct Members(BTreeMap<String, StateBytes>);
     impl FacetMemberSource for Members {
-        fn read_member(&self, path: &str) -> FacetResult<Vec<u8>> {
+        fn read_member(&self, path: &str) -> FacetResult<StateBytes> {
             self.0
                 .get(path)
                 .cloned()
@@ -692,7 +727,7 @@ mod legacy_semantics_tests {
             outcome
                 .execution_bundle
                 .raw_artifact_payloads
-                .insert(record.artifact.id.clone(), payload);
+                .insert(record.artifact.id.clone(), as_numbers(&payload));
         }
         let role_nodes = outcome
             .execution_bundle
@@ -762,7 +797,7 @@ mod legacy_semantics_tests {
             }
             raw.insert(
                 record.artifact.id.clone(),
-                serde_json::to_vec(&json!({"state": state})).unwrap(),
+                serde_json::to_vec(&json!({"state": state})).unwrap().into(),
             );
             records.push(record);
         }
@@ -878,13 +913,13 @@ mod legacy_semantics_tests {
             graph["id"] = json!("graph:foreign");
             altered.0.insert(
                 "dagml/recipe.json".into(),
-                serde_json::to_vec(&graph).unwrap(),
+                serde_json::to_vec(&graph).unwrap().into(),
             );
             assert!(validate_selected_native_closure(&export.graph, "model", &altered).is_err());
             let mut injected = predictor_facets(&outcome, &package).unwrap();
             injected
                 .members
-                .insert("unexpected.json".into(), b"{}".to_vec());
+                .insert("unexpected.json".into(), b"{}".to_vec().into());
             assert!(injected.validate().is_err());
             let mut alias = export.graph.clone();
             let model = alias
@@ -1033,7 +1068,7 @@ mod legacy_semantics_tests {
             outcome
                 .execution_bundle
                 .raw_artifact_payloads
-                .insert(changed.id.clone(), bytes);
+                .insert(changed.id.clone(), as_numbers(&bytes));
             for lineage in &mut outcome.lineage {
                 for artifact in &mut lineage.artifact_refs {
                     if artifact.id == changed.id {
@@ -1233,9 +1268,9 @@ mod legacy_semantics_tests {
         let loose =
             dag_ml_core::build_training_artifact_facets_from_bytes(&outcome_bytes, &package_bytes)
                 .unwrap();
-        struct Members(BTreeMap<String, Vec<u8>>);
+        struct Members(BTreeMap<String, dag_ml_core::StateBytes>);
         impl crate::methods_contracts::FacetMemberSource for Members {
-            fn read_member(&self, path: &str) -> dag_ml_core::FacetResult<Vec<u8>> {
+            fn read_member(&self, path: &str) -> dag_ml_core::FacetResult<dag_ml_core::StateBytes> {
                 Ok(self.0[path].clone())
             }
         }
@@ -1287,7 +1322,7 @@ mod legacy_semantics_tests {
             outcome
                 .execution_bundle
                 .raw_artifact_payloads
-                .insert(record.artifact.id.clone(), payload);
+                .insert(record.artifact.id.clone(), as_numbers(&payload));
         }
         let portable_artifacts = outcome
             .execution_bundle

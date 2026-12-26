@@ -111,11 +111,10 @@ fn native_frozen_archive_calibrates_replays_intervals_and_gaussian_audits() {
     let corrupted = directory.path().join("rehashed-corrupted-model.n4a");
     let mut members = original.members().clone();
     let state = &original.closure().state_members()[0];
-    *members
-        .get_mut(&state.member_path)
-        .unwrap()
-        .last_mut()
-        .unwrap() ^= 1;
+    let state = members.get_mut(&state.member_path).unwrap();
+    let mut bytes = state.to_vec();
+    *bytes.last_mut().unwrap() ^= 1;
+    *state = bytes.into();
     // Generic storage accepts freshly derived hashes. The selected scientific
     // reader must still reject state differing from the package's owner proof.
     let mixed = nirs4all::n4a::open_n4a_bytes(&mixed_bytes, Default::default()).unwrap();
@@ -245,8 +244,8 @@ fn native_frozen_archive_calibrates_replays_intervals_and_gaussian_audits() {
     let error = nirs4all::n4a_native_package::calibration_update(
         &pinned,
         &before,
-        archive.training_outcome_bytes().unwrap(),
-        archive.portable_predictor_package().unwrap(),
+        &archive.training_outcome_bytes().unwrap(),
+        &archive.portable_predictor_package().unwrap(),
         "refused:rebind",
     )
     .unwrap_err();

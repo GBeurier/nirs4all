@@ -554,6 +554,23 @@ predictions of the run. `n4a-retrain` runs the recipe again on the new rows, wit
 folds and its selection. `--mode transfer` keeps the fitted steps before the model: see
 [native n4a actions](n4a_native_actions.md).
 
+### The fitted states of a record
+
+The record of a run has version 2. Its field `states` has each fitted state once, by the SHA-256
+of its bytes, and `training_outcome` and `package` name the states by this digest:
+
+- In a JSON text or file, a state is base64.
+- In Rust and Python, the states stay bytes beside the JSON. `run_states::beside` gives Core the
+  states of the records in a request, and returns the ones of the records in the answer. A record
+  then has `null` in place of each text. `NativePipeline` in Python does this itself, and
+  `to_dict` gives the record with base64.
+- In a `.n4a` file, a state is a binary member.
+
+The signatures of the outcome and of the package cover the digest and the size of each state, and
+Core checks the bytes against them when it reads a record. Records of version 1 of the schemas
+`nirs4all.native-pipeline.v1` and `nirs4all.native-stack.v1`, which release 1.10 wrote, have their
+states as lists of numbers, and are still read.
+
 ## Several recipes and several datasets
 
 One request runs each recipe on each dataset. It has `datasets` and `pipelines` in place of

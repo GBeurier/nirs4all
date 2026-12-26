@@ -299,7 +299,8 @@ impl Host for Toy {
             }
             HostAction::Export => {
                 let model = &self.models.lock().unwrap()[&call.handle.unwrap()];
-                answer.state = model.iter().flat_map(|v| v.to_le_bytes()).collect();
+                let state: Vec<_> = model.iter().flat_map(|v| v.to_le_bytes()).collect();
+                answer.state = Some(state.into());
             }
             HostAction::Load if self.version.starts_with('3') => {
                 return Err(HostError {

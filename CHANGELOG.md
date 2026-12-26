@@ -2,6 +2,13 @@
 
 ## [0.11.0] - Unreleased
 
+- A fitted state stays bytes from the controller to the archive. The record of a run has version 2:
+  its field `states` has each state once, in base64, where the outcome and the package repeated it
+  as lists of numbers. Rust and Python keep the bytes beside the JSON (`run_states::beside`, the
+  parameter `states` of the native functions of Python), and a `.n4a` file has them only as binary
+  members. Runs, exports, saves and predictions with a large model take a fraction of the time, of
+  the memory and of the disk. Files of 1.10 still predict and retrain. See "The fitted states of a
+  record" in `docs/native_pipeline_contract.md`.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
   n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without

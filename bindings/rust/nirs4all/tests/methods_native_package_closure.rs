@@ -17,7 +17,7 @@ const CHILD: &[u8] =
     include_bytes!("fixtures/methods/artifact_facets/native_role/child_refit_v3.json");
 
 struct Source {
-    members: BTreeMap<String, Vec<u8>>,
+    members: BTreeMap<String, StateBytes>,
     reads: RefCell<BTreeSet<String>>,
 }
 
@@ -31,7 +31,7 @@ impl Source {
 }
 
 impl FacetMemberSource for Source {
-    fn read_member(&self, path: &str) -> FacetResult<Vec<u8>> {
+    fn read_member(&self, path: &str) -> FacetResult<StateBytes> {
         assert!(
             self.reads.borrow_mut().insert(path.into()),
             "read each member once"
@@ -149,7 +149,7 @@ fn selected_native_read_does_not_fetch_foreign_content_and_companion_bytes_may_r
         let mut formatted = b" \n".to_vec();
         formatted.extend_from_slice(bytes);
         formatted.extend_from_slice(b"\n ");
-        *bytes = formatted;
+        *bytes = formatted.into();
     }
     validate_selected_native_closure(&export.graph, "model", &source).unwrap();
     assert!(!source.reads.borrow().contains("foreign/opaque.bin"));
@@ -185,7 +185,7 @@ fn resigned_stale_bundle_and_plan_companions_refuse() {
             .unwrap()
             .unwrap();
         artifact.identity = stale.identity().clone();
-        source.members.insert(root_member.clone(), bytes);
+        source.members.insert(root_member.clone(), bytes.into());
         assert!(matches!(
             validate_selected_native_closure(&export.graph, "model", &source),
             Err(FacetRefusal::Mismatch { .. })
@@ -231,7 +231,10 @@ fn injected_scientific_link_and_raw_state_tamper_refuse() {
     let mut source = Source::new(&export);
     let state =
         expected_facet_state_members("model", &export.context.owner_proofs["model"]).unwrap();
-    source.members.get_mut(&state[0].member_path).unwrap()[0] ^= 1;
+    let member = source.members.get_mut(&state[0].member_path).unwrap();
+    let mut bytes = member.to_vec();
+    bytes[0] ^= 1;
+    *member = bytes.into();
     assert!(matches!(
         validate_selected_native_closure(&export.graph, "model", &source),
         Err(FacetRefusal::Mismatch { .. })

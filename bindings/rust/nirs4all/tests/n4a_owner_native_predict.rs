@@ -645,10 +645,8 @@ fn training_view_of_a_sealed_producer_export_matches_its_model_evidence() {
             resolved
         }
     };
-    let sealed = dag_ml_core::TrainingOutcome::from_json(
-        std::str::from_utf8(root(&produced.container, &resolved.id)).unwrap(),
-    )
-    .unwrap();
+    assert_eq!(resolved.id, "result");
+    let sealed = support::outcome(&produced.container);
     let fingerprint = read.outcome.to_reference().unwrap().outcome_fingerprint;
     assert_eq!(
         fingerprint,
@@ -1083,14 +1081,8 @@ fn mixed_cohort_matches_train_only_and_cold_test_replay() {
     let b = read_n4a_training_view(&only_train.container).unwrap();
     assert_eq!(json!(a.outcome), json!(mixed.training.outcome));
     assert_eq!(json!(b.outcome), json!(only_train.training.outcome));
-    let a: dag_ml_core::TrainingOutcome = dag_ml_core::TrainingOutcome::from_json(
-        std::str::from_utf8(root(&mixed.container, "result")).unwrap(),
-    )
-    .unwrap();
-    let b: dag_ml_core::TrainingOutcome = dag_ml_core::TrainingOutcome::from_json(
-        std::str::from_utf8(root(&only_train.container, "result")).unwrap(),
-    )
-    .unwrap();
+    let a = support::outcome(&mixed.container);
+    let b = support::outcome(&only_train.container);
     assert_eq!(a.effective_plan.fold_set, b.effective_plan.fold_set);
     assert_eq!(a.selected_variant_id, b.selected_variant_id);
     assert_eq!(json!(a.refit)["status"], "completed");

@@ -234,15 +234,15 @@ impl Drop for HostState {
 
 impl HostState {
     /// The bytes of the fitted model.
-    fn export(&self) -> Result<Vec<u8>> {
+    fn export(&self) -> Result<StateBytes> {
         if self.unread {
-            return Ok(Vec::new());
+            return Ok(StateBytes::from(Vec::new()));
         }
         let rows = HostRows::default();
         let answer = self
             .node
             .call(HostAction::Export, Some(self.handle), rows, None)?;
-        Ok(answer.state)
+        self.node.answered(HostAction::Export, answer.state)
     }
 
     fn block(
@@ -305,7 +305,7 @@ impl Fitted {
     }
 
     /// The state that another fit of this operator can start from.
-    pub(super) fn weights(&self) -> Result<Vec<u8>> {
+    pub(super) fn weights(&self) -> Result<StateBytes> {
         match self {
             Self::Native(_) => Err(DagMlError::RuntimeValidation(
                 "a method of Methods has no `warm_start`".into(),
@@ -452,14 +452,14 @@ impl Fitted {
         catalog: &NativeCatalog,
         owner: &ControllerId,
         scope: &str,
-    ) -> Result<(ArtifactRef, Vec<u8>)> {
+    ) -> Result<(ArtifactRef, StateBytes)> {
         let (bytes, descriptor) = match self {
             Self::Native(estimator) => {
                 let bytes = estimator
                     .to_n4me(context, method.allow_training_rows)
                     .map_err(|error| native_error("export_n4me", error))?;
                 let descriptor = inspect_descriptor(catalog, owner, &bytes)?;
-                (bytes, Some(descriptor))
+                (StateBytes::from(bytes), Some(descriptor))
             }
             Self::Host(state) => (state.export()?, None),
         };
@@ -474,7 +474,7 @@ impl Fitted {
             controller_id: owner.clone(),
             backend: Some(ArtifactBackend::Raw),
             uri: Some(format!("{folder}/{}.{suffix}", scope.replace(':', "_"))),
-            content_fingerprint: Some(format!("{:x}", Sha256::digest(&bytes))),
+            content_fingerprint: Some(bytes.sha256().to_owned()),
             size_bytes: Some(bytes.len() as u64),
             plugin: (!native).then(|| method.method_id.clone()),
             plugin_version: method.info.library.clone(),

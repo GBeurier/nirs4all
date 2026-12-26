@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +15,7 @@ from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
 
+from . import _states
 from ._dataset import dataset
 
 
@@ -25,35 +26,41 @@ def _command(cli: str | Path | None) -> str:
     return value
 
 
+def _native_command(cli: str | Path | None, hosts: Sequence[Any]) -> Callable[..., Any] | None:
+    """The commands of Core in this process, where the objects of `hosts` are. None: its command line."""
+    if not hosts and (cli is not None or os.environ.get("NIRS4ALL_CORE_CLI")):
+        return None
+    try:
+        from ._native import execute_archive_command
+    except ImportError:
+        return None
+    return execute_archive_command
+
+
 def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Sequence[Any] = (), **flags: Any) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="nirs4all-request-") as directory:
         request = Path(directory) / "input.json"
         output = Path(directory) / "output.json"
         args = [operation, "--output", str(output)]
+        native = _native_command(cli, hosts)
+        states: list[bytes] = []
         if record is not None:
-            request.write_text(json.dumps(record, allow_nan=False), encoding="utf-8")
+            request.write_text(_states.dumps(record, states if native else None, allow_nan=False), encoding="utf-8")
             args.extend(["--input", str(request)])
         for name, value in flags.items():
             if value is not None:
                 args.extend(["--" + name.replace("_", "-"), str(value)])
-        # Hosts are objects of this process.
-        if not hosts and (cli is not None or os.environ.get("NIRS4ALL_CORE_CLI")):
+        made = None
+        if native is not None:
+            made = native(args, list(hosts), states)
+        else:
             completed = subprocess.run([_command(cli), *args], capture_output=True, text=True, check=False)
             if completed.returncode:
                 raise RuntimeError(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
-        else:
-            try:
-                from ._native import execute_archive_command
-            except ImportError:
-                completed = subprocess.run([_command(None), *args], capture_output=True, text=True, check=False)
-                if completed.returncode:
-                    raise RuntimeError(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
-            else:
-                execute_archive_command(args, list(hosts))
         result = json.loads(output.read_text(encoding="utf-8"))
         if not isinstance(result, dict):
             raise TypeError("Native workflow returned a non-object result")
-        return result
+        return _states.read(result, made, states)
 
 
 def run_command(args: Sequence[str]) -> int:

@@ -26,4 +26,4 @@ pub mod facets_native;
 pub(crate) mod role_payload;
 pub use facets_native::*;
 mod composites;
-pub use composites::validate_methods_facet_bytes;
+pub use composites::{validate_methods_facet_beside, validate_methods_facet_bytes};

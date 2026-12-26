@@ -289,7 +289,7 @@ fn the_models_of_a_host_are_members_with_their_library() {
 }
 
 /// Each state of an archive, and whether a transfer keeps it.
-type States = Vec<(bool, Vec<u8>)>;
+type States = Vec<(bool, dag_ml_core::StateBytes)>;
 
 /// The states of the transforms and of the steps on the target, then those of the model.
 fn states(archive: &OwnedN4a) -> (States, States) {

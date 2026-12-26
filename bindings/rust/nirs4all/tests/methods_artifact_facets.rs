@@ -135,7 +135,10 @@ fn actual_role_pipeline_closure_resolves_exact_members_and_refuses_mutations() {
             "fixtures/methods/artifact_facets/native_role/source_role_pipeline_0.state_0.n4me"
         )
     );
-    export.members.get_mut(&inventory[0].member_path).unwrap()[0] ^= 1;
+    let state = export.members.get_mut(&inventory[0].member_path).unwrap();
+    let mut bytes = state.to_vec();
+    bytes[0] ^= 1;
+    *state = bytes.into();
     assert!(matches!(
         export.validate(),
         Err(FacetRefusal::Mismatch { .. })
@@ -163,7 +166,7 @@ fn actual_role_pipeline_closure_resolves_exact_members_and_refuses_mutations() {
     changed
         .execution_bundle
         .raw_artifact_payloads
-        .insert(id, bytes);
+        .insert(id, as_numbers(&bytes));
     update_package_fingerprints(&mut changed);
     assert!(matches!(
         nirs4all::methods::validate_methods_facet_bytes(
@@ -267,11 +270,13 @@ fn same_sha_states_deduplicate_within_facet_and_resolve_by_artifact_id() {
 }
 
 fn proof_for_package(package: &PortablePredictorPackage) -> ValidatedOwnerArtifact {
-    proof(
-        FACET_PREDICTOR_PACKAGE,
-        package.schema_version,
-        &serde_json::to_vec(package).unwrap(),
-    )
+    let content = FacetContentType::new(FACET_PREDICTOR_PACKAGE, package.schema_version);
+    let bytes = without_states(|| serde_json::to_vec(package)).unwrap();
+    let states = package.execution_bundle.raw_artifact_payloads.values();
+    let states = states.map(|state| (state.sha256().into(), state.clone()));
+    let proof =
+        nirs4all::methods::validate_methods_facet_beside(&content, &bytes, &states.collect());
+    proof.unwrap().unwrap()
 }
 
 struct FacetNativeProvider {
@@ -507,7 +512,7 @@ fn native_role_capture_exactly_matches_direct_owner_producer_and_validates_membe
     assert_eq!(serde_json::to_vec_pretty(&fresh.graph).unwrap(), GRAPH);
     let committed_graph =
         ArtifactFacetGraph::from_json(std::str::from_utf8(GRAPH).unwrap()).unwrap();
-    let committed_members: BTreeMap<String, Vec<u8>> = [
+    let committed_members: BTreeMap<String, StateBytes> = [
         (
             "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/6b30609253276c3da627257ada78ad1ee1eaa8ffff70515fc491c30e9d666905.bin",
             include_bytes!("fixtures/methods/artifact_facets/native_role/capture/dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/6b30609253276c3da627257ada78ad1ee1eaa8ffff70515fc491c30e9d666905.bin").as_slice(),
@@ -542,7 +547,7 @@ fn native_role_capture_exactly_matches_direct_owner_producer_and_validates_membe
         ),
     ]
     .into_iter()
-    .map(|(path, bytes)| (path.into(), bytes.to_vec()))
+    .map(|(path, bytes)| (path.into(), bytes.to_vec().into()))
     .collect();
     assert_eq!(fresh.members, committed_members);
     let inventory = fresh
@@ -634,7 +639,7 @@ fn reseal_js_role_v2_candidate(
     artifact.uri = Some(format!("artifacts/{raw}.json"));
     package
         .raw_artifact_payloads
-        .insert(artifact.id.clone(), bytes);
+        .insert(artifact.id.clone(), as_numbers(&bytes));
     package.package_fingerprint = package.compute_fingerprint().unwrap();
     package.validate().unwrap();
 }
@@ -1110,6 +1115,11 @@ fn genuine_role_export() -> ArtifactFacetExport {
         .unwrap()
 }
 
+/// A state of a bundle of version 2.
+fn as_numbers(state: &[u8]) -> StateBytes {
+    serde_json::from_value(json!(state)).unwrap()
+}
+
 fn append_physical_member(export: &mut ArtifactFacetExport, id: &str, path: &str, bytes: Vec<u8>) {
     let artifact = export
         .graph
@@ -1121,7 +1131,7 @@ fn append_physical_member(export: &mut ArtifactFacetExport, id: &str, path: &str
         panic!("expected embedded owner facet")
     };
     member_paths.push(path.into());
-    assert!(export.members.insert(path.into(), bytes).is_none());
+    assert!(export.members.insert(path.into(), bytes.into()).is_none());
 }
 
 #[test]
@@ -1186,7 +1196,7 @@ fn actual_model_wrapper_cannot_supply_raw_closure_to_result_attachment_or_run() 
         "0".repeat(64),
         "f".repeat(64)
     );
-    append_physical_member(&mut export, "result", &wrong, raw);
+    append_physical_member(&mut export, "result", &wrong, raw.to_vec());
     let result = export
         .graph
         .artifacts
@@ -1261,8 +1271,12 @@ fn opaque_unproven_embedded_content_does_not_become_owner_proof() {
         member_paths: vec!["future/root.bin".into(), "future/support.bin".into()],
     };
     export.graph.artifacts.push(opaque);
-    export.members.insert("future/root.bin".into(), vec![1]);
-    export.members.insert("future/support.bin".into(), vec![2]);
+    export
+        .members
+        .insert("future/root.bin".into(), vec![1].into());
+    export
+        .members
+        .insert("future/support.bin".into(), vec![2].into());
     export.validate().unwrap(); // physical storage only; no owner proof exists
     assert!(matches!(
         require_facet_operation(
@@ -1544,7 +1558,7 @@ fn replace_proof(export: &mut ArtifactFacetExport, id: &str, proof: ValidatedOwn
     if let ArtifactFacetStorage::Embedded { root_member, .. } = &artifact.storage {
         export
             .members
-            .insert(root_member.clone(), proof.original_bytes().to_vec());
+            .insert(root_member.clone(), proof.original_bytes().to_vec().into());
     } else {
         artifact.storage = ArtifactFacetStorage::Reference {
             root_sha256: Some(proof.raw_sha256().into()),
