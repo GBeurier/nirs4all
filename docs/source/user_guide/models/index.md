@@ -56,7 +56,6 @@ NIRS4ALL includes specialized models optimized for spectroscopy:
 | **roles.AOMRidgeBlender** | Convex blend of AOM-Ridge variants |
 | **roles.AOMChainRidgePLS** | PLS-Ridge on chains of operators |
 | **roles.POPPLS** | Per-Operator-Per-component PLS — different operator per component via PRESS |
-| **FCKPLS** | Fractional Convolution Kernel PLS |
 | **roles.PLSDA** / **roles.OPLSDA** | PLS / orthogonal PLS discriminant analysis |
 | **roles.OPLS** | Orthogonal PLS |
 | **roles.MBPLS** | Multi-Block PLS |
@@ -64,8 +63,7 @@ NIRS4ALL includes specialized models optimized for spectroscopy:
 | **roles.LWPLS** | Locally Weighted PLS |
 | **roles.SparseSIMPLS** | Sparse PLS |
 
-Import the names that start with `roles.` with `from n4m import roles`, and `FCKPLS` from
-`nirs4all.operators.models`. The {doc}`/reference/models` page lists their
+Import these names with `from n4m import roles`. The {doc}`/reference/models` page lists their
 parameters.
 
 ```python

@@ -29,6 +29,7 @@ result of one of them, such as `result.per_dataset["wheat"]`.
 | `candlestick` | The range, the quartiles and the mean of the scores of each model, or of each value of `x` |
 | `branch_summary` | A table of the scores of each branch |
 | `pipeline_diagram` | The steps, branches, merges and models of the run, with their rows, columns and scores |
+| `preprocessing_planes`, `preprocessing_measures`, `dataset_distances` | Preprocessings: see [Compare preprocessings](#compare-preprocessings) |
 | `spectra`, `spectral_distribution`, `folds`, `targets`, `exclusion_chart` | A dataset: see [Charts of a dataset](#charts-of-a-dataset) |
 
 ## Save, show or change a chart
@@ -86,6 +87,37 @@ chart("candlestick", result, scope="cv", partition="val")
 ![Distribution of the scores](../../assets/score_distribution.png)
 
 ![Spread of the scores](../../assets/candlestick.png)
+
+## Compare preprocessings
+
+`PreprocPCAEvaluator` compares datasets before and after some preprocessings, without a target or a model.
+
+```python
+from n4m import roles
+from nirs4all.visualization import chart
+from nirs4all.visualization.analysis import PreprocPCAEvaluator
+
+raw = {"instrument A": X_a, "instrument B": X_b}
+preprocessed = {
+    "SNV": {name: roles.SNV().fit_transform(X) for name, X in raw.items()},
+    "detrend": {name: roles.Detrend().fit_transform(X) for name, X in raw.items()},
+}
+evaluator = PreprocPCAEvaluator(r_components=10, knn=10).fit(raw, preprocessed)
+
+evaluator.df_                         # each dataset before and after
+evaluator.cross_dataset_df_           # the distances between the datasets
+chart("preprocessing_planes", evaluator)
+```
+
+| Chart | Shows |
+| --- | --- |
+| `preprocessing_planes` | The samples of all datasets on their two common principal components |
+| `preprocessing_measures` | How much of the structure of a dataset each preprocessing keeps: 1 is all of it |
+| `dataset_distances` | The distance between two datasets, raw and after each preprocessing |
+
+A distance is in the unit of the spectra. SNV gives values near 1 and a derivative gives small ones, so a
+derivative has small distances whatever it does. Compare preprocessings that give values of the same size.
+A distance is measured on the `r_components` common components: it does not count a difference outside them.
 
 ## The diagram of a run
 

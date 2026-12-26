@@ -39,6 +39,8 @@ def _source(values: Any, name: str) -> dict[str, Any]:
     x = np.asarray(values, dtype=float)
     if x.ndim != 2:
         raise ValueError("an analysis reads a matrix with one row for each sample")
+    if not np.isfinite(x).all():
+        raise ValueError("an analysis reads finite numbers, and the matrix has missing or infinite cells")
     return {"sample_ids": [f"{name}:{row}" for row in range(len(x))], "cols": x.shape[1], "x": x.ravel()}
 
 

@@ -79,6 +79,8 @@ def run_on_core(
     if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
     search = None
+    if any(isinstance(data, DataProvider) and data._generate_view is not None for data in datasets):
+        raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold: remove `generate_view`.")
     datasets = [data.materialize() if isinstance(data, DataProvider) else data for data in datasets]
     pipelines = [read_recipe(pipeline) for pipeline in pipelines]
     if tuning is not None:
@@ -91,10 +93,6 @@ def run_on_core(
     host = PythonHost()
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [{**_root(pipeline), "pipeline": _named_columns(steps_of(pipeline), datasets)} for pipeline in pipelines]
-    written = [steps_of(pipeline) for pipeline in pipelines]
-    for data in datasets:
-        if isinstance(data, MultimodalDataset):
-            _refuse_sources(data, written)
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit, selection=selection) for pipeline in pipelines]
     if search is not None:
         recipes[0] |= host.recipe({"tuning": search.options})
@@ -317,20 +315,6 @@ def _rows_apart(data: SpectroDataset, part: str) -> dict[str, list[float]]:
     return {f"{part}:{row}": cells for row, cells in enumerate(x.tolist())}
 
 
-def _refuse_sources(data: MultimodalDataset, recipes: Sequence[Sequence[Any]]) -> None:
-    """Refuse what recipes ask of named sources and Core does not do yet."""
-    observed = data.target_mask
-    if observed is not None and observed.ndim == 2 and np.any(observed.any(axis=1) != observed.all(axis=1)):
-        raise UnsupportedRecipe("Core trains one model on all the targets, and some samples have a part of them only: run each target apart.")
-    for steps in recipes:
-        if data.groups is not None and not _has_splitter(steps):
-            raise UnsupportedRecipe("The samples have groups: give a splitter that keeps each group in one fold, as `GroupKFold`.")
-        for step, after in pairwise(steps):
-            branch = step.get("branch") if isinstance(step, Mapping) else None
-            if isinstance(branch, Mapping) and branch.get("missing_source_policy") == "zero_with_indicator" and isinstance(after, Mapping) and after.get("merge") == "predictions":
-                raise UnsupportedRecipe("Core has no prediction of a model for a sample without its source: join the features of the sources, with one model after them.")
-
-
 def _named_columns(steps: list[Any], datasets: Sequence[Any]) -> list[Any]:
     """The recipe with the positions of the columns that a first `ColumnTransformer` names: a step reads no names."""
     tables = [{name: list(map(str, source.feature_names or [])) for name, source in data.sources.items()} for data in datasets if isinstance(data, MultimodalDataset)]
@@ -383,8 +367,6 @@ def _words(datasets: Sequence[Any]) -> str:
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
 
-    if getattr(data, "_generated_view_store", None) is not None:
-        raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold.")
     for name, source in data.sources.items():
         if isinstance(source, RaggedSeriesSource):
             raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths. "

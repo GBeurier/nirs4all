@@ -125,52 +125,14 @@ The last two need groups. Name the metadata column beside the splitter:
 {"split": roles.SPXYGroupFold(n_splits=5), "group_by": "batch"}
 ```
 
-### Group Wrapper
+### Groups With Any Splitter
 
-| Class | Key Parameters | Description |
-|-------|---------------|-------------|
-| `GroupedSplitterWrapper` | `splitter`, `aggregation="mean"`, `y_aggregation=None` | Wraps any sklearn splitter to add group-awareness; aggregates samples by group and ensures no group leakage |
-
-Usage:
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-```json
-{
-  "class": "nirs4all.operators.splitters.grouped_wrapper.GroupedSplitterWrapper",
-  "params": {
-    "splitter": "sklearn.model_selection._split.KFold"
-  }
-}
-```
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-```yaml
-class: nirs4all.operators.splitters.grouped_wrapper.GroupedSplitterWrapper
-params:
-  splitter: sklearn.model_selection._split.KFold
-```
-:::
-
-:::{tab-item} Python
-:sync: python
+`group_by` keeps the groups whole with every splitter, also with those that read no groups. The splitter then receives
+one row for each group: the mean of its spectra, with the mean of its targets or its most frequent class.
 
 ```python
-from nirs4all.operators.splitters import GroupedSplitterWrapper
-from sklearn.model_selection import KFold
-
-# Any splitter becomes group-aware
-wrapper = GroupedSplitterWrapper(KFold(n_splits=5))
+{"split": KFold(n_splits=5), "group_by": "batch"}
 ```
-:::
-
-::::
 
 ---
 
@@ -228,7 +190,7 @@ rows. Group them by the appropriate origin before assigning folds.
 |---|---|---|
 | Shuffled KFold/ShuffleSplit | Exchangeable independent samples from one population | Generalization to unseen batches or future drift |
 | StratifiedKFold | Preserve class coverage across classification folds | Independence between repeated measurements |
-| GroupKFold/GroupedSplitterWrapper | Hold out complete origins, subjects or batches | Class or target balance without a separate balancing policy |
+| GroupKFold, or `group_by` with any splitter | Hold out complete origins, subjects or batches | Class or target balance without a separate balancing policy |
 | BinnedStratifiedGroupKFold | Balance continuous-target bins while preserving groups | Exact balance when groups are large or scarce |
 | Kennard–Stone | Cover feature-space diversity in calibration rows | Random-population test performance or unseen-target extrapolation |
 | SPXY/SPXYFold/SPXYGroupFold | Represent joint X/y space, optionally respecting groups | Prospective selection without labels for future samples |

@@ -170,7 +170,8 @@ def chart(
     ``score_heatmap``, ``score_distribution``, ``candlestick``, ``branch_summary`` and ``pipeline_diagram``. Charts of a
     ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``
     of a run too, ``spectral_distribution`` shows each fold and ``exclusion_chart`` the rows that the run removed.
-    ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only.
+    ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only. ``preprocessing_planes``,
+    ``preprocessing_measures`` and ``dataset_distances`` show a ``PreprocPCAEvaluator``.
 
     Args:
         name: The name of the chart.

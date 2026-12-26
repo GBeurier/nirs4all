@@ -272,7 +272,7 @@ on quality and outlier roles to inspect `fit_result_`.
 - Check that y values have sufficient variance
 - Verify filter is fitted before calling get_mask()
 - Try different detection methods or thresholds
-- Inspect filter statistics: `filter_obj.get_filter_stats(X, y)`
+- Count the rows that a fitted filter excludes: `(~filter_obj.get_mask(X, y)).sum()`
 
 ### Too Many Samples Excluded
 
@@ -296,9 +296,8 @@ All filters inherit from `SampleFilter` and provide:
 |--------|-------------|
 | `fit(X, y)` | Learn filter parameters from training data |
 | `get_mask(X, y)` | Return boolean mask (True = keep) |
-| `get_excluded_indices(X, y)` | Get indices of samples to exclude |
-| `get_kept_indices(X, y)` | Get indices of samples to keep |
-| `get_filter_stats(X, y)` | Get filtering statistics |
+
+`np.flatnonzero(~filter_obj.get_mask(X, y))` gives the positions of the excluded rows.
 
 ## See Also
 

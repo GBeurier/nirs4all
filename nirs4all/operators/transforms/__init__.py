@@ -1,48 +1,6 @@
-from .features import FlattenPreprocessing
+"""The transformers that nirs4all adds to those of n4m and scikit-learn."""
+
 from .nirs import PYBASELINES_METHODS, PyBaselineCorrection, pybaseline_correction
-from .presets import (
-    decon_set,
-    dumb_and_dumber_set,
-    dumb_set,
-    dumb_set_2D,
-    fat_set,
-    haar_only,
-    id_preprocessing,
-    list_of_2D_sets,
-    nicon_set,
-    optimal_set_2D,
-    preprocessing_list,
-    savgol_only,
-    senseen_set,
-    small_set,
-    special_set,
-    transf_set,
-)
 from .sequence import RaggedSeriesEncoder
 
-__all__ = [
-    "RaggedSeriesEncoder",
-    # Baseline correction (pybaselines wrapper)
-    "PYBASELINES_METHODS",
-    "pybaseline_correction",
-    "PyBaselineCorrection",
-    # Features
-    "FlattenPreprocessing",
-    # Preset sets and helpers
-    "id_preprocessing",
-    "savgol_only",
-    "haar_only",
-    "nicon_set",
-    "decon_set",
-    "senseen_set",
-    "transf_set",
-    "special_set",
-    "small_set",
-    "dumb_set",
-    "dumb_and_dumber_set",
-    "dumb_set_2D",
-    "list_of_2D_sets",
-    "optimal_set_2D",
-    "preprocessing_list",
-    "fat_set",
-]
+__all__ = ["PYBASELINES_METHODS", "PyBaselineCorrection", "RaggedSeriesEncoder", "pybaseline_correction"]

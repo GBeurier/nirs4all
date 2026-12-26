@@ -323,6 +323,11 @@ def test_a_step_of_methods_names_the_source_that_it_cannot_read() -> None:
 
 def test_other_rows_in_each_fold_are_refused_by_core() -> None:
     cohort = _cohort()
-    cohort._generated_view_store = object()  # type: ignore[attr-defined]
-    with pytest.raises(UnsupportedRecipe, match="DataProvider"):
-        run_on_core([[GroupKFold(3), {"model": _model()}]], [cohort], {}, name="", random_state=0, refit=True)
+    nir = {"nir": cohort.sources["nir"]}
+
+    def view(*, sample_ids: list[str], **_: object) -> dict[str, object]:
+        return {"sample_ids": sample_ids, "sources": {"nir": cohort.take(sample_ids).sources["nir"]}}
+
+    provider = DataProvider(lambda **_: {"sample_ids": list(cohort.sample_ids), "sources": nir}, generate_view=view, provider_id="test.views", base=cohort, replace_sources=["nir"])
+    with pytest.raises(UnsupportedRecipe, match="remove `generate_view`"):
+        run_on_core([[GroupKFold(3), {"model": _model()}]], [provider], {}, name="", random_state=0, refit=True)

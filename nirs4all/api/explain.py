@@ -181,36 +181,33 @@ def _draw(result: ExplainResult, x: np.ndarray, folder: Path, figures: Sequence[
     """Draw the figures. Each group of columns is one mark, at the mean of its columns."""
     if not figures:
         return
-    from nirs4all.visualization.analysis.shap import ShapAnalyzer
 
     record = result.to_explanation_v1()
-    groups, labels = record["groups"], result.feature_names
+    groups = record["groups"]
     if not record["additive"] and {"waterfall", "force"} & set(figures):
         raise ValueError(f"The values of {record['kind']} do not add up to the prediction, so they have no `waterfall` and no `force` figure.")
     if len(record["feature_names"]) != x.shape[1]:
         raise ValueError("The figures draw one row of data for each sample, and this model reads several scans of each. Leave `visualizations` out: `output_dir` has the values.")
-    analyzer = ShapAnalyzer()
-    analyzer.shap_values = result.values
-    analyzer.data = np.stack([x[:, group["feature_start"]:group["feature_end"]].mean(axis=1) for group in groups], axis=1)
-    analyzer.base_value, analyzer.feature_names = float(np.mean(np.asarray(result.base_value))), labels
-    centers = [(group["axis_start"] + group["axis_end"]) / 2 for group in groups]
+    try:
+        import shap  # noqa: F401
+    except ImportError as error:
+        raise ImportError('The figures need the package `shap`: pip install "nirs4all[explain]".') from error
+    from nirs4all.visualization.analysis.shap import ExplanationFigures
+
+    drawing = ExplanationFigures(
+        values=result.values,
+        data=np.stack([x[:, group["feature_start"]:group["feature_end"]].mean(axis=1) for group in groups], axis=1),
+        base_value=float(np.mean(np.asarray(result.base_value))),
+        names=result.feature_names,
+        axis_values=np.array([(group["axis_start"] + group["axis_end"]) / 2 for group in groups]),
+        axis_label=_AXES[record["axis"]["kind"]],
+    )
     for figure in figures:
         path = folder / ("force.html" if figure == "force" else f"{figure}.png")
         # The user counts the columns of a bin, which holds whole groups.
         size, stride = (max(1, round(_of_figure(layout.get(key, default), figure, default) * len(groups) / x.shape[1])) for key, default in (("bin_size", 20), ("bin_stride", 10)))
-        analyzer.bin_size, analyzer.bin_stride = min(size, len(groups)), stride
-        analyzer.bin_aggregation = _of_figure(layout.get("bin_aggregation", "sum"), figure, "sum")
-        options: dict[str, Any] = {"output_path": str(path), "plots_visible": visible}
-        if figure == "spectral":
-            analyzer.plot_spectral_importance(feature_names=labels, axis_values=centers, axis_label=_AXES[record["axis"]["kind"]], **options)
-        elif figure == "summary":
-            analyzer.plot_summary(feature_names=labels, max_display=layout.get("max_display", 20), **options)
-        elif figure == "force":
-            analyzer.plot_force(feature_names=labels, **options)
-        elif figure == "beeswarm":
-            analyzer.plot_beeswarm_binned(feature_labels=labels, **options)
-        else:
-            # A waterfall is a sum: its bins share no column.
-            analyzer.bin_stride, analyzer.bin_aggregation = analyzer.bin_size, "sum"
-            analyzer.plot_waterfall_binned(feature_labels=labels, **options)
+        size, aggregation = min(size, len(groups)), _of_figure(layout.get("bin_aggregation", "sum"), figure, "sum")
+        if figure == "waterfall":  # A waterfall is a sum: its bins share no column.
+            stride, aggregation = size, "sum"
+        drawing.draw(figure, path, size=size, stride=stride, aggregation=aggregation, max_display=layout.get("max_display", 20), visible=visible)
         result.visualizations[figure] = path
