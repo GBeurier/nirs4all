@@ -1329,8 +1329,8 @@ fn a_merge_stacks_or_chooses_the_sources() {
     replayed.unwrap();
     // A splitter reads the rows when no step comes before the stack.
     host.calls.lock().unwrap().clear();
-    let split = json!({"split": {"class": "n4m:splitters.kfold", "params": {"n_splits": 2}}});
-    let steps = json!([{"merge": {"sources": "stack"}}, split, {"model": fusion}]);
+    let split = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
+    let steps = json!([split, {"merge": {"sources": "stack"}}, {"model": fusion}]);
     let split =
         json!({"dataset": even, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
     with_toys(&[&host], || {

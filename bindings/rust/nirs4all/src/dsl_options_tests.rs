@@ -211,7 +211,7 @@ fn the_rows_of_a_named_partition_reach_every_fit() {
     let snv = json!({"class": "n4m:preprocessing.scatter.snv"});
     let own = |steps: &[Value], scale: f64| oof(&run(steps, "new instrument", scale).unwrap());
     // SNV takes the scale of a row away, so the fit has read the rows after it.
-    let (one, three) = (own(&[snv.clone()], 1.0), own(&[snv], 3.0));
+    let (one, three) = (own(std::slice::from_ref(&snv), 1.0), own(&[snv], 3.0));
     for (one, three) in one.iter().zip(&three) {
         for (id, values) in one {
             assert!((values[0] - three[id][0]).abs() < 1e-9, "{id}");
