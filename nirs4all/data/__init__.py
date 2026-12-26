@@ -22,7 +22,7 @@ from .fit_influence import (
     FitInfluenceResolution,
     resolve_fit_influence,
 )
-from .predictions import MergeReport, PredictionResult, PredictionResultsList, Predictions
+from .predictions import PredictionResult, PredictionResultsList, Predictions
 from .relation_replay_manifest import (
     RelationReplayManifest,
     RelationReplayManifestError,
@@ -40,7 +40,6 @@ from .signal_type import (
 __all__ = [
     "SpectroDataset",
     "DatasetConfigs",
-    "MergeReport",
     "Predictions",
     "PredictionResult",
     "PredictionResultsList",

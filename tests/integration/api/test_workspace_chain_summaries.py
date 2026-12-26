@@ -123,8 +123,6 @@ def test_native_macro_chain_summary_keeps_score_only_validation_row(project):
         with WorkspaceStore.open_readonly(project) as store:
             (summary,) = store.query_chain_summaries(metric="balanced_accuracy").to_dicts()
             chain_id = summary["chain_id"]
-            store.update_chain_summary(chain_id)
-            store.bulk_update_chain_summaries([chain_id])
             assert store.query_top_chains(metric="balanced_accuracy").to_dicts() == [summary]
             (ranked,) = store.query_top_aggregated_predictions(metric="balanced_accuracy").to_dicts()
             assert ranked["avg_val_score"] == summary["cv_val_score"]

@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
-from argparse import Namespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -14,7 +13,6 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
-from nirs4all.pipeline.storage.library import PipelineLibrary
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.pipeline.trace.recorder import TraceRecorder
 from tests._legacy_store.store_schema import create_schema
@@ -114,50 +112,6 @@ def test_purge_preserves_other_dataset_shared_and_unknown_blobs(tmp_path):
     assert registry.purge_dataset_artifacts(confirm=True) == (0, 0)
     assert shared.exists() and unknown.exists()
     assert registry.resolve(record.artifact_id) is not None
-
-
-@pytest.mark.parametrize("component", ["", ".", "..", "../outside", "/outside", "a\\b", "\0"])
-@pytest.mark.parametrize("operation", ["save", "load", "delete", "import"])
-def test_library_rejects_unsafe_names_and_categories(tmp_path, component, operation):
-    library = PipelineLibrary(tmp_path)
-    keep = library.save_template({"steps": []}, "Keep Model")
-    other = library.save_template({}, "Other Model", category="other")
-    incoming = tmp_path / "incoming"
-    incoming.mkdir()
-    (incoming / "metadata.json").write_text(json.dumps({"name": "imported"}))
-    for name, category in ((component, "general"), ("keep_model", component)):
-        with pytest.raises(ValueError):
-            if operation == "save":
-                library.save_template({}, name, category=category)
-            elif operation == "import":
-                (incoming / "metadata.json").write_text(json.dumps({"name": name}))
-                library.import_template(incoming, category=category)
-            elif operation == "load":
-                library.load_template(name, category=category)
-            else:
-                library.delete_template(name, category=category)
-    assert keep.is_dir() and other.is_dir()
-    assert library.load_template("Keep Model") == {"steps": []}
-
-
-@pytest.mark.parametrize("symlink_level", ["category", "template"])
-def test_library_rejects_symlinks_outside_library(tmp_path, symlink_level):
-    library = PipelineLibrary(tmp_path)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    marker = outside / "metadata.json"
-    marker.write_text(json.dumps({"name": "private"}))
-    if symlink_level == "category":
-        (library.library_path / "general").symlink_to(outside, target_is_directory=True)
-    else:
-        (library.library_path / "general").mkdir()
-        (library.library_path / "general" / "private").symlink_to(outside, target_is_directory=True)
-    for action in (lambda: library.delete_template("private", "general"),
-                   lambda: library.save_template({}, "private", overwrite=True),
-                   lambda: library.list_templates("general")):
-        with pytest.raises(ValueError, match="escapes library"):
-            action()
-    assert marker.exists()
 
 
 @pytest.mark.parametrize("uid,provided,expected", [("", "provided", "provided"), ("abc_run", "", "abc"),

@@ -298,7 +298,11 @@ def observe(plan: dict, work: Path) -> dict:
     if route == "native":
         folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
         host = nirs4all_core.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
-        model = nirs4all_core.run_pipeline(data_text, plan["recipe"], operands=operands, folds=folds, host=host)
+        workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
+        model = nirs4all_core.run_pipeline(data_text, plan["recipe"], operands=operands, folds=folds, host=host, workspace=workspace)
+        if workspace is not None:
+            nirs4all_core.native_workspace(workspace, "save_recipe", recipe_id="shared", pipeline=plan["recipe"])
+            return {**observation, "fit": model.outcome, "replay": {folder.stem: read_workspace(folder) for folder in work.glob("*.workspace")}}
     elif route == "native-stack":
         model = nirs4all_core.run_pipeline(data_text, stack=plan["recipe"])
     else:
@@ -317,6 +321,17 @@ def observe(plan: dict, work: Path) -> dict:
     elif "predict" in plan["operations"]:
         observation["replay"] = model.predict(query["x"], sample_ids=query["sample_ids"], metadata=query.get("metadata"))
     return observation
+
+
+def read_workspace(folder: Path) -> dict:
+    """What a workspace holds, whichever language wrote it: its catalog, its run and its recipe."""
+
+    def ask(operation: str, **fields):
+        return nirs4all_core.native_workspace(folder, operation, read_only=True, **fields)["result"]
+
+    catalog = ask("list")
+    results = ask("query", run_id=catalog["runs"][0]["run_id"])
+    return {"catalog": catalog, "results": results, "recipe": ask("read_recipe", recipe_id="shared")}
 
 
 def main() -> int:

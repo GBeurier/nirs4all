@@ -147,61 +147,29 @@ if not report["valid"]:
         print(f"Warning: {issue}")
 ```
 
-## Store-Level Queries
+## Compare the Runs of a Workspace
 
-For cross-run analysis or workspace-wide model comparison, you can query the `WorkspaceStore` directly:
+The predictions of a workspace have the methods of `result.predictions`, over all its runs:
 
-<!-- docs-test: skip, the reader puts an identifier of the workspace -->
+<!-- docs-test: skip, needs an existing workspace -->
 ```python
-import polars as pl
+from nirs4all.workspace import open_workspace
 
-from nirs4all.pipeline.storage import WorkspaceStore
+with open_workspace("workspace") as workspace:
+    for run in workspace.find_runs(dataset="wheat"):
+        print(run["name"], run["status"], run["completed_at"])
 
-store = WorkspaceStore.open_readonly("workspace")
+    predictions = workspace.predictions()
 
-# The 20 best chains of one dataset, ranked by validation score.
-# All chains must share the same samples and folds.
-top20 = store.query_top_chains(n=20, dataset_name="wheat")
+# The 20 best models of one dataset, ranked by validation score
+top20 = predictions.top(20, dataset="wheat")
 
-# The best chain of each model class
-best_per_model = top20.unique("model_class", keep="first", maintain_order=True)
+# The rows of a partition, with their arrays
+rows = predictions.filter_predictions(dataset="wheat", partition="val")
+y_true, y_pred = rows[0]["y_true"], rows[0]["y_pred"]
 
-# Query with filters
-wheat_preds = store.query_predictions(
-    dataset_name="wheat",
-    partition="val",
-    limit=100,
-)
-
-# Query by model class. The stored name is the full class path.
-pls_preds = store.query_predictions().filter(pl.col("model_class").str.contains("PLS"))
-
-# List all completed runs
-runs = store.list_runs(status="completed")
-
-# List pipelines for a specific run
-pipelines = store.list_pipelines(run_id="abc123")
-
-# Get a single prediction with arrays loaded
-pred = store.get_prediction("pred_id", load_arrays=True)
-y_true = pred["y_true"]  # numpy array
-y_pred = pred["y_pred"]  # numpy array
-```
-
-All store query methods return `polars.DataFrame` objects, enabling efficient downstream analysis:
-
-<!-- docs-test: skip, uses the store of the block before -->
-```python
-import polars as pl
-
-# Use Polars for advanced analysis
-df = store.query_predictions(dataset_name="wheat")
-summary = df.group_by("model_class").agg([
-    pl.col("val_score").min().alias("best_val"),
-    pl.col("val_score").mean().alias("avg_val"),
-    pl.len().alias("count"),
-])
-print(summary)
+# A table for pandas
+summary = predictions.to_dataframe().groupby("model_name")["val_score"].agg(["min", "mean", "count"])
 ```
 
 ## Prediction Fields Reference
@@ -308,36 +276,19 @@ fig = analyzer.plot_candlestick("model_name")
 
 ## Exporting Prediction Data
 
-`query_predictions` returns a Polars table with one row per model, fold and partition.
-Write it as a Parquet file for external analysis:
+`to_dataframe` gives a table with one row per model, fold and partition:
 
 <!-- docs-test: skip, needs an existing workspace -->
 ```python
-from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.workspace import open_workspace
 
-with WorkspaceStore.open_readonly("workspace") as store:
-    # All rows
-    store.query_predictions().write_parquet("all_predictions.parquet")
-
-    # One dataset
-    store.query_predictions(dataset_name="wheat").write_parquet("wheat_predictions.parquet")
-
-    # Test rows only
-    store.query_predictions(partition="test").write_parquet("test_results.parquet")
+with open_workspace("workspace") as workspace:
+    table = workspace.predictions().to_dataframe()
+table.to_csv("all_predictions.csv")
+table[table["partition"] == "test"].to_csv("test_results.csv")
 ```
 
-The table holds scores and descriptions. Read the predicted values of one row with
-`store.get_prediction(prediction_id, load_arrays=True)`.
-
-The exported Parquet file is readable by Polars, pandas, or any Parquet-compatible tool:
-
-<!-- docs-test: skip, uses a file of the block before -->
-```python
-import polars as pl
-
-df = pl.read_parquet("all_predictions.parquet")
-print(df.describe())
-```
+The table holds scores and descriptions. `filter_predictions` gives the predicted values.
 
 ## See Also
 

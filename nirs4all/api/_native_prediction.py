@@ -292,8 +292,6 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
     if not isinstance(prediction_id, str):
         raise TypeError("prediction_id must be a string")
     with WorkspaceStore.open_readonly(workspace_path) as store:
-        if prediction_id in store._removed_predictions():
-            raise KeyError(f"workspace prediction not found: {prediction_id}")
         receipt = native_workspace(workspace_path, "read_predictions", read_only=True, prediction_id=prediction_id, **store.snapshot())
         if receipt["result"] and "experiment_output" not in receipt["result"][0]:
             record, = receipt["result"]
@@ -309,10 +307,9 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
 def standalone_records(store: WorkspaceStore, dataset_name: str | None = None) -> list[dict[str, Any]]:
     """Read the listed predictions that were saved without a run."""
     receipt = native_workspace(store.workspace_path, "read_predictions", read_only=True, **store.snapshot())
-    removed = store._removed_predictions()
     return [
         record for record in receipt["result"]
-        if "experiment_output" not in record and record["prediction_id"] not in removed
+        if "experiment_output" not in record
         and (dataset_name is None or (_sdk_payload(record) or {}).get("dataset_name") == dataset_name)
     ]
 
@@ -325,7 +322,6 @@ def load_native_predictions(workspace_path: str | Path, dataset_name: str | None
     from nirs4all.workspace.store import WorkspaceStore
 
     with WorkspaceStore.open_readonly(workspace_path) as store:
-        removed = store._removed_predictions()
         receipt = native_workspace(workspace_path, "read_predictions", read_only=True, **store.snapshot())
         rows = list(store.iter_prediction_records(dataset_name=dataset_name, measurements_only=False, include_inputs=True))
     # A same-run prediction has both a typed Core block and an SDK
@@ -333,8 +329,7 @@ def load_native_predictions(workspace_path: str | Path, dataset_name: str | None
     linked = {row["prediction_id"] for row in rows if row["partition"] == "prediction"}
     standalone = [
         record for record in receipt["result"]
-        if record["prediction_id"] not in removed
-        and not ("experiment_output" in record and record["prediction_id"] in linked)
+        if not ("experiment_output" in record and record["prediction_id"] in linked)
         and (dataset_name is None or (_sdk_payload(record) or {}).get("dataset_name") == dataset_name)
     ]
     return [_to_predict_result(record) for record in standalone] + [_evaluation_result(row) for row in rows if row["n_samples"]]

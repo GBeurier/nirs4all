@@ -57,7 +57,7 @@ def _names(frame):
 
 
 def test_filters_apply_before_the_page(store):
-    project = store.get_project_by_name("harvest")["project_id"]
+    project = "harvest"
     assert _names(store.list_runs()) == ["bad", "no folds", "corn", "strong", "weak"]
     assert [_names(store.list_runs(project_id=project, limit=1, offset=i)) for i in range(3)] == [["strong"], ["weak"], []]
     assert _names(store.list_runs(status="completed", dataset="wheat", limit=2, offset=1)) == ["strong", "weak"]

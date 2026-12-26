@@ -189,10 +189,8 @@ tests/integration/api/test_workspace_maintenance.py
 tests/integration/api/test_workspace_measured_autogluon.py
 tests/integration/api/test_workspace_measured_boosters.py
 tests/integration/api/test_workspace_measured_transforms.py
-tests/integration/api/test_workspace_model_catalogue.py
 tests/integration/api/test_workspace_predict_result_read.py
 tests/integration/api/test_workspace_prediction_composition.py
-tests/integration/api/test_workspace_prediction_exact_axes.py::test_default_keeps_historical_flat_layout
 tests/integration/api/test_workspace_prediction_read.py::test_native_prediction_lookup_restores_full_train_validation_alias_by_its_own_id
 tests/integration/api/test_workspace_project_label.py
 tests/integration/api/test_workspace_schema_refusal.py
@@ -961,8 +959,6 @@ tests/unit/pipeline/steps/test_custom_extensibility.py
 tests/unit/pipeline/storage/test_aggregated_predictions.py::TestChainSummaryCountAndPagination
 tests/unit/pipeline/storage/test_aggregated_predictions.py::TestFiltering
 tests/unit/pipeline/storage/test_audit_storage_extra.py::test_full_trained_jax_artifact_roundtrip
-tests/unit/pipeline/storage/test_audit_storage_extra.py::test_library_rejects_symlinks_outside_library
-tests/unit/pipeline/storage/test_audit_storage_extra.py::test_library_rejects_unsafe_names_and_categories
 tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_duplicate_transformer_zip_members_remain_individually_loadable
 tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_export_chain_rejects_unknown_format_before_creating_file
 tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_list_runs_matches_exact_dataset_name
@@ -971,7 +967,6 @@ tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_single_model
 tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_zip_write_failure_preserves_previous_export
 tests/unit/pipeline/storage/test_export_roundtrip.py::TestExtractX
 tests/unit/pipeline/storage/test_export_roundtrip.py::TestPredictValidation
-tests/unit/pipeline/storage/test_prediction_export_labels.py
 tests/unit/pipeline/storage/test_workspace_conversion_boundary.py
 tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_get_chains_for_pipeline
 tests/unit/pipeline/storage/test_workspace_store.py::TestListRuns::test_run_timestamps_are_datetimes
@@ -979,7 +974,6 @@ tests/unit/pipeline/storage/test_workspace_store.py::TestPipelineCrud::test_list
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_metadata_is_strict_json_native
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_rejects_coercive_tuning_ids
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_rejects_wrong_type
-tests/unit/pipeline/storage/test_workspace_store_api.py::TestRetiredNames
 tests/unit/pipeline/test_array_parameter_serialization.py
 tests/unit/pipeline/test_callable_serialization.py
 tests/unit/pipeline/test_component_import_errors.py

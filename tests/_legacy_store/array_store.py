@@ -43,7 +43,7 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from nirs4all.data._predictions.target_codec import classification_task, decode_target_array, encode_target_labels
+from tests._legacy_store.target_codec import classification_task, decode_target_array, encode_target_labels
 
 try:  # POSIX advisory locking
     import fcntl

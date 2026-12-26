@@ -179,7 +179,6 @@ nitpick_ignore = [
     ("py:class", "PipelineOrchestrator"),
     ("py:class", "Predictor"),
     ("py:class", "Explainer"),
-    ("py:class", "PipelineLibrary"),
     ("py:class", "ExecutionTrace"),
     ("py:class", "BundleLoader"),
     ("py:class", "WorkspaceStore"),

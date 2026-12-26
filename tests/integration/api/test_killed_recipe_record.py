@@ -14,7 +14,6 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, cross_val_score
 
 import nirs4all
-from nirs4all.data.predictions import Predictions
 from nirs4all.workspace.store import WorkspaceStore
 
 pytestmark = pytest.mark.sklearn
@@ -55,8 +54,6 @@ def test_a_kill_in_the_second_model_leaves_an_incomplete_run(tmp_path: Path) -> 
     expected = -cross_val_score(Ridge(1.0), X, y, cv=KFold(3), scoring="neg_root_mean_squared_error").mean()
     with WorkspaceStore.open_readonly(tmp_path / "ws") as store:
         assert store.query_top_chains(metric="rmse", n=1)["cv_val_score"][0] == pytest.approx(expected, rel=1e-5)
-    Predictions.merge_stores([tmp_path / "ws"], tmp_path / "copy")
-    assert [status for status, _ in _status(tmp_path / "copy")] == ["incomplete"]
 
 
 def test_a_finished_recipe_stays_completed(tmp_path: Path) -> None:
@@ -66,8 +63,6 @@ def test_a_finished_recipe_stays_completed(tmp_path: Path) -> None:
     with WorkspaceStore(tmp_path / "ws") as store:
         store.delete_run(max(store.list_runs().to_dicts(), key=lambda row: row["created_at"])["run_id"])
     assert _status(tmp_path / "ws") == [("completed", "")] * 2
-    Predictions.merge_stores([tmp_path / "ws"], tmp_path / "copy")
-    assert _status(tmp_path / "copy") == [("completed", "")] * 2
 
 
 if __name__ == "__main__":

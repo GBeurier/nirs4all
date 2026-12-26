@@ -6,10 +6,7 @@ for ranking, filtering, and array round-trip operations.
 
 from __future__ import annotations
 
-import json
 import sqlite3
-from pathlib import Path
-from typing import cast
 
 import numpy as np
 import polars as pl
@@ -231,35 +228,6 @@ class TestPredictionsArraysRoundtrip:
             assert result.robustness_evidence == result_metadata["robustness_evidence"]
             assert result.spectral_replay_evidence_status["status"] == "ready_for_spectral_replay"
 
-    def test_merge_stores_copies_spectral_replay_sidecar_evidence(self, tmp_path):
-        """merge_stores preserves X/spectra and result_metadata evidence."""
-        X = np.array([[1.0, 10.0], [2.0, 20.0]], dtype=float)
-        result_metadata = {
-            "robustness_evidence": {
-                "X": "prediction_arrays.X",
-                "predictor_bundle": "models/pls.n4a",
-            }
-        }
-        original = nirs4all.PredictResult(
-            y_pred=np.array([1.1, 1.9]), model_name="PLS_10",
-            sample_ids=["lot.10", "lot.20"], sample_indices=np.array([10, 20], dtype=np.int64),
-        )
-        prediction_id = nirs4all.save_workspace_predict_result(
-            tmp_path / "source", original, dataset_name="wheat", X=X,
-            result_metadata=result_metadata, model_classname="PLSRegression", metric="rmse",
-        )
-
-        target_dir = tmp_path / "target"
-        report = Predictions.merge_stores([tmp_path / "source"], target_dir)
-
-        assert report.predictions_merged == 1
-        loaded = nirs4all.load_workspace_predict_result(target_dir, prediction_id)
-        np.testing.assert_allclose(loaded.metadata["X"], X)
-        np.testing.assert_array_equal(loaded.y_pred, original.y_pred)
-        np.testing.assert_array_equal(loaded.sample_indices, [10, 20])
-        assert loaded.metadata["result_metadata"] == result_metadata
-
-
 class TestResultBestScore:
     """Test that result scores are correctly computed from store-backed predictions."""
 
@@ -386,9 +354,9 @@ class TestFlushAndQueryStore:
 class TestPredictionsFromWorkspacePath:
     """Test Predictions(db_path=workspace_dir)."""
 
-    @pytest.mark.parametrize("operation", ["directory", "metadata", "stats", "merge"])
-    def test_reads_leave_pending_workspace_maintenance_to_writers(self, native_project, tmp_path, capsys, operation):
-        """Neither inspection nor reading a merge source may reconcile the store."""
+    @pytest.mark.parametrize("operation", ["directory", "metadata"])
+    def test_reads_leave_pending_workspace_maintenance_to_writers(self, native_project, operation):
+        """A read may not reconcile the store."""
         x, y, original = _publish(native_project, Ridge())
         root = native_project
         # An interrupted writer can leave a file that no revision names.
@@ -399,25 +367,16 @@ class TestPredictionsFromWorkspacePath:
             assert len(rows) == len(original)
             (final,) = [row for row in rows if (row["partition"], row["fold_id"]) == ("test", "final")]
             np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge().fit(x[:25], y[:25]).predict(x[25:]), rtol=0, atol=1e-6)
-        elif operation == "metadata":
+        else:
             rows = Predictions.from_file(root / "catalog.sqlite", load_arrays=False).filter_predictions()
             assert len(rows) == len(original)
             assert all(row.get("y_pred") is None or len(row["y_pred"]) == 0 for row in rows)
-        elif operation == "stats":
-            assert Predictions.from_workspace(root).store_stats()["tables"]["predictions"] == len(original)
-        else:
-            report = Predictions.merge_stores([root], tmp_path / "merged")
-            assert not report.errors
-            assert report.predictions_merged == len(original)
         assert _snapshot(root) == before
 
     def test_missing_workspace_cannot_masquerade_as_empty_history(self, tmp_path):
         missing = tmp_path / "missing"
         with pytest.raises(FileNotFoundError):
             Predictions.from_workspace(missing)
-        assert not missing.exists()
-        report = Predictions.merge_stores([missing], tmp_path / "merged")
-        assert len(report.errors) == 1
         assert not missing.exists()
 
     def test_predictions_from_workspace_path(self, native_project):
@@ -439,261 +398,6 @@ class TestPredictionsFromWorkspacePath:
         preds = Predictions.from_file(native_project / "catalog.sqlite")
         assert preds.num_predictions == len(original)
         preds.close()
-
-
-class TestPredictionsFromParquet:
-    """Test Predictions.from_parquet() portable mode."""
-
-    def _write_portable_parquet(self, tmp_path, n: int = 5, dataset_name: str = "wheat") -> Path:
-        """Write a portable Parquet file with *n* rows."""
-        import pyarrow as pa
-        import pyarrow.parquet as pq
-
-        records = []
-        for i in range(n):
-            records.append(
-                {
-                    "prediction_id": f"pred_{i:04d}",
-                    "dataset_name": dataset_name,
-                    "model_name": f"PLS_{i + 1}",
-                    "fold_id": "0",
-                    "partition": "val",
-                    "metric": "rmse",
-                    "val_score": 0.1 * (i + 1),
-                    "task_type": "regression",
-                    "y_true": [1.0, 2.0, 3.0],
-                    "y_pred": [1.1 + 0.1 * i, 2.1, 3.1],
-                    "y_proba": None,
-                    "y_proba_shape": None,
-                    "sample_indices": None,
-                    "weights": None,
-                }
-            )
-
-        schema = pa.schema(
-            [
-                ("prediction_id", pa.utf8()),
-                ("dataset_name", pa.utf8()),
-                ("model_name", pa.utf8()),
-                ("fold_id", pa.utf8()),
-                ("partition", pa.utf8()),
-                ("metric", pa.utf8()),
-                ("val_score", pa.float64()),
-                ("task_type", pa.utf8()),
-                ("y_true", pa.list_(pa.float64())),
-                ("y_pred", pa.list_(pa.float64())),
-                ("y_proba", pa.list_(pa.float64())),
-                ("y_proba_shape", pa.list_(pa.int32())),
-                ("sample_indices", pa.list_(pa.int32())),
-                ("weights", pa.list_(pa.float64())),
-            ]
-        )
-
-        columns = {field.name: [rec[field.name] for rec in records] for field in schema}
-        table = pa.table(columns, schema=schema)
-        path: Path = tmp_path / f"{dataset_name}.parquet"
-        pq.write_table(table, path)
-        return cast(Path, path)
-
-    def test_from_parquet(self, tmp_path):
-        """Predictions.from_parquet() loads arrays and metadata."""
-        path = self._write_portable_parquet(tmp_path, n=5)
-        preds = Predictions.from_parquet(path)
-        assert preds.num_predictions == 5
-        assert set(preds.get_models()) == {f"PLS_{i}" for i in range(1, 6)}
-
-        # Check arrays are loaded
-        entry = preds.filter_predictions(model_name="PLS_1")[0]
-        assert entry["y_true"] is not None
-        np.testing.assert_array_almost_equal(entry["y_true"], [1.0, 2.0, 3.0])
-
-    def test_auto_detect_parquet(self, tmp_path):
-        path = self._write_portable_parquet(tmp_path, n=3)
-        preds = Predictions(path)
-        # Portable rows are detached from their input file after construction.
-        path.unlink()
-        preds.close()
-        assert preds.num_predictions == 3
-        assert set(preds.get_models()) == {"PLS_1", "PLS_2", "PLS_3"}
-        for row in preds.filter_predictions():
-            np.testing.assert_array_almost_equal(row["y_true"], [1.0, 2.0, 3.0])
-
-    def test_portable_mode_rejects_store_methods(self, tmp_path):
-        """Store-requiring methods raise RuntimeError in portable mode."""
-        path = self._write_portable_parquet(tmp_path, n=2)
-        preds = Predictions.from_parquet(path)
-        with pytest.raises(RuntimeError, match="requires a workspace store"):
-            preds.query("SELECT 1")
-        with pytest.raises(RuntimeError, match="requires a workspace store"):
-            preds.store_stats()
-
-
-class TestMergeStores:
-    """Test Predictions.merge_stores()."""
-
-    def test_merge_stores(self, tmp_path):
-        """Merge 2 workspace stores into a target."""
-        from nirs4all.data.predictions import MergeReport
-
-        _, _, wheat = _publish(tmp_path / "src_a", Ridge())
-        _, _, corn = _publish(tmp_path / "src_b", Ridge(), name="corn")
-
-        target_dir = tmp_path / "target"
-        report = Predictions.merge_stores(
-            sources=[tmp_path / "src_a", tmp_path / "src_b"],
-            target=target_dir,
-        )
-
-        assert isinstance(report, MergeReport)
-        assert report.total_sources == 2
-        assert report.predictions_merged == len(wheat) + len(corn)
-        assert set(report.datasets_merged) == {"wheat", "corn"}
-
-        # Verify target has all predictions
-        with Predictions(target_dir) as p:
-            assert {row["id"] for row in p.to_dicts()} == {row["id"] for row in wheat + corn}
-
-    def test_merge_with_dataset_filter(self, tmp_path):
-        """merge_stores with datasets filter only merges requested datasets."""
-        _, _, wheat = _publish(tmp_path / "src_a", Ridge())
-        _publish(tmp_path / "src_b", Ridge(), name="corn")
-
-        report = Predictions.merge_stores(
-            sources=[tmp_path / "src_a", tmp_path / "src_b"],
-            target=tmp_path / "target",
-            datasets=["wheat"],
-        )
-
-        assert report.predictions_merged == len(wheat)
-        assert report.datasets_merged == ["wheat"]
-
-
-class TestRemoveBottom:
-    """Test remove_bottom maintenance helper."""
-
-    def test_remove_bottom_20_percent(self, native_project):
-        """remove_bottom(0.2) removes the worst 20% of predictions."""
-        x, y, original = _publish(native_project, Ridge())
-        with WorkspaceStore(native_project) as store:
-            preds = Predictions(store=store)
-            before = store.query_predictions()
-            validation = before.filter(pl.col("partition") == "val")
-            assert len(validation) == 7  # Five folds and two averages.
-            result = preds.remove_bottom(0.2, metric="val_score")
-
-            assert result["removed"] == 1
-            assert result["remaining"] == 6
-            errors = []
-            for train, val in KFold(5).split(x[:25]):
-                points = Ridge().fit(x[train], y[train]).predict(x[val])
-                errors.append(float(np.sqrt(np.mean((points - y[val]) ** 2))))
-            assert result["threshold_score"] == pytest.approx(max(errors), abs=1e-6)
-
-            # Verify the store has the other rows
-            after = store.query_predictions()
-            assert len(after) == len(original) - 1
-            (gone,) = set(before["prediction_id"]) - set(after["prediction_id"])
-            assert before.filter(pl.col("prediction_id") == gone)["fold_id"].item() == str(int(np.argmax(errors)))
-            assert store.get_prediction(gone) is None
-
-    def test_delete_prediction(self, native_project):
-        """delete_prediction removes one row and leaves the scores of its chain."""
-        _, _, original = _publish(native_project, Ridge())
-        with WorkspaceStore(native_project) as store:
-            before = store.query_chain_summaries().to_dicts()
-            assert store.delete_prediction(original[0]["id"]) is True
-            assert store.delete_prediction(original[0]["id"]) is False
-            assert store.delete_prediction("missing") is False
-            assert set(store.query_predictions()["prediction_id"]) == {row["id"] for row in original[1:]}
-            (row,) = store.query_chain_summaries().to_dicts()
-        assert (row["cv_val_score"], row["final_test_score"]) == (before[0]["cv_val_score"], before[0]["final_test_score"])
-        with WorkspaceStore.open_readonly(native_project) as store, pytest.raises(PermissionError):
-            store.delete_prediction(original[1]["id"])
-
-
-class TestRemoveDataset:
-    """Test remove_dataset maintenance helper."""
-
-    def test_remove_dataset(self, native_project):
-        """remove_dataset removes all predictions for a dataset."""
-        _, _, wheat = _publish(native_project, Ridge())
-        _, _, corn = _publish(native_project, Lasso(0.1), name="corn")
-        with WorkspaceStore(native_project) as store:
-            preds = Predictions(store=store)
-
-            # Verify both datasets exist
-            assert len(store.query_predictions()) == len(wheat) + len(corn)
-
-            result = preds.remove_dataset("wheat")
-            assert result["predictions_removed"] == len(wheat)
-            assert result["parquet_deleted"] is True
-
-            # Verify only corn remains
-            df_after = store.query_predictions()
-            assert set(df_after["prediction_id"]) == {row["id"] for row in corn}
-            assert all(row == "corn" for row in df_after["dataset_name"].to_list())
-
-    def test_remove_dataset_dry_run(self, native_project):
-        """remove_dataset dry_run reports without deleting."""
-        _, _, wheat = _publish(native_project, Ridge())
-        with WorkspaceStore(native_project) as store:
-            result = Predictions(store=store).remove_dataset("wheat", dry_run=True)
-            assert result["predictions_removed"] == len(wheat)
-            assert result["parquet_deleted"] is True
-
-            # Verify nothing was deleted
-            assert len(store.query_predictions()) == len(wheat)
-
-
-class TestRemoveRun:
-    """Test remove_run maintenance helper."""
-
-    def test_remove_run(self, native_project):
-        """remove_run removes a run and all its descendants."""
-        _publish(native_project, Ridge())
-        with WorkspaceStore(native_project) as store:
-            preds = Predictions(store=store)
-            (run_id,) = store.list_runs()["run_id"]
-            result = preds.remove_run(run_id)
-            assert result["rows_removed"] > 0
-
-            # Verify predictions are gone
-            assert len(store.query_predictions()) == 0
-            assert preds.remove_run(run_id) == {"rows_removed": 0}
-
-
-class TestStoreStats:
-    """Test store_stats() helper."""
-
-    def test_store_stats(self, native_project):
-        """store_stats() returns combined SQLite + Parquet stats."""
-        _, _, original = _publish(native_project, Ridge())
-        with WorkspaceStore(native_project) as store:
-            stats = Predictions(store=store).store_stats()
-
-        assert stats["db_file_bytes"] > 0
-        assert stats["tables"]["predictions"] == len(original)
-        assert stats["tables"]["runs"] == 1
-        assert stats["arrays"]["total_rows"] == len(original)
-        assert stats["arrays"]["datasets"]["wheat"]["rows"] == len(original)
-
-
-class TestQuerySQL:
-    """Test query() method."""
-
-    def test_query_sql(self, native_project):
-        """query() runs arbitrary SQL and returns Polars DataFrame."""
-        _, _, original = _publish(native_project, Ridge())
-        with WorkspaceStore(native_project) as store:
-            preds = Predictions(store=store)
-            result = preds.query("SELECT COUNT(*) AS cnt FROM predictions")
-            assert isinstance(result, pl.DataFrame)
-            assert result["cnt"][0] == len(original)
-
-            # More complex query
-            result2 = preds.query("SELECT dataset_name, COUNT(*) AS n FROM predictions GROUP BY dataset_name")
-            assert len(result2) == 1
-            assert result2["n"][0] == len(original)
 
 
 class TestContextManager:

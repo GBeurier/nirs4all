@@ -335,12 +335,12 @@ The search of the final model has no `fold_id`. With several tuned models, as in
 read `searches`: `tuning_best_params` is then empty. A stopped trial has no score. The workspace keeps the searches:
 
 ```python
-from nirs4all.workspace import get_active_workspace
-from nirs4all.workspace.store import WorkspaceStore
+from nirs4all.workspace import get_active_workspace, open_workspace
 
-with WorkspaceStore(get_active_workspace()) as store:  # or the workspace_path of the run
-    rows = store.list_tuning_results()
-    search = store.load_tuning_result(rows["tuning_id"][0])
+with open_workspace(get_active_workspace()) as workspace:  # or the workspace_path of the run
+    run = workspace.find_runs()[-1]
+    searches = workspace.experiment(run["run_id"]).view["manifest"]["run"]["searches"]
+print(searches[0]["params"], searches[0]["score"], len(searches[0]["trials"]))
 ```
 
 ### Stack Helper (Stacking Model Optimization)

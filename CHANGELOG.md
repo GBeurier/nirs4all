@@ -1798,6 +1798,20 @@ refused now get a message that says what to write instead.
 
 ### Workspaces
 
+- `nirs4all.workspace` has `open_workspace`, `create_workspace` and
+  `import_workspace` of Core. An open workspace lists the runs with their
+  status and dates, ranks their predictions, exports a model, keeps named
+  recipes, merges another workspace, removes a run and makes a copy. The other
+  languages and the command line have the same operations.
+- Removed: `PipelineLibrary` (use the named recipes), `Predictions.merge_stores`
+  with `MergeReport`, `query`, `store_stats`, `remove_run`, `remove_dataset`,
+  `remove_bottom`, `from_parquet`, `save_predictions_to_csv`,
+  `get_predictions_by_step`, `filter_by_branch`, `get_models_before_step`,
+  `get_configs`, `get_similar`, `pred_long_string` and the argument `store`,
+  `WorkspaceStore.delete_prediction`, `delete_dataset_predictions`,
+  `list_projects`, `get_project`, `get_project_by_name`, `update_chain_summary` and
+  `bulk_update_chain_summaries`, and `ArrayStore`, `prediction_export` and
+  `model_catalogue` of `nirs4all.pipeline.storage`.
 - **`nirs4all.run` writes a Core project. SDK 1.11 does not open the
   `store.sqlite` workspaces of SDK 1.10.0 and has no converter.** Use a new
   directory, and keep the old environment to read old results.
@@ -1914,16 +1928,8 @@ refused now get a message that says what to write instead.
   `ValueError`. SDK 1.10.0 raised an `RtError`.
 - A list with several datasets gives a warning, because their raw errors are
   not comparable. Filter the query to one dataset before you choose a model.
-- `Predictions.merge_stores` copies each run with its name, scores and final
-  model. In SDK 1.10.0 a merged run had the status `running` and no scores.
 - The summary of a run with an `aggregate` column has the test score of the
   aggregated rows in `final_agg_test_score`. It was empty.
-- `delete_prediction` and `remove_bottom` leave the scores of a chain as they
-  are. In SDK 1.10.0 the removal of one validation row could change
-  `cv_val_score`: in one example from 1.569 to 1.513, a mean that counted the
-  removed fold twice and the others three times.
-- `remove_bottom(..., dry_run=True)` reports the number of predictions that the
-  call would remove. It always reported 0.
 - `WorkspaceStore.list_runs()` always has the same ten columns with the same
   types, also in an empty workspace. In SDK 1.10.0 an empty workspace had no
   column, and a column without values had no type.
@@ -1954,9 +1960,7 @@ refused now get a message that says what to write instead.
   are retired.** They are `begin_pipeline`, `save_chain`, `save_prediction`,
   `save_artifact`, `load_artifact`, `create_project`, `gc_artifacts`, `vacuum`,
   `transaction` and similar methods of `WorkspaceStore`, and `flush`, `compact`
-  and `clean_dead_links` of `Predictions`. Each stops with an `AttributeError`
-  that names what to use instead. `delete_prediction`, `remove_bottom`,
-  `delete_run` and `delete_dataset_predictions` stay.
+  and `clean_dead_links` of `Predictions`.
 - `nirs4all.pipeline.storage` no longer has `ChainBuilder`, nor the functions
   `workspace_store_read_contract`, `workspace_store_results_summary_contract`
   and `studio_run_detail_http_contract` with their JSON files. They described
