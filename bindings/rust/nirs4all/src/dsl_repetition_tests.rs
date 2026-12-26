@@ -4,7 +4,7 @@ use super::*;
 
 /// The spectra of `data` measured `scans` times. Row `12 r + i` is the scan `r` of the row `i`,
 /// and the column `leaf` names it.
-fn scanned(scans: usize) -> Value {
+pub(super) fn scanned(scans: usize) -> Value {
     let mut data = data();
     let rows = (0..12 * scans).map(|at| (at / 12, at % 12));
     let ids = rows.clone().map(|(scan, i)| format!("{}#{scan}", row(i)));

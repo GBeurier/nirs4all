@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::dsl_aggregation::Aggregate;
 use super::dsl_cut_target::{cut_targets, CUT};
-use super::dsl_repetitions::{applied_step, one_row_per_sample, REPETITIONS};
+use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_sources::Features;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -819,14 +819,23 @@ fn fit_dsl_fields(
     if let Some(transfer) = transfer {
         metadata.insert(crate::run_result::TRANSFER_CHOICE.into(), transfer.record);
     }
+    // What new rows must have. The model file keeps it beside the recipe.
+    let mut read = json!({"source_id": source_id});
     if !joined.is_empty() {
-        let columns = json!(features.columns);
-        let metadata = &mut request.campaign.metadata;
-        metadata.insert(crate::methods::JOINED_SOURCES.into(), columns);
+        read = json!({"source_id": "", "sources": features.schemas});
     }
     if let Some(made) = &repetitions {
+        read["source_id"] = json!(asked_source_id);
+        read["repetitions"] = json!(made.count);
+        if joined.is_empty() {
+            use nirs4all_io_core::public_dataset::{normalize_dataset, public_source_schema};
+            let schema = public_source_schema(&normalize_dataset(&made.record)?, source_id)?;
+            read["sources"] = json!([schema]);
+        }
+    }
+    if read.get("sources").is_some() {
         let metadata = &mut request.campaign.metadata;
-        metadata.insert(REPETITIONS.into(), json!(made.count));
+        metadata.insert(crate::methods::READ_SOURCES.into(), read.clone());
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -923,21 +932,8 @@ fn fit_dsl_fields(
     if let Some(units) = &units {
         results.aggregate(units).map_err(|e| e.to_string())?;
     }
-    let mut config = json!({"source_id": source_id, "pipeline": input.pipeline});
-    if !joined.is_empty() {
-        config["source_id"] = json!("");
-        config["sources"] = json!(features.schemas);
-    }
-    if let Some(made) = &repetitions {
-        config["source_id"] = json!(asked_source_id);
-        config["repetitions"] = json!(made.count);
-        if joined.is_empty() {
-            let record = nirs4all_io_core::public_dataset::normalize_dataset(&made.record)?;
-            let schema =
-                nirs4all_io_core::public_dataset::public_source_schema(&record, source_id)?;
-            config["sources"] = json!([schema]);
-        }
-    }
+    let mut config = read;
+    config["pipeline"] = json!(input.pipeline);
     // Each refitted pipeline is a complete record, which predicts and exports by itself.
     let record = |training: &TrainingOutcome, package: String| -> Result<Value, String> {
         let package = (top_k > 0).then(|| predictor_package(training, package));

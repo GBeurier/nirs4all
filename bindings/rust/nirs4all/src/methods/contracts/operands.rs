@@ -35,18 +35,40 @@ pub struct MethodsDatasetOperands {
     pub classes: BTreeMap<String, Vec<f64>>,
 }
 
-/// Signed campaign entry: the [`SourceColumns`] of the matrix.
-pub const JOINED_SOURCES: &str = "joined_sources";
+/// Signed campaign entry of a model that reads several sources or repetitions: what its rows
+/// must have. `source_id` is the source that the user named, `sources` has the schema of each
+/// one, and `repetitions` the number of rows of each sample.
+pub const READ_SOURCES: &str = "native_sources";
 
 /// The columns of one source in a matrix that holds several.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SourceColumns {
     pub name: String,
     pub columns: usize,
     /// Unit and coordinates of the columns, at a fit.
-    #[serde(skip)]
     pub axis: Option<std::sync::Arc<(String, Vec<f64>)>>,
+}
+
+impl SourceColumns {
+    /// The joined sources that the metadata of a campaign names. Empty for one source.
+    pub fn signed(metadata: &BTreeMap<String, Value>) -> Result<Vec<Self>> {
+        let sources = metadata.get(READ_SOURCES).map(|read| &read["sources"]);
+        let sources = sources.and_then(Value::as_array);
+        let sources = sources.filter(|sources| sources.len() > 1);
+        let column = |schema: &Value| {
+            let name = schema["name"].as_str()?.to_owned();
+            let columns = schema["shape"][1].as_u64()? as usize;
+            Some(Self {
+                name,
+                columns,
+                axis: None,
+            })
+        };
+        let columns = sources.into_iter().flatten().map(column);
+        columns.collect::<Option<_>>().ok_or_else(|| {
+            DagMlError::RuntimeValidation("a signed source has no name or no columns".into())
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

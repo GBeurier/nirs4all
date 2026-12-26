@@ -178,7 +178,7 @@ another process can write while you read. In JavaScript, pass `atRevision` to
 | export_training | `run_id`, `destination`. Export one imported DAG training pair, its score set and its retained receipt to a new directory. Returns the receipt. |
 | export_state | `artifact_id`, `destination`. Extract verified opaque bytes into a new file outside the project. |
 | predict | `artifact_id` (the native run ID or external identifier), `prediction_id`, target-free `dataset`. External dependencies refuse with `unavailable_controller` before dispatch. Native replay requires explicit local `--methods-library` and passes through the usual native validator. |
-| predict_matrix | `run_id`, numeric `x` rows and ordered `sample_ids`; `metadata` for a recipe with a branch by metadata. Read-only replay for a closed experiment with its retained model. Requires local `--methods-library`, and the host of each operator that Methods does not have. Returns ordered `y_pred` rows, `shape`, `sample_ids`, `intervals`, `metadata`, and `model_name`. |
+| predict_matrix | `run_id`, numeric `x` rows and ordered `sample_ids`; `metadata` for a recipe with a branch by metadata. A model that reads several sources, or the repetitions of a sample, needs `dataset` in their place. Read-only replay for a closed experiment with its retained model. Requires local `--methods-library`, and the host of each operator that Methods does not have. Returns ordered `y_pred` rows, `shape`, `sample_ids`, `intervals`, `metadata`, and `model_name`. |
 
 All catalog entry IDs share one namespace. Use ASCII letters, digits,
 period, underscore, colon and hyphen. Repeating an identical write returns

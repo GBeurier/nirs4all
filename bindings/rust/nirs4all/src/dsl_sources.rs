@@ -92,8 +92,19 @@ pub(crate) struct NewRows {
     pub columns: Columns,
 }
 
-/// The rows of `dataset`, with the sources that the model of `config` read, in its order.
-pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, String> {
+/// Whether two JSON values are the same. `1` and `1.0` are one number.
+pub(crate) fn same_content(left: &Value, right: &Value) -> Result<bool, String> {
+    Ok(io::canonical_content_bytes(left)? == io::canonical_content_bytes(right)?)
+}
+
+/// A normalized dataset with the sources that a model read, in its order and not joined, and
+/// one row for each sample when the model read repetitions.
+pub(crate) struct AsRead {
+    pub record: Value,
+    pub warnings: Vec<String>,
+}
+
+pub(crate) fn as_read(config: &Value, dataset: &Value) -> Result<AsRead, String> {
     let count = config["repetitions"].as_u64().map(|count| count as usize);
     let source_id = config["source_id"].as_str().unwrap_or_default();
     let reshaped = match count {
@@ -145,13 +156,52 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
                 !value.is_null() && value.as_object().is_none_or(|fields| !fields.is_empty())
             };
             let (new, old) = (&current[key], &schema[key]);
-            if written(new) && written(old) && new != old {
+            if written(new) && written(old) && !same_content(new, old)? {
                 return Err(format!(
                     "the {what} of the source `{name}` differ from those of the training"
                 ));
             }
         }
     }
+    Ok(AsRead {
+        record,
+        warnings: warnings.unwrap_or_default(),
+    })
+}
+
+/// The rows of one matrix for the model of `config`, when it reads one source.
+pub(crate) fn matrix_rows(
+    config: &Value,
+    sample_ids: Vec<String>,
+    x: Vec<Vec<f64>>,
+    metadata: Value,
+) -> Result<NewRows, String> {
+    if let Some(count) = config["repetitions"].as_u64() {
+        return Err(format!(
+            "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
+        ));
+    }
+    if let Some(sources) = config["sources"].as_array() {
+        let names = sources.iter().map(|source| &source["name"]);
+        return Err(format!(
+            "this model reads the sources {}; give `dataset`, with each source by its name",
+            json!(names.collect::<Vec<_>>())
+        ));
+    }
+    Ok(NewRows {
+        sample_ids,
+        x,
+        metadata,
+        warnings: Vec::new(),
+        columns: Columns::default(),
+    })
+}
+
+/// The rows of `dataset` for the model of `config`.
+pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, String> {
+    let AsRead { record, warnings } = as_read(config, dataset)?;
+    let sources = record["dataset"]["sources"].as_array();
+    let sources = sources.ok_or("the dataset has no source")?;
     let mut columns = Columns {
         axis: sources
             .first()
@@ -160,7 +210,7 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
         ..Columns::default()
     };
     let mut start = 0;
-    for source in &sources {
+    for source in sources {
         columns.starts.push(start);
         start += io::source_width(source)?;
     }
@@ -194,7 +244,7 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
         x: serde_json::from_value(read(&raw["sources"][0]["array"]["values"]))
             .map_err(|e| e.to_string())?,
         metadata: read(&raw["metadata"]),
-        warnings: warnings.unwrap_or_default(),
+        warnings,
         columns,
     })
 }

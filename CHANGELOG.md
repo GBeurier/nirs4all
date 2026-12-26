@@ -84,13 +84,16 @@
   the seed, who set it (`user` or `core`) and the seed of each step. When the recipe gives
   none, Core sets one and a notice says so.
 - `pipeline-save` stores a recipe run and its model as an experiment, which a workspace
-  imports. `predict_matrix` predicts with this model, and takes `metadata`.
+  imports. `predict_matrix` predicts with this model, and takes `metadata`, or a `dataset` in
+  place of `x` and `sample_ids`.
 - The model of a recipe run is a `.n4a` file: `pipeline-archive` writes it, `pipeline-load
   --archive` reads it back, and `n4a-inspect`, `n4a-predict` and `n4a-retrain` take it. The
   fitted objects of a host, such as scikit-learn, are members with their digest, language,
   library and version. They predict and retrain with a host of this language; without it,
   the refusal names the operator and its library. Another major version of the library gives
-  a warning. In Python: `export("model.n4a")` of a run, `NativePipeline.load(path, host=...)`,
+  a warning. A model that reads several sources, or the repetitions of a sample, keeps what
+  its rows must have in the file: new rows with other sources are refused by name, for a
+  prediction and for a new training. In Python: `export("model.n4a")` of a run, `NativePipeline.load(path, host=...)`,
   and `host=` in `predict_n4a_native`, `retrain_n4a_native` and `Workspace.session`.
 - In Python, a step that is an object of `n4m` with `predict` is a model, as in
   `[KFold(3), PLSRegression(3)]`. `chart` takes a `RunResult`, and

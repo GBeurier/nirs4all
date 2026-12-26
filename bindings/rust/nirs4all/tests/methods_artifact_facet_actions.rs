@@ -232,6 +232,7 @@ mod native {
             runtime(),
             format!("outcome:facet:{label}"),
             RunId::new(format!("run:facet:{label}")).unwrap(),
+            Vec::new(),
         )
         .unwrap();
         let FacetMethodsReplayOutcome::Predictor(outcome) = outcome else {
@@ -877,7 +878,8 @@ mod native {
                 admitted,
                 runtime(),
                 "outcome:host:refused".into(),
-                RunId::new("run:host:refused").unwrap()
+                RunId::new("run:host:refused").unwrap(),
+                Vec::new(),
             ),
             Err(FacetRefusal::MissingTrust)
         ));
@@ -914,7 +916,8 @@ mod native {
                 admitted,
                 runtime(),
                 "outcome:initial:refused".into(),
-                RunId::new("run:initial:refused").unwrap()
+                RunId::new("run:initial:refused").unwrap(),
+                Vec::new(),
             ),
             Err(FacetRefusal::UnsupportedPayload { .. })
         ));
@@ -976,6 +979,7 @@ mod native {
             runtime(),
             "outcome:facet:child".into(),
             RunId::new("run:facet:child").unwrap(),
+            Vec::new(),
         )
         .unwrap();
         let FacetMethodsReplayOutcome::ChildRefit(actual) = actual else {

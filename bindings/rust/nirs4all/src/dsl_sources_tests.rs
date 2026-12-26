@@ -27,7 +27,7 @@ fn source(data: &Value, name: &str, columns: std::ops::Range<usize>, rows: &[usi
 }
 
 /// Three columns in `swir`, then four in `nir`, with the rows in another order.
-fn two() -> Value {
+pub(super) fn two() -> Value {
     let mut data = data();
     let turned = (0..12).map(|i| (i * 5 + 2) % 12).collect::<Vec<_>>();
     let sources = json!([

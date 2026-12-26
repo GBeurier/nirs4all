@@ -41,6 +41,7 @@ use io_package_provider::{
 };
 #[path = "stored_recipe.rs"]
 mod stored_recipe;
+use crate::pipeline_workflow::dsl_sources::as_read;
 pub(crate) use stored_recipe::{StoredRecipe, RECIPE_MEMBER};
 
 const TRAINING_RELATIONS_METADATA: &str = "native_pipeline_training_relations";
@@ -321,11 +322,32 @@ fn compare_schema(normalized: &Value, source: &str, anchor: &Value) -> ActionRes
     if io::canonical_content_bytes(&current).map_err(NativeActionError::Schema)?
         != io::canonical_content_bytes(anchor).map_err(NativeActionError::Schema)?
     {
-        return Err(NativeActionError::Schema(
-            "IO source schema differs from retained training anchor".into(),
-        ));
+        return Err(NativeActionError::Schema(format!(
+            "the schema of the source `{source}` differs from the one of the training"
+        )));
     }
     Ok(())
+}
+
+/// The rows of `value` as the model of `config` reads them, and what a reader has to know.
+/// Several sources come joined.
+fn rows_as_read<'a>(
+    config: &Value,
+    value: &'a Value,
+) -> ActionResult<(Cow<'a, Value>, Vec<String>)> {
+    let Some(schemas) = config["sources"].as_array() else {
+        return Ok((Cow::Borrowed(value), Vec::new()));
+    };
+    let read = as_read(config, value).map_err(NativeActionError::Record)?;
+    for schema in schemas {
+        let name = schema["name"].as_str().unwrap_or_default();
+        compare_schema(&read.record, name, schema)?;
+    }
+    let record = match schemas.as_slice() {
+        [_] => read.record,
+        _ => io::join_sources(&read.record).map_err(NativeActionError::Record)?,
+    };
+    Ok((Cow::Owned(record), read.warnings))
 }
 
 pub(crate) struct Prepared {
@@ -340,6 +362,8 @@ pub(crate) struct Prepared {
     pub(crate) cohort: NumericView,
     pub(crate) receipt: NativeActionReceipt,
     pub(crate) sample_ids: Vec<String>,
+    /// What the user has to know about the rows that the model reads.
+    pub(crate) warnings: Vec<String>,
 }
 
 /// The owner export keeps every member, so its complete copy is charged together
@@ -520,6 +544,7 @@ pub fn read_n4a_training_view<C: N4aMemberBytes>(container: &C) -> ActionResult<
 /// The validated fit of a model together with the recipe it was trained from.
 pub(crate) struct StoredTraining {
     pub(crate) fit: StoredFit,
+    /// The source that the recipe names. Empty when it reads several.
     pub(crate) source_id: String,
     pub(crate) recipe: StoredRecipe,
 }
@@ -546,26 +571,45 @@ impl StoredTraining {
         own.then(|| names.iter().filter_map(text).collect())
     }
 
+    /// The recipe, with the sources and the repetitions that the model reads.
+    pub(crate) fn config(&self) -> Value {
+        self.recipe
+            .config(&self.fit.plan().campaign, &self.source_id)
+    }
+
     /// The fitted steps take the variables of their training, in the same order.
     pub(crate) fn check_same_bands(&self, normalized: &Value) -> ActionResult<()> {
-        let anchor = self
-            .metadata("raw_source_schema")
-            .ok_or_else(|| mismatch("the model does not name its bands"))?;
-        let current = io::public_source_schema(normalized, &self.source_id)
-            .map_err(NativeActionError::Schema)?;
         // Methods computes in float64, so the type of the numbers does not matter here.
         let bands = |schema: &Value| {
             let mut schema = schema.clone();
             schema["dtype"] = Value::Null;
             io::canonical_content_bytes(&schema).map_err(NativeActionError::Schema)
         };
-        if bands(&current)? != bands(anchor)? {
-            return Err(NativeActionError::Schema(
-                "the new data does not match the fitted estimator: its bands differ from the training data"
-                    .into(),
-            ));
+        let compare = |record: &Value, source_id: &str, anchor: &Value| {
+            let current =
+                io::public_source_schema(record, source_id).map_err(NativeActionError::Schema)?;
+            if bands(&current)? == bands(anchor)? {
+                return Ok(());
+            }
+            Err(NativeActionError::Schema(format!(
+                "the new data does not match the fitted estimator: the bands of `{source_id}` differ from the training data"
+            )))
+        };
+        let config = self.config();
+        if let Some(sources) = config["sources"].as_array() {
+            let read = as_read(&config, normalized).map_err(NativeActionError::Record)?;
+            return sources.iter().try_for_each(|anchor| {
+                compare(
+                    &read.record,
+                    anchor["name"].as_str().unwrap_or_default(),
+                    anchor,
+                )
+            });
         }
-        Ok(())
+        let anchor = self
+            .metadata("raw_source_schema")
+            .ok_or_else(|| mismatch("the model does not name its bands"))?;
+        compare(normalized, &self.source_id, anchor)
     }
 
     /// Every fitted step before the model.
@@ -698,6 +742,8 @@ fn stored_training_from_owner_context(
         return Err(unsupported("exactly one validated output binding"));
     }
     let (_, source_id) = recipe.bindings(campaign)?;
+    let config = recipe.config(campaign, source_id);
+    let asked = config["source_id"].as_str().unwrap_or_default().to_owned();
     let Some(package) = proof.predictor_package() else {
         let package = proof.initial_refit_package().expect("matched above");
         if let StoredRecipe::Linear(linear) = &recipe {
@@ -709,7 +755,7 @@ fn stored_training_from_owner_context(
         }
         return Ok(StoredTraining {
             fit: StoredFit::Unscored(Box::new(package.clone())),
-            source_id: source_id.clone(),
+            source_id: asked,
             recipe,
         });
     };
@@ -730,7 +776,7 @@ fn stored_training_from_owner_context(
     validate_closed_native_profile(package, outcome, &recipe, source_id)?;
     Ok(StoredTraining {
         fit: StoredFit::Scored(Box::new(outcome.clone())),
-        source_id: source_id.clone(),
+        source_id: asked,
         recipe,
     })
 }
@@ -885,7 +931,8 @@ pub(crate) fn prepare_action(
         return Err(unsupported("exactly one validated output binding"));
     };
     let (bindings, source_id) = recipe.bindings(campaign)?;
-    if source_id != request.source_id {
+    let config = recipe.config(campaign, source_id);
+    if config["source_id"] != request.source_id {
         return Err(mismatch("selected source differs from owner binding"));
     }
     let graph = match (proof.predictor_package(), proof.initial_refit_package()) {
@@ -917,7 +964,7 @@ pub(crate) fn prepare_action(
             .get(evidence)
             .and_then(|proof| proof.training_outcome())
             .ok_or_else(|| mismatch("canonical training evidence is unresolved"))?;
-        validate_closed_native_profile(package, outcome, &recipe, request.source_id)?;
+        validate_closed_native_profile(package, outcome, &recipe, source_id)?;
     }
     let calibrated = outcome_id.as_ref().zip(proof.predictor_package());
     let training_relations = if let Some((outcome_id, package)) = calibrated {
@@ -951,7 +998,11 @@ pub(crate) fn prepare_action(
             ))
         }
     };
-    let value = decode_record(bytes, request.memory_budget)?;
+    let raw = decode_record(bytes, request.memory_budget)?;
+    if let Some(id) = &input_id {
+        validate_dataset_descriptor(embedded_record(container, id)?.0, bytes, &raw)?;
+    }
+    let (value, warnings) = rows_as_read(&config, &raw)?;
     let normalized = normalized_record(&value)?;
     // The stored training record keeps the source that the fit read as its
     // reference. New rows come without it.
@@ -962,13 +1013,10 @@ pub(crate) fn prepare_action(
     {
         return Err(unsupported("single source IO record required"));
     }
-    if let Some(id) = &input_id {
-        validate_dataset_descriptor(embedded_record(container, id)?.0, bytes, &value)?;
-    }
     let metadata_anchor = campaign.metadata.get("raw_source_schema");
     let mut schema_validation = "unavailable";
     if let Some(anchor) = metadata_anchor {
-        compare_schema(&normalized, request.source_id, anchor)?;
+        compare_schema(&normalized, source_id, anchor)?;
         schema_validation = "io_source_schema";
     } else if calibrating {
         return Err(FacetRefusal::MissingCapability {
@@ -976,8 +1024,8 @@ pub(crate) fn prepare_action(
         }
         .into());
     }
-    let (dataset, _) = io::masked_matrix_dataset_package(&value, request.source_id)
-        .map_err(NativeActionError::Record)?;
+    let (dataset, _) =
+        io::masked_matrix_dataset_package(&value, source_id).map_err(NativeActionError::Record)?;
     // Validate every embedded IO anchor, including training/stored anchors not
     // consumed by this entrypoint. Present bad evidence never falls back.
     for artifact in &container.manifest().artifacts {
@@ -990,15 +1038,21 @@ pub(crate) fn prepare_action(
         } else {
             Some(decode_record(anchor_bytes, request.memory_budget)?)
         };
-        let anchor = decoded_anchor.as_ref().unwrap_or(&value);
-        validate_dataset_descriptor(artifact, anchor_bytes, anchor)?;
+        let anchor = match &decoded_anchor {
+            Some(anchor) => {
+                validate_dataset_descriptor(artifact, anchor_bytes, anchor)?;
+                rows_as_read(&config, anchor)?.0
+            }
+            None => Cow::Borrowed(&*value),
+        };
+        let anchor = &*anchor;
         let anchor_normalized = normalized_record(anchor)?;
         if let Some(expected) = metadata_anchor {
-            compare_schema(&anchor_normalized, request.source_id, expected)?;
+            compare_schema(&anchor_normalized, source_id, expected)?;
         }
         let other_package = if decoded_anchor.is_some() {
             Some(
-                io::masked_matrix_dataset_package(anchor, request.source_id)
+                io::masked_matrix_dataset_package(anchor, source_id)
                     .map_err(NativeActionError::Record)?
                     .0,
             )
@@ -1012,7 +1066,7 @@ pub(crate) fn prepare_action(
             &bindings,
             anchor_package,
             anchor,
-            request.source_id,
+            source_id,
             trained.map(|package| &package.training_relations),
         )?;
         // The steps of the variants that lost have no part in the model.
@@ -1022,9 +1076,9 @@ pub(crate) fn prepare_action(
             ));
         }
         if schema_id.as_ref() == Some(&artifact.id) {
-            let expected = io::public_source_schema(&anchor_normalized, request.source_id)
+            let expected = io::public_source_schema(&anchor_normalized, source_id)
                 .map_err(NativeActionError::Schema)?;
-            compare_schema(&normalized, request.source_id, &expected)?;
+            compare_schema(&normalized, source_id, &expected)?;
             schema_validation = "io_source_schema";
         }
     }
@@ -1039,7 +1093,7 @@ pub(crate) fn prepare_action(
     if let PrepareMode::Calibrate(validate_independent_record) = mode {
         validate_independent_record(&normalized).map_err(NativeActionError::Identity)?;
     }
-    let provider = PackageProvider::from_package_source(&dataset, request.source_id)
+    let provider = PackageProvider::from_package_source(&dataset, source_id)
         .map_err(|e| NativeActionError::Record(e.to_string()))?;
     if requirement.feature_set_id.as_deref() != Some(provider.feature_set_id())
         || requirement.output_representation
@@ -1049,12 +1103,9 @@ pub(crate) fn prepare_action(
             "IO feature set/representation differs from owner requirement",
         ));
     }
-    let physical = methods_pls_predict_cohort(
-        &dataset.to_assembled(),
-        request.partition,
-        request.source_id,
-    )
-    .map_err(|e| NativeActionError::Record(e.to_string()))?;
+    let physical =
+        methods_pls_predict_cohort(&dataset.to_assembled(), request.partition, source_id)
+            .map_err(|e| NativeActionError::Record(e.to_string()))?;
     let x = NumericMatrix {
         rows: physical.rows,
         cols: physical.cols,
@@ -1101,7 +1152,7 @@ pub(crate) fn prepare_action(
     }
     let truth_provider = if calibrating {
         Some(
-            DatasetPackageMethodsProvider::new(&dataset, request.source_id)
+            DatasetPackageMethodsProvider::new(&dataset, source_id)
                 .map_err(NativeActionError::Record)?,
         )
     } else {
@@ -1226,6 +1277,7 @@ pub(crate) fn prepare_action(
         cohort,
         receipt,
         sample_ids,
+        warnings,
     })
 }
 

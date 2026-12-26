@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::{
     methods_native_controller_ids, register_methods, register_methods_for_graph,
     validate_methods_bundle_controls, MethodsDatasetOperands, MethodsNativeRegressionController,
-    MethodsOperandBindings, MethodsRuntime, JOINED_SOURCES, METHODS_BROWSER_CONTROLLER,
+    MethodsOperandBindings, MethodsRuntime, SourceColumns, METHODS_BROWSER_CONTROLLER,
     METHODS_FEATURE_JOIN_CONTROLLER, METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS,
     N4M_TARGET_CONTROLLER,
 };
@@ -120,15 +120,7 @@ pub fn execute_loaded_methods_predictor_replay(
         input.runtime.clone(),
     )))?;
     let metadata = &input.package.template.campaign.metadata;
-    let mut operands = MethodsOperandBindings::new();
-    if let Some(sources) = metadata.get(JOINED_SOURCES) {
-        let data = std::sync::Arc::new(MethodsDatasetOperands {
-            sources: serde_json::from_value(sources.clone())?,
-            ..MethodsDatasetOperands::default()
-        });
-        let keys = input.data_envelopes.keys();
-        operands.extend(keys.map(|key| (key.clone(), data.clone())));
-    }
+    let operands = source_operands(metadata, input.data_envelopes.keys())?;
     let store = register_methods_for_graph(
         &mut controllers,
         input.runtime,
@@ -155,6 +147,22 @@ pub fn execute_loaded_methods_predictor_replay(
         warnings,
         diagnostics: input.diagnostics,
     })
+}
+
+/// The columns of each signed source, for the inputs of `keys`. Empty for one source.
+pub(crate) fn source_operands<'a>(
+    metadata: &BTreeMap<String, serde_json::Value>,
+    keys: impl Iterator<Item = &'a String>,
+) -> Result<MethodsOperandBindings> {
+    let sources = SourceColumns::signed(metadata)?;
+    if sources.is_empty() {
+        return Ok(MethodsOperandBindings::new());
+    }
+    let data = std::sync::Arc::new(MethodsDatasetOperands {
+        sources,
+        ..MethodsDatasetOperands::default()
+    });
+    Ok(keys.map(|key| (key.clone(), data.clone())).collect())
 }
 
 /// Execute one Methods-only Package V3 full-refit PREDICT replay.

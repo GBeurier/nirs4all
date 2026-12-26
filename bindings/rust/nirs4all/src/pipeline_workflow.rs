@@ -832,26 +832,14 @@ fn read_rows(
     if from_dataset {
         dsl_sources::new_rows(config, &record["dataset"])
     } else {
-        if let Some(count) = config["repetitions"].as_u64() {
-            return Err(format!(
-                "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
-            ));
-        }
-        if let Some(sources) = config["sources"].as_array() {
-            let names = sources.iter().map(|source| &source["name"]);
-            return Err(format!(
-                "this model reads the sources {}; give `dataset`, with each source by its name",
-                serde_json::json!(names.collect::<Vec<_>>())
-            ));
-        }
-        Ok(dsl_sources::NewRows {
-            sample_ids: serde_json::from_value(record["sample_ids"].clone())
-                .map_err(|e| e.to_string())?,
-            x: serde_json::from_value(record["x"].clone()).map_err(|e| e.to_string())?,
-            metadata: metadata.cloned().unwrap_or_default(),
-            warnings: Vec::new(),
-            columns: dsl_sources::Columns::default(),
-        })
+        let sample_ids = serde::Deserialize::deserialize(&record["sample_ids"]);
+        let x = serde::Deserialize::deserialize(&record["x"]);
+        dsl_sources::matrix_rows(
+            config,
+            sample_ids.map_err(|e| e.to_string())?,
+            x.map_err(|e| e.to_string())?,
+            metadata.cloned().unwrap_or_default(),
+        )
     }
 }
 

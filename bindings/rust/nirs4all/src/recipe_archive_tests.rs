@@ -5,6 +5,9 @@ use crate::methods::FacetMethodsReplayOutcome;
 use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_owner_native::*;
 
+#[path = "recipe_archive_sources_tests.rs"]
+mod sources;
+
 type Rows = BTreeMap<String, Vec<f64>>;
 
 fn sealed(record: &Value) -> OwnedN4a {
@@ -22,7 +25,21 @@ fn runtime<T>(call: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
 
 /// The values of the training rows by sample, and the warnings.
 fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), String> {
-    let (block, warnings) = match predicted(archive, data)?.replay {
+    let bytes = serde_json::to_vec(data).unwrap();
+    values(predicted(
+        archive,
+        "predict-external",
+        NativeInput::External(&bytes),
+    )?)
+}
+
+/// The same for the rows that the archive holds.
+fn stored_rows(archive: &OwnedN4a) -> Result<(Rows, Vec<String>), String> {
+    values(predicted(archive, "predict", NativeInput::Stored)?)
+}
+
+fn values(prediction: ModelPrediction) -> Result<(Rows, Vec<String>), String> {
+    let (block, warnings) = match prediction.replay {
         FacetMethodsReplayOutcome::Predictor(mut replay) => {
             (replay.outputs[0].predictions.remove(0), replay.warnings)
         }
@@ -35,13 +52,18 @@ fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), Str
     Ok((ids.zip(block.values).collect(), warnings))
 }
 
-fn predicted(archive: &OwnedN4a, data: &Value) -> Result<ModelPrediction, String> {
-    let bytes = serde_json::to_vec(data).unwrap();
+fn predicted(
+    archive: &OwnedN4a,
+    entrypoint: &str,
+    input: NativeInput<'_>,
+) -> Result<ModelPrediction, String> {
+    let stored = crate::n4a_owner_portable::read_stored_training(archive, Default::default());
+    let stored = stored.map_err(|error| error.to_string())?;
     let prediction = runtime(|runtime| {
         let request = NativeActionRequest {
-            entrypoint: "predict-external",
-            input: NativeInput::External(&bytes),
-            source_id: "spectra",
+            entrypoint,
+            input,
+            source_id: &stored.source_id,
             partition: "train",
             schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
             request_id: "request:recipe",
@@ -139,22 +161,9 @@ fn an_archive_predicts_and_retrains_as_the_run() {
             "{steps}"
         );
         // The stored rows predict without an input.
-        let stored = runtime(|runtime| {
-            let request = NativeActionRequest {
-                entrypoint: "predict",
-                input: NativeInput::Stored,
-                source_id: "spectra",
-                partition: "train",
-                schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
-                request_id: "request:stored",
-                run_id: "run:stored",
-                memory_budget: N4aMemoryBudget::default(),
-                runtime,
-            };
-            predict_n4a_native(&made.container, request)
-        });
-        let stored = stored.unwrap_or_else(|e| panic!("{steps}: {e}")).replay;
-        assert_eq!(stored.outputs[0].predictions[0].values.len(), 12);
+        let stored = stored_rows(&made.container);
+        let stored = stored.unwrap_or_else(|e| panic!("{steps}: {e}"));
+        assert_eq!(stored.0, values, "{steps}");
     }
 }
 
@@ -207,6 +216,22 @@ fn the_models_of_a_host_are_members_with_their_library() {
     }
 }
 
+/// Each state of an archive, and whether a transfer keeps it.
+type States = Vec<(bool, Vec<u8>)>;
+
+/// The states of the transforms and of the steps on the target, then those of the model.
+fn states(archive: &OwnedN4a) -> (States, States) {
+    let stored = crate::n4a_owner_portable::read_stored_training(archive, Default::default());
+    let stored = stored.unwrap_or_else(|error| panic!("{error}"));
+    let states = stored.fit.states().into_iter();
+    let states = states.map(|(record, state)| {
+        let target = crate::methods::target_state_index(&record.artifact).is_some();
+        let transform = record.node_id.as_str().contains("transform");
+        (target || transform, state.clone())
+    });
+    states.partition(|(kept, _)| *kept)
+}
+
 #[test]
 fn a_transfer_keeps_the_states_before_the_model() {
     let old = data();
@@ -217,18 +242,6 @@ fn a_transfer_keeps_the_states_before_the_model() {
             *value = json!(value.as_f64().unwrap() * 2. + index as f64);
         }
     }
-    let states = |archive: &OwnedN4a| {
-        let stored = crate::n4a_owner_portable::read_stored_training(archive, Default::default());
-        let stored = stored.unwrap_or_else(|error| panic!("{error}"));
-        let states = stored.fit.states().into_iter();
-        let states = states.map(|(record, state)| {
-            let target = crate::methods::target_state_index(&record.artifact).is_some();
-            let transform = record.node_id.as_str().contains("transform");
-            (target || transform, state.clone())
-        });
-        let (kept, model): (Vec<_>, Vec<_>) = states.partition(|(kept, _)| *kept);
-        (kept, model)
-    };
     let ridges =
         json!({"model": {"_or_": [ridge(), {"class": PLS, "params": {"n_components": 1}}]}});
     for (steps, new_model) in [
@@ -375,16 +388,13 @@ fn another_schema_or_a_changed_member_is_refused() {
     assert!(error.err().unwrap().to_string().contains("n4a-produce"));
 }
 
-#[test]
-fn a_saved_run_predicts_from_the_workspace() {
-    let data = data();
-    let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let artifact = folder.path().join("experiment");
-    crate::results::save_run(&record, &artifact).unwrap();
-    let root = folder.path().join("workspace");
+/// A workspace in `folder` with this run.
+fn saved(record: &Value, folder: &Path) -> impl Fn(Value) -> Result<Value, String> {
+    let artifact = folder.join("experiment");
+    crate::results::save_run(record, &artifact).unwrap();
+    let root = folder.join("workspace");
     let library = library();
-    let call = |operation: Value| {
+    let call = move |operation: Value| {
         let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
         crate::native_workspace::execute(&root, &request.to_string(), Some(&library))
             .map(|receipt| receipt["result"].clone())
@@ -392,6 +402,15 @@ fn a_saved_run_predicts_from_the_workspace() {
     };
     call(json!({"name": "create", "project_id": "runs"})).unwrap();
     call(json!({"name": "import_experiment", "artifact": artifact})).unwrap();
+    call
+}
+
+#[test]
+fn a_saved_run_predicts_from_the_workspace() {
+    let data = data();
+    let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let call = saved(&record, folder.path());
     let values = &data["dataset"]["sources"][0]["array"]["values"];
     let ask = json!({"name": "predict_matrix", "run_id": "dsl-test", "x": values,
         "sample_ids": data["dataset"]["sample_ids"]});

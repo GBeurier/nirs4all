@@ -162,6 +162,7 @@ mod facet_methods {
         runtime: crate::methods::MethodsRuntime,
         outcome_id: String,
         run_id: dag_ml_core::RunId,
+        mut warnings: Vec<String>,
     ) -> FacetResult<FacetMethodsReplayOutcome> {
         // Dynamic: n4m's immutable process loader refuses a different path.
         // Linked: the attested mapped image is re-verified; nothing is opened.
@@ -215,7 +216,7 @@ mod facet_methods {
                             runtime,
                             outcome_id,
                             run_id,
-                            warnings: Vec::new(),
+                            warnings,
                             diagnostics: BTreeMap::new(),
                         },
                     )?,
@@ -233,7 +234,7 @@ mod facet_methods {
                             outcome_id,
                             run_id,
                             supplemental_controllers: RuntimeControllerRegistry::new(),
-                            warnings: Vec::new(),
+                            warnings,
                             diagnostics: BTreeMap::new(),
                         },
                     )?,
@@ -248,10 +249,11 @@ mod facet_methods {
                 let plan = &package.effective_plan;
                 let signed = &plan.campaign.metadata;
                 let graph = signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
+                let operands = crate::methods::source_operands(signed, envelopes.keys())?;
                 crate::methods::register_methods_for_graph(
                     &mut controllers,
                     runtime,
-                    Default::default(),
+                    operands,
                     graph.then_some(&plan.graph_plan.graph),
                 )?;
                 let used = plan.node_plans.values().map(|node| &node.controller_id);
@@ -259,7 +261,7 @@ mod facet_methods {
                     return Err(unsupported_payload(format!("native controller {missing}")));
                 }
                 let states = package.artifacts.iter().map(|artifact| &artifact.record);
-                let warnings = crate::methods::host::admit_host_states(states)?;
+                warnings.extend(crate::methods::host::admit_host_states(states)?);
                 let store = dag_ml_core::runtime::InMemoryArtifactStore::new();
                 let replay = dag_ml_core::execute_initial_full_refit_prediction(
                     dag_ml_core::InitialRefitReplayInput {
@@ -278,7 +280,7 @@ mod facet_methods {
                     results
                         .flat_map(|result| result.classification_probabilities)
                         .collect(),
-                    warnings.into_iter().collect(),
+                    warnings,
                 ))
             }
             _ => Err(unsupported_payload("admitted native request combination")),

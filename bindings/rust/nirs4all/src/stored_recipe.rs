@@ -3,7 +3,9 @@
 //! steps, and its model can hold states that a host wrote.
 use super::io_package_provider::{bind_reference_source, DatasetPackageMethodsProvider};
 use super::*;
-use crate::methods_contracts::{NativePipelineStep, METHODS_ESTIMATOR_FIT_INPUTS_PARAM};
+use crate::methods_contracts::{
+    NativePipelineStep, METHODS_ESTIMATOR_FIT_INPUTS_PARAM, READ_SOURCES,
+};
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 use dag_ml_core::{
     BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, GraphSpec,
@@ -97,6 +99,19 @@ impl StoredRecipe {
         Ok((bindings, source))
     }
 
+    /// The recipe, with what the rows of its model must have: its source, or its sources and
+    /// repetitions.
+    pub(crate) fn config(&self, campaign: &CampaignSpec, source_id: &str) -> Value {
+        let metadata = &campaign.metadata;
+        let read = metadata.get(READ_SOURCES).cloned();
+        let mut config = read.unwrap_or_else(|| json!({"source_id": source_id}));
+        config["pipeline"] = match self {
+            Self::Linear(_) => metadata[LINEAR_RECIPE].clone(),
+            Self::Dsl(recipe) => recipe.clone(),
+        };
+        config
+    }
+
     /// The envelope of the run that made this model.
     pub(crate) fn record(
         &self,
@@ -104,16 +119,13 @@ impl StoredRecipe {
         outcome: &TrainingOutcome,
         source_id: &str,
     ) -> Value {
-        let (schema, recipe) = match self {
-            Self::Linear(_) => {
-                let recipe = &package.template.campaign.metadata[LINEAR_RECIPE];
-                ("nirs4all.native-pipeline.v1", recipe)
-            }
-            Self::Dsl(recipe) => (DSL_PIPELINE_SCHEMA, recipe),
+        let schema = match self {
+            Self::Linear(_) => "nirs4all.native-pipeline.v1",
+            Self::Dsl(_) => DSL_PIPELINE_SCHEMA,
         };
         json!({
             "schema": schema, "schema_version": 1,
-            "config": {"source_id": source_id, "pipeline": recipe},
+            "config": self.config(&package.template.campaign, source_id),
             "training_outcome": outcome, "package": package,
         })
     }
