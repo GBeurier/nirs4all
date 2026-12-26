@@ -247,6 +247,19 @@ def test_a_stored_model_needs_its_host(tmp_path):
         NativePipeline.load(path).predict(X)
 
 
+def test_a_list_is_a_tuple_where_the_operator_has_one():
+    """JSON has no tuple, and scikit-learn refuses a list as `feature_range`."""
+    ranges = [(0, 2), (0, 5)]
+    expected = [by_hand(lambda ends=ends: make_pipeline(MinMaxScaler(ends), Ridge())) for ends in ranges]
+    for values in (ranges, [list(ends) for ends in ranges]):
+        for ends, held in zip(values, expected, strict=True):
+            step = {"class": "python:sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": ends}}
+            np.testing.assert_allclose(held_out(run_pipeline(RECORD, [step, Ridge()], host=SklearnHost())), held, rtol=1e-9)
+        sweep = {"class": "python:sklearn.preprocessing.MinMaxScaler", "_grid_": {"feature_range": values}}
+        warnings = run_pipeline(RECORD, [sweep, Ridge()], host=SklearnHost()).outcome["warnings"]
+        assert not any("failed" in warning for warning in warnings)
+
+
 def test_a_number_keeps_its_type():
     # For max_samples, 1.0 is all rows and 1 is one row.
     host = SklearnHost()

@@ -207,9 +207,10 @@ class SklearnHost:
         if name.startswith("object.") and name not in self._objects:
             raise RuntimeError(f"`{name}` was made in another session and its recipe has no text for it: pass the recipe again to `run_pipeline`")
         found = self._find(name)
-        values = {key: self._read(item) for key, item in params.items()}
+        own = _defaults(found) if isinstance(found, type) else _params(found) if hasattr(found, "get_params") else {}
+        # JSON has no tuple: a list for `feature_range=(0, 1)` is one.
+        values = {key: tuple(item) if isinstance(item, list) and isinstance(own.get(key), tuple) else item for key, item in ((key, self._read(item)) for key, item in params.items())}
         if isinstance(found, type):
-            own = _defaults(found)
             made = found(**{key: item for key, item in values.items() if key in own or "__" not in key})
             values = {key: item for key, item in values.items() if key not in own and "__" in key}
         else:
@@ -301,7 +302,7 @@ def _lost(made: Any, held: Any) -> dict[str, Any]:
 def _same(made: Any, held: Any) -> bool:
     if isinstance(made, dict) and isinstance(held, dict):
         return made.keys() == held.keys() and all(_same(item, held[key]) for key, item in made.items())
-    if isinstance(made, (list, tuple)) and type(made) is type(held):
+    if isinstance(made, (list, tuple)) and isinstance(held, (list, tuple)):
         return len(made) == len(held) and all(map(_same, made, held))
     if hasattr(made, "get_params"):
         return type(made) is type(held) and not _lost(made, held)

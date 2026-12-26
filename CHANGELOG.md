@@ -38,6 +38,8 @@
 - In Python, a scikit-learn model that also transforms, such as `RFE`, is a transformer in
   `{"preprocessing": ...}`, and in an `_or_` beside a transformer. The first form was refused,
   and the second one trained the object as one more final model.
+- In Python, a list for a parameter of scikit-learn that is a tuple, such as `feature_range`,
+  is a tuple. JSON has no tuple, and a sweep over such a parameter was refused.
 - The average rows of a model with one fold have the training and test scores of that fold.
   Without them, `best_rmse` of a run with `refit: false` was empty.
 - Groups named by whole numbers sort as numbers, 2 before 10, for the splitters and the methods
