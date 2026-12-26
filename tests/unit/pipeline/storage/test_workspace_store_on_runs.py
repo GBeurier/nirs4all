@@ -14,7 +14,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.data import Predictions, SpectroDataset
+from nirs4all.data import SpectroDataset
 from nirs4all.operators.base import SpectraTransformerMixin
 from nirs4all.pipeline.storage import WorkspaceStore
 
@@ -238,23 +238,7 @@ def test_a_replay_uses_the_recorded_wavelengths(tmp_path):
         np.testing.assert_allclose(np.ravel(replayed), expected, rtol=1e-4)
 
 
-def test_removing_one_row_keeps_the_others(workspace):
-    with WorkspaceStore(workspace) as store:
-        _, pipeline_id, chain_id = _ids(store)
-        rows = store.get_chain_predictions(chain_id)["prediction_id"].to_list()
-        assert store.delete_prediction(rows[0]) is True
-        assert store.delete_prediction(rows[0]) is False
-        assert store.get_prediction(rows[0]) is None
-        assert store.get_chain_predictions(chain_id)["prediction_id"].to_list() == rows[1:]
-        assert store.get_chain(chain_id) is not None
-        for row in rows[1:]:
-            assert store.delete_prediction(row) is True
-        assert store.get_chain(chain_id) is None and store.get_pipeline(pipeline_id) is None
-        assert store.query_chain_summaries(chain_id=chain_id).is_empty()
-        assert store.query_chain_summaries(dataset_name="corn").height == 1
-
-
-def test_removing_a_run_or_a_dataset_keeps_the_model_of_the_other(workspace):
+def test_removing_a_run_keeps_the_model_of_the_other(workspace):
     """Both runs fit the same data and share one model file."""
     with WorkspaceStore(workspace) as store:
         run_id, pipeline_id, chain_id = _ids(store)
@@ -265,8 +249,6 @@ def test_removing_a_run_or_a_dataset_keeps_the_model_of_the_other(workspace):
         assert store.query_predictions(dataset_name="wheat").is_empty()
         expected = Ridge(1.0).fit(X[:TRAIN], Y[:TRAIN]).predict(X[TRAIN:])
         np.testing.assert_allclose(np.ravel(store.replay_chain(other, X[TRAIN:], trust_host_state=True)), expected, rtol=1e-5)
-        assert store.delete_dataset_predictions("corn") == rows
-        assert store.query_predictions().is_empty() and store.query_chain_summaries().is_empty()
 
 
 def test_exports_of_a_run_and_a_chain(built, tmp_path):
@@ -327,18 +309,3 @@ def test_the_rows_of_an_aggregate_column_are_predictions_of_the_store(repeated, 
         assert store.get_prediction(live["test", "final_agg"]["id"])["scores"] == stored["scores"]
         # The mean of the folds counts each fold once.
         assert store.query_aggregated_predictions()["prediction_count"].item() == 9
-
-
-def test_an_aggregated_row_and_its_measurement_are_removed_one_by_one(repeated):
-    path, live = repeated
-    with WorkspaceStore(path) as store:
-        assert store.delete_prediction(live["test", "final"]["id"]) is True
-        assert store.delete_prediction(live["val", "0_agg"]["id"]) is True
-        assert store.query_predictions().height == 32
-        kept = store.get_prediction(live["test", "final_agg"]["id"], load_arrays=True)
-        np.testing.assert_allclose(np.ravel(kept["y_pred"]), np.ravel(live["test", "final_agg"]["y_pred"]), rtol=1e-6)
-    keys = {(row["partition"], str(row["fold_id"])) for row in Predictions.from_workspace(path).filter_predictions()}
-    assert keys == set(live) - {("test", "final"), ("val", "0_agg")}
-    with WorkspaceStore(path) as store:
-        assert store.delete_dataset_predictions("wheat") == 32
-        assert store.query_predictions().is_empty()

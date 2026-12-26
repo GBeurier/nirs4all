@@ -6,12 +6,10 @@ experiments are published by the execution owner, never one row at a time.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import re
 import warnings
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -26,28 +24,15 @@ from nirs4all.core.logging import get_logger
 from nirs4all.core.task_type import matches_task_type
 
 from ._predictions.result import PredictionResult, PredictionResultsList, _specimen_probabilities
-from ._predictions.target_codec import decode_target_array
 
 if TYPE_CHECKING:
     from nirs4all.api.result import PredictResult
-    from nirs4all.workspace.store import WorkspaceStore
 
 logger = get_logger(__name__)
 
-__all__ = ["MergeReport", "Predictions", "PredictionResult", "PredictionResultsList"]
+__all__ = ["Predictions", "PredictionResult", "PredictionResultsList"]
 
 _PREDICTION_ARRAY_KEYS = {"y_true", "y_pred", "y_proba", "X", "spectra"}
-
-@dataclass
-class MergeReport:
-    """Report returned by :meth:`Predictions.merge_stores`."""
-
-    total_sources: int = 0
-    predictions_merged: int = 0
-    conflicts_resolved: int = 0
-    datasets_merged: list[str] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -199,13 +184,10 @@ class Predictions:
         db_path: Optional native Core project directory or standalone Parquet file.
         dataset_name: Optional dataset filter for a workspace read.
         load_arrays: Include point arrays when opening a workspace.
-        store: Open :class:`WorkspaceStore` for :meth:`query`, :meth:`store_stats`,
-            :meth:`remove_run` and :meth:`remove_dataset`. Its rows are not loaded.
 
     Examples:
         >>> rows = Predictions()
         >>> saved = Predictions.from_workspace("workspace")
-        >>> table = Predictions.from_parquet("wheat.parquet")
     """
 
     def __init__(
@@ -214,10 +196,7 @@ class Predictions:
         *,
         dataset_name: str | None = None,
         load_arrays: bool = True,
-        store: WorkspaceStore | None = None,
     ) -> None:
-        self._store = store
-        self._workspace_path: Path | None = None
         # In-memory buffer for predictions accumulated during a pipeline run.
         self._buffer: list[dict[str, Any]] = []
         # Dataset repetition column for by_repetition=True resolution
@@ -232,12 +211,6 @@ class Predictions:
         if db_path is not None:
             self._open_from_path(Path(db_path), dataset_name=dataset_name, load_arrays=load_arrays)
 
-    if not TYPE_CHECKING:  # A type checker reports these names as unknown.
-        def __getattr__(self, name: str) -> Any:
-            from nirs4all.workspace._retired import PREDICTIONS, missing_attribute
-
-            raise missing_attribute(self, name, PREDICTIONS)
-
     # ------------------------------------------------------------------
     # Path auto-detection
     # ------------------------------------------------------------------
@@ -249,70 +222,13 @@ class Predictions:
         dataset_name: str | None = None,
         load_arrays: bool = True,
     ) -> None:
-        """Open a workspace or parquet file from *path*."""
-        if path.suffix == ".parquet":
-            self._load_portable_parquet(path)
-        else:
-            from nirs4all.workspace.store import WorkspaceStore
+        """Open a workspace from *path*."""
+        from nirs4all.workspace.store import WorkspaceStore
 
-            if path.suffix in (".sqlite", ".duckdb"):  # The database file inside a workspace.
-                path = path.parent
-            with WorkspaceStore.open_readonly(path) as store:
-                store.load_predictions(self, dataset_name, load_arrays)
-            self._workspace_path = path
-
-    def _load_portable_parquet(self, path: Path) -> None:
-        """Load a standalone .parquet file into the in-memory buffer."""
-        df = pl.read_parquet(path)
-        if df.is_empty():
-            return
-
-        for row in df.iter_rows(named=True):
-            y_true = decode_target_array(row, "y_true")
-            y_pred = decode_target_array(row, "y_pred")
-            y_proba = None
-            if row.get("y_proba") is not None:
-                y_proba = np.array(row["y_proba"], dtype=np.float64)
-                shape = row.get("y_proba_shape")
-                if shape is not None and len(shape) > 1:
-                    with contextlib.suppress(ValueError):
-                        y_proba = y_proba.reshape(shape)
-
-            sample_indices = None
-            if row.get("sample_indices") is not None:
-                sample_indices = np.array(row["sample_indices"], dtype=np.int64)
-
-            # Restore per-sample metadata from JSON
-            metadata: dict[str, Any] = {}
-            raw_meta = row.get("sample_metadata")
-            if raw_meta is not None and isinstance(raw_meta, str):
-                with contextlib.suppress(json.JSONDecodeError, TypeError):
-                    metadata = json.loads(raw_meta)
-
-            result_metadata: dict[str, Any] = {}
-            raw_result_metadata = row.get("result_metadata")
-            if raw_result_metadata is not None:
-                result_metadata = json.loads(raw_result_metadata)
-                if not isinstance(result_metadata, dict):
-                    raise ValueError("portable result_metadata must be a JSON object")
-
-            self.add_prediction(
-                dataset_name=row.get("dataset_name", ""),
-                model_name=row.get("model_name", ""),
-                fold_id=row.get("fold_id", ""),
-                partition=row.get("partition", ""),
-                metric=row.get("metric", ""),
-                val_score=row.get("val_score"),
-                task_type=row.get("task_type", "regression"),
-                y_true=y_true,
-                y_pred=y_pred,
-                y_proba=y_proba,
-                sample_indices=sample_indices,
-                metadata=metadata,
-                result_metadata=result_metadata,
-            )
-            if row.get("prediction_id") is not None:
-                self._buffer[-1].update(id=row["prediction_id"], prediction_id=row["prediction_id"])
+        if path.suffix in (".sqlite", ".duckdb"):  # The database file inside a workspace.
+            path = path.parent
+        with WorkspaceStore.open_readonly(path) as store:
+            store.load_predictions(self, dataset_name, load_arrays)
 
     def close(self) -> None:
         """A detached table has no open handles. Its rows remain available."""
@@ -363,7 +279,7 @@ class Predictions:
         """Open predictions from a file with auto-detection.
 
         Args:
-            path: Native workspace directory, the database file inside it, or a standalone Parquet file.
+            path: Native workspace directory, or the database file inside it.
             **kwargs: Forwarded to ``__init__`` (``dataset_name``,
                 ``load_arrays``).
 
@@ -371,23 +287,6 @@ class Predictions:
             A ``Predictions`` instance.
         """
         return cls(path, **kwargs)
-
-    @classmethod
-    def from_parquet(cls, parquet_path: str | Path) -> Predictions:
-        """Load predictions from a standalone Parquet file.
-
-        Preserve exported prediction IDs and the class order of probability
-        columns. For native classifiers, class IDs index the original names in
-        ``result_metadata["dagml_projection"]["classification_axis"]``. Names
-        for unseen held-out labels extend the truth vocabulary only.
-
-        Args:
-            parquet_path: Path to the ``.parquet`` file.
-
-        Returns:
-            A ``Predictions`` instance in portable mode.
-        """
-        return cls(parquet_path)
 
     # =========================================================================
     # DATASET CONTEXT
@@ -1537,18 +1436,6 @@ class Predictions:
 
         return results
 
-    def get_similar(self, **filter_kwargs: Any) -> dict[str, Any] | None:
-        """Get the first prediction matching filter criteria.
-
-        Args:
-            **filter_kwargs: Filter criteria.
-
-        Returns:
-            First matching prediction or ``None``.
-        """
-        results = self.filter_predictions(**filter_kwargs)
-        return results[0] if results else None
-
     def get_prediction_by_id(self, prediction_id: str, load_arrays: bool = True) -> dict[str, Any] | None:
         """Get a single prediction by its ID.
 
@@ -1621,10 +1508,6 @@ class Predictions:
         """Get list of unique partitions."""
         return self.get_unique_values("partition")
 
-    def get_configs(self) -> list[str]:
-        """Get list of unique config names."""
-        return self.get_unique_values("config_name")
-
     def get_models(self) -> list[str]:
         """Get list of unique model names."""
         return self.get_unique_values("model_name")
@@ -1658,143 +1541,6 @@ class Predictions:
             self._dataset_aggregate_exclude_outliers = other._dataset_aggregate_exclude_outliers
         if self._report_naming == "nirs":
             self._report_naming = other._report_naming
-
-    # =========================================================================
-    # WORKSPACE MAINTENANCE
-    # =========================================================================
-
-    def _require_store(self) -> WorkspaceStore:
-        if self._store is None:
-            raise RuntimeError("This operation requires a workspace store (not available in portable/in-memory mode).")
-        return self._store
-
-    @classmethod
-    def merge_stores(
-        cls,
-        sources: list[str | Path],
-        target: str | Path,
-        *,
-        on_conflict: str = "keep_best",
-        datasets: list[str] | None = None,
-    ) -> MergeReport:
-        """Merge the runs of several workspaces into a target.
-
-        Each run is copied complete, with its scores, arrays and final model.
-        Two rows are in conflict when they have the same dataset, model, fold,
-        partition, metric and pipeline specification. The row that loses is
-        removed from the lists of the target.
-
-        Args:
-            sources: Existing workspaces to read. Unavailable sources are reported in the merge errors.
-            target: Target workspace directory (created if needed).
-            on_conflict: Conflict resolution strategy:
-
-                - ``"keep_best"``: keep the prediction with the best
-                  ``val_score`` (lowest for error metrics).
-                - ``"keep_existing"``: keep the target's prediction.
-                - ``"overwrite"``: always overwrite with the source.
-            datasets: If given, only merge predictions for these datasets.
-
-        Returns:
-            A :class:`MergeReport` summarising the operation.
-        """
-        from nirs4all.workspace._merge import merge_stores
-
-        return merge_stores(sources, target, on_conflict=on_conflict, datasets=datasets)
-
-    def remove_dataset(self, dataset_name: str, *, dry_run: bool = False) -> dict[str, Any]:
-        """Remove all predictions of a dataset from the workspace. The runs stay in the history.
-
-        Args:
-            dataset_name: Dataset to remove.
-            dry_run: If ``True``, report counts without removing.
-
-        Returns:
-            ``{predictions_removed, parquet_deleted}``. Core keeps the files of
-            published runs, so ``parquet_deleted`` says that the arrays can no
-            longer be read, not that the disk space is free.
-        """
-        store = self._require_store()
-        removed = len(store._dataset_prediction_ids(dataset_name)) if dry_run else store.delete_dataset_predictions(dataset_name)
-        return {"predictions_removed": removed, "parquet_deleted": removed > 0}
-
-    def remove_bottom(
-        self, fraction: float, metric: str = "val_score", *, partition: str = "val", dataset_name: str | None = None, dry_run: bool = False,
-    ) -> dict[str, Any]:
-        """Remove the worst predictions of the attached store.
-
-        Args:
-            fraction: Part of the predictions to remove (0.0 to 1.0), rounded
-                down within each stored metric when ranking partition scores.
-            metric: Score column to rank by.
-            partition: Partition to filter.
-            dataset_name: Optional dataset filter.
-            dry_run: If ``True``, report what the call would remove, without removing it.
-
-        Returns:
-            ``{removed, remaining, threshold_score}``
-        """
-        if not 0 <= fraction <= 1:
-            raise ValueError("fraction must be between 0 and 1")
-        store = self._require_store()
-        rows = store.query_predictions(dataset_name=dataset_name, partition=partition)
-        if rows.is_empty():
-            return {"removed": 0, "remaining": 0, "threshold_score": None}
-        if metric not in rows.columns:
-            raise ValueError(f"Column '{metric}' not found in predictions")
-        # Partition scores use the metric of each row. Different metrics have different units, so rank within each.
-        by_metric = metric in {"val_score", "test_score", "train_score"}
-        groups = rows.partition_by("metric", maintain_order=True) if by_metric else [rows]
-        removals = []
-        for group in groups:
-            ascending = evaluator.infer_ascending((group["metric"][0] if by_metric else metric) or "rmse")
-            if group.schema[metric].is_float():
-                group = group.with_columns(pl.col(metric).fill_nan(None))
-            removals.append(group.sort(metric, descending=not ascending, nulls_last=True).tail(int(len(group) * fraction)))
-        worst = pl.concat(removals)
-        threshold = worst[metric][0] if len(worst) and len(groups) == 1 else None
-        removed = len(worst) if dry_run else store._delete_predictions(worst["prediction_id"].to_list)
-        return {"removed": removed, "remaining": len(rows) - removed, "threshold_score": threshold}
-
-    def remove_run(self, run_id: str, *, dry_run: bool = False) -> dict[str, int]:
-        """Remove a run and all its descendants.
-
-        Args:
-            run_id: Run to delete.
-            dry_run: If ``True``, count its predictions without deleting.
-
-        Returns:
-            ``{rows_removed}``
-        """
-        store = self._require_store()
-        return {"rows_removed": store.query_predictions(run_id=run_id).height if dry_run else store.delete_run(run_id)}
-
-    def store_stats(self) -> dict[str, Any]:
-        """Count the stored rows and arrays of the attached store, or of the workspace that was read."""
-        from nirs4all.workspace import _tables
-        from nirs4all.workspace.store import WorkspaceStore
-
-        if self._store is not None or self._workspace_path is None:
-            return _tables.stats(self._require_store())
-        with WorkspaceStore.open_readonly(self._workspace_path) as store:
-            return _tables.stats(store)
-
-    def query(self, sql: str) -> pl.DataFrame:
-        """Run a read-only SQLite query on the metadata of the attached store.
-
-        The tables are ``runs``, ``pipelines``, ``chains``, ``predictions``,
-        ``artifacts``, ``logs``, ``projects``, ``conformal_results``,
-        ``tuning_results``, ``robustness_results`` and ``v_chain_summary``.
-
-        Args:
-            sql: SQL query string.
-
-        Returns:
-            Query result as a :class:`polars.DataFrame`.
-        """
-        from nirs4all.workspace import _tables
-
-        return _tables.query(self._require_store(), sql)
 
     def clear(self) -> None:
         """Clear all buffered predictions."""
@@ -1914,21 +1660,6 @@ class Predictions:
     # STACKING HELPERS
     # =========================================================================
 
-    def get_predictions_by_step(self, step_idx: int, partition: str | None = None, branch_id: int | None = None, load_arrays: bool = True, **kwargs: Any) -> list[dict[str, Any]]:
-        """Get predictions from a specific pipeline step.
-
-        Args:
-            step_idx: Pipeline step index.
-            partition: Optional partition filter.
-            branch_id: Optional branch ID filter.
-            load_arrays: If ``True``, load arrays.
-            **kwargs: Additional filters.
-
-        Returns:
-            List of prediction dicts from the specified step.
-        """
-        return self.filter_predictions(step_idx=step_idx, partition=partition, branch_id=branch_id, load_arrays=load_arrays, **kwargs)
-
     def get_oof_predictions(
         self,
         model_name: str | None = None,
@@ -1953,48 +1684,6 @@ class Predictions:
         if exclude_averaged:
             preds = [p for p in preds if p.get("fold_id") not in ("avg", "w_avg")]
         return preds
-
-    def filter_by_branch(self, branch_id: int | None = None, branch_name: str | None = None, include_no_branch: bool = False, load_arrays: bool = True) -> list[dict[str, Any]]:
-        """Filter predictions by branch context.
-
-        Args:
-            branch_id: Branch ID to filter by.
-            branch_name: Branch name to filter by.
-            include_no_branch: If ``True``, include branchless predictions.
-            load_arrays: If ``True``, load arrays.
-
-        Returns:
-            List of branch-filtered predictions.
-        """
-        if branch_id is not None:
-            preds = self.filter_predictions(branch_id=branch_id, load_arrays=load_arrays)
-        elif branch_name is not None:
-            preds = self.filter_predictions(branch_name=branch_name, load_arrays=load_arrays)
-        else:
-            preds = self.filter_predictions(load_arrays=load_arrays)
-
-        if not include_no_branch:
-            preds = [p for p in preds if p.get("branch_id") is not None or p.get("branch_name")]
-        return preds
-
-    def get_models_before_step(self, step_idx: int, branch_id: int | None = None, unique_names: bool = True) -> list[str]:
-        """Get model names from steps before a given step index.
-
-        Args:
-            step_idx: Current step index.
-            branch_id: Optional branch ID filter.
-            unique_names: If ``True``, return unique names only.
-
-        Returns:
-            List of model names.
-        """
-        candidates = [r for r in self._buffer if r.get("step_idx", 0) < step_idx]
-        if branch_id is not None:
-            candidates = [r for r in candidates if r.get("branch_id") == branch_id]
-        names = [r.get("model_name", "") for r in candidates]
-        if unique_names:
-            return sorted(set(names))
-        return names
 
     # =========================================================================
     # CONVERSION
@@ -2055,42 +1744,6 @@ class Predictions:
     # STATIC UTILITY METHODS
     # =========================================================================
 
-    @staticmethod
-    def save_predictions_to_csv(
-        y_true: np.ndarray | list[float] | None = None,
-        y_pred: np.ndarray | list[float] | None = None,
-        filepath: str = "",
-        prefix: str = "",
-        suffix: str = "",
-    ) -> None:
-        """Save y_true and y_pred arrays to a CSV file.
-
-        Args:
-            y_true: True values array.
-            y_pred: Predicted values array.
-            filepath: Output CSV file path.
-            prefix: Optional prefix for column names.
-            suffix: Optional suffix for column names.
-        """
-        if y_pred is None:
-            raise ValueError("y_pred is required")
-
-        y_pred_arr = np.array(y_pred) if not isinstance(y_pred, np.ndarray) else y_pred
-        y_pred_flat = y_pred_arr.flatten()
-        data_dict: dict[str, list[float]] = {f"{prefix}y_pred{suffix}": y_pred_flat.tolist()}
-
-        if y_true is not None:
-            y_true_arr = np.array(y_true) if not isinstance(y_true, np.ndarray) else y_true
-            y_true_flat = y_true_arr.flatten()
-            if len(y_true_flat) != len(y_pred_flat):
-                raise ValueError(f"Length mismatch: y_true ({len(y_true_flat)}) != y_pred ({len(y_pred_flat)})")
-            data_dict[f"{prefix}y_true{suffix}"] = y_true_flat.tolist()
-
-        df_csv = pl.DataFrame(data_dict)
-        Path(filepath).parent.mkdir(parents=True, exist_ok=True)
-        df_csv.write_csv(filepath)
-        logger.info(f"Saved predictions to {filepath}")
-
     @classmethod
     def pred_short_string(cls, entry: dict, metrics: list[str] | None = None, partition: str | list[str] = "test") -> str:
         """Generate short string representation of a prediction.
@@ -2139,19 +1792,6 @@ class Predictions:
             desc += f", {scores_str}"
         desc += f", (fold: {fold_id}, id: {op_counter}, step: {step_idx}) - [{entry_id}]"
         return desc
-
-    @classmethod
-    def pred_long_string(cls, entry: dict, metrics: list[str] | None = None) -> str:
-        """Generate long string representation of a prediction.
-
-        Args:
-            entry: Prediction dict.
-            metrics: Optional list of metrics to display.
-
-        Returns:
-            Long description string with config.
-        """
-        return cls.pred_short_string(entry, metrics=metrics) + f" | [{entry.get('config_name', '')}]"
 
     @staticmethod
     def aggregate(

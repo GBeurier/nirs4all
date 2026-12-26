@@ -1,13 +1,9 @@
 """Public PredictResult readers can reopen linked native evaluation rows."""
 
-import base64
-import io
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-import polars as pl
 import pytest
 from n4m import roles
 from nirs4all_core import native_workspace
@@ -15,7 +11,6 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 from tests._core_reads import needs_read_at_revision
 
 
@@ -147,14 +142,12 @@ def test_saved_prediction_is_listed_with_the_runs_but_never_ranked(project, tmp_
         probabilities={"class_ids": [1, 0], "values": [[0.2, 0.8], [0.6, 0.4]]},
     )
 
-    merged = tmp_path / "merged"
-    assert not Predictions.merge_stores([project], merged).errors
-    for path in (project, merged):
+    copy = tmp_path / "copy"
+    native_workspace(project, "backup", read_only=True, destination=str(copy))
+    for path in (project, copy):
         rows = Predictions.from_workspace(path)
         assert rows.num_predictions == trained.num_predictions + 2
         assert rows.get_datasets() == ["array_dataset", "grade", "wheat"]
-        counts = rows.store_stats()
-        assert counts["tables"]["predictions"] == rows.num_predictions and counts["arrays"]["datasets"]["wheat"]["rows"] == 1
         row, = Predictions.from_workspace(path, dataset_name="wheat").filter_predictions()
         assert (row["id"], row["model_name"], row["partition"], row["refit_context"]) == (saved, "PLS", "prediction", "standalone_prediction")
         np.testing.assert_array_equal(row["y_pred"], result.y_pred)
@@ -183,24 +176,3 @@ def test_saved_prediction_is_listed_with_the_runs_but_never_ranked(project, tmp_
         assert len(nirs4all.load_workspace_predict_results(path, dataset_name="wheat")) == 1
         with pytest.raises(ValueError, match="chain_id"):
             nirs4all.predict(row, x, workspace_path=path, trust_host_state=True)
-
-
-def test_array_export_counts_only_the_datasets_with_a_requested_row(project):
-    x = np.random.default_rng(4).normal(size=(24, 3))
-    nirs4all.run([KFold(3), Ridge()], (x, x[:, 0]), workspace_path=project, verbose=0, save_charts=False)
-    saved = nirs4all.save_workspace_predict_result(project, nirs4all.PredictResult(y_pred=np.array([1.5, 2.5])), dataset_name="wheat", model_name="PLS")
-
-    def export(**request):
-        return base64.b64decode(export_prediction_arrays(str(project), request)["content_base64"])
-
-    assert set(pl.read_parquet(io.BytesIO(export(format="parquet", partition="val")))["dataset_name"]) == {"array_dataset"}
-    for request in ({"partition": "prediction"}, {"model_name": "PLS"}, {"dataset_names": ["wheat"]}):
-        assert pl.read_parquet(io.BytesIO(export(format="parquet", **request)))["prediction_id"].to_list() == [saved]
-    for request, members in (({"partition": "val"}, 1), ({"partition": "val", "dataset_names": ["array_dataset", "wheat"]}, 1), ({}, 2)):
-        with zipfile.ZipFile(io.BytesIO(export(**request))) as archive:
-            assert len(archive.namelist()) == members
-    with pytest.raises(ValueError, match="exactly one dataset"):
-        export(format="parquet")
-    for request in ({"dataset_names": ["wheat"], "partition": "val"}, {"partition": "test"}, {"dataset_names": ["corn"]}):
-        with pytest.raises(ValueError, match="not_found"):
-            export(format="parquet", **request)

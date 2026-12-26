@@ -10,9 +10,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from nirs4all.data import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-from nirs4all.workspace import _retired
 
 # =========================================================================
 # Fixtures
@@ -412,21 +410,6 @@ class TestDeletionMethods:
         hints = get_type_hints(WorkspaceStore.delete_run)
         assert hints.get("return") is int
 
-    def test_delete_prediction_exists(self):
-        """delete_prediction method exists."""
-        assert hasattr(WorkspaceStore, "delete_prediction")
-
-    def test_delete_prediction_signature(self):
-        """delete_prediction takes prediction_id parameter."""
-        sig = inspect.signature(WorkspaceStore.delete_prediction)
-        params = list(sig.parameters.keys())
-        assert "prediction_id" in params
-
-    def test_delete_prediction_return_annotation(self):
-        """delete_prediction is annotated to return bool."""
-        hints = get_type_hints(WorkspaceStore.delete_prediction)
-        assert hints.get("return") is bool
-
 # =========================================================================
 # Chain replay method
 # =========================================================================
@@ -507,18 +490,12 @@ class TestMethodInventory:
         "load_tuning_result",
         "list_tuning_results",
         # Queries -- Chain Summaries
-        "update_chain_summary",
-        "bulk_update_chain_summaries",
         "count_chain_summaries",
         "query_chain_summaries",
         "query_top_chains",
         # Queries -- Logs
         "get_pipeline_log",
         "get_run_log_summary",
-        # Projects
-        "list_projects",
-        "get_project",
-        "get_project_by_name",
         # Export
         "export_chain",
         "export_pipeline_config",
@@ -526,8 +503,6 @@ class TestMethodInventory:
         "export_predictions_parquet",
         # Deletion
         "delete_run",
-        "delete_prediction",
-        "delete_dataset_predictions",
         # Chain replay
         "replay_chain",
         # Resource management
@@ -589,31 +564,3 @@ class TestMethodInventory:
         for method_name in self.EXPECTED_METHODS:
             method = getattr(WorkspaceStore, method_name)
             assert "return" in method.__annotations__, f"{method_name} missing return type annotation"
-
-# =========================================================================
-# Retired names
-# =========================================================================
-
-class TestRetiredNames:
-    """Methods of 1.10.0 without an operation in 1.11 say what to use instead."""
-
-    @pytest.mark.parametrize("name", sorted(_retired.STORE))
-    def test_a_retired_store_method_names_its_replacement(self, workspace_dir, name):
-        with WorkspaceStore(workspace_dir) as store:
-            with pytest.raises(AttributeError) as error:
-                getattr(store, name)
-            assert str(error.value) == f"WorkspaceStore.{name} was removed in nirs4all 1.11. {_retired.STORE[name]}"
-            # Callers that ask first still get a plain answer.
-            assert not hasattr(store, name) and getattr(store, name, None) is None
-
-    @pytest.mark.parametrize("name", sorted(_retired.PREDICTIONS))
-    def test_a_retired_predictions_method_names_its_replacement(self, name):
-        with pytest.raises(AttributeError) as error:
-            getattr(Predictions(), name)
-        assert str(error.value) == f"Predictions.{name} was removed in nirs4all 1.11. {_retired.PREDICTIONS[name]}"
-
-    def test_an_unknown_name_has_the_usual_error(self, workspace_dir):
-        with WorkspaceStore(workspace_dir) as store:
-            for owner in (store, Predictions()):
-                with pytest.raises(AttributeError, match=f"^'{type(owner).__name__}' object has no attribute 'nope'$"):
-                    owner.nope

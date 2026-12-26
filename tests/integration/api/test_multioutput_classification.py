@@ -176,12 +176,11 @@ def test_native_multioutput_classification_retains_target_axes_and_mean_score(
     tmp_path, monkeypatch, estimator_class, with_test,
 ):
     """Require ordered hard labels and the mean of the target scores for the original classifier recipes."""
-    import base64
+
 
     import nirs4all
     from nirs4all.data import Predictions
     from nirs4all.pipeline.storage import WorkspaceStore
-    from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 
     x = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
     y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
@@ -243,23 +242,6 @@ def test_native_multioutput_classification_retains_target_axes_and_mean_score(
                 indices = np.arange(train) if row["partition"] == "train" else np.arange(train, len(x))
                 np.testing.assert_array_equal(np.sort(ids), indices)
                 np.testing.assert_array_equal(actual, fitted.predict(x[ids]))
-
-    receipt = export_prediction_arrays(str(workspace), {"format": "parquet", "partition": "val"})
-    parquet = tmp_path / "indicators.parquet"
-    parquet.write_bytes(base64.b64decode(receipt["content_base64"]))
-    expected_by_id = {row["prediction_id"]: row for row in records if row["partition"] == "val"}
-    with Predictions.from_parquet(parquet) as portable:
-        rows = portable.filter_predictions(partition="val")
-        assert {row["id"] for row in rows} == set(expected_by_id)
-        for row in rows:
-            axis = row["result_metadata"]["dagml_projection"]["classification_axis"]
-            assert axis["schema_version"] == 3 and axis["target_names"] == ["y0", "y1"]
-            for field in ("y_true", "y_pred"):
-                np.testing.assert_array_equal(portable.classification_labels(row, field), expected_by_id[row["id"]][field])
-        projection = rows[0]["result_metadata"]["dagml_projection"]
-        projection["classification_axis"] = {**projection["classification_axis"], "target_names": ["y1", "y0"]}
-        with pytest.raises(ValueError, match="ordered target axis"):
-            portable.classification_labels(rows[0])
 
     def unexpected_fit(*args, **kwargs):
         pytest.fail("cold multi-output replay fitted the classifier")

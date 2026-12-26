@@ -34,7 +34,6 @@ if TYPE_CHECKING:
         MapArtifactProvider,
     )
     from .resolver import FoldStrategy, PredictionResolver, ResolvedPrediction, SourceType
-    from .storage.library import PipelineLibrary
     from .trace import (
         ExecutionStep,
         ExecutionTrace,
@@ -58,7 +57,6 @@ _LAZY_EXPORTS = {
     'PredictionResolver': ('.resolver', 'PredictionResolver'),
     'ResolvedPrediction': ('.resolver', 'ResolvedPrediction'),
     'SourceType': ('.resolver', 'SourceType'),
-    'PipelineLibrary': ('.storage.library', 'PipelineLibrary'),
     'ExecutionStep': ('.trace', 'ExecutionStep'),
     'ExecutionTrace': ('.trace', 'ExecutionTrace'),
     'MinimalPipeline': ('.trace', 'MinimalPipeline'),
@@ -91,7 +89,6 @@ __all__ = [
     "ArtifactProvider",
     "MapArtifactProvider",
     "LoaderArtifactProvider",
-    "PipelineLibrary",
     # Phase 5: Minimal Pipeline Execution
     "TraceBasedExtractor",
     "MinimalPipeline",

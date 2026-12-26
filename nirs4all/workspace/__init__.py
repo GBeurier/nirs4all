@@ -1,13 +1,13 @@
-"""
-Workspace management for nirs4all.
+"""The workspace of the runs: its default folder, and the reader and writer of Core.
 
-Provides:
-- Active workspace path management for run output storage.
+Every language opens the same folder. ``Workspace`` lists the runs, ranks their predictions, keeps named recipes,
+exports models, merges other workspaces and removes runs.
 """
 
 import os
 from pathlib import Path
-from typing import Optional
+
+from nirs4all_core import Workspace, create_workspace, import_workspace, open_workspace
 
 # Global active workspace path
 _active_workspace: Path | None = None
@@ -58,7 +58,11 @@ def reset_active_workspace() -> None:
     os.environ.pop("NIRS4ALL_WORKSPACE", None)
 
 __all__ = [
+    "Workspace",
+    "create_workspace",
     "get_active_workspace",
+    "import_workspace",
+    "open_workspace",
     "set_active_workspace",
     "reset_active_workspace",
 ]

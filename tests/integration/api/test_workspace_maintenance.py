@@ -9,12 +9,12 @@ import polars as pl
 import pytest
 import yaml
 from sklearn.dummy import DummyRegressor
-from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold, cross_val_predict
 
 import nirs4all
-from nirs4all.data import MergeReport, Predictions, SpectroDataset
+from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 from nirs4all.pipeline.storage import WorkspaceStore
@@ -81,16 +81,13 @@ def test_a_percent_sign_in_a_filter_is_a_pattern(workspace):
         assert store.query_predictions(model_class="Ridge").is_empty()
 
 
-def test_a_percent_sign_in_the_name_of_a_run_a_pipeline_or_a_removal_is_a_character(workspace):
-    """These calls take one exact name, as in SDK 1.10.0. A removal with a pattern would take other datasets too."""
+def test_a_percent_sign_in_the_name_of_a_run_or_a_pipeline_is_a_character(workspace):
+    """These calls take one exact name, as in SDK 1.10.0."""
     with WorkspaceStore(workspace) as store:
         assert store.list_runs(dataset="w%").is_empty()
         assert store.list_runs(status="comp%").is_empty()
         assert store.list_runs(project_id="harv%").is_empty()
         assert store.list_pipelines(dataset_name="w%").is_empty()
-        rows = store.query_predictions().height
-        assert store.delete_dataset_predictions("%") == 0
-        assert store.query_predictions().height == rows
 
 
 def test_two_threads_share_one_open_store(workspace):
@@ -138,17 +135,6 @@ def test_an_empty_list_in_a_chain_query_is_no_filter(workspace):
         for name in ("run_id", "pipeline_id", "chain_id", "dataset_name", "model_class"):
             assert store.query_chain_summaries(**{name: []}).height == 3
             assert store.count_chain_summaries(**{name: []}) == 3
-
-
-def test_projects_are_the_labels_of_the_runs(workspace):
-    with WorkspaceStore.open_readonly(workspace) as store:
-        (project,) = store.list_projects().to_dicts()
-        assert project["name"] == "harvest"
-        assert store.get_project_by_name("harvest") == store.get_project(project["project_id"]) == project
-        assert store.get_project_by_name("other") is None
-        runs = store.list_runs(project_id=project["project_id"])
-        assert runs.height == 2
-        assert project["created_at"] == min(runs["created_at"])
 
 
 def test_a_pipeline_reports_its_pooled_validation_score_and_times(workspace):
@@ -242,134 +228,8 @@ def test_results_are_saved_loaded_and_listed_on_one_open_store(workspace):
         assert store.list_tuning_results().is_empty()
         with pytest.raises(KeyError, match="not found"):
             store.load_tuning_result("missing")
-        stored = Predictions(store=store).query("SELECT conformal_id FROM conformal_results")
-        assert stored["conformal_id"].to_list() == ["oven-1"]
     with WorkspaceStore.open_readonly(workspace) as store, pytest.raises(RuntimeError, match="read-only"):
         store.save_conformal_result(calibrated)
-
-
-def test_sql_reads_the_catalog_and_changes_nothing(workspace):
-    with WorkspaceStore(workspace) as store:
-        table = Predictions(store=store)
-        counts = table.query("SELECT dataset_name, COUNT(*) AS n FROM predictions GROUP BY dataset_name ORDER BY dataset_name")
-        expected = store.query_predictions().group_by("dataset_name").len().sort("dataset_name")
-        assert counts.rows() == expected.rows()
-        joined = table.query("SELECT r.run_id, s.final_test_score AS score FROM v_chain_summary s JOIN runs r USING (run_id) WHERE s.dataset_name = 'corn'")
-        assert joined["score"].item() == pytest.approx(root_mean_squared_error(Y[TEST] * 10, _final(LinearRegression(), TEST, 10.0)), rel=1e-6)
-        assert table.query("SELECT * FROM predictions WHERE model_name = 'zz'").is_empty()
-        with pytest.raises(Exception, match="no such column"):
-            table.query("SELECT zz FROM predictions")
-        with pytest.raises(Exception, match="readonly"):
-            table.query("DELETE FROM predictions")
-        assert store.query_predictions().height == expected["len"].sum()
-
-
-@pytest.mark.parametrize("on_conflict", ["keep_best", "keep_existing", "overwrite"])
-def test_merge_keeps_one_row_for_a_repeated_recipe(tmp_path, on_conflict):
-    """The two sources train the same recipe on targets of another scale, so every score differs."""
-    first, second = tmp_path / "first", tmp_path / "second"
-    _run(first, Ridge(1.0))
-    _run(second, Ridge(1.0), scale=0.5)
-    rows = Predictions(second).num_predictions
-    report = Predictions.merge_stores([first, second, tmp_path / "missing"], tmp_path / "target", on_conflict=on_conflict)
-    assert isinstance(report, MergeReport)
-    assert report.total_sources == 3
-    assert report.conflicts_resolved == rows
-    assert report.datasets_merged == ["wheat"]
-    assert len(report.errors) == 1
-    merged = Predictions(tmp_path / "target")
-    assert merged.num_predictions == rows
-    scale = 1.0 if on_conflict == "keep_existing" else 0.5
-    folds = sorted(row["val_score"] for row in merged.filter_predictions(partition="val") if row["fold_id"] in ("0", "1", "2"))
-    np.testing.assert_allclose(folds, sorted(_fold_scores(Ridge(1.0), scale)), rtol=1e-6)
-
-
-def test_merged_runs_keep_scores_and_models(workspace, tmp_path):
-    other, target = tmp_path / "other", tmp_path / "target"
-    _run(other, Ridge(3.0), name="barley", retain_inputs=True)
-    with WorkspaceStore(other) as store:
-        group = store.begin_run("comparison", {}, [{"name": "oats"}])
-    _run(other, Ridge(4.0), name="oats", store_run_id=group)
-    expected = Predictions(workspace).num_predictions + Predictions(other).num_predictions
-    report = Predictions.merge_stores([workspace, other], target)
-    assert (report.predictions_merged, report.conflicts_resolved, report.errors) == (expected, 0, [])
-    for name, model, scale in (("corn", LinearRegression(), 10.0), ("barley", Ridge(3.0), 1.0), ("oats", Ridge(4.0), 1.0)):
-        with WorkspaceStore.open_readonly(target) as store:
-            summary = store.query_chain_summaries(dataset_name=name).row(0, named=True)
-            assert store.get_run(summary["run_id"])["status"] == "completed"
-        assert summary["cv_val_score"] == pytest.approx(np.mean(_fold_scores(model, scale)), rel=1e-6)
-        result = nirs4all.predict(data=X[TEST], chain_id=summary["chain_id"], workspace_path=target, trust_host_state=True)
-        np.testing.assert_allclose(np.ravel(result.y_pred), _final(model, TEST, scale), rtol=1e-6)
-    again = Predictions.merge_stores([workspace, other], target)
-    assert (again.predictions_merged, again.conflicts_resolved) == (0, expected)
-    assert Predictions(target).num_predictions == expected
-
-
-def test_merge_copies_a_prediction_saved_without_a_run(tmp_path):
-    result = nirs4all.PredictResult(y_pred=np.array([1.5, 2.5]), model_name="PLS", sample_ids=["a", "b"])
-    key = nirs4all.save_workspace_predict_result(tmp_path / "source", result, dataset_name="wheat", X=np.eye(2))
-    assert Predictions.merge_stores([tmp_path / "source"], tmp_path / "none", datasets=["corn"]).predictions_merged == 0
-    assert Predictions.merge_stores([tmp_path / "source"], tmp_path / "target").predictions_merged == 1
-    copied = nirs4all.load_workspace_predict_result(tmp_path / "target", key)
-    np.testing.assert_array_equal(copied.y_pred, result.y_pred)
-    np.testing.assert_array_equal(copied.metadata["X"], np.eye(2))
-
-
-def test_merge_copies_class_labels_without_a_known_truth(tmp_path):
-    """One prediction saved without a run, and one run whose test rows have no label."""
-    source, target = tmp_path / "source", tmp_path / "target"
-    labels = np.array(["dry", "ripe", "wet"])[np.digitize(X[:, 0], [-0.5, 0.5])].astype(object)
-    expected = LogisticRegression().fit(X[TRAIN], labels[TRAIN].astype(str)).predict(X[TEST])
-    key = nirs4all.save_workspace_predict_result(
-        source, nirs4all.PredictResult(y_pred=np.array([["ripe"], ["dry"]]), sample_ids=["a", "b"]), dataset_name="saved",
-        task_type="multiclass_classification", observed_class_ids=[1, 0],
-        class_vocabulary={"schema_version": 1, "class_labels": [0, 1, 2], "label_names": ["dry", "ripe", "wet"]},
-    )
-    labels[TEST] = None
-    data = SpectroDataset("open")
-    data.add_samples(X[TRAIN], {"partition": "train"})
-    data.add_samples(X[TEST], {"partition": "test"})
-    data.add_targets(labels)
-    data.set_task_type("multiclass_classification")
-    nirs4all.run([LogisticRegression()], data, workspace_path=source, save_charts=False, verbose=0)
-
-    assert Predictions.merge_stores([source], target).datasets_merged == ["open", "saved"]
-    assert nirs4all.load_workspace_predict_result(target, key).y_pred.tolist() == [["ripe"], ["dry"]]
-    (row,) = Predictions(target).filter_predictions(dataset_name="open", partition="prediction")
-    assert [["dry", "ripe", "wet"][int(code)] for code in np.ravel(row["y_pred"])] == expected.tolist()
-
-
-def test_a_removed_dataset_leaves_the_other_runs_and_can_be_merged_again(workspace, tmp_path):
-    nirs4all.save_workspace_predict_result(
-        workspace, nirs4all.PredictResult(y_pred=np.array([1.5]), model_name="PLS", sample_ids=["a"]), dataset_name="corn")
-    copy = tmp_path / "copy"
-    Predictions.merge_stores([workspace], copy)
-    with WorkspaceStore(copy) as store:
-        table = Predictions(store=store)
-        wheat = store.query_predictions(dataset_name="wheat").height
-        corn = store.query_predictions(dataset_name="corn").height
-        assert table.remove_dataset("corn", dry_run=True) == {"predictions_removed": corn, "parquet_deleted": True}
-        assert store.query_predictions(dataset_name="corn").height == corn
-        assert table.remove_dataset("corn") == {"predictions_removed": corn, "parquet_deleted": True}
-        assert table.remove_dataset("corn") == {"predictions_removed": 0, "parquet_deleted": False}
-        assert store.query_predictions().height == wheat
-        assert set(store.query_chain_summaries()["dataset_name"]) == {"wheat"}
-        assert store.list_runs().height == 3
-        assert table.store_stats()["tables"]["predictions"] == wheat
-    assert nirs4all.load_workspace_predict_results(copy, dataset_name="corn") == []
-    assert Predictions(copy).num_predictions == wheat
-    assert Predictions.merge_stores([workspace], copy).predictions_merged == corn
-    assert len(nirs4all.load_workspace_predict_results(copy, dataset_name="corn")) == corn
-
-
-def test_store_methods_need_an_open_store(workspace):
-    table = Predictions(workspace)
-    assert table.store_stats()["tables"]["runs"] == 3
-    for call in (lambda: table.query("SELECT 1"), lambda: table.remove_run("x"), lambda: table.remove_dataset("wheat"), Predictions().store_stats):
-        with pytest.raises(RuntimeError, match="requires a workspace store"):
-            call()
-    with pytest.raises(ValueError, match="Unknown conflict strategy: newest"):
-        Predictions.merge_stores([workspace], workspace.parent / "target", on_conflict="newest")
 
 
 @pytest.mark.parametrize("trust_host_state", [False, True])

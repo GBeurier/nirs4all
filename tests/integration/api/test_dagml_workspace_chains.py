@@ -24,9 +24,6 @@ def test_general_run_populates_chain_summaries(tmp_path):
     )
     with WorkspaceStore(tmp_path) as store:
         chains = store.query_chain_summaries().to_dicts()
-        for chain in chains:
-            store.update_chain_summary(chain["chain_id"])
-        assert store.query_chain_summaries().to_dicts() == chains, "Single and bulk summaries must retain identical evidence"
     assert chains
     cv_chains = [chain for chain in chains if chain["cv_fold_count"] == 3]
     assert len(cv_chains) == 1, chains
@@ -60,7 +57,6 @@ def test_cv_and_independent_test_scores_share_the_selected_native_chain(tmp_path
     with WorkspaceStore(tmp_path) as store:
         chains = store.query_chain_summaries().to_dicts()
         selected_chain = store.get_chain(result.best["chain_id"])
-        store.update_chain_summary(result.best["chain_id"])
         updated = store.query_chain_summaries().to_dicts()
         for key, value in chains[0].items():
             if key.endswith("scores") and isinstance(value, str):
@@ -177,12 +173,10 @@ def _append_concurrent_record(native_workspace, workspace, identity):
 
 
 def test_repeated_array_and_file_replay_never_mutates_persisted_workspace_data(tmp_path, monkeypatch):
-    import joblib
     from nirs4all_core import native_workspace
 
     import nirs4all
     from nirs4all.data.config import DatasetConfigs
-    from nirs4all.pipeline.storage.model_catalogue import read_model_catalogue
     from nirs4all.workspace.store import WorkspaceStore
 
     rng = np.random.default_rng(123)
@@ -202,13 +196,8 @@ def test_repeated_array_and_file_replay_never_mutates_persisted_workspace_data(t
     store_init = WorkspaceStore.__init__
 
     def read_only_store(self, path, *, read_only=False):
-        assert read_only, "Prediction and catalogue inspection must open a read-only store"
+        assert read_only, "Prediction must open a read-only store"
         return store_init(self, path, read_only=read_only)
-
-    def verify_catalogue_without_hydration():
-        with monkeypatch.context() as scoped:
-            scoped.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("catalogue inspection hydrated state"))
-            return read_model_catalogue(workspace)
 
     before = _workspace_files(workspace)
     assert "catalog.sqlite" in before and "store.sqlite" not in before
@@ -216,13 +205,9 @@ def test_repeated_array_and_file_replay_never_mutates_persisted_workspace_data(t
     pinned = native_workspace(workspace, "identity", read_only=True)
     monkeypatch.setattr(WorkspaceStore, "__init__", read_only_store)
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted a model"))
-    catalogue = verify_catalogue_without_hydration()
-    (model,) = catalogue
-    assert model["summary"]["chain_id"] == model["chain"]["chain_id"] == selected["chain_id"]
     predictions = []
     for data in (X, dataset, X, dataset):
         predictions.append(nirs4all.predict(selected, data, trust_host_state=True))
-        assert verify_catalogue_without_hydration() == catalogue
         assert native_workspace(workspace, "identity", read_only=True) == pinned
         assert _workspace_files(workspace) == before
     for prediction in predictions[1:]:
@@ -237,11 +222,9 @@ def test_workspace_replay_reads_committed_snapshot_with_active_writer(tmp_path, 
     import sqlite3
     from contextlib import closing
 
-    import joblib
     from nirs4all_core import native_workspace
 
     import nirs4all
-    from nirs4all.pipeline.storage.model_catalogue import read_model_catalogue
 
     X = np.arange(120.0).reshape(30, 4)
     native_workspace(tmp_path, "create", project_id="locked-chain", allow_existing_directory=True)
@@ -272,10 +255,6 @@ def test_workspace_replay_reads_committed_snapshot_with_active_writer(tmp_path, 
         if writer_state != "idle":
             verify_writer_lock()
         before = _workspace_files(tmp_path)
-        with monkeypatch.context() as scoped:
-            scoped.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("read-only catalogue hydrated state"))
-            (model,) = read_model_catalogue(tmp_path)
-        assert model["summary"]["chain_id"] == model["chain"]["chain_id"] == selected["chain_id"]
         actual = nirs4all.predict(selected, X, trust_host_state=True)
         np.testing.assert_array_equal(actual.y_pred, expected.y_pred)
         assert actual.sample_ids == expected.sample_ids

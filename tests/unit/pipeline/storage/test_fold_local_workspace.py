@@ -48,8 +48,6 @@ def test_real_native_macro_copied_exactly_without_extra_fold_or_pooled_scores(tm
         assert summary["cv_summary_fold_id"] == "macro"
         (entry,) = project.runs()
         _assert_measurements(list(store.iter_prediction_records(run_id=parent)), expected_rows)
-        store.update_chain_summary(summary["chain_id"])
-        store.bulk_update_chain_summaries([summary["chain_id"]])
         assert store.query_chain_summaries(run_id=parent).to_dicts() == [summary]
     with WorkspaceStore(tmp_path) as writer:
         writer.complete_run(parent, {"parent_completed": True})

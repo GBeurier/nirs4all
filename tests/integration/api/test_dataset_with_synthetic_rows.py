@@ -1,6 +1,5 @@
 """Synthetic rows added before a run train with their origin and are never evaluated."""
 
-import base64
 
 import numpy as np
 import pytest
@@ -14,7 +13,6 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.storage import WorkspaceStore
-from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 
 pytestmark = pytest.mark.sklearn
 
@@ -133,7 +131,7 @@ def test_the_prediction_of_a_synthetic_row_keeps_its_own_id_and_the_target_of_it
 
 def test_the_workspace_keeps_the_origin_of_each_augmented_row(tmp_path) -> None:
     augment = {"sample_augmentation": {"transformers": [FunctionTransformer(np.negative)], "count": 1, "selection": "all"}}
-    workspace, exported = tmp_path / "workspace", tmp_path / "train.parquet"
+    workspace = tmp_path / "workspace"
     with nirs4all.run([augment, KFold(3), {"model": Ridge()}], (X, Y), workspace_path=workspace, save_charts=False, verbose=0) as result:
         measured = {row["id"]: row for row in result.predictions.filter_predictions(load_arrays=True)}
     for row in measured.values():
@@ -145,10 +143,7 @@ def test_the_workspace_keeps_the_origin_of_each_augmented_row(tmp_path) -> None:
             assert row["metadata"]["origin_sample_id"] == [position[index] for index in values]
     with WorkspaceStore.open_readonly(workspace) as store:
         assert {row["prediction_id"]: row["sample_metadata"] for row in store.iter_prediction_records()} == {key: row["metadata"] for key, row in measured.items()}
-    exported.write_bytes(base64.b64decode(export_prediction_arrays(str(workspace), {"format": "parquet", "partition": "train"})["content_base64"]))
-    for opened in (Predictions.from_workspace(workspace), Predictions.from_parquet(exported)):
-        with opened as predictions:
-            rows = predictions.filter_predictions(partition="train", load_arrays=True)
-            assert len(rows) == 6
-            for row in rows:
-                assert row["metadata"] == measured[row["id"]]["metadata"]
+    rows = Predictions.from_workspace(workspace).filter_predictions(partition="train", load_arrays=True)
+    assert len(rows) == 6
+    for row in rows:
+        assert row["metadata"] == measured[row["id"]]["metadata"]

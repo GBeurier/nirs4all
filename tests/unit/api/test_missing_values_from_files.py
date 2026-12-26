@@ -1,7 +1,4 @@
 """Missing values in files: IO reads them, and a run keeps the rows without a target out of the training."""
-import base64
-import io
-import json
 
 import numpy as np
 import pytest
@@ -74,7 +71,6 @@ def test_a_run_keeps_missing_targets_out_of_training_and_predicts_them(tmp_path,
 
     from sklearn.linear_model import Ridge
 
-    from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 
     prediction_id = predictions[0]["prediction_id"]
     path = tmp_path / "workspace"
@@ -100,14 +96,6 @@ def test_a_run_keeps_missing_targets_out_of_training_and_predicts_them(tmp_path,
     oracle = Ridge().fit(features[observed], features[observed].sum(axis=1))
     expected = oracle.predict(features[[3, 8]])
     np.testing.assert_array_equal(row["y_pred"], expected)
-    import polars as pl
-
-    exported = export_prediction_arrays(str(path), {"format": "parquet", "partition": "prediction", "dataset_names": [row["dataset_name"]]})
-    (export_row,) = pl.read_parquet(io.BytesIO(base64.b64decode(exported["content_base64"]))).to_dicts()
-    assert export_row["prediction_id"] == prediction_id
-    assert json.loads(export_row["sample_metadata"])["physical_sample_id"] == row["sample_ids"]
-    assert not export_row["y_true"]
-    np.testing.assert_array_equal(export_row["y_pred"], expected)
     individual = nirs4all.load_workspace_predict_result(path, prediction_id)
     np.testing.assert_array_equal(individual.y_pred, expected)
     for dataset_name in (None, row["dataset_name"]):
