@@ -329,6 +329,7 @@ Best preprocessing by combined metrics: {best_overall[0]}
 Usage:
     evaluator = PreprocPCAEvaluator(r_components=10, knn=10)
     evaluator.fit(raw_data, pp_data)
+    chart("preprocessing_planes", evaluator).save("planes.svg")
 
 Next: 05_advanced_features/D01_metadata_branching.py - Metadata-based partitioning
 """)
