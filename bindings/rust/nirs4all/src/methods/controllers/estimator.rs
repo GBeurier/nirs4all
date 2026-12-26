@@ -1458,7 +1458,7 @@ impl StepAugmenter {
         rows: &NumericView,
         task: &NodeTask,
         invalid: &impl Fn(String) -> DagMlError,
-    ) -> Result<roles::MethodResult> {
+    ) -> Result<(NumericMatrix, roles::MethodResult)> {
         let Self { info, declared, .. } = self;
         let method_id = &info.method_id;
         let mut native = Params::new(context, method_id)
@@ -1473,12 +1473,26 @@ impl StepAugmenter {
         if self.mixes && (rows.y.is_none() || masks.any(|v| !*v)) {
             return Err(invalid("mixes targets of target-missing rows".into()));
         }
-        let layout = &features.layout;
-        layout.invoke(info, declared, rows, task.into(), None, |inputs| {
+        let on_wavelengths = features.layout.for_augmenter(info, declared);
+        let (layout, falls) = match &on_wavelengths {
+            Some((layout, falls)) => (layout, *falls),
+            None => (&features.layout, false),
+        };
+        let turned = falls.then(|| with_features(rows, reversed_columns(rows.x.clone())));
+        let rows = turned.as_ref().unwrap_or(rows);
+        let result = layout.invoke(info, declared, rows, task.into(), None, |inputs| {
             operator_clock(|| roles::run_procedure(context, method_id, Some(&native), inputs))
                 .map_err(|error| native_error("augmentation", error))
-        })
+        })?;
+        let x = result.double_matrix("X").map(owned);
+        let x = x.map_err(|error| native_error("augmentation_result", error))?;
+        Ok((if falls { reversed_columns(x) } else { x }, result))
     }
+}
+
+fn reversed_columns(mut x: NumericMatrix) -> NumericMatrix {
+    x.values.chunks_mut(x.cols).for_each(<[f64]>::reverse);
+    x
 }
 
 /// Native controller for one n4m role; see the module documentation.
@@ -2145,11 +2159,10 @@ impl MethodsEstimatorController {
                         let x = match augmenter.run_host(run.seed, source, &rows, originals)? {
                             Some(x) => x,
                             None => {
-                                let result =
+                                let (x, result) =
                                     augmenter.run(&context, seed, source, &rows, task, &invalid)?;
-                                let x = result.double_matrix("X").map(owned);
                                 made = Some(result);
-                                x.map_err(|error| native_error("augmentation_result", error))?
+                                x
                             }
                         };
                         if (x.rows, x.cols) != (rows.x.rows, rows.x.cols) {

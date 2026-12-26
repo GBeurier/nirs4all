@@ -553,3 +553,36 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
     let error = run(unknown, &data).unwrap_err();
     assert!(error.contains("transformers[1]: "), "{error}");
 }
+
+/// The drift of one nm is 0.002. The expected values are those of scikit-learn: `Ridge(alpha=1)`
+/// on the rows and their copies `x + 0.1 + 0.002 * (nm - mean(nm))`.
+#[test]
+fn an_augmenter_reads_the_wavelengths_in_nm_when_the_spectra_have_them() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let nm = [1100.0, 1110.0, 1130.0, 1160.0, 1200.0, 1250.0, 1310.0];
+    let falling = nm.iter().rev().copied().collect::<Vec<f64>>();
+    let wavenumbers = falling.iter().map(|nm| 1e7 / nm).collect::<Vec<_>>();
+    let drift = json!({"class": "n4m:augmentation.drift.linear_drift", "params":
+        {"slope_min": 0.002, "slope_max": 0.002, "offset_min": 0.1, "offset_max": 0.1}});
+    let recipe = json!([{"sample_augmentation": {"transformers": [drift]}},
+        {"model": {"class": RIDGE, "params": {"alpha": 1.0, "scale_x": false}}}]);
+    let of_falling = [1.0266724190424728, -1.299321851930317, -0.27253329868476894];
+    for (axis, expected) in [
+        (None, [1.1482882643941448, -1.8786002077112405, -0.13611998956057902]),
+        (Some(("nm", nm.to_vec())), [1.1412614423268435, -2.1198107239156387, -0.0107362680269103]),
+        (Some(("nm", falling)), of_falling),
+        (Some(("cm-1", wavenumbers)), of_falling),
+    ] {
+        let mut data = data();
+        if let Some((unit, positions)) = &axis {
+            let source = &mut data["dataset"]["sources"][0];
+            source["axis_units"] = json!({"wavelength": unit});
+            source["axis_coordinates"] = json!({"wavelength": positions});
+        }
+        let found = predict(&run(recipe.clone(), &data).unwrap());
+        let expected = json!(expected.map(|value| [value]));
+        close(&found, &expected);
+    }
+}

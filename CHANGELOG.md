@@ -26,6 +26,11 @@
   A fold that the user declared keeps its name.
 - A method that requires the axis of the spectra, such as `resampler`, reads the axis of the
   dataset when `fit_inputs` does not name another one.
+- An augmenter of Methods that can use the wavelengths, such as `linear_drift`,
+  `wavelength_shift` or `local_warp`, reads those of the spectra. They took the channel
+  numbers, so a drift of 0.01 per nm became a drift of 0.01 per channel. Core gives every
+  augmenter rising wavelengths in nm: it converts cm-1 and turns spectra whose wavelengths
+  fall, which several augmenters refused or changed wrongly.
 - A splitter of a host that reads no feature, such as those of scikit-learn, can follow other
   steps of a recipe.
 - `RunResult` in Python reads the results once and has `per_dataset`, `summary`, `validate`,

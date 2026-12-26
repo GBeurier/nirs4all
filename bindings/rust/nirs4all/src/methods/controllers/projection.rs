@@ -536,6 +536,40 @@ impl Layout {
         }
     }
 
+    /// The layout on which an augmenter reads the wavelengths of the spectra, and true when
+    /// its columns are in the reverse order. The augmenters of Methods read rising
+    /// wavelengths in nm; spectra often come in cm-1 or in falling order.
+    pub(super) fn for_augmenter(
+        &self,
+        method: &NativeMethod,
+        decl: &FitDeclarations,
+    ) -> Option<(Self, bool)> {
+        let of_source = AxisRef::Source {
+            source: true,
+            unit: None,
+        };
+        let spec = decl.axis.as_ref().unwrap_or(&of_source);
+        if !method.uses("axis") || !matches!(spec, AxisRef::Source { unit: None, .. }) {
+            return None;
+        }
+        let (unit, mut values) = self.axis_values(spec).ok()?;
+        match unit {
+            "nm" => (),
+            "cm-1" => values.iter_mut().for_each(|value| *value = 1e7 / *value),
+            _ => return None,
+        }
+        let mut layout = self.clone();
+        let falls = values.len() > 1 && values.windows(2).all(|pair| pair[0] > pair[1]);
+        if falls {
+            values.reverse();
+            if let Some(columns) = &mut layout.columns {
+                columns.reverse();
+            }
+        }
+        layout.derived_axis = Some(Arc::new(("nm".into(), values)));
+        Some((layout, falls))
+    }
+
     fn features<T: Copy>(&self, table: &BTreeMap<String, T>) -> Result<Vec<T>> {
         self.columns
             .as_ref()
@@ -771,16 +805,20 @@ impl Layout {
                 }
             }
         }
-        // An operator that needs the wavelengths reads those of the source.
+        // An operator that needs the wavelengths reads those of the source. An augmenter that
+        // can do without them gives other spectra on channel numbers, so it reads them too.
         let of_source = AxisRef::Source {
             source: true,
             unit: None,
         };
         let known = self.data.axis.is_some() || self.derived_axis.is_some();
-        let needed = method
-            .inputs
-            .get("axis")
-            .is_some_and(|need| need == "required");
+        let needed = match method.inputs.get("axis").map(String::as_str) {
+            Some("required") => true,
+            Some("optional") if method.roles.contains(&N4mRole::Augmenter) => self
+                .axis_values(&of_source)
+                .is_ok_and(|(unit, _)| unit == "nm"),
+            _ => false,
+        };
         let axis = decl
             .axis
             .as_ref()
