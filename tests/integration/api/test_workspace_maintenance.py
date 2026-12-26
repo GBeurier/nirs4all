@@ -8,6 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 import yaml
+from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold, cross_val_predict
@@ -228,14 +229,14 @@ def test_results_are_saved_loaded_and_listed_on_one_open_store(workspace):
         y_true=[1.0, 2.0, 3.0, 4.0], y_pred_calibration=[0.5, 2.0, 3.0, 4.0], y_pred=[12.0, 3.0], coverage=0.5,
         calibration_sample_ids=["c1", "c2", "c3", "c4"], prediction_sample_ids=["n1", "n2"],
     )
-    report = nirs4all.robustness(calibrated.to_predict_result(), y_true=[12.0, 3.5])
+    report = nirs4all.robustness(DummyRegressor().fit([[0.0]], [3.0]), ([[1.0], [2.0]], [12.0, 3.5]))
     with WorkspaceStore(workspace) as store:
         run_id = store.list_runs()["run_id"][0]
         key = store.save_conformal_result(calibrated, name="oven", run_id=run_id, conformal_id="oven-1")
         other = store.save_robustness_result(report, conformal_id=key)
         assert store.load_conformal_result(key).to_dict() == calibrated.to_dict()
         assert store.load_conformal_result(calibrated.fingerprint).to_dict() == calibrated.to_dict()
-        assert store.load_robustness_result(other).to_dict() == report.to_dict()
+        assert store.load_robustness_result(other) == report
         (row,) = store.list_conformal_results().to_dicts()
         assert (row["conformal_id"], row["name"], row["run_id"]) == ("oven-1", "oven", run_id)
         assert store.list_robustness_results()["conformal_id"].to_list() == ["oven-1"]

@@ -616,39 +616,6 @@ class TunedSingleEstimatorConformalResult:
 
         return conformal_metrics(self.calibrated, y_true=y_true)
 
-    def robustness(
-        self,
-        *,
-        y_true: Any,
-        X: Any | None = None,
-        predictor: Any | None = None,
-        mode: str = "clean_frozen",
-        scenarios: Sequence[Any] | None = None,
-        slice_by: Sequence[str] | None = None,
-        metadata: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
-        seed: int | None = None,
-        workspace_path: str | Path | None = None,
-        workspace_name: str = "",
-        workspace_robustness_id: str | None = None,
-        workspace_metadata: Mapping[str, Any] | None = None,
-    ) -> Any:
-        """Compute a robustness report from the calibrated prediction result."""
-
-        return self.calibrated.robustness(
-            y_true=y_true,
-            X=X,
-            predictor=predictor,
-            mode=mode,
-            scenarios=scenarios,
-            slice_by=slice_by,
-            metadata=metadata,
-            seed=seed,
-            workspace_path=workspace_path,
-            workspace_name=workspace_name,
-            workspace_robustness_id=workspace_robustness_id,
-            workspace_metadata=workspace_metadata,
-        )
-
 
 def tune_single_estimator(
     pipeline: Any,

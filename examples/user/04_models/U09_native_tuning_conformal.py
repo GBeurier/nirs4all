@@ -11,8 +11,6 @@ Run the native ``run(tuning=...)`` subset end to end:
 * reload the persisted artifacts and apply the calibrator to new point predictions.
 * show the standalone typed ``ConformalCalibrationData`` helper used by
   forms/bindings/Studio payload builders.
-* compute, persist, publish, and reload an audit-only robustness report for the
-  calibrated prediction cohort.
 
 This example uses small in-memory arrays so it is fast enough for CI. The same
 syntax applies to real NIR arrays once the calibration cohort and prediction
@@ -121,25 +119,6 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
             y_pred=[13.0, 14.0],
             prediction_sample_ids=["pred-003", "pred-004"],
         )
-        robustness_report = replayed_prediction.robustness(
-            y_true=[13.2, 13.7],
-            scenarios=[
-                nirs4all.RobustnessScenarioSpec(kind="observed"),
-                nirs4all.RobustnessScenarioSpec(kind="prediction_bias", severity=0.1),
-                nirs4all.RobustnessScenarioSpec(kind="prediction_noise", severity=0.05),
-            ],
-            metadata={"batch": ["external-a", "external-b"]},
-            slice_by=["batch"],
-            seed=7,
-            workspace_path=workspace,
-            workspace_robustness_id="u09-robustness",
-            workspace_name="U09 robustness audit",
-            workspace_metadata={"example": "U09_native_tuning_conformal"},
-        )
-        robustness_artifacts = workspace / "u09-robustness-artifacts"
-        robustness_report.save_artifacts(robustness_artifacts)
-        restored_robustness = nirs4all.load_workspace_robustness_report(workspace, "u09-robustness")
-        restored_robustness_bundle = nirs4all.RobustnessReport.load_artifacts(robustness_artifacts)
         typed_direct_calibration = nirs4all.calibrate(
             calibration_data=nirs4all.ConformalCalibrationData(
                 y_true=y_cal,
@@ -160,8 +139,6 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
         print(f"  tuning fingerprint: {restored_tuning.fingerprint}")
         print(f"  conformal fingerprint: {restored_conformal.fingerprint}")
         print(f"  80% interval lower bounds: {replayed_prediction.interval(0.8).lower.tolist()}")
-        print(f"  robustness fingerprint: {restored_robustness.fingerprint}")
-        print(f"  robustness scenarios: {[row['scenario_label'] for row in robustness_report.summary_rows()]}")
         print(f"  typed helper fingerprint: {typed_direct_calibration.fingerprint}")
 
         return {
@@ -170,10 +147,6 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
             "restored_tuning": restored_tuning,
             "restored_conformal": restored_conformal,
             "replayed_prediction": replayed_prediction,
-            "robustness_report": robustness_report,
-            "restored_robustness": restored_robustness,
-            "restored_robustness_bundle": restored_robustness_bundle,
-            "robustness_artifacts": robustness_artifacts,
             "typed_direct_calibration": typed_direct_calibration,
         }
     finally:

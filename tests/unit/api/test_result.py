@@ -1247,8 +1247,6 @@ class TestResultIntegration:
             assert loaded.sample_indices is None
         else:
             np.testing.assert_array_equal(loaded.sample_indices, [7, 2, 4])
-        report = nirs4all.robustness_from_workspace_prediction(tmp_path, key, y_true=[1.0, 2.0, 4.0])
-        assert report.metadata["sample_ids"] == expected
 
     @pytest.mark.parametrize("wrong", [["a"], ["b", "a"], ["a", ""]])
     def test_workspace_prediction_rejects_bad_labels_before_creation(self, tmp_path, wrong):

@@ -104,16 +104,6 @@ class TestCLISubcommandHelp:
         exit_code = invoke_cli(["keyword-registry", "--help"])
         assert exit_code == 0
 
-    def test_robustness_report_help(self):
-        """Test that 'robustness-report --help' exits cleanly."""
-        exit_code = invoke_cli(["robustness-report", "--help"])
-        assert exit_code == 0
-
-    def test_robustness_summary_schema_help(self):
-        """Test that 'robustness-summary-schema --help' exits cleanly."""
-        exit_code = invoke_cli(["robustness-summary-schema", "--help"])
-        assert exit_code == 0
-
     def test_tuning_summary_schema_help(self):
         """Test that 'tuning-summary-schema --help' exits cleanly."""
         exit_code = invoke_cli(["tuning-summary-schema", "--help"])
@@ -576,38 +566,6 @@ class TestCLIKeywordRegistry:
         assert json.loads(output.read_text(encoding="utf-8")) == words
 
 
-class TestCLIRobustnessSummarySchema:
-    """Test robustness summary schema export."""
-
-    def test_robustness_summary_schema_outputs_json(self, capsys):
-        """CLI exports the robustness summary JSON Schema."""
-        exit_code = invoke_cli(["robustness-summary-schema", "--compact"])
-        payload = json.loads(capsys.readouterr().out)
-
-        assert exit_code == 0
-        assert payload["$id"] == "https://nirs4all.org/schemas/robustness-summary/v1"
-        assert payload["properties"]["format"]["const"] == "nirs4all.robustness.summary"
-        guarantee_schema = payload["properties"]["conformal_guarantee_status"]
-        assert guarantee_schema["type"] == ["object", "null"]
-        assert guarantee_schema["properties"]["effective_engine"] == {"type": "string"}
-        assert guarantee_schema["properties"]["coverage"] == {"type": "array", "items": {"type": "number"}}
-
-    def test_robustness_summary_schema_writes_output_file(self, tmp_path, capsys):
-        """CLI can write the schema artifact for CI or Studio generation."""
-        output = tmp_path / "artifacts" / "robustness-summary.schema.json"
-
-        exit_code = invoke_cli(["robustness-summary-schema", "--output", str(output)])
-        stdout = capsys.readouterr().out
-        payload = json.loads(output.read_text(encoding="utf-8"))
-
-        assert exit_code == 0
-        assert stdout == ""
-        assert payload["$id"] == "https://nirs4all.org/schemas/robustness-summary/v1"
-        guarantee_schema = payload["properties"]["conformal_guarantee_status"]
-        assert guarantee_schema["type"] == ["object", "null"]
-        assert guarantee_schema["properties"]["effective_engine"] == {"type": "string"}
-
-
 class TestCLITuningSummarySchema:
     """Test tuning summary schema export."""
 
@@ -635,182 +593,6 @@ class TestCLITuningSummarySchema:
         assert exit_code == 0
         assert stdout == ""
         assert payload["$id"] == "https://nirs4all.org/schemas/tuning-summary/v1"
-
-
-class TestCLIRobustnessReport:
-    """Test verified robustness report artifact publication."""
-
-    @staticmethod
-    def _write_report_json(tmp_path) -> Path:
-        import nirs4all
-
-        calibrated = nirs4all.calibrate(
-            y_true=[1.0, 2.0, 3.0, 4.0],
-            y_pred_calibration=[1.0, 2.0, 3.0, 4.0],
-            y_pred=[10.0, 20.0],
-            calibration_sample_ids=["c1", "c2", "c3", "c4"],
-            prediction_sample_ids=["p1", "p2"],
-            coverage=0.8,
-            as_predict_result=True,
-        )
-        report = nirs4all.robustness(
-            calibrated,
-            y_true=[10.0, 19.0],
-            metadata={"batch": ["b1", "b2"]},
-            slice_by=["batch"],
-            seed=7,
-        )
-        return report.save_json(tmp_path / "robustness.json")
-
-    def test_robustness_report_outputs_markdown(self, tmp_path, capsys):
-        """CLI publishes a verified report JSON as Markdown on stdout."""
-        report_json = self._write_report_json(tmp_path)
-
-        exit_code = invoke_cli(["robustness-report", str(report_json)])
-        stdout = capsys.readouterr().out
-
-        assert exit_code == 0
-        assert stdout.startswith("# NIRS4All robustness report\n")
-        assert "## Scenario summary" in stdout
-        assert "| observed | baseline | not required | 0 | 2 | 0.707106781187 | 0 | 1 | 0.5 | 0.3 | batch=b2 | 1 |" in stdout
-
-    def test_robustness_report_writes_html_file(self, tmp_path, capsys):
-        """CLI writes standalone HTML reports for CI/release artifacts."""
-        report_json = self._write_report_json(tmp_path)
-        output = tmp_path / "artifacts" / "robustness.html"
-
-        exit_code = invoke_cli(["robustness-report", str(report_json), "--format", "html", "--output", str(output)])
-        stdout = capsys.readouterr().out
-        html = output.read_text(encoding="utf-8")
-
-        assert exit_code == 0
-        assert stdout == ""
-        assert html.startswith("<!doctype html>\n")
-        assert "<h2>Scenario summary</h2>" in html
-
-    def test_robustness_report_outputs_compact_json(self, tmp_path, capsys):
-        """CLI can normalize and re-emit verified report JSON."""
-        report_json = self._write_report_json(tmp_path)
-
-        exit_code = invoke_cli(["robustness-report", str(report_json), "--format", "json", "--compact"])
-        payload = json.loads(capsys.readouterr().out)
-
-        assert exit_code == 0
-        assert payload["metadata"]["seed"] == 7
-        assert payload["fingerprint"]
-        assert payload["scenarios"][0]["scenario"]["kind"] == "observed"
-
-    def test_robustness_report_outputs_compact_summary_json(self, tmp_path, capsys):
-        """CLI emits lightweight summary JSON for CI and Studio cards."""
-        report_json = self._write_report_json(tmp_path)
-
-        exit_code = invoke_cli(["robustness-report", str(report_json), "--format", "summary", "--compact"])
-        payload = json.loads(capsys.readouterr().out)
-
-        assert exit_code == 0
-        assert payload["format"] == "nirs4all.robustness.summary"
-        assert payload["fingerprint"]
-        assert payload["summary"][0]["scenario_label"] == "observed"
-
-    def test_robustness_report_writes_parquet_directory(self, tmp_path, capsys):
-        """CLI writes tabular Parquet-directory artifacts for downstream tools."""
-        import polars as pl
-
-        report_json = self._write_report_json(tmp_path)
-        output = tmp_path / "robustness-report.parquet"
-
-        exit_code = invoke_cli(["robustness-report", str(report_json), "--format", "parquet", "--output", str(output)])
-        stdout = capsys.readouterr().out
-        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-        summary = pl.read_parquet(output / "summary.parquet")
-
-        assert exit_code == 0
-        assert stdout == ""
-        assert manifest["tables"]["summary"] == "summary.parquet"
-        assert summary["scenario_label"].to_list() == ["observed"]
-
-    def test_robustness_report_writes_artifact_directory(self, tmp_path, capsys):
-        """CLI writes a complete robustness publication bundle."""
-        report_json = self._write_report_json(tmp_path)
-        output = tmp_path / "robustness-artifacts"
-
-        exit_code = invoke_cli(["robustness-report", str(report_json), "--format", "artifacts", "--output", str(output)])
-        stdout = capsys.readouterr().out
-        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-
-        assert exit_code == 0
-        assert stdout == ""
-        assert manifest["format"] == "nirs4all.robustness.artifact-directory"
-        assert manifest["files"] == {
-            "html": "report.html",
-            "json": "report.json",
-            "markdown": "report.md",
-            "parquet": "report.parquet",
-            "summary": "summary.json",
-        }
-        assert (output / "report.json").is_file()
-        assert (output / "summary.json").is_file()
-        assert (output / "report.md").is_file()
-        assert (output / "report.html").is_file()
-        assert (output / "report.parquet" / "manifest.json").is_file()
-
-    def test_robustness_report_republishes_from_artifact_directory(self, tmp_path, capsys):
-        """CLI accepts a verified artifact directory as input."""
-        import nirs4all
-
-        report_json = self._write_report_json(tmp_path)
-        source = tmp_path / "source-artifacts"
-        report = nirs4all.RobustnessReport.load_json(report_json)
-        report.save_artifacts(source)
-
-        exit_code = invoke_cli(["robustness-report", str(source), "--format", "json", "--compact"])
-        payload = json.loads(capsys.readouterr().out)
-
-        assert exit_code == 0
-        assert payload["fingerprint"] == report.fingerprint
-
-        exit_code = invoke_cli(["robustness-report", str(source), "--format", "summary", "--compact"])
-        summary = json.loads(capsys.readouterr().out)
-
-        assert exit_code == 0
-        assert summary["fingerprint"] == report.fingerprint
-        assert summary["summary"][0]["scenario_label"] == "observed"
-
-        exit_code = invoke_cli(["robustness-report", str(source), "--format", "markdown"])
-        markdown = capsys.readouterr().out
-
-        assert exit_code == 0
-        assert markdown.startswith("# NIRS4All robustness report\n")
-        assert "## Scenario summary" in markdown
-
-    def test_robustness_report_refuses_corrupted_artifact_directory(self, tmp_path):
-        """CLI verifies artifact directories before republishing them."""
-        import nirs4all
-
-        report_json = self._write_report_json(tmp_path)
-        source = tmp_path / "source-artifacts"
-        nirs4all.RobustnessReport.load_json(report_json).save_artifacts(source)
-        (source / "report.md").write_text("corrupted", encoding="utf-8")
-
-        exit_code = invoke_cli(["robustness-report", str(source), "--format", "json"])
-
-        assert exit_code == 1
-
-    def test_robustness_report_parquet_requires_output(self, tmp_path):
-        """CLI refuses ambiguous Parquet publication without a target directory."""
-        report_json = self._write_report_json(tmp_path)
-
-        exit_code = invoke_cli(["robustness-report", str(report_json), "--format", "parquet"])
-
-        assert exit_code == 1
-
-    def test_robustness_report_artifacts_requires_output(self, tmp_path):
-        """CLI refuses ambiguous publication bundles without a target directory."""
-        report_json = self._write_report_json(tmp_path)
-
-        exit_code = invoke_cli(["robustness-report", str(report_json), "--format", "artifacts"])
-
-        assert exit_code == 1
 
 
 class TestCLIWorkspaceNativeArtifacts:
@@ -998,247 +780,32 @@ class TestCLIWorkspaceNativeArtifacts:
 
         assert exit_code == 1
 
-    def test_workspace_robustness_list_and_show_json(self, tmp_path, capsys):
-        """CLI can list and show persisted robustness reports as JSON."""
-        import polars as pl
+    def test_workspace_robustness_list_show_and_export(self, tmp_path, capsys):
+        """CLI can list, show and export a persisted robustness report."""
+        from sklearn.linear_model import Ridge
 
         import nirs4all
 
-        workspace = tmp_path / "workspace"
-        calibrated = nirs4all.calibrate(
-            y_true=[1.0, 2.0, 3.0, 4.0],
-            y_pred_calibration=[1.0, 2.0, 3.0, 4.0],
-            y_pred=[10.0, 20.0],
-            calibration_sample_ids=["c1", "c2", "c3", "c4"],
-            prediction_sample_ids=["p1", "p2"],
-            coverage=0.8,
-            as_predict_result=True,
-        )
+        workspace, X, y = tmp_path / "workspace", [[1.0, 2.0], [2.0, 0.0], [3.0, 1.0]], [1.0, 2.0, 3.5]
         report = nirs4all.robustness(
-            calibrated,
-            y_true=[10.0, 19.0],
-            metadata={"batch": ["b1", "b2"]},
-            slice_by=["batch"],
-        )
-        nirs4all.save_workspace_robustness_report(
-            workspace,
-            report,
-            robustness_id="cli-robustness",
-            name="CLI robustness",
-        )
+            Ridge().fit(X, y), {"X": X, "y": y, "metadata": {"batch": ["b1", "b2", "b2"]}}, slice_by="batch",
+            scenarios=[{"kind": "spectral_offset", "severity": 1.0}])
+        nirs4all.save_workspace_robustness_report(workspace, report, robustness_id="cli-robustness", name="CLI robustness")
 
-        capsys.readouterr()
-        assert invoke_cli(["workspace", "robustness", "list", "--workspace", str(workspace), "--json"]) == 0
-        listed = json.loads(capsys.readouterr().out)
-        assert listed[0]["robustness_id"] == "cli-robustness"
-        assert listed[0]["result_fingerprint"] == report.fingerprint
+        def command(*args):
+            capsys.readouterr()
+            assert invoke_cli(["workspace", "robustness", *args, "--workspace", str(workspace)]) == 0
+            return capsys.readouterr().out
 
-        assert invoke_cli(["workspace", "robustness", "show", "cli-robustness", "--workspace", str(workspace), "--json"]) == 0
-        shown = json.loads(capsys.readouterr().out)
-        assert shown["fingerprint"] == report.fingerprint
-        assert shown["slice_by"] == ["batch"]
-
-        assert invoke_cli(["workspace", "robustness", "export", "cli-robustness", "--workspace", str(workspace)]) == 0
-        markdown = capsys.readouterr().out
-        assert markdown.startswith("# NIRS4All robustness report\n")
-        assert "## Scenario summary" in markdown
-
-        html_output = tmp_path / "exports" / "robustness.html"
-        assert (
-            invoke_cli(
-                [
-                    "workspace",
-                    "robustness",
-                    "export",
-                    "cli-robustness",
-                    "--workspace",
-                    str(workspace),
-                    "--format",
-                    "html",
-                    "--output",
-                    str(html_output),
-                ]
-            )
-            == 0
-        )
-        assert capsys.readouterr().out == ""
-        assert "<h2>Scenario summary</h2>" in html_output.read_text(encoding="utf-8")
-
-        assert (
-            invoke_cli(
-                [
-                    "workspace",
-                    "robustness",
-                    "export",
-                    "cli-robustness",
-                    "--workspace",
-                    str(workspace),
-                    "--format",
-                    "json",
-                    "--compact",
-                ]
-            )
-            == 0
-        )
-        exported_json = json.loads(capsys.readouterr().out)
-        assert exported_json["fingerprint"] == report.fingerprint
-
-        assert (
-            invoke_cli(
-                [
-                    "workspace",
-                    "robustness",
-                    "export",
-                    "cli-robustness",
-                    "--workspace",
-                    str(workspace),
-                    "--format",
-                    "summary",
-                    "--compact",
-                ]
-            )
-            == 0
-        )
-        exported_summary = json.loads(capsys.readouterr().out)
-        assert exported_summary["fingerprint"] == report.fingerprint
-        assert exported_summary["summary"][0]["scenario_label"] == "observed"
-
-        parquet_output = tmp_path / "exports" / "robustness.parquet"
-        assert (
-            invoke_cli(
-                [
-                    "workspace",
-                    "robustness",
-                    "export",
-                    "cli-robustness",
-                    "--workspace",
-                    str(workspace),
-                    "--format",
-                    "parquet",
-                    "--output",
-                    str(parquet_output),
-                ]
-            )
-            == 0
-        )
-        assert capsys.readouterr().out == ""
-        summary = pl.read_parquet(parquet_output / "summary.parquet")
-        assert summary["scenario_label"].to_list() == ["observed"]
-
-        artifact_output = tmp_path / "exports" / "robustness-artifacts"
-        assert (
-            invoke_cli(
-                [
-                    "workspace",
-                    "robustness",
-                    "export",
-                    "cli-robustness",
-                    "--workspace",
-                    str(workspace),
-                    "--format",
-                    "artifacts",
-                    "--output",
-                    str(artifact_output),
-                ]
-            )
-            == 0
-        )
-        assert capsys.readouterr().out == ""
-        artifact_manifest = json.loads((artifact_output / "manifest.json").read_text(encoding="utf-8"))
-        assert artifact_manifest["fingerprint"] == report.fingerprint
-        assert artifact_manifest["format"] == "nirs4all.robustness.artifact-directory"
-        assert (artifact_output / "report.json").is_file()
-        assert (artifact_output / "summary.json").is_file()
-        assert (artifact_output / "report.parquet" / "manifest.json").is_file()
-
-        assert invoke_cli(["workspace", "robustness", "export", "cli-robustness", "--workspace", str(workspace), "--format", "parquet"]) == 1
-        assert invoke_cli(["workspace", "robustness", "export", "cli-robustness", "--workspace", str(workspace), "--format", "artifacts"]) == 1
-
-    def test_workspace_robustness_from_prediction_outputs_summary_and_forwards_save_flags(self, monkeypatch, tmp_path, capsys):
-        """CLI computes a report from one workspace prediction through the public helper."""
-        import nirs4all
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-        workspace = tmp_path / "workspace"
-        WorkspaceStore(workspace).close()
-        calls = []
-
-        def _fake_from_prediction(workspace_path, prediction_id, **kwargs):
-            calls.append((workspace_path, prediction_id, kwargs))
-            result = nirs4all.PredictResult(
-                y_pred=np.asarray([10.0, 20.0], dtype=float),
-                metadata={"row_metadata": [{"batch": "a"}, {"batch": "b"}]},
-                sample_indices=np.asarray(["p1", "p2"], dtype=object),
-            )
-            return nirs4all.robustness(
-                result,
-                y_true=kwargs["y_true"],
-                scenarios=kwargs["scenarios"],
-                slice_by=kwargs["slice_by"],
-                metadata=kwargs["metadata"],
-                seed=kwargs["seed"],
-            )
-
-        monkeypatch.setattr(nirs4all, "robustness_from_workspace_prediction", _fake_from_prediction)
-
-        exit_code = invoke_cli(
-            [
-                "workspace",
-                "robustness",
-                "from-prediction",
-                "--workspace",
-                str(workspace),
-                "--prediction-id",
-                "pred-001",
-                "--y-true",
-                "10.0,19.0",
-                "--scenarios-json",
-                '[{"kind":"prediction_bias","severity":0.5}]',
-                "--metadata-json",
-                '{"batch":["a","b"]}',
-                "--slice-by",
-                "batch",
-                "--seed",
-                "7",
-                "--save-to-workspace",
-                "--workspace-name",
-                "CLI audit",
-                "--workspace-robustness-id",
-                "cli-pred-audit",
-                "--workspace-metadata-json",
-                '{"source":"cli"}',
-                "--format",
-                "summary",
-                "--compact",
-            ]
-        )
-        payload = json.loads(capsys.readouterr().out)
-
-        assert exit_code == 0
-        assert payload["format"] == "nirs4all.robustness.summary"
-        assert payload["summary"][0]["scenario_label"] == "prediction_bias"
-        assert payload["summary"][0]["worst_slice_label"] == "batch=b"
-        assert calls == [
-            (
-                workspace,
-                "pred-001",
-                {
-                    "y_true": [10.0, 19.0],
-                    "scenarios": [{"kind": "prediction_bias", "severity": 0.5}],
-                    "slice_by": ["batch"],
-                    "metadata": {"batch": ["a", "b"]},
-                    "seed": 7,
-                    "save_to_workspace": True,
-                    "workspace_name": "CLI audit",
-                    "workspace_robustness_id": "cli-pred-audit",
-                    "workspace_metadata": {"source": "cli"},
-                },
-            )
-        ]
-
-
-class TestCLIWorkspaceValidation:
-    """Test workspace path validation in CLI (WS-01)."""
+        [listed] = json.loads(command("list", "--json"))
+        assert (listed["robustness_id"], listed["mode"], listed["scenario_count"]) == ("cli-robustness", "clean_frozen", 1)
+        assert json.loads(command("show", "cli-robustness", "--json")) == report
+        assert json.loads(command("export", "cli-robustness")) == report
+        table = command("export", "cli-robustness", "--format", "csv").splitlines()
+        assert table[0].startswith("scenario,target,n_samples,") and len(table) == 1 + 2 * 3
+        output = tmp_path / "exports" / "robustness.csv"
+        assert command("export", "cli-robustness", "--format", "csv", "--output", str(output)) == ""
+        assert output.read_text(encoding="utf-8").splitlines() == table
 
     def test_workspace_list_runs_nonexistent_path_exits_1(self, tmp_path):
         """Test that list-runs with nonexistent workspace exits with 1."""

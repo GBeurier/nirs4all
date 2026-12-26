@@ -7,6 +7,7 @@ import numpy as np
 import polars as pl
 import pytest
 from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
@@ -154,7 +155,7 @@ def calibrated():
 def test_linked_results_go_with_what_they_name(workspace, calibrated, scope, link):
     """The scopes and links are those of SDK 1.10.0, where they were foreign keys."""
     removed = link == "prediction_id" or scope == "run" or (scope == "dataset" and link != "run_id")
-    report = nirs4all.robustness(calibrated.to_predict_result(), y_true=[12.0, 3.5])
+    report = nirs4all.robustness(DummyRegressor().fit([[0.0]], [3.0]), ([[1.0], [2.0]], [12.0, 3.5]))
     with WorkspaceStore(workspace) as store:
         owner, other = _ids(store, "weak"), _ids(store, "corn")
         linked = store.save_conformal_result(calibrated, name="linked", **{link: owner[link]})
@@ -182,13 +183,13 @@ def test_linked_results_go_with_what_they_name(workspace, calibrated, scope, lin
             with pytest.raises(KeyError, match=reported):
                 nirs4all.load_workspace_robustness_report(workspace, reported)
         else:
-            assert store.load_robustness_result(reported).to_dict() == report.to_dict()
+            assert store.load_robustness_result(reported) == report
         # The same content is still found by its fingerprint in the results that remain.
         assert nirs4all.load_workspace_calibrated_result(workspace, calibrated.fingerprint).to_dict() == calibrated.to_dict()
 
 
 def test_a_result_names_only_what_the_workspace_has(workspace, calibrated):
-    report = nirs4all.robustness(calibrated.to_predict_result(), y_true=[12.0, 3.5])
+    report = nirs4all.robustness(DummyRegressor().fit([[0.0]], [3.0]), ([[1.0], [2.0]], [12.0, 3.5]))
     with WorkspaceStore(workspace) as store:
         for link in ("run_id", "pipeline_id", "chain_id", "prediction_id"):
             with pytest.raises(ValueError, match=f"{link}.*'nope'"):

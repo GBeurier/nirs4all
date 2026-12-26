@@ -83,16 +83,6 @@ def main():
 
     add_keyword_registry_command(subparsers)
 
-    # Add robustness report artifact publication command
-    from .commands.robustness_report import add_robustness_report_command
-
-    add_robustness_report_command(subparsers)
-
-    # Add robustness summary schema export command
-    from .commands.robustness_summary_schema import add_robustness_summary_schema_command
-
-    add_robustness_summary_schema_command(subparsers)
-
     # Add tuning summary schema export command
     from .commands.tuning_summary_schema import add_tuning_summary_schema_command
 

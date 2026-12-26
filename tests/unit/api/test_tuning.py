@@ -2180,9 +2180,6 @@ def test_public_tune_single_estimator_can_return_integrated_conformal_result() -
     np.testing.assert_allclose(result.calibrated.interval(0.8).lower, [0.8, 1.8])
     np.testing.assert_allclose(result.interval(0.8).lower, [0.8, 1.8])
     assert result.metrics([1.0, 2.0])[0.8].observed_coverage == pytest.approx(1.0)
-    report = result.robustness(y_true=[1.0, 2.0])
-    assert report.mode == "clean_frozen"
-    assert report.scenarios[0].metrics.n_samples == 2
 
 
 def test_public_tune_single_estimator_final_calibration_uses_projected_winner_not_score_data() -> None:
@@ -2263,9 +2260,6 @@ def test_public_tune_single_estimator_can_proxy_rich_calibrated_result() -> None
     assert result.conformal_guarantee_status["status"] == "active"
     np.testing.assert_allclose(result.interval(0.8).upper, [1.2, 2.2])
     assert result.metrics([1.0, 2.0])[0.8].n_samples == 2
-    report = result.robustness(y_true=[1.0, 2.0])
-    assert report.mode == "clean_frozen"
-    assert report.scenarios[0].metrics.n_samples == 2
 
 
 def test_public_tune_single_estimator_accepts_typed_calibration_helper() -> None:

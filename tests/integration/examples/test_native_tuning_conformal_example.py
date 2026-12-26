@@ -14,18 +14,15 @@ import nirs4all
 
 
 def _assert_native_history(
-    path: Path, output: dict[str, Any], *, conformal_id: str, robustness_id: str,
+    path: Path, output: dict[str, Any], *, conformal_id: str,
 ) -> None:
     tuning = output["result"].run.tuning_result
     calibration = output["restored_conformal"]
-    robustness = output["robustness_report"]
     expected = (
         ("tuning", output["result"].run.tuning_id, tuning, nirs4all.load_workspace_tuning_result,
          {"tuning_fingerprint": tuning.tuning.fingerprint, "score_scope": "original_objective"}),
         ("conformal", conformal_id, calibration, nirs4all.load_workspace_calibrated_result,
          {"artifact_fingerprint": calibration.artifact.fingerprint}),
-        ("robustness", robustness_id, robustness, nirs4all.load_workspace_robustness_report,
-         {"mode": robustness.mode, "scenario_count": len(robustness.scenarios)}),
     )
     assert not (path / "store.sqlite").exists()
     with open_workspace(path) as workspace:
@@ -62,17 +59,6 @@ def test_u09_native_tuning_conformal_example_roundtrips_workspace(tmp_path: Path
     assert output["replayed_prediction"].conformal_guarantee_status is not None
     assert output["replayed_prediction"].conformal_guarantee_status["status"] == "active"
     np.testing.assert_array_equal(output["replayed_prediction"].sample_indices, ["pred-003", "pred-004"])
-    assert isinstance(output["robustness_report"], nirs4all.RobustnessReport)
-    assert output["restored_robustness"].to_dict() == output["robustness_report"].to_dict()
-    assert output["restored_robustness_bundle"].to_dict() == output["robustness_report"].to_dict()
-    assert [row["scenario_label"] for row in output["robustness_report"].summary_rows()] == [
-        "observed",
-        "prediction_bias",
-        "prediction_noise",
-    ]
-    assert output["robustness_report"].summary_artifact()["format"] == "nirs4all.robustness.summary"
-    assert output["robustness_artifacts"].joinpath("manifest.json").is_file()
-    assert output["robustness_artifacts"].joinpath("summary.json").is_file()
     assert output["typed_direct_calibration"].artifact.predictor_fingerprint == "u09-typed-direct"
     assert output["typed_direct_calibration"].artifact.calibration_cohort.sample_ids == (
         "cal-001",
@@ -81,7 +67,7 @@ def test_u09_native_tuning_conformal_example_roundtrips_workspace(tmp_path: Path
         "cal-004",
     )
     assert output["typed_direct_calibration"].sample_ids == ("typed-pred-001",)
-    _assert_native_history(tmp_path / "workspace", output, conformal_id="u09-conformal", robustness_id="u09-robustness")
+    _assert_native_history(tmp_path / "workspace", output, conformal_id="u09-conformal")
 
 
 def test_u10_native_pls_conformal_robustness_example_roundtrips_workspace(tmp_path: Path) -> None:
@@ -101,15 +87,6 @@ def test_u10_native_pls_conformal_robustness_example_roundtrips_workspace(tmp_pa
     assert output["restored_conformal"].fingerprint == output["result"].calibrated.metadata["calibrated_result_fingerprint"]
     assert output["replayed_prediction"].conformal_guarantee_status["status"] == "active"
     np.testing.assert_array_equal(output["replayed_prediction"].sample_indices, ["pls-pred-003", "pls-pred-004"])
-    assert isinstance(output["robustness_report"], nirs4all.RobustnessReport)
-    assert output["restored_robustness"].to_dict() == output["robustness_report"].to_dict()
-    assert output["restored_robustness_bundle"].to_dict() == output["robustness_report"].to_dict()
-    assert [row["scenario_label"] for row in output["robustness_report"].summary_rows()] == [
-        "observed",
-        "prediction_bias",
-        "prediction_noise",
-    ]
-    assert output["robustness_report"].summary_artifact()["format"] == "nirs4all.robustness.summary"
-    assert output["robustness_artifacts"].joinpath("manifest.json").is_file()
-    assert output["robustness_artifacts"].joinpath("summary.json").is_file()
-    _assert_native_history(tmp_path / "pls-workspace", output, conformal_id="u10-pls-conformal", robustness_id="u10-pls-robustness")
+    assert output["restored_robustness"] == output["robustness_report"]
+    assert nirs4all.robustness_rows(output["robustness_report"])["scenario"].unique().tolist() == ["unchanged", "spectral_offset:0.1", "spectral_noise:0.05"]
+    _assert_native_history(tmp_path / "pls-workspace", output, conformal_id="u10-pls-conformal")

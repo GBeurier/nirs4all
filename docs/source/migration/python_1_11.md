@@ -52,6 +52,37 @@ and compare the scores. Six points need care:
   `standardnormalvariate__with_std` becomes `snv__with_std`. `set_params(axis=...)` and `set_params(copy=...)` are refused.
   For a 3-D array, `SavitzkyGolay` needs `X.reshape(-1, X.shape[-1])`.
 
+### Robustness reports
+
+`nirs4all.robustness` now takes the model and the labelled rows, and changes the spectra itself:
+
+```python
+report = nirs4all.robustness(
+    "model.n4a",
+    {"X": X_new, "y": y_new, "sample_ids": names, "metadata": {"site": sites}},
+    scenarios=[{"kind": "spectral_offset", "severity": 0.01}, {"kind": "spectral_noise", "severity": 0.02}],
+    slice_by="site",
+)
+nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
+```
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `prediction.robustness(y_true=y, X=X, predictor_bundle="model.n4a", metadata=...)` | `robustness("model.n4a", {"X": X, "y": y, "metadata": ...})` |
+| `robustness(prediction, y_true=y, predictor=model, X=X)` | `robustness(model, (X, y))` |
+| `RobustnessScenarioSpec(kind="spectral_scale", severity=0.03)` | `{"kind": "spectral_scale", "severity": 0.03}` |
+| `seed=7` | `"seed": 7` in the scenario |
+| the `observed` scenario | `report["reference"]`, always present |
+| a prediction that holds intervals | `calibration={"data": (X_cal, y_cal), "coverages": [0.9]}`, or the calibration inside the `.n4a` file |
+| `report.save_artifacts(...)`, `to_markdown()`, `save_html()`, `save_parquet()` | `robustness_rows(report)`, then the methods of pandas; `json.dump(report, file)` for the full report |
+| `robustness(..., workspace_path="ws", workspace_robustness_id="a")` | `save_workspace_robustness_report("ws", report, robustness_id="a")` |
+| `robustness_from_workspace_prediction(..., y_true=y)` | the same without `y_true`: the workspace has the measured values |
+
+Two severities have another meaning. For `spectral_noise` it is a part of the standard deviation of each spectrum, and
+was an absolute value: divide by that standard deviation. A positive `spectral_shift` moves to higher columns: change
+its sign. `prediction_noise` and `prediction_bias` are removed, because they changed the predictions and not the
+spectra. Reports saved in a workspace by 1.10 are not read: make them again.
+
 ### Synthetic spectra
 
 `nirs4all.generate` and `nirs4all.synthesis` are removed, without a replacement in 1.11. To keep a generated dataset,

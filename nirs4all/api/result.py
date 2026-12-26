@@ -37,7 +37,6 @@ from nirs4all.workspace._fields import strict_json_mapping as _strict_json_mappi
 if TYPE_CHECKING:
     from nirs4all_io import Dataset
 
-    from nirs4all.api.robustness import RobustnessReport
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.dagml.host_workspace import LiveRefit
     from nirs4all.pipeline.dagml.identity import IdentityMap
@@ -3971,44 +3970,6 @@ class PredictResult:
         except KeyError as exc:
             available = ", ".join(str(value) for value in self.interval_coverages)
             raise KeyError(f"coverage {cov} was not materialized; available coverages: {available}") from exc
-
-    def robustness(
-        self,
-        *,
-        y_true: Any,
-        X: Any | None = None,
-        predictor: Any | None = None,
-        predictor_bundle: str | Path | None = None,
-        mode: str = "clean_frozen",
-        scenarios: Sequence[Any] | None = None,
-        slice_by: Sequence[str] | None = None,
-        metadata: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
-        seed: int | None = None,
-        workspace_path: str | Path | None = None,
-        workspace_name: str = "",
-        workspace_robustness_id: str | None = None,
-        workspace_metadata: Mapping[str, Any] | None = None,
-    ) -> RobustnessReport:
-        """Compute an audit-only robustness report for these predictions."""
-
-        from nirs4all.api.robustness import RobustnessMode, robustness
-
-        return robustness(
-            self,
-            y_true=y_true,
-            X=X,
-            predictor=predictor,
-            predictor_bundle=predictor_bundle,
-            mode=cast(RobustnessMode, mode),
-            scenarios=scenarios,
-            slice_by=slice_by,
-            metadata=metadata,
-            seed=seed,
-            workspace_path=workspace_path,
-            workspace_name=workspace_name,
-            workspace_robustness_id=workspace_robustness_id,
-            workspace_metadata=workspace_metadata,
-        )
 
     def __len__(self) -> int:
         """Return number of predictions."""

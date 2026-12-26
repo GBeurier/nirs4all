@@ -507,16 +507,13 @@ def workspace_robustness_show(args):
     from nirs4all import load_workspace_robustness_report
 
     report = load_workspace_robustness_report(Path(args.workspace), args.id)
-    payload = report.to_dict()
     if args.json:
-        _print_json(payload)
+        _print_json(report)
         return
     logger.info(f"Robustness report: {args.id}")
-    logger.info(f"  Mode: {report.mode}")
-    logger.info(f"  Scenarios: {len(report.scenarios)}")
-    logger.info(f"  Slice keys: {list(report.slice_by)}")
-    logger.info(f"  Audit-only: {report.metadata.get('audit_only')}")
-    logger.info(f"  Result fingerprint: {report.fingerprint}")
+    logger.info(f"  Mode: {report['mode']}")
+    logger.info(f"  Scenarios: {len(report['scenarios'])}")
+    logger.info(f"  Slice keys: {report['slice_by']}")
 
 
 def workspace_robustness_export(args):
@@ -524,96 +521,16 @@ def workspace_robustness_export(args):
 
     from nirs4all import load_workspace_robustness_report
 
-    report = load_workspace_robustness_report(Path(args.workspace), args.id)
-
-    output_format = str(args.format)
-    if output_format == "json":
-        payload = report.to_json(indent=None if args.compact else args.indent)
-        _write_history_json(payload, args.output)
-        return
-
-    if output_format == "summary":
-        payload = report.to_summary_json(indent=None if args.compact else args.indent)
-        if args.output is None:
-            print(payload, end="")
-            return
-        report.save_summary(args.output)
-        return
-
-    if output_format == "markdown":
-        payload = report.to_markdown()
-        if args.output is None:
-            print(payload, end="")
-            return
-        report.save_markdown(args.output)
-        return
-
-    if output_format == "html":
-        payload = report.to_html()
-        if args.output is None:
-            print(payload, end="")
-            return
-        report.save_html(args.output)
-        return
-
-    if output_format == "artifacts":
-        if args.output is None:
-            raise ValueError("--output is required when --format=artifacts")
-        report.save_artifacts(args.output)
-        return
-
-    if args.output is None:
-        raise ValueError("--output is required when --format=parquet")
-    report.save_parquet(args.output)
+    _write_robustness_report(load_workspace_robustness_report(Path(args.workspace), args.id), args)
 
 
-def _write_robustness_report_cli_output(report, args) -> None:
-    """Write a robustness report in the CLI's shared export formats."""
+def _write_robustness_report(report, args) -> None:
+    if args.format == "csv":
+        from nirs4all import robustness_rows
 
-    output_format = str(args.format)
-    if output_format == "json":
-        payload = report.to_json(indent=None if args.compact else args.indent)
-        if args.output is None:
-            print(payload, end="")
-            return
-        target = Path(args.output)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(payload, encoding="utf-8")
-        return
-
-    if output_format == "summary":
-        payload = report.to_summary_json(indent=None if args.compact else args.indent)
-        if args.output is None:
-            print(payload, end="")
-            return
-        report.save_summary(args.output)
-        return
-
-    if output_format == "markdown":
-        payload = report.to_markdown()
-        if args.output is None:
-            print(payload, end="")
-            return
-        report.save_markdown(args.output)
-        return
-
-    if output_format == "html":
-        payload = report.to_html()
-        if args.output is None:
-            print(payload, end="")
-            return
-        report.save_html(args.output)
-        return
-
-    if output_format == "artifacts":
-        if args.output is None:
-            raise ValueError("--output is required when --format=artifacts")
-        report.save_artifacts(args.output)
-        return
-
-    if args.output is None:
-        raise ValueError("--output is required when --format=parquet")
-    report.save_parquet(args.output)
+        _write_history_json(robustness_rows(report).to_csv(index=False), args.output)
+    else:
+        _write_history_json(json.dumps(report, indent=args.indent, sort_keys=True) + "\n", args.output)
 
 
 def workspace_robustness_from_prediction(args):
@@ -622,32 +539,28 @@ def workspace_robustness_from_prediction(args):
     import nirs4all
 
     workspace_path = Path(args.workspace)
-    y_true = _parse_csv_floats(args.y_true, name="--y-true") if args.y_true is not None else _parse_json_cli_value(args.y_true_json, name="--y-true-json")
     scenarios = None
     if args.scenarios_json is not None:
         scenarios = _parse_json_cli_value(args.scenarios_json, name="--scenarios-json")
         if not isinstance(scenarios, list):
             raise ValueError("--scenarios-json must decode to a JSON array")
-    metadata = None
-    if args.metadata_json is not None:
-        metadata = _parse_json_cli_value(args.metadata_json, name="--metadata-json")
-        if not isinstance(metadata, (dict, list)):
-            raise ValueError("--metadata-json must decode to a JSON object or array")
     workspace_metadata = None
     if args.workspace_metadata_json is not None:
         workspace_metadata = _parse_json_cli_value(args.workspace_metadata_json, name="--workspace-metadata-json")
         if not isinstance(workspace_metadata, dict):
             raise ValueError("--workspace-metadata-json must decode to a JSON object")
-    slice_by = None if args.slice_by is None else _parse_csv_strings(args.slice_by, name="--slice-by")
+    slice_by = () if args.slice_by is None else _parse_csv_strings(args.slice_by, name="--slice-by")
 
     with _workspace_access_errors(workspace_path):
         report = nirs4all.robustness_from_workspace_prediction(
-            workspace_path, args.prediction_id, y_true=y_true, scenarios=scenarios, slice_by=slice_by,
-            metadata=metadata, seed=args.seed, save_to_workspace=args.save_to_workspace,
-            workspace_name=args.workspace_name, workspace_robustness_id=args.workspace_robustness_id,
-            workspace_metadata=workspace_metadata,
+            workspace_path, args.prediction_id, scenarios=scenarios or (), slice_by=slice_by, trust_host_state=args.trust_host_state,
         )
-    _write_robustness_report_cli_output(report, args)
+        if args.save_to_workspace:
+            nirs4all.save_workspace_robustness_report(
+                workspace_path, report, name=args.workspace_name, robustness_id=args.workspace_robustness_id,
+                metadata=workspace_metadata, prediction_id=args.prediction_id,
+            )
+    _write_robustness_report(report, args)
 
 
 def _prediction_robustness_evidence_payload(
@@ -890,21 +803,15 @@ def add_workspace_commands(subparsers):
     robustness_show_parser = robustness_subparsers.add_parser("show", help="Show one persisted robustness report by id or fingerprint")
     robustness_show_parser.add_argument("id", type=str, help="Robustness report id or result fingerprint")
     robustness_show_parser.add_argument("--workspace", type=str, default="workspace", help="Workspace root directory (default: workspace)")
-    robustness_show_parser.add_argument("--json", action="store_true", help="Emit the verified RobustnessReport JSON")
+    robustness_show_parser.add_argument("--json", action="store_true", help="Emit the verified report")
     robustness_show_parser.set_defaults(func=workspace_robustness_show)
 
     robustness_export_parser = robustness_subparsers.add_parser("export", help="Export one persisted robustness report by id or fingerprint")
     robustness_export_parser.add_argument("id", type=str, help="Robustness report id or result fingerprint")
     robustness_export_parser.add_argument("--workspace", type=str, default="workspace", help="Workspace root directory (default: workspace)")
-    robustness_export_parser.add_argument(
-        "--format",
-        choices=("json", "summary", "markdown", "html", "parquet", "artifacts"),
-        default="markdown",
-        help="Output artifact format (default: markdown)",
-    )
-    robustness_export_parser.add_argument("--output", "-o", help="Write the artifact to this file or directory instead of stdout")
-    robustness_export_parser.add_argument("--indent", type=int, default=2, help="JSON indentation when --format=json/summary and not compact (default: 2)")
-    robustness_export_parser.add_argument("--compact", action="store_true", help="Emit compact JSON when --format=json")
+    robustness_export_parser.add_argument("--format", choices=("json", "csv"), default="json", help="The report, or its table of scenarios and slices (default: json)")
+    robustness_export_parser.add_argument("--output", "-o", help="Write to this file instead of stdout")
+    robustness_export_parser.add_argument("--indent", type=int, default=2, help="JSON indentation (default: 2)")
     robustness_export_parser.set_defaults(func=workspace_robustness_export)
 
     robustness_from_prediction_parser = robustness_subparsers.add_parser(
@@ -913,26 +820,16 @@ def add_workspace_commands(subparsers):
     )
     robustness_from_prediction_parser.add_argument("--workspace", type=str, default="workspace", help="Workspace root directory (default: workspace)")
     robustness_from_prediction_parser.add_argument("--prediction-id", required=True, type=str, help="Prediction id to load from the workspace")
-    y_true_group = robustness_from_prediction_parser.add_mutually_exclusive_group(required=True)
-    y_true_group.add_argument("--y-true", type=str, help="Comma-separated observed target values, e.g. '1.2,1.5'")
-    y_true_group.add_argument("--y-true-json", type=str, help="Observed target values as JSON, e.g. '[1.2, 1.5]'")
+    robustness_from_prediction_parser.add_argument("--trust-host-state", action="store_true", help="Allow this command to load the final model of the run, which executes Python code")
     robustness_from_prediction_parser.add_argument("--scenarios-json", type=str, help="Robustness scenarios as a JSON array")
     robustness_from_prediction_parser.add_argument("--slice-by", type=str, help="Comma-separated metadata keys used for slices")
-    robustness_from_prediction_parser.add_argument("--metadata-json", type=str, help="Row metadata as a JSON object of arrays or JSON array of objects")
-    robustness_from_prediction_parser.add_argument("--seed", type=int, help="Non-negative robustness scenario seed")
     robustness_from_prediction_parser.add_argument("--save-to-workspace", action="store_true", help="Persist the generated report back to the same workspace")
     robustness_from_prediction_parser.add_argument("--workspace-name", type=str, default="", help="Name used when --save-to-workspace is set")
     robustness_from_prediction_parser.add_argument("--workspace-robustness-id", type=str, help="Robustness id used when --save-to-workspace is set")
     robustness_from_prediction_parser.add_argument("--workspace-metadata-json", type=str, help="Workspace report metadata as a JSON object")
-    robustness_from_prediction_parser.add_argument(
-        "--format",
-        choices=("json", "summary", "markdown", "html", "parquet", "artifacts"),
-        default="markdown",
-        help="Output artifact format (default: markdown)",
-    )
-    robustness_from_prediction_parser.add_argument("--output", "-o", help="Write the artifact to this file or directory instead of stdout")
-    robustness_from_prediction_parser.add_argument("--indent", type=int, default=2, help="JSON indentation when --format=json/summary and not compact (default: 2)")
-    robustness_from_prediction_parser.add_argument("--compact", action="store_true", help="Emit compact JSON when --format=json")
+    robustness_from_prediction_parser.add_argument("--format", choices=("json", "csv"), default="json", help="The report, or its table of scenarios and slices (default: json)")
+    robustness_from_prediction_parser.add_argument("--output", "-o", help="Write to this file instead of stdout")
+    robustness_from_prediction_parser.add_argument("--indent", type=int, default=2, help="JSON indentation (default: 2)")
     robustness_from_prediction_parser.set_defaults(func=workspace_robustness_from_prediction)
 
     robustness_evidence_parser = robustness_subparsers.add_parser("evidence", help="Inspect prediction-level spectral/OOD replay evidence")

@@ -10,13 +10,12 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 from uuid import uuid4
 
 from ._fields import canonical_optional_id, strict_json_mapping
 
 if TYPE_CHECKING:
-    from nirs4all.api.robustness import RobustnessReport
     from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
     from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
 
@@ -89,12 +88,12 @@ def read_result(path: str | Path, kind: Literal["conformal"], key: str) -> Calib
 
 
 @overload
-def read_result(path: str | Path, kind: Literal["robustness"], key: str, *, pin: dict[str, Any] | None = None) -> RobustnessReport: ...
+def read_result(path: str | Path, kind: Literal["robustness"], key: str, *, pin: dict[str, Any] | None = None) -> dict[str, Any]: ...
 
 
 def read_result(
     path: str | Path, kind: ResultKind, key: str, *, pin: dict[str, Any] | None = None,
-) -> TuningResult | CalibratedRunResult | RobustnessReport:
+) -> TuningResult | CalibratedRunResult | dict[str, Any]:
     """Verify a result by exact ID or by fingerprint in revision order."""
     from nirs4all_core import native_workspace
 
@@ -160,7 +159,7 @@ def _decode_result(kind: ResultKind, record: dict[str, Any], *, expected_fingerp
     return document
 
 
-def _verify_result(kind: ResultKind, document: dict[str, Any]) -> TuningResult | CalibratedRunResult | RobustnessReport:
+def _verify_result(kind: ResultKind, document: dict[str, Any]) -> TuningResult | CalibratedRunResult | dict[str, Any]:
     payload = document["result"]
     provenance = document["provenance"]
     if kind == "tuning":
@@ -181,13 +180,11 @@ def _verify_result(kind: ResultKind, document: dict[str, Any]) -> TuningResult |
             raise ValueError("workspace conformal artifact fingerprint mismatch")
         return calibrated
 
-    from nirs4all.api.robustness import RobustnessReport
+    from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 
-    report = RobustnessReport.from_dict(payload)
-    if provenance.get("mode") != report.mode:
-        raise ValueError("workspace robustness report mode mismatch")
-    if provenance.get("scenario_count") != len(report.scenarios):
-        raise ValueError("workspace robustness report scenario count mismatch")
+    report = cast(dict[str, Any], payload["report"])
+    if tcv1_sha256(report) != payload["fingerprint"]:
+        raise ValueError("the workspace robustness report was changed after it was saved")
     return report
 
 
@@ -259,9 +256,9 @@ def _result_row(kind: ResultKind, key: str, document: dict[str, Any]) -> dict[st
         row.update(
             prediction_id=labels.get("prediction_id"),
             conformal_id=labels.get("conformal_id"),
-            mode=payload["mode"],
-            scenario_count=len(payload["scenarios"]),
-            slice_by=json.dumps(payload["slice_by"]),
-            report_json=_compact_result_json(payload),
+            mode=payload["report"]["mode"],
+            scenario_count=len(payload["report"]["scenarios"]),
+            slice_by=json.dumps(payload["report"]["slice_by"]),
+            report_json=_compact_result_json(payload["report"]),
         )
     return row

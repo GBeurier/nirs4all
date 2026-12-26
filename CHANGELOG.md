@@ -1354,6 +1354,41 @@ refused now get a message that says what to write instead.
   its module, such as `KFold` or `SNV`. Its message names the step. A `_comment` beside
   `class` stays valid.
 
+### Robustness reports
+
+- **`nirs4all.robustness(...)` has a new form, and Nirs4all Core computes it.**
+  Give the model and labelled rows: `robustness(model, data, scenarios=...)`.
+  The model is a run result, a `.n4a` file, a chain ID, a fitted estimator or
+  a result of `nirs4all_core.run_pipeline`. The rows are `(X, y)`, a dictionary
+  with `X`, `y`, `sample_ids` and `metadata`, or a dataset with a `selector`.
+  The report is a dictionary, and `nirs4all.robustness_rows(report)` gives its
+  scenarios and slices as a table that pandas writes in any format. The
+  [migration page](docs/source/migration/python_1_11.md#robustness-reports)
+  gives the old and new calls.
+- **Two modes fit again.** `mode="matched_recalibration"` calibrates again on
+  rows that have the same change, so that the intervals keep their coverage.
+  `mode="structural_refit"` trains the recipe of a `run_pipeline` result again
+  on training rows that have the same change. Before, both names were
+  reserved and refused.
+- **The changes of the spectra come from `n4m`.** `spectral_offset`,
+  `spectral_slope`, `spectral_scale`, `spectral_shift` and `spectral_noise`
+  stay, and `{"operator": {...}}` takes any augmentation of `n4m`.
+  - *What moves.* The severity of `spectral_noise` is now a part of the
+    standard deviation of each spectrum. It was an absolute value, so 0.02 was
+    weak on some datasets and strong on others. A positive `spectral_shift`
+    moves the spectrum to higher columns. It moved it to lower ones.
+  - *What stops.* `prediction_noise` and `prediction_bias` are refused. They
+    added a number to the predictions: the change of the RMSE followed from
+    that number alone and said nothing about the model.
+- Classifiers have a report too, with the accuracy and the other metrics of
+  classes. Before, they were refused.
+- Intervals are measured with the calibration given to `calibration=`, or with
+  the one inside the `.n4a` file. For a fixed model on changed spectra their
+  promise is marked `invalidated`.
+- The commands `nirs4all robustness-report` and `nirs4all
+  robustness-summary-schema` are removed. `nirs4all workspace robustness
+  export` writes `json` or `csv`.
+
 ### Calibration and prediction
 
 - `nirs4all.predict` gives the names of the classes, in `y_pred` and `class_names`, for a model
