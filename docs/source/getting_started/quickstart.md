@@ -1,173 +1,106 @@
 # Quickstart
 
-Get up and running with NIRS4ALL in 5 minutes. This guide walks you through your first complete pipeline.
+Train a calibration model on spectra, read its errors, save it and predict new spectra. Install nirs4all first: see
+{doc}`installation`.
 
-## Prerequisites
+The data are the files `sample_data/regression` of the
+[examples folder](https://github.com/GBeurier/nirs4all/tree/main/examples): 191 spectra with a measured value, of which
+60 are test rows. Run the script in this folder, or give the path of your own data.
 
-- NIRS4ALL installed (see {doc}`installation`)
-- Python 3.11+
-
-## Your First Pipeline
-
-### Step 1: Import Libraries
+## The script
 
 ```python
 import nirs4all
-from sklearn.preprocessing import MinMaxScaler
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
+from sklearn.model_selection import KFold
+
+pipeline = [
+    roles.SNV(),                                                  # Correct the scatter of each spectrum
+    roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1),  # First derivative
+    KFold(n_splits=5, shuffle=True, random_state=1),              # Five folds to measure the error
+    PLSRegression(n_components=10),                               # The model
+]
+
+result = nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1)
+
+print(f"Cross-validation: RMSE {result.cv_best_score:.2f}")
+print(f"Test rows: RMSE {result.best_rmse:.2f}, R2 {result.best_r2:.2f}")
+
+result.export("model.n4a")
 ```
 
-### Step 2: Define a Pipeline
+It prints:
 
-A pipeline is a list of processing steps:
+```text
+Cross-validation: RMSE 13.77
+Test rows: RMSE 11.64, R2 0.65
+```
+
+The example `examples/user/01_getting_started/U01_hello_world.py` runs the same recipe.
+
+## What the run does
+
+1. It cuts the training rows into five parts. Five times, it learns the steps and the model on four parts and predicts
+   the fifth. `cv_best_score` is the error of these predictions.
+2. It trains the final model on all the training rows.
+3. The final model predicts the test rows. `best_rmse` and `best_r2` are measured on them. Without test rows, they are
+   `nan`: use `cv_best_score`.
+
+`random_state` makes the result the same at each run. A splitter that draws rows needs one too, as `KFold` above.
+
+## Compare several recipes
+
+Write the choices in the recipe. The run tries each one on the same folds:
 
 ```python
 pipeline = [
-    MinMaxScaler(),                              # Scale features to [0, 1]
-    {"y_processing": MinMaxScaler()},            # Scale targets
-    ShuffleSplit(n_splits=3, test_size=0.25),    # 3-fold cross-validation
-    {"model": PLSRegression(n_components=10)}    # PLS model
+    {"_or_": [roles.SNV(), roles.MSC(), None]},                  # Three corrections. None means no correction
+    roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1),
+    KFold(n_splits=5, shuffle=True, random_state=1),
+    {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},  # 5, 10 and 15 components
 ]
+result = nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1)
+
+for row in result.top(3):
+    print(row["model_name"], row["params"]["n_components"], row["preprocessings"], round(row["val_score"], 2))
 ```
 
-### Step 3: Run the Pipeline
+`top` gives one row for each recipe, the best cross-validation error first. A row is a dictionary:
 
-Use `nirs4all.run()` to train with one function call:
+| Key | Content |
+| --- | --- |
+| `model_name`, `preprocessings`, `params` | The model, the steps before it, and its parameters |
+| `val_score`, `test_score`, `train_score` | The scores with the metric of `row["metric"]` |
+| `scores` | All the metrics: `row["scores"]["val"]["r2"]` |
+| `fold_id` | `avg` for the predictions of all the folds together, `fold0` for one fold, `final` for the final model |
+| `sample_ids`, `y_true`, `y_pred` | The predictions |
 
+`result.best` is the row of the final model.
+
+## Predict new spectra
+
+<!-- docs-test: skip, reads a file of the examples folder -->
 ```python
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset="sample_data/regression.yaml",   # Path to a dataset file or a data folder
-    name="MyFirstPipeline",
-    verbose=1
-)
+import numpy as np
+
+X_new = np.loadtxt("sample_data/regression/Xval.csv.gz", delimiter=";")  # one row for each sample
+prediction = nirs4all.predict("model.n4a", X_new)
+print(prediction.to_dataframe().head())
 ```
 
-### Step 4: View Results
+Give the raw spectra: the file holds the fitted steps too. An array has no names of bands, so a warning asks you to check
+that its columns are those of the training. A file with a header line is read by the names of its bands.
 
-```python
-# Check overall performance
-print(f"Best RMSE: {result.best_rmse:.4f}")
-print(f"Best R²: {result.best_r2:.4f}")
-print(f"Number of predictions: {result.num_predictions}")
+## Use your own files
 
-# Best rows, scored by cross-validation
-for pred in result.top(n=3):
-    print(f"  {pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
-```
+`run` takes a folder with the files `Xcal.csv`, `Ycal.csv`, `Xval.csv` and `Yval.csv`, a YAML file that describes your
+files, or two arrays `(X, y)`. By default, a file has `;` between the columns, a decimal point and a header line. See
+{doc}`/user_guide/data/loading_data`.
 
-### Step 4b: Understand Prediction Entries
+## Next steps
 
-`top()` returns one row per fold, per fold average and per final model, so one
-model can fill several rows. Add `fold_id="avg"` to get one row per model
-configuration. Each row is a dictionary:
-
-```python
-# Get the best prediction
-best = result.best
-
-# Core identification
-print(f"Model: {best['model_name']}")
-print(f"Dataset: {best['dataset']}")
-print(f"Fold: {best['fold_id']}")
-print(f"Preprocessing: {best.get('preprocessings', 'none')}")
-
-# Scores by partition (primary metric, always available)
-print(f"Primary metric: {best['metric']}")
-print(f"Train: {best['train_score']:.6f}")
-print(f"Val: {best['val_score']:.6f}")
-print(f"Test: {best['test_score']:.6f}")
-
-# Other metrics of the validation
-row = result.top(n=1)[0]
-print(f"RMSE: {row['scores']['val']['rmse']:.4f}")
-print(f"R²: {row['scores']['val']['r2']:.4f}")
-```
-
-**Key fields in each prediction entry:**
-
-| Field | Description |
-|-------|-------------|
-| `model_name` | Name of the model (e.g., "PLSRegression") |
-| `dataset` | Dataset name |
-| `fold_id` | `fold0`, `fold1`…, `avg` or `w_avg` for the fold averages, `final` for the model fitted on all training samples |
-| `preprocessings` | Preprocessing steps applied |
-| `metric` | Primary metric name (e.g., 'rmse') |
-| `train_score`, `val_score`, `test_score` | Scores by partition (primary metric) |
-| `scores` | All metrics by partition, for example `scores['test']['r2']` |
-| `n_samples`, `n_features` | Data shape info |
-| `task_type` | 'regression' or 'classification' |
-
-### Step 5: Export for Production
-
-```python
-# Export the best model for later use
-result.export("my_model.n4a")
-```
-
-## Complete Example
-
-Here's the complete code you can copy and run:
-
-```python
-"""My first NIRS4ALL pipeline."""
-
-import nirs4all
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
-
-# Sample files of the examples folder (or use your own dataset path)
-dataset = "sample_data/regression.yaml"
-
-# Run pipeline
-result = nirs4all.run(
-    pipeline=[
-        MinMaxScaler(),                              # Scale features
-        {"y_processing": MinMaxScaler()},            # Scale targets
-        ShuffleSplit(n_splits=3, test_size=0.25),    # Cross-validation
-        {"model": PLSRegression(n_components=10)}    # Model
-    ],
-    dataset=dataset,
-    name="MyFirstPipeline",
-    verbose=1
-)
-
-# View results
-print(f"\n📊 Results:")
-print(f"   Best RMSE: {result.best_rmse:.4f}")
-print(f"   Best R²: {result.best_r2:.4f}")
-print(f"   Total predictions: {result.num_predictions}")
-
-# Best rows with detailed metrics
-print("\n🏆 Top 3 rows:")
-for i, pred in enumerate(result.top(n=3), 1):
-    print(f"   {i}. {pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
-
-# Explore the best prediction entry
-print("\n📦 Best prediction details:")
-best = result.best
-print(f"   Model: {best['model_name']}")
-print(f"   Dataset: {best['dataset']}")
-print(f"   Fold: {best['fold_id']}")
-print(f"   Metric: {best['metric']}")
-
-# Access partition-specific scores (primary metric)
-print(f"   Train: {best['train_score']:.6f}")
-print(f"   Val: {best['val_score']:.6f}")
-print(f"   Test: {best['test_score']:.6f}")
-
-# Export best model
-result.export("my_model.n4a")
-print("\n✅ Model exported to my_model.n4a")
-```
-
-## What's Next?
-
-Now that you've run your first pipeline, continue with:
-
-- {doc}`tutorial` — Progressive tutorial: add preprocessing, generators, branching, stacking, and export (20 minutes)
-- {doc}`/concepts/index` — Understand the key concepts behind nirs4all
-- {doc}`/reference/pipeline_keywords` — All pipeline keywords at a glance
-- {doc}`/examples/index` — 60+ working examples organized by topic
+- {doc}`tutorial`: preprocessing, comparisons, stacks and saved models, step by step
+- {doc}`/concepts/index`: how pipelines, folds and results work
+- {doc}`/reference/pipeline_keywords`: all the words of a recipe
+- {doc}`/examples/index`: the examples by topic
