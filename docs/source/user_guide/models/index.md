@@ -5,6 +5,7 @@
 
 training
 hyperparameter_tuning
+warm_start
 calibration_and_robustness
 aom_models
 deep_learning
@@ -15,6 +16,7 @@ tabpfn_nirs
 | --- | --- |
 | {doc}`training` | Train models with cross-validation, and compare them |
 | {doc}`hyperparameter_tuning` | Search the parameters of a model |
+| {doc}`warm_start` | Start the final network from the weights of a fold |
 | {doc}`calibration_and_robustness` | Prediction intervals with a known coverage, and errors when the spectra change |
 | {doc}`aom_models` | Learn the preprocessing with the calibration: AOM-PLS, AOM-Ridge and chains of operators |
 | {doc}`deep_learning` | PyTorch, TensorFlow and JAX models |

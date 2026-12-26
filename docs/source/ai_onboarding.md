@@ -364,6 +364,7 @@ result = nirs4all.run(pipeline, dataset)
 | `result.cv_best_score` | Best validation score before refit |
 | `result.final_score` | Final refit test score |
 | `result.num_predictions` | Number of prediction rows |
+| `result.artifacts_path` | Folder of the workspace |
 | `result.warnings`, `result.notices` | What went wrong, and what Core set for you |
 | `result.predictions` | Full prediction store |
 

@@ -78,7 +78,8 @@ of the whole recipe.
 | `result.get("best_rmse")` and other uses of a result as a mapping | The attribute: `result.best_rmse`. A row such as `result.best` is still a mapping |
 | `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
-| `result.artifacts_path`, `execution_lane`, `to_rt_result()`, `detach()` | Removed. `workspace_path` is the folder that you chose |
+| `result.artifacts_path` | The same name. It is the folder of the workspace |
+| `result.execution_lane`, `to_rt_result()`, `detach()` | Removed |
 | `result.validate(nan_threshold=...)`, `check_nan_metrics`, `check_empty` | `result.validate()`. It has the option `raise_on_failure` only |
 | `feature_lineage`, `get_feature_lineage`, `explanation_level`, the `relation_...` manifests | `row["steps"]` lists the steps of a model. The other records have no replacement |
 | `top(3, group_by="branch_name")` gave a mapping | It gives one list, with up to three rows for each branch, and `row["rank"]` in its branch. Group it by `row["branch_name"]` |

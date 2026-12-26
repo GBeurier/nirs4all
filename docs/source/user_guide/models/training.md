@@ -531,6 +531,26 @@ SNV and MinMaxScaler learn their parameters from the training rows of each fit. 
 {doc}`execution order <../../concepts/pipelines>` for learned transforms
 used to design a split.
 
+## Long Runs
+
+```python
+def show(task):
+    print(f"{task['folds_done']}/{task['folds_total']}")
+
+result = nirs4all.run(
+    pipeline,
+    dataset,
+    n_jobs=4,                      # four folds at the same time
+    checkpoint="forest.checkpoint",  # keep each finished fold in this file
+    progress=show,                 # call this function after each task
+    random_state=1,
+)
+```
+
+`n_jobs` does not change the scores. After a stop or a crash, the same call with the same file takes the finished folds
+from it and trains the others. Another recipe, seed or dataset needs another file: the run refuses the old one and says
+what differs. An error that `progress` raises stops the run.
+
 ## Complete Example
 
 ```python
@@ -591,7 +611,8 @@ print("\n✅ Best model exported to best_model.n4a")
 
 - {doc}`/reference/pipeline_syntax` - Complete pipeline syntax
 - {doc}`/reference/metrics` - Available evaluation metrics
-- {doc}`/user_guide/models/hyperparameter_tuning` - Automated tuning with Optuna
+- {doc}`/user_guide/models/hyperparameter_tuning` - Search the parameters of a model
+- {doc}`warm_start` - Start the final network from the weights of a fold
 
 ```{seealso}
 **Related Examples:**
