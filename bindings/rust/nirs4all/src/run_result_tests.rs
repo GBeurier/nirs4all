@@ -273,6 +273,10 @@ fn the_steps_of_a_row_show_what_is_parallel() {
             json!([sides(json!([snv, ridge]), json!([msc, ridge])), {"merge": "predictions"}, ridge]),
             "[snv>ridge | msc>ridge]",
         ),
+        (
+            json!([sides(json!([snv, ridge]), json!([msc, ridge])), {"merge": "predictions", "include_original": true}, ridge]),
+            "[snv>ridge | msc>ridge | passthrough]",
+        ),
     ] {
         let record = run(dsl.clone(), &data());
         let query = json!({"name": "query"});

@@ -55,8 +55,15 @@ impl<'a> Chains<'a, '_> {
             let sources = edges.map(|edge| &edge.source.node_id).collect::<Vec<_>>();
             match port.kind {
                 PortKind::Target => {}
-                // The columns of the dataset.
-                PortKind::Data if sources.is_empty() => sides.push(Vec::new()),
+                // The columns of the dataset. The last model of a stack reads them only on demand.
+                PortKind::Data
+                    if sources.is_empty()
+                        && (node.operator.is_none()
+                            || node.metadata.get("stacking_original_features")
+                                == Some(&true.into())) =>
+                {
+                    sides.push(Vec::new())
+                }
                 _ => sides.extend(sources.into_iter().map(|source| self.through(source))),
             }
         }
