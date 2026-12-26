@@ -1,5 +1,11 @@
 # nirs4all 0.12.0
 
+- A pipeline can use the models of R packages, as `r:mixOmics::pls`, `r:pls::plsr`,
+  `r:ranger::ranger`, or a function of your package that returns a `nirs4all_controller()`. Core
+  keeps the folds, the selection and the scores, and calls your R for each fit. The recipe can
+  also name operators of Python, with the path of the Python in `NIRS4ALL_HOST_PYTHON`. The same
+  recipe runs from Python, Octave, Node.js and Rust with the path of `Rscript` in
+  `NIRS4ALL_HOST_R`. See `nirs4all_host()`.
 - `nirs4all_calibrate_predictions()` and `nirs4all_apply_calibration()` give conformal
   intervals, or sets of classes, from the held-out predictions of any model. Repeated scans
   of a sample give one score, `unit` names a larger independent unit such as a plot, and
