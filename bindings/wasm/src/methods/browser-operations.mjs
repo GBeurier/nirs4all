@@ -2,6 +2,7 @@ import { ownerCoordinates } from '../n4m-role-spectra.js';
 import { nameFormerDefaults, roleEnvelope } from '../n4m-roles.js';
 import { wireOutputs, n4mProcedureOutputsJson } from './n4m_procedure_chart.mjs';
 import { analysis } from './browser-analysis.mjs';
+import { transferOperations } from './browser-transfer.mjs';
 
 export const parseExact = (text) =>
   JSON.parse(text, (_, value, context) =>
@@ -214,6 +215,7 @@ export function bindOperations(methods, native, options, inspectState) {
       model.destroy();
       contexts.get(model).destroy();
     },
+    ...transferOperations(methods),
     analysis: (operation, x) => analysis(methods, options.explainedModel, parseExact(operation), x),
   };
   return (name, ...args) => ops[name](...args);

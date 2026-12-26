@@ -7,23 +7,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dag_ml_core::{NumericMatrix, PortablePredictorPackage};
-use n4m::explain::{linear_shap, model_agnostic_shap, ShapBaseline, ShapMethod, ShapOptions};
+use n4m::explain::{
+    affine_form, background_rows, default_group_width, groups_by_source, linear_shap,
+    model_agnostic_shap, AffineForm, ShapBaseline, ShapMethod, ShapOptions, AFFINE_TOLERANCE,
+};
 use n4m::{Context, Matrix, MatrixRef};
 use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 use super::dsl_sources::{Columns, NewRows};
 use super::{read_rows, FittedPipeline};
 use crate::methods::{n4m_controller_id, N4mRole};
 
-/// Columns of a group when the user gives no group and a method cannot take each column.
-const GROUP_WIDTH: usize = 20;
 /// Methods enumerates every coalition of at most this many groups.
 const EXACT_GROUPS: usize = 16;
-/// Relative difference that an affine pipeline can have with its own coefficients.
-const AFFINE_TOLERANCE: f64 = 1e-6;
 /// What stands for a missing cell in Methods, which takes finite numbers. With the rows of the
 /// background, Methods only moves cells, so the model gets the missing cell back.
 const MISSING: f64 = f64::MAX;
@@ -38,6 +36,24 @@ enum Method {
     Permutation,
     Kernel,
     Exact,
+    /// The coefficients of a local ridge model on random masks of the groups.
+    Lime,
+    /// The change of the prediction when one group is absent.
+    Occlusion,
+}
+
+impl Method {
+    /// The method of Methods that asks for predictions; none for `linear`.
+    fn sampled(self) -> Option<ShapMethod> {
+        match self {
+            Self::Auto | Self::Permutation => Some(ShapMethod::Permutation),
+            Self::Linear => None,
+            Self::Kernel => Some(ShapMethod::Kernel),
+            Self::Exact => Some(ShapMethod::Exact),
+            Self::Lime => Some(ShapMethod::Lime),
+            Self::Occlusion => Some(ShapMethod::Occlusion),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
@@ -78,6 +94,8 @@ struct Options {
     n_background: usize,
     n_permutations: i64,
     n_coalitions: i64,
+    lime_kernel_width: f64,
+    lime_ridge: f64,
     seed: u64,
     group_width: Option<usize>,
     /// Ranges of columns, the end excluded. Each column outside is a group of its own.
@@ -95,8 +113,10 @@ impl Default for Options {
             sample_indices: None,
             background_indices: None,
             n_background: 100,
-            n_permutations: 10,
+            n_permutations: ShapOptions::default().n_permutations,
             n_coalitions: 0,
+            lime_kernel_width: ShapOptions::default().lime_kernel_width,
+            lime_ridge: ShapOptions::default().lime_ridge,
             seed: dag_ml_core::DEFAULT_ROOT_SEED,
             group_width: None,
             group_ranges: None,
@@ -204,6 +224,34 @@ impl Model<'_> {
     }
 }
 
+/// The predictions that Methods asks for, with the reason of a refusal in `refused`: the
+/// errors of Methods have a kind of their own.
+fn answers<'a, 'm>(
+    model: &'a mut Model<'m>,
+    metadata: &'a Map<String, Value>,
+    refused: &'a mut Option<String>,
+) -> impl FnMut(&Matrix) -> Result<Matrix, n4m::Error> + use<'a, 'm> {
+    |batch| {
+        let cell = |cell: &f64| if *cell == MISSING { f64::NAN } else { *cell };
+        let rows = NumericMatrix {
+            values: batch.data.iter().map(cell).collect(),
+            rows: batch.rows,
+            cols: batch.cols,
+        };
+        let predicted = model.predict(rows, metadata);
+        predicted
+            .map(|predicted| predicted.values)
+            .map_err(|message| {
+                *refused = Some(message.clone());
+                n4m::Error {
+                    kind: n4m::ErrorKind::Unknown,
+                    status: -1,
+                    message,
+                }
+            })
+    }
+}
+
 /// One group of columns, all of them side by side.
 struct Group {
     start: usize,
@@ -212,21 +260,23 @@ struct Group {
 }
 
 /// Groups of `width` columns that never join two sources.
-fn fixed(width: usize, starts: &[usize], columns: usize) -> Vec<Group> {
-    let mut groups = Vec::new();
-    for (at, first) in starts.iter().enumerate() {
-        let last = starts.get(at + 1).copied().unwrap_or(columns);
-        for start in (*first..last).step_by(width) {
-            let end = (start + width).min(last);
-            let source = if width == 1 {
-                "per_feature"
-            } else {
-                "fixed_width"
-            };
-            groups.push(Group { start, end, source });
-        }
-    }
-    groups
+fn fixed(
+    context: &Context,
+    width: usize,
+    starts: &[usize],
+    columns: usize,
+) -> Result<Vec<Group>, String> {
+    let (codes, count) = groups_by_source(context, columns, width, starts).map_err(native)?;
+    let source = match width {
+        1 => "per_feature",
+        _ => "fixed_width",
+    };
+    let group = |code: i64| Group {
+        start: codes.partition_point(|own| *own < code),
+        end: codes.partition_point(|own| *own <= code),
+        source,
+    };
+    Ok((0..count as i64).map(group).collect())
 }
 
 fn ranges(ranges: &[(usize, usize)], columns: usize) -> Result<Vec<Group>, String> {
@@ -258,16 +308,6 @@ fn ranges(ranges: &[(usize, usize)], columns: usize) -> Result<Vec<Group>, Strin
     }));
     groups.sort_by_key(|group| group.start);
     Ok(groups)
-}
-
-/// `count` of `rows`, drawn without replacement with the seed, in the order of the data.
-fn draw(rows: &[usize], count: usize, seed: u64) -> Vec<usize> {
-    let key = |row: &usize| Sha256::digest(format!("{seed}:{row}"));
-    let mut drawn = rows.to_vec();
-    drawn.sort_by_cached_key(key);
-    drawn.truncate(count);
-    drawn.sort_unstable();
-    drawn
 }
 
 fn checked_rows(name: &str, rows: Option<&Vec<usize>>, count: usize) -> Result<Vec<usize>, String> {
@@ -327,94 +367,6 @@ struct Attributed {
     prediction: Matrix,
 }
 
-/// The coefficients, the constant and the mean row of the background.
-type AffineForm = (Matrix, Vec<f64>, Vec<f64>);
-
-/// The coefficients `B` and the constant `c` of a pipeline that predicts `x B + c`, from
-/// its own predictions: one of the mean row, then one for each column moved inside or
-/// near the range of the data. None when the rows do not follow them.
-fn affine_form(
-    model: &mut Model<'_>,
-    x: &[Vec<f64>],
-    background: &[Vec<f64>],
-    metadata: &Map<String, Value>,
-) -> Result<Option<AffineForm>, String> {
-    let columns = x[0].len();
-    let count = background.len() as f64;
-    let mean = |column: usize| background.iter().map(|row| row[column]).sum::<f64>() / count;
-    let center = (0..columns).map(mean).collect::<Vec<_>>();
-    let known = || x.iter().chain(background);
-    let step = |column: usize| {
-        let far = |best: f64, row: &Vec<f64>| {
-            let distance = row[column] - center[column];
-            if distance.abs() > best.abs() {
-                distance
-            } else {
-                best
-            }
-        };
-        match known().fold(0.0, far) {
-            0.0 => center[column].abs().max(1.0),
-            distance => distance,
-        }
-    };
-    let at_center = model
-        .predict(numbers(std::slice::from_ref(&center)), metadata)?
-        .values;
-    let outputs = at_center.cols;
-    let mut coefficients = Matrix {
-        data: Vec::with_capacity(columns * outputs),
-        rows: columns,
-        cols: outputs,
-    };
-    let every = (0..columns).collect::<Vec<_>>();
-    for batch in every.chunks(ShapOptions::default().max_batch_rows) {
-        let moved = |column: &usize| {
-            let mut row = center.clone();
-            row[*column] += step(*column);
-            row
-        };
-        let probes = batch.iter().map(moved).collect::<Vec<_>>();
-        let steps = batch
-            .iter()
-            .zip(&probes)
-            .map(|(column, row)| row[*column] - center[*column]);
-        let steps = steps.collect::<Vec<_>>();
-        let predicted = model.predict(numbers(&probes), metadata)?.values;
-        for (row, step) in predicted.data.chunks(outputs).zip(steps) {
-            let slopes = row
-                .iter()
-                .zip(&at_center.data)
-                .map(|(value, base)| (value - base) / step);
-            coefficients.data.extend(slopes);
-        }
-    }
-    let line = |row: &[f64], output: usize| {
-        let terms = row.iter().zip(&center).enumerate();
-        let terms = terms.map(|(column, (value, mean))| {
-            (value - mean) * coefficients.data[column * outputs + output]
-        });
-        at_center.data[output] + terms.sum::<f64>()
-    };
-    let rows = known().cloned().collect::<Vec<_>>();
-    let predicted = model.predict(numbers(&rows), metadata)?.values;
-    for output in 0..outputs {
-        let values = predicted.data.iter().skip(output).step_by(outputs);
-        let scale = values
-            .clone()
-            .fold(1.0, |scale: f64, value| scale.max(value.abs()));
-        let follows = |(row, value): (&Vec<f64>, &f64)| {
-            (line(row, output) - value).abs() <= AFFINE_TOLERANCE * scale
-        };
-        if !known().zip(values).all(follows) {
-            return Ok(None);
-        }
-    }
-    let zero = vec![0.0; columns];
-    let constant = (0..outputs).map(|output| line(&zero, output)).collect();
-    Ok(Some((coefficients, constant, center)))
-}
-
 fn native(error: n4m::Error) -> String {
     error.message
 }
@@ -453,7 +405,9 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             "`n_background` and `n_permutations` start at 1, and `n_coalitions` at 0".into(),
         );
     }
-    let background = draw(&population, options.n_background, options.seed);
+    let context = Context::new().map_err(native)?;
+    let background = background_rows(&context, &population, options.n_background, options.seed)
+        .map_err(native)?;
     if background.len() == 1 && !matches!(options.baseline, Baseline::Interpolate) {
         warnings
             .push("the background is 1 row, so each value is a difference with this row".into());
@@ -493,12 +447,20 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     if missing {
         not_affine.get_or_insert_with(|| "some cells have no value".into());
     }
-    let mut affine = Vec::new();
+    let mut affine: Option<AffineForm> = None;
     if matches!(options.method, Method::Auto | Method::Linear) && not_affine.is_none() {
-        let form = affine_form(&mut model, &pick(&explained), &background_x, &parts[0].0)?;
-        affine.extend(form);
+        let mut refused = None;
+        let form = affine_form(
+            &context,
+            table(&pick(&explained), columns).as_ref(),
+            table(&background_x, columns).as_ref(),
+            AFFINE_TOLERANCE,
+            ShapOptions::default().max_batch_rows,
+            answers(&mut model, &parts[0].0, &mut refused),
+        );
+        affine = form.map_err(|error| refused.unwrap_or(error.message))?;
     }
-    if options.method == Method::Linear && affine.is_empty() {
+    if options.method == Method::Linear && affine.is_none() {
         let reason = not_affine
             .unwrap_or_else(|| "its predictions do not follow a line on these rows".into());
         return Err(format!(
@@ -506,7 +468,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         ));
     }
     let method = match options.method {
-        Method::Auto if !affine.is_empty() => Method::Linear,
+        Method::Auto if affine.is_some() => Method::Linear,
         Method::Auto => Method::Permutation,
         method => method,
     };
@@ -521,22 +483,16 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let groups = match (&options.group_width, &options.group_ranges) {
         (Some(_), Some(_)) => return Err("give `group_width` or `group_ranges`, not both".into()),
         (Some(0), None) => return Err("`group_width` starts at 1".into()),
-        (Some(width), None) => fixed(*width, starts, columns),
+        (Some(width), None) => fixed(&context, *width, starts, columns)?,
         (None, Some(given)) => ranges(given, columns)?,
         (None, None) => {
-            let width = match method {
-                Method::Linear => 1,
-                Method::Exact if columns > EXACT_GROUPS => columns.div_ceil(EXACT_GROUPS),
-                Method::Exact => 1,
-                _ if columns > GROUP_WIDTH => GROUP_WIDTH,
-                _ => 1,
-            };
+            let width = default_group_width(&context, method.sampled(), columns).map_err(native)?;
             if width > 1 {
                 warnings.push(format!(
                     "the {columns} columns are explained by groups of {width}; set `group_width` or `group_ranges` for other groups"
                 ));
             }
-            fixed(width, starts, columns)
+            fixed(&context, width, starts, columns)?
         }
     };
     if method == Method::Exact && groups.len() > EXACT_GROUPS {
@@ -551,7 +507,6 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     }
     let grouped = (groups.len() < columns).then_some((codes.as_slice(), groups.len()));
 
-    let context = Context::new().map_err(native)?;
     let shown = model.predict(numbers(&pick(&explained[..1])), &parts[0].0)?;
     let outputs = shown.values.cols;
     if shown.classes {
@@ -569,13 +524,13 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             .map(|at| x[explained[*at]].clone())
             .collect::<Vec<_>>();
         let own = table(&own, columns);
-        let answer = if let Some((coefficients, constant, center)) = affine.first() {
+        let answer = if let Some(form) = &affine {
             let answer = linear_shap(
                 &context,
                 own.as_ref(),
-                coefficients.as_ref(),
-                center,
-                Some(constant),
+                form.coefficients.as_ref(),
+                &form.reference,
+                Some(&form.intercept),
                 grouped,
             );
             let answer = answer.map_err(native)?;
@@ -690,7 +645,8 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         .runtime;
     let (major, minor, patch) = identity.abi_version;
     let complete = method == Method::Kernel && enumerates(options.n_coalitions, groups.len());
-    let exact = complete || matches!(method, Method::Linear | Method::Exact);
+    let exact = complete || matches!(method, Method::Linear | Method::Exact | Method::Occlusion);
+    let additive = !matches!(method, Method::Lime | Method::Occlusion);
     let mut settings = BTreeMap::from([
         (
             "baseline",
@@ -706,9 +662,15 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     ]);
     match method {
         Method::Permutation => settings.insert("n_permutations", json!(options.n_permutations)),
-        Method::Kernel => settings.insert("n_coalitions", json!(options.n_coalitions)),
+        Method::Kernel | Method::Lime => {
+            settings.insert("n_coalitions", json!(options.n_coalitions))
+        }
         _ => None,
     };
+    if method == Method::Lime {
+        settings.insert("lime_kernel_width", json!(options.lime_kernel_width));
+        settings.insert("lime_ridge", json!(options.lime_ridge));
+    }
     if let Some(width) = groups
         .iter()
         .filter(|group| group.source == "fixed_width")
@@ -726,7 +688,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         "kind": kind,
         "engine": {"name": "nirs4all-methods", "version": identity.version, "abi": format!("{major}.{minor}.{patch}")},
         "exactness": if exact { "exact" } else { "sampled" },
-        "additive": true,
+        "additive": additive,
         "group_aggregation": match (grouped.is_some(), method) {
             (false, _) => "none",
             (_, Method::Linear) => "sum_of_feature_values",
@@ -744,7 +706,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         "std_error": errors.as_deref().map(nested),
         "expected_value": flat(&expected),
         "prediction": flat(&prediction),
-        "additivity_max_abs_error": gap,
+        "additivity_max_abs_error": additive.then_some(gap),
         "settings": settings,
         "summary": {"output_index": output, "mean_abs": summary(f64::abs), "mean_signed": summary(|value| value)},
         "warnings": warnings,
@@ -791,10 +753,13 @@ fn sampled(
     options: &Options,
     outputs: usize,
 ) -> Result<Attributed, String> {
-    let (method, kind) = match method {
-        Method::Exact => (ShapMethod::Exact, "exact_shap"),
-        Method::Kernel => (ShapMethod::Kernel, "kernel_shap"),
-        _ => (ShapMethod::Permutation, "permutation_shap"),
+    let method = method.sampled().unwrap_or_default();
+    let kind = match method {
+        ShapMethod::Exact => "exact_shap",
+        ShapMethod::Kernel => "kernel_shap",
+        ShapMethod::Permutation => "permutation_shap",
+        ShapMethod::Lime => "lime",
+        ShapMethod::Occlusion => "occlusion",
     };
     let baseline = match options.baseline {
         Baseline::Background => ShapBaseline::Background,
@@ -807,6 +772,8 @@ fn sampled(
         n_outputs: outputs,
         n_permutations: options.n_permutations,
         n_coalitions: options.n_coalitions,
+        lime_kernel_width: options.lime_kernel_width,
+        lime_ridge: options.lime_ridge,
         seed: options.seed,
         ..ShapOptions::default()
     };
@@ -824,7 +791,6 @@ fn sampled(
         Baseline::Interpolate => empty,
         _ => background.as_ref(),
     };
-    // The session of Methods carries an error of its own kind.
     let mut refused = None;
     let answer = model_agnostic_shap(
         context,
@@ -832,25 +798,7 @@ fn sampled(
         background,
         grouping,
         settings,
-        |batch| {
-            let cell = |cell: &f64| if *cell == MISSING { f64::NAN } else { *cell };
-            let rows = NumericMatrix {
-                values: batch.data.iter().map(cell).collect(),
-                rows: batch.rows,
-                cols: batch.cols,
-            };
-            model
-                .predict(rows, metadata)
-                .map(|predicted| predicted.values)
-                .map_err(|message| {
-                    refused = Some(message.clone());
-                    n4m::Error {
-                        kind: n4m::ErrorKind::Unknown,
-                        status: -1,
-                        message,
-                    }
-                })
-        },
+        answers(model, metadata, &mut refused),
     );
     let answer = answer.map_err(|error| refused.unwrap_or(error.message))?;
     Ok(Attributed {

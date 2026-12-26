@@ -64,6 +64,9 @@ pub(crate) fn execute_ranked_training(
     store
         .bind_rows(&provider.run_relations())
         .map_err(|error| error.to_string())?;
+    if top_k == 1 {
+        store.fit_once(training_request, &projection);
+    }
     if let Some(shown) = &provider.shown {
         store.show(shown);
     }
@@ -124,7 +127,10 @@ pub(crate) fn execute_ranked_training(
     let (mut outcome, ranked) = trained?;
     // The controllers know only after the run which fits had no row of their own.
     let warnings = store.warnings().map_err(|error| error.to_string())?;
-    if !warnings.is_empty() {
+    let of_fold = store.fold_models().map_err(|error| error.to_string())?;
+    if !warnings.is_empty() || of_fold.is_some() {
+        let of_fold = of_fold.map(|found| (crate::methods::FINAL_MODEL_OF_FOLD.into(), found));
+        outcome.diagnostics.extend(of_fold);
         outcome.warnings.extend(warnings);
         outcome.warnings.sort();
         outcome.outcome_fingerprint = outcome

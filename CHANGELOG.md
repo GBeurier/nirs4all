@@ -2,6 +2,16 @@
 
 ## [0.11.0] - Unreleased
 
+- A run of one pipeline with one holdout fold, whose final model learns from the training rows of the
+  fold, fits its model once: the model of the fold is the final model. This holds when both fits read
+  the same rows, parameters and seed, and `run.final_model_of_fold` of the manifest names the fold and
+  the models. A model that uses the seed of its fit has a second fit, as before.
+- `score_data` of a request, in Python, JavaScript and MATLAB, is a dataset with the rows that score
+  the trials of `tuning`, and `test_data` is one with test rows. IO joins them to the dataset.
+- The steps of a host receive wavelengths and wavenumbers in nm. IO converts the units of an axis and
+  edits the rows and the target of a dataset record.
+- An explanation can use `lime` and `occlusion`, with `lime_kernel_width` and `lime_ridge`, in every
+  language. Before, a recipe had the SHAP methods only.
 - Each model that a recipe writes has a final model and a test score: models one after the other,
   in the branches of a branch without a merge, or in each source. They are the `other_refits` of a
   run. The variants of a choice have one for the best variant, or for the `top_k` best pipelines.

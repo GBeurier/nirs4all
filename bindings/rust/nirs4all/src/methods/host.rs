@@ -131,7 +131,7 @@ pub struct HostRows<'a> {
     pub groups: Option<Vec<i64>>,
     pub sample_weight: Option<Vec<f64>>,
     pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
-    /// Unit and position of each column.
+    /// Unit and position of each column. Wavelengths and wavenumbers are in nm.
     pub axis: Option<(String, Vec<f64>)>,
     /// What the columns of `x` are, in every call with rows, for an operator with the
     /// capability `reads_sources` and for a source that is not a row of numbers.

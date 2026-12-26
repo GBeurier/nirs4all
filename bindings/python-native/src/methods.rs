@@ -2922,8 +2922,12 @@ fn fill_matrices(
         .and_then(serde_json::Value::as_array_mut)
         .into_iter()
         .flatten();
+    let records = datasets.filter_map(serde_json::Value::as_object_mut);
+    let records = records.flat_map(|item| item.iter_mut());
+    let records =
+        records.filter(|(name, _)| ["dataset", "score_data", "test_data"].contains(&name.as_str()));
     let sources =
-        datasets.filter_map(|item| item.pointer_mut("/dataset/dataset/sources")?.as_array_mut());
+        records.filter_map(|(_, record)| record.pointer_mut("/dataset/sources")?.as_array_mut());
     for source in sources.flatten() {
         let array = &source["array"];
         let Some(number) = array["values"]["matrix"].as_u64() else {

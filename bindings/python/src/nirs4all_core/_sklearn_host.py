@@ -179,8 +179,9 @@ class SklearnHost:
                 y = y.astype(int) if classifies else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
                 known = {}
-                if getattr(fitted, "_requires_wavelengths", False) and (nm := _wavelengths(rows["axis"])) is not None:
-                    known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
+                unit, positions = rows["axis"] or (None, None)
+                if unit == "nm" and getattr(fitted, "_requires_wavelengths", False):
+                    known["wavelengths"] = fitted._wavelengths = np.asarray(positions, dtype=float)  # `transform` reads them from the object, also in a later session.
                 # Core sends the rows that watch a training to an operator with `watched_training`.
                 watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
                 given = {**weight, **known, **masks, **watch, **_named(fitted, action, rows)}
@@ -489,17 +490,6 @@ def _is_stateless(found: Any) -> bool:
         return not get_tags(found() if isinstance(found, type) else found).requires_fit
     except Exception:  # noqa: BLE001 A class with a required parameter, or without tags, says nothing.
         return False
-
-
-def _wavelengths(axis: tuple[str, list[float]] | None) -> Any:
-    """The positions of the columns in nm, when the spectra have an axis."""
-    import numpy as np
-
-    if axis is None:
-        return None
-    unit, values = axis
-    positions = np.asarray(values, dtype=float)
-    return {"nm": lambda: positions, "um": lambda: positions * 1e3, "cm-1": lambda: 1e7 / positions}.get(unit, lambda: None)()
 
 
 def _defaults(cls: type) -> dict[str, Any]:

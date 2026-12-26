@@ -1270,6 +1270,67 @@ fn the_final_fit_starts_from_the_fitted_model_of_a_fold() {
     }
 }
 
+/// With one holdout fold, the final model reads the rows of the fold: the model of the fold is
+/// the final one, also with the same copies. A model that uses its seed, and a final model with
+/// other rows or parameters, have a fit of their own.
+#[test]
+fn the_model_of_the_only_fold_is_the_final_model() {
+    let mut data = data();
+    for fold in data["fold_ids"].as_array_mut().unwrap() {
+        *fold = Value::Null;
+    }
+    let ids = &data["dataset"]["sample_ids"].as_array().unwrap()[..12];
+    let folds = |scope: &str| {
+        let fold = json!({"fold_id": "fold0", "train_sample_ids": &ids[4..],
+            "validation_sample_ids": &ids[..4]});
+        json!({"folds": [fold], "refit_scope": scope})
+    };
+    let line = |params: Value| json!([{"model": {"class": LINE, "params": params}}]);
+    let run = |steps: &Value, scope: &str| {
+        let host = toy("toy");
+        let record = hosted(&host, steps.clone(), &data, folds(scope)).unwrap();
+        let fits = calls(&host, "fit").len();
+        let found = record["results"]["manifest"]["run"]["final_model_of_fold"].clone();
+        (
+            fits,
+            found["fold_id"].clone(),
+            later(&[&host], &record).unwrap(),
+            record,
+        )
+    };
+    let one = run(&line(json!({"slope": 2.0})), "holdout_train");
+    assert_eq!((one.0, &one.1), (1, &json!("fold0")));
+    // Two pipelines have a final fit. The winner is that of the run above.
+    let two = run(
+        &line(json!({"slope": {"_or_": [2.0, 9.0]}})),
+        "holdout_train",
+    );
+    let refit = [3, usize::from(two.2 == one.2)];
+    assert_eq!((refit, &two.1), ([3, 1], &Value::Null));
+    let of = |record: &Value| {
+        let reports = &record["training_outcome"]["score_set"]["reports"];
+        let reports = reports.as_array().unwrap().iter();
+        let reports = reports.filter(|one| one["fold_id"].is_null());
+        reports
+            .map(|one| one["metrics"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of(&one.3), of(&two.3));
+
+    let copies = json!({"sample_augmentation": {"transformers": ["toy:lib.Shift"], "count": 1}});
+    let copied = run(&json!([copies, {"model": LINE}]), "holdout_train");
+    assert_eq!((copied.0, copied.1), (3, json!("fold0")));
+    let changed = json!([{"model": LINE, "refit_params": {"slope": 3.0}}]);
+    for (steps, scope, fits) in [
+        (line(json!({})), "full_train", 2),
+        (json!([{"model": "toy:lib.Noise"}]), "holdout_train", 2),
+        (changed, "holdout_train", 2),
+    ] {
+        let found = run(&steps, scope);
+        assert_eq!((found.0, found.1), (fits, Value::Null), "{steps}");
+    }
+}
+
 /// The spectra as two sources with these columns.
 fn two_sources(swir: std::ops::Range<usize>, nir: std::ops::Range<usize>) -> Value {
     let mut two = data();

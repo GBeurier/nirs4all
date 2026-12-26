@@ -43,6 +43,8 @@ mod missing_sources;
 mod missing_values;
 #[path = "nearest_class.rs"]
 mod nearest_class;
+#[path = "one_fit.rs"]
+mod one_fit;
 #[path = "projection.rs"]
 mod projection;
 #[path = "row_branch.rs"]
@@ -63,7 +65,7 @@ use crate::methods::{FitDeclarations, MethodsDatasetOperands};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use affine::not_affine;
 pub(crate) use apply_steps::apply_steps;
-pub(crate) use balance::interval_between;
+pub(crate) use balance::bin_points;
 use group_split::GroupRows;
 use hosted::{fit_place, Fitted, HostNode};
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
@@ -418,6 +420,7 @@ pub fn register_host_feature_store(
         left_out: Mutex::default(),
         components: Mutex::default(),
         starts: Mutex::default(),
+        only_fold: OnceLock::new(),
         shown: OnceLock::new(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
@@ -824,6 +827,8 @@ struct SharedState {
     components: Mutex<BTreeMap<(String, usize), FewerFits>>,
     /// The state of the fold that the final fit of a node and variant starts from.
     starts: Mutex<Starts>,
+    /// The only fold of the run, whose models can be the final models.
+    only_fold: OnceLock<one_fit::OnlyFold>,
     /// What the charts of the recipe show.
     shown: OnceLock<Arc<ShownSteps>>,
 }
@@ -2649,6 +2654,11 @@ impl MethodsEstimatorController {
                     let weights = estimator.weights()?;
                     self.shared.starts()?.insert(start_of(task), weights);
                 }
+                self.shared.keep_fold_model(task, method, fit, || {
+                    Ok(estimator
+                        .export(&context, method, &self.shared.catalog, &self.id, "", None)?
+                        .1)
+                })?;
                 let one = self.role == N4mRole::Classifier && fit.target_names.len() == 1;
                 if let Some(classes) = one.then(|| estimator.classes()).transpose()?.flatten() {
                     self.shared
@@ -2697,9 +2707,13 @@ impl MethodsEstimatorController {
                         },
                     )?),
                 };
-                let scope = task.into();
-                let estimator =
-                    method.fit_from(&context, fit, &features.layout, scope, start.as_deref())?;
+                let estimator = match self.shared.fold_model(task, fit)? {
+                    Some(state) => method.import(&context, &state)?,
+                    None => {
+                        let layout = &features.layout;
+                        method.fit_from(&context, fit, layout, task.into(), start.as_deref())?
+                    }
+                };
                 let one = self.role == N4mRole::Classifier && fit.target_names.len() == 1;
                 if let Some(classes) = one.then(|| estimator.classes()).transpose()?.flatten() {
                     self.shared
@@ -3398,6 +3412,7 @@ impl RuntimeController for MethodsEstimatorController {
 
 #[path = "operation.rs"]
 mod operation;
+pub(crate) use one_fit::FINAL_MODEL_OF_FOLD;
 pub use operation::{FeatureStore, HostTransform};
 
 #[cfg(test)]
@@ -3497,6 +3512,7 @@ mod tests {
             next_handle: AtomicU64::default(),
             features: Mutex::default(),
             starts: Mutex::default(),
+            only_fold: OnceLock::new(),
             shown: OnceLock::new(),
             exported: Mutex::default(),
             hydrated: Mutex::default(),

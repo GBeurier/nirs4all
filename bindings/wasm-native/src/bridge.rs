@@ -641,6 +641,8 @@ pub(crate) fn procedure_outputs(result: &roles::MethodResult) -> Transport<Vec<P
 }
 #[path = "role_transport.rs"]
 pub(crate) mod roles;
+#[path = "transfer.rs"]
+pub(crate) mod transfer;
 pub(crate) fn observing() -> bool {
     call("observing", &[])
         .ok()
