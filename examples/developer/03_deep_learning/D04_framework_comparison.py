@@ -120,6 +120,7 @@ result_pls = nirs4all.run(
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
         MinMaxScaler(),
+        {'y_processing': MinMaxScaler()},
         PLSRegression(n_components=10),
     ],
     dataset="sample_data/regression.yaml",
@@ -128,8 +129,8 @@ result_pls = nirs4all.run(
     plots_visible=False
 )
 timings['pls'] = time.time() - t0
-results['pls'] = result_pls.best_score
-print(f"  PLS: Score={results['pls']:.4f}, Time={timings['pls']:.1f}s")
+results['pls'] = result_pls.cv_best_score
+print(f"  PLS: Validation RMSE={results['pls']:.4f}, Time={timings['pls']:.1f}s")
 
 # =============================================================================
 # Section 2: TensorFlow nicon
@@ -148,9 +149,10 @@ if is_available("tensorflow"):
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
             MinMaxScaler(),
+            {'y_processing': MinMaxScaler()},
             {
                 'model': nicon_tf,
-                'train_params': {'epochs': 15, 'verbose': 0}
+                'train_params': {'epochs': 100, 'verbose': 0}
             },
         ],
         dataset="sample_data/regression.yaml",
@@ -159,8 +161,8 @@ if is_available("tensorflow"):
         plots_visible=False
     )
     timings['tensorflow'] = time.time() - t0
-    results['tensorflow'] = result_tf.best_score
-    print(f"  TensorFlow: Score={results['tensorflow']:.4f}, Time={timings['tensorflow']:.1f}s")
+    results['tensorflow'] = result_tf.cv_best_score
+    print(f"  TensorFlow: Validation RMSE={results['tensorflow']:.4f}, Time={timings['tensorflow']:.1f}s")
 else:
     print("  TensorFlow not available, skipping")
 
@@ -181,9 +183,10 @@ if is_available("torch"):
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
             MinMaxScaler(),
+            {'y_processing': MinMaxScaler()},
             {
                 'model': nicon_pt,
-                'train_params': {'epochs': 15, 'verbose': 0}
+                'train_params': {'epochs': 100, 'verbose': 0}
             },
         ],
         dataset="sample_data/regression.yaml",
@@ -192,8 +195,8 @@ if is_available("torch"):
         plots_visible=False
     )
     timings['pytorch'] = time.time() - t0
-    results['pytorch'] = result_pt.best_score
-    print(f"  PyTorch: Score={results['pytorch']:.4f}, Time={timings['pytorch']:.1f}s")
+    results['pytorch'] = result_pt.cv_best_score
+    print(f"  PyTorch: Validation RMSE={results['pytorch']:.4f}, Time={timings['pytorch']:.1f}s")
 else:
     print("  PyTorch not available, skipping")
 
@@ -214,9 +217,10 @@ if is_available("jax"):
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
             MinMaxScaler(),
+            {'y_processing': MinMaxScaler()},
             {
                 'model': nicon_jax,
-                'train_params': {'epochs': 15, 'verbose': 0}
+                'train_params': {'epochs': 100, 'verbose': 0}
             },
         ],
         dataset="sample_data/regression.yaml",
@@ -225,8 +229,8 @@ if is_available("jax"):
         plots_visible=False
     )
     timings['jax'] = time.time() - t0
-    results['jax'] = result_jax.best_score
-    print(f"  JAX: Score={results['jax']:.4f}, Time={timings['jax']:.1f}s")
+    results['jax'] = result_jax.cv_best_score
+    print(f"  JAX: Validation RMSE={results['jax']:.4f}, Time={timings['jax']:.1f}s")
 else:
     print("  JAX not available, skipping")
 
@@ -237,7 +241,7 @@ print("\n" + "-" * 60)
 print("Example 5: Results Comparison")
 print("-" * 60)
 
-print("\n📊 Performance Summary (lower score = better MSE):")
+print("\n📊 Performance Summary (validation RMSE, the lower the better):")
 print("-" * 40)
 print(f"{'Framework':<15} {'Score':<10} {'Time (s)':<10}")
 print("-" * 40)

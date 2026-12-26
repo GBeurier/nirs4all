@@ -33,52 +33,12 @@ nirs4all help                     # Commands of nirs4all-core: recipe-check, dat
 ./scripts/pre-publish.sh --docker           # Run in clean ubuntu:24.04 container
 ```
 
-## Pipeline syntax and canonical references
+## The recipe language
 
-The following retained syntax describes authoring semantics, not a claim that every backend executes every request. Runtime adapters preserve complete recipes or explicitly refuse. Canonical references are `source/reference/pipeline_keywords.md` and its linked `generator_keywords.md`; these tables are not a complete token inventory.
-
-Steps are classes, instances, or dicts with keywords:
-
-```python
-pipeline = [
-    MinMaxScaler(),                            # Transformer
-    {"y_processing": MinMaxScaler()},          # Target scaling
-    ShuffleSplit(n_splits=3),                  # Cross-validator
-    {"model": PLSRegression(n_components=10)}, # Model
-]
-```
-
-### Keywords
-
-| Keyword | Purpose |
-|---------|---------|
-| `model` | Define model step |
-| `y_processing` | Target scaling |
-| `tag` | Mark samples (non-removal) |
-| `exclude` | Remove samples from training (`mode`: "any"/"all" for multiple) |
-| `branch` | Duplication branches (parallel pipelines) or separation branches (by_metadata/by_tag/by_filter/by_source) |
-| `merge` | Combine branches: `"predictions"` (stacking), `"features"`, `"all"`, `"concat"` (reassembly) |
-| `sample_augmentation` | Data augmentation applied to training samples |
-| `feature_augmentation` | Feature-level augmentation |
-| `concat_transform` | Concatenate transformed features |
-| `rep_to_sources` | Convert repetition groups to multi-source format |
-| `rep_to_pp` | Convert repetition groups to preprocessing pipelines |
-| `finetune_params` | Optuna hyperparameter search alongside `model` (driven by `nirs4all.optimization.optuna`) |
-| `train_params` | Per-model training kwargs (epochs, patience, batch size, etc.) |
-| `name` | Human-readable label for the step (appears in results) |
-
-### Generator Syntax (Hyperparameter Sweeps)
-
-| Keyword | Effect | Example |
-|---------|--------|---------|
-| `_or_` | Try alternatives | `[SNV, MSC, Detrend]` |
-| `_range_` | Linear sweep | `[1, 30, 5]` → `[1, 6, 11, 16, 21, 26]` |
-| `_log_range_` | Log sweep | `[1e-3, 1e0, 4]` → `[0.001, 0.01, 0.1, 1.0]` |
-| `_grid_` | Cartesian product of params | `{"n_components": [5,10], "alpha": [0.1,1.0]}` → 4 combos |
-| `_cartesian_` | Pipeline stage combinations | `[{"_or_": [A,B]}, {"_or_": [X,Y]}]` → 4 pipelines |
-| `_zip_` | Paired iteration | `{"x": [1,2,3], "y": ["a","b","c"]}` → 3 pairs |
-| `_chain_` | Sequential ordered | `[config1, config2, config3]` |
-| `_sample_` | Random sampling | `{"distribution": "log_uniform", "from": 1e-4, "to": 1e-1, "num": 20}` |
+The rules are in the [pipeline keywords](source/reference/pipeline_keywords.md), the
+[generator keywords](source/reference/generator_keywords.md) and the [pipeline syntax](source/reference/pipeline_syntax.md).
+`nirs4all.get_keyword_registry()` gives the words that Core reads, with their place and a sentence for each. DAG-ML owns
+them: this package adds none.
 
 ## Code Conventions
 
@@ -87,7 +47,7 @@ pipeline = [
 - Ruff for linting, mypy for types
 - Type hints required for public APIs
 - Use `.venv` for running scripts/tests
-- Deep learning backends (TF, PyTorch, JAX) are lazy-loaded
+- `import nirs4all` loads no library of networks
 - YAML: tuples may convert to lists during serialization
 - No dead code, no deprecated code, no backward compatibility shims
 
@@ -150,12 +110,11 @@ If no type-checker is configured, state that explicitly instead of claiming succ
 
 ## Applicability and tools
 
-- Preserve supported published API/artifact semantics; clean-V1 removals require migrated active callers and parity, not an old rollback example. Keep identified scientific references/frozen provenance. Discover current runtime routing from the supported public contracts.
+- Version 1.11 has one engine and no compatibility layer for 1.10, except the reader of its `.n4a` files. Each public name that changes has its line in the [migration page](source/migration/python_1_11.md).
 - Shared managed RTK catalogues are not reinjected here. Respect current scoped tool policy, raw exit evidence and secrecy; no tool description grants installs, network, Git or publishing.
 
-## SDK host storage
+## Where a run is stored
 
-- The SDK's host workspace uses SQLite metadata (`store.sqlite`) plus Zstd Parquet prediction arrays (`arrays/<dataset_name>.parquet`). Preserve WorkspaceStore WAL/thread/retry-on-lock behavior, ArrayStore tombstone deletion and the Predictions facade over metadata/arrays.
-- Content-addressed host model artifacts use `artifacts/<hash>.joblib`; run manifests live in `runs/<dataset>/.../manifest.yaml`, exports in `exports/<dataset>/` and pipeline templates in `library/templates/`. These host locations do not transfer native lineage/scoring or recipe semantics away from DAG.
-- BundleGenerator/BundleLoader remain the interim SDK bundle export/load/predict seam pending V1 cutover; Core/container and payload owners retain their contracts. Host deserialization and archive readability do not establish supported execution or permission to load untrusted artifacts.
-- The old controller flow is not the default execution path. `engine="legacy"` remains an explicit direct-Python rollback lane while [public interfaces](source/reference/public_interfaces.md) documents it; follow that document for current lanes. Use the [controller contract](source/developer/controllers.md) and [architecture map](source/developer/architecture.md) for that lane; preserve supported owner APIs and named scientific references/frozen reproductions.
+- Core writes the workspace: the runs with their recipes, scores, predictions and models, the named recipes and the records. [Storage](source/reference/storage.md) shows how to read it. This package holds no second store.
+- `nirs4all/workspace/` is a thin set of functions over it. A missing feature of a workspace goes to Core.
+- `result.export` writes a `.n4a` file. An operator of Python in this file is a pickled object: open only the files of people that you trust.

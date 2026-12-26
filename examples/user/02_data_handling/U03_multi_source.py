@@ -149,7 +149,6 @@ top_models = predictions.top(n=5, rank_metric='rmse')
 assert isinstance(top_models, list)
 print("Top 5 models by RMSE:")
 for idx, pred in enumerate(top_models, 1):
-    rmse = pred.get('test_rmse', pred.get('rmse', 0))
     preproc = pred.get('preprocessings', 'N/A')
     print(f"{idx}. {pred['model_name']}: RMSE {pred['scores']['val']['rmse']:.4f} - {preproc}")
 

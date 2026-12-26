@@ -236,7 +236,7 @@ benefits from more data.
 "All training rows" means the rows that at least one fold uses, for training or for
 validation. `KFold`, and `ShuffleSplit` with only `test_size`, use every row. Some
 splitters leave rows out, for example
-`ShuffleSplit(1, train_size=0.5, test_size=0.25)`, `TimeSeriesSplit` with
+`ShuffleSplit(1, train_size=0.5, test_size=0.25, random_state=42)`, `TimeSeriesSplit` with
 `max_train_size`, or a fold file that does not list every sample. The final model does
 not learn from these rows, and a warning gives their number. On 48 training rows,
 the first splitter uses 36, and the final model is fitted on 36. To train on every row,

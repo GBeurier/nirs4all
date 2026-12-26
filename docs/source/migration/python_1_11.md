@@ -46,7 +46,6 @@ to change. No other engine tries it.
 | `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()` and `str(dataset)`. `content_hash` has no replacement |
 | `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
 | `HeaderUnit`, `FeatureLayout`, `FeatureSource` | The texts `"nm"` and `"cm-1"`. The other two have no replacement |
-| A `by_source` branch with one model for each source and no merge | `{"merge": "mean"}` after it, or one run for each source |
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
 | `sample` in `finetune_params` | `sampler` |
@@ -71,7 +70,61 @@ to change. No other engine tries it.
 | `reason` in `MetadataFilter`, `CompositeFilter` and `SampleFilter`, and `exclusion_reason` | Remove it. `tag_name` names the flag of a `tag` step, and the warning of a run counts the rows that `exclude` removes |
 | `get_excluded_indices`, `get_kept_indices`, `get_filter_stats` and `transform` of a filter | `mask = rule.fit(X, y).get_mask(X, y)`: `np.flatnonzero(~mask)`, `np.flatnonzero(mask)`, `mask.mean()` |
 
-A final model is made for the best variant only. `refit={"top_k": 3}` makes three.
+Each model that you write has a final model: models one after the other, and the model of each source of a `by_source`
+branch. Of the variants of one model (a sweep, a choice), only the best has one. `refit={"top_k": 3}` adds the three best
+of the whole recipe.
+
+### Results, rows and trained models
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `result.best_final` | `result.final` |
+| `result.get("best_rmse")` and other uses of a result as a mapping | The attribute: `result.best_rmse`. A row such as `result.best` is still a mapping |
+| `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
+| `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
+| `result.artifacts_path` | The same name. It is the folder of the workspace |
+| `result.execution_lane`, `to_rt_result()`, `detach()` | Removed |
+| `result.validate(nan_threshold=...)`, `check_nan_metrics`, `check_empty` | `result.validate()`. It has the option `raise_on_failure` only |
+| `feature_lineage`, `get_feature_lineage`, `explanation_level`, the `relation_...` manifests | `row["steps"]` lists the steps of a model. The other records have no replacement |
+| `top(3, group_by="branch_name")` gave a mapping | It gives one list, with up to three rows for each branch, and `row["rank"]` in its branch. Group it by `row["branch_name"]` |
+| `row["branch_name"]` of a row without a branch | The key is always there, and its value is `None`. `row.get("branch_name", "none")` then gives `None`: write `row["branch_name"] or "none"` |
+| `row["dataset_name"]` | `row["dataset"]` |
+| `row["test_rmse"]`, `row.get("r2")`, `row.get("mae")`, `row.get("accuracy")` | `row["scores"]["test"]["rmse"]`, `row["scores"]["val"]["r2"]` and so on. `row.get` with the old name gives your default value, without an error |
+| `Predictions` from `nirs4all.data.predictions` | `nirs4all.Predictions` |
+| `session.status` | `session.is_trained` |
+| `session.history`, `session.workspace_path` | Keep the results in a list. `session.options` has the options |
+| `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model |
+| `NIRSPipeline.preprocessing_chain`, `model_step_index`, `get_transformers()` | `result.best["preprocessings"]` and `result.best["steps"]`. The fitted transformers have no replacement |
+| `NIRSPipeline.transform(X)` | No replacement: nothing gives the spectra after the fitted steps. `nirs4all.explain` explains a model on the raw spectra |
+| `NIRSPipeline.fold_weights`, `n_folds` | The rows `fold0`, `fold1`... of `result.filter(partition="val")`, with their `val_score`. The weights have no replacement |
+
+### Classes and functions that left
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `MetaModel(finetune_space=...)` | `[..., {"merge": "predictions"}, {"model": Ridge(), "alpha": {"_or_": [0.1, 1, 10]}}]`. A search by trials (`finetune_params`) of a stack is refused |
+| `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
+| `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
+| `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` and `"winner": {"X": ..., "y_true": ...}` in `tuning` |
+| `TuningCalibration`, `TuningConformalScoreCalibration`, the metric `conformal_mean_width` | Search with an ordinary metric, then `nirs4all.calibrate`. A search on the width of the intervals has no replacement |
+| `MultimodalTuningStopped` | `nirs4all.api.core_tuning.SearchStopped` |
+| `backend` in `MultimodalRegressor` and `MultimodalClassifier` | Remove it. The model that you give decides the library |
+| `DataProvider(generate_view=...)` in a run | Refused: a run reads the rows of a provider once. Leave `generate_view` out |
+| `TORCH_AVAILABLE`, `TF_AVAILABLE`, `JAX_AVAILABLE` of `nirs4all.utils.backend` | `is_available("torch")`, `is_available("tensorflow")`, `is_available("jax")` of `nirs4all.utils` |
+| `nirs4all.utils.memory`, such as `get_process_rss_mb()` | `psutil.Process().memory_info().rss / 2**20`, with the package `psutil` |
+| `CacheConfig` | Remove it |
+| `TransferPreprocessingSelector` | The step `{"auto_transfer_preproc": {"preprocessing_spec": [roles.SNV(), roles.MSC()]}}`: see {doc}`/reference/nodes/auto_transfer_preproc` |
+| `BranchAnalyzer(...).branch_summary()`, `plot_branch_comparison`, `plot_branch_boxplot` | `chart("branch_summary", result)`, `chart("candlestick", result, x="branch", scope="cv")` |
+| `BranchAnalyzer(...).compare(...)`, `pairwise_comparison()` | `scipy.stats.wilcoxon` on the `val_score` of the rows `fold0`, `fold1`... of two branches |
+| `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X, y).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
+| `serialize_component`, `deserialize_component` | Keep the recipe in a JSON or YAML file, or in a workspace with `save_recipe`: see {doc}`/reference/storage` |
+| `is_generator_node`, `sample_with_seed`, `batch_iter`, `diff_configs`, `summarize_configs`, `to_dataframe`, `print_expansion_tree` of `config.generator` | Removed. `expand_spec(recipe, seed=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
+| `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `resolve_presets(recipe, {"name": value})`, with your presets in a dictionary |
+| `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
+| `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning` |
+| `open_n4a_source` | `nirs4all.inspect_n4a(path)`, or `nirs4all_core.open_n4a_file(path)` for the members |
+| `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
+| `StepParser`, `ControllerRouter`, `TransformerMixinController`, `capture_dag_trace` | Removed. `chart("pipeline_diagram", result)` draws the steps of a run |
 
 ## What stops at once
 
@@ -343,6 +396,9 @@ it. Classifiers do not change.
 
 Version 1.10 chose the best model on the test rows, so its test score was too good. Core makes two folds of the
 training rows, chooses on them, and says so in `result.notices`. Write a splitter to choose the folds yourself.
+
+With `refit=False`, version 1.10 trained once on all the training rows. The run now keeps the scores of the two folds and
+makes no final model, as with a splitter. Remove `refit=False` to have a model of all the rows.
 
 ### The first row of `result.top()`
 

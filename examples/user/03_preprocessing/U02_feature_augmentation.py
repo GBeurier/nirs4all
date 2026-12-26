@@ -1,15 +1,14 @@
 """
-U02 - Feature Augmentation: Automated Preprocessing Exploration
-================================================================
+U02 - Feature Augmentation: Several Views of Each Spectrum
+===========================================================
 
-Explore multiple preprocessing combinations automatically.
+Give one model the spectrum, its SNV and its derivative side by side.
 
 This tutorial covers:
 
-* feature_augmentation keyword for preprocessing variants
-* Three action modes: extend, add, replace
-* Building preprocessing search spaces
-* Comparing variants with the new API
+* The step ``feature_augmentation``: one model that reads several views
+* The option ``action``: which views a second step reads
+* A search of the best views with ``_or_`` and ``pick``
 
 Prerequisites
 -------------
@@ -19,350 +18,113 @@ Next Steps
 ----------
 See :ref:`U03_sample_augmentation` for data augmentation.
 
-Duration: ~5 minutes
+Duration: ~2 minutes
 Difficulty: ★★★☆☆
 """
 
-# Standard library imports
 import argparse
 
 from n4m import roles
-from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
-
-# Third-party imports
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
+from sklearn.model_selection import KFold
 
-# NIRS4All imports
 import nirs4all
+from nirs4all.visualization import chart, show_figures
 
-# Parse command-line arguments
-parser = argparse.ArgumentParser(description='U02 Feature Augmentation Example')
-parser.add_argument('--plots', action='store_true', help='Generate plots')
-parser.add_argument('--show', action='store_true', help='Display plots interactively')
+parser = argparse.ArgumentParser(description="U02 Feature Augmentation Example")
+parser.add_argument("--plots", action="store_true", help="Generate plots")
+parser.add_argument("--show", action="store_true", help="Display plots interactively")
 args = parser.parse_args()
 
+BANDS = 2151
+derivative = roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1)
+
+
+def train(*steps):
+    """Train the steps and a PLS on the same folds."""
+    pipeline = [KFold(5, shuffle=True, random_state=1), *steps, PLSRegression(n_components=10)]
+    return nirs4all.run(pipeline, "sample_data/regression.yaml", random_state=1, verbose=0, save_artifacts=False)
+
+
 # =============================================================================
-# Section 1: What is Feature Augmentation?
+# Section 1: Several views of each spectrum
 # =============================================================================
 print("\n" + "=" * 60)
 print("U02 - Feature Augmentation")
 print("=" * 60)
-
 print("""
-Feature Augmentation automatically explores preprocessing variants.
-Instead of manually defining each preprocessing pipeline, you specify
-a set of transformations and the system generates all combinations.
-
-Three action modes control HOW variants are generated:
-
-  📊 EXTEND (linear growth)
-     Add new processings to the set independently
-     [SNV, Detrend] → raw_SNV, raw_Detrend (2 variants)
-
-  📈 ADD (multiplicative, keep originals)
-     Chain on all existing + keep originals
-     SNV → ADD [FirstDerivative] → SNV, SNV_FirstDerivative (2 variants)
-
-  📉 REPLACE (multiplicative, discard originals)
-     Chain on all existing, discard originals
-     SNV → REPLACE [FirstDerivative] → SNV_FirstDerivative (1 variant)
+A model can read several views of a spectrum: the spectrum itself, its SNV, its derivative.
+`feature_augmentation` puts them side by side in one long row. It makes one model, not one
+model for each view.
 """)
 
+recipes = {
+    "The spectrum": [],
+    "Its SNV": [roles.SNV()],
+    "Its derivative": [derivative],
+    "The three views": [{"feature_augmentation": [roles.SNV(), derivative]}],
+}
+for name, steps in recipes.items():
+    result = train(*steps)
+    print(f"   {name:<16} validation RMSE {result.cv_best_score:6.2f}   {result.best['n_features'] // BANDS} view(s)")
+
 # =============================================================================
-# Section 2: EXTEND Mode - Independent Preprocessing Options
+# Section 2: A second augmentation, and its action
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 2: EXTEND Mode - Independent Options")
+print("The option `action`")
 print("-" * 60)
-
 print("""
-EXTEND adds each preprocessing independently, no chaining.
-Good for exploring different preprocessing approaches.
+In a recipe with two augmentations, `action` says which views the second one reads:
+
+   action    Each operator reads   The next steps change
+   add       every view            every view               (default)
+   extend    the first view        every view
+   replace   every view            the new views only
+
+The earlier views always reach the model. Here the first step makes two views, the spectrum
+and its SNV, and the second step has one operator, the derivative:
 """)
 
-
-result_extend = nirs4all.run(
-    pipeline=[
-        # Add SNV, FirstDerivative as independent alternatives
-        {"feature_augmentation": [roles.SNV, FirstDerivative], "action": "extend"},
-    
-        # Cross-validation and model
-        ShuffleSplit(n_splits=2, random_state=42),
-        {"model": PLSRegression(n_components=5)},
-    ],
-    dataset="sample_data/regression.yaml",
-    name="ExtendMode",
-    verbose=1
-)
-
-print(f"\nPrediction rows: {result_extend.num_predictions}")
-print(f"Best Score (RMSE): {result_extend.best_score:.4f}")
-
-# Show top results with display_metrics
-print("\nTop preprocessing variants:")
-for pred in result_extend.top(3):
-    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
-
-# =============================================================================
-# Section 3: ADD Mode - Chain While Keeping Originals
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 3: ADD Mode - Chain + Keep Originals")
-print("-" * 60)
+for action in ("extend", "add", "replace"):
+    result = train({"feature_augmentation": [roles.SNV()]}, {"feature_augmentation": [derivative], "action": action})
+    print(f"   {action:<8} {result.best['n_features'] // BANDS} views   validation RMSE {result.cv_best_score:6.2f}")
 
 print("""
-ADD chains each operation on existing processings AND keeps originals.
-Good for ablation studies where you need baselines for comparison.
-""")
-
-
-result_add = nirs4all.run(
-    pipeline=[
-        # Base preprocessing
-        roles.SNV(),
-    
-        # Chain derivative AND keep original SNV for comparison
-        {"feature_augmentation": [FirstDerivative], "action": "add"},
-    
-        # Cross-validation and model
-        ShuffleSplit(n_splits=2, random_state=42),
-        {"model": PLSRegression(n_components=5)},
-    ],
-    dataset="sample_data/regression.yaml",
-    name="AddMode",
-    verbose=1
-)
-
-print(f"\nPrediction rows: {result_add.num_predictions}")
-print("Variants include: SNV alone, SNV + FirstDerivative")
-
-for pred in result_add.top(5):
-    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
-
-# =============================================================================
-# Section 4: REPLACE Mode - Pure Chaining
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 4: REPLACE Mode - Pure Chaining")
-print("-" * 60)
-
-print("""
-REPLACE chains operations on existing processings, discarding originals.
-Good for multi-stage preprocessing pipelines without intermediate bloat.
-""")
-
-
-result_replace = nirs4all.run(
-    pipeline=[
-        # Stage 1: Smoothing (extend to explore options)
-        {"feature_augmentation": [Gaussian(sigma=2), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=0, mode="interp")], "action": "extend"},
-    
-        # Stage 2: Force derivative on all (replace - no smoothing-only variants)
-        {"feature_augmentation": [FirstDerivative], "action": "replace"},
-    
-        # Stage 3: Force SNV on all (replace - clean final chain)
-        {"feature_augmentation": [roles.SNV], "action": "replace"},
-    
-        # Cross-validation and model
-        ShuffleSplit(n_splits=2, random_state=42),
-        {"model": PLSRegression(n_components=5)},
-    ],
-    dataset="sample_data/regression.yaml",
-    name="ReplaceMode",
-    verbose=1
-)
-
-print(f"\nPrediction rows: {result_replace.num_predictions}")
-print("Both variants end with: _FirstDerivative_SNV")
-
-for pred in result_replace.top(5):
-    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
-
-# =============================================================================
-# Section 5: Comprehensive Preprocessing Search
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 5: Comprehensive Preprocessing Search")
-print("-" * 60)
-
-print("""
-Combine extend and add to explore a large preprocessing space efficiently.
-""")
-
-
-result_search = nirs4all.run(
-    pipeline=[
-        # Stage 1: Scatter correction options (extend)
-        {"feature_augmentation": [
-            roles.SNV,
-            roles.MSC,
-            roles.Detrend,
-        ], "action": "extend"},
-    
-        # Stage 2: Add derivative options (add - keep scatter-only as baseline)
-        {"feature_augmentation": [
-            FirstDerivative,
-            SecondDerivative,
-        ], "action": "add"},
-    
-        # Cross-validation and model
-        ShuffleSplit(n_splits=2, random_state=42),
-        {"model": PLSRegression(n_components=10)},
-    ],
-    dataset="sample_data/regression.yaml",
-    name="Search",
-    verbose=1
-)
-
-print(f"\nPrediction rows: {result_search.num_predictions}")
-print(f"Best Score (RMSE): {result_search.best_score:.4f}")
-
-# Show all results ranked
-print("\nAll preprocessing variants (ranked by RMSE):")
-for i, pred in enumerate(result_search.top(20), 1):
-    print(f"   {i}. {pred.get('preprocessings', 'N/A')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
-
-# =============================================================================
-# Section 5b: Best Preprocessing Chain Analysis
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 5b: Best Preprocessing Chain Analysis")
-print("-" * 60)
-
-print("""
-Each prediction entry contains the full preprocessing chain that was applied.
-This is crucial for understanding which preprocessing combinations work best.
-""")
-
-# Get the best prediction
-best = result_search.best
-
-print("\n🏆 Best Preprocessing Chain:")
-print(f"   Chain: {best.get('preprocessings', 'N/A')}")
-print(f"   Model: {best.get('model_name', 'N/A')}")
-print(f"   Dataset: {best.get('dataset', 'N/A')}")
-print(f"   Fold: {best.get('fold_id', 'N/A')}")
-
-# Get detailed metrics
-print("\n📊 Performance Metrics:")
-print(f"   Primary metric ({best.get('metric', 'mse')}):")
-print(f"   • Train: {best.get('train_score', float('nan')):.6f}")
-print(f"   • Val:   {best.get('val_score', float('nan')):.6f}")
-print(f"   • Test:  {best.get('test_score', float('nan')):.6f}")
-
-# Get additional metrics using display_metrics
-top_with_metrics = result_search.top(n=1)
-if top_with_metrics:
-    best_with_metrics = top_with_metrics[0]
-    print("\n   Additional metrics:")
-    print(f"   • RMSE: {best_with_metrics.get('rmse', float('nan')):.4f}")
-    print(f"   • R²:   {best_with_metrics.get('r2', float('nan')):.4f}")
-    print(f"   • MAE:  {best_with_metrics.get('mae', float('nan')):.4f}")
-
-# Show sample/feature info
-print("\n📋 Data Information:")
-print(f"   • Samples: {best.get('n_samples', 'N/A')}")
-print(f"   • Features: {best.get('n_features', 'N/A')}")
-print(f"   • Task type: {best.get('task_type', 'N/A')}")
-
-# Compare top 3 preprocessing chains
-print("\n🔍 Top 3 Preprocessing Chains Comparison:")
-for i, pred in enumerate(result_search.top(n=3), 1):
-    preproc = pred.get('preprocessings', 'N/A')
-    rmse = pred.get('rmse', float('nan'))
-    r2 = pred.get('r2', float('nan'))
-    print(f"   {i}. {preproc}")
-    print(f"      RMSE: {rmse:.4f} | R²: {r2:.4f}")
-
-# =============================================================================
-# Section 6: Comparing Action Modes
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 6: Action Mode Comparison")
-print("-" * 60)
-
-# Same transforms, different modes
-transforms = [FirstDerivative, SecondDerivative]
-
-# EXTEND: Independent alternatives
-
-# ADD: Chain + keep original
-
-# REPLACE: Chain, discard original
-
-res_ext = nirs4all.run(pipeline=[
-    MinMaxScaler(),
-    {"feature_augmentation": transforms, "action": "extend"},
-    ShuffleSplit(n_splits=1),
-    {"model": PLSRegression(n_components=5)},
-], dataset="sample_data/regression.yaml", name="ext", verbose=0)
-res_add = nirs4all.run(pipeline=[
-    MinMaxScaler(),
-    {"feature_augmentation": transforms, "action": "add"},
-    ShuffleSplit(n_splits=1),
-    {"model": PLSRegression(n_components=5)},
-], dataset="sample_data/regression.yaml", name="add", verbose=0)
-res_rep = nirs4all.run(pipeline=[
-    MinMaxScaler(),
-    {"feature_augmentation": transforms, "action": "replace"},
-    ShuffleSplit(n_splits=1),
-    {"model": PLSRegression(n_components=5)},
-], dataset="sample_data/regression.yaml", name="rep", verbose=0)
-
-print(f"""
-Given: MinMaxScaler → [FirstDerivative, SecondDerivative]
-
-Mode      Validation RMSE  Views given to the model
---------  ---------------  ------------------------
-EXTEND    {res_ext.cv_best_score:<15.4f}  MinMax, FirstDeriv, SecondDeriv
-ADD       {res_add.cv_best_score:<15.4f}  MinMax, MinMax_FirstDeriv, MinMax_SecondDeriv
-REPLACE   {res_rep.cv_best_score:<15.4f}  The same views; a next step changes only the new ones
+With `extend`, the derivative reads the spectrum only: three views. With `add` and `replace`
+it reads the spectrum and its SNV: four views.
 """)
 
 # =============================================================================
-# Summary
+# Section 3: Search the views
 # =============================================================================
-print("\n" + "=" * 60)
-print("Summary")
-print("=" * 60)
+print("-" * 60)
+print("Search the best pair of views")
+print("-" * 60)
+
+search = train({"feature_augmentation": {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend(), derivative], "pick": 2}})
+print("\nSix pairs of four operators, beside the spectrum:")
+for row in search.top(3):
+    print(f"   {row['preprocessings']:<28} validation RMSE {row['val_score']:.2f}   R2 {row['scores']['val']['r2']:.2f}")
+
+best = search.best
+print(f"\nThe final model reads: {best['preprocessings']}")
+print(f"   test RMSE {best['test_score']:.2f} on {best['n_samples']} rows, R2 {best['scores']['test']['r2']:.2f}")
+
+if args.plots or args.show:
+    picture = chart("score_heatmap", search, x="model", y="steps", scope="cv")
+    if args.plots:
+        print(f"\nChart: {picture.save('feature_views.svg')}")
+    if args.show:
+        show_figures(picture.figure())
+
 print("""
-Feature Augmentation Action Modes:
+What we learned:
+1. feature_augmentation puts several views in one row, for one model
+2. More views do not always help: compare them in cross-validation
+3. {"_or_": [...], "pick": 2} tries each pair of views, and keeps the best
 
-┌──────────┬────────────────────────────────┬─────────────────────────┐
-│ Mode     │ Behavior                       │ Use Case                │
-├──────────┼────────────────────────────────┼─────────────────────────┤
-│ extend   │ Add new options independently  │ Explore alternatives    │
-│          │ Linear growth: N base + M new  │ No chaining needed      │
-├──────────┼────────────────────────────────┼─────────────────────────┤
-│ add      │ Chain on all existing          │ Ablation studies        │
-│          │ Keep originals + chained       │ Need baselines          │
-├──────────┼────────────────────────────────┼─────────────────────────┤
-│ replace  │ Chain on all existing          │ Multi-stage pipelines   │
-│          │ Discard originals              │ Clean final chains      │
-└──────────┴────────────────────────────────┴─────────────────────────┘
+To keep the new views without the spectrum itself, use `concat_transform` with the same list.
 
-Accessing Best Preprocessing Chain:
-
-  # Get the best prediction
-  best = result.best
-  best_chain = best.get('preprocessings')  # e.g., "SNV|FirstDerivative"
-
-  # Get metrics for the best
-  print(f"RMSE: {best.get('test_score')}")
-
-  # Get top N with specific metrics
-  for pred in result.top(n=5):
-      print(f"{pred['preprocessings']}: RMSE={pred['scores']['val']['rmse']:.4f}")
-
-Prediction Entry Fields:
-  pred['preprocessings']  # Full preprocessing chain string
-  pred['model_name']      # Model name
-  pred['train_score']     # Training score (primary metric)
-  pred['val_score']       # Validation score
-  pred['test_score']      # Test score
-  pred['scores']['val']['rmse'], pred['scores']['val']['r2'] # When using display_metrics
-
-Next: U03_sample_augmentation.py - Data augmentation techniques
+Next: U03_sample_augmentation.py - More training rows
 """)

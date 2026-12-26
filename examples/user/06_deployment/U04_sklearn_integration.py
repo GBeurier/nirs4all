@@ -89,7 +89,7 @@ result = nirs4all.run(
     pipeline=[
         roles.SNV(),
         MinMaxScaler(),
-        ShuffleSplit(n_splits=3, test_size=0.25),
+        ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
         {"model": PLSRegression(n_components=10)}
     ],
     dataset="sample_data/regression.yaml",
@@ -181,7 +181,9 @@ print("Section 5: Use a scikit-learn Tool")
 print("-" * 60)
 
 print("""
-A tool that only predicts and scores takes the wrapped model.
+A tool that only predicts and scores takes the wrapped model. Here, the bands of one region come from
+other samples. The model reads neighbouring bands together, so spectra with such jumps give predictions far
+outside the range of the measured values, and a very negative R².
 """)
 
 regions = [slice(start, start + 200) for start in range(0, X_test.shape[1], 200)]

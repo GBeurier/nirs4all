@@ -89,7 +89,7 @@ pipeline = [
     },
 
     # Cross-validation
-    ShuffleSplit(n_splits=3, test_size=0.25),
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
 ]
 
 # Add PLS models with different numbers of components as a model sweep.

@@ -254,7 +254,7 @@ pipeline = [
     # Leave the outliers out of the training rows
     {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
 
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
     PLSRegression(n_components=10)
 ]
 ```
@@ -347,7 +347,7 @@ between repetitions.
 
 ```python
 # Independent samples
-ShuffleSplit(n_splits=5, test_size=0.2)
+ShuffleSplit(n_splits=5, test_size=0.2, random_state=42)
 
 # Classification
 StratifiedKFold(n_splits=5)
@@ -385,7 +385,7 @@ KFold(n_splits=5, shuffle=False)  # Only for time series
 ShuffleSplit(n_splits=5, random_state=42)
 
 # Different each run (not reproducible)
-ShuffleSplit(n_splits=5)  # random_state=None
+ShuffleSplit(n_splits=5, random_state=42)  # random_state=None
 ```
 
 ### 5. Validate Stratification

@@ -10,11 +10,11 @@ Examples are organized into two main learning paths, with **per-folder numbering
 examples/
 ├── user/                    # 👤 User Path
 │   ├── 01_getting_started/  # U01-U04: Your first pipelines
-│   ├── 02_data_handling/    # U01-U04: Loading and managing data
+│   ├── 02_data_handling/    # U01-U05: Loading and managing data
 │   ├── 03_preprocessing/    # U01-U06: NIRS preprocessing techniques
-│   ├── 04_models/           # U01-U08: Model training and tuning
+│   ├── 04_models/           # U01-U09: Model training and tuning
 │   ├── 05_cross_validation/ # U01-U06: Validation strategies
-│   ├── 06_deployment/       # U01-U04: Saving, loading, and deploying
+│   ├── 06_deployment/       # U01-U06: Saving, loading, and deploying
 │   └── 07_explainability/   # U01-U03: SHAP and feature importance
 │
 ├── developer/               # 🔧 Developer Path
@@ -68,6 +68,7 @@ The User Path provides a complete introduction to nirs4all, from your first pipe
 | U02_multi_datasets.py | Analyze multiple datasets | ★★☆☆☆ |
 | U03_multi_source.py | Multi-source data (NIR + other sensors) | ★★★☆☆ |
 | U04_wavelength_handling.py | Wavelength interpolation and units | ★★☆☆☆ |
+| U05_sources_of_several_kinds.py | Spectra, photos and soil values of the same samples | ★★★☆☆ |
 
 ### 03_preprocessing/ - Preprocessing
 
@@ -92,6 +93,7 @@ The User Path provides a complete introduction to nirs4all, from your first pipe
 | U06_tabpfn_nirs.py | Fixed-recipe TabPFN for NIRS | ★★☆☆☆ |
 | U07_aom_panoply.py | AOM-PLS, AOM-Ridge, Blender, operator chains | ★★★★★ |
 | U08_native_finetuning.py | Samplers of `finetune_params` | ★★★☆☆ |
+| U09_models_of_r.py | Models of R and of scikit-learn in one recipe | ★★☆☆☆ |
 
 ### 05_cross_validation/ - Cross-Validation
 
@@ -112,6 +114,8 @@ The User Path provides a complete introduction to nirs4all, from your first pipe
 | U02_export_bundle.py | Export .n4a bundles | ★★☆☆☆ |
 | U03_workspace_management.py | Workspace and artifacts | ★★☆☆☆ |
 | U04_sklearn_integration.py | NIRSPipeline sklearn wrapper | ★★★☆☆ |
+| U05_workspace_and_recipes.py | Find the best run, name its recipe, share the folder | ★★☆☆☆ |
+| U06_calibration_and_robustness.py | Intervals around the predictions, and errors on changed spectra | ★★★☆☆ |
 
 ### 07_explainability/ - Explainability
 

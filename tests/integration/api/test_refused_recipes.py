@@ -8,7 +8,7 @@ import nirs4all
 
 PLS = "sklearn.cross_decomposition.PLSRegression"
 CLASS = '"{}".* is not a Methods operator'
-PARAMETER = "unexpected keyword argument 'n_componentz'"
+PARAMETER = "Invalid parameter 'n_componentz'"
 
 
 @pytest.mark.parametrize("step, message", [

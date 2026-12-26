@@ -5,23 +5,26 @@ Beyond a list of steps: branches, stacks, several sources and searches.
 ```{toctree}
 :maxdepth: 2
 
+writing_pipelines
 branching
 merging
 stacking
 multi_source
 generators
+structure_search
 other_languages
 ```
 
 | Page | Content |
 | --- | --- |
-| {doc}`/reference/pipeline_syntax` | How to write each kind of step. Start here |
+| {doc}`writing_pipelines` | How to write a recipe, in Python or in a file. Start here |
 | {doc}`branching` | Parallel paths with other preprocessings, or one path for each group of samples |
 | {doc}`merging` | Put the features or the predictions of the branches together |
 | {doc}`stacking` | A model that learns from the predictions of other models |
 | {doc}`multi_source` | One path for each source of data |
 | {doc}`generators` | Compare many variants of a recipe |
-| {doc}`other_languages` | A model of an R package in a recipe of Python |
+| {doc}`structure_search` | Find which steps and which model to keep |
+| {doc}`other_languages` | Steps of R, Octave or JavaScript in a recipe of Python |
 
 ## Pipeline Patterns
 

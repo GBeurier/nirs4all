@@ -13,6 +13,8 @@ Two steps prepare the sources separately and join them again:
 - **`{"branch": {"by_source": True, "steps": {...}}}`**: Apply different preprocessing to each source
 - **`{"merge": {"sources": "concat"}}`**: Put the prepared features side by side
 
+For images, series and tables with words, see {doc}`/user_guide/data/multimodal`.
+
 ## Loading Multi-Source Data
 
 ### From arrays

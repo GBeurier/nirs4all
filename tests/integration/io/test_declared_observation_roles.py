@@ -155,16 +155,17 @@ def test_a_group_on_both_sides_of_the_test_boundary_gives_a_warning(tmp_path):
         pass
 
 
-@pytest.mark.parametrize(("steps", "warning"), [
-    ([Ridge()], "1 of 3 groups of 'groups' are in both the training and the validation part of a fold"),
-    ([GroupKFold(n_splits=2), Ridge()], "The 2 rows that the dataset keeps for the validation .* are not used"),
-], ids=["without a splitter", "with a splitter"])
-def test_a_group_in_training_and_validation_does_not_stop_the_run(tmp_path, steps, warning):
-    """Without a splitter, the declared validation rows are the fold of the run."""
+@pytest.mark.parametrize(
+    ("steps", "said"),
+    [([Ridge()], "1 of 3 groups of 'groups' are in both the training and the validation part"), ([GroupKFold(n_splits=2), Ridge()], r"The 2 rows .*partition `val`.* are not used")],
+    ids=["without a splitter", "with a splitter"],
+)
+def test_a_group_in_training_and_validation_does_not_stop_the_run(tmp_path, steps, said):
+    """The declared validation rows are the fold of a recipe without a splitter: the run obeys and says what is wrong. A splitter does not read them."""
     rows = [*_ROWS, ("val", "003", "0030", "01", "g-a", 2.0, 18.5), ("val", "004", "0040", "01", "g-c", 4.0, 21.5)]
     spec = _spec(tmp_path / "validation.parquet", rows)
     spec["partitions"]["val_values"] = ["val"]
-    with pytest.warns(UserWarning, match=warning), nirs4all.run(
+    with pytest.warns(UserWarning, match=said), nirs4all.run(
         steps, _config(spec), workspace_path=tmp_path / "project", save_artifacts=False, save_charts=False, verbose=0,
     ):
         pass

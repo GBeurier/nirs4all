@@ -241,7 +241,7 @@ import nirs4all
 result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
-        ShuffleSplit(n_splits=5),
+        ShuffleSplit(n_splits=5, random_state=42),
         {"model": PLSRegression(n_components=10)}
     ],
     dataset="sample_data/regression.yaml",

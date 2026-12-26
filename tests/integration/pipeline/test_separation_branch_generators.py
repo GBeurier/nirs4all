@@ -49,6 +49,19 @@ def create_dataset_with_metadata(n_samples: int = 120, n_features: int = 50) -> 
     return dataset
 
 
+def _check_variants(result, first: int, second: int) -> None:
+    """Each alternative of a source is one variant, and the best one of each source has the final model.
+
+    1.10 repeated the models of a source for each alternative of the other one.
+    """
+    rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
+    for source, count in (("source_0", first), ("source_1", second)):
+        scores = {row["variant_id"]: row["val_score"] for row in rows if row["branch_name"] == source}
+        assert len(scores) == count
+        finals = {row["variant_id"] for row in result.predictions.filter_predictions(fold_id="final") if row["branch_name"] == source}
+        assert finals == {min(scores, key=scores.__getitem__)}
+
+
 # ===========================================================================
 # by_source + generators (file-based multi-source datasets)
 # ===========================================================================
@@ -83,7 +96,7 @@ class TestBySourceWithGenerators:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 2
+        _check_variants(result, 2, 1)
 
     def test_by_source_with_cartesian_generator(self, test_data_manager):
         """by_source + _cartesian_ (the original issue use case)."""
@@ -111,7 +124,7 @@ class TestBySourceWithGenerators:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 4
+        _check_variants(result, 4, 1)
 
     def test_by_source_with_grid_generator(self, test_data_manager):
         """by_source + _grid_ for grid search in per-source steps."""
@@ -138,7 +151,7 @@ class TestBySourceWithGenerators:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 2
+        _check_variants(result, 2, 1)
 
     def test_by_source_generators_in_multiple_sources(self, test_data_manager):
         """Generators in both sources produce Cartesian product."""
@@ -160,7 +173,7 @@ class TestBySourceWithGenerators:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 4
+        _check_variants(result, 2, 2)
 
     def test_by_source_shared_steps_with_generator(self, test_data_manager):
         """by_source with shared steps (list) containing generators."""
@@ -179,7 +192,7 @@ class TestBySourceWithGenerators:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 2
+        _check_variants(result, 2, 2)
 
 
 # ===========================================================================
@@ -216,7 +229,7 @@ class TestBySourceGeneratorsParallel:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 2
+        _check_variants(result, 2, 1)
 
 
 # ===========================================================================
@@ -264,7 +277,7 @@ class TestNestedGeneratorsInSeparationBranches:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 4
+        _check_variants(result, 4, 1)
 
     def test_by_source_with_chain_generator(self, test_data_manager):
         """by_source + _chain_ generator."""
@@ -286,7 +299,7 @@ class TestNestedGeneratorsInSeparationBranches:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 2
+        _check_variants(result, 2, 1)
 
     def test_by_source_with_zip_generator(self, test_data_manager):
         """by_source + _zip_ generator for parallel paired parameters."""
@@ -313,4 +326,4 @@ class TestNestedGeneratorsInSeparationBranches:
         dataset_config = DatasetConfigs(dataset_folder)
         result = nirs4all.run(pipeline, dataset_config, verbose=0)
 
-        assert len({row["variant_id"] for row in result.filter()}) == 3
+        _check_variants(result, 3, 1)

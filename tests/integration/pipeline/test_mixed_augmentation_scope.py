@@ -122,8 +122,7 @@ def test_models_around_an_augmentation_keep_every_row_of_their_own_run(kind: str
     alone = {**rows("first", first_alone), **rows("second", [noise, {"model": second}])}
     both = rows("both", [*first_alone, *([noise] if first_before_the_augmentation else []), {"model": second}])
 
-    # Only the best of the two models gets training rows, test rows and a final model.
-    assert {key for key in both if key[1] == "val"} == {key for key in alone if key[1] == "val"}
+    assert set(both) == set(alone)
     for key, row in both.items():
         assert len(row["y_pred"]) > 0, key
         for field in ("sample_indices", "y_true", "y_pred", "y_proba", "val_score"):

@@ -165,9 +165,8 @@ def _check_branches(steps: list[Any], splitter: Any, expected: list[tuple[Any, P
             for fold, (fit, validation) in enumerate(folds):
                 points = _point(model, x, y, fit, validation)
                 _check_row(by_scope["val", f"fold{fold}"], validation, points, y)
-                for part, ids in (("train", fit), ("test", test)):  # Core keeps these rows for the best branch.
-                    if (part, f"fold{fold}") in by_scope:
-                        _check_row(by_scope[part, f"fold{fold}"], ids, np.ravel(model.predict(x[ids])), y)
+                for part, ids in (("train", fit), ("test", test)):
+                    _check_row(by_scope[part, f"fold{fold}"], ids, np.ravel(model.predict(x[ids])), y)
                 for index, value in zip(validation, points, strict=True):
                     oof.setdefault(int(index), []).append(value)
             measured = np.array(sorted(oof))
@@ -177,9 +176,8 @@ def _check_branches(steps: list[Any], splitter: Any, expected: list[tuple[Any, P
 
             final_points = _point(model, x, y, train, test)
             references.append(np.ravel(model.predict(unseen)))
-            if ("test", "final") in by_scope:  # The final model is the one of the best branch.
-                _check_row(by_scope["test", "final"], test, final_points, y)
-                _check_row(by_scope["train", "final"], train, np.ravel(model.predict(x[train])), y)
+            _check_row(by_scope["test", "final"], test, final_points, y)
+            _check_row(by_scope["train", "final"], train, np.ravel(model.predict(x[train])), y)
         winner = int(np.argmin(scores))
         assert result.cv_best_score == pytest.approx(min(scores), abs=TOLERANCE)
         assert result.cv_best["branch_name"] == names[winner]
@@ -231,8 +229,10 @@ def test_generated_branch_count_keeps_that_many_distinct_alternatives(cohort, tm
     assert len({int(np.argmin(np.abs(np.subtract(errors, row["val_score"])))) for row in rows}) == len(rows) == 2
 
 
-def test_every_final_model_of_a_named_stack_replays_from_its_archive(cohort: Any, tmp_path: Path, monkeypatch: Any) -> None:
-    """Named bases, their meta models and the last model predict the same values cold, whatever the batch size."""
+def test_a_named_stack_replays_from_its_archive(cohort: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    """The last model reads named bases and their meta models, and predicts the same values cold, whatever the batch size.
+
+    Each of them has a row for the test samples. The file of the run holds them all, and only the last one answers."""
     x, y, _ = cohort
     selection = [{"branch": index, "select": "best", "metric": "rmse"} for index in range(2)]
     meta = {"name": "Meta", "model": MetaModel(Ridge(alpha=1.0))}
@@ -243,17 +243,21 @@ def test_every_final_model_of_a_named_stack_replays_from_its_archive(cohort: Any
         {"merge": {"predictions": selection}},
         {"model": Ridge(alpha=0.1), "name": "Last"},
     ]
-    with nirs4all.run(steps, (x, y, {"train": TRAIN}), refit={"top_k": 5}, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+    with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(partition="test", fold_id="final")
-        archives = [result.export(tmp_path / f"{index}.n4a", source=row) for index, row in enumerate(rows)]
+        last = next(row for row in rows if row["model_name"] == "Last")
+        archive = result.export(tmp_path / "last.n4a", source=last)
+        for row in rows:
+            if row is not last:
+                with pytest.raises(ValueError, match="is a part of the model that reads its predictions"):
+                    result.export(tmp_path / "base.n4a", source=row)
     assert {(row["branch_name"], row["model_name"]) for row in rows} == {
         ("latent", "PLS"), ("latent", "Meta"), ("ridge", "Base"), ("ridge", "Meta"), (None, "Last")}
     for model in (PLSRegression, PCA, SelectKBest, Ridge, StandardScaler, MinMaxScaler):
         monkeypatch.setattr(model, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
-    for row, archive in zip(rows, archives, strict=True):
-        spectra, expected = x[row["sample_indices"]], np.ravel(row["y_pred"])
-        for batch in (slice(None), slice(0, 1), slice(1, None), slice(None, None, -1)):
-            np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, spectra[batch]).y_pred), expected[batch], rtol=1e-6)
+    spectra, expected = x[last["sample_indices"]], np.ravel(last["y_pred"])
+    for batch in (slice(None), slice(0, 1), slice(1, None), slice(None, None, -1)):
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, spectra[batch]).y_pred), expected[batch], rtol=1e-6)
 
 
 # id: (steps, base models, whether the last model also reads the scaled spectra). Two models of "homonyms" share a name.

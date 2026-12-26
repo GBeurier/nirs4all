@@ -20,7 +20,8 @@ With `refit=False` there is no final model, and `export` says so.
 
 ## Write another model
 
-Only the best variant has a final model. Ask for more of them, then give the row that you want:
+Each model of the recipe has a final model, made with its best variant. Give the row of the one that you want. `top_k`
+also makes those of the best variants:
 
 ```python
 steps = [KFold(5), {"model": PLSRegression(), "_grid_": {"n_components": [2, 4, 6, 8]}}]

@@ -20,7 +20,7 @@ from sklearn.model_selection import ShuffleSplit
 
 result = nirs4all.run(pipeline=[
     MinMaxScaler(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
     {"model": PLSRegression(n_components=10)}
 ], dataset="data/", name="MyPipeline")
 ```
@@ -31,7 +31,7 @@ result = nirs4all.run(pipeline=[
 pipeline = {
     "pipeline": [
         MinMaxScaler(),
-        ShuffleSplit(n_splits=3),
+        ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)}
     ]
 }

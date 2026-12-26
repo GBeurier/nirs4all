@@ -18,6 +18,7 @@ This section covers model training, comparison, hyperparameter tuning, and ensem
 | [U05](#u05-advanced-fine-tuning) | Advanced Fine-Tuning | ★★★★☆ | ~8 min |
 | [U06](#u06-tabpfn-nirs) | TabPFN for NIRS | ★★☆☆☆ | ~3 min |
 | [U07](#u07-aom-panoply) | AOM Panoply | ★★★★★ | ~2-5 min |
+| [U09](#u09-models-of-r) | Models of R | ★★☆☆☆ | ~1 min |
 
 ---
 
@@ -85,7 +86,7 @@ More compact syntax for model variants:
 ```python
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Generate variants for each model
     {"_or_": [
@@ -109,7 +110,7 @@ pipeline = [
     # Add derivative
     {"feature_augmentation": [FirstDerivative], "action": "add"},
 
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Multiple models
     {"model": PLSRegression(n_components=10)},
@@ -225,7 +226,7 @@ Log-uniform sampling ensures each order of magnitude gets equal exploration prob
 ```python
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Sweep n_components from 5 to 25, step 5
     {"model": PLSRegression(),
@@ -241,7 +242,7 @@ For parameters like regularization strength:
 ```python
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Log-spaced alpha values: 0.001, 0.01, 0.1, 1.0
     {"model": Ridge(),
@@ -254,7 +255,7 @@ pipeline = [
 ```python
 pipeline = [
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Grid over model type AND hyperparameters
     {"_grid_": {
@@ -277,7 +278,7 @@ For smarter search (Bayesian optimization):
 result = nirs4all.run(
     pipeline=[
         roles.SNV(),
-        ShuffleSplit(n_splits=3),
+        ShuffleSplit(n_splits=3, random_state=42),
         {
             "model": Ridge(),
             "finetune_params": {
@@ -328,7 +329,7 @@ Level 1 (Meta-Learner):
 ```python
 pipeline = [
     MinMaxScaler(),
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
 
     # Create branches for base models
     {"branch": {
@@ -358,7 +359,7 @@ When using `{"merge": "predictions"}`:
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
 
     # Level 0: Different preprocessing + model combinations
     {"branch": {
@@ -422,7 +423,7 @@ CCA(n_components=10)
 
 result = nirs4all.run(pipeline=[
     roles.SNV(),
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
 
     # Compare different n_components
     {"model": PLSRegression(n_components=5), "name": "PLS-5"},
@@ -447,7 +448,7 @@ Use cross-validation to find the sweet spot:
 ```python
 pipeline = [
     roles.SNV(),
-    RepeatedKFold(n_splits=5, n_repeats=3),
+    RepeatedKFold(n_splits=5, n_repeats=3, random_state=42),
 
     # Sweep components
     {"model": PLSRegression(),
@@ -527,7 +528,7 @@ The AOM models make their own folds inside the training rows. These folds do not
 
 result = nirs4all.run(pipeline=[
     roles.SNV(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     {"model": PLSRegression(n_components=10), "name": "PLS"},
     {"model": Ridge(alpha=1.0), "name": "Ridge"},
@@ -538,6 +539,33 @@ result = nirs4all.run(pipeline=[
 # Visualize comparison
 chart("top_models", result, k=4).save("models.svg")
 ```
+
+---
+
+## U09: Models of R
+
+**Compare models of R packages with a model of scikit-learn, on the same folds.**
+
+[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U09_models_of_r.py)
+
+### What You'll Learn
+
+- Naming a model of R in a recipe of Python
+- Seeing which program trained each step
+- Saving the R model and predicting with it
+
+```python
+pipeline = [
+    roles.SNV(),
+    KFold(n_splits=5, shuffle=True, random_state=1),
+    {"_or_": [
+        {"model": PLSRegression(n_components=10)},
+        {"model": {"class": "r:ranger::ranger", "params": {"num.trees": 200}}},
+    ]},
+]
+```
+
+R must have the packages, and `NIRS4ALL_HOST_R` the path of its `Rscript`: see {doc}`/user_guide/pipelines/other_languages`.
 
 ---
 

@@ -77,7 +77,7 @@ def example_basic_denoising():
     pipeline = [
         roles.WaveletDenoise(family="db4", level=5, threshold_mode="soft"),
         MinMaxScaler(),
-        ShuffleSplit(n_splits=5, test_size=0.25),
+        ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
         {"model": PLSRegression(n_components=5)},
     ]
 
@@ -112,12 +112,12 @@ def example_compare_methods():
         pipeline = [
             roles.WaveletDenoise(family=wavelet, level=5, threshold_mode=threshold_mode),
             MinMaxScaler(),
-            ShuffleSplit(n_splits=5, test_size=0.25),
+            ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
 
         result = nirs4all.run(pipeline=pipeline, dataset=(X, y, {"train": 75}), verbose=0)
-        results[f"{wavelet}_{threshold_mode}"] = result.best_rmse
+        results[f"{wavelet}_{threshold_mode}"] = result.cv_best_score
 
     # Display comparison
     print("\nComparison of wavelet denoising configurations:")
@@ -147,7 +147,7 @@ def example_with_cartesian():
                 [{"_or_": [MinMaxScaler()]}],
             ]
         },
-        ShuffleSplit(n_splits=5, test_size=0.25),
+        ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
         {"model": PLSRegression(n_components=5)},
     ]
 

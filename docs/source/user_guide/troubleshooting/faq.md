@@ -394,7 +394,7 @@ print(np.isinf(X).any())  # Inf check
 Reduce memory usage:
 ```python
 # Smaller cross-validation
-ShuffleSplit(n_splits=3, test_size=0.2)  # Instead of 10 folds
+ShuffleSplit(n_splits=3, test_size=0.2, random_state=42)  # Instead of 10 folds
 
 # Process fewer variants
 {"feature_augmentation": [roles.SNV, Detrend]}  # Instead of 10 preprocessings

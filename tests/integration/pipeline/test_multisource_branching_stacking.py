@@ -114,33 +114,11 @@ class TestMultisourceBranching:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        # Get best model from train partition to have sample indices
-        train_preds = [p for p in result.predictions.filter_predictions() if p['partition'] == 'train']
-        best_prediction = sorted(train_preds, key=lambda x: x.get('val_score', float('inf')))[0]
-        model_id = best_prediction['id']
+        best = min(result.predictions.filter_predictions(partition="train", fold_id="final"), key=lambda row: row["val_score"])
+        again = nirs4all.predict(best, DatasetConfigs(dataset_folder))
+        shown = dict(zip(again.sample_ids, np.ravel(again.y_pred), strict=True))
+        np.testing.assert_allclose([shown[name] for name in best["sample_ids"]], np.ravel(best["y_pred"]), rtol=1e-6)
 
-        # Get original predictions and their sample indices
-        sample_indices = np.array(best_prediction['sample_indices'][:10]).astype(int)
-        original_preds = np.array(best_prediction['y_pred'][:10]).flatten()
-
-        print(f"Best model: {best_prediction['model_name']} (branch: {best_prediction.get('branch_name')})")
-        print(f"Model ID: {model_id}")
-
-        # Test reload and predict
-        prediction_dataset = DatasetConfigs(dataset_folder)
-
-        reloaded_preds = nirs4all.predict(model_id, prediction_dataset)
-
-        # Compare predictions for the SAME samples (reloaded is in sample order)
-        reloaded_for_samples = reloaded_preds[sample_indices].flatten()
-
-        print(f"Original: {original_preds}")
-        print(f"Reloaded: {reloaded_for_samples}")
-
-        # Verify predictions match for the same samples
-        assert np.allclose(original_preds, reloaded_for_samples, rtol=1e-5), \
-            f"Reloaded predictions do not match original.\n" \
-            f"Original: {original_preds}\nReloaded: {reloaded_for_samples}"
 
 class TestMultisourceStacking:
     """Test stacking with multi-source datasets."""

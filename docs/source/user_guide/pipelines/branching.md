@@ -20,7 +20,7 @@ The simplest form uses a list of lists:
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"branch": [
         [roles.SNV()],           # Branch 0
         [roles.MSC()],           # Branch 1
@@ -39,7 +39,7 @@ For better tracking, use named branches:
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "snv_pca": [roles.SNV(), PCA(n_components=10)],
         "msc_detrend": [roles.MSC(), roles.Detrend()],
@@ -58,7 +58,7 @@ Branches can contain multiple steps:
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "snv_pca": [
             roles.SNV(),
@@ -80,7 +80,7 @@ Models can be placed inside branches:
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "snv_pls": [roles.SNV(), PLSRegression(n_components=5)],
         "msc_pls": [roles.MSC(), PLSRegression(n_components=10)],
@@ -98,7 +98,7 @@ One model step after the branch is fitted on **each branch**:
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"branch": [
         [roles.SNV(), PCA(n_components=10)],
         [roles.MSC(), roles.Detrend()],
@@ -194,7 +194,7 @@ preprocessing with every model setting, generators alone are shorter:
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
     {"_or_": [roles.SNV(), roles.MSC(), FirstDerivative()]},                         # 3 options
     {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},  # 3 options
 ]
@@ -224,7 +224,7 @@ pipeline = [
 ```python
 from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
     {"branch": {
         "snv_pls5": [roles.SNV(), PLSRegression(n_components=5)],
         "snv_pls10": [roles.SNV(), PLSRegression(n_components=10)],
@@ -239,7 +239,7 @@ pipeline = [
 from n4m import roles
 from sklearn.preprocessing import FunctionTransformer
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "raw": [FunctionTransformer()],  # No preprocessing
         "snv": [roles.SNV()],

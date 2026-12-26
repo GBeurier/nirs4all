@@ -121,7 +121,7 @@ def test_metadata_operator_product_select_archive_replays_fitted_chains(tmp_path
     assert native.num_predictions > 0
     average_rows = [
         row for row in native.predictions.filter_predictions()
-        if row["partition"] == "val" and row["fold_id"] == "avg"
+        if row["partition"] == "val" and row["fold_id"] == "avg" and row["branch_name"]  # Not the join of the groups
     ]
     by_variant: dict[str, set[str]] = {}
     for row in average_rows:
@@ -138,7 +138,7 @@ def test_metadata_operator_product_select_archive_replays_fitted_chains(tmp_path
     replayed = nirs4all.predict(archive, {"X": x, "metadata": {"site": groups}})
     final_rows = [
         row for row in native.predictions.filter_predictions()
-        if row["partition"] == "train" and row["fold_id"] == "final"
+        if row["partition"] == "train" and row["fold_id"] == "final" and row["branch_name"]
     ]
     assert {row["branch_name"] for row in final_rows} == {"site_A", "site_B"}
     expected = np.full(len(x), np.nan)
@@ -210,15 +210,15 @@ def test_rep_to_sources_by_source_matches_per_source_oracle() -> None:
     reshaped = _equal_rep_dataset()
     pool = reshaped.index_column("sample", {"partition": "train"})
     native_avg = {row["branch_name"]: row for row in native.predictions.filter_predictions() if row["partition"] == "val" and row["fold_id"] == "avg"}
-    assert set(native_avg) == {"source_0", "source_1", "source_2"}
+    assert set(native_avg) == {"rep_0", "rep_1", "rep_2"}  # The names of the sources that the step makes
     for source_index in range(3):
         predictions: dict[int, float] = {}
         targets: dict[int, float] = {}
         ids = sorted(predictions)
 
 
-def test_by_source_operator_product_refits_two_ranked_variants() -> None:
-    """Each selected product refits both source models in either runtime."""
+def test_two_ranked_variants_and_the_best_of_each_source_are_refitted() -> None:
+    """1.10 ranked the pairs of choices of the sources. Each source has its own candidates now."""
 
     pipeline = [
         ShuffleSplit(n_splits=2, random_state=42),
@@ -230,13 +230,15 @@ def test_by_source_operator_product_refits_two_ranked_variants() -> None:
     ]
 
     native = nirs4all.run(pipeline, _two_source_distinct_dataset(), refit={"top_k": 2}, save_artifacts=False, verbose=0)
-    selected = native.per_dataset[next(iter(native.per_dataset))]["selected_refit_variant_ids"]
-    assert len(selected) == 2
+    ranked = native.top(4, load_arrays=False)
+    best = {row["branch_name"]: row["variant_id"] for row in reversed(ranked)}
+    assert set(best) == {"source_0", "source_1"}
+    selected = {row["variant_id"] for row in ranked[:2]} | set(best.values())
     final_variants = {
         row["variant_id"]
         for row in native.predictions.filter_predictions() if row["fold_id"] == "final"
     }
-    assert final_variants == set(selected)
+    assert final_variants == selected
     native.close()
 
 

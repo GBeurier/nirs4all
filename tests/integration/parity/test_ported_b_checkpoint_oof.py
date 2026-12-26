@@ -80,8 +80,9 @@ def test_step_between_models_is_learned_in_each_fold_of_the_second_model(tmp_pat
             np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[samples], rtol=0, atol=1e-5)
         errors[model] = np.sqrt(np.mean((y[:_TRAIN] - oof) ** 2))
         assert shown["val", "avg"]["val_score"] == pytest.approx(errors[model], abs=1e-5)
-    final = {row["partition"]: row for row in rows if row["fold_id"] == "final"}["test"]
-    assert sorted(final["sample_indices"]) == list(range(_TRAIN, _ROWS))
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(best["model_name"], np.arange(_TRAIN), np.asarray(final["sample_indices"])), rtol=0, atol=1e-5)
+        final = shown["test", "final"]
+        assert sorted(final["sample_indices"]) == list(range(_TRAIN, _ROWS))
+        expected = predict(model, np.arange(_TRAIN), np.asarray(final["sample_indices"]))
+        np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=0, atol=1e-5)
     assert best["model_name"] == min(errors, key=errors.__getitem__)
     assert best["val_score"] == pytest.approx(min(errors.values()), abs=1e-5)

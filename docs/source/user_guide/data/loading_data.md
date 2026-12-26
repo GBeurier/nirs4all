@@ -542,7 +542,7 @@ dataset = DatasetConfigs({
 result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
-        ShuffleSplit(n_splits=3),
+        ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)}
     ],
     dataset=dataset,
@@ -606,15 +606,13 @@ columns of the file, before any band is removed.
 
 Missing targets are loaded losslessly: every policy except `"abort"` (refuse)
 and `"remove_sample"` (drop the row everywhere) keeps the sample with a missing
-target. Training excludes such a sample from fitting and scoring only, per
-selected target, and the refit model predicts it: the run result carries a
-`"prediction"` row for these samples and records them in
-`result.per_dataset[name]["target_missing"]`.
+target in the dataset. The run leaves such a training sample out of its folds, fits and
+scores, and a warning gives their number. `nirs4all.predict(result, X)` gives their values.
 
 New samples without reference values can be the test partition: give `test_x` and no
 `test_y`. The run trains and refits on the training samples, warns that the test
 partition has no targets, and predicts these samples without a test score. Read the
-predictions with `result.predictions.filter_predictions(partition="prediction")`. When
+predictions with `result.predictions.filter_predictions(partition="test", fold_id="final")`. When
 only some values are known, write one row for each test sample and leave the unknown ones empty.
 
 An empty text (`""` or blanks) or the text `"nan"` in an array of targets is a missing

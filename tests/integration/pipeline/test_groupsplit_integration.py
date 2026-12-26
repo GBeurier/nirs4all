@@ -50,11 +50,9 @@ def _check_grouped_run(pipeline, folder, workspace, *, charts=0):
             } == {f"fold{fold}" for fold in range(len(folds))}
             validation_ids = []
             for fold_id, (fit_ids, val_ids) in enumerate(folds):
-                train_rows = [r for r in matched if r["partition"] == "train" and r["fold_id"] == f"fold{fold_id}"]
-                assert len(train_rows) == (name == result.best["model_name"])  # only the chosen model has training rows
+                train_row, = [r for r in matched if r["partition"] == "train" and r["fold_id"] == f"fold{fold_id}"]
                 val_row, = [r for r in matched if r["partition"] == "val" and r["fold_id"] == f"fold{fold_id}"]
-                for train_row in train_rows:
-                    np.testing.assert_array_equal(train_row["sample_indices"], fit_ids)
+                np.testing.assert_array_equal(train_row["sample_indices"], fit_ids)
                 np.testing.assert_array_equal(val_row["sample_indices"], val_ids)
                 assert set(groups[fit_ids]).isdisjoint(groups[val_ids])
                 validation_ids.extend(val_ids)

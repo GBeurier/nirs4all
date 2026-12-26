@@ -2,13 +2,14 @@
 U01 - Hello World: Your First nirs4all Pipeline
 ================================================
 
-The simplest possible nirs4all pipeline in about 20 lines of code.
+Train a calibration model on spectra, read its errors, save it and predict new spectra.
 
 This tutorial covers:
 
-* Using ``nirs4all.run()`` to train a pipeline
-* The structure of a minimal pipeline
-* Reading results from the ``RunResult`` object
+* A recipe: the list of the steps, from the spectra to the model
+* ``nirs4all.run()``, which trains and compares
+* The errors of the model
+* The file of the model, and predictions with it
 
 Prerequisites
 -------------
@@ -16,126 +17,81 @@ None - this is the starting point!
 
 Next Steps
 ----------
-After this example, see :ref:`U02_basic_regression` for preprocessing and visualization.
+See :ref:`U02_basic_regression` to compare several preprocessings.
 
 Duration: ~1 minute
 Difficulty: ★☆☆☆☆
 """
 
-# Standard library imports
 import argparse
+import tempfile
+from pathlib import Path
 
-# Third-party imports
+import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
+from sklearn.model_selection import KFold
 
-# NIRS4All imports
 import nirs4all
 
-# Parse command-line arguments
-parser = argparse.ArgumentParser(description='U01 Hello World Example')
-parser.add_argument('--plots', action='store_true', help='Save plots')
-parser.add_argument('--show', action='store_true', help='Display plots interactively')
+parser = argparse.ArgumentParser(description="U01 Hello World Example")
+parser.add_argument("--plots", action="store_true", help="Save plots")
+parser.add_argument("--show", action="store_true", help="Display plots interactively")
 args = parser.parse_args()
 
 # =============================================================================
-# Section 1: Define a Minimal Pipeline
+# Section 1: Write the recipe
 # =============================================================================
 print("\n" + "=" * 60)
 print("U01 - Hello World: Your First nirs4all Pipeline")
 print("=" * 60)
 
-# A pipeline is a simple list of processing steps
-
-print("\n📋 Pipeline defined:")
-print("   1. MinMaxScaler() - scale features to [0,1]")
-print("   2. y_processing - scale targets")
-print("   3. ShuffleSplit - 3-fold cross-validation")
-print("   4. PLSRegression - PLS model with 10 components")
+pipeline = [
+    roles.SNV(),                                                  # Correct the scatter of each spectrum
+    roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1),  # First derivative
+    KFold(n_splits=5, shuffle=True, random_state=1),              # Five folds to measure the error
+    PLSRegression(n_components=10),                               # The model
+]
 
 # =============================================================================
-# Section 2: Train the Pipeline
+# Section 2: Train
 # =============================================================================
-print("\n" + "-" * 60)
-print("Training the pipeline...")
-print("-" * 60)
-
-# Run the pipeline with one simple call
 result = nirs4all.run(
-    pipeline=[
-        MinMaxScaler(),                              # Feature scaling
-        {"y_processing": MinMaxScaler()},            # Target scaling
-        ShuffleSplit(n_splits=3, test_size=0.25),    # Cross-validation
-        {"model": PLSRegression(n_components=10)}    # Model
-    ],
-    dataset="sample_data/regression.yaml",
+    pipeline,
+    "sample_data/regression.yaml",
     name="HelloWorld",
-    verbose=1,
-    save_artifacts=True,
+    random_state=1,
     save_charts=args.plots or args.show,
-    plots_visible=args.show
+    plots_visible=args.show,
 )
 
 # =============================================================================
-# Section 3: Access Results
+# Section 3: Read the errors
 # =============================================================================
-print("\n" + "-" * 60)
-print("Results")
-print("-" * 60)
+print("\nThe error of the model (RMSE, in the unit of the target):")
+print(f"   in cross-validation: {result.cv_best_score:.2f}")
+print(f"   on the test rows:    {result.best_rmse:.2f}   R2: {result.best_r2:.2f}")
 
-# The result object provides convenient accessors
-print("\n📊 Pipeline Results:")
-print(f"   Execution engine: {result.execution_engine}")
-print(f"   Number of predictions: {result.num_predictions}")
-print(f"   Best primary score: {result.best_score:.4f}")
-print(f"   Best RMSE: {result.best_rmse:.4f}")
-print(f"   Best R²: {result.best_r2:.4f}")
-
-# Get the best model details
 best = result.best
-if best:
-    print("\n🏆 Best Model Details:")
-    print(f"   Model name: {best.get('model_name', 'unknown')}")
-    print(f"   Dataset: {best.get('dataset', 'unknown')}")
-    print(f"   Fold: {best.get('fold_id', 'unknown')}")
+print(f"\nThe final model: {best['model_name']} after {best['preprocessings']}")
+print(f"   learned from the {result.cv_best['n_samples']} training rows of the dataset `{best['dataset']}`")
 
 # =============================================================================
-# Section 4: Get Top Models
+# Section 4: Save the model and predict
 # =============================================================================
-print("\n" + "-" * 60)
-print("Top 3 Models")
-print("-" * 60)
+with tempfile.TemporaryDirectory() as folder:
+    model = result.export(Path(folder) / "hello_world.n4a")
+    # The spectra of the test rows stand for new samples: one row for each sample, one column for each band.
+    new_spectra = np.loadtxt("sample_data/regression/Xval.csv.gz", delimiter=";")
+    prediction = nirs4all.predict(model, new_spectra)
+    print(f"\nPredictions of the saved model for {len(prediction)} spectra, the first three:")
+    print("  ", prediction.y_pred[:3].round(1))
 
-# Get top predictions with display_metrics to include RMSE and R²
-for i, pred in enumerate(result.top(n=3), 1):
-    rmse = pred['scores']['val'].get('rmse', 0)
-    r2 = pred['scores']['val'].get('r2', 0)
-    print(f"   {i}. {pred.get('model_name', 'unknown')} - RMSE: {rmse:.4f}, R²: {r2:.4f}")
-
-# =============================================================================
-# Summary
-# =============================================================================
-print("\n" + "=" * 60)
-print("Summary")
-print("=" * 60)
 print("""
 What we learned:
-1. A pipeline is a list of processing steps
-2. Use nirs4all.run() to train - no boilerplate needed
-3. Results are accessed via result.best_score, result.top(n), etc.
+1. A recipe is a list: the steps on the spectra, the folds, the model
+2. nirs4all.run() trains it and measures the error on rows that the model did not see
+3. result.export() saves the final model, and nirs4all.predict() uses it
 
-Key API:
-  result = nirs4all.run(pipeline, dataset, name, ...)
-  result.best_score   # Best model's primary score
-  result.best_rmse    # Best model's RMSE
-  result.best_r2      # Best model's R²
-  result.best         # Best prediction entry (dict)
-  result.top(n=5)     # Top N predictions
-
-Next: U02_basic_regression.py - Add preprocessing and visualization
+Next: U02_basic_regression.py - Compare several preprocessings
 """)
-
-if args.show:
-    import matplotlib.pyplot as plt
-    plt.show()

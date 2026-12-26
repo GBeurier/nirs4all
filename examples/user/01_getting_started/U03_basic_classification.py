@@ -9,7 +9,7 @@ This tutorial covers:
 * Setting up a classification pipeline
 * Using multiple classifiers (Random Forest, XGBoost)
 * Confusion matrix visualization
-* Classification metrics (accuracy, balanced recall)
+* Classification metrics (accuracy, balanced accuracy)
 
 Prerequisites
 -------------
@@ -78,7 +78,7 @@ pipeline = [
     StandardScaler(),
 
     # Cross-validation
-    ShuffleSplit(n_splits=3, test_size=0.25),
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
 
     # Visualization of fold distribution
     "fold_chart",
@@ -147,18 +147,14 @@ print("-" * 60)
 predictions = result.predictions
 
 # Display top models with classification metrics
-# Use display_metrics to include accuracy and balanced_recall in results
 top_models = predictions.top(5, rank_metric='balanced_accuracy')
 assert isinstance(top_models, list)
 for i, pred in enumerate(top_models, 1):
     model_name = pred.get('model_name', 'unknown')
     preproc = pred.get('preprocessings', 'N/A')
-    accuracy = pred['scores']['val'].get('balanced_accuracy')
-    balanced = pred['scores']['val'].get('balanced_recall')
-    accuracy_text = "n/a" if accuracy is None else f"{accuracy:.4f}"
-    balanced_text = "n/a" if balanced is None else f"{balanced:.4f}"
+    scores = pred['scores']['val']
     print(f"{i}. {model_name}")
-    print(f"   balanced_accuracy: {accuracy_text} | Balanced Recall: {balanced_text}")
+    print(f"   accuracy: {scores['accuracy']:.4f} | balanced accuracy: {scores['balanced_accuracy']:.4f}")
     print(f"   Preprocessing: {preproc}")
 
 # =============================================================================
@@ -190,13 +186,12 @@ print("""
 What we learned:
 1. Classification pipeline setup with sklearn classifiers
 2. Feature augmentation for preprocessing exploration
-3. Classification metrics: accuracy, balanced_recall, balanced_accuracy
+3. Classification metrics: accuracy, balanced accuracy
 4. Confusion matrix visualization
 
 Key classification metrics:
   accuracy         - Overall correct predictions
-  balanced_recall  - Average recall per class (handles imbalanced data)
-  balanced_accuracy - Average accuracy per class
+  balanced_accuracy - Average of the recall of the classes (for classes of different sizes)
 
 Key visualization:
   chart("confusion_matrix", result, k=4)  - Confusion matrices for top K

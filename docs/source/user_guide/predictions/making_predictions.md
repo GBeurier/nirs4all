@@ -19,7 +19,7 @@ print(prediction.values)
 | `model` | Which model predicts |
 | --- | --- |
 | The result of `nirs4all.run` | The final model of the best variant |
-| A row such as `result.best` | The final model of this row. The result must still be open |
+| A row such as `result.best` | The final model of this row: the best variant of each model has one. The result must still be open |
 | `"model.n4a"` | The model of the file, see {doc}`exporting_models` |
 | What `nirs4all.retrain` returned | The new model |
 
@@ -39,7 +39,11 @@ prediction = nirs4all.predict("model.n4a", X_new)
 | A folder, or a configuration file | `"new_data/"` |
 | A `SpectroDataset` or a `DatasetConfigs` | `DatasetConfigs("new_data/")` |
 
-The new data need the columns of the training data, in the same order. An array of another width is refused:
+**Files with a header line** are read by the names of the bands. Their order does not matter, and a band that the training
+data did not have is left out with a warning. A file that lacks a band is refused, and the message names this band.
+
+**An array** has no names, so its columns are read by position, with a warning when the training data had names. Give
+them in the order of the training. An array of another width is refused:
 
 ```python
 try:

@@ -6,8 +6,10 @@ values of the current version: a difference here is a regression.
 """
 
 import importlib.util
+import zlib
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
@@ -85,3 +87,13 @@ def test_1_10_archives_predict_only() -> None:
 def test_a_missing_metadata_column_is_named() -> None:
     with pytest.raises(ValueError, match="needs the metadata column 'site'"):
         nirs4all.predict(ROOT / "1.10.0" / "model_per_site.n4a", make.new_rows({}))
+
+
+def test_a_changed_model_of_1_10_is_refused(tmp_path: Path) -> None:
+    changed = tmp_path / "changed.n4a"
+    with ZipFile(ROOT / "1.10.0" / "scaled_target.n4a") as source, ZipFile(changed, "w") as target:
+        for name in source.namelist():
+            content = source.read(name)
+            target.writestr(name, zlib.compress(zlib.decompress(content), 1) if name.endswith(".joblib") and content[:1] == b"x" else content + b" " * name.endswith(".joblib"))
+    with pytest.raises(ValueError, match="is not the one that nirs4all wrote"):
+        nirs4all.predict(changed, np.zeros((2, 5)))

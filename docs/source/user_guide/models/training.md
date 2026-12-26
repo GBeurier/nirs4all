@@ -13,7 +13,7 @@ Model training in NIRS4ALL follows a simple pattern:
 ```python
 pipeline = [
     # ... preprocessing steps ...
-    ShuffleSplit(n_splits=5),                    # Cross-validation
+    ShuffleSplit(n_splits=5, random_state=42),                    # Cross-validation
     {"model": PLSRegression(n_components=10)}    # Model
 ]
 ```
@@ -31,7 +31,7 @@ import nirs4all
 
 result = nirs4all.run(
     pipeline=[
-        ShuffleSplit(n_splits=3, test_size=0.25),
+        ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
         {"model": PLSRegression(n_components=10)}
     ],
     dataset="sample_data/regression.yaml",
@@ -50,7 +50,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 
 result = nirs4all.run([
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # Each model is trained and evaluated
     {"name": "PLS-5", "model": PLSRegression(n_components=5)},
@@ -71,7 +71,7 @@ Give models custom names for easier identification:
 
 ```python
 pipeline = [
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     {"name": "PLS-5", "model": PLSRegression(n_components=5)},
     {"name": "PLS-10", "model": PLSRegression(n_components=10)},
@@ -349,7 +349,7 @@ test_preds = result.predictions.filter_predictions(partition='test')
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"model": PLSRegression(n_components=10)}
 ]
 ```
@@ -363,7 +363,7 @@ pipeline = [
 from sklearn.linear_model import Ridge
 
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"model": Ridge(alpha=1.0)}
 ]
 ```
@@ -377,7 +377,7 @@ pipeline = [
 from sklearn.ensemble import RandomForestRegressor
 
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"model": RandomForestRegressor(n_estimators=100, random_state=42)}
 ]
 ```
@@ -392,7 +392,7 @@ pipeline = [
 from sklearn.svm import SVR
 
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"model": SVR(kernel='rbf', C=1.0)}
 ]
 ```
@@ -453,7 +453,7 @@ pipeline = [
     # OR
     {"y_processing": StandardScaler()},
 
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
     {"model": PLSRegression(n_components=10)}
 ]
 ```
@@ -486,7 +486,7 @@ y_pred = predictions.y_pred
 # Try a range of components
 
 result = nirs4all.run([
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"name": "PLS-5", "model": PLSRegression(n_components=5)},
     {"name": "PLS-10", "model": PLSRegression(n_components=10)},
     {"name": "PLS-15", "model": PLSRegression(n_components=15)},
@@ -530,6 +530,26 @@ pipeline = [
 SNV and MinMaxScaler learn their parameters from the training rows of each fit. See
 {doc}`execution order <../../concepts/pipelines>` for learned transforms
 used to design a split.
+
+## Long Runs
+
+```python
+def show(task):
+    print(f"{task['folds_done']}/{task['folds_total']}")
+
+result = nirs4all.run(
+    pipeline,
+    dataset,
+    n_jobs=4,                      # four folds at the same time
+    checkpoint="forest.checkpoint",  # keep each finished fold in this file
+    progress=show,                 # call this function after each task
+    random_state=1,
+)
+```
+
+`n_jobs` does not change the scores. After a stop or a crash, the same call with the same file takes the finished folds
+from it and trains the others. Another recipe, seed or dataset needs another file: the run refuses the old one and says
+what differs. An error that `progress` raises stops the run.
 
 ## Complete Example
 
@@ -591,7 +611,8 @@ print("\n✅ Best model exported to best_model.n4a")
 
 - {doc}`/reference/pipeline_syntax` - Complete pipeline syntax
 - {doc}`/reference/metrics` - Available evaluation metrics
-- {doc}`/user_guide/models/hyperparameter_tuning` - Automated tuning with Optuna
+- {doc}`/user_guide/models/hyperparameter_tuning` - Search the parameters of a model
+- {doc}`warm_start` - Start the final network from the weights of a fold
 
 ```{seealso}
 **Related Examples:**

@@ -79,6 +79,8 @@ def run_on_core(
     if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
     search = None
+    if any(isinstance(data, DataProvider) and data._generate_view is not None for data in datasets):
+        raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold: remove `generate_view`.")
     datasets = [data.materialize() if isinstance(data, DataProvider) else data for data in datasets]
     pipelines = [read_recipe(pipeline) for pipeline in pipelines]
     if tuning is not None:
@@ -260,9 +262,7 @@ def item_of(data: Any) -> dict[str, Any]:
     options: dict[str, Any] = {"partitions": partitions, **_targets(data, rows)}
     blocks = ["train" if part == "val" else part for part in partitions]  # A sample can have rows in both.
     if (repetition := data.repetition) is not None:
-        options["origin_ids"] = _labels(columns, repetition, blocks, alone=ids)
-        if None in columns[repetition] and data.groups_column is None:  # They can be scans of one sample.
-            options["groups"] = [_unknown(repetition, part) if name is None else str(name) for name, part in zip(columns[repetition], blocks, strict=True)]
+        options["origin_ids"] = [f"{row} without {repetition}" if name is None else str(name) for name, row in zip(_column(columns, repetition), ids, strict=True)]
     elif (names := data.sample_name_column) is not None:
         _warn_about_shared_names(names, columns[names], partitions)
     if data.groups_column is not None:
@@ -291,6 +291,8 @@ def item_of(data: Any) -> dict[str, Any]:
         source["array"]["values"] = sources[source["name"]]
     if apart:
         item["operands"] = {"domains": {part: {"mode": "partition", "rows": _rows_apart(data, part)} for part in apart}}
+    if repetition is not None:
+        item["repetition"] = repetition
     if data.aggregate:
         item["aggregate"] = _aggregate(data)
     if folds := [fold for fold in data.folds if len(fold[1])]:
@@ -367,8 +369,6 @@ def _words(datasets: Sequence[Any]) -> str:
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
 
-    if getattr(data, "_generated_view_store", None) is not None:
-        raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold.")
     for name, source in data.sources.items():
         if isinstance(source, RaggedSeriesSource):
             raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths. "
@@ -477,6 +477,12 @@ def target_values(y: np.ndarray, classification: bool | None) -> dict[str, Any]:
     return {"y": y.astype(int) if whole else np.asarray(y.tolist(), dtype=str), **names, **mask}
 
 
+def _column(columns: dict[str, list[Any]], name: str) -> list[Any]:
+    if name not in columns:
+        raise ValueError(f"The dataset has no metadata column `{name}`. Its columns: {', '.join(columns) or 'none'}.")
+    return columns[name]
+
+
 def _unknown(name: str, partition: str) -> str:
     """The group of the rows of a partition that have no label."""
     return f"{partition} rows without {name}"
@@ -495,9 +501,7 @@ def _warn_about_shared_names(column: str, names: list[Any], partitions: list[str
 
 def _labels(columns: dict[str, list[Any]], name: str, partitions: list[str], alone: Sequence[str] | None = None) -> list[str]:
     """The sample or the group of each row. The rows of a partition without a label are one group, or the samples that `alone` names, and a warning says so."""
-    if name not in columns:
-        raise ValueError(f"The dataset has no metadata column `{name}`. Its columns: {', '.join(columns) or 'none'}.")
-    cells = list(zip(columns[name], partitions, strict=True))
+    cells = list(zip(_column(columns, name), partitions, strict=True))
     training = [value is None for value, part in cells if part == "train"]
     if any(training):
         warnings.warn(
