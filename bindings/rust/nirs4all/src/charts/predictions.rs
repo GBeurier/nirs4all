@@ -6,7 +6,7 @@ use dag_ml_results::{NativePredictionRow as Row, NativeResultsView};
 use serde_json::Value;
 
 use super::*;
-use crate::results_read::node;
+use crate::results_read::{model, node};
 
 /// The stored rows of a run, with the reports of DAG-ML when the rows hold no score.
 pub(super) struct Results {
@@ -103,6 +103,18 @@ pub(super) fn larger_is_better(metric: &str) -> Result<bool> {
         .and_then(|known| known.objective)
         .map(|objective| objective == MetricObjective::Maximize)
         .ok_or_else(|| format!("metric `{metric}` gives no order"))
+}
+
+/// The steps before the model of a row, when the result records them.
+pub(super) fn steps(view: &NativeResultsView, row: &Row) -> Option<String> {
+    let steps = model(view, row)["steps"].as_array()?;
+    let names = steps.iter().filter_map(|step| step["name"].as_str());
+    let names = names.collect::<Vec<_>>().join(" > ");
+    Some(if names.is_empty() {
+        "none".into()
+    } else {
+        names
+    })
 }
 
 /// Dataset, variant, name and node of the model of a row.
@@ -279,19 +291,31 @@ impl Results {
     }
 
     /// The name of the model and its scores. Models of the same name among those `shown` add
-    /// their configuration, or their node when they share it, as the branches of a pipeline do.
+    /// what tells them apart: their dataset, steps, configuration or node.
     fn title(&self, row: &Row, shown: &[&Row], partitions: &[&str], metric: &str) -> String {
         let [model, config] = self.name(&row.variant_id, &row.model_name, &row.config_name);
-        let mut title = if self.reports.is_empty() {
-            let same = shown.iter().filter(|other| other.model_name == model);
-            let configs: Vec<_> = same.map(|other| &other.config_name).collect();
-            match configs.iter().filter(|other| ***other == config).count() {
-                _ if configs.len() == 1 => model,
-                1 => format!("{model} [{config}]"),
-                _ => format!("{model} [{}]", node(row).unwrap_or(&config)),
-            }
-        } else {
+        let same = shown.iter().filter(|other| other.model_name == model);
+        let same: Vec<&Row> = same.copied().collect();
+        let marks: [&dyn Fn(&Row) -> String; 4] = [
+            &|row| row.dataset.clone(),
+            &|row| steps(&self.view, row).unwrap_or_default(),
+            &|row| row.config_name.clone(),
+            &|row| node(row).unwrap_or_default().to_owned(),
+        ];
+        let distinct = |mark: &&&dyn Fn(&Row) -> String| {
+            same.iter()
+                .map(|row| mark(row))
+                .collect::<BTreeSet<_>>()
+                .len()
+                == same.len()
+        };
+        let mut title = if !self.reports.is_empty() {
             config
+        } else if same.len() == 1 {
+            model
+        } else {
+            let mark = marks.iter().find(distinct).unwrap_or(&marks[3]);
+            format!("{model} [{}]", mark(row))
         };
         for partition in partitions {
             if let Some(score) = self.score(row, partition, metric) {

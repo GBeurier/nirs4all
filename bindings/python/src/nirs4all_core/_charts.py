@@ -21,9 +21,12 @@ def chart(name: str, result: Any = None, dataset: Any = None, *,
     Names: observed_predicted, residuals, top_models, confusion_matrix, score_heatmap,
     score_distribution, spectra, folds and targets. ``options`` are those of Core's
     ``ChartOptions``. Core computes every number; bins, means and quantiles use Methods.
+    With a ``result``, ``dataset`` can be the name of the dataset to show.
     """
     from ._native import chart_json
 
+    if isinstance(dataset, str):
+        options["dataset"], dataset = dataset, None
     request = {"chart": name, "options": options, "result": _record(result), "dataset": _record(dataset)}
     library = methods_library_path or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
     return json.loads(chart_json(json.dumps(request), "description", library and str(library)))

@@ -130,6 +130,7 @@ fn draw_panel(panel: &Panel, legend: &[(String, String)], size: (f64, f64)) -> V
         .with_y_axis_max(ys.1)
         .with_title(&panel.title)
         .with_title_size(13)
+        .with_title_wrap((size.0 / 9.0) as usize)
         .with_x_label(label(&panel.x))
         .with_y_label(label(&panel.y))
         .with_width(size.0)

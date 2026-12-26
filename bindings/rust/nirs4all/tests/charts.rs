@@ -197,7 +197,10 @@ fn every_variant_and_branch_of_a_model_name_is_shown() {
         model("v1", "a", &[1.5, 2.5], 0.5),
         model("v1", "b", &[1.25, 2.25], 0.25),
     ]);
-    let expected = ["pls [b] | mae 0.2500 [val]", "pls [a] | mae 0.5000 [val]"];
+    let expected = [
+        "pls [none] | mae 0.2500 [val]",
+        "pls [SNV > Detrend] | mae 0.5000 [val]",
+    ];
     assert_eq!(branches.0, expected);
     assert_eq!(branches.1, ["none", "SNV > Detrend"]);
 }

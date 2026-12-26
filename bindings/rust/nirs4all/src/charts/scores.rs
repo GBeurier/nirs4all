@@ -3,9 +3,8 @@ use std::collections::BTreeMap;
 
 use super::data::natural;
 use super::numbers::{bins, mean, quantiles};
-use super::predictions::{in_scope, larger_is_better, place_of, Results};
+use super::predictions::{in_scope, larger_is_better, place_of, steps, Results};
 use super::*;
-use crate::results_read::model;
 
 /// One stored score with the names that a heatmap can use as its axes.
 struct Score {
@@ -53,17 +52,9 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
             fold,
             partition,
         ];
-        let steps = model(&results.view, row)["steps"].as_array();
-        let steps = steps.map(|steps| {
-            let names = steps.iter().filter_map(|step| step["name"].as_str());
-            match names.collect::<Vec<_>>().join(" > ") {
-                none if none.is_empty() => "none".into(),
-                steps => steps,
-            }
-        });
         add(
             names,
-            steps,
+            steps(&results.view, row),
             !row.refit_context.is_empty(),
             score(partition),
             score(rank).is_some(),
