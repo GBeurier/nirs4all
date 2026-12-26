@@ -692,6 +692,70 @@ fn a_model_below_other_models_searches_on_the_rows_of_each_fit() {
     }
 }
 
+/// The final model of a stack chooses its parameters in each fold. Each trial fits the complete
+/// stack on the training rows of this fold only: its score is that of a run without a search
+/// where the other rows train nothing.
+#[test]
+fn the_final_model_of_a_stack_searches_on_the_rows_of_each_fold() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let splitter =
+        json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    for i in 0..12 {
+        let y = &mut data["dataset"]["y"]["values"][i];
+        *y = json!(y.as_f64().unwrap() + [-0.5, 0.5, 0.0, 0.5][i % 4]);
+    }
+    let ridge = |alpha: f64| json!({"model": {"class": RIDGE, "params": {"alpha": alpha}}});
+    let alphas = [0.001, 1.0, 10.0];
+    let scale = json!({"class": SCALE});
+    let branch = json!({"branch": [[ridge(0.1)], [scale, ridge(3.0)]]});
+    let merge = json!({"merge": "predictions"});
+    // The final model just after the merge, and after a step that reads the predictions.
+    for before in [vec![], vec![scale.clone()]] {
+        let recipe = |last: Value| {
+            let steps = [splitter.clone(), branch.clone(), merge.clone()];
+            Value::from_iter(steps.into_iter().chain(before.clone()).chain([last]))
+        };
+        let search = json!({"sampler": "grid", "model_params": {"alpha": alphas}});
+        let record = finetuned(recipe(json!({"model": {"class": RIDGE}})), search, &data).unwrap();
+        let mut scopes = folds(&record).into_values().collect::<Vec<_>>();
+        scopes.push(Vec::new());
+        assert_eq!(searches(&record).len(), scopes.len());
+        // The first fold and the final model.
+        for (search, held) in searches(&record).iter().zip(&scopes).step_by(3) {
+            let rows = without(&data, held);
+            let scores = alphas.map(|alpha| {
+                let record = run(recipe(ridge(alpha)), &rows).unwrap();
+                let (known, truth) = (stack::held_out(&record), stack::truth(&rows));
+                let folds = folds(&record).into_values().map(|held| {
+                    let pairs = held.iter().map(|id| (truth[id], known[id]));
+                    rmse(&pairs.collect::<Vec<_>>())
+                });
+                folds.sum::<f64>() / 3.0
+            });
+            let trials = search["trials"].as_array().unwrap();
+            for (trial, score) in trials.iter().zip(scores) {
+                assert!((trial["score"].as_f64().unwrap() - score).abs() < 1e-10);
+            }
+            let best = scores.iter().copied().fold(f64::INFINITY, f64::min);
+            let best = alphas[scores.iter().position(|score| *score == best).unwrap()];
+            assert_eq!(search["params"], json!({"alpha": best}));
+            // The fold and the final model are those of the stack with the winner.
+            let alone = run(recipe(ridge(best)), &data).unwrap();
+            for id in held {
+                let [found, expected] = [&record, &alone].map(|record| stack::held_out(record)[id]);
+                assert_eq!(found, expected);
+            }
+            if held.is_empty() {
+                assert_eq!(predict(&record), predict(&alone));
+            }
+        }
+    }
+}
+
 /// Neither the held-out rows of a fold nor the test rows are in its search.
 #[test]
 fn rows_outside_a_fold_change_none_of_its_trials() {

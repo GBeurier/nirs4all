@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::FINAL_MODEL_OF_FOLD;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
+    branch_name, joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
     PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
     GROUP_MODELS_METADATA_KEY, UNPREDICTED_ROWS,
@@ -350,19 +350,6 @@ pub(crate) fn widths(widths: Vec<crate::methods::ModelWidth>) -> Value {
     found
 }
 
-/// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
-/// of a generator is no branch.
-pub(crate) fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
-    let group = metadata.get("dsl_branch_selector");
-    let group = group.and_then(|selector| selector["metadata"].as_object());
-    let group = group.filter(|columns| columns.len() == 1);
-    let group = group.and_then(|columns| columns.values().next().filter(|name| name.is_string()));
-    let choice = metadata.get("dsl_generator_choice");
-    let branch = metadata.get("dsl_branch");
-    let named = group.or(branch.filter(|name| Some(*name) != choice));
-    named.cloned().unwrap_or_default()
-}
-
 /// The name of a merge that ends a recipe: `mean of PLS, Ridge`, or `Ridge by site` for one
 /// model for each group of a metadata column.
 fn join_name(node: &NodeSpec, models: &[String]) -> String {
@@ -429,7 +416,7 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         }
         model["steps"] = steps.filter_map(operator).collect();
         model["preprocessings"] = json!(text);
-        model["branch"] = own.map_or(Value::Null, |own| branch_name(&own.metadata));
+        model["branch"] = json!(own.and_then(|own| branch_name(&own.metadata)));
         // The model of a group trains and is exported with those of the other groups.
         let joins = |node: &&NodeSpec| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY);
         let after = graph.edges.iter().filter(|e| e.source.node_id == *node);

@@ -195,8 +195,8 @@ impl StepCharts<'_> {
             let mut made = table_of(table, &rows, &copies);
             if place.shown.len() > 1 {
                 let own = graph.nodes.iter().find(|own| own.id == *node);
-                let name = own.map(|own| crate::run_result::branch_name(&own.metadata));
-                let name = name.and_then(|name| name.as_str().map(str::to_owned));
+                let name = own.and_then(|own| dag_ml_core::branch_name(&own.metadata));
+                let name = name.map(str::to_owned);
                 made.branch = Some(name.unwrap_or_else(|| format!("branch {}", tables.len() + 1)));
             }
             for rows in &left_out {
