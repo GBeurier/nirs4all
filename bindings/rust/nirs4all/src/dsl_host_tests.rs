@@ -713,7 +713,11 @@ fn a_metadata_filter_removes_its_rows_before_the_folds() {
     ] {
         let exclude = json!({"exclude": filters, "mode": mode});
         for model in [json!([{"model": ridge()}]), json!([bins, classes])] {
-            let steps = [&[exclude.clone()], model.as_array().unwrap().as_slice()].concat();
+            let steps = [
+                std::slice::from_ref(&exclude),
+                model.as_array().unwrap().as_slice(),
+            ]
+            .concat();
             let record = hosted(&toy("toy"), json!(steps), &data, json!({})).unwrap();
             let expected = run(model, &without(&dropped)).unwrap();
             assert_eq!(oof(&record), oof(&expected));

@@ -181,6 +181,10 @@ impl Estimator {
     pub fn classes(&self) -> Transport<Vec<i64>> {
         decode(call("classes", std::slice::from_ref(&self.0))?)
     }
+    pub fn fit_result(&self) -> Transport<Option<MethodResult>> {
+        let entries = call("fitResult", std::slice::from_ref(&self.0))?;
+        Ok((!entries.is_null()).then_some(MethodResult(entries)))
+    }
     pub fn apply_mask(
         &self,
         _: &Context,
