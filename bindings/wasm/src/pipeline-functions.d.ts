@@ -47,7 +47,9 @@ type Results = Model | PipelineRuns;
 /** Read the scored rows: the best ones by the validation score (`top`), or those with the values of `filters` (`query`). */
 export function pipelineResults(object: Results, name?: 'top' | 'query', request?: ResultRequest): Promise<ResultRow[]>;
 /** `best` is the selected model, `report` the table of the models, `models` the best row of each model name, `notes` the
- * warnings, the notices and the failed recipes, `validate` the scores that are not numbers. */
+ * warnings, the notices and the failed recipes, `validate` the scores that are not numbers. `classes` are those of the
+ * final model, in the order of its probabilities. */
+export function pipelineResults(object: Results, name: 'classes'): Promise<Array<string | number>>;
 export function pipelineResults(object: Results, name: 'best' | 'report' | 'models' | 'notes' | 'validate', request?: ResultRequest): Promise<any>;
 /** The final model of the pipeline that a row names, or one of `runIds`. Without it, the run of the best model. */
 export function pipelineModel<T extends Results>(object: T, row?: string | { run_id?: string; variant_id?: string; model_id?: string; model_name?: string }): Promise<T extends Model ? T : NativePipeline>;

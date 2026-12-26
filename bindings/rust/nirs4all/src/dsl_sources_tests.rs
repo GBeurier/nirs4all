@@ -489,6 +489,16 @@ pub(super) fn filled() -> Value {
     json!({"merge": {"sources": {"strategy": "concat", "missing_source_policy": "zero_with_indicator"}}})
 }
 
+/// One model for each source, and a ridge on their predictions.
+fn stack_of_sources(steps: Value) -> Value {
+    let policy = "zero_with_indicator";
+    json!([
+        {"branch": {"by_source": true, "missing_source_policy": policy, "steps": steps}},
+        {"merge": "predictions"},
+        ridge(),
+    ])
+}
+
 /// The numbers of the steps on incomplete sources are those of the scenario
 /// `native.sources.missing_rows`.
 #[test]
@@ -511,6 +521,9 @@ fn a_source_can_lack_samples() {
         json!([filled(), scale, ridge()]),
         json!([views, filled(), ridge()]),
         json!([{"branch": [[scale], [{"class": SNV}]]}, {"merge": "features"}, filled(), ridge()]),
+        stack_of_sources(json!([scale, ridge()])),
+        stack_of_sources(json!([ridge()])),
+        json!([{"_or_": [stack_of_sources(json!([scale, ridge()])), [scale, filled(), ridge()]]}]),
     ] {
         let record = fit(steps.clone(), &data).unwrap_or_else(|error| panic!("{steps}: {error}"));
         let warnings = record["package"]["warnings"].to_string();

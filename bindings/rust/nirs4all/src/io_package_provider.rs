@@ -195,6 +195,8 @@ pub struct DatasetPackageMethodsProvider {
     left_out: BTreeSet<SampleId>,
     /// The folds that the request lists by sample ID.
     listed_folds: Vec<FoldAssignment>,
+    /// The samples of the dataset that each source lacks.
+    absent: BTreeMap<String, BTreeSet<String>>,
     target_masks: Option<BTreeMap<String, Vec<bool>>>,
     /// The masks of the rows outside the training scope.
     other_masks: BTreeMap<String, Vec<bool>>,
@@ -543,6 +545,7 @@ impl DatasetPackageMethodsProvider {
             declares_folds: !package.folds.is_empty(),
             left_out: BTreeSet::new(),
             listed_folds: Vec::new(),
+            absent: BTreeMap::new(),
             target_masks,
             other_masks,
             categories,
@@ -625,9 +628,29 @@ impl DatasetPackageMethodsProvider {
     }
 
     /// The sources whose columns stand side by side in the matrix.
-    pub(crate) fn with_sources(mut self, sources: &[SourceColumns]) -> Self {
+    /// `absent` has the samples that each one lacks.
+    pub(crate) fn with_sources(
+        mut self,
+        sources: &[SourceColumns],
+        absent: &BTreeMap<String, BTreeSet<String>>,
+    ) -> Self {
         Arc::make_mut(&mut self.operands).sources = sources.to_vec();
+        self.absent.clone_from(absent);
         self
+    }
+
+    /// The training samples that each source lacks.
+    pub(crate) fn absent_training_samples(&self) -> BTreeMap<String, BTreeSet<SampleId>> {
+        let of = |lacking: &BTreeSet<String>| {
+            let rows = self.relations.records.iter().map(|row| &row.sample_id);
+            let rows = rows.filter(|id| lacking.contains(id.as_str()));
+            rows.cloned().collect::<BTreeSet<_>>()
+        };
+        let absent = self
+            .absent
+            .iter()
+            .map(|(name, rows)| (name.clone(), of(rows)));
+        absent.filter(|(_, rows)| !rows.is_empty()).collect()
     }
 
     /// Report operands that no step reads. The run ignores them.
@@ -1763,6 +1786,23 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
         self.validate_binding(binding)
             .map_err(dag_ml_core::DagMlError::RuntimeValidation)?;
         Ok(self.external_envelope.predict_cohort.clone())
+    }
+
+    fn source_presence(
+        &self,
+        binding: &DataBinding,
+        _phase: Phase,
+        source: &str,
+    ) -> dag_ml_core::Result<Option<Vec<(dag_ml_core::SampleId, bool)>>> {
+        let cohort = self.cv_test_cohort(binding)?;
+        let lacks = |id: &dag_ml_core::SampleId| {
+            let absent = self.absent.get(source);
+            absent.is_some_and(|absent| absent.contains(id.as_str()))
+        };
+        Ok(cohort.map(|cohort| {
+            let ids = cohort.physical_sample_ids.into_iter();
+            ids.map(|id| (id.clone(), !lacks(&id))).collect()
+        }))
     }
 
     fn coordinator_relations(

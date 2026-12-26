@@ -487,6 +487,55 @@ fn copies_go_through_branches_that_are_joined() {
     assert_eq!(made(&twice).1, made(&once).1);
 }
 
+/// A copy follows the row that it comes from. Copies equal to their rows change nothing when the
+/// penalty grows as the number of the rows does.
+#[test]
+fn copies_follow_their_rows_through_a_filter_and_a_branch() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = super::metadata::sites(super::metadata::SITES);
+    data["dataset"]["y"]["values"][3] = json!(1e3);
+    let same = json!({"sample_augmentation": {"class": "n4m:augmentation.noise.gaussian_noise",
+        "params": {"sigma": 0.0}}});
+    let ridge = |alpha: f64| json!({"model": {"class": RIDGE, "params": {"alpha": alpha, "scale_x": false}}});
+    let exclude = json!({"exclude": {"class": "n4m:filters.y_outlier",
+        "params": {"method": "zscore", "threshold": 2.0}}});
+    let centre = json!({"class": SCALE, "params": {"with_std": false}});
+    let by_filter = super::by_filter(
+        json!({"class": "n4m:filters.high_leverage", "params": {"threshold_multiplier": 1.5}}),
+        json!([centre]),
+        json!([{"class": SNV}]),
+    );
+    let (branch, merge) = (&by_filter[0], &by_filter[1]);
+    let by_site = |alpha: f64| json!({"by_metadata": "site", "steps": [ridge(alpha)]});
+    for (copied, plain) in [
+        (
+            json!([same, exclude, ridge(2.0)]),
+            json!([exclude, ridge(1.0)]),
+        ),
+        (
+            json!([same, centre, exclude, same, ridge(3.0)]),
+            json!([centre, exclude, ridge(1.0)]),
+        ),
+        (
+            json!([same, exclude, {"branch": by_site(2.0)}, {"merge": "concat"}]),
+            json!([exclude, {"branch": by_site(1.0)}, {"merge": "concat"}]),
+        ),
+        (
+            json!([same, branch, merge, ridge(2.0)]),
+            json!([branch, merge, ridge(1.0)]),
+        ),
+    ] {
+        let copied = run(copied, &data).unwrap();
+        let plain = run(plain, &data).unwrap();
+        close_oof(&copied, &plain);
+        let sites = json!({"site": super::metadata::SITES[..3]});
+        let ask = |record| super::metadata::ask(record, &data, &[0, 1, 2], sites.clone()).unwrap();
+        close(&ask(&copied), &ask(&plain));
+    }
+}
+
 #[test]
 fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
     if !crate::methods::test_runtime::available() {
@@ -514,9 +563,10 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
     let with_mixup = json!({"sample_augmentation": {"transformers": [NOISE, MIXUP]}});
     let balanced_mixup =
         json!({"sample_augmentation": {"transformers": [MIXUP], "balance": "site"}});
-    let branch = |branch: Value, model: Value| json!([copies(json!({})), {"branch": branch}, {"merge": "features"}, model]);
+    let mixup = json!({"sample_augmentation": {"transformers": [MIXUP]}});
     let mixes = "`augmentation.mixup.mixup` mixes the targets of two rows; use it alone in its step and without `balance`";
-    let through = "copies cannot go through a branch by filter, tag or metadata; write the step after the merge";
+    let through = "a mix of two rows follows neither of them in `exclude` or in a branch by filter, tag or metadata; write the augmentation after them";
+    let by_site = json!({"by_metadata": "site", "steps": [{"class": SCALE}]});
     let mut incomplete = classes();
     incomplete["dataset"]["metadata"]["site"][5] = Value::Null;
     let site = json!([copies(json!({"balance": "site"})), lda()]);
@@ -534,11 +584,13 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
             "`balance: site` needs this metadata column, with one value for each row",
         ),
         (
-            branch(
-                json!({"by_metadata": "site", "steps": [{"class": SCALE}]}),
-                lda(),
-            ),
-            &classes(),
+            json!([mixup, {"branch": by_site}, {"merge": "concat"}, ridge()]),
+            &super::metadata::sites(super::metadata::SITES),
+            through,
+        ),
+        (
+            json!([mixup, {"exclude": "n4m:filters.y_outlier"}, ridge()]),
+            &data,
             through,
         ),
     ] {

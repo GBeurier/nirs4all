@@ -247,7 +247,10 @@ mod facet_methods {
                     datasets
                         .map(|(key, rows)| (key, std::sync::Arc::new(rows)))
                         .collect(),
-                )?;
+                )?
+                .with_sources(&crate::methods::SourceColumns::signed(
+                    &package.effective_plan.campaign.metadata,
+                )?);
                 let mut controllers = RuntimeControllerRegistry::new();
                 let plan = &package.effective_plan;
                 let signed = &plan.campaign.metadata;

@@ -25,7 +25,9 @@ pub(crate) struct Features<'a> {
     pub columns: Vec<SourceColumns>,
     /// The schema of each joined source, for the model file.
     pub schemas: Vec<Value>,
-    /// The sources that lack samples.
+    /// The samples that each source lacks.
+    pub absent: BTreeMap<String, BTreeSet<String>>,
+    /// The sources that lack samples, in words.
     pub warnings: Vec<String>,
 }
 
@@ -38,6 +40,7 @@ impl<'a> Features<'a> {
             source_id,
             columns: Vec::new(),
             schemas: Vec::new(),
+            absent: BTreeMap::new(),
             warnings: Vec::new(),
         };
         if !name.is_empty() {
@@ -64,7 +67,10 @@ impl<'a> Features<'a> {
         }
         let mut columns = Vec::with_capacity(sources.len());
         let mut schemas = Vec::with_capacity(sources.len());
+        let mut absent = BTreeMap::new();
         for source in sources {
+            let lacking = io::absent_samples(source).into_iter().map(str::to_owned);
+            absent.insert(name(source), lacking.collect());
             io::source_width(source)?;
             let schema = io::public_source_schema(&record, &name(source))?;
             let read = SourceColumns::of_schema(&schema, presence);
@@ -83,6 +89,7 @@ impl<'a> Features<'a> {
             },
             columns,
             schemas,
+            absent,
             warnings: incomplete(sources),
         })
     }
