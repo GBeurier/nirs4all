@@ -126,7 +126,7 @@ A `.n4a` file exported by an earlier version keeps its predictions.
 | 1.7 to 1.10, `result.export` | `nirs4all.predict`, `BundleLoader` and `NIRSPipelineClassifier.from_bundle` give the values of 1.10.0. `explain` and `retrain` work. |
 | 1.10, multimodal | Predicts. The installed packages must be the versions of the export or newer, with the same Python minor version. |
 | 1.10, `engine="native"` | Predicts in Python, R and Octave. It retrains when it was trained with `native_profile="nirs4all.n4a.container.v1"`. For the other files, run the pipeline again on the new data. |
-| 1.10, with a conformal calibration | `load_calibrated_result` and `predict_calibrated` give the same intervals. |
+| 1.10, with a conformal calibration | Predicts. Its calibration is not read: call `calibrate` again. |
 | 1.6, default engine | As 1.7 to 1.10. |
 | 1.6, `engine="legacy"` | `BundleLoader(path).predict(X)` gives the values of 1.6. `nirs4all.predict` refuses the file, as 1.10 did. For other uses, run and export the pipeline again. |
 | 1.6, with `MultiplicativeScatterCorrection`, `FirstDerivative`, `Detrend`, `OPLS` or `PCR` | Refused, with the version that exported it. These classes were removed. Predict with 1.6, or train again. |

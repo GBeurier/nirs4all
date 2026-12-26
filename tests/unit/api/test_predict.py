@@ -19,8 +19,6 @@ def test_predict_names_a_model_file_that_does_not_exist(tmp_path, error):
     for model in (missing, str(missing)):
         with pytest.raises(error, match=r"model file does not exist: .*missing\.n4a"):
             nirs4all.predict(model, np.zeros((2, 3)))
-        with pytest.raises(NotImplementedError):
-            nirs4all.predict(model, np.zeros((2, 3)), coverage=0.9)
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, ValueError])

@@ -46,8 +46,8 @@ def test_calibration_without_samples_names_the_partitions():
     dataset = SpectroDataset("small")
     dataset.add_samples(X, {"partition": "train"})
     dataset.add_targets(Y)
-    with pytest.raises(ValueError, match="No calibration sample matches .*'calibration'.* are: train"):
-        nirs4all.calibrate({"dataset": dataset, "selector": {"partition": "calibration"}, "sample_ids": [], "predictor": PLSRegression(2).fit(X, Y)}, y_pred=Y, prediction_sample_ids=list(range(40)))
+    with pytest.raises(ValueError, match="No sample matches .*'calibration'.* are: train"):
+        nirs4all.calibrate(PLSRegression(2).fit(X, Y), dataset, selector={"partition": "calibration"})
 
 
 def test_an_augmentation_list_shows_the_dictionary_to_write():

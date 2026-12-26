@@ -2,7 +2,6 @@
 
 import os
 from copy import deepcopy
-from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -21,31 +20,21 @@ def workspace(tmp_path: Path) -> Path:
     return project
 
 
+def _calibrated(sample_ids: list[str]) -> nirs4all.PredictResult:
+    calibration = nirs4all.calibrate_predictions([0.1, 0.2, 0.4], [0.0, 0.0, 0.0], ["cal.C", "cal.A", "cal.B"], coverages=[0.5, 0.875],
+                                                 small_sample_policy="unbounded", training_ids=[])
+    points = nirs4all.PredictResult(y_pred=np.array([0.1, -0.0]), sample_ids=sample_ids, metadata={"campaign": "harvest"}, model_name="zinc")
+    return nirs4all.predict_calibrated(calibration, points)
+
+
 @pytest.fixture
 def calibrated() -> nirs4all.PredictResult:
-    return nirs4all.calibrate(
-        y_true=[0.1, 0.2, 0.4],
-        y_pred_calibration=[0.0, 0.0, 0.0],
-        calibration_sample_ids=["cal.C", "cal.A", "cal.B"],
-        y_pred=[0.1, -0.0],
-        prediction_sample_ids=["new.Z", "new.A"],
-        coverage=[0.5, 0.875],
-        target_name="zinc",
-        result_metadata={"campaign": "harvest"},
-    ).to_predict_result()
+    return _calibrated(["new.Z", "new.A"])
 
 
-def test_native_workspace_reopens_public_provided_arrays_prediction(workspace, tmp_path):
+def test_native_workspace_reopens_a_calibrated_prediction(workspace, tmp_path):
     ids = ["Thé vert n° 12", "new.A"]
-    calibrated = nirs4all.calibrate(
-        y_true=[0.1, 0.2, 0.4],
-        y_pred_calibration=[0.0, 0.0, 0.0],
-        calibration_sample_ids=["cal.C", "cal.A", "cal.B"],
-        y_pred=[0.1, -0.0],
-        prediction_sample_ids=ids,
-        coverage=[0.5, 0.875],
-        target_name="zinc",
-    ).to_predict_result()
+    calibrated = _calibrated(ids)
     calibration_id = nirs4all.save_workspace_predict_result(workspace, calibrated, dataset_name="calibrated")
 
     backup = tmp_path / "backup"
@@ -64,19 +53,14 @@ def test_native_workspace_reopens_public_provided_arrays_prediction(workspace, t
             original, loaded = calibrated.interval(coverage), result.interval(coverage)
             np.testing.assert_array_equal(loaded.lower, original.lower)
             np.testing.assert_array_equal(loaded.upper, original.upper)
-            assert loaded.qhat == original.qhat
         assert result.interval(0.5).upper[0] == 0.30000000000000004
         assert np.isposinf(result.interval(0.875).upper).all()
         assert result.conformal_guarantee_status == calibrated.conformal_guarantee_status
-        assert result.calibration_replay_source == calibrated.calibration_replay_source
-        assert result.calibration_replay_source["route"] == "provided_arrays"
 
     truth = [0.2, 0.4]
-    expected = nirs4all.conformal_metrics(calibrated, y_true=truth, sample_ids=ids)
-    observed = nirs4all.conformal_metrics(restored, y_true=truth, sample_ids=ids)
-    assert {coverage: asdict(value) for coverage, value in observed.items()} == {coverage: asdict(value) for coverage, value in expected.items()}
+    assert nirs4all.conformal_metrics(restored, truth, sample_ids=ids) == nirs4all.conformal_metrics(calibrated, truth)
     with pytest.raises(ValueError, match="sample_ids must match prediction identities in row order"):
-        nirs4all.conformal_metrics(restored, y_true=truth[::-1], sample_ids=ids[::-1])
+        nirs4all.conformal_metrics(restored, truth[::-1], sample_ids=ids[::-1])
 
 
 def test_calibration_evidence_survives_a_second_native_workspace(workspace, calibrated, tmp_path):
@@ -92,7 +76,8 @@ def test_calibration_evidence_survives_a_second_native_workspace(workspace, cali
     assert second.metadata["operator"] == "lab.A"
     assert second.metadata["batch"] == 7
     for result in (first, second):
-        assert result.metadata["result_metadata"] == calibrated.metadata
+        assert result.metadata["campaign"] == "harvest"
+        assert result.metadata["result_metadata"]["calibration"] == calibrated.metadata["calibration"]
         assert result.conformal_guarantee_status == calibrated.conformal_guarantee_status
         assert result.sample_ids == ["new.Z", "new.A"]
         assert result.model_name == "zinc"
@@ -101,7 +86,6 @@ def test_calibration_evidence_survives_a_second_native_workspace(workspace, cali
         for coverage in calibrated.interval_coverages:
             np.testing.assert_array_equal(result.interval(coverage).lower, calibrated.interval(coverage).lower)
             np.testing.assert_array_equal(result.interval(coverage).upper, calibrated.interval(coverage).upper)
-            assert result.interval(coverage).qhat == calibrated.interval(coverage).qhat
 
 
 def test_altered_calibrated_result_cannot_be_saved(workspace, calibrated):
@@ -109,23 +93,23 @@ def test_altered_calibrated_result_cannot_be_saved(workspace, calibrated):
     catalog = native_workspace(workspace, "list", read_only=True)
 
     reordered = nirs4all.load_workspace_predict_result(workspace, prediction_id)
-    reordered.sample_ids.reverse()
-    with pytest.raises(ValueError, match="calibrated_result_fingerprint"):
+    reordered.y_pred = reordered.y_pred[::-1]
+    with pytest.raises(ValueError, match="no longer matches its calibration"):
         nirs4all.save_workspace_predict_result(workspace, reordered)
 
     relabelled = nirs4all.load_workspace_predict_result(workspace, prediction_id)
-    relabelled.metadata["conformal_guarantee_status"]["scope"] = "conditional"
-    with pytest.raises(ValueError, match="conflicts with its calibration evidence"):
+    relabelled.metadata["conformal_guarantee_status"]["status"] = "conditional"
+    with pytest.raises(ValueError, match="no longer matches its calibration"):
         nirs4all.save_workspace_predict_result(workspace, relabelled)
 
     stripped = nirs4all.load_workspace_predict_result(workspace, prediction_id)
     stripped.intervals = {}
-    with pytest.raises(ValueError, match="requires its materialized intervals"):
+    with pytest.raises(ValueError, match="needs its intervals"):
         nirs4all.save_workspace_predict_result(workspace, stripped)
 
     for source in (calibrated, nirs4all.load_workspace_predict_result(workspace, prediction_id)):
         with pytest.raises(ValueError, match="cannot change a calibrated result"):
-            nirs4all.save_workspace_predict_result(workspace, source, result_metadata={"campaign": "other"})
+            nirs4all.save_workspace_predict_result(workspace, source, result_metadata={"calibration": {"guarantee": "active"}})
         with pytest.raises(ValueError, match="cannot change a calibrated result"):
             nirs4all.save_workspace_predict_result(workspace, source, metadata={"conformal_guarantee_status": {"status": "active"}})
 
@@ -135,13 +119,12 @@ def test_altered_calibrated_result_cannot_be_saved(workspace, calibrated):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ("no-calibration", "no stored calibration"),
-        ("no-artifact", "require the original evidence"),
-        ("artifact-scores", "retained conformal scores"),
-        ("sample-order", "calibrated_result_fingerprint"),
-        ("shadowed-guarantee", "conflicts with its calibration evidence"),
-        ("owner-source", "does not match its conformal artifact"),
-        ("owner-target", "does not match its conformal artifact"),
+        ("no-calibration", "has no stored intervals"),
+        ("no-record", "this prediction has no calibration"),
+        ("scores", "not those of its scores"),
+        ("shadowed-guarantee", "no longer matches its calibration"),
+        ("owner-source", "do not match their calibration"),
+        ("owner-target", "do not match their calibration"),
     ],
 )
 def test_incompatible_sdk_calibration_evidence_is_refused_on_load(workspace, calibrated, change, message):
@@ -151,12 +134,10 @@ def test_incompatible_sdk_calibration_evidence_is_refused_on_load(workspace, cal
     payload = annotation["payload"]
     if change == "no-calibration":
         prediction["calibration"] = None
-    elif change == "no-artifact":
-        del payload["result_metadata"]["conformal_artifact"]
-    elif change == "artifact-scores":
-        payload["result_metadata"]["conformal_artifact"]["scores"] = [0.1, 0.3, 0.4]
-    elif change == "sample-order":
-        prediction["sample_labels"].reverse()
+    elif change == "no-record":
+        del payload["result_metadata"]["calibration"]
+    elif change == "scores":
+        payload["result_metadata"]["calibration"]["calibrators"][0]["[]"]["scores"] = [0.1, 0.3, 0.4]
     elif change == "shadowed-guarantee":
         payload["metadata"]["conformal_guarantee_status"] = {"status": "active"}
     elif change == "owner-source":
@@ -165,7 +146,7 @@ def test_incompatible_sdk_calibration_evidence_is_refused_on_load(workspace, cal
         prediction["target_names"] = ["iron"]
     native_workspace(workspace, "append_prediction", prediction_id="altered", prediction=prediction, annotation=annotation)
 
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises((ValueError, RuntimeError), match=message):
         nirs4all.load_workspace_predict_result(workspace, "altered")
     assert nirs4all.load_workspace_predict_result(workspace, prediction_id).conformal_guarantee_status == calibrated.conformal_guarantee_status
 
@@ -281,17 +262,9 @@ def test_ineligible_native_prediction_leaves_catalog_unchanged(workspace, kwargs
 
 
 def test_grouped_calibration_cannot_publish_as_ungrouped_native_result(workspace):
-    grouped = nirs4all.calibrate(
-        y_true=[1.0, 2.0, 3.0, 4.0],
-        y_pred_calibration=[0.9, 1.8, 2.5, 3.4],
-        calibration_sample_ids=["cal.A", "cal.B", "cal.C", "cal.D"],
-        y_pred=[10.0, 20.0],
-        prediction_sample_ids=["new.B", "new.A"],
-        group_by="group",
-        calibration_groups=["a", "a", "b", "b"],
-        prediction_groups=["a", "b"],
-        coverage=0.5,
-    ).to_predict_result()
+    calibration = nirs4all.calibrate_predictions([1.0, 2.0, 3.0, 4.0], [0.9, 1.8, 2.5, 3.4], ["cal.A", "cal.B", "cal.C", "cal.D"], coverages=0.5,
+                                                 group_by="site", groups={"site": ["a", "a", "b", "b"]}, training_ids=[])
+    grouped = nirs4all.predict_calibrated(calibration, [10.0, 20.0], ["new.B", "new.A"], groups={"site": ["a", "b"]})
     original_catalog = native_workspace(workspace, "list", read_only=True)
     original_files = sorted(path.relative_to(workspace) for path in workspace.rglob("*") if path.is_file())
 
@@ -340,11 +313,9 @@ def test_native_workspace_reopens_owner_multitarget_prediction(workspace):
         np.testing.assert_array_equal(result.y_pred.view(np.uint64), np.asarray(points, dtype=np.float64).view(np.uint64))
         assert result.interval_coverages == (0.5, 0.875)
         finite = result.interval(0.5)
-        np.testing.assert_array_equal(finite.qhat, [[0.2, 0.5]])
         np.testing.assert_array_equal(finite.lower, finite_bounds["lower"])
         np.testing.assert_array_equal(finite.upper, finite_bounds["upper"])
         unbounded = result.interval(0.875)
-        assert np.isscalar(unbounded.qhat) and np.isposinf(unbounded.qhat)
         np.testing.assert_array_equal(unbounded.lower, np.full((3, 2), -np.inf))
         np.testing.assert_array_equal(unbounded.upper, np.full((3, 2), np.inf))
         assert result.conformal_guarantee_status is None

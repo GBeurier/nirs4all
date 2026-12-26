@@ -49,6 +49,4 @@ The list gives the status of each word. Dynamic constraints are checked at the `
 ## Related contracts
 
 - {doc}`public_interfaces` — complete Python surfaces.
-- {doc}`native_conformal_finetuning_release_audit` — bounded native tuning and
-  conformal capability audit.
 - {doc}`/migration/native_v1` — supported execution profiles and new project setup.

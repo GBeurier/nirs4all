@@ -26,7 +26,7 @@ Suppose a held-out calibration set gives a supported 90% residual allowance of 2
 
 ### Conformal intervals
 
-Split-conformal calibration uses a fitted point predictor and an explicitly separate observed calibration cohort. Export includes the calibrator's method, exchangeability unit, supported coverage levels and cohort provenance. `predict_calibrated` applies it to future point predictions. `conformal_metrics` reports observed coverage and interval widths where truth is available.
+Split-conformal calibration uses a fitted point predictor and an explicitly separate observed calibration cohort. The record holds the independent unit, the coverages and the calibration samples. `predict_calibrated` applies it to future point predictions. `conformal_metrics` reports observed coverage and interval widths where truth is available.
 
 Calibration support is profile-specific. A browser consuming a CPU archive already calibrated is different from calibrating a previously uncalibrated CPU archive in the browser. Consult the current transport matrix in {doc}`deployment`. Do not infer one from the other.
 
@@ -36,7 +36,7 @@ A frozen robustness audit evaluates declared slices or perturbation scenarios ag
 
 Use a chart when it helps explain a result, and accompany it with a visible conclusion and the values needed to check it. Identify units, partitions, target names and missing values. Color alone must not distinguish models or uncertainty. Exported figures need their own text alternative or adjacent data table.
 
-For examples, see {doc}`/user_guide/scoring_and_refit`, {doc}`/reference/metrics`, {doc}`/user_guide/models/native_tuning_conformal` and {doc}`/user_guide/visualization/prediction_charts`. Multimodal SHAP for the complete refit predictor remains a separate deferred work item; explanations of one feature branch are not complete-model explanations.
+For examples, see {doc}`/user_guide/scoring_and_refit`, {doc}`/reference/metrics`, {doc}`/user_guide/models/calibration_and_robustness` and {doc}`/user_guide/visualization/prediction_charts`. Multimodal SHAP for the complete refit predictor remains a separate deferred work item; explanations of one feature branch are not complete-model explanations.
 
 
 ## Select a splitter for the prediction question

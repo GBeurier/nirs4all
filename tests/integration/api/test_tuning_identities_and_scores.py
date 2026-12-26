@@ -137,11 +137,9 @@ def _calibrated_radius(predictor: Any) -> float:
     dataset.add_samples(X[SCORE].astype(np.float32), {"partition": "test"})
     dataset.add_targets(Y[SCORE])
     dataset.add_metadata(np.array([[f"scored-{index}"] for index in range(8)], dtype=object), headers=["sample"])
-    calibrated = nirs4all.calibrate(
-        {"dataset": dataset, "selector": {"partition": "test"}, "sample_id_column": "sample", "predictor": predictor},
-        y_pred=[0.0], prediction_sample_ids=["new"], coverage=0.5,
-    )
-    return float(np.ravel(calibrated.prediction.interval(0.5).upper)[0])
+    dataset.set_identity_columns(sample_id="sample")
+    calibration = nirs4all.calibrate(predictor, dataset, coverages=0.5, training_ids=())
+    return float(nirs4all.predict_calibrated(calibration, [0.0], ["new"]).interval(0.5).upper[0])
 
 
 def test_training_identities_reach_a_model_that_names_them(tmp_path: Path) -> None:

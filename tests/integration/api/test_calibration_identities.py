@@ -31,18 +31,19 @@ def test_frozen_calibration_keeps_unsorted_labels_across_archive_and_workspace(t
     dataset.add_samples(features, indexes={"partition": "calibration"})
     dataset.add_targets(observed)
     dataset.add_metadata(np.array(labels, dtype=object)[:, None], headers=["specimen"])
-    calibrated = nirs4all.calibrate(
-        {"dataset": dataset, "selector": {"partition": "calibration"}, "sample_id_column": "specimen", "predictor_bundle": archive},
-        y_pred=[10.0, 20.0], prediction_sample_ids=["new.B", "new.A"], coverage=0.8,
-    )
-    assert calibrated.artifact.calibration_cohort.sample_ids == tuple(labels)
-    np.testing.assert_allclose(calibrated.prediction.interval(0.8).upper.ravel(), [10.4, 20.4], rtol=0, atol=1e-6)
+    dataset.set_identity_columns(sample_id="specimen")
+    calibration = nirs4all.calibrate(archive, dataset, selector={"partition": "calibration"}, coverages=0.8)
+    assert calibration["sample_ids"] == sorted(labels)
+    calibrated = nirs4all.predict_calibrated(calibration, [10.0, 20.0], ["new.B", "new.A"])
+    np.testing.assert_allclose(calibrated.interval(0.8).upper, [10.4, 20.4], rtol=0, atol=1e-6)
     with pytest.raises(ValueError, match="sample_ids must match"):
-        nirs4all.conformal_metrics(calibrated, y_true=[20.0, 10.1], sample_ids=["new.A", "new.B"])
+        nirs4all.conformal_metrics(calibrated, [20.0, 10.1], sample_ids=["new.A", "new.B"])
 
     workspace = tmp_path / "workspace"
     key = nirs4all.save_workspace_predict_result(workspace, points)
     restored = nirs4all.load_workspace_predict_result(workspace, key)
     assert restored.sample_ids == labels
-    with pytest.raises(ValueError, match="disjoint|overlap"):
-        nirs4all.calibrate(restored, y_true=observed, y_pred=[10.0], prediction_sample_ids=["cal.B"], coverage=0.8)
+    again = nirs4all.calibrate_predictions(observed, restored.y_pred.ravel(), restored.sample_ids, coverages=0.8, training_ids=())
+    np.testing.assert_allclose(sorted(again["calibrators"][0]["[]"]["scores"]), [0.1, 0.2, 0.3, 0.4], atol=1e-6)
+    with pytest.raises(RuntimeError, match="cal.B"):
+        nirs4all.predict_calibrated(again, [10.0], ["cal.B"])

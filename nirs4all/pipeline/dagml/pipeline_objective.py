@@ -25,7 +25,6 @@ from sklearn.pipeline import Pipeline
 
 from nirs4all.core.metrics import eval as evaluate_metric
 
-from .conformal_contracts import evaluate_conformal_prediction, fit_split_absolute_residual_calibrator, normalize_coverages
 from .tuning_contracts import DagMLTuningSpec, parse_tuning_spec
 
 
@@ -275,12 +274,11 @@ def make_conformal_prediction_score_extractor(
         field = _CONFORMAL_SCORE_FIELDS[normalized_metric]
     except KeyError as exc:
         raise ValueError(f"unsupported conformal score metric {metric!r}; supported metrics are {sorted(_CONFORMAL_SCORE_FIELDS)}") from exc
-    coverages = normalize_coverages(coverage)
-    if len(coverages) != 1:
-        raise ValueError("conformal-aware tuning score currently requires exactly one coverage")
-    score_coverage = coverages[0]
+    score_coverage = float(coverage)
     if not isinstance(calibration_data, Mapping):
         raise TypeError("conformal calibration score data must be a mapping")
+    import nirs4all_core as core
+
     X_cal = _first_present(calibration_data, "X", "X_calibration", "features")
     y_cal = _first_present(calibration_data, "y", "y_true", "y_calibration", "target", "targets")
     if X_cal is None or y_cal is None:
@@ -318,11 +316,6 @@ def make_conformal_prediction_score_extractor(
             ),
             name="calibration predictions",
         )
-        calibrator = fit_split_absolute_residual_calibrator(
-            y_cal_array,
-            y_cal_pred,
-            coverage=score_coverage,
-        )
         y_score_pred = _non_scalar_array(
             _predict_with_optional_identity(
                 fitted_estimator,
@@ -333,16 +326,16 @@ def make_conformal_prediction_score_extractor(
             ),
             name="score predictions",
         )
-        metrics = evaluate_conformal_prediction(
-            y_true=y_score_array,
-            prediction=calibrator.apply_block(y_score_pred),
-        )
-        metric_set = metrics[score_coverage]
+        # The names tell the two cohorts apart. The sample IDs of the rows go to the final calibration.
+        calibration_names, score_names = ([f"{cohort}{row}" for row in range(count)] for cohort, count in (("calibration", len(y_cal_array)), ("score", len(y_score_array))))
+        calibration = core.calibrate_predictions(y_cal_array, y_cal_pred, calibration_names, coverages=score_coverage, training_ids=())
+        result, = core.apply_calibration(calibration, y_score_pred, score_names, y_true=y_score_array)["results"]
+        metrics = result["row_metrics"]
         if field == "abs_coverage_gap":
-            return abs(float(metric_set.coverage_gap))
+            return abs(float(metrics["coverage_gap"]))
         if field == "missed_rate":
-            return 1.0 - float(metric_set.observed_coverage)
-        return float(getattr(metric_set, field))
+            return 1.0 - float(metrics["observed_coverage"])
+        return float(metrics[field])
 
     cast(Any, _extractor).cohorts = ((X_score, sample_ids), (X_cal, calibration_sample_ids))
     return _extractor

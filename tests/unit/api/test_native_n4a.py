@@ -1133,22 +1133,17 @@ def test_host_json_source_argument_is_sdk_source_only(host_inspection_file):
         assert not source.closed
 
 
-def test_host_json_preserves_owner_nonfinite_values(host_inspection_file):
+def test_host_json_preserves_owner_nonfinite_values(tmp_path):
     from nirs4all.pipeline.dagml.host_container import (
         JSON_CONTENT_TYPE,
         HostMember,
-        open_n4a_source,
-        update_host_container,
+        write_host_container,
     )
 
-    path, _ = host_inspection_file
+    path = tmp_path / "nonfinite.n4a"
     raw = b'{"scores": [NaN, Infinity, -Infinity]}'
-    target = path.with_name("nonfinite.n4a")
-    with open_n4a_source(path) as source:
-        update_host_container(source.require_host(), target, add=[
-            HostMember("nonfinite_scores.json", raw, "score", JSON_CONTENT_TYPE),
-        ])
-    inspected = inspect_n4a(target, include_host_json=True)
+    write_host_container(path, [HostMember("nonfinite_scores.json", raw, "score", JSON_CONTENT_TYPE)], entrypoint=False)
+    inspected = inspect_n4a(path, include_host_json=True)
     document = next(item for item in inspected["documents"] if item["member"] == "nonfinite_scores.json")
     assert document["bytes"] == raw
     assert document["inventory_sha256"] == hashlib.sha256(raw).hexdigest()

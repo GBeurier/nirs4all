@@ -222,27 +222,6 @@ def test_general_session_retains_source_or_closes_failed_load(storage, monkeypat
     assert len(opened) == 1 and opened[0].close_calls == 1
 
 
-def test_conformal_only_native_prediction_borrows_the_source(storage, monkeypatch):
-    path, state, opened = storage
-    state["manifest"] = None
-    state["extra"] = {"conformal/result.json": b"{}"}
-    calibrated = object()
-
-    def load(candidate, *, source):
-        assert candidate == path and source.container.core_file is opened[0] and not opened[0].closed
-        return calibrated
-
-    def apply(model, **kwargs):
-        assert model is calibrated and not opened[0].closed
-        return PredictResult(y_pred=np.array([6.0]))
-
-    monkeypatch.setattr("nirs4all.pipeline.dagml.conformal_store.load_conformal_result_archive", load)
-    monkeypatch.setattr(importlib.import_module("nirs4all.api.calibrate"), "predict_calibrated", apply)
-    result = predict(path, {"y_pred": [6.0], "sample_ids": ["sample.one"]}, engine="native")
-    assert result.y_pred.tolist() == [6.0]
-    assert len(opened) == 1 and opened[0].close_calls == 1
-
-
 def test_full_retrain_shares_source_and_accepts_training_spec_above_old_cap(storage, monkeypatch):
     path, state, opened = storage
     payload = json.dumps({"steps": [{"model": "recorded", "label": "x" * 1_048_576}]}).encode()
@@ -301,41 +280,6 @@ def test_predictor_and_resolver_borrow_an_existing_loader(storage, monkeypatch):
     assert len(opened) == 1 and opened[0].close_calls == 1
 
 
-def test_attached_conformal_recursion_reuses_the_same_source(storage, monkeypatch):
-    path, state, opened = storage
-    state["manifest"] = {"bundle_format_version": "1.0"}
-    state["extra"] = {"conformal/result.json": b"{}"}
-    calibrated = object()
-
-    def load(candidate, *, source):
-        assert candidate == path and source.container.core_file is opened[0] and not opened[0].closed
-        return calibrated
-
-    def apply(model, **kwargs):
-        assert model is calibrated and not opened[0].closed
-        return PredictResult(y_pred=np.array([8.0]), intervals={0.9: object()})
-
-    class Runner:
-        def __init__(self, **kwargs):
-            pass
-
-        def predict(self, *, prediction_obj, **kwargs):
-            assert isinstance(prediction_obj, BorrowedLoader)
-            assert prediction_obj.source.container.core_file is opened[0]
-            return np.array([8.0]), SimpleNamespace()
-
-        def close(self):
-            assert not opened[0].closed
-
-    monkeypatch.setattr("nirs4all.pipeline.bundle.BundleLoader", BorrowedLoader)
-    monkeypatch.setattr(_legacy_oracle,"PipelineRunner",Runner)
-    monkeypatch.setattr("nirs4all.pipeline.dagml.conformal_store.load_conformal_result_archive", load)
-    monkeypatch.setattr(importlib.import_module("nirs4all.api.calibrate"), "predict_calibrated", apply)
-    result = _legacy_oracle.predict(path, {"X": [[1.0]], "sample_ids": ["sample.one"]}, engine="legacy", coverage=0.9)
-    assert result.interval_coverages == (0.9,)
-    assert len(opened) == 1 and opened[0].close_calls == 1
-
-
 def test_unset_engine_dispatches_a_host_bundle_to_the_general_profile(storage, monkeypatch):
     """No engine= and no N4A_ENGINE: the default selects the general DAG profile, never the native refusal."""
     path, _, opened = storage
@@ -362,32 +306,6 @@ def test_explicit_native_selection_of_a_host_bundle_stays_strict(storage, monkey
         predict(path, [[1.0]], **({"engine": "native"} if selector == "parameter" else {}))
     assert caught.value.unsupported_capability == "host_artifact_requires_dagml"
     assert len(opened) == 1 and opened[0].close_calls == 1
-
-
-def test_unset_engine_replays_y_pred_on_an_attached_bundle_while_explicit_native_stays_strict(storage, monkeypatch):
-    path, state, opened = storage
-    state["manifest"] = {"bundle_format_version": "1.0"}
-    state["extra"] = {"conformal/result.json": b"{}"}
-    calibrated = object()
-
-    def load(candidate, *, source):
-        assert candidate == path and source.container.core_file is opened[-1] and not opened[-1].closed
-        return calibrated
-
-    def apply(model, **kwargs):
-        assert model is calibrated
-        return PredictResult(y_pred=np.array([9.0]))
-
-    monkeypatch.setattr("nirs4all.pipeline.dagml.conformal_store.load_conformal_result_archive", load)
-    monkeypatch.setattr(importlib.import_module("nirs4all.api.calibrate"), "predict_calibrated", apply)
-    data = {"y_pred": [9.0], "sample_ids": ["sample.one"]}
-    assert predict(path, data).y_pred.tolist() == [9.0]
-    assert len(opened) == 1 and opened[0].close_calls == 1
-
-    with pytest.raises(RtError) as caught:
-        predict(path, data, engine="native")
-    assert caught.value.unsupported_capability == "host_artifact_requires_dagml"
-    assert len(opened) == 2 and all(handle.close_calls == 1 for handle in opened)
 
 
 def held_loader(source):

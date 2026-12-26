@@ -9,6 +9,7 @@ training
 hyperparameter_tuning
 structural_hpo
 native_tuning_conformal
+calibration_and_robustness
 native_pls_phase_controls
 native_pls_fold_hpo
 cv_weight_warm_start
@@ -44,13 +45,21 @@ Optimize models with Optuna integration and grid search.
 {bdg-success}`Optimization`
 :::
 
-:::{grid-item-card} Native Tuning + Conformal
+:::{grid-item-card} Prediction Intervals and Robustness
+:link: calibration_and_robustness
+:link-type: doc
+
+Give each prediction an interval with a known coverage, and measure how the errors change when the spectra change.
+
++++
+{bdg-success}`Reliability`
+:::
+
+:::{grid-item-card} Native Tuning
 :link: native_tuning_conformal
 :link-type: doc
 
-Use the native `run(tuning=...)` subset, persist tuning/conformal evidence, and apply calibrated intervals.
-Includes the smoke-tested tune→calibrate→predict→robustness example.
-Includes a native PLS example that tunes `model.n_components`.
+Search the parameters of a model with `run(tuning=...)` on rows that you give, and calibrate the best one.
 
 +++
 {bdg-info}`Experimental`

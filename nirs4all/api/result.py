@@ -37,7 +37,6 @@ from nirs4all.workspace._fields import strict_json_mapping as _strict_json_mappi
 if TYPE_CHECKING:
     from nirs4all_io import Dataset
 
-    from nirs4all.api.robustness import RobustnessReport
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.dagml.host_workspace import LiveRefit
     from nirs4all.pipeline.dagml.identity import IdentityMap
@@ -184,8 +183,6 @@ def _metadata_from_prediction_record(record: Mapping[str, Any]) -> dict[str, Any
         "result_metadata",
         "robustness_evidence",
         "conformal_guarantee_status",
-        "calibration_replay_source",
-        "tuning_calibration_source",
         "relation_replay_manifest",
         "relation_materialization_manifest",
         "feature_lineage",
@@ -208,9 +205,7 @@ def _metadata_from_prediction_record(record: Mapping[str, Any]) -> dict[str, Any
     if result_metadata is not None:
         for key in (
             "conformal_guarantee_status",
-            "calibration_replay_source",
-            "tuning_calibration_source",
-            "predictor_bundle",
+                    "predictor_bundle",
             "model_path",
         ):
             if key in result_metadata and key not in metadata:
@@ -3706,8 +3701,6 @@ class PredictResult:
         is_multioutput: True if predictions have multiple outputs.
         interval_coverages: Materialized interval coverages in deterministic order.
         conformal_guarantee_status: Fail-loud guarantee metadata when present.
-        calibration_replay_source: Provenance for conformal calibration prediction replay when present.
-        tuning_calibration_source: Provenance for native tuning-driven calibration when present.
         robustness_evidence: Published robustness replay evidence metadata when present.
         spectral_replay_evidence_status: Fail-closed readiness diagnostic for spectral/OOD replay.
 
@@ -3891,23 +3884,6 @@ class PredictResult:
         return _plain_mapping(_metadata_mapping(self.metadata).get("conformal_guarantee_status"))
 
     @property
-    def calibration_replay_source(self) -> dict[str, Any] | None:
-        """Return conformal calibration replay provenance when present."""
-
-        status = self.conformal_guarantee_status
-        if status is not None:
-            source = _plain_mapping(status.get("calibration_replay_source"))
-            if source is not None:
-                return source
-        return _plain_mapping(_metadata_mapping(self.metadata).get("calibration_replay_source"))
-
-    @property
-    def tuning_calibration_source(self) -> dict[str, Any] | None:
-        """Return native tuning calibration provenance when present."""
-
-        return _plain_mapping(_metadata_mapping(self.metadata).get("tuning_calibration_source"))
-
-    @property
     def robustness_evidence(self) -> dict[str, Any] | None:
         """Return published robustness replay evidence metadata when present."""
 
@@ -3976,44 +3952,6 @@ class PredictResult:
         except KeyError as exc:
             available = ", ".join(str(value) for value in self.interval_coverages)
             raise KeyError(f"coverage {cov} was not materialized; available coverages: {available}") from exc
-
-    def robustness(
-        self,
-        *,
-        y_true: Any,
-        X: Any | None = None,
-        predictor: Any | None = None,
-        predictor_bundle: str | Path | None = None,
-        mode: str = "clean_frozen",
-        scenarios: Sequence[Any] | None = None,
-        slice_by: Sequence[str] | None = None,
-        metadata: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
-        seed: int | None = None,
-        workspace_path: str | Path | None = None,
-        workspace_name: str = "",
-        workspace_robustness_id: str | None = None,
-        workspace_metadata: Mapping[str, Any] | None = None,
-    ) -> RobustnessReport:
-        """Compute an audit-only robustness report for these predictions."""
-
-        from nirs4all.api.robustness import RobustnessMode, robustness
-
-        return robustness(
-            self,
-            y_true=y_true,
-            X=X,
-            predictor=predictor,
-            predictor_bundle=predictor_bundle,
-            mode=cast(RobustnessMode, mode),
-            scenarios=scenarios,
-            slice_by=slice_by,
-            metadata=metadata,
-            seed=seed,
-            workspace_path=workspace_path,
-            workspace_name=workspace_name,
-            workspace_robustness_id=workspace_robustness_id,
-            workspace_metadata=workspace_metadata,
-        )
 
     def __len__(self) -> int:
         """Return number of predictions."""

@@ -213,29 +213,16 @@ def test_trusted_workspace_replay_checks_the_baseline_before_perturbing(tmp_path
 
     with pytest.raises(ValueError, match="trust_host_state=True"):
         audit(final)
-    with pytest.raises(ValueError, match="measured final prediction"):
+    with pytest.raises(ValueError, match="measured prediction of a final model"):
         audit(cv, trust_host_state=True)
-    with pytest.raises(ValueError, match="measured workspace targets"):
-        audit(final, trust_host_state=True, y_true=dataset["test_y"][::-1])
-    with pytest.raises(ValueError, match="cannot override"):
-        audit(final, trust_host_state=True, X=X[36:][::-1])
     assert loads == []
-    report = audit(final, trust_host_state=True, save_to_workspace=True, workspace_robustness_id="offset")
+    report = audit(final, trust_host_state=True)
     evidence = final["result_metadata"]["robustness_evidence"]
     assert loads == ["sha256:" + evidence["predictor_refit"]["sha256"]]
-    for shifted, scenario in zip(expected, report.scenarios, strict=True):
+    for shifted, scenario in zip(expected, report["scenarios"], strict=True):
         rmse = np.sqrt(np.mean(np.square(shifted.astype(float) - dataset["test_y"])))
-        assert scenario.to_dict()["metrics"]["rmse"] == pytest.approx(rmse, abs=1e-6)
-    assert report.metadata["sample_ids"] == list(final["sample_ids"])
-    assert report.metadata["spectral_replay"] == {
-        "route": "nirs4all.workspace.host_refit", "sample_ids_forwarded": True, "source": "predictor",
-    }
-    assert report.metadata["workspace_refit"] == {
-        "workspace_run": final["result_metadata"]["workspace_run"], "input_dataset": evidence["input_dataset"],
-        "predictor_refit": evidence["predictor_refit"], "prediction_id": final["prediction_id"],
-    }
-    assert nirs4all.load_workspace_robustness_report(project, "offset").to_dict() == report.to_dict()
-    before = native_workspace(project, "list", read_only=True)
+        assert scenario["metrics"][0]["metrics"]["rmse"] == pytest.approx(rmse, abs=1e-6)
+    assert report["reference"]["trained_samples"] == 0
     predict = general_archive.predict_general_archive
     calls = []
 
@@ -246,10 +233,9 @@ def test_trusted_workspace_replay_checks_the_baseline_before_perturbing(tmp_path
         return result
 
     monkeypatch.setattr(general_archive, "predict_general_archive", drift)
-    with pytest.raises(ValueError, match="stored baseline predictions"):
-        audit(final, trust_host_state=True, save_to_workspace=True)
+    with pytest.raises(ValueError, match="does not give the stored predictions again"):
+        audit(final, trust_host_state=True)
     assert len(calls) == 1
-    assert native_workspace(project, "list", read_only=True) == before
 
 
 def test_an_augmented_run_keeps_the_inputs_of_its_original_rows(tmp_path, spectra):

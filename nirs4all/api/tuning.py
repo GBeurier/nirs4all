@@ -18,11 +18,6 @@ from nirs4all.optimization.optuna import (
     VALID_PRUNERS,
     VALID_SAMPLERS,
 )
-from nirs4all.pipeline.dagml.conformal_contracts import (
-    SUPPORTED_CONFORMAL_METHODS,
-    SUPPORTED_CONFORMAL_UNITS,
-    CalibratedRunResult,
-)
 from nirs4all.pipeline.dagml.finetune_lowering import (
     DETERMINISTIC_FINETUNE_ENGINES,
     PUBLIC_DAGML_SELECTION_METRICS,
@@ -125,20 +120,6 @@ CONFORMAL_TUNING_SCORE_METRICS: tuple[str, ...] = (
     "conformal_observed_coverage",
 )
 _CONFORMAL_TUNING_SCORE_METRICS = frozenset(CONFORMAL_TUNING_SCORE_METRICS)
-_TUNING_CALIBRATION_RESERVED_EXTRA_KEYS = frozenset(
-    {
-        "as_predict_result",
-        "calibration_data",
-        "coverage",
-        "method",
-        "prediction_sample_ids",
-        "unit",
-        "workspace_conformal_id",
-        "workspace_metadata",
-        "y_pred",
-    }
-)
-
 if set(TUNING_ENGINES) != set(SUPPORTED_TUNING_ENGINES):
     raise RuntimeError("public TUNING_ENGINES drifted from DagMLTuningSpec validation")
 if set(TUNING_DIRECTIONS) != set(SUPPORTED_TUNING_DIRECTIONS):
@@ -395,27 +376,16 @@ class TuningCalibration:
 
     y_pred: Any
     prediction_sample_ids: Any
-    coverage: float | Sequence[float] = 0.9
-    method: str = "split_absolute_residual"
-    unit: str = "physical_sample"
+    coverages: float | Sequence[float] = 0.9
     workspace_conformal_id: str | None = None
     workspace_metadata: Mapping[str, Any] | None = None
-    as_predict_result: bool = True
-    extra: Mapping[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Return the public mapping consumed by ``run(tuning=...).calibration``."""
 
-        method = _supported_lower_string(self.method, "TuningCalibration.method", SUPPORTED_CONFORMAL_METHODS)
-        unit = _supported_lower_string(self.unit, "TuningCalibration.unit", SUPPORTED_CONFORMAL_UNITS)
-        if not isinstance(self.as_predict_result, bool):
-            raise ValueError("TuningCalibration.as_predict_result must be a boolean")
         payload = {
-            "as_predict_result": self.as_predict_result,
-            "coverage": _coverage_payload(self.coverage, "TuningCalibration.coverage"),
-            "method": method,
+            "coverages": _coverage_payload(self.coverages, "TuningCalibration.coverages"),
             "prediction_sample_ids": self.prediction_sample_ids,
-            "unit": unit,
             "y_pred": self.y_pred,
         }
         _set_if_not_none(
@@ -429,11 +399,6 @@ class TuningCalibration:
             ),
         )
         _set_if_not_none(payload, "workspace_metadata", None if self.workspace_metadata is None else _canonical_json_mapping(self.workspace_metadata, "TuningCalibration.workspace_metadata"))
-        extra = _canonical_json_mapping(self.extra, "TuningCalibration.extra")
-        reserved = sorted(set(extra) & _TUNING_CALIBRATION_RESERVED_EXTRA_KEYS)
-        if reserved:
-            raise ValueError(f"TuningCalibration.extra must not override reserved keys {reserved}; run(tuning=...) derives calibration_data from winner")
-        payload.update(extra)
         return payload
 
 
@@ -549,7 +514,8 @@ class TunedSingleEstimatorConformalResult:
     """Result bundle returned by ``tune_single_estimator(..., calibration=...)``."""
 
     run: RunResult
-    calibrated: CalibratedRunResult | PredictResult
+    calibration: dict[str, Any]
+    prediction: PredictResult
 
     @property
     def tuning_result(self) -> TuningResult | None:
@@ -574,80 +540,6 @@ class TunedSingleEstimatorConformalResult:
         """Best native tuning objective value attached to the underlying run."""
 
         return self.run.tuning_best_value
-
-    @property
-    def interval_coverages(self) -> tuple[float, ...]:
-        """Materialized conformal interval coverages on the calibrated result."""
-
-        coverages = getattr(self.calibrated, "interval_coverages", None)
-        if coverages is not None:
-            return tuple(float(coverage) for coverage in coverages)
-        prediction = getattr(self.calibrated, "prediction", None)
-        prediction_coverages = getattr(prediction, "coverages", None)
-        if prediction_coverages is not None:
-            return tuple(float(coverage) for coverage in prediction_coverages)
-        return ()
-
-    @property
-    def conformal_guarantee_status(self) -> dict[str, Any] | None:
-        """Guarantee metadata exposed by the calibrated result, when present."""
-
-        status = getattr(self.calibrated, "conformal_guarantee_status", None)
-        if isinstance(status, Mapping):
-            return dict(status)
-        return status
-
-    def interval(self, coverage: float) -> Any:
-        """Return the materialized conformal interval for ``coverage``."""
-
-        interval = getattr(self.calibrated, "interval", None)
-        if callable(interval):
-            return interval(coverage)
-        prediction = getattr(self.calibrated, "prediction", None)
-        prediction_interval = getattr(prediction, "interval", None)
-        if callable(prediction_interval):
-            return prediction_interval(coverage)
-        raise TypeError("calibrated result does not expose materialized conformal intervals")
-
-    def metrics(self, y_true: Any) -> dict[float, Any]:
-        """Evaluate materialized conformal intervals against observed targets."""
-
-        from nirs4all.api.calibrate import conformal_metrics
-
-        return conformal_metrics(self.calibrated, y_true=y_true)
-
-    def robustness(
-        self,
-        *,
-        y_true: Any,
-        X: Any | None = None,
-        predictor: Any | None = None,
-        mode: str = "clean_frozen",
-        scenarios: Sequence[Any] | None = None,
-        slice_by: Sequence[str] | None = None,
-        metadata: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None = None,
-        seed: int | None = None,
-        workspace_path: str | Path | None = None,
-        workspace_name: str = "",
-        workspace_robustness_id: str | None = None,
-        workspace_metadata: Mapping[str, Any] | None = None,
-    ) -> Any:
-        """Compute a robustness report from the calibrated prediction result."""
-
-        return self.calibrated.robustness(
-            y_true=y_true,
-            X=X,
-            predictor=predictor,
-            mode=mode,
-            scenarios=scenarios,
-            slice_by=slice_by,
-            metadata=metadata,
-            seed=seed,
-            workspace_path=workspace_path,
-            workspace_name=workspace_name,
-            workspace_robustness_id=workspace_robustness_id,
-            workspace_metadata=workspace_metadata,
-        )
 
 
 def tune_single_estimator(
@@ -809,34 +701,28 @@ def tune_single_estimator(
     if not run_result.best:
         raise ValueError("calibration requires a projected winner entry; provide winner_x, winner_y_true and winner_sample_ids")
 
-    from nirs4all.api.calibrate import calibrate
+    from nirs4all_core import calibrate_predictions
 
-    calibration_kwargs = dict(calibration_payload)
-    calibration_kwargs.setdefault("as_predict_result", True)
-    result_metadata = calibration_kwargs.get("result_metadata")
-    if result_metadata is None:
-        result_metadata_payload: dict[str, Any] = {}
-    elif isinstance(result_metadata, Mapping):
-        result_metadata_payload = dict(result_metadata)
-    else:
-        raise TypeError("calibration.result_metadata must be a mapping")
-    result_metadata_payload.setdefault(
-        "tuning_calibration_source",
-        {
-            "source": "tuning.winner",
-            "score_data_role": "hpo_objective_only",
-            "score_data_used": False,
-        },
-    )
-    calibration_kwargs["result_metadata"] = result_metadata_payload
+    from nirs4all.api.calibrate import predict_calibrated, save_workspace_calibrated_result
+
+    options = dict(calibration_payload)
+    names = winner_sample_ids if winner_sample_ids is not None else options.get("calibration_sample_ids")
+    if names is None:
+        raise ValueError("calibration needs the names of the winner rows: give winner sample_ids")
+    if options.get("y_pred") is None or options.get("prediction_sample_ids") is None:
+        raise ValueError("calibration needs y_pred and prediction_sample_ids, the predictions that receive the intervals")
+    y_pred, ids = options.pop("y_pred"), options.pop("prediction_sample_ids")
+    options.pop("calibration_sample_ids", None)
+    path, name = options.pop("workspace_path", None), options.pop("workspace_name", "")
+    conformal_id, saved_metadata = options.pop("workspace_conformal_id", None), options.pop("workspace_metadata", None)
     # The scorers of this module name the rows that chose the parameters. A callable of the user does not.
-    used = [(X, sample_ids), *getattr(score_extractor, "cohorts", ())]
-    names = winner_sample_ids if winner_sample_ids is not None else calibration_kwargs.get("calibration_sample_ids")
-    calibrated = calibrate(
-        calibration_data={**run_result.best, "known_samples": _rows_known_to_model(winner_x, winner_sample_ids, used, names)},
-        **calibration_kwargs,
-    )
-    return TunedSingleEstimatorConformalResult(run=run_result, calibrated=calibrated)
+    cohorts = getattr(score_extractor, "cohorts", None)
+    known = _rows_known_to_model(winner_x, winner_sample_ids, [(X, sample_ids), *(cohorts or ())], names)
+    best = run_result.best
+    record = calibrate_predictions(best["y_true"], best["y_pred"], names, training_ids=known if known or cohorts else None, **options)
+    if path is not None:
+        save_workspace_calibrated_result(path, record, name=name, conformal_id=conformal_id, metadata=saved_metadata)
+    return TunedSingleEstimatorConformalResult(run=run_result, calibration=record, prediction=predict_calibrated(record, y_pred, ids))
 
 
 def _rows_known_to_model(X: Any, sample_ids: Any, used: Sequence[tuple[Any, Any]], names: Any) -> list[Any]:
@@ -1319,12 +1205,8 @@ def _normalize_tuning_calibration_payload(payload: dict[str, Any]) -> None:
     normalized = _canonical_mapping(calibration, "NativeTuning.calibration")
     if "calibration_data" in calibration:
         raise ValueError("NativeTuning.calibration must not include calibration_data; run(tuning=...) derives calibration_data from winner")
-    if "coverage" in normalized:
-        normalized["coverage"] = _coverage_payload(normalized["coverage"], "NativeTuning.calibration.coverage")
-    if "method" in normalized:
-        normalized["method"] = _supported_lower_string(normalized["method"], "NativeTuning.calibration.method", SUPPORTED_CONFORMAL_METHODS)
-    if "unit" in normalized:
-        normalized["unit"] = _supported_lower_string(normalized["unit"], "NativeTuning.calibration.unit", SUPPORTED_CONFORMAL_UNITS)
+    if "coverages" in normalized:
+        normalized["coverages"] = _coverage_payload(normalized["coverages"], "NativeTuning.calibration.coverages")
     if "workspace_metadata" in normalized and normalized["workspace_metadata"] is not None:
         normalized["workspace_metadata"] = _canonical_json_mapping(normalized["workspace_metadata"], "NativeTuning.calibration.workspace_metadata")
     if "workspace_conformal_id" in normalized and normalized["workspace_conformal_id"] is not None:
@@ -1332,8 +1214,6 @@ def _normalize_tuning_calibration_payload(payload: dict[str, Any]) -> None:
             normalized["workspace_conformal_id"],
             "NativeTuning.calibration.workspace_conformal_id",
         )
-    if "as_predict_result" in normalized and not isinstance(normalized["as_predict_result"], bool):
-        raise ValueError("NativeTuning.calibration.as_predict_result must be a boolean")
     payload["calibration"] = normalized
 
 

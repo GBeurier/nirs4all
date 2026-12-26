@@ -691,15 +691,12 @@ def test_conformal_intervals_of_an_archived_model_use_held_out_residuals(tmp_pat
     for part, rows in (("train", training), ("test", calibration)):
         data.add_samples(x[rows], {"partition": part})
         data.add_targets(y[rows])
-    data.add_metadata(np.array(_names("s", 79), dtype=object)[:, None], headers=["sid"])
     with nirs4all.run([StandardScaler(), KFold(3), {"model": Ridge(2.0)}], data, **_options(tmp_path / "ws")) as result:
         archive = result.export(tmp_path / "ridge.n4a")
     scaler = StandardScaler().fit(x[training])
     direct = Ridge(2.0).fit(scaler.transform(x[training]), y[training]).predict(scaler.transform(x))
-    calibrated = nirs4all.calibrate(
-        {"dataset": data, "selector": {"partition": "test"}, "sample_id_column": "sid", "predictor_bundle": archive},
-        y_pred=np.ravel(nirs4all.predict(archive, x[new]).y_pred), prediction_sample_ids=_names("n", len(new)), coverage=[0.5, 0.8, 0.9, 0.99],
-    ).prediction
+    calibration_record = nirs4all.calibrate(archive, data, selector={"partition": "test"}, coverages=[0.5, 0.8, 0.9, 0.99], small_sample_policy="unbounded")
+    calibrated = nirs4all.predict_calibrated(calibration_record, np.ravel(nirs4all.predict(archive, x[new]).y_pred), _names("n", len(new)))
     residuals = np.abs(y[calibration] - direct[calibration])
     for coverage in (0.5, 0.8, 0.9):
         lower, upper = _intervals(calibrated, coverage)
@@ -715,26 +712,25 @@ def test_conformal_groups_joint_targets_order_and_overlap() -> None:
     rng = np.random.default_rng(3)
     truth, new = rng.normal(size=(30, 2)), rng.normal(size=(4, 2))
     predicted = truth + rng.normal(size=(30, 2)) * [1.0, 5.0]
-    ids = {"calibration_sample_ids": _names("c", 30), "prediction_sample_ids": _names("n", 4)}
+    names, rows_new = _names("c", 30), _names("n", 4)
     residuals = np.abs(truth - predicted)
 
-    joint = nirs4all.calibrate(y_true=truth, y_pred_calibration=predicted, y_pred=new, **ids, coverage=0.8, multi_target="joint_max").prediction
+    record = nirs4all.calibrate_predictions(truth, predicted, names, coverages=0.8, multi_target_policy="joint_max", training_ids=())
+    joint = nirs4all.predict_calibrated(record, new, rows_new)
     np.testing.assert_allclose(_intervals(joint, 0.8)[1], new + _radius(residuals.max(1), 0.8), rtol=1e-12)
 
     labels = np.array(["a"] * 12 + ["b"] * 18)
     order = rng.permutation(30)
     for rows in (np.arange(30), order):
-        grouped = nirs4all.calibrate(
-            y_true=truth[rows, 1], y_pred_calibration=predicted[rows, 1], y_pred=new[:, 1], coverage=0.8, group_by="site",
-            calibration_sample_ids=[f"c{i}" for i in rows], prediction_sample_ids=_names("n", 4),
-            calibration_metadata=[{"site": labels[i]} for i in rows], prediction_metadata=[{"site": site} for site in "abab"],
-        ).prediction
+        record = nirs4all.calibrate_predictions(
+            truth[rows, 1], predicted[rows, 1], [f"c{i}" for i in rows], coverages=0.8, group_by="site", groups={"site": labels[rows]}, training_ids=())
+        grouped = nirs4all.predict_calibrated(record, new[:, 1], rows_new, groups={"site": list("abab")})
         want = new[:, 1] + [_radius(residuals[labels == site, 1], 0.8) for site in "abab"]
         np.testing.assert_allclose(_intervals(grouped, 0.8)[1], want, rtol=1e-12)
 
-    with pytest.raises(ValueError, match="disjoint"):
-        nirs4all.calibrate(y_true=truth[:, 0], y_pred_calibration=predicted[:, 0], y_pred=new[:, 0], coverage=0.8,
-                           calibration_sample_ids=_names("c", 30), prediction_sample_ids=["n0", "c7", "n2", "n3"])
+    record = nirs4all.calibrate_predictions(truth[:, 0], predicted[:, 0], names, coverages=0.8, training_ids=())
+    with pytest.raises(RuntimeError, match="used to calibrate: c7"):
+        nirs4all.predict_calibrated(record, new[:, 0], ["n0", "c7", "n2", "n3"])
 
 
 def _explicit_tuning(pipeline: list[Any], data: tuple[Any, ...], x: np.ndarray, y: np.ndarray, workspace: Path) -> Any:

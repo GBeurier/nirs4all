@@ -8,8 +8,6 @@ backend is selected. See ``dag-ml/docs/migration-nirs4all/``.
 """
 
 __all__ = [
-    "conformal_contracts",
-    "conformal_store",
     "estimator",
     "finetune_lowering",
     "fit_identity",

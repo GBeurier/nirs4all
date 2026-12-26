@@ -22,6 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The rows have `dataset`, `variant_id` and `model_id`. They have no
     `chain_id` and no `branch_name`.
   - A recipe without a splitter has a validation score, from two folds.
+  - `tuning` is the search of Core. `searches` of the result gives its trials,
+    and `tuning_best_params` the chosen values under the names that you wrote.
+    `score_data` is one validation fold, and the final model learns from its
+    rows too. The rows of `winner` are test rows, scored by Core. `storage` is
+    a folder, and `study_name` the file of the trials in it.
+  - `exclude` judges the spectra as the steps before it left them, also after
+    `feature_augmentation`, `concat_transform`, a choice of transforms and in
+    a search. The Python engine judged the original spectra there, with a
+    warning.
+  - `nirs4all.calibrate` warns when the calibration rows trained the model of
+    the result. `nirs4all.explain` does not read this result yet.
+  - `nirs4all.predict` and `nirs4all.retrain` take this result, the row of its
+    final model, or the `.n4a` file of its `export`. A transfer gives a model
+    without scores, which `predict` takes and `export` writes.
 - `nirs4all.hosts.PythonHost` gives each operator to the Python library that
   runs it: PyTorch, TensorFlow, JAX, AutoGluon, then scikit-learn. A network is a factory
   with the decorator `framework`, or an object of its library.
@@ -1410,6 +1424,70 @@ refused now get a message that says what to write instead.
   its module, such as `KFold` or `SNV`. Its message names the step. A `_comment` beside
   `class` stays valid.
 
+### Prediction intervals
+
+- **`nirs4all.calibrate(...)` has a new form, and Nirs4all Core computes it.**
+  Give the model and labelled rows that it never saw: `calibrate(model, data,
+  coverages=0.9)`. The model is a run result, a `.n4a` file, a chain ID, a
+  fitted estimator or a result of `nirs4all_core.run_pipeline`. The answer is
+  a dictionary, which `predict_calibrated(calibration, y_pred, sample_ids)`
+  applies to new samples. When you only have predictions, use
+  `nirs4all.calibrate_predictions`. The [migration
+  page](docs/source/migration/python_1_11.md#prediction-intervals) gives the
+  old and new calls.
+- **A larger independent unit than the sample.** `unit="plot"` gives one score
+  to each plot. The rows of one plot resemble each other, and counting each of
+  them made the intervals too narrow. A unit whose rows are in two groups of
+  `group_by` is accepted. The coverage is then promised in each group.
+- **The samples of the model are checked.** `training_overlap` says how many
+  calibration samples trained or chose the model, and the guarantee is
+  `invalidated` when there are some. When the names cannot be compared, for
+  example for a run on rows without names and another dataset, it says
+  `not checked`, with a warning. Give the names in a `sample_id` column of the
+  metadata.
+- Sets of classes for a classifier: `nirs4all_core.calibrate_predictions` with
+  `classes=`.
+- `predict(coverage=...)` and `predict(model, {"y_pred": ...})` are removed:
+  call `predict_calibrated`. `conformal_metrics` gives a list of dictionaries.
+  In a workspace, a calibration is saved with
+  `save_workspace_calibrated_result`.
+- Calibrations made by SDK 1.10 are not read: calibrate again.
+
+### Robustness reports
+
+- **`nirs4all.robustness(...)` has a new form, and Nirs4all Core computes it.**
+  Give the model and labelled rows: `robustness(model, data, scenarios=...)`.
+  The model is a run result, a `.n4a` file, a chain ID, a fitted estimator or
+  a result of `nirs4all_core.run_pipeline`. The rows are `(X, y)`, a dictionary
+  with `X`, `y`, `sample_ids` and `metadata`, or a dataset with a `selector`.
+  The report is a dictionary, and `nirs4all.robustness_rows(report)` gives its
+  scenarios and slices as a table that pandas writes in any format. The
+  [migration page](docs/source/migration/python_1_11.md#robustness-reports)
+  gives the old and new calls.
+- **Two modes fit again.** `mode="matched_recalibration"` calibrates again on
+  rows that have the same change, so that the intervals keep their coverage.
+  `mode="structural_refit"` trains the recipe of a `run_pipeline` result again
+  on training rows that have the same change. Before, both names were
+  reserved and refused.
+- **The changes of the spectra come from `n4m`.** `spectral_offset`,
+  `spectral_slope`, `spectral_scale`, `spectral_shift` and `spectral_noise`
+  stay, and `{"operator": {...}}` takes any augmentation of `n4m`.
+  - *What moves.* The severity of `spectral_noise` is now a part of the
+    standard deviation of each spectrum. It was an absolute value, so 0.02 was
+    weak on some datasets and strong on others. A positive `spectral_shift`
+    moves the spectrum to higher columns. It moved it to lower ones.
+  - *What stops.* `prediction_noise` and `prediction_bias` are refused. They
+    added a number to the predictions: the change of the RMSE followed from
+    that number alone and said nothing about the model.
+- Classifiers have a report too, with the accuracy and the other metrics of
+  classes. Before, they were refused.
+- Intervals are measured with the calibration given to `calibration=`, or with
+  the one inside the `.n4a` file. For a fixed model on changed spectra their
+  promise is marked `invalidated`.
+- The commands `nirs4all robustness-report` and `nirs4all
+  robustness-summary-schema` are removed. `nirs4all workspace robustness
+  export` writes `json` or `csv`.
+
 ### Calibration and prediction
 
 - `nirs4all.predict` gives the names of the classes, in `y_pred` and `class_names`, for a model
@@ -1436,9 +1514,8 @@ refused now get a message that says what to write instead.
   assembled or edited outside the SDK. Previous versions accepted a
   group's scores under another group's key and gave the interval of the
   wrong group. In one example the half widths 7 and 2 were exchanged.
-  Loading now refuses an artifact in which the radius of a group is not
-  that of its own samples. Files written by the SDK load as before.
-  Recalibrate from the original observations if this check fails.
+  A calibration in which the radius of a group is not that of its own
+  scores is now refused. Calibrate again from the original observations.
 - DAG-ML now computes split conformal scores, ranks, intervals and
   diagnostics for aligned regression arrays. An endpoint, a width or a
   penalty beyond the float range is infinite, as in 1.10.0. The mean width

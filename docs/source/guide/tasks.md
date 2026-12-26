@@ -40,7 +40,7 @@ Open **results** or a **workspace**, without starting another fit. Compare held-
 | Calibrate | Fixed predictor and separate labels | Calibration state and intervals | {doc}`evaluation` |
 | Export/load | Completed model or experiment | Durable artifact/reloaded object | {doc}`languages` |
 | Inspect/compare | Saved scores and predictions | Tables and diagnostic figures | {doc}`results` |
-| Audit robustness | Fixed predictor and defined perturbations | Measured performance changes | {doc}`/user_guide/models/native_tuning_conformal` |
+| Audit robustness | Fixed predictor and defined perturbations | Measured performance changes | {doc}`/user_guide/models/calibration_and_robustness` |
 
 ## Which settings change the scientific answer?
 

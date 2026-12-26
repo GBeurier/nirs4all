@@ -43,6 +43,7 @@ BUNDLE_CONTENT_TYPE = "nirs4all.python-host.bundle"
 JOBLIB_CONTENT_TYPE = "nirs4all.python-host.joblib"
 JSON_CONTENT_TYPE = "nirs4all.python-host.json"
 BLOB_CONTENT_TYPE = "nirs4all.python-host.blob"
+CALIBRATION_CONTENT_TYPE = "nirs4all.conformal.v1"
 FINGERPRINT_PROFILE = "sha256.raw.v1"
 NATIVE_FEATURE = "native-methods-package@1"
 
@@ -314,6 +315,8 @@ def _classify(manifest: Mapping[str, Any], *, verified_inventory: bool) -> bool:
     bundles: list[str] = []
     for artifact in artifacts:
         storage = artifact["storage"]
+        if artifact["owner"] == "nirs4all-core" and artifact["content_type"]["id"] == CALIBRATION_CONTENT_TYPE:
+            continue  # Core adds the calibration of the model to its file.
         if artifact["owner"] != HOST_OWNER:
             raise ValueError("a host container cannot mix artifacts of another owner")
         if storage["kind"] != "embedded" or storage["member_paths"] != [storage["root_member"]] or artifact["id"] != storage["root_member"]:
@@ -375,51 +378,6 @@ def write_host_container(
         [_entrypoint(bundles[0])] if entrypoint else [],
     )
     return _write(Path(target), manifest, items, base=None, memory_budget_bytes=memory_budget_bytes)
-
-
-def update_host_container(
-    base: HostContainer,
-    target: Path,
-    *,
-    add: Sequence[HostMember],
-    remove_prefix: str | None = None,
-    memory_budget_bytes: int | None = None,
-) -> Path:
-    """Write ``base`` plus ``add`` minus ``remove_prefix`` as a new container at ``target``.
-
-    ``base`` is never modified; Core copies and verifies the retained members from its
-    open handle. A member of ``add`` whose path exists in ``base`` replaces it in place;
-    other new members are appended in order. Members of ``base`` under ``remove_prefix``
-    are dropped unless ``add`` replaces them. ``base`` may be the file at ``target``.
-
-    Raises:
-        ValueError: ``base`` is not a host container, the result is not a valid host
-            shape (for example its bundle was removed), or Core refuses.
-    """
-    if not base.is_host:
-        raise ValueError("only a host container can be updated")
-    if remove_prefix is not None and (not isinstance(remove_prefix, str) or not remove_prefix):
-        raise ValueError("remove_prefix must be a nonempty string")
-    added = _checked_members(add)
-    replacements = {member.path: member for member in added}
-    artifacts = {artifact["id"]: artifact for artifact in base.manifest["artifacts"]}
-    members: list[dict[str, Any]] = []
-    declared: list[dict[str, Any]] = []
-    for entry in base.manifest["members"]:
-        path = entry["path"]
-        if path in replacements:
-            members.append(_inventory_entry(path))
-            declared.append(_artifact(replacements[path]))
-        elif remove_prefix is None or not path.startswith(remove_prefix):
-            members.append(dict(entry))
-            declared.append(copy.deepcopy(artifacts[path]))
-    existing = set(base.namelist())
-    for member in added:
-        if member.path not in existing:
-            members.append(_inventory_entry(member.path))
-            declared.append(_artifact(member))
-    manifest = _manifest(members, declared, copy.deepcopy(base.manifest["entrypoints"]))
-    return _write(Path(target), manifest, added, base=base.core_file, memory_budget_bytes=memory_budget_bytes)
 
 
 class HostContainer:

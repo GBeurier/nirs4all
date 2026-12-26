@@ -52,6 +52,68 @@ and compare the scores. Six points need care:
   `standardnormalvariate__with_std` becomes `snv__with_std`. `set_params(axis=...)` and `set_params(copy=...)` are refused.
   For a 3-D array, `SavitzkyGolay` needs `X.reshape(-1, X.shape[-1])`.
 
+### Prediction intervals
+
+`nirs4all.calibrate` now takes the model and the labelled rows that calibrate it, and
+`nirs4all.predict_calibrated` gives the intervals of new samples:
+
+```python
+calibration = nirs4all.calibrate(
+    "model.n4a", {"X": X_cal, "y": y_cal, "sample_ids": cal_names}, coverages=[0.8, 0.9])
+prediction = nirs4all.predict("model.n4a", {"X": X_new, "sample_ids": new_names})
+result = nirs4all.predict_calibrated(calibration, prediction)
+result.interval(0.9).lower, result.interval(0.9).upper
+```
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `calibrate(y_true=y, y_pred_calibration=p, calibration_sample_ids=ids, ...)` | `calibrate_predictions(y, p, ids, coverages=0.9)` |
+| `calibrate(..., y_pred=new, prediction_sample_ids=new_ids)` | `predict_calibrated(calibration, new, new_ids)` |
+| `calibrate({"dataset": d, "selector": s, "predictor_bundle": "model.n4a"})` | `calibrate("model.n4a", d, selector=s)` |
+| `coverage=0.9`, `multi_target="joint_max"` | `coverages=0.9`, `multi_target_policy="joint_max"` |
+| `calibration_groups=g`, `prediction_groups=g` | `groups={"site": g}` with `group_by="site"` in both calls |
+| `attach_calibrated_result_to_bundle(...)`, `bundle_path=` | `calibrate("model.n4a", data, archive="calibrated.n4a")`, then `predict_calibrated("calibrated.n4a", ...)` |
+| `predict("calibrated.n4a", data, coverage=0.9)` | `predict_calibrated("calibrated.n4a", predict("calibrated.n4a", data))` |
+| `conformal_metrics(result, y_true=y)[0.9].observed_coverage` | `conformal_metrics(result, y)[0]["unit_coverage"]` |
+| `workspace_path="ws"`, `workspace_conformal_id="a"` | `save_workspace_calibrated_result("ws", calibration, conformal_id="a")` |
+| `load_workspace_calibrated_predict_result(...)` | `predict_calibrated(load_workspace_calibrated_result("ws", "a"), y_pred, ids)` |
+| `TuningCalibration(coverage=0.9)`, `result.calibrated` | `TuningCalibration(coverages=0.9)`, `result.prediction`, and `result.calibration` for the record |
+
+The model must not have seen the calibration samples. A result of a run and its `.n4a` file know their samples. They compare
+names: give them in a `sample_id` column of the metadata, for the run and for the calibration rows. For an estimator, give
+`training_ids`. Without names, the calibration says `not checked`, except for rows of the dataset of the run itself. Calibrations saved by 1.10 are not read: make them again.
+
+### Robustness reports
+
+`nirs4all.robustness` now takes the model and the labelled rows, and changes the spectra itself:
+
+```python
+report = nirs4all.robustness(
+    "model.n4a",
+    {"X": X_new, "y": y_new, "sample_ids": names, "metadata": {"site": sites}},
+    scenarios=[{"kind": "spectral_offset", "severity": 0.01}, {"kind": "spectral_noise", "severity": 0.02}],
+    slice_by="site",
+)
+nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
+```
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `prediction.robustness(y_true=y, X=X, predictor_bundle="model.n4a", metadata=...)` | `robustness("model.n4a", {"X": X, "y": y, "metadata": ...})` |
+| `robustness(prediction, y_true=y, predictor=model, X=X)` | `robustness(model, (X, y))` |
+| `RobustnessScenarioSpec(kind="spectral_scale", severity=0.03)` | `{"kind": "spectral_scale", "severity": 0.03}` |
+| `seed=7` | `"seed": 7` in the scenario |
+| the `observed` scenario | `report["reference"]`, always present |
+| a prediction that holds intervals | `calibration={"data": (X_cal, y_cal), "coverages": [0.9]}`, or the calibration inside the `.n4a` file |
+| `report.save_artifacts(...)`, `to_markdown()`, `save_html()`, `save_parquet()` | `robustness_rows(report)`, then the methods of pandas; `json.dump(report, file)` for the full report |
+| `robustness(..., workspace_path="ws", workspace_robustness_id="a")` | `save_workspace_robustness_report("ws", report, robustness_id="a")` |
+| `robustness_from_workspace_prediction(..., y_true=y)` | the same without `y_true`: the workspace has the measured values |
+
+Two severities have another meaning. For `spectral_noise` it is a part of the standard deviation of each spectrum, and
+was an absolute value: divide by that standard deviation. A positive `spectral_shift` moves to higher columns: change
+its sign. `prediction_noise` and `prediction_bias` are removed, because they changed the predictions and not the
+spectra. Reports saved in a workspace by 1.10 are not read: make them again.
+
 ### Synthetic spectra
 
 `nirs4all.generate` and `nirs4all.synthesis` are removed, without a replacement in 1.11. To keep a generated dataset,

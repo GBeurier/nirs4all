@@ -33,7 +33,6 @@ from nirs4all.pipeline.dagml.host_container import (
     is_host_manifest,
     load_host_joblib,
     open_n4a_source,
-    update_host_container,
     write_host_container,
 )
 
@@ -243,55 +242,6 @@ class _FakeFile:
 
 def _fake_base(manifest: dict[str, Any], tmp_path: Path) -> HostContainer:
     return HostContainer(tmp_path / "base.n4a", _FakeFile(manifest), manifest, is_host=True)
-
-
-def test_update_replaces_in_place_drops_by_prefix_and_appends(spy: _WriteSpy, tmp_path: Path) -> None:
-    members = [*_members(), HostMember("conformal/old.json", b"{}", "result", JSON_CONTENT_TYPE)]
-    base = _fake_base(_captured_manifest(spy, tmp_path, members), tmp_path)
-    old_id = base.manifest["container_id"]
-    result = update_host_container(
-        base,
-        tmp_path / "updated.n4a",
-        add=[
-            HostMember("artifacts/sub2.joblib", b"two-v2", "model", JOBLIB_CONTENT_TYPE),
-            HostMember("conformal/new.json", b"{}", "result", JSON_CONTENT_TYPE),
-        ],
-        remove_prefix="conformal/",
-    )
-    call = spy.calls[-1]
-    assert result == tmp_path / "updated.n4a"
-    assert [entry["path"] for entry in call.manifest["members"]] == [BUNDLE_MANIFEST_MEMBER, "pipeline.json", "artifacts/sub2.joblib", "artifacts/sub10.joblib", "conformal/new.json"]
-    assert [artifact["id"] for artifact in call.manifest["artifacts"]] == [entry["path"] for entry in call.manifest["members"]]
-    assert call.manifest["container_id"] != old_id
-    assert call.manifest["entrypoints"] == base.manifest["entrypoints"]
-    assert call.members == [("artifacts/sub2.joblib", b"two-v2"), ("conformal/new.json", b"{}")]
-    assert call.base is base.core_file
-    replaced = next(artifact for artifact in call.manifest["artifacts"] if artifact["id"] == "artifacts/sub2.joblib")
-    assert replaced["identity"]["fingerprint"] == hashlib.sha256(b"two-v2").hexdigest()
-    retained = next(artifact for artifact in call.manifest["artifacts"] if artifact["id"] == "pipeline.json")
-    assert retained == next(artifact for artifact in base.manifest["artifacts"] if artifact["id"] == "pipeline.json")
-
-
-def test_update_keeps_a_prefixed_member_that_add_replaces(spy: _WriteSpy, tmp_path: Path) -> None:
-    members = [*_members(), HostMember("conformal/state.json", b"{}", "result", JSON_CONTENT_TYPE)]
-    base = _fake_base(_captured_manifest(spy, tmp_path, members), tmp_path)
-    update_host_container(base, tmp_path / "u.n4a", add=[HostMember("conformal/state.json", b"[]", "result", JSON_CONTENT_TYPE)], remove_prefix="conformal/")
-    assert spy.calls[-1].manifest["members"][-1]["path"] == "conformal/state.json"
-
-
-def test_update_refuses_a_result_that_is_not_a_host_shape(spy: _WriteSpy, tmp_path: Path) -> None:
-    base = _fake_base(_captured_manifest(spy, tmp_path), tmp_path)
-    before = len(spy.calls)
-    with pytest.raises(ValueError, match="host-predict|bundle"):
-        update_host_container(base, tmp_path / "u.n4a", add=[], remove_prefix="host/")
-    with pytest.raises(ValueError, match="bundle"):
-        update_host_container(base, tmp_path / "u.n4a", add=[HostMember("host/second.json", b"{}", "provenance", BUNDLE_CONTENT_TYPE)])
-    with pytest.raises(ValueError, match="remove_prefix"):
-        update_host_container(base, tmp_path / "u.n4a", add=[], remove_prefix="")
-    foreign = HostContainer(tmp_path / "f.n4a", _FakeFile({}), {"members": [], "artifacts": []}, is_host=False)
-    with pytest.raises(ValueError, match="host container"):
-        update_host_container(foreign, tmp_path / "u.n4a", add=[])
-    assert len(spy.calls) == before
 
 
 # --------------------------------------------------------------------------- manifest classification
@@ -781,29 +731,6 @@ def test_real_core_streams_a_path_member_and_verifies_its_fingerprint_source(rea
         container = source.require_host()
         assert container.read("host_artifacts/autogluon_0/part.bin") == payload
         assert container.artifact("host_artifacts/autogluon_0/part.bin")["identity"]["fingerprint"] == hashlib.sha256(payload).hexdigest()
-
-
-def test_real_core_update_preserves_order_and_overwrites_in_place(real_core: Any, tmp_path: Path) -> None:
-    members = [*_members(), HostMember("conformal/old.json", b"{}", "result", JSON_CONTENT_TYPE)]
-    before = _listing(tmp_path)
-    path = _real_write(tmp_path, members=members)
-    original = path.read_bytes()
-    add = [HostMember("artifacts/sub2.joblib", b"two-v2", "model", JOBLIB_CONTENT_TYPE), HostMember("conformal/new.json", b"[]", "result", JSON_CONTENT_TYPE)]
-    with open_n4a_source(path) as source:
-        base = source.require_host()
-        updated = tmp_path / "updated.n4a"
-        update_host_container(base, updated, add=add, remove_prefix="conformal/")
-        assert path.read_bytes() == original
-        update_host_container(base, path, add=add, remove_prefix="conformal/")
-    for candidate in (updated, path):
-        with open_n4a_source(candidate) as source:
-            container = source.require_host()
-            assert container.namelist() == [BUNDLE_MANIFEST_MEMBER, "pipeline.json", "artifacts/sub2.joblib", "artifacts/sub10.joblib", "conformal/new.json"]
-            assert container.read("artifacts/sub2.joblib") == b"two-v2"
-            assert container.read("artifacts/sub10.joblib") == b"ten"
-            assert container.read_json("conformal/new.json") == []
-    after = _listing(tmp_path)
-    assert after - before == {"model.n4a", "updated.n4a"} and before <= after, "only the two containers were added; no staging entry remains"
 
 
 def test_a_container_that_is_still_open_can_be_replaced(real_core: Any, tmp_path: Path) -> None:
