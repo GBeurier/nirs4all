@@ -32,6 +32,11 @@ pub trait Host: Send + Sync {
     /// Namespace of its operators: `python` for `python:sklearn.linear_model.Ridge`.
     fn language(&self) -> &str;
     fn call(&self, call: &HostCall<'_>) -> Result<HostAnswer, HostError>;
+    /// A host for one worker thread of `n_jobs`, for a language that computes one call at a
+    /// time. None: this host takes the calls of several threads together.
+    fn worker(&self) -> Result<Option<Arc<dyn Host>>, HostError> {
+        Ok(None)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -205,7 +210,7 @@ fn language(reference: &str) -> Option<&str> {
 }
 
 /// One seed that an operator received. Each step, variant and fold has its own.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(crate) struct ReceivedSeed {
     pub step: String,
     pub variant_id: Option<String>,
@@ -246,6 +251,15 @@ impl HostSession {
         }
         let host = self.host(reference).unwrap_or(&self.hosts[0]);
         format!("the `{}` host does not have it", host.language())
+    }
+
+    /// The hosts of one worker thread of a run.
+    pub(crate) fn worker_hosts(&self) -> Result<Vec<Arc<dyn Host>>, String> {
+        let hosts = self.hosts.iter().map(|host| match host.worker() {
+            Ok(own) => Ok(own.unwrap_or_else(|| Arc::clone(host))),
+            Err(error) => Err(error.message),
+        });
+        hosts.collect()
     }
 
     pub(crate) fn note_seed(&self, seed: ReceivedSeed) {

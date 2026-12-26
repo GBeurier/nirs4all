@@ -4,5 +4,8 @@ function model = runPipeline(dataset, recipe, varargin)
 %   validation_sample_ids (cell arrays of sample IDs).
 %   'searchCheckpoint' names a file that keeps the finished trials of 'tuning'. A
 %   run that finds this file continues its search.
+%   'nJobs' is the number of workers of the cross-validation, and -1 is one for each
+%   processor. The scores do not depend on it. 'checkpoint' names a file that keeps the
+%   finished folds: the same call goes on after a stop.
 model = nirs4all.NativePipeline.fit(recipe, dataset, varargin{:});
 end

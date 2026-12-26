@@ -573,7 +573,9 @@ fn split_record(record: &Value) -> Result<(&Value, Value), String> {
         .get("dataset")
         .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
     let fields = record.as_object().into_iter().flatten();
-    let fields = fields.filter(|(name, _)| *name != "dataset");
+    let fields = fields.filter(|(name, _)| {
+        *name != "dataset" && !crate::run_options::RUN_OPTIONS.contains(&name.as_str())
+    });
     let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
     Ok((dataset, fields.collect()))
 }
@@ -704,6 +706,14 @@ fn fit_once(
     if input.search_checkpoint.is_some() && tuning.is_none() {
         return Err(
             "`search_checkpoint` keeps the trials of `tuning`, and this recipe has none".into(),
+        );
+    }
+    if tuning.is_some() && input.search_checkpoint.is_none() && crate::run_options::has_checkpoint()
+    {
+        return Err(
+            "`checkpoint` keeps the folds of the winner of `tuning`, and not the trials before it: \
+             give `search_checkpoint` another file for them"
+                .into(),
         );
     }
     let repetitions = one_row_per_sample(&given, &dsl, source_id, None)?;

@@ -10,6 +10,9 @@ use dag_ml_core::DagMlError;
 use serde_json::{json, Map, Value};
 
 use crate::pipeline_workflow::dsl_pipeline::run_dsl_fields;
+use crate::run_options::{at_place, RUN_OPTIONS};
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::run_watch::{watch, RunEvent, RunWatcher};
 
 /// Schema of the records of several runs.
 pub const RUNS_SCHEMA: &str = "nirs4all.pipeline-runs.v1";
@@ -21,6 +24,8 @@ pub struct RunError {
     /// The recipe is well formed, and this version does not run it yet. Otherwise the recipe,
     /// the data or an operator is at fault.
     pub unsupported: bool,
+    /// The caller stopped the run.
+    pub stopped: bool,
 }
 
 impl RunError {
@@ -28,6 +33,7 @@ impl RunError {
         Self {
             message: message.into(),
             unsupported: true,
+            stopped: false,
         }
     }
 }
@@ -45,6 +51,7 @@ impl From<String> for RunError {
         Self {
             message,
             unsupported: false,
+            stopped: false,
         }
     }
 }
@@ -60,6 +67,7 @@ impl From<DagMlError> for RunError {
         Self {
             message: error.to_string(),
             unsupported: error.is_unsupported(),
+            stopped: false,
         }
     }
 }
@@ -83,7 +91,8 @@ pub(crate) fn run_pairs(
         _ => Err(format!("`{name}` must be a list that is not empty")),
     };
     let (datasets, pipelines) = (list("datasets")?, list("pipelines")?);
-    if let Some(key) = keys(record).find(|key| !["datasets", "pipelines"].contains(key)) {
+    let of_call = |key: &&str| ["datasets", "pipelines"].contains(key) || RUN_OPTIONS.contains(key);
+    if let Some(key) = keys(record).find(|key| !of_call(key)) {
         return Err(format!("`{key}` belongs in an item of `datasets`").into());
     }
     let mut runs = Vec::new();
@@ -91,6 +100,9 @@ pub(crate) fn run_pairs(
         if let Some(key) = keys(dataset).find(|key| key.starts_with("pipeline") || *key == "stack")
         {
             return Err(format!("datasets[{d}]: write `{key}` in `pipelines`").into());
+        }
+        if let Some(key) = keys(dataset).find(|key| RUN_OPTIONS.contains(key)) {
+            return Err(format!("datasets[{d}]: write `{key}` beside `datasets`").into());
         }
         for (p, pipeline) in pipelines.iter().enumerate() {
             let fields = dataset.as_object().into_iter().flatten();
@@ -100,15 +112,17 @@ pub(crate) fn run_pairs(
             one.insert("pipeline".into(), pipeline.clone());
             let run_id = format!("{run_id}.{}", runs.len() + 1);
             let numbers = &dataset["dataset"];
-            let run = crate::methods::host::with_same_hosts(|| {
+            let pair = format!("pipelines[{p}] on datasets[{d}]");
+            let run = || {
                 if pipeline.get("schema").is_some() {
                     return run_dsl_fields(numbers, one.into(), source_id, library, &run_id);
                 }
                 one.insert("dataset".into(), numbers.clone());
                 crate::pipeline_workflow::run_pipeline(&one.into(), source_id, library, &run_id)
-            });
+            };
+            let run = at_place(&pair, || crate::methods::host::with_same_hosts(run));
             runs.push(run.map_err(|error| RunError {
-                message: format!("pipelines[{p}] on datasets[{d}]: {error}"),
+                message: format!("{pair}: {error}"),
                 ..error
             })?);
         }

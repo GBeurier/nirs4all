@@ -1664,6 +1664,9 @@ mod bridge;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use bridge::*;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/run_options.rs"]
+mod run_options;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/run_result.rs"]
 mod run_result;
 #[cfg(target_arch = "wasm32")]

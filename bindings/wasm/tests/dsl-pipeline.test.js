@@ -1,6 +1,8 @@
 // A DAG-ML DSL recipe passes through JavaScript unchanged and trains as its written-out candidates.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { NativePipeline, loadBrowserPipeline, runBrowserPipeline, runPipeline } from '../src/index.js';
 import { batteryRuntime } from './node-battery-runtime.mjs';
@@ -48,4 +50,25 @@ test('a DSL recipe trains, loads and retrains with the native host', {
   const { loaded, expected } = await sameModel({ predict, train: (pipeline) => runPipeline(dataset, pipeline),
     load: { text: (model) => model.toNativeJSON(), open: (text) => NativePipeline.load(text) } });
   assert.deepEqual(values(await predict(await loaded.retrain(dataset))), expected);
+});
+
+test('a run with workers goes on from its checkpoint after a stop', {
+  skip: !(process.env.NIRS4ALL_CORE_CLI && process.env.N4M_LIBRARY_PATH) && 'the native CLI and the Methods library are required',
+}, async () => {
+  const { dataset, query } = await fixture();
+  const folder = await mkdtemp(path.join(tmpdir(), 'nirs4all-jobs-')), checkpoint = path.join(folder, 'run.jsonl');
+  const predict = async (model) => values(await model.predict(query.x, { sampleIds: query.sample_ids }));
+  try {
+    const plain = await runPipeline(dataset, dsl), tasks = [];
+    const stop = () => { if (tasks.push(1) === 3) throw new Error('enough'); };
+    await assert.rejects(runPipeline(dataset, dsl, { checkpoint, nJobs: 2, progress: stop }), /enough/);
+    const last = [];
+    const model = await runPipeline(dataset, dsl, { checkpoint, nJobs: 2, progress: (task) => last.push(task) });
+    assert.equal(last.at(-1).phase, 'REFIT');
+    assert.equal(last.at(-1).folds_done, last.at(-1).folds_total);
+    assert.deepEqual(model.outcome.score_set, plain.outcome.score_set);
+    assert.deepEqual(await predict(model), await predict(plain));
+    const other = { ...dsl, dsl: [{ model: { class: `n4m:${ridge}` } }] };
+    await assert.rejects(runPipeline(dataset, other, { checkpoint }), /another recipe/);
+  } finally { await rm(folder, { recursive: true, force: true }); }
 });

@@ -90,7 +90,7 @@ pub(crate) fn execute_ranked_training(
         controllers
             .register(Box::new(crate::methods::MethodsHpoController::new(
                 dag_ml_core::ControllerId::new(id).map_err(|error| error.to_string())?,
-                runtime,
+                runtime.clone(),
             )))
             .map_err(|error| error.to_string())?;
     }
@@ -108,12 +108,14 @@ pub(crate) fn execute_ranked_training(
         diagnostics: BTreeMap::new(),
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let mut search = crate::pipeline_workflow::dsl_search::scope_optimizer();
+    let search = crate::pipeline_workflow::dsl_search::scope_optimizer();
     #[cfg(not(target_arch = "wasm32"))]
-    let search: Option<&mut dag_ml_core::ScopeOptimizer> = Some(&mut search);
+    let search: Option<&dag_ml_core::ScopeOptimizer> = Some(&search);
     #[cfg(target_arch = "wasm32")]
     let search = None;
-    let trained = dag_ml_core::execute_ranked_training(input, search, top_k);
+    let trained = crate::run_options::supported(training_request, &runtime, |support| {
+        dag_ml_core::execute_ranked_training(input, search, top_k, support)
+    });
     provider.note_failed_rows(store.failed_rows().map_err(|e| e.to_string())?)?;
     let (mut outcome, ranked) = trained.map_err(|error| error.to_string())?;
     // The controllers know only after the run which fits had no row of their own.

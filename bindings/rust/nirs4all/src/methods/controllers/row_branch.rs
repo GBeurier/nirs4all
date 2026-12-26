@@ -274,7 +274,7 @@ impl SharedState {
         task: &NodeTask,
         method: &NativeMethod,
         features: &FeatureSet,
-    ) -> Result<()> {
+    ) {
         let borrowed = matches!(&features.rows, RowUse::Part(part) if part.borrowed);
         let learns = !["", "width"].contains(&method.state_format.as_str());
         if let Some(branch) = self.row_branch(task).filter(|_| borrowed && learns) {
@@ -283,16 +283,13 @@ impl SharedState {
                 RowKey::Kept(_) => "that the filter sends to it".to_string(),
                 RowKey::Value { column, value } => format!("with the `{column}` `{value}`"),
             };
-            let fits = self.borrowed_fits.lock();
-            fits.map_err(|_| lock_poisoned("row branch"))?
-                .entry(format!(
-                    "branch `{}` learn from the training rows {source}",
-                    branch.name
-                ))
-                .or_default()
-                .insert(format!("{fit} ({} rows)", features.fit.sample_ids.len()));
+            let name = &branch.name;
+            let note = RunNote::BorrowedFit {
+                branch: format!("branch `{name}` learn from the training rows {source}"),
+                fit: format!("{fit} ({} rows)", features.fit.sample_ids.len()),
+            };
+            note.add();
         }
-        Ok(())
     }
 }
 

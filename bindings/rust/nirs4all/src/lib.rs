@@ -83,7 +83,9 @@ mod results_read;
 pub use results_read::read_results;
 pub mod robustness;
 pub mod robustness_json;
+mod run_options;
 mod run_result;
+mod run_watch;
 pub mod runs;
 #[cfg(test)]
 mod test_fixture;

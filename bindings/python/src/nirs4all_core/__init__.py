@@ -41,6 +41,7 @@ from ._conformal import (
 )
 from ._dataset import Dataset, dataset
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
+from ._host_worker import HostWorker
 from ._metrics import classification_diagnostics, regression_diagnostics, validation_diagnostics
 from ._multimodal import MultimodalPredictor
 from ._multimodal_archive import predict_multimodal_archive
@@ -127,6 +128,7 @@ __all__ = [
     "CalibratedWorkflow",
     "Dataset",
     "Experiment",
+    "HostWorker",
     "LazyUpstream",
     "MultimodalPredictor",
     "N4aContainer",

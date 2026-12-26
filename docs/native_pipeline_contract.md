@@ -539,6 +539,40 @@ result.per_dataset["barley"].best_rmse
 A recipe that is correct but that this version does not run has a refusal of its own kind:
 `RunError::unsupported` in Rust, `UnsupportedRecipe` in Python.
 
+## Workers, stop and resume
+
+Two fields beside `pipeline`, or beside `datasets`, say how a run computes. They change no
+score, no selection and no signed result, and the results do not name them.
+
+- `n_jobs` is the number of workers of the cross-validation, from 1, and -1 is one for each
+  processor. A worker computes one fold of one candidate, or one whole candidate when a step
+  reads out-of-fold predictions, as in a stack. A `finetune_params` search runs in the worker
+  of its fold. The refit and the trials of `tuning` have one worker.
+- `checkpoint` names a file that keeps each finished fold, as lines of JSON. When a run
+  stopped, by the caller or by a crash, the same call takes the finished folds from the file
+  and computes the others. It gives the result of a run without a stop. Every pair of a call
+  with several recipes and datasets has its part of the file.
+
+A file with another recipe, seed, dataset, set of folds or library version is refused, and
+the message names the difference. A change in the code of an operator that has no version,
+such as a class of your script, is not seen: take a new file. With `tuning`, the trials
+need `search_checkpoint` too, and a run with `checkpoint` alone is refused.
+
+A method of Methods runs in the threads of Core. A host gives each worker its own host with
+`Host::worker`, or says that it takes several calls together. The Python host starts one
+process for each worker, and sends it the operators with cloudpickle. An operator that
+cannot be sent is refused with its reason. A worker keeps the thread settings of its
+libraries, because another number of threads can change the last digits.
+
+A binding can follow a run. It receives one record for each finished task: `node_id`,
+`phase`, `variant_id`, `fold_id`, `elapsed_ns`, `folds_done`, `folds_total`, and `pair` in a
+call with several recipes or datasets. It is `runs::watch` in Rust, `progress` in Python and
+JavaScript, and `--progress stderr` on the command line, one line with `nirs4all-task` and
+JSON for each task. An error of the `progress` function stops the run, and Ctrl-C does so in
+Python. A stopped run is an error (`RunError::stopped`): there is no partial result.
+
+`n_jobs` is `nJobs` in JavaScript and Octave. The browser engine has one worker and no file.
+
 ## Operators of a host language
 
 A recipe takes a transform, a regressor, a classifier, a splitter or a step on the target

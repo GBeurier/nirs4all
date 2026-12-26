@@ -15,6 +15,14 @@
   binding. Each pair is a complete run, and `read_results` ranks the rows of all of them. The
   request `best` gives the refitted model that cross-validation selected over all the runs.
   In Python, `run_pipelines` returns the runs and `RunResult` accepts them.
+- `n_jobs` computes the folds of a run with several workers: threads for the methods of
+  Methods, and one Python process for each worker for the operators of Python. `checkpoint`
+  names a file that keeps the finished folds, and the same call goes on from there after a
+  stop. Another recipe, seed, dataset or library version is refused. The scores, the
+  selection and the signed result are those of one worker without a stop. `progress` in
+  Python and JavaScript, `runs::watch` in Rust and `--progress stderr` on the command line
+  give each finished task. An error of this function, or Ctrl-C in Python, stops the run,
+  which then has no result. A host implements `Host::worker` to give each worker its own.
 - `run_pipeline` in Rust returns `RunError`: `unsupported` tells a recipe that this version does
   not run yet from a recipe that is wrong. Python raises `UnsupportedRecipe`, a `ValueError`,
   for the first kind.

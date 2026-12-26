@@ -11,6 +11,8 @@ use dag_ml_core::runtime::NumericMatrix;
 
 #[path = "recipe_archive_tests.rs"]
 mod archive;
+#[path = "dsl_jobs_tests.rs"]
+mod jobs;
 
 const LINE: &str = "toy:lib.Line";
 const CENTER: &str = "toy:lib.Center";
@@ -29,6 +31,8 @@ struct Toy {
     calls: Mutex<Vec<Value>>,
     study: Mutex<BTreeMap<String, Value>>,
     prunes: bool,
+    /// Those of `n_jobs`.
+    workers: Mutex<Vec<Arc<Toy>>>,
 }
 
 fn toy(language: &'static str) -> Arc<Toy> {
@@ -39,6 +43,7 @@ fn toy(language: &'static str) -> Arc<Toy> {
         calls: Mutex::default(),
         study: Mutex::default(),
         prunes: language == "python",
+        workers: Mutex::default(),
     })
 }
 
@@ -199,6 +204,12 @@ impl Toy {
 impl Host for Toy {
     fn language(&self) -> &str {
         self.language
+    }
+
+    fn worker(&self) -> Result<Option<Arc<dyn Host>>, HostError> {
+        let worker = toy(self.language);
+        self.workers.lock().unwrap().push(Arc::clone(&worker));
+        Ok(Some(worker))
     }
 
     fn call(&self, call: &HostCall<'_>) -> Result<HostAnswer, HostError> {

@@ -30,6 +30,11 @@ struct Input {
     dataset: Value,
     stack: StackRecipe,
     operands: Option<crate::methods::MethodsDatasetOperands>,
+    /// Read by `run_options`.
+    #[serde(rename = "n_jobs")]
+    _n_jobs: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "checkpoint")]
+    _checkpoint: Option<serde::de::IgnoredAny>,
 }
 
 impl StackRecipe {
