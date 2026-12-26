@@ -73,6 +73,7 @@ fn options(
             | "pipeline-archive"
             | "results-read"
             | "pipeline-predict"
+            | "conformal-pipeline"
             | "workflow-run"
             | "workflow-predict"
             | "workflow-load"
@@ -175,6 +176,15 @@ fn options(
         "recipe-keywords" => &["output"],
         "robustness" => &["input", "archive", "methods-library", "run-id", "output"],
         "conformal-load" | "tuning-load" => &["archive", "output"],
+        "conformal-pipeline" => &[
+            "input",
+            "archive",
+            "destination",
+            "methods-library",
+            "run-id",
+            "output",
+            "memory-budget-bytes",
+        ],
         "conformal-predictions" => &[
             "input",
             "archive",
@@ -1011,6 +1021,17 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             }
             None => crate::conformal::conformal_request(&request)?,
         };
+        return emit_json(values, &result);
+    }
+    if command == "conformal-pipeline" {
+        let result = crate::pipeline_uncertainty::conformal_pipeline(
+            &read_json_transport(Path::new(required(values, "input")?))?,
+            values.get("archive").map(Path::new),
+            values.get("destination").map(Path::new),
+            Path::new(required(values, "methods-library")?),
+            text_option(values, "run-id")?,
+            memory_budget(values)?,
+        )?;
         return emit_json(values, &result);
     }
     if command == "conformal-metrics" {

@@ -31,11 +31,13 @@ from ._conformal import (
     CalibratedWorkflow,
     apply_calibration,
     calibrate,
+    calibrate_pipeline,
     calibrate_predictions,
     conformal_metrics,
     export_calibrated,
     load_calibrated,
     predict_calibrated,
+    predict_intervals,
 )
 from ._dataset import Dataset, dataset
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
@@ -143,6 +145,8 @@ __all__ = [
     "Workflow",
     "Workspace",
     "apply_calibration",
+    "calibrate_pipeline",
+    "predict_intervals",
     "available_upstreams",
     "bind_training_runtimes",
     "calibrate",

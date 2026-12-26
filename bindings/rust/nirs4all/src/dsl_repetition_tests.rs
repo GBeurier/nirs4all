@@ -264,3 +264,42 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     refused(json!({}), "the dataset has no `independent_unit_ids`");
     refused(json!({"method": "max"}), "unknown variant `max`");
 }
+
+#[test]
+fn a_calibration_has_one_score_for_each_sample() {
+    use crate::pipeline_uncertainty::conformal_pipeline;
+    let dsl = json!([{"rep_to_sources": "leaf"}, {"model": {"class": RIDGE}}]);
+    let model = fit(dsl, &scanned(2)).unwrap();
+    let mut new = scanned(2);
+    for leaf in new["dataset"]["metadata"]["leaf"].as_array_mut().unwrap() {
+        *leaf = json!(format!("new {}", leaf.as_str().unwrap()));
+    }
+    let ids = (0..24).map(|at| format!("n{at}")).collect::<Vec<_>>();
+    new["origin_ids"] = json!(ids);
+    new["dataset"]["sample_ids"] = json!(ids);
+    new["dataset"]["sources"][0]["sample_ids"] = json!(ids);
+    let ask = |dataset: &Value, more: &str, value: Value| {
+        let request = json!({"model": model, "dataset": dataset, more: value}).to_string();
+        let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+        conformal_pipeline(&request, None, None, &library(), "calibration", budget)
+    };
+    let options = json!({"coverages": [0.5], "multi_target_policy": "marginal", "small_sample_policy": "error"});
+    let calibration = ask(&new, "options", options.clone()).unwrap();
+    assert_eq!(
+        calibration["guarantee"], "active",
+        "{}",
+        calibration["warnings"]
+    );
+    assert_eq!(
+        calibration["calibrators"][0]["[]"]["scores"]
+            .as_array()
+            .unwrap()
+            .len(),
+        12
+    );
+    let answer = ask(&scanned(2), "calibration", calibration).unwrap();
+    assert_eq!(answer["results"][0]["n_units"], 12);
+    // The leaves that trained the model are known by their name.
+    let same = ask(&scanned(2), "options", options).unwrap();
+    assert_eq!(same["guarantee"], "invalidated");
+}

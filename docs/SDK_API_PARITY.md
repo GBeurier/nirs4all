@@ -91,13 +91,14 @@ The Methods stack has one target and a linear second-level model.
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
 | Intervals or class sets for any predictions | `core.calibrate_predictions`, `core.apply_calibration`; `nirs4all.calibrate`, `nirs4all.predict_calibrated` for intervals | — | `calibratePredictions`, `applyCalibration` | `calibratePredictions`, `applyCalibration` in Node.js |
+| Intervals or class sets for a model from `run_pipeline` | `core.calibrate_pipeline`, `core.predict_intervals` | — | — | — |
 | Intervals for a model from `run` | `core.calibrate`, `core.predict_calibrated` | `nirs4all_calibrate`, `nirs4all_predict_calibrated` | `calibrate`, `predictCalibrated` | `calibrate`, `predictCalibrated` |
 | Coverage and width of the intervals | `nirs4all.conformal_metrics` | `nirs4all_conformal_metrics` | `conformalMetrics` | `conformalMetrics` |
 | Groups with their own intervals | `core.calibrate_predictions(group_by=...)`, `nirs4all.calibrate` with groups | — | `calibratePredictions` with `group_by` | `calibratePredictions` with `group_by` in Node.js |
 | Robustness to noise and offsets | `nirs4all.robustness` | `nirs4all_robustness` | `robustness` | `robustness` |
 
-A model from `run_pipeline` cannot be calibrated directly with these functions.
-Calibration of the standard `.n4a` archive (`calibrate_n4a_native`) exists in Rust
+In R, MATLAB, Octave and JavaScript, calibrate a model from `run_pipeline` with its
+predictions. Calibration of the standard `.n4a` archive (`calibrate_n4a_native`) exists in Rust
 only.
 
 Robustness is measured on a fitted model that stays fixed. No SDK trains it again on

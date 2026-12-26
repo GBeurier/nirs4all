@@ -73,6 +73,17 @@
   of its model, which gives the training samples that it records. See
   [prediction intervals](docs/SCIENTIFIC_GUARANTEES.md#prediction-intervals).
 
+- The model of a recipe run is calibrated on a labelled dataset, with the operators of Methods
+  or of a host: `calibrate_pipeline` and `predict_intervals` in Python, the command
+  `conformal-pipeline` elsewhere. `unit` and `group_by` name metadata columns, a classifier
+  gives sets of classes, and a partition of the dataset can calibrate alone. Core knows the
+  samples that fitted the model or chose it among several, and names them when they calibrate.
+  The calibration goes in the `.n4a` file of the model.
+- A calibration unit can have rows in several groups, such as a plot measured in two seasons.
+  It has one score in each group, and the coverage is promised in each group alone; a warning
+  says so. `apply_calibration` counts such a unit once in each group, and gives the coverage of
+  each group in `groups`.
+- A calibration whose radii are not those of its scores is refused.
 - The generators of a recipe have one expansion, that of DAG-ML, for every caller.
   `nirs4all_core.generator` in Python gives `expand_spec`, `expand_spec_iter`,
   `count_combinations`, `resolve_presets` and `recipe_keywords`. A class or an instance in

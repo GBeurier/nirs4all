@@ -1,0 +1,163 @@
+"""Calibration of the model of a recipe run. The radii are computed again with NumPy, from
+the predictions of a model that scikit-learn fits alone."""
+from __future__ import annotations
+
+import os
+import warnings
+
+import nirs4all_core as core
+import numpy as np
+import pytest
+
+pytest.importorskip("nirs4all_core._native")
+pytest.importorskip("sklearn")
+from sklearn.linear_model import LogisticRegression, Ridge
+
+pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
+
+NATIVE = {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1.0, "scale_x": False}}
+WEIGHTS = np.array([1.0, -2.0, 0.5])
+
+
+def record(prefix, x, y, partition="train", **metadata):
+    ids = [f"{prefix}{i}" for i in range(len(x))]
+    axis = {"representation_id": "signal_1d", "axes": ["sample", "wavelength"],
+            "feature_names": None, "axis_units": {}, "axis_coordinates": {}}
+    text = isinstance(y[0], str)
+    raw = {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows", "sample_ids": ids,
+           "sources": [{"name": "nir", "sample_ids": ids, **axis,
+                        "array": {"dtype": "float64", "shape": list(x.shape), "values": x.tolist()}}],
+           "y": {"dtype": "<U1" if text else "float64", "shape": [len(ids)], "values": np.asarray(y).tolist()}, "groups": None,
+           "task_type": "classification" if text else "regression",
+           "partitions": {"dtype": "<U5", "shape": [len(ids)], "values": [partition] * len(ids)}}
+    if metadata:
+        raw["metadata"] = {name: np.asarray(cells).tolist() for name, cells in metadata.items()}
+    return {"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids, "fold_ids": [None] * len(ids), "dataset": raw}
+
+
+def rows(rng, samples, scans=1):
+    """Each sample has one error for all its scans, and each scan its own."""
+    x = np.repeat(rng.normal(size=(samples, 3)), scans, axis=0)
+    y = x @ WEIGHTS + np.repeat(rng.normal(size=samples), scans)
+    return x + 0.05 * rng.normal(size=x.shape), y
+
+
+@pytest.fixture(scope="module")
+def data():
+    rng = np.random.default_rng(7)
+    leaves = np.repeat([f"leaf{i}" for i in range(40)], 3)
+    return {"train": rows(rng, 30), "calibration": rows(rng, 40, 3), "new": rows(rng, 20, 3), "leaf": leaves,
+            "site": np.where(np.arange(120) < 60, "north", "south")}
+
+
+def radius(scores, coverage):
+    rank = int(np.ceil((len(scores) + 1) * coverage))
+    return np.sort(scores)[rank - 1]
+
+
+@pytest.mark.parametrize("step, host", [(NATIVE, None), (Ridge(alpha=1.0), core.SklearnHost())])
+def test_a_model_is_calibrated_by_leaf_in_each_site(data, step, host):
+    result = core.run_pipeline(record("t", *data["train"]), [{"model": step}], host=host)
+    x, y = data["calibration"]
+    calibration_rows = record("c", x, y, leaf=data["leaf"], site=data["site"])
+    with pytest.warns(UserWarning, match="nobody could check"):
+        calibration = core.calibrate_pipeline(result, calibration_rows, coverages=0.8, unit="leaf", group_by="site")
+    errors = np.abs(y - Ridge(alpha=1.0).fit(*data["train"]).predict(x)).reshape(40, 3).max(axis=1)
+    radii = {site: radius(part, 0.8) for site, part in (("north", errors[:20]), ("south", errors[20:]))}
+    for site, expected in radii.items():
+        found = calibration["calibrators"][0][f'["{site}"]']["radii"][0]["value"]
+        np.testing.assert_allclose(found, expected, rtol=0, atol=1e-9)
+
+    x, y = data["new"]
+    new = record("n", x, y, leaf=[f"new{i}" for i in range(20) for _ in range(3)], site=["south"] * 60)
+    level = core.predict_intervals(result, new, calibration)["results"][0]
+    error = np.abs(y - Ridge(alpha=1.0).fit(*data["train"]).predict(x)).reshape(20, 3).max(axis=1)
+    assert level["n_covered_units"] == int((error <= radii["south"]).sum())
+    assert level["n_units"] == 20
+
+
+def test_the_run_knows_the_samples_that_made_its_model(data):
+    x, y = data["train"]
+    result = core.RunResult(core.run_pipeline(record("t", x, y), [{"model": NATIVE}]))
+    with pytest.warns(UserWarning, match="30 of 30 calibration samples were used to train or select"):
+        calibration = core.calibrate_pipeline(result, record("t", x, y))
+    assert calibration["guarantee"] == "invalidated"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x, y = data["calibration"]
+        assert core.calibrate_pipeline(result, record("c", x[::3], y[::3]))["guarantee"] == "active"
+
+
+@pytest.mark.parametrize("alphas, guarantee", [([1.0], "active"), ([1.0, 10.0], "invalidated")])
+def test_validation_rows_that_chose_the_model_do_not_calibrate(data, alphas, guarantee):
+    whole = record("t", *data["train"])
+    # The splitter fits on 22 rows. The other 8 rows measure the model, and choose it when there are two.
+    recipe = [{"split": {"class": "n4m:splitters.kennard_stone"}},
+              {"model": {"class": NATIVE["class"], "params": {"scale_x": False, "alpha": {"_or_": alphas}}}}]
+    result = core.run_pipeline(whole, recipe)
+    measured = core.RunResult(result).filter_predictions(partition="val", fold_id="avg")[0]["sample_ids"]
+    held = record("t", *data["train"])
+    held["dataset"]["partitions"]["values"] = ["test" if name in measured else "train" for name in held["origin_ids"]]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        calibration = core.calibrate_pipeline(result, held, coverages=0.8, partition="test")
+    assert calibration["guarantee"] == guarantee
+
+
+def test_one_partition_calibrates(data):
+    (x, y), (more, truth) = data["train"], data["calibration"]
+    whole = record("t", np.vstack([x, more[::3]]), np.concatenate([y, truth[::3]]))
+    whole["dataset"]["partitions"]["values"] = ["train"] * 30 + ["test"] * 40
+    result = core.run_pipeline(whole, [{"model": NATIVE}])
+    calibration = core.calibrate_pipeline(result, whole, partition="test")
+    assert (calibration["guarantee"], len(calibration["sample_ids"])) == ("active", 40)
+    errors = np.abs(truth[::3] - Ridge(alpha=1.0).fit(x, y).predict(more[::3]))
+    found = calibration["calibrators"][0]["[]"]["radii"][0]["value"]
+    np.testing.assert_allclose(found, radius(errors, 0.9), rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("step, host", [(NATIVE, None), (Ridge(alpha=1.0), core.SklearnHost())])
+def test_a_file_holds_the_model_and_its_calibration(data, tmp_path, step, host):
+    result = core.run_pipeline(record("t", *data["train"]), [{"model": step}], host=host)
+    model = result.export(tmp_path / "model.n4a")
+    x, y = data["calibration"]
+    one = record("c", x[::3], y[::3])
+    calibration = core.calibrate_pipeline(model, one, archive=tmp_path / "calibrated.n4a", host=host)
+    assert calibration["training_overlap"] == "none"
+    x, y = data["new"]
+    new = record("n", x[::3], y[::3])
+    stored = core.predict_intervals(tmp_path / "calibrated.n4a", new, host=host)
+    assert stored == core.predict_intervals(result, new, core.calibrate_pipeline(result, one))
+    with pytest.raises(Exception, match="give options and a destination"):
+        core.calibrate_pipeline(model, one, host=host)
+
+
+def test_a_classifier_gives_sets(data):
+    rng = np.random.default_rng(3)
+    x = {part: rng.normal(size=(count, 3)) for part, count in (("t", 60), ("c", 50), ("n", 30))}
+    y = {part: np.where(values @ WEIGHTS + rng.normal(size=len(values)) > 0, "b", "a").tolist() for part, values in x.items()}
+    result = core.run_pipeline(record("t", x["t"], y["t"]), [{"model": LogisticRegression()}], host=core.SklearnHost())
+    calibration = core.calibrate_pipeline(result, record("c", x["c"], y["c"]), coverages=0.8)
+    alone = LogisticRegression().fit(x["t"], y["t"])
+
+    def mass(values):
+        shares = alone.predict_proba(values)
+        return np.array([[row[row > one].sum() for one in row] for row in shares])
+
+    observed = (np.array(y["c"]) == "b").astype(int)
+    limit = radius(mass(x["c"])[np.arange(50), observed], 0.8)
+    level = core.predict_intervals(result, record("n", x["n"], y["n"]), calibration)["results"][0]
+    np.testing.assert_array_equal(level["sets"], mass(x["n"]) <= limit)
+
+
+def test_refusals_say_what_to_change(data):
+    result = core.run_pipeline(record("t", *data["train"]), [{"model": NATIVE}])
+    x, y = data["calibration"]
+    with pytest.raises(Exception, match="no metadata column plot; it has: leaf"):
+        core.calibrate_pipeline(result, record("c", x, y, leaf=data["leaf"]), unit="plot")
+    with pytest.raises(Exception, match="no row in the partition test"):
+        core.calibrate_pipeline(result, record("c", x, y), partition="test")
+    without = record("c", x, y)
+    without["dataset"]["y"] = None
+    with pytest.raises(Exception, match="needs the measured truth"):
+        core.calibrate_pipeline(result, without)
