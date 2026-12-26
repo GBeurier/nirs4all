@@ -1111,6 +1111,7 @@ impl dag::RuntimeController for ChartController {
             regression_targets: Vec::new(),
             procedure_results,
             operator_elapsed_ns: None,
+            rows_without_prediction: Default::default(),
             lineage: dag::LineageRecord {
                 target_domain: None,
                 record_id,

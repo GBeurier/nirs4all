@@ -223,8 +223,8 @@ for each fold, then once for the final model:
   `engine`, `sampler`, `pruner`, `seed` and `n_trials` are those of `tuning`. `metric` is RMSE or
   balanced accuracy when it is absent. `eval_mode` joins the scores of the inner folds:
   `mean` (default) or `best`.
-- `approach: single` or `individual` ranks the trials on one part of 20 % of the training
-  rows, drawn with the seed, in place of the inner folds (`grouped`, the default).
+- `approach: single` ranks the trials on one part of 20 % of the training rows, drawn with
+  the seed, in place of the inner folds (`grouped`, the default).
 - `refit_params` beside `finetune_params` changes parameters of the final model only.
 - `fold_searches` of the outcome gives each search: its fold, its winner in `params`, the
   score of the winner and every trial. The final model has no `fold_id`.

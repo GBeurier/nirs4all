@@ -1,45 +1,37 @@
 //! Test rows that one step or the model cannot compute, such as the logarithm of a
-//! negative value. They take no part in any fit, so they do not make the run invalid:
-//! the caller runs again without them and reports them.
+//! negative value. They take no part in any fit, so they do not make the run invalid: the
+//! node lists them, and DAG-ML leaves them out of the test predictions and scores.
 
 use super::*;
-use crate::methods_contracts::FailedRows;
 
-impl SharedState {
+impl Scores {
     /// `compute` on the test rows. When it fails, each row alone says which ones it is
-    /// for; without such a row the failure is the one of the step.
+    /// for; without such a row the failure is the one of the step. A listed row then takes
+    /// the features of the first training row, for a value that nothing reads, and the rows
+    /// come back with them.
     pub(super) fn on_test_rows<T>(
-        &self,
+        &mut self,
         task: &NodeTask,
         rows: &NumericView,
+        fit: &NumericView,
         compute: impl Fn(&NumericView) -> Result<T>,
-    ) -> Result<T> {
+    ) -> Result<(T, Option<NumericView>)> {
         let error = match compute(rows) {
-            Ok(value) => return Ok(value),
+            Ok(value) => return Ok((value, None)),
             Err(error) => error,
         };
-        let reason = |row: usize| compute(&pick_rows(rows, &[row])).err();
-        let failed = rows.sample_ids.iter().enumerate();
-        let failed = failed.filter_map(|(row, id)| Some((id.to_string(), reason(row)?)));
-        let node = &task.node_plan.node_id;
-        let failed = failed
-            .map(|(id, error)| (id, format!("`{node}`: {error}")))
-            .collect::<FailedRows>();
-        if failed.is_empty() {
+        let mut computable = rows.clone();
+        let cols = rows.x.cols;
+        for (row, id) in rows.sample_ids.iter().enumerate() {
+            if let Err(reason) = compute(&pick_rows(rows, &[row])) {
+                self.failed.insert(id.clone(), reason.to_string());
+                let cells = &mut computable.x.values[row * cols..(row + 1) * cols];
+                cells.copy_from_slice(&fit.x.values[..cols]);
+            }
+        }
+        if self.failed.is_empty() || task.phase == Phase::Predict {
             return Err(error);
         }
-        let count = failed.len();
-        RunNote::FailedRows(failed).add();
-        // Not the failure of an operator: the search must not leave the variant out.
-        Err(DagMlError::RuntimeValidation(format!(
-            "`{node}` cannot compute {count} test rows"
-        )))
-    }
-}
-
-impl FeatureStore {
-    pub(crate) fn failed_rows(&self) -> Result<FailedRows> {
-        let rows = self.0.failed_rows.lock();
-        Ok(rows.map_err(|_| lock_poisoned("test rows"))?.clone())
+        Ok((compute(&computable)?, Some(computable)))
     }
 }

@@ -127,7 +127,14 @@
   row removed all the test rows. A test row that a step cannot compute, such as the
   logarithm of a negative value, does not stop the run any more: it has no prediction, and
   the scores leave it out. A warning gives the number and the names, and `results` lists
-  the rows and the reasons in `test_rows_without_prediction`.
+  the rows and the reasons in `test_rows_without_prediction`. A search with a checkpoint
+  continues with such a row. When the test rows have no value for one target, the other
+  targets keep their scores.
+- After a transfer, the model learns from the same rows as the final model of a run: with a
+  splitter of one fold, the training rows of this fold. It learned from all of them. When the
+  new rows are too few for the splitter, it learns from all rows. A warning says which.
+- `approach: individual`, `refit` as a list and `ranking: rmsecv` are refused: they had the
+  meaning of `approach: single`, of `refit` without a list and of the default.
 
 - A classification target may hold text: `"y": {"dtype": "<U6", "values": ["low", "high"]}`.
   The class numbers follow the names of the training rows in code point order. The model

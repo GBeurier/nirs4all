@@ -309,6 +309,34 @@ fn a_transfer_fits_the_selected_configuration_on_the_training_rows() {
     assert_close(&values(&one.container), &[target; 3]);
 }
 
+/// The final model of a run with one fold learns from the training rows of this fold, and so
+/// does a transfer.
+#[test]
+fn a_transfer_learns_from_the_rows_of_the_final_model() {
+    let mut data = old();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let split = step(
+        "splitters.kennard_stone",
+        "splitter",
+        json!({"test_size": 0.25}),
+    );
+    let source = train(json!([split, scale(), ridge(1.0)]), json!([{}]), &data).container;
+    let made = transfer(&source, &data);
+    assert_close(&values(&made.container), &values(&source));
+    let said = made.warnings.join(" ");
+    assert!(said.contains("learns from 9 of 12 training rows"), "{said}");
+    // One row has no split, and it is enough for this model.
+    let one = record(
+        &first_rows(&scenario!("data/composition_plain_12x3.json"), 1),
+        "train",
+    );
+    let said = transfer(&source, &one).warnings.join(" ");
+    assert!(
+        said.contains("learns from all training rows, because"),
+        "{said}"
+    );
+}
+
 /// On the rows of the training, a transfer must give the first model again: the
 /// filters and the augmenters run as they did, on the rows they are given.
 #[test]

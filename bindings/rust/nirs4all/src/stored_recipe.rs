@@ -152,6 +152,7 @@ impl StoredRecipe {
         dataset: &DatasetPackage,
         record: &Value,
         source_id: &str,
+        trained: Option<&SampleRelationSet>,
     ) -> ActionResult<Vec<TrainingDataIdentity>> {
         let provider = match self {
             Self::Linear(recipe) => {
@@ -166,10 +167,16 @@ impl StoredRecipe {
                             dataset, source_id, classes, true, operands,
                         )
                     })
-                    .and_then(|provider| provider.with_test_rows(&Default::default()))
+                    .and_then(|provider| provider.with_test_rows())
             }
         };
-        let provider = provider.map_err(NativeActionError::Record)?;
+        let mut provider = provider.map_err(NativeActionError::Record)?;
+        if let Some(trained) = trained {
+            // A transfer can leave rows of the record out.
+            let rows = trained.records.iter().map(|row| row.sample_id.clone());
+            let kept = provider.keep_rows(&rows.collect());
+            kept.map_err(NativeActionError::Record)?;
+        }
         let envelope = provider.external_envelope();
         let identities = bindings.iter();
         let identities =

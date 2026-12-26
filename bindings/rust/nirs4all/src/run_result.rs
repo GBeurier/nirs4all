@@ -31,8 +31,6 @@ pub(crate) struct RunFacts<'a> {
     pub feature_count: usize,
     /// The refits of the pipelines ranked second, third and so on.
     pub others: &'a [TrainingOutcome],
-    /// Test rows without a prediction, with the reason for each sample.
-    pub failed_rows: &'a BTreeMap<String, String>,
     /// Class names by class number, empty when the numbers are the classes.
     pub class_names: &'a [String],
     /// The seeds that the operators of a host received. The outcome has it as a warning.
@@ -526,8 +524,11 @@ pub(crate) fn run_results(
             },
         },
     });
-    if !facts.failed_rows.is_empty() {
-        let failed = facts.failed_rows.iter();
+    let members = std::iter::once(outcome).chain(facts.others);
+    let failed = members.flat_map(|member| &member.test_rows_without_prediction);
+    let failed = failed.collect::<BTreeMap<_, _>>();
+    if !failed.is_empty() {
+        let failed = failed.iter();
         let failed = failed.map(|(id, reason)| json!({"sample_id": id, "reason": reason}));
         manifest["run"]["test_rows_without_prediction"] = failed.collect();
     }

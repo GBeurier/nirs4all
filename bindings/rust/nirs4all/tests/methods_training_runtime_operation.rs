@@ -609,6 +609,7 @@ impl RuntimeController for TrainingController {
             regression_targets,
             procedure_results: Vec::new(),
             operator_elapsed_ns: None,
+            rows_without_prediction: Default::default(),
             lineage: LineageRecord {
                 record_id: LineageId::new(format!(
                     "lineage:{}:{}:{}:{}",

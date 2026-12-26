@@ -67,6 +67,32 @@ fn a_test_row_without_a_target_is_predicted_and_not_scored() {
     stored(&some["results"]);
 }
 
+/// A target without a value in the test rows has no score there, and the other one has its own.
+#[test]
+fn a_target_that_no_test_row_has_leaves_the_score_of_the_other() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let first = data["dataset"]["y"]["values"].as_array().unwrap().clone();
+    let first = first.iter().map(|cell| cell.get(0).unwrap_or(cell).clone());
+    let y = first.map(|cell| json!([cell, cell])).collect::<Vec<_>>();
+    data["dataset"]["y"] = json!({"dtype": "float64", "shape": [12, 2], "values": y});
+    let known = (0..12).map(|row| json!([true, !TEST.contains(&row)]));
+    let mask = json!({"dtype": "bool", "shape": [12, 2], "values": known.collect::<Vec<_>>()});
+    let both = test_rows(&run(ridges(), &data));
+    data["dataset"]["target_mask"] = mask;
+    let record = run(ridges(), &data);
+    let one = test_rows(&record);
+    assert_eq!(one.len(), both.len());
+    for (one, both) in one.iter().zip(&both) {
+        // The two targets are equal, so the mean of both scores is the score of one.
+        let [one, both] = [one, both].map(|row| row["test_score"].as_f64().unwrap());
+        assert!((one - both).abs() < 1e-12, "{one} {both}");
+    }
+    stored(&record["results"]);
+}
+
 /// Two classes, which the first feature separates.
 fn classes(hidden: &[usize]) -> Value {
     let mut data = data();

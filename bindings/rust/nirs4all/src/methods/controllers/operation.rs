@@ -280,22 +280,16 @@ impl FeatureStore {
                             .map(|r| r.sample_id.clone())
                             .collect::<Vec<_>>();
                         let ids = if let Some(id) = &result.lineage.fold_id {
-                            &plan
-                                .fold_set
-                                .as_ref()
-                                .unwrap()
-                                .folds
-                                .iter()
-                                .find(|f| &f.fold_id == id)
-                                .unwrap()
-                                .train_sample_ids
+                            let mut folds = plan.fold_set.iter().flat_map(|set| &set.folds);
+                            let fold = folds.find(|fold| &fold.fold_id == id).unwrap();
+                            fold.train_sample_ids.clone()
                         } else {
-                            plan.refit_sample_ids().unwrap_or(&population)
+                            plan.refit_sample_ids().unwrap_or(population)
                         };
                         let kept = rows.sample_ids.iter().collect::<BTreeSet<_>>();
                         mask = Some(TrainingMask {
-                            sample_ids: ids.to_vec(),
                             keep: ids.iter().map(|id| kept.contains(id)).collect(),
+                            sample_ids: ids,
                         });
                     }
                     Some(FitObservation::SampleAugmentation {

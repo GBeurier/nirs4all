@@ -351,6 +351,7 @@ impl MethodsEstimatorController {
         let mut artifact = None;
         let mut metrics = BTreeMap::new();
         let mut marks = BTreeMap::new();
+        let mut scores = Scores::default();
         let estimator = match task.phase {
             Phase::FitCv | Phase::Refit => {
                 let estimator = method.fit(&context, &features.fit, &features.layout, task)?;
@@ -377,12 +378,11 @@ impl MethodsEstimatorController {
             }
             if marks_new_rows {
                 marks.extend(features.fit.sample_ids.iter().cloned().zip(fit));
-                for rows in features.views().into_iter().skip(1).flatten() {
-                    let test = features.test.as_ref();
-                    let kept = match test.filter(|test| std::ptr::eq(*test, rows)) {
-                        Some(test) => self.shared.on_test_rows(task, test, mark)?,
-                        None => mark(rows)?,
-                    };
+                if let Some(rows) = &features.validation {
+                    marks.extend(rows.sample_ids.iter().cloned().zip(mark(rows)?));
+                }
+                if let Some(rows) = &features.test {
+                    let (kept, _) = scores.on_test_rows(task, rows, &features.fit, mark)?;
                     marks.extend(rows.sample_ids.iter().cloned().zip(kept));
                 }
             }
@@ -400,7 +400,7 @@ impl MethodsEstimatorController {
             },
         });
         let outputs = BTreeMap::from([("x_out".to_string(), self.emit_features(task, output)?)]);
-        let mut result = self.result(task, method, outputs, Scores::default(), artifact)?;
+        let mut result = self.result(task, method, outputs, scores, artifact)?;
         result.lineage.metrics = metrics;
         Ok(result)
     }

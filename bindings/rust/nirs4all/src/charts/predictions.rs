@@ -40,8 +40,10 @@ pub(super) fn read(result: &Value) -> Result<Results> {
                 },
             )?);
     }
-    let predictions: Vec<Row> = serde_json::from_value(source["predictions"].take())
+    let mut predictions: Vec<Row> = serde_json::from_value(source["predictions"].take())
         .map_err(|_| "this chart needs the `result` of a run or of an experiment")?;
+    // The charts show the scores by row.
+    predictions.retain(|row| row.aggregation.is_none());
     let mut results = Results {
         view: NativeResultsView {
             manifest: source["manifest"].take(),
@@ -90,7 +92,6 @@ pub(super) fn place_of(row: &Row) -> (&str, &str) {
 
 pub(super) fn in_scope(scope: &str, fold: &str, refit_context: bool) -> Result<bool> {
     Ok(match scope {
-        _ if fold.ends_with("_agg") => false,
         "refit" => fold == "final",
         "average" => fold == "avg",
         "cv" => !["final", "avg", "w_avg"].contains(&fold) && !refit_context,

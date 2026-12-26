@@ -376,7 +376,6 @@ pub fn register_host_feature_store(
         row_labels: OnceLock::new(),
         node_sources: graph.map(NodeSources::of).unwrap_or_default(),
         borrowed_fits: Mutex::default(),
-        failed_rows: Mutex::default(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
         registry.register(Box::new(MethodsEstimatorController {
@@ -745,8 +744,6 @@ struct SharedState {
     augmentations: Vec<SampleAugmentation>,
     /// Fits of each branch that had no row of their own, for the warnings.
     borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
-    /// Test rows that a step cannot compute.
-    failed_rows: Mutex<crate::methods_contracts::FailedRows>,
 }
 
 struct MethodsRunLease {
@@ -1766,6 +1763,7 @@ impl MethodsEstimatorController {
             regression_targets: scores.regression_targets,
             procedure_results: Vec::new(),
             operator_elapsed_ns: None,
+            rows_without_prediction: scores.failed,
             lineage: LineageRecord {
                 record_id: LineageId::new(format!(
                     "lineage:n4m:{}:{}:{}:{}",
@@ -1889,6 +1887,7 @@ impl MethodsEstimatorController {
         // Fitted on (possibly augmented) fit rows; the same learned state
         // transforms the raw scoring view and the prediction rows.
         let fit = apply(&features.fit)?;
+        let mut scores = Scores::default();
         let output = Arc::new(FeatureSet {
             layout: match &estimator {
                 _ if fit.sample_ids.is_empty() => features.layout.clone(),
@@ -1909,14 +1908,15 @@ impl MethodsEstimatorController {
             fit,
             validation: features.validation.as_ref().map(apply).transpose()?,
             test: (features.test.as_ref())
-                .map(|rows| self.shared.on_test_rows(task, rows, apply))
-                .transpose()?,
+                .map(|rows| scores.on_test_rows(task, rows, &features.fit, apply))
+                .transpose()?
+                .map(|(rows, _)| rows),
             fit_scoring: features.fit_scoring.as_ref().map(apply).transpose()?,
             mixed_targets: features.mixed_targets,
             rows: features.rows.after_transform(),
         });
         let outputs = BTreeMap::from([("x_out".to_string(), self.emit_features(task, output)?)]);
-        self.result(task, method, outputs, Scores::default(), artifact)
+        self.result(task, method, outputs, scores, artifact)
     }
 
     /// Which training rows a fitted filter keeps.
@@ -2454,7 +2454,7 @@ impl MethodsEstimatorController {
                 &context,
                 &estimator,
                 &target,
-                &rows,
+                (rows, &features.fit),
                 partition,
                 prediction_ports,
                 &mut scores,
@@ -2474,7 +2474,7 @@ impl MethodsEstimatorController {
         context: &Context,
         estimator: &Fitted,
         target: &FittedTarget,
-        rows: &NumericView,
+        (mut rows, fit): (Cow<'_, NumericView>, &NumericView),
         partition: PredictionPartition,
         prediction_ports: &[String],
         scores: &mut Scores,
@@ -2484,7 +2484,8 @@ impl MethodsEstimatorController {
             .shared
             .prediction_names
             .as_ref()
-            .unwrap_or(&rows.target_names);
+            .unwrap_or(&rows.target_names)
+            .clone();
         let predict = |rows: &NumericView| -> Result<Vec<Vec<f64>>> {
             if self.role == N4mRole::Classifier {
                 if rows.target_names.len() != 1 {
@@ -2515,14 +2516,16 @@ impl MethodsEstimatorController {
         let finite = |values: &[Vec<f64>]| values.iter().flatten().all(|value| value.is_finite());
         let sound = scores.predictions.iter().all(|block| finite(&block.values));
         let values = if partition == PredictionPartition::Test && sound {
-            self.shared.on_test_rows(task, rows, |rows| {
+            let (values, computable) = scores.on_test_rows(task, &rows, fit, |rows| {
                 let values = predict(rows)?;
                 let text = "the prediction is not a finite number";
                 let error = || DagMlError::RuntimeValidation(text.into());
                 finite(&values).then_some(values).ok_or_else(error)
-            })?
+            })?;
+            rows = computable.map_or(rows, Cow::Owned);
+            values
         } else {
-            predict(rows)?
+            predict(&rows)?
         };
         let fold_id = (task.phase == Phase::FitCv)
             .then(|| task.fold_id.clone())
@@ -2538,7 +2541,7 @@ impl MethodsEstimatorController {
         let several = prediction_ports.len() > 1;
         let scored = !(task.phase == Phase::Predict && targets.is_some());
         let probabilities = (self.role == N4mRole::Classifier && (scored || several))
-            .then(|| estimator.predict_proba(context, &method.info, rows))
+            .then(|| estimator.predict_proba(context, &method.info, &rows))
             .transpose()?;
         if let Some((classes, probabilities)) = probabilities.flatten() {
             let names = classes.iter().map(ToString::to_string).collect();
@@ -2568,11 +2571,9 @@ impl MethodsEstimatorController {
         }
         let masks = rows.y_validity_masks.as_deref();
         let unscored = partition == PredictionPartition::Test
-            && masks.is_some_and(|masks| {
-                (0..rows.target_names.len()).any(|column| !masks.iter().any(|row| row[column]))
-            });
+            && masks.is_some_and(|masks| !masks.iter().flatten().any(|observed| *observed));
         if unscored {
-            // No test row has a value of this target: they have predictions and no score.
+            // No test row has a value of a target: they have predictions and no score.
         } else if let Some(targets) = targets {
             scores.regression_targets.push(RegressionTargetBlock {
                 validity_masks: rows.y_validity_masks.clone(),
@@ -2615,7 +2616,7 @@ impl MethodsEstimatorController {
             fold_id,
             sample_ids: rows.sample_ids.clone(),
             values,
-            target_names: names.clone(),
+            target_names: names,
         };
         let stacked = stacked.map(|(port, target_names, values)| PredictionBlock {
             prediction_id: block.prediction_id.clone().map(|id| id + ":" + port),
@@ -2638,6 +2639,8 @@ struct Scores {
     predictions: Vec<PredictionBlock>,
     regression_targets: Vec<RegressionTargetBlock>,
     classification_probabilities: Vec<ClassificationProbabilityBlock>,
+    /// Test rows that the node cannot compute, with the reason.
+    failed: BTreeMap<SampleId, String>,
 }
 
 fn unsupported_phase(task: &NodeTask, phase: Phase) -> DagMlError {
@@ -3159,7 +3162,6 @@ mod tests {
             row_labels: OnceLock::new(),
             node_sources: NodeSources::default(),
             borrowed_fits: Mutex::default(),
-            failed_rows: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
         let second_run = RunId::new("run:second").unwrap();

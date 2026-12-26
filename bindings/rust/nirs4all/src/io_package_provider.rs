@@ -7,8 +7,8 @@
 #![allow(dead_code)]
 
 use crate::methods_contracts::{
-    Domain, DomainMode, FailedRows, FeatureAxis, FitDeclarations, MethodsDatasetOperands,
-    NativePipelineRecipe, SourceColumns,
+    Domain, DomainMode, FeatureAxis, FitDeclarations, MethodsDatasetOperands, NativePipelineRecipe,
+    SourceColumns,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -28,9 +28,6 @@ use dag_ml_data_crate::{
 use dag_ml_data_provider_crate::DagMlDataProvider;
 use nirs4all_io_core::materialize::PayloadBlock;
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
-
-/// How many failed test rows a warning names. The results name all of them.
-const FAILED_ROWS_SHOWN: usize = 10;
 
 /// The training and validation row positions of each fold.
 type FoldPositions = Vec<(Vec<i64>, Vec<i64>)>;
@@ -198,7 +195,6 @@ pub struct DatasetPackageMethodsProvider {
     /// The class names that IO gave to the codes of each target, for text classes only.
     categories: Vec<Vec<String>>,
     /// Test rows that a step of this run cannot compute, for all its providers.
-    failed_rows: Arc<Mutex<FailedRows>>,
     handles: Mutex<ProviderHandles>,
     #[cfg(test)]
     pub(crate) training_views: Mutex<Vec<(Phase, DataProviderViewSpec)>>,
@@ -522,7 +518,6 @@ impl DatasetPackageMethodsProvider {
             target_masks,
             other_masks,
             categories,
-            failed_rows: Arc::default(),
             handles: Mutex::new(ProviderHandles::default()),
             #[cfg(test)]
             training_views: Mutex::new(Vec::new()),
@@ -531,14 +526,8 @@ impl DatasetPackageMethodsProvider {
 
     /// Let the models of the folds and the final model predict the `test` rows, for
     /// their scores only: no fit and no selection reads them. A row with a hidden
-    /// target is predicted and takes no part in the score of this target. The rows that
-    /// a first attempt found in `failed` have no prediction.
-    pub(crate) fn with_test_rows(
-        mut self,
-        failed: &Arc<Mutex<FailedRows>>,
-    ) -> Result<Self, String> {
-        self.failed_rows = Arc::clone(failed);
-        let failed = failed.lock().map_err(|e| e.to_string())?.clone();
+    /// target is predicted and takes no part in the score of this target.
+    pub(crate) fn with_test_rows(mut self) -> Result<Self, String> {
         let tagged = |tag: &str| tag == "partition:test";
         let mut rows = self.dataset_rows.clone();
         rows.records
@@ -547,23 +536,6 @@ impl DatasetPackageMethodsProvider {
             let mask = self.other_masks.get(row.sample_id.as_str());
             mask.is_some_and(|mask| mask.contains(&false))
         };
-        let all = rows.records.len();
-        rows.records
-            .retain(|row| !failed.contains_key(row.sample_id.as_str()));
-        if !failed.is_empty() {
-            let shown = failed.iter().take(FAILED_ROWS_SHOWN);
-            let mut shown = Vec::from_iter(shown.map(|(id, why)| format!("{id} ({why})")));
-            if failed.len() > shown.len() {
-                shown.push(format!("and {} more", failed.len() - shown.len()));
-            }
-            self.warnings.push(format!(
-                "{} of {all} test rows have no prediction and are left out of the test scores, \
-                 because a step cannot compute them: {}",
-                failed.len(),
-                shown.join(", ")
-            ));
-            self.warnings.sort();
-        }
         if rows.records.is_empty() {
             return Ok(self);
         }
@@ -609,13 +581,6 @@ impl DatasetPackageMethodsProvider {
         self
     }
 
-    /// Remember the test rows that a step could not compute.
-    pub(crate) fn note_failed_rows(&self, found: FailedRows) -> Result<(), String> {
-        let mut known = self.failed_rows.lock().map_err(|e| e.to_string())?;
-        known.extend(found);
-        Ok(())
-    }
-
     /// Report operands that no step reads. The run ignores them.
     pub(crate) fn with_unused_operands(mut self, names: &[String]) -> Self {
         if !names.is_empty() {
@@ -648,29 +613,55 @@ impl DatasetPackageMethodsProvider {
             named.extend(fold.train_sample_ids.iter().cloned());
             named.extend(fold.validation_sample_ids.iter().cloned());
         }
-        let rows = &mut self.relations.records;
-        let declared = rows.len();
-        rows.retain(|row| named.contains(&row.sample_id));
+        let declared = self.relations.records.len();
+        self.keep_rows(&named)?;
+        let rows = &self.relations.records;
         let known: BTreeSet<_> = rows.iter().map(|row| &row.sample_id).collect();
         if let Some(id) = named.iter().find(|id| !known.contains(id)) {
             return Err(format!(
                 "a fold names `{id}`, which is not a training row of the dataset"
             ));
         }
+        let left_out = declared - rows.len();
         set.sample_ids = named.into_iter().collect();
         set.validate().map_err(|e| e.to_string())?;
-        let left_out = declared - rows.len();
         if left_out > 0 {
-            let fingerprint = self.relations.fingerprint().map_err(|e| e.to_string())?;
-            self.external_envelope.relation_fingerprint = Some(fingerprint);
-            self.external_envelope.coordinator_relations = Some(self.relations.clone());
-            let checked = self.external_envelope.validate();
-            checked.map_err(|e| e.to_string())?;
             self.warnings.push(format!("{left_out} of {declared} training rows are in no fold, so the final model does not learn from them either"));
             self.warnings.sort();
         }
         self.listed_folds = set.folds;
         Ok(self)
+    }
+
+    /// Fit on the rows that the final model of a run learns from, or on all of them when
+    /// there are too few to cut.
+    pub(crate) fn with_learned_rows(
+        mut self,
+        rows: Result<Option<Vec<SampleId>>, String>,
+    ) -> Result<Self, String> {
+        let all = self.relations.records.len();
+        self.listed_folds.clear();
+        match rows {
+            Ok(Some(rows)) if rows.len() < all => {
+                self.keep_rows(&rows.iter().cloned().collect())?;
+                self.warnings.push(format!("the model learns from {} of {all} training rows, as the final model of a run with these folds", rows.len()));
+            }
+            Ok(_) => {}
+            Err(reason) => self.warnings.push(format!("the model learns from all training rows, because the splitter of the recipe cannot cut them: {reason}")),
+        }
+        self.warnings.sort();
+        Ok(self)
+    }
+
+    /// Take the other rows out of the training cohort.
+    pub(crate) fn keep_rows(&mut self, kept: &BTreeSet<SampleId>) -> Result<(), String> {
+        let records = &mut self.relations.records;
+        records.retain(|row| kept.contains(&row.sample_id));
+        let fingerprint = self.relations.fingerprint().map_err(|e| e.to_string())?;
+        self.external_envelope.relation_fingerprint = Some(fingerprint);
+        self.external_envelope.coordinator_relations = Some(self.relations.clone());
+        let checked = self.external_envelope.validate();
+        checked.map_err(|e| e.to_string())
     }
 
     /// The listed folds as row positions in `order` (relation order by default),

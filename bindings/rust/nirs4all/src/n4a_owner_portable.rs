@@ -1006,8 +1006,15 @@ pub(crate) fn prepare_action(
             None
         };
         let anchor_package = other_package.as_ref().unwrap_or(&dataset);
-        let trained_on =
-            recipe.data_identities(graph, &bindings, anchor_package, anchor, request.source_id)?;
+        let trained = proof.initial_refit_package();
+        let trained_on = recipe.data_identities(
+            graph,
+            &bindings,
+            anchor_package,
+            anchor,
+            request.source_id,
+            trained.map(|package| &package.training_relations),
+        )?;
         // The steps of the variants that lost have no part in the model.
         if data_identities.is_empty() || data_identities.iter().any(|id| !trained_on.contains(id)) {
             return Err(mismatch(
