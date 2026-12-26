@@ -71,6 +71,17 @@ def test_a_keras_network_learns_the_rows_of_each_fold(network):
     np.testing.assert_allclose(held_out(result), expected, atol=2e-5)
 
 
+@pytest.mark.parametrize("model", FACTORIES)
+def test_the_final_network_starts_from_the_weights_of_the_named_fold(model):
+    """With a learning rate of 0, the final network is the one of the fold."""
+    step = {"model": model, "params": {"epochs": 5, "batch_size": 64, "lr": 0.05}, "refit_params": {"warm_start": True, "warm_start_fold": "fold1", "epochs": 1, "lr": 0.0}}
+    result = run([step])
+    numbers = predicted(result)
+    for fold, (_, held) in enumerate(FOLDS):
+        same = np.allclose(numbers[held], held_out(result)[held], atol=1e-5)
+        assert same == (fold == 1)
+
+
 @needs["jax"]
 def test_a_flax_network_starts_from_the_seed_of_each_fit():
     import jax

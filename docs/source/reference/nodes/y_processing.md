@@ -110,7 +110,7 @@ Target scaling changes the numerical learning problem. For example, scaling conc
 
 A discretizer changes the task: concentration intervals become class labels. This is not ordinary reversible regression scaling. A target recipe containing a discretizer therefore defines a classification problem, rather than an exact inversion back to every original continuous value.
 
-With fixed cut points (`RangeDiscretizer`), or without folds, a classifier with `predict_proba` gives one probability for each bin. Bins learned in each fold have another meaning in each fold, so such a run gives labels only and a warning. A stack cannot learn a target that `y_processing` cuts: cut the target before the run.
+A classifier with `predict_proba` gives one probability for each bin. `RangeDiscretizer` cuts at the points that you write. `KBinsDiscretizer` (`uniform` or `quantile`) learns its points once, from the targets of all the training rows of the run and never from the test rows, before the folds. So a bin has the same meaning in every fold, and a notice of the run gives the points. The classes of the validation rows then depend a little on the targets of all the training rows: write the points yourself with `RangeDiscretizer` when you know them. The quantiles of `n4m` are linear percentiles; a `KBinsDiscretizer` object of scikit-learn keeps its own rule.
 
 The legacy target controller fits on training-partition targets and tracks each processing ancestor and saved transformer. Fold-local target processing in DAG-ML uses the permitted fit cohort. Do not compute target scaling limits on the independent test targets outside the pipeline and then call that evaluation independent.
 

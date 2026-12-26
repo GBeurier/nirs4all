@@ -7,7 +7,7 @@ gives them the steps, the arrays and the options of the user.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -27,6 +27,10 @@ SELECTION = {"dataset", "selector", "sample_id_column", "group_column", "metadat
 WINNER = {"score", "metric", "dataset_name", "model_name", "task_type"}
 
 
+class SearchStopped(RuntimeError):
+    """`progress_callback` stopped a search. The trials that finished are in its `storage`."""
+
+
 class Tuning:
     """One search, as Core reads it: its steps, its options, its rows and the file of its trials.
 
@@ -38,6 +42,9 @@ class Tuning:
         if not isinstance(given, Mapping):
             raise TypeError("`tuning` is a mapping of options.")
         given = {key: value for key, value in given.items() if value is not None and not (key == "n_jobs" and value == 1)}
+        self._callback = given.pop("progress_callback", None)
+        if self._callback is not None and not callable(self._callback):
+            raise TypeError("`progress_callback` of `tuning` must be a function.")
         winner = dict(given.get("winner") or {})
         # `tuning_id` names the search in the workspace of the old engine. Core names it by the run.
         _known(given, {*SEARCH, *STUDY, "score_data", "winner", "tuning_id"}, "tuning")
@@ -72,6 +79,19 @@ class Tuning:
         if "score" in given:
             self.options["score_sample_ids"] = names[list(given).index("score")]
         return {"dataset": dict(record.to_dict())}
+
+    @property
+    def follow(self) -> Callable[[dict[str, Any]], None] | None:
+        """What Core calls after each trial. The function of the user stops the search when it returns False."""
+        callback = self._callback
+        if callback is None:
+            return None
+
+        def told(checkpoint: dict[str, Any]) -> None:
+            if callback({"checkpoint": checkpoint}) is False:
+                raise SearchStopped(f"`progress_callback` returned False, so the search is cancelled between trials, after {len(checkpoint['trials'])} of them.")
+
+        return told
 
     def check(self, best_score: float) -> None:
         """Warn when the user gave a score of the winner that its predictions do not have."""

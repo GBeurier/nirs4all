@@ -103,7 +103,7 @@ def run_on_core(
         records = [item_of(one) for data in datasets for one in _each(data)]
     records = [{**record, "charts": charts, **(search.checkpoint if search is not None else {})} for record in records]
     try:
-        runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, **computing)
+        runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=search and search.follow, **computing)
     except ValueError as error:
         if "could not convert string to float" in str(error) and (words := _words(datasets)):
             raise ValueError(f"{error}\n{words}") from error
@@ -256,6 +256,8 @@ def item_of(data: Any) -> dict[str, Any]:
     rows = np.concatenate([samples[part] for part in parts])
     order, counts = np.argsort(rows), [len(samples[part]) for part in parts]
     columns = _metadata([data.metadata({"partition": part}) for part in parts], counts, order)
+    for name in {data.repetition, data._groups_column} & set(columns):  # NumPy writes a missing name of a text array as "nan".
+        columns[name] = [None if value in ("nan", "NaN") else value for value in columns[name]]
     ids, metadata = _named(data, columns, len(order))
     options: dict[str, Any] = {"partitions": np.repeat(parts, counts)[order].tolist()}
     blocks = ["train" if part == "val" else part for part in options["partitions"]]  # A sample can have rows in both.

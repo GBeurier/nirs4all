@@ -1,9 +1,8 @@
-# Initialize SGD REFIT from an explicit CV fold
+# Start the final model from the weights of a fold
 
-The general `engine="dag-ml"` path can initialize a fresh
-`sklearn.linear_model.SGDRegressor` for full-train REFIT from the weights learned
-on one explicitly named native CV fold. This is an optional, closed profile for
-dense numeric, single-source, single-target regression.
+The final model learns again on every training row. By default it starts from
+nothing. With `warm_start` it starts from the weights that one
+cross-validation fold learned, so a short training can be enough.
 
 ```python
 import nirs4all
@@ -27,72 +26,51 @@ result = nirs4all.run(
         },
     ],
     (X, y),
-    engine="dag-ml",
     workspace_path="workspace/sgd-warm-start",
     save_charts=False,
     verbose=0,
 )
 archive = result.export("sgd-warm-start.n4a")
 result.close()
-prediction = nirs4all.predict(archive, X_new, engine="dag-ml")
+prediction = nirs4all.predict(archive, X_new)
 ```
 
-`X` and `y` are the training matrix and numeric target vector; `X_new` has the
-same feature columns in the same order. Native fold identifiers are zero based:
-`fold1` names the second split produced by the declared splitter. It names the
-source fold, independently of its score. Every CV fold starts with a fresh
-estimator. Only the requested fold's completed `coef_` and `intercept_` are
-retained temporarily, and REFIT fits all native full-train rows, including the
-rows held out by the source fold. Test-partition rows remain outside REFIT.
+`X` and `y` are the training matrix and the numeric target vector; `X_new` has the
+same feature columns in the same order. The folds are `fold0`, `fold1` and so on, in
+the order of the splitter: `fold1` is the second one, whatever its score is.
 
-REFIT receives detached arrays through sklearn's public
-`fit(coef_init=..., intercept_init=...)` parameters. Its optimization counter
-starts again under sklearn's `fit()` semantics. This transfers weights;
-optimizer counters, private buffers and RNG state are not continued. Changing
-`max_iter` or `tol` for REFIT is supported. Structural parameters such as
-`alpha`, the loss, regularization and learning-rate schedule must remain
-identical to the source CV fit.
+Every fold still starts from nothing, so the validation scores do not change. The
+final fit uses all the training rows, the validation rows of `fold1` included. The
+test rows stay outside.
 
-## Supported inputs and refusals
+## Models that can continue
 
-The model must be exactly `SGDRegressor`, with `loss="squared_error"`,
-`penalty="l2"`, `average=False`, `early_stopping=False`, a fixed integer
-`random_state`, and `learning_rate="constant"` or `"invscaling"`. `alpha` and
-`power_t` must be finite and nonnegative; `eta0` must be finite and positive.
-Use finite dense float32 or float64 features, a finite numeric target vector,
-and positive fit budgets.
+| Model | What the final fit takes from the fold |
+|---|---|
+| Networks of PyTorch, TensorFlow and Keras, JAX and Flax | The weights, and the running averages of the normalization layers. The optimizer starts anew. |
+| `SGDRegressor`, `SGDClassifier` and the other models of scikit-learn that descend a gradient by samples | `coef_` and `intercept_`. The step counter starts anew. |
+| `MLPRegressor`, `MLPClassifier` | The weights. The optimizer starts anew. |
 
-An explicit native selector such as `warm_start_fold="fold1"` is required.
-Native identifiers follow `foldN`, where `N` is the zero-based split index.
-`best`, `last`, missing selectors, underscored aliases such as `fold_1`, and
-nonexistent folds refuse with a diagnostic. The profile does
-not accept feature or target transformations, augmentation, multiple sources
-or targets, residual learners, stacking, estimator subclasses, averaged SGD,
-early stopping, or other estimators such as PLS and Ridge. Local
-`finetune_params` and incompatible REFIT parameter changes refuse before the
-REFIT fit. A missing or incompatible snapshot never silently becomes a cold
-start. Omitting the warm-start request preserves the existing cold-start path.
+Another model, such as PLS or Ridge, has no start: its result does not depend on one.
+The run refuses it before any fit.
 
-## Native HPO and persistence
+The other keys of `refit_params` replace the parameters of the final fit, as they do
+without `warm_start`: write there a smaller number of epochs or a smaller learning rate.
+Steps before the model, several sources and a scaled target are allowed. The final
+steps learn from all the training rows, so their output can differ a little from the
+one that the fold saw.
 
-For callers supplying native DSL contracts and production operator callbacks,
-the public `nirs4all.run_host_hpo_search()` surface schedules CV-only proposals
-and returns the native selected parameters. Keep candidate callback stores
-separate, close their temporary weights when each candidate finishes, and run
-the selected recipe through `nirs4all.run()` to capture its own CV fold before
-REFIT. Native DAG scoring and selection remain authoritative. Generic numeric
-`run(tuning=...)` uses a separate explicit scoring-data profile; this guide
-does not extend it to CV-weight transfer or fold ranking.
+## What is refused
 
-The final predictor carries `nirs4all.cv-weight-transfer.v1` provenance bound
-to the native run, controller, node, variant, source fold, effective recipe,
-input representation, weight digests and CV/REFIT budgets. Temporary snapshots
-are consumed and cleared on success, failure or cancellation. The existing
-Python host `.n4a` archive preserves this provenance and the final REFIT
-predictor without persisting CV estimators or training rows. Archive prediction
-and loaded-session prediction replay the fitted model without FIT or HPO.
-These remain trusted Python host archives, rather than portable Core archives.
+- `warm_start` without `warm_start_fold`: name the fold. `best` and `last` are not
+  names of folds. To start from the best fold, read the scores first and write its name.
+- A fold that does not exist, such as `fold9` or `fold_1`. The message lists the folds.
+- A recipe without cross-validation, which has no fold.
+- A model whose out-of-fold predictions train another model, as in a stack. The weights
+  of a fold have seen rows that this model must predict.
+- `finetune_params`, which chooses other parameters in each fold. Use `tuning`, which
+  chooses once.
 
-The runnable example is
-`examples/user/04_models/U16_cv_weight_warm_start.py`. It also removes the
-training workspace before archive replay.
+The archive holds the final model only. It predicts without the fold and without a fit.
+
+The runnable example is `examples/user/04_models/U16_cv_weight_warm_start.py`.

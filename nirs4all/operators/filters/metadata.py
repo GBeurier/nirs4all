@@ -154,6 +154,7 @@ class MetadataFilter(SampleFilter):
         return f"metadata_{self.column}"
 
     _stateless = True
+    reads_metadata_only = True
 
     def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> "MetadataFilter":
         """
