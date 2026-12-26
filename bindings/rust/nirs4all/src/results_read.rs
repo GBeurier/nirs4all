@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
-use crate::run_result::REFIT;
+use crate::run_result::{HELD_OUT, REFIT};
 
 /// The fields of a row whose size grows with its samples.
 pub(crate) const ARRAYS: [&str; 8] = [
@@ -160,6 +160,7 @@ impl BySample {
             exclude_outliers: self.exclude_outliers,
         };
         view.aggregate(&units).map_err(|error| error.to_string())?;
+        view.add_further_scores();
         Ok(view)
     }
 }
@@ -249,6 +250,7 @@ impl ResultsReader {
         for view in &mut views {
             // The score by unit selected the model, so it is the score that a reader sees.
             view.show_unit_scores().map_err(|e| e.to_string())?;
+            view.add_further_scores();
         }
         Ok(Self(views))
     }
@@ -480,6 +482,35 @@ fn selection_metric(view: &NativeResultsView) -> &str {
     view.manifest["run"]["metric"].as_str().unwrap_or_default()
 }
 
+/// Whether the validation scores of a run are errors on the rows that the dataset keeps for the
+/// validation, and not on the training rows of its folds.
+fn held_out(view: &NativeResultsView) -> bool {
+    view.manifest["run"][HELD_OUT] == true
+}
+
+/// What to tell when recipes with folds and recipes without them are ranked by scores of
+/// different rows.
+fn other_rows(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String> {
+    let named = |held: bool| {
+        let rows = rows.iter().filter(|(view, _)| held_out(view) == held);
+        let named = rows.map(|(view, row)| {
+            let recipe = view.manifest["run"]["pipeline"].as_str();
+            format!("`{}` ({})", recipe.unwrap_or_default(), row.model_name)
+        });
+        let named = named.collect::<BTreeSet<_>>();
+        Vec::from_iter(named).join(", ")
+    };
+    let (held, folds) = (named(true), named(false));
+    (!held.is_empty() && !folds.is_empty()).then(|| {
+        format!(
+            "the scores of these recipes come from different rows and do not compare: {folds} \
+             were scored by cross-validation on the training rows, and {held} on the rows of the \
+             partition `val`. The recipes with folds rank first; to compare all of them, give \
+             every recipe a splitter"
+        )
+    })
+}
+
 fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for view in views {
@@ -514,8 +545,15 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         .ok_or_else(|| format!("the metric `{asked}` has no direction; give `ascending`"))?;
     let score = |row: &NativePredictionRow| row.scores.get(&ranking.partition)?.get(name)?.as_f64();
     if rows.iter().all(|(_, row)| score(row).is_none()) {
+        let kind = known.and_then(|metric| metric.native_selection);
+        let reason = match kind {
+            Some(kind) if kind.needs_probabilities() => {
+                ": it reads the probabilities of the classes, and no model gave some"
+            }
+            _ => "",
+        };
         return Err(format!(
-            "no row has the metric `{asked}` on the partition `{}`",
+            "no row has the metric `{asked}` on the partition `{}`{reason}",
             ranking.partition
         ));
     }
@@ -529,8 +567,16 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
              rank inside each one with `group_by` `dataset`"
         )
     });
+    let warning = (ranking.partition == "val").then(|| other_rows(&rows));
+    let warning = warning.flatten();
     // A stable sort keeps the order of the run between equal scores.
-    rows.sort_by(|left, right| compare(ascending, score(left.1), score(right.1)));
+    rows.sort_by(|left, right| {
+        let scores = compare(ascending, score(left.1), score(right.1));
+        match &warning {
+            Some(_) => held_out(left.0).cmp(&held_out(right.0)).then(scores),
+            None => scores,
+        }
+    });
     let mut seen = BTreeMap::<Vec<String>, usize>::new();
     let mut best = Vec::new();
     for (view, row) in rows {
@@ -553,12 +599,16 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         if let Some(notice) = &notice {
             value["rank_notice"] = json!(notice);
         }
+        if let Some(warning) = &warning {
+            value["rank_warning"] = json!(warning);
+        }
         best.push(value);
     }
     Ok(best)
 }
 
-/// The rows of the report table: one for each model, the best CV score first, with the
+/// The rows of the report table: one for each model, the best CV score first and the scores of
+/// held-out rows (`held_out`) after those of folds, with the
 /// partitions of the refitted model and the statistics of their true values. The runs of
 /// one metric are together. `names` has the title of each score.
 fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, String> {
@@ -577,10 +627,12 @@ fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, Str
     };
     let place = |row: &Value| metrics.iter().position(|metric| row["metric"] == *metric);
     let score = |row: &Value| row["cv_score"].as_f64();
+    let held = |row: &Value| row["held_out"].as_bool();
     rows.sort_by(|left, right| {
         let ascending = minimizes(left["metric"].as_str().unwrap_or_default());
         let scores = compare(ascending, score(left), score(right));
-        place(left).cmp(&place(right)).then(scores)
+        let rows = held(left).cmp(&held(right));
+        place(left).cmp(&place(right)).then(rows).then(scores)
     });
     Ok(rows)
 }
@@ -613,7 +665,7 @@ fn report_rows(view: &NativeResultsView, naming: Naming) -> Result<Vec<Value>, S
             "variant_id": summary.variant_id, "model_id": summary.producer_node,
             "model_name": first.model_name, "steps": model(view, first)["steps"],
             "feature_count": view.manifest["run"]["feature_count"],
-            "refit": !summary.final_scores.is_empty(),
+            "refit": !summary.final_scores.is_empty(), "held_out": held_out(view),
             "cv_score": summary.selection_val_score, "cv_basis": summary.selection_basis,
             "cv_fold_mean": mean.and_then(|scores| scores.get(&summary.metric)),
             "test_score": score(REFIT), "test_average": score("avg"),

@@ -418,8 +418,8 @@ impl<'a> Workspace<'a> {
         result
     }
 
-    /// The rows of each experiment that the options accept, without their arrays.
-    fn experiments(&self, values: &Values, filters: Value) -> Result<Vec<Experiment>> {
+    /// The rows of each experiment that the options accept. `arrays` reads its predictions too.
+    fn experiments(&self, values: &Values, filters: Value, arrays: bool) -> Result<Vec<Experiment>> {
         let mut filters = filters;
         filters["dataset"] = json!(text(values, "dataset")?);
         let wanted = text(values, "run-id")?;
@@ -430,7 +430,7 @@ impl<'a> Workspace<'a> {
             if !experiment || wanted.is_some_and(|wanted| id != wanted) {
                 continue;
             }
-            let results = self.read(json!({"name": "query", "run_id": id, "arrays": false}))?;
+            let results = self.read(json!({"name": "query", "run_id": id, "arrays": arrays}))?;
             let rows = read_results(&results, &json!({"name": "query", "filters": filters}))?;
             if !rows.is_empty() {
                 experiments.push((id.clone(), results, rows));
@@ -452,7 +452,9 @@ impl<'a> Workspace<'a> {
                 .ok_or("--count must be a positive number")?,
             None => 10,
         };
-        let experiments = self.experiments(values, json!({}))?;
+        // Every run stores a few scores only. The predictions give the other ones.
+        let arrays = text(values, "metric")?.is_some();
+        let experiments = self.experiments(values, json!({}), arrays)?;
         let used = metrics(&experiments);
         let metric = match (text(values, "metric")?, used.first()) {
             (Some(metric), _) => metric,
@@ -486,7 +488,7 @@ impl<'a> Workspace<'a> {
     }
 
     fn statistics(&self, values: &Values) -> Result<Value> {
-        let experiments = self.experiments(values, json!({}))?;
+        let experiments = self.experiments(values, json!({}), false)?;
         let mut statistics = Vec::new();
         for metric in metrics(&experiments) {
             let mut scores = BTreeMap::<String, Vec<f64>>::new();
@@ -514,7 +516,7 @@ impl<'a> Workspace<'a> {
             "model_name": text(values, "model")?, "partition": text(values, "partition")?,
             "fold_id": text(values, "fold")?,
         });
-        let experiments = self.experiments(values, filters)?.into_iter();
+        let experiments = self.experiments(values, filters, false)?.into_iter();
         let rows = experiments
             .flat_map(|(id, _, rows)| rows.into_iter().map(move |row| with_run(&id, row)));
         Ok(rows.collect())

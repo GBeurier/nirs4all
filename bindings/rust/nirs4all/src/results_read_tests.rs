@@ -111,6 +111,30 @@ fn a_model_without_a_score_comes_last_and_equal_scores_keep_their_order() {
     assert_eq!((rows.len(), &rows[0]["y_pred_shape"]), (1, &json!([2, 1])));
 }
 
+/// The error of a recipe on 12 held-out rows says nothing beside a cross-validation error.
+#[test]
+fn the_recipes_with_folds_rank_before_a_score_of_held_out_rows() {
+    let result = |recipe: &str, held_out: bool, score: f64| {
+        let run = json!({"metric": "rmse", "pipeline": recipe, "held_out": held_out});
+        json!({"manifest": {"run": run}, "score_set": {}, "predictions": [average_row("Ridge", Some(score))]})
+    };
+    let both = json!([result("held", true, 0.3), result("folds", false, 1.9), result("folds2", false, 1.8)]);
+    let ranked = ask(&both, json!({"name": "top"})).unwrap();
+    let scores = ranked.iter().map(|row| row["rank_score"].as_f64().unwrap());
+    assert_eq!(scores.collect::<Vec<_>>(), [1.8, 1.9, 0.3]);
+    let warning = ranked[0]["rank_warning"].as_str().unwrap();
+    assert!(
+        warning.contains("`folds` (Ridge), `folds2` (Ridge) were scored by cross-validation"),
+        "{warning}"
+    );
+    assert!(warning.contains("`held` (Ridge) on the rows of the partition `val`"));
+    // Two scores of the same held-out rows compare.
+    let alike = json!([result("a", true, 0.3), result("b", true, 0.2)]);
+    let ranked = ask(&alike, json!({"name": "top"})).unwrap();
+    assert_eq!(ranked[0]["rank_score"], 0.2);
+    assert!(ranked[0].get("rank_warning").is_none());
+}
+
 /// An error of one dataset says nothing of the error of another one, whose target has its
 /// own unit.
 #[test]

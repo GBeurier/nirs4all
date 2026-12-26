@@ -3,6 +3,7 @@
 //! scores; this module arranges.
 use std::collections::{BTreeMap, BTreeSet};
 
+use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
     PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
@@ -17,6 +18,8 @@ use serde_json::{json, Map, Value};
 
 /// The label of the refitted model in `fold_id`.
 pub(crate) const REFIT: &str = "final";
+/// In the manifest of a run whose one fold is the validation rows of the dataset.
+pub(crate) const HELD_OUT: &str = "held_out";
 const AVERAGES: [&str; 2] = ["avg", "w_avg"];
 /// Signed campaign entry: the seed of the run, who set it, and the seed of each step.
 pub(crate) const RANDOM_STATE: &str = "random_state";
@@ -600,6 +603,10 @@ pub(crate) fn run_results(
     });
     if let Some(choice) = metadata.get(TRANSFER_CHOICE) {
         manifest["run"][TRANSFER_CHOICE] = choice.clone();
+    }
+    let split = outcome.effective_plan.campaign.split_invocation.as_ref();
+    if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain) {
+        manifest["run"][HELD_OUT] = json!(true);
     }
     let members = std::iter::once(outcome).chain(facts.others);
     let failed = members.flat_map(|member| &member.test_rows_without_prediction);

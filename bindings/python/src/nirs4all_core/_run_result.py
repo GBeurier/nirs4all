@@ -354,7 +354,9 @@ class RunResult:
 
     @property
     def warnings(self) -> list[str]:
-        return self._notes("warnings")
+        """What the user should know, also about the ranking of `best`."""
+        mixed = self.cv_best.get("rank_warning")
+        return self._notes("warnings") + ([mixed] if mixed else [])
 
     @property
     def notices(self) -> list[str]:
