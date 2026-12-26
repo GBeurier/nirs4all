@@ -222,7 +222,7 @@ def names_in(run: NativePipeline, data: SpectroDataset) -> dict[int, str] | None
         except UnsupportedRecipe:  # Core reads no such dataset, so it trained on another one.
             names = None
     else:
-        columns = _metadata([data.metadata({"partition": part}) for part in parts], [len(samples[part]) for part in parts], order)
+        columns = _metadata([data.metadata({"partition": part}, include_augmented=False) for part in parts], [len(samples[part]) for part in parts], order)
         names, _ = _named(data, columns, len(order))
         names = None if names == generated else names
     return None if names is None else {int(number): name for number, name in zip(numbers[order], names, strict=True)}
@@ -268,7 +268,7 @@ def item_of(data: Any) -> dict[str, Any]:
     parts = sorted(samples)
     rows = np.concatenate([samples[part] for part in parts])
     order, counts = np.argsort(rows), [len(samples[part]) for part in parts]
-    columns = _metadata([data.metadata({"partition": part}) for part in parts], counts, order)
+    columns = _metadata([data.metadata({"partition": part}, include_augmented=False) for part in parts], counts, order)
     for name in {data.repetition, data._groups_column} & set(columns):  # NumPy writes a missing name of a text array as "nan".
         columns[name] = [None if value in ("nan", "NaN") else value for value in columns[name]]
     ids, metadata = _named(data, columns, len(order))
@@ -282,6 +282,8 @@ def item_of(data: Any) -> dict[str, Any]:
         options["groups"] = _labels(columns, data._groups_column, blocks)
     options |= _targets(data, parts, counts, order)
     sources, axes = _sources(data, parts, order)
+    names = dict(zip(rows[order].tolist(), ids, strict=True))
+    ids = [*ids, *_add_copies(data, names, metadata, options, sources)]
     built = io_dataset(sources, sample_ids=ids, name=data.name, metadata=metadata or None, representations=dict.fromkeys(sources, "tabular_numeric"), **axes, **options)
     item: dict[str, Any] = {"dataset": dict(built.to_dict())}
     for source in item["dataset"]["dataset"]["sources"]:  # A matrix goes to Core as it is, and not as text.
@@ -289,8 +291,7 @@ def item_of(data: Any) -> dict[str, Any]:
     if data.aggregate:
         item["aggregate"] = _aggregate(data)
     if folds := [fold for fold in data.folds if len(fold[1])]:
-        names = dict(zip(rows[order].tolist(), ids, strict=True))
-        item["folds"] = [
+            item["folds"] = [
             {"fold_id": f"fold{number}", "train_sample_ids": [names[int(row)] for row in train], "validation_sample_ids": [names[int(row)] for row in validation]}
             for number, (train, validation) in enumerate(folds)
         ]
@@ -403,13 +404,13 @@ def _aggregate(data: SpectroDataset) -> dict[str, Any]:
 
 def _sources(data: SpectroDataset, parts: list[str], order: np.ndarray) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     """The features of each source, with their positions and unit when the user gave them."""
-    blocks = [data.x({"partition": part}, layout="2d", concat_source=False) for part in parts]
+    blocks = [data.x({"partition": part}, layout="2d", concat_source=False, include_augmented=False) for part in parts]
     blocks = [block if isinstance(block, list) else [block] for block in blocks]
     described, sources = source_bands(data), {}
     for number, bands in enumerate(described):
         x = np.concatenate([np.asarray(block[number], dtype=float) for block in blocks])
         if len(x) != len(order):
-            raise UnsupportedRecipe("Core does not read a dataset that already has augmented or excluded rows.")
+            raise UnsupportedRecipe("Core does not read a dataset that already has excluded rows: write the filter in the recipe, with `exclude`.")
         sources[bands["name"]] = x[order]
     return sources, bands_of(described)
 
@@ -458,15 +459,39 @@ def take_columns(source: Mapping[str, Any], columns: np.ndarray) -> dict[str, An
     }
 
 
+def _add_copies(data: SpectroDataset, names: dict[int, str], metadata: dict[str, list[Any]], options: dict[str, Any], sources: dict[str, np.ndarray]) -> list[str]:
+    """Add the rows of `augment_samples` after the others and name them. Each one has the target, the metadata and the group of the row that it copies."""
+    copies = data._indexer.get_augmented_for_origins(list(names)).tolist()
+    if not copies:
+        return []
+    places = {row: place for place, row in enumerate(names)}
+    copied = [places[row] for row in data._indexer.get_origins_for_samples(copies)]
+    spectra = data.x_rows(copies, layout="2d", concat_source=False)
+    for name, x in zip(sources, spectra if isinstance(spectra, list) else [spectra], strict=True):
+        sources[name] = np.concatenate([sources[name], np.asarray(x, dtype=float)])
+    for columns in (metadata, options):
+        for name, cells in columns.items():
+            if isinstance(cells, np.ndarray):
+                columns[name] = np.concatenate([cells, cells[copied]])
+            elif isinstance(cells, list) and name != "target_names":
+                columns[name] = cells + [cells[place] for place in copied]
+    ids = list(names.values())
+    options["copy_of"] = [None] * len(ids) + [ids[place] for place in copied]
+    made = [f"{ids[place]}:copy{number}" for number, place in enumerate(copied)]
+    if both := set(made) & set(ids):
+        raise ValueError(f"The sample name {min(both)!r} is the one that a copy of a row gets: write another one.")
+    return made
+
+
 def _targets(data: SpectroDataset, parts: list[str], counts: list[int], order: np.ndarray) -> dict[str, Any]:
     """The targets, and the task that the user declared: without one, the models of the recipe decide. A partition can have no target at all."""
     classes = data.is_classification if data._targets.task_type_forced else None
     task = {} if classes is None else {"task_type": "classification" if classes else "regression"}
-    blocks = [np.asarray(data.y({"partition": part, "y": "raw"})) for part in parts]
+    blocks = [np.asarray(data.y({"partition": part, "y": "raw"}, include_augmented=False)) for part in parts]
     if not (known := [block for block in blocks if len(block)]):
         return task
     if any(len(block) not in (0, count) for block, count in zip(blocks, counts, strict=True)):
-        raise UnsupportedRecipe("Core does not read a dataset that already has augmented or excluded rows.")
+        raise UnsupportedRecipe("Core does not read a dataset that already has excluded rows: write the filter in the recipe, with `exclude`.")
     if classes is None and data._targets.refuse_missing:
         data._targets.refuse_unread()
     if classes is False:  # Numbers written as text. A warning names each cell that is no number.
