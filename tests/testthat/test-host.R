@@ -63,7 +63,7 @@ test_that("a pipeline runs an R model with this R, and its file predicts", {
   found <- nirs4all_pipeline_predict(model, x[1:3, ])
   found <- unlist(found$outputs[[1L]]$predictions[[1L]]$values)
   expect_equal(found, unname(stats::fitted(stats::lm(y ~ x))[1:3]), tolerance = 1e-10)
-  ran <- jsonlite::fromJSON(model$native_json, simplifyVector = FALSE)$results$manifest$run$operators
+  ran <- model$run$operators
   expect_identical(ran[[1L]]$operator, "r:stats::lm")
   expect_identical(ran[[1L]]$version, paste("R", getRversion()))
   expect_identical(Sys.getenv("NIRS4ALL_HOST_R"), "")

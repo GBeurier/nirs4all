@@ -16,7 +16,7 @@ nirs4all_run_pipeline(dataset, pipeline, source_id = NULL,
  run_id = paste0("run:r:pipeline:", basename(tempfile())),
  cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
  operands = NULL, prediction_names = NULL, folds = NULL, aggregate = NULL,
- search_checkpoint = NULL)
+ search_checkpoint = NULL, n_jobs = NULL, checkpoint = NULL, workspace = NULL)
 nirs4all_run_procedure_charts(X, sample_ids, operation = NULL, axis = NULL,
  recipe = NULL, training_envelope = NULL, bindings = list(),
  package_id = paste0("package:r:", basename(tempfile())),
@@ -50,6 +50,9 @@ nirs4all_pipeline_retrain(object, dataset,
 \item{folds}{Optional list of folds, each a list with \code{fold_id}, \code{train_sample_ids} and \code{validation_sample_ids}. A row may be validated several times or never: its out-of-fold value is the mean over its visits. A row that no fold names is not used, and a warning in the outcome counts these rows. Do not declare \code{fold_ids} in the dataset as well.}
 \item{aggregate}{Scores by sample beside the scores by row, for a recipe in the DAG-ML DSL and repeated measurements: a list with \code{column}, the metadata column that names the sample of each row, \code{method} (\code{"mean"}, \code{"median"} or \code{"vote"}) and \code{exclude_outliers}. The choice of the model does not read them.}
 \item{search_checkpoint}{File that keeps the finished trials of \code{tuning}. A run that finds this file continues its search.}
+\item{n_jobs}{Number of workers of the cross-validation, and -1 for one per processor. The scores do not depend on it.}
+\item{checkpoint}{File that keeps the finished folds: the same call goes on after a stop. A search also needs \code{search_checkpoint}.}
+\item{workspace}{Folder of a workspace, created when it is absent, that keeps the run, also a failed one.}
 \item{operation}{A typed procedure request with optional targets, paired or independent inputs and recorded draws. For a role request, choose fit, apply or select.}
 \item{axis}{Optional spectral coordinates in column order.}
 \item{recipe,training_envelope}{Paths to a chart recipe and training envelope when no single operation is supplied.}
@@ -61,11 +64,12 @@ nirs4all_pipeline_retrain(object, dataset,
 \item{methods_library}{Path to the native Methods shared library. Prediction and retraining inherit the object runtime when NULL; an explicit path overrides it. Runtime paths are not serialized into model exports.}
 \item{run_id}{Fresh campaign identity.}
 \item{cli}{Core native CLI executable.}
-\item{object}{A native pipeline returned by run or load.}
+\item{object}{A native pipeline returned by run or load. Prediction, export and retraining also take the model of \code{\link{nirs4all_transfer}}.}
 \item{X}{Numeric sample-by-feature matrix.}
 \item{sample_ids}{Unique sample identities in matrix row order, as strings or integers; an integer of 2^53 or more must be a string. Row names of \code{X} that name other rows are refused.}
 \item{metadata}{Columns of the prediction rows, for a recipe with a branch by metadata: a data frame or a named list, with one text, number or logical value for each row in each column. Factors are read as text. A column that the recipe does not use is not read.}
-\item{path}{Native JSON envelope file. Export refuses overwrite.}
+\item{path}{File of the model: \code{.n4a}, which every language reads, or \code{.json} for the native JSON record. \code{nirs4all_pipeline_export()} gives the written path: a name without a suffix gets \code{.n4a}. It refuses to replace a \code{.n4a} file.}
 }
-\details{The transport is nirs4all.native-pipeline.v1 JSON containing a native Package V2. It is separate from .n4a archive transport. Package fingerprints retain exact native JSON bytes. Numerical fitting and cold prediction execute in native Methods and DAG. Dependent origins and groups require declared leakage-safe folds. This API does not promise arbitrary Python model portability.}
-\value{A native pipeline for deployable models or typed result blocks for terminal operations. Prediction returns replay outputs. Export invisibly returns its path. Affine export returns raw N4MM bytes for eligible scalar stacks. Procedure and role operations return owner records with the exact JSON in the native_json attribute.}
+\details{The transport is nirs4all.native-pipeline.v1 JSON containing a native Package V2. Package fingerprints retain exact native JSON bytes. Its field \code{states} has each fitted state once, in base64. Numerical fitting and cold prediction execute in native Methods and DAG. Dependent origins and groups require declared leakage-safe folds. This API does not promise arbitrary Python model portability.}
+\value{A native pipeline, whose \code{run} has the warnings, the notices, the seeds, the searches and, in \code{operators}, the library and the version that ran each step of another language or package, for deployable models or typed result blocks for terminal operations. Prediction returns replay outputs. Export invisibly returns its path. Affine export returns raw N4MM bytes for eligible scalar stacks. Procedure and role operations return owner records with the exact JSON in the native_json attribute.}
+\seealso{\code{\link{nirs4all_pipeline_results}}, \code{\link{nirs4all_calibrate_pipeline}}, \code{\link{nirs4all_transfer}}}
