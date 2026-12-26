@@ -45,7 +45,7 @@ pub(super) fn unmeasured_rows(
 }
 
 /// Whether `key` has a value somewhere in the recipe.
-pub(super) fn has(dsl: &Value, key: &str) -> bool {
+fn has(dsl: &Value, key: &str) -> bool {
     match dsl {
         Value::Object(fields) => fields.iter().any(|(name, value)| match name == key {
             true => !value.is_null(),
@@ -61,7 +61,10 @@ pub(crate) fn unplaced_rows(
     recipe: &DslTrainingRecipe,
     dsl: &Value,
 ) -> UnplacedRows {
+    // A fold validates the rows that a splitter puts in it.
+    let folds = has(dsl, "split") || has(dsl, "split_invocation");
     let mut found = UnplacedRows::default();
+    found.training.extend(unmeasured_rows(record, folds));
     if !has(dsl, "by_metadata") {
         return found;
     }

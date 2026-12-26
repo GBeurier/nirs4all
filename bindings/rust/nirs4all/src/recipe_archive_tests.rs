@@ -158,6 +158,65 @@ fn an_archive_predicts_and_retrains_as_the_run() {
     }
 }
 
+/// The file with its training record is the file of the run also when the training changed the
+/// record: rows left out, a target cut into classes, a task that the models decided.
+#[test]
+fn an_archive_reads_its_record_as_the_training_did() {
+    let mut whole = data();
+    let sites = (0..12).map(|i| ["A", "B"][i % 2]).collect::<Vec<_>>();
+    whole["dataset"]["metadata"] = json!({"site": sites});
+    let parts = (0..12).map(|i| ["train", "test"][usize::from(i % 5 == 0)]);
+    whole["dataset"]["partitions"] =
+        json!({"dtype": "<U5", "shape": [12], "values": parts.collect::<Vec<_>>()});
+    for i in [0, 5, 10] {
+        whole["fold_ids"][i] = Value::Null;
+    }
+    let model = json!({"model": ridge()});
+    let by_site = json!([{"branch": {"by_metadata": "site", "steps": [SCALE]}}, {"merge": "features"}, model]);
+    let mut no_site = whole.clone();
+    no_site["dataset"]["metadata"]["site"][1] = Value::Null;
+    no_site["dataset"]["metadata"]["site"][5] = json!("C");
+
+    let split = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    let shape = &whole["dataset"]["y"]["shape"];
+    let column = shape.as_array().unwrap().len() > 1;
+    let cell = |value: Value| if column { json!([value]) } else { value };
+    let mut no_target = whole.clone();
+    no_target["fold_ids"] = json!(vec![Value::Null; 12]);
+    let known = (0..12).map(|i| cell(json!(i != 2))).collect::<Vec<_>>();
+    no_target["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": shape, "values": known});
+    no_target["dataset"]["y"]["values"][2] = cell(Value::Null);
+
+    let cut = json!({"y_processing": {"class": "n4m:preprocessing.resampling.range_discretizer", "params": {"edges": [5.5]}}});
+    let classes = json!({"model": {"class": "n4m:models.classification.pls_lda", "params": {"n_components": 1}}});
+    let mut counted = whole.clone();
+    let numbers = (0..12)
+        .map(|i| cell(json!((i * 7) % 12)))
+        .collect::<Vec<_>>();
+    counted["dataset"]["y"] = json!({"dtype": "int64", "shape": shape, "values": numbers});
+    let mut undeclared = counted.clone();
+    undeclared["dataset"]["task_type"] = Value::Null;
+
+    for (steps, record) in [
+        (by_site, &no_site),
+        (json!([split, model]), &no_target),
+        (json!([cut, classes]), &counted),
+        (json!([SNV, model]), &undeclared),
+    ] {
+        let trained = run(steps.clone(), record).unwrap_or_else(|e| panic!("{steps}: {e}"));
+        let archive = sealed(&trained);
+        let made = again(&archive, record, RetrainMode::Full).unwrap();
+        assert!(made.container.member("io/training.json").is_some());
+        let read = |file| {
+            let rows = replayed(file, &whole);
+            rows.unwrap_or_else(|e| panic!("{steps}: {e}")).0
+        };
+        let values = read(&made.container);
+        assert_eq!(values.len(), 9);
+        assert_eq!(values, read(&archive), "{steps}");
+    }
+}
+
 #[test]
 fn the_models_of_a_host_are_members_with_their_library() {
     let data = data();

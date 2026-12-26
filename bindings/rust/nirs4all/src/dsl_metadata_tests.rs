@@ -167,6 +167,9 @@ fn a_test_row_goes_to_its_group() {
         id.as_str().unwrap()
     );
     assert!(told.contains(&expected), "{told}");
+    let left = &record["results"]["manifest"]["run"]["test_rows_without_prediction"];
+    let reason = "of the `site` `C`, which no training row has";
+    assert_eq!(*left, json!([{"sample_id": id, "reason": reason}]));
 }
 
 /// The rows without a value, and those of a group without a branch, take no part in the

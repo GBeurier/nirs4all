@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::dsl_aggregation::Aggregate;
 use super::dsl_cut_target::{cut_targets, CUT};
-use super::dsl_unplaced_rows::{has, unmeasured_rows, unplaced_rows};
+use super::dsl_unplaced_rows::unplaced_rows;
 use super::dsl_repetitions::{applied_step, one_row_per_sample, REPETITIONS};
 use super::dsl_sources::Features;
 use std::borrow::Cow;
@@ -806,10 +806,7 @@ fn fit_dsl_fields(
         None => (&*given, source_id),
     };
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
-    // A fold validates the rows that a splitter puts in it.
-    let splits = has(&dsl, "split") || has(&dsl, "split_invocation");
-    let mut unplaced = unplaced_rows(dataset, &input.pipeline, &dsl);
-    unplaced.training.extend(unmeasured_rows(dataset, splits));
+    let unplaced = unplaced_rows(dataset, &input.pipeline, &dsl);
     let features = Features::of(dataset, read)?;
     if !features.columns.is_empty() && needs.reads_target_source {
         return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());
