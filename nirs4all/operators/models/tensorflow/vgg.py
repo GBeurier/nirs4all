@@ -240,16 +240,3 @@ class VGG:
         model = tf.keras.Model(inputs=inputs, outputs=outputs)
 
         return model
-
-if __name__ == '__main__':
-    # Configurations
-    length = 1024  # Length of each Segment
-    model_name = 'VGG19'  # DenseNet Models
-    model_width = 16 # Width of the Initial Layer, subsequent layers start from here
-    num_channel = 1  # Number of Input Channels in the Model
-    problem_type = 'Regression' # Classification or Regression
-    output_nums = 1  # Number of Class for Classification Problems, always '1' for Regression Problems
-    #
-    Model = VGG(length, num_channel, model_width, problem_type=problem_type, output_nums=output_nums, dropout_rate=False).VGG19()
-    Model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=0.0003), loss=tf.keras.losses.MeanAbsoluteError(), metrics=tf.keras.metrics.MeanSquaredError())
-    Model.summary()

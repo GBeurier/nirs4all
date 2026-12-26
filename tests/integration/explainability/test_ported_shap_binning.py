@@ -89,22 +89,21 @@ def test_wrong_explanation_requests_are_refused(options: dict[str, Any], reason:
         nirs4all.explain(archive, x, plots_visible=False, verbose=0, **options)
 
 
-def test_spectral_figure_uses_supplied_axis_and_keeps_legacy_label():
-    pytest.importorskip("shap")
-    import matplotlib
+def test_spectral_figure_names_the_axis_of_the_explained_spectra(explained: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import matplotlib.figure
 
-    matplotlib.use("Agg")
-    from nirs4all.visualization.analysis.shap import ShapAnalyzer
+    archive, x, _, _ = explained
+    labels: list[str] = []
+    save = matplotlib.figure.Figure.savefig
+    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", lambda self, *a, **k: (labels.append(self.axes[0].get_xlabel()), save(self, *a, **k))[1])
+    nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False, verbose=0, visualizations=["spectral"], output_dir=tmp_path)
+    assert labels == ["Feature index"]
 
-    analyzer = ShapAnalyzer()
-    figures = []
-    analyzer._finalize_figure = lambda fig=None, *, plots_visible: figures.append(fig)
-    analyzer.shap_values = np.random.default_rng(0).normal(size=(4, 6))
-    analyzer.data = np.ones((4, 6))
-    analyzer.bin_size, analyzer.bin_stride, analyzer.bin_aggregation = 2, 2, "sum"
-    analyzer.plot_spectral_importance(feature_names=[str(1100 + 2 * index) for index in range(6)], plots_visible=False,
-                                      axis_values=[1100.0 + 2 * index for index in range(6)], axis_label="Wavelength (nm)")
-    analyzer.plot_spectral_importance(feature_names=[f"transformed_{index}" for index in range(6)], plots_visible=False,
-                                      axis_values=list(range(6)), axis_label="Transformed feature index")
-    analyzer.plot_spectral_importance(feature_names=[str(4000 + index) for index in range(6)], plots_visible=False)
-    assert [figure.axes[0].get_xlabel() for figure in figures] == ["Wavelength (nm)", "Transformed feature index", "Wavelength (cm-1)"]
+
+def test_every_figure_is_written(explained: Any, tmp_path: Path) -> None:
+    archive, x, _, _ = explained
+    figures = ["spectral", "summary", "beeswarm", "waterfall", "force"]
+    result = nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False, verbose=0, visualizations=figures, bin_aggregation={"beeswarm": "mean_abs"}, output_dir=tmp_path)
+    assert all(Path(result.visualizations[figure]).stat().st_size > 1000 for figure in figures)
+    with pytest.raises(ValueError, match="bin_aggregation is 'median'. Use one of sum, mean, sum_abs, mean_abs"):
+        nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False, verbose=0, visualizations=["beeswarm"], bin_aggregation="median", output_dir=tmp_path)

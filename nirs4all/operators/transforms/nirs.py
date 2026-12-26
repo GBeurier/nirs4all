@@ -1,384 +1,93 @@
+"""The baseline corrections of the package ``pybaselines``."""
+
+from __future__ import annotations
+
+from typing import Any, Self
 
 import numpy as np
-import scipy
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.utils.validation import check_is_fitted
+from sklearn.utils.validation import check_array, check_is_fitted
 
-# =============================================================================
-# PyBaselines Wrapper - General baseline correction
-# =============================================================================
-
-# Registry of available pybaselines methods organized by category
-PYBASELINES_METHODS = {
-    # Whittaker-based methods
-    'asls': ('whittaker', 'asls'),           # Asymmetric Least Squares
-    'iasls': ('whittaker', 'iasls'),         # Improved Asymmetric Least Squares
-    'airpls': ('whittaker', 'airpls'),       # Adaptive Iteratively Reweighted PLS
-    'arpls': ('whittaker', 'arpls'),         # Asymmetrically Reweighted PLS
-    'drpls': ('whittaker', 'drpls'),         # Doubly Reweighted PLS
-    'iarpls': ('whittaker', 'iarpls'),       # Improved ARPLS
-    'aspls': ('whittaker', 'aspls'),         # Adaptive Smoothness PLS
-    'psalsa': ('whittaker', 'psalsa'),       # Peaked Signal's Asymmetric Least Squares
-    'derpsalsa': ('whittaker', 'derpsalsa'), # Derivative PSALSA
-
-    # Polynomial methods
-    'poly': ('polynomial', 'poly'),           # Regular polynomial
-    'modpoly': ('polynomial', 'modpoly'),     # Modified polynomial
-    'imodpoly': ('polynomial', 'imodpoly'),   # Improved modified polynomial
-    'penalized_poly': ('polynomial', 'penalized_poly'),  # Penalized polynomial
-    'loess': ('polynomial', 'loess'),         # Locally estimated scatterplot smoothing
-    'quant_reg': ('polynomial', 'quant_reg'), # Quantile regression
-
-    # Morphological methods
-    'mor': ('morphological', 'mor'),           # Morphological
-    'imor': ('morphological', 'imor'),         # Improved morphological
-    'mormol': ('morphological', 'mormol'),     # Morphological and mollified
-    'amormol': ('morphological', 'amormol'),   # Averaging morphological and mollified
-    'rolling_ball': ('morphological', 'rolling_ball'),  # Rolling ball
-    'mwmv': ('morphological', 'mwmv'),         # Moving window minimum value
-    'tophat': ('morphological', 'tophat'),     # Top-hat transform
-    'mpspline': ('morphological', 'mpspline'), # Morphological penalized spline
-    'jbcd': ('morphological', 'jbcd'),         # Joint baseline correction and denoising
-
-    # Spline methods
-    'mixture_model': ('spline', 'mixture_model'),  # Mixture model
-    'irsqr': ('spline', 'irsqr'),                  # Iteratively reweighted spline quantile regression
-    'corner_cutting': ('spline', 'corner_cutting'),  # Corner-cutting
-    'pspline_asls': ('spline', 'pspline_asls'),    # Penalized spline ASLS
-    'pspline_iasls': ('spline', 'pspline_iasls'),  # Penalized spline IASLS
-    'pspline_airpls': ('spline', 'pspline_airpls'),  # Penalized spline airPLS
-    'pspline_arpls': ('spline', 'pspline_arpls'),  # Penalized spline arPLS
-    'pspline_drpls': ('spline', 'pspline_drpls'),  # Penalized spline drPLS
-    'pspline_iarpls': ('spline', 'pspline_iarpls'),  # Penalized spline iarPLS
-    'pspline_aspls': ('spline', 'pspline_aspls'),  # Penalized spline asPLS
-    'pspline_psalsa': ('spline', 'pspline_psalsa'),  # Penalized spline PSALSA
-    'pspline_derpsalsa': ('spline', 'pspline_derpsalsa'),  # Penalized spline derPSALSA
-
-    # Smooth methods
-    'noise_median': ('smooth', 'noise_median'),    # Noise median
-    'snip': ('smooth', 'snip'),                    # Statistics-sensitive Non-linear Iterative Peak-clipping
-    'swima': ('smooth', 'swima'),                  # Small-Window Moving Average
-    'ipsa': ('smooth', 'ipsa'),                    # Iterative Polynomial Smoothing Algorithm
-
-    # Classification methods (require training data or special handling)
-    'dietrich': ('classification', 'dietrich'),    # Dietrich's method
-    'golotvin': ('classification', 'golotvin'),    # Golotvin's method
-    'std_distribution': ('classification', 'std_distribution'),  # Standard distribution
-    'fastchrom': ('classification', 'fastchrom'),  # FastChrom
-    'cwt_br': ('classification', 'cwt_br'),        # Continuous wavelet transform
-
-    # Optimizers (iterative methods)
-    'collab_pls': ('optimizers', 'collab_pls'),            # Collaborative PLS
-    'optimize_extended_range': ('optimizers', 'optimize_extended_range'),
-    'adaptive_minmax': ('optimizers', 'adaptive_minmax'),  # Adaptive min-max
-
-    # Misc methods
-    'interp_pts': ('misc', 'interp_pts'),          # Interpolation between points
-    'beads': ('misc', 'beads'),                    # Baseline estimation and denoising with sparsity
+_METHODS = {
+    "whittaker": "asls iasls airpls arpls drpls iarpls aspls psalsa derpsalsa",
+    "polynomial": "poly modpoly imodpoly penalized_poly loess quant_reg",
+    "morphological": "mor imor mormol amormol rolling_ball mwmv tophat mpspline jbcd",
+    "spline": "mixture_model irsqr corner_cutting pspline_asls pspline_iasls pspline_airpls pspline_arpls pspline_drpls "
+              "pspline_iarpls pspline_aspls pspline_psalsa pspline_derpsalsa",
+    "smooth": "noise_median snip swima ipsa",
+    "classification": "dietrich golotvin std_distribution fastchrom cwt_br",
+    "optimizers": "collab_pls optimize_extended_range adaptive_minmax",
+    "misc": "interp_pts beads",
 }
+#: The module and the function of ``pybaselines`` for each method.
+PYBASELINES_METHODS = {name: (module, name) for module, names in _METHODS.items() for name in names.split()}
 
-def pybaseline_correction(
-    spectra: np.ndarray,
-    method: str = 'asls',
-    **kwargs
-) -> np.ndarray:
-    """
-    Apply baseline correction using pybaselines library.
 
-    This is a general wrapper for all pybaselines methods, allowing
-    flexible baseline correction with various algorithms.
+def _checked(method: str) -> str:
+    if method.lower() not in PYBASELINES_METHODS:
+        raise ValueError(f"Unknown baseline method '{method}'. Available methods: {', '.join(sorted(PYBASELINES_METHODS))}")
+    return method.lower()
+
+
+def pybaseline_correction(spectra: np.ndarray, method: str = "asls", **kwargs: Any) -> np.ndarray:
+    """Subtract from each spectrum the baseline that a method of ``pybaselines`` finds.
 
     Args:
-        spectra (numpy.ndarray): NIRS data matrix (n_samples, n_features).
-        method (str): Baseline correction method. Available methods:
-            Whittaker: 'asls', 'iasls', 'airpls', 'arpls', 'drpls', 'iarpls',
-                      'aspls', 'psalsa', 'derpsalsa'
-            Polynomial: 'poly', 'modpoly', 'imodpoly', 'penalized_poly', 'loess', 'quant_reg'
-            Morphological: 'mor', 'imor', 'mormol', 'amormol', 'rolling_ball',
-                          'mwmv', 'tophat', 'mpspline', 'jbcd'
-            Spline: 'mixture_model', 'irsqr', 'corner_cutting', 'pspline_asls', etc.
-            Smooth: 'noise_median', 'snip', 'swima', 'ipsa'
-            Classification: 'dietrich', 'golotvin', 'std_distribution', 'fastchrom', 'cwt_br'
-            Optimizers: 'collab_pls', 'optimize_extended_range', 'adaptive_minmax'
-            Misc: 'interp_pts', 'beads'
-        **kwargs: Additional parameters passed to the specific baseline method.
+        spectra: One row for each sample.
+        method: A name of :data:`PYBASELINES_METHODS`.
+        **kwargs: The options of this method, such as ``lam=1e5``.
 
-    Returns:
-        numpy.ndarray: Baseline-corrected spectra with same shape as input.
-
-    Raises:
-        ImportError: If pybaselines is not installed.
-        ValueError: If an unknown method is specified.
-
-    Examples
-    --------
-    >>> from nirs4all.operators.transforms.nirs import pybaseline_correction
-    >>> corrected = pybaseline_correction(spectra, method='airpls', lam=1e5)
-    >>> corrected = pybaseline_correction(spectra, method='imodpoly', poly_order=3)
-    >>> corrected = pybaseline_correction(spectra, method='snip', max_half_window=30)
+    Example:
+        >>> corrected = pybaseline_correction(spectra, method="airpls", lam=1e5)
     """
+    module, name = PYBASELINES_METHODS[_checked(method)]
     try:
         import pybaselines
-    except ImportError as e:
-        raise ImportError(
-            "pybaselines is required for baseline correction. "
-            "Install it with: pip install pybaselines"
-        ) from e
+    except ImportError as error:
+        raise ImportError("pybaselines is required for baseline correction. Install it with: pip install pybaselines") from error
+    baseline = getattr(getattr(pybaselines, module), name)
+    return np.stack([row - baseline(row, **kwargs)[0] for row in np.asarray(spectra, dtype=float)])
 
-    method_lower = method.lower()
-    if method_lower not in PYBASELINES_METHODS:
-        available = ', '.join(sorted(PYBASELINES_METHODS.keys()))
-        raise ValueError(
-            f"Unknown baseline method '{method}'. "
-            f"Available methods: {available}"
-        )
-
-    module_name, func_name = PYBASELINES_METHODS[method_lower]
-
-    # Import the specific module and function
-    module = getattr(pybaselines, module_name)
-    baseline_func = getattr(module, func_name)
-
-    corrected = np.empty_like(spectra)
-    for i in range(spectra.shape[0]):
-        baseline, _ = baseline_func(spectra[i], **kwargs)
-        corrected[i] = spectra[i] - baseline
-
-    return corrected
 
 class PyBaselineCorrection(TransformerMixin, BaseEstimator):
-    """
-    General baseline correction using pybaselines library.
+    """A baseline correction of ``pybaselines`` as a transformer. Several of them are also in ``n4m.roles``.
 
-    A flexible wrapper for the pybaselines library that provides access to
-    numerous baseline correction algorithms. This transformer allows easy
-    integration of any pybaselines method into sklearn pipelines.
+    Args:
+        method: A name of :data:`PYBASELINES_METHODS`. :meth:`list_methods` sorts them by family.
+        **method_params: The options of this method, such as ``lam``, ``p``, ``poly_order`` or ``max_half_window``.
 
-    Parameters
-    ----------
-    method : str, default='asls'
-        The baseline correction method to use. Available methods by category:
+    Example:
+        >>> PyBaselineCorrection(method="airpls", lam=1e5).fit_transform(spectra)
 
-        **Whittaker-based** (smooth baselines with asymmetric weighting):
-            - 'asls': Asymmetric Least Squares
-            - 'iasls': Improved Asymmetric Least Squares
-            - 'airpls': Adaptive Iteratively Reweighted PLS
-            - 'arpls': Asymmetrically Reweighted PLS
-            - 'drpls': Doubly Reweighted PLS
-            - 'iarpls': Improved ARPLS
-            - 'aspls': Adaptive Smoothness PLS
-            - 'psalsa': Peaked Signal's Asymmetric Least Squares
-            - 'derpsalsa': Derivative PSALSA
-
-        **Polynomial** (polynomial fitting):
-            - 'poly': Regular polynomial
-            - 'modpoly': Modified polynomial
-            - 'imodpoly': Improved modified polynomial
-            - 'penalized_poly': Penalized polynomial
-            - 'loess': Locally estimated scatterplot smoothing
-            - 'quant_reg': Quantile regression
-
-        **Morphological** (morphological operations):
-            - 'mor': Morphological
-            - 'imor': Improved morphological
-            - 'mormol': Morphological and mollified
-            - 'amormol': Averaging morphological and mollified
-            - 'rolling_ball': Rolling ball algorithm
-            - 'mwmv': Moving window minimum value
-            - 'tophat': Top-hat transform
-            - 'mpspline': Morphological penalized spline
-            - 'jbcd': Joint baseline correction and denoising
-
-        **Spline** (spline-based methods):
-            - 'mixture_model': Mixture model
-            - 'irsqr': Iteratively reweighted spline quantile regression
-            - 'corner_cutting': Corner-cutting
-            - 'pspline_asls', 'pspline_iasls', 'pspline_airpls', etc.
-
-        **Smooth** (smoothing-based):
-            - 'noise_median': Noise median
-            - 'snip': Statistics-sensitive Non-linear Iterative Peak-clipping
-            - 'swima': Small-Window Moving Average
-            - 'ipsa': Iterative Polynomial Smoothing Algorithm
-
-        **Misc**:
-            - 'beads': Baseline estimation and denoising with sparsity
-            - 'interp_pts': Interpolation between points
-
-    copy : bool, default=True
-        Whether to copy input data.
-    **method_params : dict
-        Additional parameters passed to the specific baseline method.
-        Common parameters include:
-        - lam (float): Smoothness parameter for Whittaker methods
-        - p (float): Asymmetry parameter for ASLS-type methods
-        - poly_order (int): Polynomial order for polynomial methods
-        - max_half_window (int): Window size for morphological/smooth methods
-        - max_iter (int): Maximum iterations
-        - tol (float): Convergence tolerance
-
-    Attributes
-    ----------
-    n_features_in_ : int
-        Number of features seen during fit.
-
-    Examples
-    --------
-    >>> from nirs4all.operators.transforms.nirs import PyBaselineCorrection
-    >>> import numpy as np
-
-    Basic usage with ASLS:
-    >>> transformer = PyBaselineCorrection(method='asls', lam=1e6, p=0.01)
-    >>> corrected = transformer.fit_transform(spectra)
-
-    Using airPLS:
-    >>> transformer = PyBaselineCorrection(method='airpls', lam=1e5)
-    >>> corrected = transformer.fit_transform(spectra)
-
-    Using improved modified polynomial:
-    >>> transformer = PyBaselineCorrection(method='imodpoly', poly_order=3)
-    >>> corrected = transformer.fit_transform(spectra)
-
-    Using SNIP for Raman-like data:
-    >>> transformer = PyBaselineCorrection(method='snip', max_half_window=40)
-    >>> corrected = transformer.fit_transform(spectra)
-
-    Using rolling ball:
-    >>> transformer = PyBaselineCorrection(method='rolling_ball', half_window=50)
-    >>> corrected = transformer.fit_transform(spectra)
-
-    In a pipeline:
-    >>> from sklearn.pipeline import Pipeline
-    >>> from sklearn.preprocessing import StandardScaler
-    >>> pipeline = Pipeline([
-    ...     ('baseline', PyBaselineCorrection(method='airpls', lam=1e5)),
-    ...     ('scale', StandardScaler()),
-    ... ])
-
-    References
-    ----------
-    pybaselines documentation: https://pybaselines.readthedocs.io/
+    The page https://pybaselines.readthedocs.io describes the methods and their options.
     """
 
-    _webapp_meta = {
-        "category": "baseline",
-        "tier": "standard",
-        "tags": ["baseline-correction", "pybaselines", "flexible", "multi-method"],
-    }
-
-    def __init__(
-        self,
-        method: str = 'asls',
-        *,
-        copy: bool = True,
-        **method_params
-    ):
+    def __init__(self, method: str = "asls", **method_params: Any) -> None:
         self.method = method
-        self.copy = copy
         self.method_params = method_params
 
-    def _reset(self):
-        if hasattr(self, 'n_features_in_'):
-            del self.n_features_in_
-
-    def fit(self, X, y=None):
-        """
-        Fit the transformer (validates method and stores number of features).
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-            Training data.
-        y : None
-            Ignored.
-
-        Returns
-        -------
-        self : PyBaselineCorrection
-            Fitted transformer.
-        """
-        if scipy.sparse.issparse(X):
-            raise ValueError("PyBaselineCorrection does not support scipy.sparse input")
-
-        # Validate method
-        method_lower = self.method.lower()
-        if method_lower not in PYBASELINES_METHODS:
-            available = ', '.join(sorted(PYBASELINES_METHODS.keys()))
-            raise ValueError(
-                f"Unknown baseline method '{self.method}'. "
-                f"Available methods: {available}"
-            )
-
-        self._reset()
-        self.n_features_in_ = X.shape[1]
+    def fit(self, X: Any, y: Any = None) -> Self:
+        """Check the method and the shape of the spectra: a baseline learns nothing from other rows."""
+        _checked(self.method)
+        self.n_features_in_ = check_array(X).shape[1]
         return self
 
-    def transform(self, X, copy=None):
-        """
-        Apply baseline correction to the data.
+    def transform(self, X: Any) -> np.ndarray:
+        """The spectra without their baselines."""
+        check_is_fitted(self, "n_features_in_")
+        return pybaseline_correction(check_array(X), self.method, **self.method_params)
 
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-            Input spectra.
-        copy : bool or None, optional
-            Whether to copy the input data.
+    def get_params(self, deep: bool = True) -> dict[str, Any]:
+        """The method and its options."""
+        return {"method": self.method, **self.method_params}
 
-        Returns
-        -------
-        X_corrected : ndarray of shape (n_samples, n_features)
-            Baseline-corrected spectra.
-        """
-        check_is_fitted(self, 'n_features_in_')
-
-        if scipy.sparse.issparse(X):
-            raise ValueError('Sparse matrices not supported!')
-
-        X_out = X.copy() if self.copy else X
-
-        return pybaseline_correction(X_out, method=self.method, **self.method_params)
-
-    def get_params(self, deep=True):
-        """Get parameters for this estimator."""
-        params = {
-            'method': self.method,
-            'copy': self.copy,
-        }
-        params.update(self.method_params)
-        return params
-
-    def set_params(self, **params):
-        """Set parameters for this estimator."""
-        method = params.pop('method', None)
-        copy = params.pop('copy', None)
-
-        if method is not None:
-            self.method = method
-        if copy is not None:
-            self.copy = copy
-
-        self.method_params.update(params)
+    def set_params(self, **params: Any) -> Self:
+        """Change the method or its options."""
+        self.method = params.pop("method", self.method)
+        self.method_params = {**self.method_params, **params}
         return self
-
-    def _more_tags(self):
-        return {"allow_nan": False}
 
     @staticmethod
-    def list_methods():
-        """
-        List all available baseline correction methods.
-
-        Returns
-        -------
-        dict
-            Dictionary with method categories as keys and list of methods as values.
-        """
-        categories = {}
-        for method, (module, _) in PYBASELINES_METHODS.items():
-            if module not in categories:
-                categories[module] = []
-            categories[module].append(method)
-        return categories
-
-
-# Convenience aliases for common methods
+    def list_methods() -> dict[str, list[str]]:
+        """The methods of each family."""
+        return {module: names.split() for module, names in _METHODS.items()}
