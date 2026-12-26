@@ -376,6 +376,25 @@ fn another_schema_or_a_changed_member_is_refused() {
 }
 
 #[test]
+fn a_second_save_replaces_the_experiment_and_no_other_folder() {
+    let mut record = hosted(&toy("toy"), json!([SNV, LINE]), &data(), json!({})).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("experiment");
+    let save = |record: &Value, place: &std::path::Path| crate::results::save_run(record, place);
+    save(&record, &place).unwrap();
+    record["results"]["manifest"]["run_id"] = json!("second");
+    let saved = save(&record, &place).unwrap();
+    assert!(saved.model_archive.unwrap().is_file());
+    let index = std::fs::read_to_string(place.join("experiment.json")).unwrap();
+    assert!(index.contains("second"), "{index}");
+    let other = folder.path().join("photos");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("a.txt"), "a").unwrap();
+    assert!(save(&record, &other).is_err());
+    assert!(other.join("a.txt").is_file());
+}
+
+#[test]
 fn a_saved_run_predicts_from_the_workspace() {
     let data = data();
     let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();

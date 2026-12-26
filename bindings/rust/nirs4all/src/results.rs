@@ -281,7 +281,7 @@ pub fn write_training_results(
     read_native_results(directory).map_err(|error| error.to_string())
 }
 
-/// Write an archive at a path that does not exist yet.
+/// Write an archive. It takes the place of an older file at once, or not at all.
 pub(crate) fn publish_archive(archive: &crate::n4a::OwnedN4a, path: &Path) -> Result<(), String> {
     let parent = path.parent().filter(|path| !path.as_os_str().is_empty());
     let parent = parent.unwrap_or(Path::new("."));
@@ -289,13 +289,13 @@ pub(crate) fn publish_archive(archive: &crate::n4a::OwnedN4a, path: &Path) -> Re
     std::io::Write::write_all(file.as_file_mut(), archive.archive_bytes())
         .and_then(|()| file.as_file_mut().sync_all())
         .map_err(|error| error.to_string())?;
-    file.persist_noclobber(path)
+    file.persist(path)
         .map_err(|error| format!("{}: {}", path.display(), error.error))?;
     Ok(())
 }
 
 /// Save the result of a recipe run and its model as an experiment, which a workspace
-/// imports.
+/// imports. It takes the place of an older experiment, and of nothing else.
 pub fn save_run(
     record: &Value,
     destination: impl AsRef<Path>,
@@ -307,15 +307,28 @@ pub fn save_run(
     dag_ml_results::write_native_results(files, view.manifest, view.score_set, view.predictions)
         .map_err(|error| error.to_string())?;
     // A recipe with `refit: false` has scores and no model.
-    if record["package"].is_null() {
-        return save_experiment_results(files, destination, None);
-    }
-    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-    let archive = crate::n4a_owner_native::recipe_archive(record, budget);
-    let archive = archive.map_err(|error| error.to_string())?;
     let model = files.join("model.n4a");
-    publish_archive(&archive, &model)?;
-    save_experiment_results(files, destination, Some(&model))
+    let has_model = !record["package"].is_null();
+    if has_model {
+        let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+        let archive = crate::n4a_owner_native::recipe_archive(record, budget);
+        publish_archive(&archive.map_err(|error| error.to_string())?, &model)?;
+    }
+    let save = |target: &Path| save_experiment_results(files, target, has_model.then_some(&model));
+    let target = destination.as_ref();
+    if !target.join("experiment.json").is_file() {
+        return save(target);
+    }
+    let text = |error: std::io::Error| error.to_string();
+    let parent = target.parent().filter(|path| !path.as_os_str().is_empty());
+    let aside = tempfile::tempdir_in(parent.unwrap_or(Path::new("."))).map_err(text)?;
+    let older = aside.path().join("older");
+    fs::rename(target, &older).map_err(text)?;
+    let saved = save(target);
+    if saved.is_err() {
+        fs::rename(&older, target).map_err(text)?;
+    }
+    saved
 }
 
 /// Atomically save a native result and optional selected Core Archive V2.

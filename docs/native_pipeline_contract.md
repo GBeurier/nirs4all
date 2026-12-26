@@ -584,8 +584,9 @@ A recipe that is correct but that this version does not run has a refusal of its
 
 ## Workers, stop and resume
 
-Two fields beside `pipeline`, or beside `datasets`, say how a run computes. They change no
-score, no selection and no signed result, and the results do not name them.
+Three fields beside `pipeline`, or beside `datasets`, say how a run computes and where it
+stays. They change no score, no selection and no signed result, and the results do not name
+them.
 
 - `n_jobs` is the number of workers of the cross-validation, from 1, and -1 is one for each
   processor. A worker computes one fold of one candidate, or one whole candidate when a step
@@ -596,7 +597,15 @@ score, no selection and no signed result, and the results do not name them.
   and computes the others. It gives the result of a run without a stop. Every pair of a call
   with several recipes and datasets has its part of the file.
 
-A file with another recipe, seed, dataset, set of folds or library version is refused, and
+- `workspace` is the folder of a [workspace](native_workspace.md), created when it is absent.
+  It keeps each run of a DSL recipe with its results and its model when the run ends. A run
+  that fails is kept with its error and its dates, and is listed as `failed`. A run that the
+  caller stopped, or a recipe that this version does not run, is not listed.
+
+`run` in the manifest of the results has `recipe`, the recipe as it was given, and the dates
+`started_at` and `completed_at` in UTC. WebAssembly has no clock and gives no date.
+
+A checkpoint with another recipe, seed, dataset, set of folds or library version is refused, and
 the message names the difference. A change in the code of an operator that has no version,
 such as a class of your script, is not seen: take a new file. With `tuning`, the trials
 need `search_checkpoint` too, and a run with `checkpoint` alone is refused.

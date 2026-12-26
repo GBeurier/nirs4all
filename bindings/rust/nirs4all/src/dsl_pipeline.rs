@@ -587,10 +587,23 @@ pub(crate) fn run_dsl_fields(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
-    match fit_dsl_fields(dataset, recipe, source_id, library, run_id, None)? {
-        DslFit::Scored(run) => Ok(*run),
+    let (started, name) = (crate::clock::now(), recipe["pipeline"]["dsl"]["id"].clone());
+    let run = || match fit_dsl_fields(dataset, recipe, source_id, library, run_id, None)? {
+        DslFit::Scored(mut run) => {
+            let recipe = run["config"]["pipeline"].clone();
+            let facts = &mut run["results"]["manifest"]["run"];
+            facts["recipe"] = recipe;
+            facts["started_at"] = json!(started);
+            facts["completed_at"] = json!(crate::clock::now());
+            Ok(*run)
+        }
         DslFit::Unscored(..) => unreachable!("only a retrain fits without folds"),
-    }
+    };
+    #[cfg(target_arch = "wasm32")]
+    let _ = name;
+    #[cfg(not(target_arch = "wasm32"))]
+    let run = || crate::run_workspace::kept(run_id, &name, dataset, run);
+    run()
 }
 
 pub(crate) enum DslFit {

@@ -64,6 +64,7 @@ export async function runPipeline(value, recipe, options = {}) {
   if (options.aggregate !== undefined) request.aggregate = options.aggregate;
   if (options.nJobs !== undefined) request.n_jobs = options.nJobs;
   if (options.checkpoint !== undefined) request.checkpoint = options.checkpoint;
+  if (options.workspace !== undefined) request.workspace = options.workspace;
   // A rounded integer would train another recipe; dataset cells are real numbers.
   const payload = exactJson(request, true).slice(0, -1) + ',"dataset":' + exactJson(record) + '}';
   const native = await invoke('pipeline-run', payload, options, {

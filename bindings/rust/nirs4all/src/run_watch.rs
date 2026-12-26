@@ -1,4 +1,5 @@
 //! Follow a run: receive each finished task, and stop the run.
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -25,6 +26,16 @@ pub struct RunWatcher {
     pub stop: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
+thread_local! {
+    static ASKED: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Whether the caller stopped the run of this thread.
+pub(crate) fn is_stopped() -> bool {
+    let asked = ASKED.with_borrow(Clone::clone);
+    asked.is_some_and(|asked| asked.load(Ordering::SeqCst))
+}
+
 /// Call `run`, whose trainings `watcher` follows. The error of a run that it stopped has
 /// `stopped`.
 pub fn watch<T>(
@@ -47,7 +58,9 @@ pub fn watch<T>(
             asked.load(Ordering::SeqCst)
         }),
     };
+    let before = ASKED.replace(Some(Arc::clone(&stopped)));
     let done = dag_ml_core::observe_tasks(listener, run);
+    ASKED.set(before);
     done.map_err(|error| RunError {
         stopped: stopped.load(Ordering::SeqCst),
         ..error

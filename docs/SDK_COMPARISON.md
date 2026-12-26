@@ -13,8 +13,8 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>242</strong> of 242</td><td><strong>228</strong> of 242</td><td><strong>228</strong> of 242</td><td><strong>229</strong> of 242</td><td><strong>228</strong> of 242</td></tr>
-<tr><td>Pending scenario</td><td>0</td><td>14</td><td>14</td><td>13</td><td>14</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>243</strong> of 243</td><td><strong>228</strong> of 243</td><td><strong>229</strong> of 243</td><td><strong>230</strong> of 243</td><td><strong>229</strong> of 243</td></tr>
+<tr><td>Pending scenario</td><td>0</td><td>15</td><td>14</td><td>13</td><td>14</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>343</strong> of 346</td><td><strong>345</strong> of 346</td><td><strong>346</strong> of 346</td><td><strong>334</strong> of 346</td><td><strong>346</strong> of 346</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>337</td><td>340</td><td>340</td><td>340</td><td>340</td></tr>
 <tr><td>Archive equals the direct call</td><td>337</td><td>340</td><td>340</td><td>328</td><td>340</td></tr>
@@ -129,6 +129,21 @@ most cases comes first. The reasons are those of the conformance files.
 
 <p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology.yaml">host.tune.topology</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology_without_groups_refused.yaml">host.tune.topology_without_groups_refused</a></p>
 
+### Shared scenarios: `native.workspace`
+
+<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python, Octave, Node/WASM, Rust.
+
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
+<tbody>
+<tr><td>R (1)</td><td>Pending: The launcher of R does not read the operation <code>workspace</code> yet</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.workspace.shared.yaml">native.workspace.shared</a></p>
+
 ### Methods: 10 methods
 
 <span class="sd-badge sd-bg-warning sd-bg-text-warning">owner limit</span> No entry for: Python, R, Octave, Rust.
@@ -219,6 +234,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="#scenarios-native-tune">native.tune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td></tr>
 <tr><td><a href="#scenarios-native-views">native.views</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td></tr>
 <tr><td><a href="#scenarios-native-weighted-pls">native.weighted_pls</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td></tr>
+<tr><td><a href="#scenarios-native-workspace">native.workspace</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-native-y-processing">native.y_processing</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td></tr>
 <tr><td><a href="#scenarios-portable-branch">portable.branch</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-portable-core">portable.core</a></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td></tr>
@@ -818,6 +834,20 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.weighted_pls.negative_weight.yaml">native.weighted_pls.negative_weight</a><br>Refuse a negative training weight<br><small>The expected result is a refusal.</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.weighted_pls.origin_fallback.yaml">native.weighted_pls.origin_fallback</a><br>Identity-keyed weights, q1 and q3 fall back to their shared origin weight</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.weighted_pls.zero_role.yaml">native.weighted_pls.zero_role</a><br>Identity-keyed weights with a zero weight on q7</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</details>
+
+<details>
+<summary>native.workspace: 1 scenario</summary>
+<div id="scenarios-native-workspace">
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.workspace.shared.yaml">native.workspace.shared</a><br>A workspace that one language writes is read by the others<br><small>R. Pending: The launcher of R does not read the operation <code>workspace</code> yet</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>

@@ -36,6 +36,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "write_onnx_linear",
             "BrowserTuningResult",
             "Workspace",
+            "create_workspace",
             "import_workspace",
             "load_browser_tuning",
             "native_workspace",

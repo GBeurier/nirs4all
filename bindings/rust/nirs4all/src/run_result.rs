@@ -71,12 +71,18 @@ fn fold(key: &ScoreReportKey) -> Option<&str> {
     key.fold_id.as_ref().map(FoldId::as_str)
 }
 
-/// The fold as a row shows it: the name that the user gave, or the number that ends the
-/// name of a generated fold (`fold:split:campaign:0`).
-fn shown_fold(key: &ScoreReportKey) -> &str {
+/// The fold as a row shows it: the name that the user gave, or `fold0`, `fold1`… for the
+/// generated folds of a host (`fold:split:campaign:0`), as for those of a native splitter.
+fn shown_fold(key: &ScoreReportKey) -> String {
     let name = fold(key).unwrap_or(REFIT);
-    let generated = name.strip_prefix("fold:");
-    generated.map_or(name, |name| name.rsplit(':').next().unwrap_or(name))
+    match name
+        .strip_prefix("fold:")
+        .and_then(|name| name.rsplit(':').next())
+    {
+        Some(number) if number.parse::<usize>().is_ok() => format!("fold{number}"),
+        Some(name) => name.into(),
+        None => name.into(),
+    }
 }
 
 /// The mask of a target that has a hidden value.
@@ -445,7 +451,7 @@ pub(crate) fn run_results(
             variant_id: scope(key).2.to_string(),
             model_name: name.as_str().unwrap_or_default().into(),
             partition: role(&key.partition).expect("a kept report").into(),
-            fold_id: shown_fold(key).into(),
+            fold_id: shown_fold(key),
             refit_context: context.unwrap_or_default().into(),
             sample_indices: Vec::new(),
             sample_ids: Some(Vec::new()),

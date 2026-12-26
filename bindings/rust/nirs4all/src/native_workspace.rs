@@ -1,17 +1,20 @@
 //! Append-only local project history. The catalog contains references, never
 //! executable paths. Only an explicit native prediction may load Methods.
 mod experiment;
+mod failed_runs;
 mod installation;
 pub(crate) use installation::bind_training;
+mod merge;
 mod predictions;
+mod recipes;
 mod records;
 pub(crate) mod resolution;
+mod run_list;
 mod snapshot;
 mod standalone;
 mod training;
 
-use crate::multimodal_workflow::{predict_multimodal, validate_multimodal, SourcePolicy};
-use crate::native_pipeline_contract::NativePipelineRecipe;
+use crate::multimodal_workflow::{predict_multimodal, validate_multimodal};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -147,10 +150,13 @@ workspace_operations! {
         dataset_id: String,
         destination: PathBuf,
     },
-    write "save_recipe" => SaveRecipe {
+    write "save_recipe" => SaveRecipe(Box<recipes::Save>),
+    read "find_recipes" => FindRecipes(recipes::Find),
+    read "read_recipe" => ReadRecipe {
         recipe_id: String,
-        pipeline: NativePipelineRecipe,
-        source_policies: Vec<SourcePolicy>,
+    },
+    write "remove_recipe" => RemoveRecipe {
+        recipe_id: String,
     },
     write "register" => Register {
         artifact_id: String,
@@ -187,6 +193,10 @@ workspace_operations! {
         companion: Option<records::Record>,
         unscored_prediction: Option<Box<standalone::Unscored>>,
     },
+    write "record_failed_run" => RecordFailedRun(failed_runs::FailedRun),
+    write "merge" => Merge {
+        source: PathBuf,
+    },
     write "import_training" => ImportTraining(Box<training::Import>),
     read "runtime_inventory" => RuntimeInventory {
         installation: installation::Installation,
@@ -204,6 +214,10 @@ workspace_operations! {
         run_id: String,
         destination: PathBuf,
         experiment_sha256: Option<String>,
+    },
+    read "export_model" => ExportModel {
+        run_id: String,
+        destination: PathBuf,
     },
     read "export_training" => ExportTraining {
         run_id: String,
@@ -223,6 +237,9 @@ workspace_operations! {
     read "list" => List {
         #[serde(default)]
         verify_objects: bool,
+    },
+    read "find_runs" => FindRuns {
+        dataset: Option<String>,
     },
     read "query" => Query {
         run_id: RunIds,
@@ -614,12 +631,12 @@ fn checked_revision(db: &Connection, expected: Option<i64>) -> Result<i64> {
 }
 
 // Entries are immutable, so an earlier state is the rows up to its revision.
-// Removing a run is the exception: it rewrites that run's older rows.
+// Removing an entry is the exception: it rewrites that entry's older rows.
 // Unqualified queries on this connection then see the view, not the table.
 fn select_revision(db: &Connection, revision: i64) -> Result<i64> {
     let rewritten = db
         .prepare(
-            "SELECT 1 FROM entries WHERE kind='removed_run'
+            "SELECT 1 FROM entries WHERE kind LIKE 'removed\\_%' ESCAPE '\\'
              AND json_extract(metadata,'$.removed_revision')>?1",
         )?
         .exists([revision])?;
@@ -824,6 +841,8 @@ struct Catalog {
     recipes: Vec<Value>,
     runs: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    failed_runs: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     predictions: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     records: Vec<Value>,
@@ -854,6 +873,7 @@ fn list(db: &Connection) -> Result<Catalog> {
     let mut datasets = Vec::new();
     let mut recipes = Vec::new();
     let mut runs = Vec::new();
+    let mut failed_runs = Vec::new();
     let mut predictions = Vec::new();
     let mut records = Vec::new();
     let mut removed_runs = Vec::new();
@@ -872,6 +892,9 @@ fn list(db: &Connection) -> Result<Catalog> {
                 }
                 runs.push(value);
             }
+            failed_runs::KIND => failed_runs.push(value),
+            // The name is free again, so nothing is left to list.
+            "removed_recipe" | "removed_failed_run" => {}
             "prediction" => predictions.push(value),
             "record" => records.push(value),
             "removed_run" => removed_runs.push(value),
@@ -883,6 +906,7 @@ fn list(db: &Connection) -> Result<Catalog> {
     Ok(Catalog {
         datasets,
         recipes,
+        failed_runs: failed_runs::unfinished(failed_runs, &runs),
         runs,
         predictions,
         records,
@@ -930,6 +954,11 @@ fn remove_run(
                 .ok_or("invalid_reference")?,
             receipt,
         ));
+    }
+    let attempts = failed_runs::remove(&tx, run_id, revision)?;
+    if let (Some(receipt), None) = (attempts, lookup_optional(&tx, run_id, "run")?) {
+        tx.commit()?;
+        return Ok((revision, receipt));
     }
     let receipt = retirement_receipt(&tx, run_id, revision)?;
     // This receipt publishes the new revision even when a complementary
@@ -1076,20 +1105,26 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             export_object(root, &entry, &destination)?;
             entry
         }
-        SaveRecipe {
-            recipe_id,
-            pipeline,
-            source_policies,
-        } => {
-            revision = insert(
-                &mut db,
-                root,
-                &recipe_id,
-                "recipe",
-                json!({"recipe_id":recipe_id,"pipeline":pipeline,"source_policies":source_policies}),
-                expected,
-            )?;
+        SaveRecipe(recipe) => {
+            let (committed, entry) = recipe.publish(&mut db, root, expected)?;
+            revision = committed;
+            entry
+        }
+        FindRecipes(find) => find.read(&db)?,
+        ReadRecipe { recipe_id } => recipes::read(&db, &recipe_id)?,
+        RemoveRecipe { recipe_id } => {
+            revision = recipes::remove(&mut db, root, &recipe_id, expected)?;
             Value::Null
+        }
+        RecordFailedRun(run) => {
+            let (committed, entry) = run.publish(&mut db, root, expected)?;
+            revision = committed;
+            entry
+        }
+        Merge { source } => {
+            let (committed, receipt) = merge::merge(&mut db, root, &source, expected)?;
+            revision = committed;
+            receipt
         }
         Register {
             artifact_id,
@@ -1222,6 +1257,18 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             }
             entry
         }
+        ExportModel {
+            run_id,
+            destination,
+        } => {
+            let entry = experiment::select_for_prediction(&db, &run_id)?;
+            drop(db);
+            let model = entry["members"].get(experiment::MODEL).ok_or_else(|| {
+                format!("model_not_retained: the run `{run_id}` was saved without a model")
+            })?;
+            export_object(root, model, &destination)?;
+            model.clone()
+        }
         ExportTraining {
             run_id,
             destination,
@@ -1265,6 +1312,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 verified_inventory(root, &view)?;
             }
             serde_json::to_value(view)?
+        }
+        FindRuns { dataset } => {
+            let view = list(&db)?;
+            drop(db);
+            run_list::find(root, &view, dataset.as_deref())?
         }
         RuntimeInventory { installation } => {
             drop(db);
@@ -1467,7 +1519,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 36);
+        assert_eq!(operations.as_object().unwrap().len(), 43);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (
