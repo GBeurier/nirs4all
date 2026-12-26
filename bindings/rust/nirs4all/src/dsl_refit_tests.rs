@@ -9,6 +9,11 @@ fn run(dsl: Value, refit: Value) -> Result<Value, String> {
     run.map_err(String::from)
 }
 
+fn saved(record: &Value) -> crate::results::ExperimentResults {
+    let folder = tempfile::tempdir().unwrap();
+    crate::results::save_run(record, folder.path().join("experiment")).unwrap()
+}
+
 fn finals(record: &Value) -> Vec<Value> {
     let rows = record["results"]["predictions"].as_array().unwrap().iter();
     rows.filter(|row| row["fold_id"] == "final")
@@ -40,6 +45,7 @@ fn a_run_without_refit_has_its_scores_and_no_model() {
     assert_eq!(without["package"], Value::Null);
     assert_eq!(without["results"]["manifest"]["run"]["refits"], json!([]));
     stored(&without["results"]);
+    assert!(saved(&without).model_archive.is_none() && saved(&with).model_archive.is_some());
     let question = json!({"model": without, "sample_ids": ["q"], "x": [vec![0.5; 7]]});
     let refusal = predict_pipeline(&question, &library(), "none").unwrap_err();
     assert!(refusal.contains("no fitted model") && refusal.contains("`refit: true`"));
@@ -84,6 +90,10 @@ fn a_ranked_refit_gives_each_of_the_best_pipelines_as_a_model() {
         }
     }
     stored(&record["results"]);
+    assert_eq!(
+        saved(&record).winner_variant_id,
+        refits[0].as_str().unwrap()
+    );
 }
 
 /// The search of each final model takes the one fold of the recipe, whatever its rank.

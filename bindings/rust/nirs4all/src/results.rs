@@ -115,6 +115,19 @@ fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| invalid(format!("experiment {key} must be a string")))
 }
 
+/// Whether the scores of an experiment hold those of its model. A run with `top_k` also has
+/// the scores of its other final models.
+fn holds_scores(all: &Value, model: &Value) -> bool {
+    let reports = |scores: &Value| scores["reports"].as_array().cloned().unwrap_or_default();
+    let all_reports = reports(all);
+    let mut rest = all.clone();
+    rest["reports"] = model["reports"].clone();
+    rest == *model
+        && reports(model)
+            .iter()
+            .all(|report| all_reports.contains(report))
+}
+
 /// Reopen a Python/Core-created experiment and revalidate its native triple.
 pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResults, String> {
     let path = path.as_ref();
@@ -195,8 +208,10 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
             || outcome.selected_variant_id.as_str() != winner_variant_id
             || native.manifest["training_outcome_fingerprint"].as_str()
                 != Some(outcome.outcome_fingerprint.as_str())
-            || native.score_set
-                != serde_json::to_value(&outcome.score_set).map_err(|error| error.to_string())?
+            || !holds_scores(
+                &native.score_set,
+                &serde_json::to_value(&outcome.score_set).map_err(|error| error.to_string())?,
+            )
             || package.training_outcome.outcome_fingerprint != outcome.outcome_fingerprint
             || package
                 .execution_bundle
@@ -291,6 +306,10 @@ pub fn save_run(
     let files = native.path();
     dag_ml_results::write_native_results(files, view.manifest, view.score_set, view.predictions)
         .map_err(|error| error.to_string())?;
+    // A recipe with `refit: false` has scores and no model.
+    if record["package"].is_null() {
+        return save_experiment_results(files, destination, None);
+    }
     let budget = crate::n4a::N4aMemoryBudget::host_allocator();
     let archive = crate::n4a_owner_native::recipe_archive(record, budget);
     let archive = archive.map_err(|error| error.to_string())?;
