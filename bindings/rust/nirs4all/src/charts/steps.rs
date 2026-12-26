@@ -2,8 +2,9 @@
 //! final fit.
 use dag_ml_core::runtime::{FitObservation, LineageRecord};
 use dag_ml_core::{
-    DslChartPlace, DslChartStep, NodeId, NodeKind, Phase, TrainingOutcome, VariantId,
+    DslChartPlace, DslChartStep, FoldSet, NodeId, NodeKind, Phase, TrainingOutcome, VariantId,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::data::{Block, Change, Table};
@@ -41,10 +42,9 @@ pub(crate) struct StepCharts<'a> {
 /// What the nodes of these lineage records changed in the rows of each fit.
 fn changes<'a>(
     records: impl Iterator<Item = &'a LineageRecord>,
-    outcome: &TrainingOutcome,
+    folds: Option<&FoldSet>,
 ) -> BTreeMap<String, Change> {
     let mut changes: BTreeMap<String, Change> = BTreeMap::new();
-    let folds = outcome.effective_plan.fold_set.as_ref();
     for record in records {
         let fold = match (record.phase, &record.fold_id) {
             (Phase::FitCv, Some(fold)) => fold.to_string(),
@@ -108,7 +108,8 @@ impl StepCharts<'_> {
                         .as_ref()
                         .is_none_or(|own| *own == *self.variant())
             });
-            let mut changes = changes(own, self.outcome);
+            let folds = self.outcome.effective_plan.fold_set.as_ref();
+            let mut changes = changes(own, folds);
             changes
                 .entry(String::new())
                 .or_default()
@@ -329,19 +330,17 @@ fn without(mut table: Table, excluded: &BTreeSet<String>, marks: bool) -> Table 
 
 /// The rows that the `exclude` steps of a stored run removed, on the spectra of its dataset.
 pub(super) fn exclusion(dataset: &Value, result: &Value) -> Result<Chart> {
+    // Only these parts: a record can come without the bytes of its states.
     let outcome = &result["training_outcome"];
-    let outcome = TrainingOutcome::from_json(&outcome.to_string())
+    let lineage = Vec::<LineageRecord>::deserialize(&outcome["lineage"])
         .map_err(|_| "this chart needs the `result` of a run beside its `dataset`")?;
-    let own = outcome.lineage.iter().filter(|record| {
+    let selected = outcome["selected_variant_id"].as_str();
+    let own = lineage.iter().filter(|record| {
         let variant = record.variant_id.as_ref();
-        record.phase == Phase::Refit
-            && variant.is_none_or(|own| *own == outcome.selected_variant_id)
+        record.phase == Phase::Refit && variant.is_none_or(|own| Some(own.as_str()) == selected)
     });
-    let mut removed = changes(own, &outcome)
-        .remove("")
-        .unwrap_or_default()
-        .removed;
-    let metadata = &outcome.effective_plan.campaign.metadata;
+    let mut removed = changes(own, None).remove("").unwrap_or_default().removed;
+    let metadata = &outcome["effective_plan"]["campaign"]["metadata"];
     let before = metadata.get(EXCLUDED_ROWS).and_then(Value::as_object);
     removed.extend(before.into_iter().flatten().map(|(id, _)| id.clone()));
     if removed.is_empty() {

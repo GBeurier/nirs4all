@@ -1,9 +1,11 @@
 //! The Python carrier of a Core host: each frame is one call of a Python object, and its
 //! answer is the pair of the JSON fields and the block.
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use dag_ml_core::{NumericMatrix, StateBytes};
 use nirs4all::methods::host::{with_hosts, Host, HostAnswer, HostCall, HostError};
+use nirs4all::methods::host_process::HostProgram;
 use nirs4all::runs::{watch, RunError, RunEvent, RunWatcher};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
@@ -19,6 +21,8 @@ pyo3::create_exception!(
 struct PythonHost {
     language: String,
     object: Py<PyAny>,
+    /// This interpreter and its version, for a host that computes here.
+    program: Option<(PathBuf, String)>,
 }
 
 /// A writable buffer of binary64. It is one copy, because a fitted model may keep its rows
@@ -36,9 +40,22 @@ pub(crate) fn number_buffer<'py>(
 }
 
 impl PythonHost {
+    /// A `HostProgram` of Python names the program of another language, which Core starts.
     fn of(object: Bound<'_, PyAny>) -> PyResult<Arc<dyn Host>> {
+        let language: String = object.getattr("language")?.extract()?;
+        if let Some(program) = object.getattr_opt("program")? {
+            return Ok(Arc::new(HostProgram::new(
+                language,
+                program.extract::<PathBuf>()?,
+            )));
+        }
+        let python = object.py().version_info();
+        let python = format!("Python {}.{}.{}", python.major, python.minor, python.patch);
+        let path = object.py().import("sys")?.getattr("executable")?;
+        let path = path.extract::<Option<PathBuf>>()?.unwrap_or_default();
         Ok(Arc::new(Self {
-            language: object.getattr("language")?.extract()?,
+            program: (language == "python").then_some((path, python)),
+            language,
             object: object.unbind(),
         }))
     }
@@ -99,6 +116,10 @@ impl Host for PythonHost {
         })?;
         let block = answer.1.map(StateBytes::from_owner);
         HostAnswer::from_frame(&answer.0, block.unwrap_or_else(|| Vec::new().into()))
+    }
+
+    fn program(&self) -> Option<(PathBuf, String)> {
+        self.program.clone()
     }
 
     /// Python computes one call at a time, so each worker needs a host of its own.

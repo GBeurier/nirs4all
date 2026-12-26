@@ -281,7 +281,7 @@ impl<'a> Operators<'a> {
                     "{} is not a Methods operator `n4m:<method_id>`, and {}",
                     operator.operator,
                     host.as_deref()
-                        .unwrap_or("this session has no host for the operators of another library")
+                        .unwrap_or("this session has no host for the operators of another library: run it in `with_hosts`")
                 )
             })?;
         for reserved in RESERVED {
@@ -1280,9 +1280,10 @@ fn fit_dsl_fields(
             notices,
         },
     )?;
-    if let Some(session) = host::host_session() {
+    if let Some(session) = host::host_session().filter(|session| session.has_hosts()) {
         // The seed of a fit derives from the seed of the run, its step, variant and fold.
         results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
+        results.manifest["run"]["operators"] = session.operators(&request.graph)?;
     }
     // The rows and the columns that each step gave in the final fit.
     let shapes = [Some(&training.selected_variant_id), None];

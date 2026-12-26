@@ -2,6 +2,13 @@
 
 ## [0.11.0] - Unreleased
 
+- A recipe can name operators of several languages, as `python:sklearn.linear_model.Ridge` and
+  `r:mixOmics::pls`, whatever the language that starts the run. Core starts the program that
+  `NIRS4ALL_HOST_PYTHON`, `NIRS4ALL_HOST_R`, `NIRS4ALL_HOST_OCTAVE` or `NIRS4ALL_HOST_JAVASCRIPT`
+  names, or the `HostProgram` of the call in Rust and Python, and sends it binary frames. A
+  language without a program is refused before any fit. The fitted models go in the `.n4a`, and
+  `manifest.run.operators` of the results names the library, the program and the versions of each
+  step. See "Operators of several languages in one recipe" in `docs/host_programs.md`.
 - A chart step can stand after any step. It shows the rows and columns that the next step receives in
   the final fit, with one panel for each source and each open branch, and the winner of a choice before
   it. `include_excluded` and `highlight_excluded` show the rows that `exclude` removed. The record of

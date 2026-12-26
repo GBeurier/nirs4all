@@ -50,7 +50,14 @@ fn checked_copy(bundle: &Path, generation: &Path, expected: &str) -> Result<std:
     Ok(dir)
 }
 
-fn rscript(dir: &Path, scratch: &Path) -> Result<Command> {
+/// The distribution of this `Rscript`, when Core prepared it.
+pub(crate) fn distribution(rscript: &Path) -> Option<&Path> {
+    let dir = rscript.ancestors().nth(3)?;
+    (rscript.ends_with("distribution/R/bin/Rscript") && dir.join("packages").is_dir())
+        .then_some(dir)
+}
+
+pub(crate) fn rscript(dir: &Path, scratch: &Path) -> Result<Command> {
     let home = dir.join("R");
     let libs = std::env::join_paths([home.join("lib"), dir.join("lib")])?;
     let mut cmd = command(&home.join("bin/Rscript"), scratch);

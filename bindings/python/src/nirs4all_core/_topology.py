@@ -34,6 +34,7 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "RunResult",
     "SklearnHost",
     "HostWorker",
+    "HostProgram",
     "run_command",
     "create_workspace",
     "TuningResult",

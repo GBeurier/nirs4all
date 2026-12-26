@@ -13,8 +13,8 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>257</strong> of 257</td><td><strong>242</strong> of 257</td><td><strong>243</strong> of 257</td><td><strong>244</strong> of 257</td><td><strong>243</strong> of 257</td></tr>
-<tr><td>Pending scenario</td><td>0</td><td>15</td><td>14</td><td>13</td><td>14</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>258</strong> of 258</td><td><strong>248</strong> of 258</td><td><strong>249</strong> of 258</td><td><strong>250</strong> of 258</td><td><strong>249</strong> of 258</td></tr>
+<tr><td>Pending scenario</td><td>0</td><td>10</td><td>9</td><td>8</td><td>9</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>343</strong> of 346</td><td><strong>345</strong> of 346</td><td><strong>346</strong> of 346</td><td><strong>334</strong> of 346</td><td><strong>346</strong> of 346</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>337</td><td>340</td><td>340</td><td>340</td><td>340</td></tr>
 <tr><td>Archive equals the direct call</td><td>337</td><td>340</td><td>340</td><td>328</td><td>340</td></tr>
@@ -53,21 +53,6 @@ most cases comes first. The reasons are those of the conformance files.
 </div>
 
 <p>Affected: <code>models.heads.pls_cox#regressor</code></p>
-
-### Shared scenarios: `host.sklearn`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>R (5)<br>Octave (5)<br>Node/WASM (5)<br>Rust (5)</td><td>Pending: Only the Python SDK gives scikit-learn to Core</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.after_methods.yaml">host.sklearn.after_methods</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.branches.yaml">host.sklearn.branches</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.classifier.yaml">host.sklearn.classifier</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.scaler_pls.yaml">host.sklearn.scaler_pls</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.stack.yaml">host.sklearn.stack</a></p>
 
 ### Shared scenarios: `repeated_cv`
 
@@ -204,8 +189,9 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Family</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
+<tr><td><a href="#scenarios-host-languages">host.languages</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-host-residual">host.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
-<tr><td><a href="#scenarios-host-sklearn">host.sklearn</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/5</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/5</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/5</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/5</span></td></tr>
+<tr><td><a href="#scenarios-host-sklearn">host.sklearn</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td></tr>
 <tr><td><a href="#scenarios-host-transfer">host.transfer</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-host-tune">host.tune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td></tr>
 <tr><td><a href="#scenarios-native-augmentation">native.augmentation</a></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td></tr>
@@ -251,6 +237,20 @@ The number of scenarios that each host passes. A family is the first part of the
 </div>
 
 <details>
+<summary>host.languages: 1 scenario</summary>
+<div id="scenarios-host-languages">
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.languages.stack.yaml">host.languages.stack</a><br>A stack of a PLS of R and a ridge of scikit-learn, joined by a ridge of Methods</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</details>
+
+<details>
 <summary>host.residual: 3 scenarios</summary>
 <div id="scenarios-host-residual">
 <div class="table-wrapper docutils container">
@@ -273,11 +273,11 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.after_methods.yaml">host.sklearn.after_methods</a><br>A Methods scaler, then a scikit-learn ridge<br><small>R, Octave, Node/WASM, Rust. Pending: Only the Python SDK gives scikit-learn to Core</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.branches.yaml">host.sklearn.branches</a><br>Two scikit-learn scalers side by side, then a ridge<br><small>R, Octave, Node/WASM, Rust. Pending: Only the Python SDK gives scikit-learn to Core</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.classifier.yaml">host.sklearn.classifier</a><br>A scikit-learn classifier: classes, probabilities and scores<br><small>R, Octave, Node/WASM, Rust. Pending: Only the Python SDK gives scikit-learn to Core</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.scaler_pls.yaml">host.sklearn.scaler_pls</a><br>A scikit-learn scaler and PLS<br><small>R, Octave, Node/WASM, Rust. Pending: Only the Python SDK gives scikit-learn to Core</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.stack.yaml">host.sklearn.stack</a><br>A scikit-learn ridge on the predictions of two scikit-learn models<br><small>R, Octave, Node/WASM, Rust. Pending: Only the Python SDK gives scikit-learn to Core</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.after_methods.yaml">host.sklearn.after_methods</a><br>A Methods scaler, then a scikit-learn ridge</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.branches.yaml">host.sklearn.branches</a><br>Two scikit-learn scalers side by side, then a ridge</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.classifier.yaml">host.sklearn.classifier</a><br>A scikit-learn classifier: classes, probabilities and scores</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.scaler_pls.yaml">host.sklearn.scaler_pls</a><br>A scikit-learn scaler and PLS</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.sklearn.stack.yaml">host.sklearn.stack</a><br>A scikit-learn ridge on the predictions of two scikit-learn models</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use dag_ml_core::{DagMlError, RunCheckpoint, TrainingRequest, TrainingSupport};
 use serde_json::Value;
 
-use crate::methods::host::{host_session, with_hosts, Host};
+use crate::methods::host::{host_session, Hosts};
 use crate::methods::MethodsRuntime;
 use crate::runs::RunError;
 
@@ -22,7 +22,7 @@ pub(crate) struct RunOptions {
     workspace: Option<PathBuf>,
     results_path: Option<PathBuf>,
     /// The hosts of the workers that ended, for the next training of the run.
-    idle: Mutex<Vec<Vec<Arc<dyn Host>>>>,
+    idle: Mutex<Vec<Hosts>>,
 }
 
 #[derive(Clone, Default)]
@@ -165,7 +165,7 @@ pub(crate) fn supported<T>(
                 DagMlError::RuntimeValidation(message)
             })?,
         };
-        with_hosts(hosts.clone(), work);
+        session.with(Arc::clone(&hosts), work);
         idle().push(hosts);
         Ok(())
     };

@@ -122,6 +122,7 @@ N4A_COMPATIBILITY
 
 native_pipeline_contract
 native_multimodal_contract
+host_programs
 browser-native-pipeline
 native_workspace
 python_provider
