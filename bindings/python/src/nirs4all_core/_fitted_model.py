@@ -26,9 +26,8 @@ class FittedModel:
         """Nothing to free: a training gives this model or a `RunResult`, and both take `with`."""
 
     def export(self, path: str | Path) -> Path:
-        """Write the ``.n4a`` file of the model. As every export, it replaces no file."""
-        with Path(path).open("xb") as file:
-            file.write(self._archive)
+        """Write the ``.n4a`` file of the model."""
+        Path(path).write_bytes(self._archive)
         return Path(path)
 
     def predict(self, x: Any = None, *, data: Any = None, sample_ids: Any = None, metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:

@@ -64,6 +64,12 @@ def seeds(result):
     return [warning for warning in result.outcome["warnings"] if " received " in warning]
 
 
+def received(result, operator):
+    """The seeds that the fits of an operator received, and the parameters that took them."""
+    fits = result._record["results"]["manifest"]["run"]["random_state"]["fits"]
+    return [(fit["seed"], fit["received"]) for fit in fits if operator in json.dumps(fit)]
+
+
 @pytest.mark.parametrize("steps, model", [
     ([StandardScaler(), PLSRegression(n_components=2)], lambda: make_pipeline(StandardScaler(), PLSRegression(n_components=2))),
     ([StandardScaler, {"model": Ridge(alpha=0.25)}], lambda: make_pipeline(StandardScaler(), Ridge(alpha=0.25))),
@@ -104,7 +110,7 @@ def test_a_splitter_of_scikit_learn_gives_the_folds():
         run_pipeline(record, [StandardScaler(), {"split": {"class": "n4m:splitters.kennard_stone"}}, Ridge()], host=SklearnHost())
     # The seed of the run reaches a splitter that has none.
     result = run_pipeline(record, [KFold(4, shuffle=True), Ridge(random_state=0)], host=SklearnHost())
-    assert "`python:sklearn.model_selection.KFold` received 91 (random_state)" in seeds(result)[0]
+    assert received(result, "KFold") == [(91, ["random_state"])]
     with pytest.raises(ValueError, match="GroupKFold.*group"):
         run_pipeline(record, [GroupKFold(3), Ridge()], host=SklearnHost())
 
@@ -201,7 +207,7 @@ def test_a_global_generator_is_seeded_then_put_back():
     assert np.random.rand() == expected
     second = run_pipeline(RECORD, [GlobalNoise(), Ridge(random_state=0)], host=SklearnHost())
     np.testing.assert_array_equal(held_out(first), held_out(second))
-    assert "GlobalNoise` received" in seeds(first)[0] and "(global NumPy generator)" in seeds(first)[0]
+    assert "GlobalNoise` received" in seeds(first)[0] and all("global NumPy generator" in names for _, names in received(first, "GlobalNoise"))
 
 
 class Broken(RegressorMixin, BaseEstimator):
@@ -406,7 +412,7 @@ def test_a_splitter_that_leaves_out_rows_tells_its_seed():
     record["fold_ids"] = [None] * 14
     result = run_pipeline(record, [ShuffleSplit(2, train_size=4, test_size=2), Ridge()], host=SklearnHost())
     assert any("rows are in no fold" in warning for warning in result.outcome["warnings"])
-    assert "`python:sklearn.model_selection.ShuffleSplit` received 91 (random_state)" in seeds(result)[0]
+    assert received(result, "ShuffleSplit") == [(91, ["random_state"])]
 
 
 def test_n4m_operators_are_written_for_core():

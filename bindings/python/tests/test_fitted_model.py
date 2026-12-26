@@ -29,7 +29,7 @@ def values(model, x):
 def test_a_transfer_keeps_the_steps_and_its_file_predicts(tmp_path):
     (made,) = run([StandardScaler(), Ridge(alpha=0.5)])
     new = copy.deepcopy(RECORD)
-    new["dataset"]["y"]["values"] = [[2 * value] for value in np.ravel(RECORD["dataset"]["y"]["values"])]
+    new["dataset"]["y"]["values"] = [2 * value for value in RECORD["dataset"]["y"]["values"]]
     scaler = StandardScaler().fit(X)
     model = transfer(made, new, Ridge(alpha=3.0))
     np.testing.assert_allclose(values(model, X), Ridge(alpha=3.0).fit(scaler.transform(X), 2 * Y).predict(scaler.transform(X)), rtol=1e-9)
