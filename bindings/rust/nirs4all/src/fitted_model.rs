@@ -79,10 +79,11 @@ pub fn predict_model(
     library: &Path,
     run_id: &str,
 ) -> ActionResult<ModelPrediction> {
+    let stored = read_stored_training(container, container.memory_budget())?;
     let request = NativeActionRequest {
         entrypoint: "predict-external",
         input: NativeInput::External(record),
-        source_id: "spectra",
+        source_id: &stored.source_id,
         partition: "predict",
         schema_policy: NativeSchemaPolicy::AllowUnavailable,
         request_id: &format!("request:{run_id}"),
