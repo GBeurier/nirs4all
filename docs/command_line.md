@@ -15,6 +15,7 @@ nirs4all help
 | Command | What it does |
 | --- | --- |
 | `recipe-check --input recipe.yaml` | Reads a recipe in JSON or YAML with DAG-ML: number of steps, number of variants and warnings. Nothing is fitted and no operator is created, so an unknown class or parameter is found by the run. |
+| `recipe-read --input recipe.yaml` | Shows a recipe in JSON or YAML as JSON, with every digit of its numbers |
 | `recipe-expand`, `generate` | Give the variants themselves. |
 | `recipe-keywords` | Lists the words that a recipe can hold. |
 | `dataset-check --input dataset.yaml` | Shows how IO reads a dataset file or a folder, the files that are missing and the keys that nothing reads. |
