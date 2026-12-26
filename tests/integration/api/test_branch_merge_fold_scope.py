@@ -92,6 +92,9 @@ def test_branch_merge_is_independent_of_outer_validation_targets(spectra, tmp_pa
         try:
             def rows_by_model(result):
                 rows = _outer_rows(result, validation)
+                # `BranchMeta` ends another candidate of the recipe, on the same branch models.
+                downstream, = (row for row in rows if not row["branch_name"] and row["model_name"] == "Ridge")
+                rows = [row for row in rows if row["variant_id"] == downstream["variant_id"]]
                 indexed = {(row["branch_name"], row["model_name"]): row for row in rows}
                 assert len(rows) == len(indexed)
                 assert {branch for branch, _ in indexed if branch} == set(_BRANCH_NAMES)

@@ -959,29 +959,44 @@ def test_methods_step_before_concat_and_parameter_search_matches_independent_fit
 
 
 @pytest.mark.parametrize("action", ["add", "replace", "extend"])
-def test_feature_augmentation_then_concat_transform_matches_legacy_and_replays(tmp_path, action: str) -> None:
-    """Concat operates on each processing layer produced by feature augmentation."""
+def test_feature_augmentation_then_concat_transform_matches_direct_fits_and_replays(tmp_path, action: str) -> None:
+    """The next step reads each active view alone. After `replace` the model still reads the raw spectra, which the next step leaves
+    as they are: SDK 1.10.0 transformed them too, so its three actions had the same score."""
+    from scipy.signal import savgol_filter
+
     import nirs4all
 
+    folds = KFold(n_splits=3, shuffle=True, random_state=42)
     pipeline = [
         {"feature_augmentation": [roles.SNV()], "action": action},
         {"concat_transform": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")]},
-        KFold(n_splits=3, shuffle=True, random_state=42),
+        folds,
         {"model": PLSRegression(n_components=3)},
     ]
     path = dataset_path("regression")
     native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    # Released SDK 1.10.0 on the identical frozen recipe and dataset.
-    historical_cv_best_score = 18.995698959923978
-    historical_best_rmse = 14.207296574090158
-    assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-5)
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-5)
+
+    def snv(x: np.ndarray) -> np.ndarray:
+        return (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
+
+    def read(x: np.ndarray) -> np.ndarray:
+        def both(view: np.ndarray) -> np.ndarray:
+            return np.hstack([snv(view), savgol_filter(view, 11, 2, deriv=1, axis=1)])
+
+        return np.hstack([x if action == "replace" else both(x), both(snv(x))])
+
+    dataset = DatasetConfigs(path).get_dataset_at(0)
+    (x, y), (test_x, test_y) = ((np.asarray(dataset.x({"partition": part}, layout="2d"), dtype=float), np.asarray(dataset.y({"partition": part}), dtype=float).ravel()) for part in ("train", "test"))
+    oof = np.empty(len(y))
+    for fit, held_out in folds.split(x):
+        oof[held_out] = PLSRegression(n_components=3).fit(read(x[fit]), y[fit]).predict(read(x[held_out])).ravel()
+    final = PLSRegression(n_components=3).fit(read(x), y).predict(read(test_x)).ravel()
+    assert native.cv_best_score == pytest.approx(np.sqrt(np.mean((oof - y) ** 2)), abs=1e-5)
+    assert native.best_rmse == pytest.approx(np.sqrt(np.mean((final - test_y) ** 2)), abs=1e-5)
 
     archive = native.export(tmp_path / f"feature_concat_{action}.n4a")
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    test_x = dataset.x({"partition": "test"}, layout="2d")
     replay = nirs4all.predict(archive, test_x)
-    assert np.sqrt(np.mean((np.asarray(dataset.y({"partition": "test"})).ravel() - np.asarray(replay.y_pred).ravel()) ** 2)) == pytest.approx(native.best_rmse, abs=1e-8)
+    np.testing.assert_allclose(np.ravel(replay.y_pred), final, rtol=0, atol=1e-5)
 
 
 # ---------------------------------------------------------------------------
