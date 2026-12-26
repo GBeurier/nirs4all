@@ -381,7 +381,9 @@ fn robustness_report(values: &Values) -> Result<()> {
             })?["profile"];
             let read = json!({"name": "read_record", "profile": profile, "record_id": id});
             let record = workspace.read(read)?;
-            serde_json::from_str(record["payload_json"].as_str().unwrap_or_default())?
+            let payload = record["payload_json"].as_str().unwrap_or_default();
+            // The record of an SDK has the report beside its name.
+            serde_json::from_str::<Value>(payload)?["result"].take()
         }
         None => document(Path::new(required(values, "input")?))?,
     };
@@ -758,7 +760,7 @@ mod tests {
     fn robustness() -> Value {
         let part = |rmse: f64, rows: usize| {
             json!({
-                "metrics": [{"target": "a<b", "n_samples": rows, "metrics": {"rmse": rmse}}],
+                "metrics": [{"target": "a<b", "n_samples": rows, "metrics": {"rmse": rmse, "sep": 0.5}}],
                 "conformal": {"guarantee": "active", "results": [
                     {"coverage": 0.8, "unit_coverage": 0.75, "columns": [0],
                         "row_metrics": {"mean_width": 1.5}},
@@ -802,7 +804,7 @@ mod tests {
         assert_eq!(
             rows[6],
             json!({"scenario": "spectral_offset:0.5", "site": "north|1", "target": "a<b",
-                "n_samples": 1, "rmse": 0.0617283945, "coverage": 0.8,
+                "n_samples": 1, "rmse": 0.0617283945, "sep": 0.5, "coverage": 0.8,
                 "observed_coverage": 0.75, "mean_width": 1.5, "guarantee": "active"})
         );
         assert_eq!(rows[1]["mean_width"], Value::Null);
@@ -820,6 +822,26 @@ mod tests {
             html.contains("<td>a&lt;b</td><td class=\"number\">1</td>"),
             "{html}"
         );
+
+        let root = place("project");
+        run("workspace-create", &[("workspace", &root)]).unwrap();
+        let payload = json!({"name": "", "metadata": {}, "result": robustness()}).to_string();
+        let operation = json!({"name": "append_record", "record_id": "leaves",
+            "profile": "nirs4all.python.robustness-result.v1", "fingerprint": "a".repeat(64),
+            "payload_json": payload});
+        call(&root, None, operation).unwrap();
+        let stored = |id: &str| {
+            let given = [
+                ("workspace", root.as_path()),
+                ("record-id", Path::new(id)),
+                ("format", Path::new("json")),
+            ];
+            run("robustness-report", &given)
+        };
+        assert_eq!(&stored("leaves").unwrap()["rows"], rows);
+        assert!(stored("other")
+            .unwrap_err()
+            .contains("no robustness report other"));
         assert!(page("pdf").unwrap_err().contains("markdown, html or json"));
         std::fs::write(place("report.json"), "{}").unwrap();
         assert!(page("other").unwrap_err().contains("no robustness report"));

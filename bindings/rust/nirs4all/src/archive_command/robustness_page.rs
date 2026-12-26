@@ -3,6 +3,19 @@ use serde_json::{Map, Value};
 
 type Row = Map<String, Value>;
 
+/// The metrics of a page. The rows have all of them.
+const SHOWN: [&str; 9] = [
+    "rmse",
+    "mae",
+    "bias",
+    "max_error",
+    "r2",
+    "accuracy",
+    "balanced_accuracy",
+    "f1_macro",
+    "matthews_corrcoef",
+];
+
 /// The rows of a report. A row without intervals has no column of them.
 pub(super) fn rows(report: &Value) -> Result<Vec<Value>, String> {
     let cases = report["scenarios"].as_array();
@@ -55,10 +68,14 @@ fn add(part: &Value, start: &Row, rows: &mut Vec<Value>) {
     }
 }
 
-/// The columns of the rows, in the order of the first one, and whether they hold numbers.
-fn columns(rows: &[Value]) -> Vec<(&str, bool)> {
+/// The columns of a page, in the order of the first row, and whether they hold numbers.
+fn columns<'a>(report: &Value, rows: &'a [Value]) -> Vec<(&'a str, bool)> {
+    let metrics = &report["reference"]["metrics"][0]["metrics"];
     let mut columns: Vec<(&str, bool)> = Vec::new();
     for (name, value) in rows.iter().filter_map(Value::as_object).flatten() {
+        if metrics.get(name).is_some() && !SHOWN.contains(&name.as_str()) {
+            continue;
+        }
         match columns.iter_mut().find(|(known, _)| known == name) {
             Some((_, number)) => *number |= value.is_number(),
             None => columns.push((name, value.is_number())),
@@ -98,11 +115,12 @@ fn facts(report: &Value) -> Vec<String> {
         Some(count) => facts.push(format!("{count} of these samples also trained the model.")),
         None => facts.push("It was not checked whether these samples trained the model.".into()),
     }
+    facts.push("`--format json` gives the other metrics.".into());
     facts
 }
 
 pub(super) fn markdown(report: &Value, rows: &[Value]) -> String {
-    let columns = columns(rows);
+    let columns = columns(report, rows);
     let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
     let plain = |text: String| text.replace('|', "\\|").replace('\n', " ");
     let mut page = format!("# Robustness report\n\n{}\n\n", facts(report).join(" "));
@@ -122,7 +140,7 @@ pub(super) fn markdown(report: &Value, rows: &[Value]) -> String {
 }
 
 pub(super) fn html(report: &Value, rows: &[Value]) -> String {
-    let columns = columns(rows);
+    let columns = columns(report, rows);
     let plain = |text: &str| {
         let text = text.replace('&', "&amp;").replace('<', "&lt;");
         text.replace('>', "&gt;").replace('"', "&quot;")

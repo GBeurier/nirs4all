@@ -33,7 +33,7 @@ Every command takes `--workspace DIR`.
 | `workspace-predictions` | Lists the predictions with their scores, without their values. Options: `--run-id`, `--dataset`, `--model`, `--partition`, `--fold`, and `--min-score` and `--max-score`, which act on the metric that selected the model. |
 | `workspace-statistics` | Counts the models of each dataset and gives the mean, lowest and highest score. |
 | `workspace-records` | Lists the saved tuning, conformal and robustness results. `--profile` keeps one kind. |
-| `robustness-report --input report.json` | Writes a robustness report as a page: one row for each scenario, slice, target and coverage. `--format` is `markdown`, `html` or `json`. `--workspace trial --record-id leaves` reads a report of a workspace instead. |
+| `robustness-report --input report.json` | Writes a robustness report as a page: one row for each scenario, slice, target and coverage. `--format` is `markdown`, `html`, or `json` for the rows with every metric. `--workspace trial --record-id leaves` reads a report of a workspace instead. |
 | `workspace-record` | Shows one of them: `--profile` and `--record-id`. |
 | `workspace-recipes` | Lists the named recipes. Options: `--category`, `--tag`, `--text`. |
 | `workspace-recipe` | Shows the recipe `--recipe-id`. |
