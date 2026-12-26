@@ -21,6 +21,18 @@ pub(crate) fn fitted_method_id(artifact: &ArtifactRef) -> Option<&str> {
     }
 }
 
+impl HostTask {
+    pub(super) fn of(task: &NodeTask) -> Self {
+        Self {
+            node_id: task.node_plan.node_id.to_string(),
+            phase: task.phase.as_str().into(),
+            variant_id: task.variant_id.as_ref().map(ToString::to_string),
+            fold_id: task.fold_id.as_ref().map(ToString::to_string),
+            seed: task.seed,
+        }
+    }
+}
+
 /// One host operator on one node: what each of its calls repeats.
 pub(super) struct HostNode {
     session: Arc<HostSession>,
@@ -234,6 +246,42 @@ impl Fitted {
             }
             Self::Host(state) => state.required(HostAction::Transform, x, sample_ids),
         }
+    }
+
+    /// The rows that a filter keeps.
+    pub(super) fn mask(
+        &self,
+        context: &Context,
+        rows: &NumericView,
+        y: Option<&NumericMatrix>,
+    ) -> Result<Vec<bool>> {
+        let (x, sample_ids) = (&rows.x, &rows.sample_ids[..]);
+        let state = match self {
+            Self::Native(estimator) => {
+                let (x, y) = (matrix(x)?, y.map(matrix).transpose()?);
+                return operator_clock(|| estimator.apply_mask(context, x, y))
+                    .map_err(|error| operator_error("apply_mask", error));
+            }
+            Self::Host(state) => state,
+        };
+        let rows = HostRows {
+            x: Some(x),
+            y,
+            sample_ids,
+            ..HostRows::default()
+        };
+        let answer = state
+            .node
+            .call(HostAction::Mask, Some(state.handle), rows, None)?;
+        let mask = state.node.answered(HostAction::Mask, answer.values)?;
+        if mask.values.len() != x.rows || mask.values.iter().any(|v| *v != 0.0 && *v != 1.0) {
+            let id = &state.node.info.method_id;
+            return Err(DagMlError::RuntimeValidation(format!(
+                "`{id}` must return one true or false for each of the {} rows",
+                x.rows
+            )));
+        }
+        Ok(mask.values.iter().map(|keep| *keep == 1.0).collect())
     }
 
     pub(super) fn inverse_transform(

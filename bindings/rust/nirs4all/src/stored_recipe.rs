@@ -166,7 +166,7 @@ impl StoredRecipe {
                             dataset, source_id, classes, true, operands,
                         )
                     })
-                    .and_then(DatasetPackageMethodsProvider::with_test_rows)
+                    .and_then(|provider| provider.with_test_rows(&Default::default()))
             }
         };
         let provider = provider.map_err(NativeActionError::Record)?;

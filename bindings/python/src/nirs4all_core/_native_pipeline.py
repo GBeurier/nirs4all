@@ -63,6 +63,14 @@ class NativePipeline:
     def config(self) -> dict[str, Any]:
         return deepcopy(self._record["config"])
 
+    @property
+    def refits(self) -> list[NativePipeline]:
+        """The refitted pipelines, the best one in cross-validation first."""
+        first = {key: value for key, value in self._record.items() if key != "other_refits"}
+        records = [first] if self._record["package"] else []
+        records += self._record.get("other_refits", [])
+        return [NativePipeline(record, self._cli, self._methods_library_path, self._hosts) for record in records]
+
     def to_dict(self) -> dict[str, Any]:
         return deepcopy(self._record)
 
@@ -208,6 +216,10 @@ def run_pipeline(
     source alone, until a merge or the model joins them. ``source_id`` names the one
     source to read. The other recipes read one source, and need its name when the data
     has several.
+
+    The key ``refit`` of a DSL recipe chooses the final models: ``True`` refits the
+    best pipeline, ``False`` none, and ``{"top_k": 3}`` the best three. The result
+    predicts with the best one, and its ``refits`` lists them all.
 
     Default folds and splitters see the training rows in the order of the dataset.
     A ``dag-ml.pipeline-dsl.v1`` recipe predicts and scores the rows of the ``test``

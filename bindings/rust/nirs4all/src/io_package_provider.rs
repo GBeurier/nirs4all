@@ -7,8 +7,8 @@
 #![allow(dead_code)]
 
 use crate::methods_contracts::{
-    Domain, DomainMode, FeatureAxis, FitDeclarations, MethodsDatasetOperands, NativePipelineRecipe,
-    SourceColumns,
+    Domain, DomainMode, FailedRows, FeatureAxis, FitDeclarations, MethodsDatasetOperands,
+    NativePipelineRecipe, SourceColumns,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -28,6 +28,9 @@ use dag_ml_data_crate::{
 use dag_ml_data_provider_crate::DagMlDataProvider;
 use nirs4all_io_core::materialize::PayloadBlock;
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
+
+/// How many failed test rows a warning names. The results name all of them.
+const FAILED_ROWS_SHOWN: usize = 10;
 
 /// The training and validation row positions of each fold.
 type FoldPositions = Vec<(Vec<i64>, Vec<i64>)>;
@@ -194,6 +197,8 @@ pub struct DatasetPackageMethodsProvider {
     other_masks: BTreeMap<String, Vec<bool>>,
     /// The class names that IO gave to the codes of each target, for text classes only.
     categories: Vec<Vec<String>>,
+    /// Test rows that a step of this run cannot compute, for all its providers.
+    failed_rows: Arc<Mutex<FailedRows>>,
     handles: Mutex<ProviderHandles>,
     #[cfg(test)]
     pub(crate) training_views: Mutex<Vec<(Phase, DataProviderViewSpec)>>,
@@ -492,6 +497,7 @@ impl DatasetPackageMethodsProvider {
             target_masks,
             other_masks,
             categories,
+            failed_rows: Arc::default(),
             handles: Mutex::new(ProviderHandles::default()),
             #[cfg(test)]
             training_views: Mutex::new(Vec::new()),
@@ -499,9 +505,15 @@ impl DatasetPackageMethodsProvider {
     }
 
     /// Let the models of the folds and the final model predict the `test` rows, for
-    /// their scores only: no fit and no selection reads them. Rows with a hidden
-    /// target stay out.
-    pub(crate) fn with_test_rows(mut self) -> Result<Self, String> {
+    /// their scores only: no fit and no selection reads them. A row with a hidden
+    /// target is predicted and takes no part in the score of this target. The rows that
+    /// a first attempt found in `failed` have no prediction.
+    pub(crate) fn with_test_rows(
+        mut self,
+        failed: &Arc<Mutex<FailedRows>>,
+    ) -> Result<Self, String> {
+        self.failed_rows = Arc::clone(failed);
+        let failed = failed.lock().map_err(|e| e.to_string())?.clone();
         let tagged = |tag: &str| tag == "partition:test";
         let mut rows = self.dataset_rows.clone();
         rows.records
@@ -510,9 +522,31 @@ impl DatasetPackageMethodsProvider {
             let mask = self.other_masks.get(row.sample_id.as_str());
             mask.is_some_and(|mask| mask.contains(&false))
         };
-        if rows.records.is_empty() || rows.records.iter().any(hidden) {
+        let all = rows.records.len();
+        rows.records
+            .retain(|row| !failed.contains_key(row.sample_id.as_str()));
+        if !failed.is_empty() {
+            let shown = failed.iter().take(FAILED_ROWS_SHOWN);
+            let mut shown = Vec::from_iter(shown.map(|(id, why)| format!("{id} ({why})")));
+            if failed.len() > shown.len() {
+                shown.push(format!("and {} more", failed.len() - shown.len()));
+            }
+            self.warnings.push(format!(
+                "{} of {all} test rows have no prediction and are left out of the test scores, \
+                 because a step cannot compute them: {}",
+                failed.len(),
+                shown.join(", ")
+            ));
+            self.warnings.sort();
+        }
+        if rows.records.is_empty() {
             return Ok(self);
         }
+        let (all, hidden) = (
+            rows.records.len(),
+            rows.records.iter().filter(|r| hidden(r)),
+        );
+        let hidden = hidden.count();
         let cohort = dag_ml_core::PredictCohort::from_relations(
             dag_ml_core::PredictCohortRole::ExternalTest,
             rows,
@@ -534,6 +568,13 @@ impl DatasetPackageMethodsProvider {
             .map_err(|error| error.to_string())?;
         self.warnings
             .retain(|warning| !warning.ends_with("rows of the `test` partition"));
+        if hidden > 0 {
+            self.warnings.push(format!(
+                "{hidden} of {all} test rows have a target without a value: they are predicted and \
+                 left out of the test score of this target"
+            ));
+            self.warnings.sort();
+        }
         Ok(self)
     }
 
@@ -541,6 +582,13 @@ impl DatasetPackageMethodsProvider {
     pub(crate) fn with_sources(mut self, sources: &[SourceColumns]) -> Self {
         Arc::make_mut(&mut self.operands).sources = sources.to_vec();
         self
+    }
+
+    /// Remember the test rows that a step could not compute.
+    pub(crate) fn note_failed_rows(&self, found: FailedRows) -> Result<(), String> {
+        let mut known = self.failed_rows.lock().map_err(|e| e.to_string())?;
+        known.extend(found);
+        Ok(())
     }
 
     /// Report operands that no step reads. The run ignores them.

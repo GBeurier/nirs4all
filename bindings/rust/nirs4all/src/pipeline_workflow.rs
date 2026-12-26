@@ -3,11 +3,17 @@
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_aggregation.rs"]
 mod dsl_aggregation;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "dsl_cut_target.rs"]
+mod dsl_cut_target;
+#[path = "dsl_fold_file.rs"]
+mod dsl_fold_file;
+#[path = "dsl_groups.rs"]
+mod dsl_groups;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
 pub(crate) mod dsl_search;
 #[path = "dsl_sources.rs"]
@@ -429,36 +435,45 @@ fn execute_provider_training(
     run_id: &str,
     request: &TrainingRequest,
 ) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
-    execute_described_training(provider, library, run_id, request, Ok)
+    let (training, _) = execute_ranked_training(provider, library, run_id, request, 1)?;
+    let package = predictor_package(&training, format!("package:{run_id}"))?;
+    Ok((training, package))
 }
 
-/// `describe` completes the outcome before it is packaged.
-fn execute_described_training(
+/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th.
+fn execute_ranked_training(
     provider: &DatasetPackageMethodsProvider,
     library: &Path,
     run_id: &str,
     request: &TrainingRequest,
-    describe: impl FnOnce(TrainingOutcome) -> dag_ml_core::Result<TrainingOutcome>,
-) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
+    top_k: usize,
+) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), String> {
+    let outcome = format!("outcome:{run_id}");
+    let run = dag_ml_core::RunId::new(run_id).map_err(|e| e.to_string())?;
+    let bundle = dag_ml_core::BundleId::new(format!("bundle:{run_id}"));
+    let ids = (outcome.as_str(), run, bundle.map_err(|e| e.to_string())?);
     let mut artifacts = dag_ml_core::InMemoryArtifactStore::new();
-    let training = crate::io_training::execute_dataset_package_methods_training(
+    crate::io_training::execute_ranked_training(
         provider,
         request,
-        &format!("outcome:{run_id}"),
-        dag_ml_core::RunId::new(run_id).map_err(|e| e.to_string())?,
-        dag_ml_core::BundleId::new(format!("bundle:{run_id}")).map_err(|e| e.to_string())?,
+        ids,
         library,
         &mut artifacts,
-    )?;
-    let training = describe(training).map_err(|e| e.to_string())?;
-    let package = training
+        top_k,
+    )
+}
+
+fn predictor_package(
+    training: &TrainingOutcome,
+    id: String,
+) -> Result<PortablePredictorPackage, String> {
+    training
         .to_portable_predictor_package(
-            format!("package:{run_id}"),
+            id,
             dag_ml_core::FittedArtifactMode::PortableRequired,
             dag_ml_core::ArtifactLoadMode::NativePortable,
         )
-        .map_err(|e| e.to_string())?;
-    Ok((training, package))
+        .map_err(|e| e.to_string())
 }
 
 /// Train a portable native pipeline with CV/OOF selection or run a fixed

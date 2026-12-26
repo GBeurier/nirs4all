@@ -156,7 +156,9 @@ pub struct DatasetPackageMethodsConformalArchiveV2Outcome {
 #[allow(clippy::too_many_arguments)]
 #[path = "package_training.rs"]
 mod package_training;
-pub(crate) use package_training::execute_dataset_package_methods_training;
+pub(crate) use package_training::{
+    execute_dataset_package_methods_training, execute_ranked_training,
+};
 
 /// Train one package, replay a target-bound held-out package, delegate all
 /// conformal derivation to DAG-ML, and persist the resulting Package V2.

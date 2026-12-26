@@ -46,7 +46,13 @@ class SklearnHost:
             return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in value]
         if hasattr(value, "tolist"):
             return value.tolist()
-        if isinstance(value, type):
+        cls = value if isinstance(value, type) else type(value)
+        if method := _methods_id(cls):
+            if cls is value:
+                return f"n4m:{method}"
+            defaults, params = _defaults(cls), value.get_params(deep=False)
+            return {"class": f"n4m:{method}", "params": {key: self.recipe(item) for key, item in params.items() if item is not defaults[key]}}
+        if cls is value:
             return f"python:{self._name(value)}"
         if value is None or isinstance(value, (str, int, float)):
             return value
@@ -122,6 +128,8 @@ class SklearnHost:
                 y = y.astype(int) if _role(fitted) == "classifier" else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
                 fitted.fit(x, *([] if y is None else [y]), **weight)
+            elif action == "mask":
+                block = np.asarray(fitted.get_mask(x, *([] if y is None else [y])), dtype=bool)
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
@@ -168,12 +176,14 @@ class SklearnHost:
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
-            inputs |= {} if role == "transformer" else {"y": "required"}
+            inputs |= {"y": "required"} if role in ("regressor", "classifier") else {}
         # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
         inside = hasattr(found, "get_params") and not isinstance(found, type)
         params = found.get_params() if inside else _defaults(cls)
         params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in params.items()]
-        return {"roles": [role], "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls)}
+        # The recipe says if a transformer changes the rows or makes copies of them.
+        roles = [role, "augmenter"] if role == "transformer" else [role]
+        return {"roles": roles, "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls)}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
         """A new unfitted operator. A number keeps its type: ``max_samples=1.0`` is all rows, and 1 is one row."""
@@ -253,6 +263,8 @@ def _library_of(cls: type) -> str | None:
 def _role(operator: Any) -> str | None:
     if hasattr(operator, "split") and hasattr(operator, "get_n_splits"):
         return "splitter"
+    if hasattr(operator, "get_mask"):
+        return "sample_filter"
     if not hasattr(operator, "fit") or not (hasattr(operator, "predict") or hasattr(operator, "transform")):
         return None
     if not hasattr(operator, "predict"):
@@ -262,6 +274,11 @@ def _role(operator: Any) -> str | None:
     cls = operator if isinstance(operator, type) else type(operator)
     known = any(base.__name__ == "ClassifierMixin" for base in cls.__mro__)
     return "classifier" if known or (cls is not operator and is_classifier(operator)) else "regressor"
+
+
+def _methods_id(cls: type) -> str | None:
+    """The operator of a class of `n4m.roles`. Core runs it without this host."""
+    return getattr(cls, "_method_id", None) if cls.__module__.partition(".")[0] == "n4m" else None
 
 
 def _defaults(cls: type) -> dict[str, Any]:

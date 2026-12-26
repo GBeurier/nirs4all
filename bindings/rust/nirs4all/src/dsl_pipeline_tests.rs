@@ -9,6 +9,10 @@ mod host;
 mod metadata;
 #[path = "dsl_target_tests.rs"]
 mod on_target;
+#[path = "dsl_options_tests.rs"]
+mod options;
+#[path = "dsl_refit_tests.rs"]
+mod refit;
 #[path = "dsl_repetition_tests.rs"]
 mod repetitions;
 #[path = "dsl_residual_tests.rs"]
@@ -19,6 +23,8 @@ mod search;
 mod sources;
 #[path = "dsl_stack_tests.rs"]
 mod stack;
+#[path = "dsl_test_rows_tests.rs"]
+mod test_rows;
 
 const RIDGE: &str = "n4m:models.regularized.ridge";
 const PLS: &str = "n4m:models.pls.pls_regression";

@@ -220,7 +220,11 @@ impl N4mManifestMethod {
         let [marks_new_rows, with_y, unstored] = N4M_TAG_CONTROLLERS;
         match needs_y {
             true => with_y,
-            false if self.capabilities.contains("serializable") => marks_new_rows,
+            // A host that gives a mask from X alone also keeps the fitted filter.
+            false if self.method_id.contains(':') && self.uses("y") => unstored,
+            false if self.capabilities.contains("serializable") || self.method_id.contains(':') => {
+                marks_new_rows
+            }
             false => unstored,
         }
     }
@@ -516,7 +520,7 @@ impl N4mManifest {
                 let refs = filters
                     .clone()
                     .filter(|method| method.tag_controller_id() == id)
-                    .map(|method| format!("{N4M_OPERATOR_REF_PREFIX}{}", method.method_id))
+                    .map(|method| operator_ref(&method.method_id))
                     .collect::<BTreeSet<_>>();
                 let mut inputs = exclude.input_ports.clone();
                 match id == N4M_TAG_CONTROLLERS[1] {

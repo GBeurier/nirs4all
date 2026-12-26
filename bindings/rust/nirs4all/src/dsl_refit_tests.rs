@@ -1,0 +1,102 @@
+//! The final models that a recipe asks for with `refit`.
+use super::*;
+use crate::run_result::tests::{data, numbers, ridges, rmse, stored};
+
+fn run(dsl: Value, refit: Value) -> Result<Value, String> {
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": refit});
+    let record = json!({"dataset": data(), "pipeline": recipe});
+    run_pipeline(&record, "spectra", &library(), "run:refit-test")
+}
+
+fn finals(record: &Value) -> Vec<Value> {
+    let rows = record["results"]["predictions"].as_array().unwrap().iter();
+    rows.filter(|row| row["fold_id"] == "final")
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_run_without_refit_has_its_scores_and_no_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (with, without) = (
+        run(ridges(), json!(true)).unwrap(),
+        run(ridges(), json!(false)).unwrap(),
+    );
+    let folds = |record: &Value| {
+        let rows = record["results"]["predictions"].as_array().unwrap().iter();
+        let rows = rows.filter(|row| row["fold_id"] != "final");
+        rows.map(|row| {
+            let mut row = row.clone();
+            row.as_object_mut().unwrap().remove("score_links");
+            row
+        })
+        .collect::<Vec<_>>()
+    };
+    assert!(finals(&without).is_empty() && !finals(&with).is_empty());
+    assert_eq!(folds(&without), folds(&with));
+    assert_eq!(without["package"], Value::Null);
+    assert_eq!(without["results"]["manifest"]["run"]["refits"], json!([]));
+    stored(&without["results"]);
+    let question = json!({"model": without, "sample_ids": ["q"], "x": [vec![0.5; 7]]});
+    let refusal = predict_pipeline(&question, &library(), "none").unwrap_err();
+    assert!(refusal.contains("no fitted model") && refusal.contains("`refit: true`"));
+}
+
+#[test]
+fn a_ranked_refit_gives_each_of_the_best_pipelines_as_a_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let dsl = |alpha: Value| json!([{"class": SCALE}, {"model": {"class": RIDGE, "params": {"alpha": alpha}}}]);
+    let alphas = [0.1, 100.0, 3.0];
+    let record = run(dsl(json!({"_or_": alphas})), json!({"top_k": 2})).unwrap();
+    // Each pipeline alone gives its CV score and its final model.
+    let mut alone = alphas.map(|alpha| {
+        let one = run(dsl(json!(alpha)), json!(true)).unwrap();
+        let score = finals(&one)[0]["val_score"].as_f64().unwrap();
+        (score, one)
+    });
+    alone.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let models = [&record, &record["other_refits"][0]];
+    assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
+    let rows = finals(&record);
+    let refits = &record["results"]["manifest"]["run"]["refits"];
+    assert_eq!(refits.as_array().unwrap().len(), 2);
+    for (rank, model) in models.into_iter().enumerate() {
+        let (score, one) = &alone[rank];
+        assert_eq!(predict(model), predict(one), "rank {}", rank + 1);
+        let own = rows.iter().filter(|row| row["variant_id"] == refits[rank]);
+        let own = own.collect::<Vec<_>>();
+        assert_eq!(
+            own.len(),
+            2,
+            "one row for the training rows and one for the test rows"
+        );
+        for (row, expected) in own.iter().zip(finals(one)) {
+            assert_eq!(row["partition"], expected["partition"]);
+            assert_eq!(numbers(&row["y_pred"]), numbers(&expected["y_pred"]));
+            assert_eq!(row["val_score"], json!(score));
+            let own_score = &row[format!("{}_score", row["partition"].as_str().unwrap())];
+            assert!((own_score.as_f64().unwrap() - rmse(row)).abs() < 1e-12);
+        }
+    }
+    stored(&record["results"]);
+}
+
+#[test]
+fn a_ranked_refit_needs_several_pipelines_of_a_sweep() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let record = run(ridges(), json!([{"top_k": 5, "ranking": "rmsecv"}])).unwrap();
+    assert_eq!(record["other_refits"].as_array().unwrap().len(), 1);
+    let warnings = record["results"]["manifest"]["run"]["warnings"].to_string();
+    assert!(warnings.contains("the 5 best pipelines, but the cross-validation ranks 2"));
+    let refusal = run(ridges(), json!({"ranking": "mean_val"})).unwrap_err();
+    assert!(
+        refusal.contains("`selection` chooses its metric"),
+        "{refusal}"
+    );
+}

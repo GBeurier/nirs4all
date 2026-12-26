@@ -37,8 +37,17 @@ Core adds these rules:
 - With a splitter that gives one fold, the final model is refitted on the training
   rows of that fold. `refit_scope: full_train` in `split_invocation` is refused
   with such a splitter. It is accepted with several folds, where it is the default.
-- `fit_inputs` and `allow_training_rows_in_artifact` go in the `params` of the
-  operator. An operand that no step reads is refused.
+- `fit_inputs` goes beside the operator or in its `params`, and
+  `allow_training_rows_in_artifact` in its `params`. `{"fit_inputs": {"sample_weight":
+  "weight"}}` reads the metadata column `weight`. An operand that no step reads is refused.
+- `{"split": ..., "group_by": "batch"}` keeps the rows of each batch in one part of every
+  fold, with every splitter. Several columns give one group for each combination of their
+  values. A splitter that reads no groups receives one row for each group: the mean
+  spectrum, and the mean target or the most frequent class. Example: Kennard-Stone with
+  `test_size: 0.25` on 12 batches holds out 3 batches. A row without a value in the column
+  is refused.
+- `train_params` beside a model changes the parameters of every fit, and `refit_params`
+  those of the final fit only. Example: `"refit_params": {"max_iter": 5000}`.
 - Every generated pipeline ends in a model for the task of the dataset. The
   dataset has one source.
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
@@ -100,8 +109,10 @@ This recipe adds two copies of each row, each from one of the two augmenters:
 | `count` | Copies of each row, 1 by default |
 | `selection` | `random`, the default, draws the augmenter of each copy. `all` takes them in turn: with `count: 2`, each row gets one copy of each |
 | `random_state` | Seed of the step. Without it, the seed of the recipe, or 91 |
-| `balance` | `y`, for classes, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
+| `balance` | `y`, for classes or for intervals of a numeric target, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
 | `target_size`, `max_factor`, `ref_percentage` | One of them, with `balance`: the rows of each group, the largest growth of a group, or a part of the largest group |
+| `bins`, `binning_strategy` | With `balance: y` and a numeric target: the number of intervals, 10 by default, of `equal_width` or by `quantile`. Methods computes them from the training rows of each fit |
+| `bin_balancing` | `sample`, the default, shares the copies of an interval between its rows. `value` shares them between its distinct targets first |
 
 Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B with
 `balance: y`.
@@ -114,7 +125,9 @@ Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B 
 - A second step copies the original rows, not the copies of the first one.
 - An augmenter that reads several rows together, such as Mixup or a noise with
   `variation_scope: batch`, follows their order.
-- Refused before any fit: `balance: y` for a regression, a balance column without a text for
+- An operator of a host library, such as a scikit-learn transformer, learns from the
+  original rows of the fit and then changes a copy of them, once for each number of copy.
+- Refused before any fit: `balance: y` with several targets, a balance column without a text for
   each row, a mixing augmenter such as Mixup beside another one or with `balance`, a filter
   after the copies, and a branch, a list of views or a model for each group after the copies.
   Write the step after the merge.
@@ -395,8 +408,15 @@ calibration of the model.
 - In a residual model, the base learns the transformed target. The learner fits differences
   in the original unit, without the step.
 
-Refused before any fit: a step without inverse, a classification target, and a step that no
-model follows.
+- One step without an inverse runs: `{"class":
+  "n4m:preprocessing.resampling.range_discretizer", "params": {"edges": [10, 12]}}` cuts the
+  target into classes at the points of the recipe, and the run is a classification. The
+  classes are the numbers 0, 1 and 2, and a target of exactly 10 is in class 1. It is the
+  only step on the target, before every model.
+
+Refused before any fit: another step without inverse, a classification target, and a step
+that no model follows. A classifier after `kbins_discretizer` is refused too: its intervals
+are learned from the rows, so a class would have another meaning in each fold.
 
 The model node stores the fitted steps beside its own state, as artifacts named
 `<node>:<variant>:target:<number>:refit`. A model never predicts without one of them, and a
@@ -479,7 +499,9 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
 - A new session retrains when the recipe has a text for each operator: a class, and
   parameters made of numbers, text, lists, tuples and other operators. For another object,
   such as `FunctionTransformer(np.tanh)`, pass the recipe again to `run_pipeline`.
-- A filter, an augmentation and `exclude` take Methods operators only.
+- `exclude`, `tag` and `sample_filter` take a filter of the host, and `sample_augmentation`
+  a transformer of the host, whose output for a copy is the copy. A step on the target takes
+  a transformer with an inverse.
 
 ## Several sources
 
@@ -559,6 +581,8 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
   is computed on these means. A row without a visit has no value and no score.
 - A training row that no fold names is left out of the final model as well. A
   warning of the outcome gives the number of these rows.
+- `{"split": "folds.csv"}` in the recipe reads the folds from a file. The numbers are those
+  of the training rows, from 0. IO reads CSV, JSON and text.
 - One fold is accepted, for example a single shuffle split. Its validation rows
   rank the candidates, and the final model learns every row that the fold names.
 - The result names each fold with its `fold_id`.

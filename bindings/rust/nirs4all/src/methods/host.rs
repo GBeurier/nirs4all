@@ -45,6 +45,9 @@ pub enum HostAction {
     InverseTransform,
     /// Classes for a classifier.
     Predict,
+    /// For a sample filter: answers one column, 0 for each row to leave out and 1 for the
+    /// others.
+    Mask,
     /// Answers one column for each class, or nothing when the model has no probabilities.
     PredictProba,
     /// Answers `folds`.
@@ -93,8 +96,8 @@ pub struct HostCall<'a> {
 }
 
 /// Rows of one call, borrowed from the store of Core. The JSON fields hold the shapes of
-/// `x` and `y`; their values are blocks. All but `x` and `sample_ids` is for `Fit` and
-/// `Split`, and only when the dataset has it.
+/// `x` and `y`; their values are blocks. All but `x` and `sample_ids` is for `Fit`,
+/// `Split` and `Mask`, and only when the dataset has it.
 #[derive(Default, Serialize)]
 pub struct HostRows<'a> {
     #[serde(serialize_with = "shape")]
@@ -165,7 +168,9 @@ impl HostAnswer {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostOperator {
-    /// `transformer`, `regressor`, `classifier` or `splitter`.
+    /// `transformer`, `augmenter`, `sample_filter`, `regressor`, `classifier` or `splitter`.
+    /// An augmenter changes copies of the training rows: `Fit` on the originals of the fit,
+    /// then `Transform` for each copy number, with its own seed.
     pub roles: Vec<N4mRole>,
     /// `inverse_transform`, `column_aligned`.
     #[serde(default)]

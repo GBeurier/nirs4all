@@ -54,6 +54,31 @@
   step in the language of the stored recipe.
 - `SklearnHost` writes tuples and nested operators in the recipe, so a new session retrains
   `make_pipeline(PCA(2), Ridge())`.
+- `refit: false` ends a recipe run after the cross-validation: `results` holds the scores
+  and predictions of the folds, and the run has no model to predict with or to save.
+  `refit: {"top_k": 3}` refits the three best pipelines. The record holds the other two in
+  `other_refits`; in Python, `run.refits` lists the three.
+- A model step accepts `refit_params`, which change the final fit only, and `train_params`,
+  which change every fit; `train_params` had no effect before. Every step accepts
+  `fit_inputs` beside its operator, and a text there names a metadata column:
+  `"fit_inputs": {"sample_weight": "weight"}`. An operator that needs the wavelengths, such as
+  `n4m:preprocessing.resampling.resampler`, reads those of the spectra without an option.
+- `group_by` beside `split` names one or several metadata columns, and no fold separates a
+  group. Every splitter can be used: one that reads no groups, such as Kennard-Stone or the
+  `KFold` of scikit-learn, receives the mean spectrum and the mean target of each group, or its
+  most frequent class. Such a splitter was refused for data with groups.
+- `split` accepts a file of folds, such as `{"split": "folds.csv"}`, which IO reads. The
+  numbers are those of the training rows, from 0.
+- `y_processing` accepts `n4m:preprocessing.resampling.range_discretizer`, which cuts a measured
+  target into classes at the points that the recipe gives. The run is then a classification.
+  Intervals that are learned from the rows differ in each fold: they stay refused, with a
+  message that names the operator to use.
+- A splitter that leaves rows out of all its folds gives a warning with their number.
+- A test row without a target is predicted and left out of the test score. Before, one such
+  row removed all the test rows. A test row that a step cannot compute, such as the
+  logarithm of a negative value, does not stop the run any more: it has no prediction, and
+  the scores leave it out. A warning gives the number and the names, and `results` lists
+  the rows and the reasons in `test_rows_without_prediction`.
 
 - A classification target may hold text: `"y": {"dtype": "<U6", "values": ["low", "high"]}`.
   The class numbers follow the names of the training rows in code point order. The model
@@ -154,10 +179,15 @@
   two targets of different size gives both the same weight. Needs Methods ABI 2.32. See
   [Steps on the target](docs/native_pipeline_contract.md#steps-on-the-target).
 - `sample_augmentation` in the DAG-ML DSL takes several augmenters, several copies of each
-  row, and a balance on the classes or on a metadata column, in every language. A recipe can
+  row, and a balance on the classes, on intervals of a numeric target or on a metadata
+  column, in every language. A recipe can
   have several steps. The order of the rows does not change a copy. A step with one
   augmenter follows the same rule, so its numbers change. See
   [Copies of training rows](docs/native_pipeline_contract.md#copies-of-training-rows).
+- A transform of a host library can make the copies of `sample_augmentation`, and a filter
+  written in the host language can be used in `exclude`, `tag` and `by_filter`. In Python, a
+  filter is a class with `fit` and `get_mask`. The operators of `n4m.roles` run in Core,
+  without the Python host.
 - A recipe in the DAG-ML DSL accepts several filters in `exclude`, with `mode: any` or `all`.
   See [Several filters in one `exclude`](docs/native_pipeline_contract.md#several-filters-in-one-exclude).
 - A recipe in the DAG-ML DSL accepts `feature_augmentation`: the next step reads the

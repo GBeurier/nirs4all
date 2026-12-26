@@ -9,6 +9,21 @@ pub(crate) fn execute_dataset_package_methods_training(
     methods_library_path: &Path,
     artifacts: &mut InMemoryArtifactStore,
 ) -> Result<TrainingOutcome, String> {
+    let ids = (outcome_id, run_id, bundle_id);
+    let library = methods_library_path;
+    execute_ranked_training(provider, training_request, ids, library, artifacts, 1)
+        .map(|(outcome, _)| outcome)
+}
+
+/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th.
+pub(crate) fn execute_ranked_training(
+    provider: &DatasetPackageMethodsProvider,
+    training_request: &TrainingRequest,
+    (outcome_id, run_id, bundle_id): (&str, RunId, BundleId),
+    methods_library_path: &Path,
+    artifacts: &mut InMemoryArtifactStore,
+    top_k: usize,
+) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), String> {
     let projection = training_request
         .project()
         .map_err(|error| error.to_string())?;
@@ -93,13 +108,14 @@ pub(crate) fn execute_dataset_package_methods_training(
         diagnostics: BTreeMap::new(),
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let outcome = dag_ml_core::execute_training_with_search(
-        input,
-        &mut crate::pipeline_workflow::dsl_search::scope_optimizer(),
-    );
+    let mut search = crate::pipeline_workflow::dsl_search::scope_optimizer();
+    #[cfg(not(target_arch = "wasm32"))]
+    let search: Option<&mut dag_ml_core::ScopeOptimizer> = Some(&mut search);
     #[cfg(target_arch = "wasm32")]
-    let outcome = dag_ml_core::execute_training(input);
-    let mut outcome = outcome.map_err(|error| error.to_string())?;
+    let search = None;
+    let trained = dag_ml_core::execute_ranked_training(input, search, top_k);
+    provider.note_failed_rows(store.failed_rows().map_err(|e| e.to_string())?)?;
+    let (mut outcome, ranked) = trained.map_err(|error| error.to_string())?;
     // The controllers know only after the run which fits had no row of their own.
     let warnings = store.warnings().map_err(|error| error.to_string())?;
     if !warnings.is_empty() {
@@ -110,5 +126,5 @@ pub(crate) fn execute_dataset_package_methods_training(
             .map_err(|error| error.to_string())?;
         outcome.validate().map_err(|error| error.to_string())?;
     }
-    Ok(outcome)
+    Ok((outcome, ranked))
 }

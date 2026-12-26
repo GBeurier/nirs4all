@@ -267,3 +267,58 @@ fn a_target_step_that_cannot_be_inverted_or_learned_is_refused() {
     )
     .unwrap();
 }
+
+/// The points are written, so the classes are the same in every fold.
+#[test]
+fn a_cut_target_gives_the_run_of_its_classes() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = shifted(None);
+    let mut y = everything().into_iter().map(|row| far(row, None));
+    let mut sorted = y.clone().collect::<Vec<_>>();
+    sorted.sort_by(f64::total_cmp);
+    // A value on a point belongs to the interval above it.
+    let edges = [sorted[ROWS / 3], sorted[2 * ROWS / 3]];
+    let mut classes = data.clone();
+    let numbers = y.by_ref();
+    let numbers = numbers.map(|y| edges.iter().filter(|edge| y >= **edge).count() as f64);
+    classes["dataset"]["y"]["values"] = json!(numbers.collect::<Vec<_>>());
+    classes["dataset"]["task_type"] = json!("classification");
+
+    let cut = |params| {
+        let class = "n4m:preprocessing.resampling.range_discretizer";
+        json!({"y_processing": {"class": class, "params": params}})
+    };
+    let model = json!({"model": {"class": "n4m:models.classification.pls_lda"}});
+    let steps = json!([{"class": NORMALIZE}, cut(json!({"edges": edges})), model]);
+    let record = run(steps.clone(), &data).unwrap();
+    let by_hand = run(json!([{"class": NORMALIZE}, model]), &classes).unwrap();
+    assert_eq!(oof(&record), oof(&by_hand));
+    let predicted = predict_rows(&record, &NEW);
+    assert_eq!(predicted, predict_rows(&by_hand, &NEW));
+    assert!(predicted
+        .values()
+        .all(|class| [0.0, 1.0, 2.0].contains(class)));
+    // The stored recipe cuts a new dataset of numbers.
+    assert_eq!(record["config"]["pipeline"]["dsl"], steps);
+
+    let refused = |steps: Value, data: &Value| run(steps, data).unwrap_err();
+    let learned = json!({"y_processing": NORMALIZE});
+    let error = refused(json!([learned, model]), &data);
+    assert!(
+        error.contains("cut the target at points that you write"),
+        "{error}"
+    );
+    let ridge = json!({"model": {"class": RIDGE}});
+    let cut = cut(json!({"edges": edges}));
+    let error = refused(json!([ridge, cut, model]), &data);
+    assert!(
+        error.contains("one pipeline for each of the two tasks"),
+        "{error}"
+    );
+    let error = refused(json!([cut, learned, model]), &data);
+    assert!(error.contains("remove that step"), "{error}");
+    let error = refused(json!([cut, model]), &classes);
+    assert!(error.contains("already has classes"), "{error}");
+}

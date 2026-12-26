@@ -90,6 +90,84 @@ fn close_oof(left: &Value, right: &Value) {
     }
 }
 
+/// The intervals come from the training rows of each fit, and all of them reach one size.
+#[test]
+fn a_numeric_target_is_balanced_by_intervals() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let targets = [0.0, 0.2, 0.3, 0.9, 1.1, 1.4, 1.5, 2.0, 2.2, 5.0, 5.0, 9.0];
+    let mut data = data();
+    let shape = data["dataset"]["y"]["shape"].as_array().unwrap().len();
+    data["dataset"]["y"]["values"] = targets
+        .iter()
+        .map(|y| if shape == 1 { json!(y) } else { json!([y]) })
+        .collect();
+    let ids = serde_json::from_value::<Vec<String>>(data["dataset"]["sample_ids"].clone());
+    let ids = ids.unwrap();
+    // Upper edges of the intervals but the last one, and the interval of a value.
+    let edges = |own: &[f64], quantile: bool| {
+        let mut own = own.to_vec();
+        own.sort_by(f64::total_cmp);
+        let at = |part: f64| {
+            let place = part * (own.len() - 1) as f64;
+            let low = own[place.floor() as usize];
+            let high = own[place.ceil() as usize];
+            low + (high - low) * place.fract()
+        };
+        let wide = |part: f64| own[0] + (own[own.len() - 1] - own[0]) * part;
+        [1.0 / 3.0, 2.0 / 3.0].map(|part| if quantile { at(part) } else { wide(part) })
+    };
+    for (strategy, balancing) in [
+        ("equal_width", "sample"),
+        ("equal_width", "value"),
+        ("quantile", "sample"),
+    ] {
+        let options = json!({"balance": "y", "target_size": 9, "bins": 3,
+            "binning_strategy": strategy, "bin_balancing": balancing});
+        let record = run(json!([copies(options), ridge()]), &data).unwrap();
+        let (steps, _) = made(&record);
+        for (fold, rows) in training(&record) {
+            let row = |id: &String| ids.iter().position(|one| one == id).unwrap();
+            let own = rows.iter().map(|id| targets[row(id)]).collect::<Vec<_>>();
+            let edges = edges(&own, strategy == "quantile");
+            let interval = |y: f64| edges.iter().filter(|edge| **edge <= y).count();
+            let mut sizes = BTreeMap::<usize, usize>::new();
+            let mut shares = BTreeMap::<(usize, String), usize>::new();
+            for id in &rows {
+                let y = targets[row(id)];
+                *sizes.entry(interval(y)).or_default() += 1;
+                let name = if balancing == "value" {
+                    y.to_string()
+                } else {
+                    id.clone()
+                };
+                shares.entry((interval(y), name)).or_default();
+            }
+            for id in &steps[&fold][0] {
+                assert!(rows.contains(id), "{fold}: {id}");
+                let y = targets[row(id)];
+                *sizes.get_mut(&interval(y)).unwrap() += 1;
+                let name = if balancing == "value" {
+                    y.to_string()
+                } else {
+                    id.clone()
+                };
+                *shares.get_mut(&(interval(y), name)).unwrap() += 1;
+            }
+            assert!(
+                sizes.values().all(|size| *size == 9),
+                "{fold} {strategy}: {sizes:?}"
+            );
+            for interval in sizes.keys() {
+                let own = shares.iter().filter(|((own, _), _)| own == interval);
+                let own = own.map(|(_, copies)| *copies).collect::<Vec<_>>();
+                assert!(own.iter().max().unwrap() - own.iter().min().unwrap() <= 1);
+            }
+        }
+    }
+}
+
 /// With declared folds, groups, units and test rows, each fit copies its own rows only.
 #[test]
 fn no_copy_comes_from_a_row_outside_the_fit() {
@@ -418,14 +496,16 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
         (json!({"count": 0}), "`count: 0` adds no row"),
         (json!({"max_factor": 2}), "`max_factor` has no effect without `balance`"),
         (json!({"balance": "site", "count": 3}), "`count: 3` has no effect with `balance`"),
+        (json!({"balance": "site", "bins": 3}), "the intervals of the target have no effect with `balance: site`"),
+        (json!({"bins": 3}), "the intervals of the target have no effect without `balance: y`"),
     ] {
         let mut data = classes();
         data["dataset"]["task_type"] = json!("regression");
         let record = run(json!([copies(options), ridge()]), &data).unwrap();
         assert_eq!(warnings(&record), [format!("{text}{effect}")]);
     }
-    let none = run(json!([copies(json!({"count": 0})), ridge()]), &data).unwrap();
     let plain = run(json!([ridge()]), &data).unwrap();
+    let none = run(json!([copies(json!({"count": 0})), ridge()]), &data).unwrap();
     assert_eq!((oof(&none), predict(&none)), (oof(&plain), predict(&plain)));
 
     let with_mixup = json!({"sample_augmentation": {"transformers": [NOISE, MIXUP]}});
@@ -440,10 +520,29 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
     for (dsl, data, detail) in [
         (json!([with_mixup, ridge()]), &data, mixes),
         (json!([balanced_mixup, lda()]), &classes(), mixes),
-        (json!([copies(json!({"balance": "y"})), ridge()]), &data, "`balance: y` needs one target column with classes; this task is a regression. Balance by a metadata column, or use `count`"),
-        (json!([copies(json!({"balance": "site"})), ridge()]), &data, "`balance: site` needs this metadata column, with one text for each row"),
-        (site, &incomplete, "`balance: site` needs this metadata column, with one text for each row"),
-        (branch(json!({"by_metadata": "site", "steps": [{"class": SCALE}]}), lda()), &classes(), through),
+        (
+            json!([copies(json!({"balance": "site"})), ridge()]),
+            &data,
+            "`balance: site` needs this metadata column, with one text for each row",
+        ),
+        (
+            site,
+            &incomplete,
+            "`balance: site` needs this metadata column, with one text for each row",
+        ),
+        (
+            branch(json!([[{"class": SNV}], [{"class": SCALE}]]), ridge()),
+            &data,
+            through,
+        ),
+        (
+            branch(
+                json!({"by_metadata": "site", "steps": [{"class": SCALE}]}),
+                lda(),
+            ),
+            &classes(),
+            through,
+        ),
     ] {
         assert_eq!(run(dsl, data).unwrap_err(), format!("{text}{detail}"));
     }

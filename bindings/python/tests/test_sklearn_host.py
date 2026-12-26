@@ -14,9 +14,19 @@ from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import GroupKFold, KFold
-from sklearn.pipeline import make_pipeline
+from sklearn.model_selection import (
+    GroupKFold,
+    GroupShuffleSplit,
+    KFold,
+    LeaveOneOut,
+    RepeatedKFold,
+    ShuffleSplit,
+    StratifiedKFold,
+    TimeSeriesSplit,
+)
+from sklearn.pipeline import FeatureUnion, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
@@ -181,3 +191,141 @@ def test_a_search_replaces_a_parameter_without_default():
     space = {"engine": "n4m", "n_trials": 3, "seed": 3, "model_params": {"max_depth": {"type": "int", "low": 1, "high": 4}}}
     result = run_pipeline(RECORD, pipeline=[{"model": DecisionTreeRegressor(random_state=1), "finetune_params": space}], host=SklearnHost())
     assert np.isfinite(held_out(result)).all()
+
+
+class Shift(TransformerMixin, BaseEstimator):
+    """Adds one draw to each row."""
+
+    def __init__(self, random_state=None):
+        self.random_state = random_state
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return X + np.random.RandomState(self.random_state).normal(size=(len(X), 1))
+
+
+def test_a_transformer_makes_copies_of_the_training_rows():
+    recipe = [{"sample_augmentation": {"transformers": [Shift()], "count": 2, "random_state": 3}}, Ridge()]
+    first, second = (run_pipeline(RECORD, recipe, host=SklearnHost()) for _ in range(2))
+    np.testing.assert_array_equal(held_out(first), held_out(second))
+    assert not np.allclose(held_out(first), by_hand(Ridge))
+    plain = [{"sample_augmentation": {"transformers": [FunctionTransformer(np.copy)], "count": 2}}, Ridge()]
+    result = run_pipeline(RECORD, plain, host=SklearnHost())
+    copies = by_hand(lambda: Ridge(alpha=1 / 3))
+    # Three equal rows weigh as one row with a third of the penalty.
+    np.testing.assert_allclose(held_out(result), copies, rtol=0, atol=1e-9)
+
+
+class Largest(BaseEstimator):
+    """Marks the rows whose target is above a share of the largest one."""
+
+    def __init__(self, share=0.9):
+        self.share = share
+
+    def fit(self, X, y=None):
+        self.limit_ = self.share * np.max(y)
+        return self
+
+    def get_mask(self, X, y=None):
+        return np.ravel(y) <= self.limit_
+
+
+def test_a_filter_written_in_python_removes_training_rows():
+    result = run_pipeline(RECORD, [{"exclude": Largest()}, Ridge()], host=SklearnHost())
+    folds = [([row for row in train if Y[row] <= 0.9 * Y[train].max()], held) for train, held in FOLDS]
+    assert any(len(kept) < len(train) for (kept, _), (train, _) in zip(folds, FOLDS, strict=True))
+    np.testing.assert_allclose(held_out(result), by_hand(Ridge, folds), rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("splitter", [
+    LeaveOneOut(),
+    RepeatedKFold(n_splits=3, n_repeats=2, random_state=1),
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=1),
+    TimeSeriesSplit(n_splits=3),
+    TimeSeriesSplit(n_splits=2, max_train_size=3, test_size=2),
+])
+def test_a_splitter_that_repeats_or_leaves_out_rows(splitter):
+    record = json.loads(json.dumps(RECORD))
+    record["fold_ids"] = [None] * 14
+    result = run_pipeline(record, [splitter, Ridge()], host=SklearnHost())
+    given = [(sorted(fold["train_sample_ids"]), sorted(fold["validation_sample_ids"])) for fold in result.outcome["effective_plan"]["fold_set"]["folds"]]
+    names = [f"r{row}" for row in range(12)]
+    expected = [(sorted(names[row] for row in train), sorted(names[row] for row in held)) for train, held in splitter.split(X, Y)]
+    assert given == expected
+    absent = 12 - len({row for rows in splitter.split(X, Y) for part in rows for row in part})
+    said = [warning for warning in result.outcome["warnings"] if "in no fold" in warning]
+    assert said == [f"{absent} of 12 training rows are in no fold of the splitter: only the final model learns from them"] * (absent > 0)
+    np.testing.assert_allclose(predicted(result, X), Ridge().fit(X, Y).predict(X), rtol=0, atol=1e-9)
+
+
+def test_n4m_operators_are_written_for_core():
+    roles = pytest.importorskip("n4m.roles")
+    host = SklearnHost()
+    assert host.recipe(roles.SNV()) == {"class": "n4m:preprocessing.scatter.snv", "params": {}}
+    result = run_pipeline(RECORD, [roles.SNV(), Ridge()], host=host)
+    assert "n4m:" in json.dumps(host.recipe([roles.KennardStone(test_size=0.25)]))
+    assert np.isfinite(held_out(result)).all()
+
+
+def without_folds(**metadata):
+    record = json.loads(json.dumps(RECORD))
+    record["fold_ids"] = [None] * 14
+    if metadata:
+        record["dataset"]["metadata"] = {name: list(values) + list(values[:2]) for name, values in metadata.items()}
+    return record
+
+
+def folds_of(result):
+    folds = result.outcome["effective_plan"]["fold_set"]["folds"]
+    return [([int(name[1:]) for name in fold["train_sample_ids"]], [int(name[1:]) for name in fold["validation_sample_ids"]]) for fold in folds]
+
+
+@pytest.mark.parametrize("splitter", [KFold(3), KFold(3, shuffle=True, random_state=2), GroupKFold(3), GroupShuffleSplit(3, test_size=0.3, random_state=2)])
+def test_no_splitter_separates_the_groups_of_a_column(splitter):
+    batch = np.array([row % 6 for row in range(12)])
+    record = without_folds(batch=[f"lot {label}" for label in batch])
+    result = run_pipeline(record, [{"split": splitter, "group_by": "batch"}, Ridge()], host=SklearnHost())
+    folds = folds_of(result)
+    assert len(folds) == 3
+    for train, held in folds:
+        assert not set(batch[train]) & set(batch[held])
+    if isinstance(splitter, KFold):
+        # The splitter of rows receives one row for each group.
+        parts = [set(held) for _, held in splitter.split(np.zeros((6, 1)))]
+        assert [set(batch[held]) for _, held in folds] == parts
+
+
+def test_a_stratified_splitter_reads_the_classes():
+    record = json.loads(json.dumps(CLASSES))
+    record["fold_ids"] = [None] * 14
+    y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]
+    splitter = StratifiedKFold(2, shuffle=True, random_state=4)
+    result = run_pipeline(record, [splitter, RandomForestClassifier(n_estimators=5, random_state=1)], host=SklearnHost())
+    assert [(sorted(train), sorted(held)) for train, held in folds_of(result)] == [(list(train), list(held)) for train, held in splitter.split(X, y)]
+
+
+def test_a_selector_learns_from_the_target_of_the_training_rows():
+    steps = [{"feature_selection": SelectKBest(f_regression, k=1)}, Ridge()]
+    result = run_pipeline(RECORD, steps, host=SklearnHost())
+    expected = by_hand(lambda: make_pipeline(SelectKBest(f_regression, k=1), Ridge()))
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+
+
+def test_host_transformers_join_their_columns():
+    joined = lambda: make_pipeline(FeatureUnion([("scale", StandardScaler()), ("pca", PCA(2))]), Ridge())
+    result = run_pipeline(RECORD, [{"concat_transform": [StandardScaler(), PCA(2)]}, Ridge()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(joined), rtol=0, atol=1e-9)
+
+
+def test_the_best_pipelines_are_refitted():
+    recipe = [{"_range_": [1, 3, 1], "param": "n_components", "model": PLSRegression}]
+    of = lambda refit: run_pipeline(RECORD, {"schema": "dag-ml.pipeline-dsl.v1", "dsl": recipe, "refit": refit}, host=SklearnHost())
+    scores = {n: np.sqrt(np.mean((by_hand(lambda n=n: PLSRegression(n)) - Y) ** 2)) for n in (1, 2, 3)}
+    best = sorted(scores, key=scores.get)[:2]
+    found = of({"top_k": 2}).refits
+    assert len(found) == 2
+    for n, model in zip(best, found, strict=True):
+        np.testing.assert_allclose(predicted(model, X), np.ravel(PLSRegression(n).fit(X, Y).predict(X)), rtol=0, atol=1e-9)
+    assert of(False).refits == []
