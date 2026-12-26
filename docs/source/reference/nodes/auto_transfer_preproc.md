@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as workspace:
 | --- | --- | --- |
 | `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator such as `{"_or_": [...], "pick": 2}` |
 | `depth`, `keep` | 1, 5 | `depth: 2` also compares chains of two of the `keep` best candidates |
-| `top_k` | 1 | How many chains go to the recipe. With 2 or more, the cross-validation compares them |
+| `top_k` | 3 | How many chains go to the recipe. The cross-validation compares them. With 1, the best chain runs alone |
 | `merge` | `false` | Give the `top_k` chains side by side to one model, in place of comparing them |
 | `n_components` | 10 | The principal components of the measures |
 | `weights` | `centroid` 0.4, `covariance` 0.3, `spread` 0.2, `evr` 0.1 | The part of each measure in the rank |
@@ -98,9 +98,10 @@ No step at all is always one of the candidates.
    part of the variance that the first components keep.
 3. The rank compares these measures with those of the raw spectra.
 
-The choice is made once, before the folds. It sees the spectra of every training row, so the
-cross-validation score does not include the uncertainty of the choice. To let the folds decide with
-the targets, use `top_k`: they then compare the best chains with their prediction errors.
+This ranking is made once, before the folds. It sees the spectra of every training row, so the
+cross-validation score does not include its uncertainty. The folds then compare the three best
+chains (`top_k`) with their prediction errors: the measures never see the target, and can prefer
+steps that remove what it needs.
 
 The model keeps the chosen steps. A prediction or a retraining on new rows does not choose again.
 The measures and the rank of each chain are in the results of the run, under `transfer_choice`.

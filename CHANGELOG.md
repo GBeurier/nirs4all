@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the folds, and reads no target. Its options are `preprocessing_spec`, `depth`, `keep`,
   `top_k`, `merge`, `n_components` and `weights`. `preset`, `source_partition`,
   `target_partition`, `apply_recommendation`, `use_augmentation` and the stages are removed.
-  To compare chains with the targets, use `top_k`: the folds of the recipe compare them.
+  The folds of the recipe compare the three best chains (`top_k`), with the targets. 1.10 took
+  the first one alone: write `top_k: 1` for that.
 - `nirs4all.analysis` is removed. The command `nirs4all transfer-choice` compares the
   candidates without a run.
 
