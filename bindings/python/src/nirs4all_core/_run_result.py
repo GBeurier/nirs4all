@@ -157,8 +157,8 @@ class Predictions:
         return self._ask("report", naming=naming)
 
     def models(self) -> list[dict[str, Any]]:
-        """For each `model_name`: `cv_entry`, its best row in cross-validation, `final_entry`, its
-        refitted row when `best` is this model, their scores and their `metric`."""
+        """For each `model_name`: `cv_entry`, its best row in cross-validation, `final_entry`, the
+        row of its final model when it has one, their scores and their `metric`."""
         entries = self._answers("models")
         return [{**entry, **{name: entry[name] and self._row(entry[name]) for name in ("cv_entry", "final_entry")}} for entry in entries]
 
@@ -183,8 +183,9 @@ class Predictions:
         return pd.DataFrame(self.to_dicts(load_arrays=False))
 
     def get_unique_values(self, field: str) -> list[Any]:
-        """The values of a row field, in the order of the runs."""
-        return list(dict.fromkeys(row[field] for results in self._results for row in results["predictions"]))
+        """The values of a row field, in the order of the runs. A row without a value gives none."""
+        values = (row[field] for row in self.filter_predictions(load_arrays=False))
+        return list(dict.fromkeys(value for value in values if value is not None))
 
     def get_datasets(self) -> list[str]:
         return self.get_unique_values("dataset")
@@ -439,9 +440,14 @@ class RunResult:
                 output = outcome["outputs"][0]["binding"]["node_id"]
                 if (outcome["selected_variant_id"], output) == (row["variant_id"], wanted):
                     return model
+            if manifest["run"]["models"].get(row["model_id"], {}).get("feeds_model"):
+                raise ValueError(
+                    f"`{row['model_name']}` of this row is a part of the model that reads its predictions, which is the one to use. "
+                    f"To have `{row['model_name']}` alone, run a recipe that ends with it."
+                )
         raise ValueError(
-            f"`{row['model_name']}` of this row has no final model of its own. A run refits its best pipeline, "
-            "and several with `refit={'top_k': 3}`."
+            f"`{row['model_name']}` of this row has no final model of its own. A run refits the best variant of each model, "
+            "and more of them with `refit={'top_k': 3}`."
         )
 
     def export(self, path: str | Path, source: Mapping[str, Any] | None = None) -> Path:

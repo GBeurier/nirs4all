@@ -1329,7 +1329,9 @@ fn fit_dsl_fields(
     let top_k = input.pipeline.refit.top_k();
     let (mut training, others) =
         execute_ranked_training(&provider, library, run_id, &request, top_k)?;
-    let ranks = others.iter().map(|member| member.request.options.selection.requested_rank);
+    let ranks = others
+        .iter()
+        .map(|member| member.request.options.selection.requested_rank);
     let ranks = Vec::from_iter(ranks.flatten());
     let others = Vec::from_iter(others.into_iter().map(|member| member.outcome));
     if let Some(search) = search {

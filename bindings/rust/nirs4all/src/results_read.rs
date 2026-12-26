@@ -327,7 +327,7 @@ fn best(
 }
 
 /// One answer for each model name: `cv_entry`, its best row in cross-validation, and
-/// `final_entry`, the refitted model of `best` when it is this one, with their scores.
+/// `final_entry`, its final model when the run made one, with their scores.
 fn models(views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
     let last = best(views, Filters::default(), None)?["final"].take();
     let ranking = json!({"n": 1, "group_by": ["model_name"], "arrays": true});
@@ -336,12 +336,14 @@ fn models(views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
     if rows.is_empty() && !last.is_null() {
         rows.push(last.clone());
     }
-    let same = |row: &Value| {
-        let mut names = ["run_id", "variant_id", "model_id"].iter();
-        names.all(|name| row[name] == last[name])
-    };
+    let names = ["run_id", "variant_id", "model_id"];
+    let ranking = json!({"n": 1, "scope": "refit", "group_by": names, "arrays": true});
+    let ranking = Ranking::deserialize(ranking).map_err(|e| e.to_string())?;
+    let mut finals = top(views, &ranking)?;
+    finals.push(last);
     let shown = rows.into_iter().map(|row| {
-        let refitted = if same(&row) { &last } else { &Value::Null };
+        let same = |last: &&Value| names.iter().all(|name| row[*name] == last[*name]);
+        let refitted = finals.iter().find(same).unwrap_or(&Value::Null);
         json!({
             "model_name": row["model_name"], "metric": row["metric"],
             "cv_score": row["val_score"], "final_score": refitted["test_score"],
