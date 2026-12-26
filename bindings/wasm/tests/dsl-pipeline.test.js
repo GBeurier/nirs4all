@@ -19,7 +19,11 @@ async function sameModel({ train, load, predict }) {
   const written = await train(recipe), model = await train(dsl);
   // Core adds the defaults of the other keys.
   assert.deepEqual(model.config.pipeline.dsl, dsl.dsl);
-  assert.equal(model.outcome.score_set.reports.length, written.outcome.score_set.reports.length);
+  // A DSL recipe also scores the rows of the partition `test`: in each fold, in their two means
+  // and in the final model. `steps` with `candidates` leaves these rows out, and says so.
+  const reports = (run, test) => run.outcome.score_set.reports.filter(({ partition }) => (partition === 'test') === test).length;
+  assert.equal(reports(model, false), reports(written, false));
+  assert.deepEqual([reports(model, true), reports(written, true)], [5, 0]);
   const expected = values(await predict(written));
   assert.deepEqual(values(await predict(model)), expected);
   const text = await load.text(model);
