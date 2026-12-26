@@ -14,7 +14,8 @@
   run; no fit and no selection reads them. `read_results` answers three requests, also
   from the command line and every binding with `results-read`: `query` with filters, `top`
   (by the validation score unless the request names another partition) and `report`, the
-  rows of the report table. In Python, `RunResult` names them.
+  rows of the report table, with the title of each score in `names` (RMSECV, RMSEP, or the
+  words of machine learning with `naming: ml`). In Python, `RunResult` names them.
 - A recipe run records its random state in the signed plan of its model and in `results`:
   the seed, who set it (`user` or `core`) and the seed of each step. When the recipe gives
   none, Core sets one and a notice says so.

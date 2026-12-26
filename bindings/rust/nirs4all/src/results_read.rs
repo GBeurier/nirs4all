@@ -80,7 +80,21 @@ enum Request {
         arrays: bool,
     },
     Top(Ranking),
-    Report {},
+    Report {
+        #[serde(default)]
+        naming: Naming,
+    },
+}
+
+/// The words of the report table.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Naming {
+    /// RMSECV, RMSEP and the other words of chemometrics.
+    #[default]
+    Nirs,
+    /// The words of machine learning.
+    Ml,
 }
 
 /// The best rows. A ranking reads the validation scores; the test scores only when
@@ -143,7 +157,7 @@ pub fn read_results(results: &Value, request: &Value) -> Result<Vec<Value>, Stri
             rows.map(|row| shown(&view, row, arrays)).collect()
         }
         Request::Top(ranking) => top(&view, &ranking),
-        Request::Report {} => report(&view),
+        Request::Report { naming } => report(&view, naming),
     }
 }
 
@@ -284,8 +298,9 @@ fn top(view: &NativeResultsView, ranking: &Ranking) -> Result<Vec<Value>, String
 }
 
 /// The rows of the report table: one for each model, the best CV score first, with the
-/// partitions of the refitted model and the statistics of their true values.
-fn report(view: &NativeResultsView) -> Result<Vec<Value>, String> {
+/// partitions of the refitted model and the statistics of their true values. `names` has the
+/// title of each score.
+fn report(view: &NativeResultsView, naming: Naming) -> Result<Vec<Value>, String> {
     let summaries = view.linked_score_summaries().map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
     for summary in summaries {
@@ -316,6 +331,7 @@ fn report(view: &NativeResultsView) -> Result<Vec<Value>, String> {
             "cv_fold_mean": mean.and_then(|scores| scores.get(&summary.metric)),
             "test_score": score(REFIT), "test_average": score("avg"),
             "test_weighted_average": score("w_avg"),
+            "names": names(naming, &summary.metric),
             "partitions": partitions.collect::<Vec<_>>(),
         }));
     }
@@ -325,6 +341,41 @@ fn report(view: &NativeResultsView) -> Result<Vec<Value>, String> {
     let score = |row: &Value| row["cv_score"].as_f64();
     rows.sort_by(|left, right| compare(ascending, score(left), score(right)));
     Ok(rows)
+}
+
+/// The title of each score of a report row.
+fn names(naming: Naming, metric: &str) -> Value {
+    let label = |prefix: &str| format!("{prefix}_{}", metric_name(metric));
+    match naming {
+        Naming::Nirs if metric == "rmse" => json!({
+            "cv_score": "RMSECV", "cv_fold_mean": "MF_Val", "test_score": "RMSEP",
+            "test_average": "Ens_Test", "test_weighted_average": "W_Ens_Test",
+        }),
+        Naming::Nirs => json!({
+            "cv_score": label("CV"), "cv_fold_mean": label("MF_Val"), "test_score": label("Test"),
+            "test_average": label("Ens_Test"), "test_weighted_average": label("W_Ens_Test"),
+        }),
+        Naming::Ml => json!({
+            "cv_score": "CV_Score", "cv_fold_mean": "MF_CV", "test_score": "Test_Score",
+            "test_average": "Ens_Test_Score", "test_weighted_average": "W_Ens_Test_Score",
+        }),
+    }
+}
+
+/// `balanced_accuracy` is `BalAcc` and `f1_macro` is `F1Macro`.
+fn metric_name(metric: &str) -> String {
+    match metric {
+        "balanced_accuracy" => "BalAcc".into(),
+        "roc_auc" => "ROC_AUC".into(),
+        "mse" | "mae" | "r2" | "sep" | "rpd" => metric.to_uppercase(),
+        _ => {
+            let words = metric.split('_').map(|word| {
+                let (first, rest) = word.split_at(word.chars().next().map_or(0, char::len_utf8));
+                first.to_uppercase() + rest
+            });
+            words.collect()
+        }
+    }
 }
 
 /// Description of the observed true values. `sd` is the population value.

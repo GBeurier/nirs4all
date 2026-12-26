@@ -168,6 +168,22 @@ fn a_classifier_shows_its_classes_and_probabilities() {
 }
 
 #[test]
+fn the_report_names_its_scores_for_two_audiences() {
+    let title = |naming, metric, field: &str| names(naming, metric)[field].clone();
+    for (naming, metric, cv, test) in [
+        (Naming::Nirs, "rmse", "RMSECV", "RMSEP"),
+        (Naming::Nirs, "r2", "CV_R2", "Test_R2"),
+        (Naming::Nirs, "balanced_accuracy", "CV_BalAcc", "Test_BalAcc"),
+        (Naming::Nirs, "log_loss", "CV_LogLoss", "Test_LogLoss"),
+        (Naming::Ml, "rmse", "CV_Score", "Test_Score"),
+        (Naming::Ml, "balanced_accuracy", "CV_Score", "Test_Score"),
+    ] {
+        assert_eq!(title(naming, metric, "cv_score"), cv);
+        assert_eq!(title(naming, metric, "test_score"), test);
+    }
+}
+
+#[test]
 fn the_report_table_has_the_statistics_of_the_rows() {
     if !crate::methods::test_runtime::available() {
         return;
@@ -178,6 +194,7 @@ fn the_report_table_has_the_statistics_of_the_rows() {
     let table = ask(&results, json!({"name": "report"})).unwrap();
     assert_eq!(table.len(), 2);
     let best = &table[0];
+    assert_eq!(best["names"]["test_score"], "RMSEP");
     assert_eq!(
         (&best["refit"], &table[1]["refit"]),
         (&json!(true), &json!(false))
