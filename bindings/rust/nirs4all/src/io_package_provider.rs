@@ -252,22 +252,48 @@ impl DatasetPackageMethodsProvider {
         training_scope: bool,
         supplied: Option<MethodsDatasetOperands>,
     ) -> Result<Self, String> {
-        Self::for_operation(
+        let provider = PackageProvider::from_package_source;
+        let classification = Some(classification);
+        Self::build(
             package,
             source_id,
-            Some(classification),
+            classification,
             training_scope,
             supplied,
+            provider,
         )
     }
 
-    /// Data-only operations accept either IO task and may omit the target block.
+    /// A package that this call has just made from its IO record. Data-only operations
+    /// accept either IO task and may omit the target block.
     pub(crate) fn for_operation(
         package: &DatasetPackage,
         source_id: &str,
         model_classification: Option<bool>,
         training_scope: bool,
         supplied: Option<MethodsDatasetOperands>,
+    ) -> Result<Self, String> {
+        let provider = PackageProvider::from_built_source;
+        Self::build(
+            package,
+            source_id,
+            model_classification,
+            training_scope,
+            supplied,
+            provider,
+        )
+    }
+
+    fn build(
+        package: &DatasetPackage,
+        source_id: &str,
+        model_classification: Option<bool>,
+        training_scope: bool,
+        supplied: Option<MethodsDatasetOperands>,
+        provider: fn(
+            &DatasetPackage,
+            &str,
+        ) -> Result<PackageProvider, nirs4all_io_core::spec::SpecError>,
     ) -> Result<Self, String> {
         let classification = model_classification.unwrap_or(package.task_type == "classification");
         if package.task_type
@@ -282,8 +308,7 @@ impl DatasetPackageMethodsProvider {
                 package.task_type
             ));
         }
-        let provider = PackageProvider::from_package_source(package, source_id)
-            .map_err(|error| error.to_string())?;
+        let provider = provider(package, source_id).map_err(|error| error.to_string())?;
         if model_classification.is_some()
             && (provider.target_names().is_empty() || provider.target_ids().is_empty())
         {
@@ -584,6 +609,8 @@ impl DatasetPackageMethodsProvider {
             let fingerprint = self.relations.fingerprint().map_err(|e| e.to_string())?;
             self.external_envelope.relation_fingerprint = Some(fingerprint);
             self.external_envelope.coordinator_relations = Some(self.relations.clone());
+            let checked = self.external_envelope.validate();
+            checked.map_err(|e| e.to_string())?;
             self.warnings.push(format!("{left_out} of {declared} training rows are in no fold, so the final model does not learn from them either"));
             self.warnings.sort();
         }
@@ -729,8 +756,9 @@ impl DatasetPackageMethodsProvider {
     }
 
     fn validate_binding(&self, binding: &DataBinding) -> Result<(), String> {
+        // The envelope is validated where it is built or changed, never here.
         binding
-            .validate_envelope(&self.external_envelope)
+            .validate_against(&self.external_envelope)
             .map_err(|error| error.to_string())?;
         if binding.feature_set_id() != self.provider.feature_set_id()
             || binding.source_ids.as_slice() != [self.source_id.as_str()]

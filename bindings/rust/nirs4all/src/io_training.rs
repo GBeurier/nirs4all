@@ -432,6 +432,7 @@ mod tests {
             ..Default::default()
         };
         let mut assembled = AssembledDataset {
+            findings: Default::default(),
             name: "data002-multi-source".into(),
             task_type: "regression".into(),
             signal_type: "absorbance".into(),
