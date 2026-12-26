@@ -386,7 +386,7 @@ class TestFlushAndQueryStore:
 class TestPredictionsFromWorkspacePath:
     """Test Predictions(db_path=workspace_dir)."""
 
-    @pytest.mark.parametrize("operation", ["directory", "metadata", "stats", "cli", "merge"])
+    @pytest.mark.parametrize("operation", ["directory", "metadata", "stats", "merge"])
     def test_reads_leave_pending_workspace_maintenance_to_writers(self, native_project, tmp_path, capsys, operation):
         """Neither inspection nor reading a merge source may reconcile the store."""
         x, y, original = _publish(native_project, Ridge())
@@ -405,14 +405,6 @@ class TestPredictionsFromWorkspacePath:
             assert all(row.get("y_pred") is None or len(row["y_pred"]) == 0 for row in rows)
         elif operation == "stats":
             assert Predictions.from_workspace(root).store_stats()["tables"]["predictions"] == len(original)
-        elif operation == "cli":
-            from argparse import Namespace
-
-            from nirs4all.cli.commands.workspace import workspace_robustness_evidence
-
-            args = Namespace(workspace=root, dataset="wheat", id=None, ready_only=False, limit=None, json=True)
-            workspace_robustness_evidence(args)
-            assert json.loads(capsys.readouterr().out)["count"] == len(original)
         else:
             report = Predictions.merge_stores([root], tmp_path / "merged")
             assert not report.errors

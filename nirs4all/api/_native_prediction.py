@@ -317,25 +317,17 @@ def standalone_records(store: WorkspaceStore, dataset_name: str | None = None) -
     ]
 
 
-def native_prediction_records(
-    workspace_path: str | Path, dataset_name: str | None = None, *, prediction_id: str | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return standalone records and SDK evaluations from a single revision.
+def load_native_predictions(workspace_path: str | Path, dataset_name: str | None = None) -> list[PredictResult]:
+    """Load point-bearing standalone predictions followed by evaluations, from a single revision.
 
-    Preserve score-only rows for diagnostics. A dataset filter selects only
-    records with an SDK dataset label.
+    A dataset filter selects only records with an SDK dataset label.
     """
     from nirs4all.workspace.store import WorkspaceStore
 
     with WorkspaceStore.open_readonly(workspace_path) as store:
         removed = store._removed_predictions()
-        filters = {"prediction_id": prediction_id} if prediction_id is not None else {}
-        receipt = native_workspace(workspace_path, "read_predictions", read_only=True, **filters, **store.snapshot())
-        if prediction_id is None:
-            rows = list(store.iter_prediction_records(dataset_name=dataset_name, measurements_only=False, include_inputs=True))
-        else:
-            selected = store.get_prediction(prediction_id, load_arrays=True, include_inputs=True)
-            rows = [selected] if selected is not None and selected["chain_id"] is not None and (dataset_name is None or selected["dataset_name"] == dataset_name) else []
+        receipt = native_workspace(workspace_path, "read_predictions", read_only=True, **store.snapshot())
+        rows = list(store.iter_prediction_records(dataset_name=dataset_name, measurements_only=False, include_inputs=True))
     # A same-run prediction has both a typed Core block and an SDK
     # descriptor. Present it once, using the descriptor when available.
     linked = {row["prediction_id"] for row in rows if row["partition"] == "prediction"}
@@ -345,12 +337,6 @@ def native_prediction_records(
         and not ("experiment_output" in record and record["prediction_id"] in linked)
         and (dataset_name is None or (_sdk_payload(record) or {}).get("dataset_name") == dataset_name)
     ]
-    return standalone, rows
-
-
-def load_native_predictions(workspace_path: str | Path, dataset_name: str | None = None) -> list[PredictResult]:
-    """Load point-bearing standalone predictions followed by evaluations."""
-    standalone, rows = native_prediction_records(workspace_path, dataset_name)
     return [_to_predict_result(record) for record in standalone] + [_evaluation_result(row) for row in rows if row["n_samples"]]
 
 

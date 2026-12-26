@@ -48,8 +48,8 @@ with nirs4all.run(pipeline, dataset, workspace_path="workspace", verbose=1) as r
 Validate the two files from the same directory.
 
 ```bash
-nirs4all config validate examples/configs/pipelines/simple_pls.yaml
-nirs4all config validate examples/configs/datasets/regression_basic.yaml
+nirs4all recipe-check --input examples/configs/pipelines/simple_pls.yaml
+nirs4all dataset-check --input examples/configs/datasets/regression_basic.yaml
 ```
 
 ## Key Reference

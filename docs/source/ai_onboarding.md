@@ -11,7 +11,7 @@ This guide is intentionally narrow. It covers:
 - how to expand them with generators,
 - how to run them,
 - how to inspect/export results,
-- how to chart them with `PredictionAnalyzer`.
+- how to chart them with `chart` and `PredictionAnalyzer`.
 
 It does **not** cover SHAP, retraining, session internals, or architecture.
 
@@ -27,7 +27,7 @@ Use this as the default pattern:
 import nirs4all
 from n4m import roles
 from n4m.roles import FirstDerivative
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
@@ -48,14 +48,8 @@ print(result.best["model_name"])
 print(result.best_rmse)
 print(result.best_r2)
 
-analyzer = PredictionAnalyzer(result.predictions)
-analyzer.plot_top_k(k=5, rank_metric="rmse")
-analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="preprocessings",
-    rank_metric="rmse",
-    display_metric="rmse",
-)
+chart("top_models", result, k=5).save("top_models.svg")
+chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
 
 result.export("exports/best_model.n4a")
 ```
@@ -450,141 +444,67 @@ predict_df.to_csv("exports/new_predictions.csv", index=False)
 
 ---
 
-## 7. Charts With `PredictionAnalyzer`
+## 7. Charts
 
-Use `PredictionAnalyzer` on `result.predictions`.
-
-```python
-from nirs4all.visualization.predictions import PredictionAnalyzer
-
-analyzer = PredictionAnalyzer(result.predictions)
-```
-
-To save figures automatically:
+`chart(name, result, **options)` draws a run. Core computes the numbers.
 
 ```python
-analyzer = PredictionAnalyzer(
-    result.predictions,
-    save=True,
-    output_dir="exports/figures",
-)
+from nirs4all.visualization import chart
+
+chart("top_models", result, k=5).save("exports/top_models.svg")   # .svg or .png
+chart("score_heatmap", result, x="model", y="steps").save("exports/heatmap.svg")
+figure = chart("score_distribution", result, scope="cv").figure()  # matplotlib
 ```
 
-Saved files are PNGs named like:
+### 7.1 Chart names
 
-```text
-<dataset>_<chart_type>_<counter>.png
-```
-
-### 7.1 Main chart methods
-
-| Method | Use it for | Typical args |
+| Name | Use it for | Typical options |
 |-------|-------------|--------------|
-| `plot_top_k()` | compare the best few regression models | `k`, `rank_metric` |
-| `plot_heatmap()` | compare two categorical dimensions | `x_var`, `y_var`, `rank_metric`, `display_metric` |
-| `plot_candlestick()` | score spread by category | `variable`, `display_metric` |
-| `plot_histogram()` | overall score distribution | `display_metric` |
-| `plot_confusion_matrix()` | top classification models | `k`, `rank_metric` |
-| `branch_summary()` | table summary for branches | `metrics` |
-| `plot_branch_comparison()` | mean branch performance | `display_metric` |
-| `plot_branch_boxplot()` | branch spread | `display_metric` |
-| `plot_branch_heatmap()` | branch by fold or model | `y_var`, `display_metric` |
+| `top_models` | compare the best few regression models | `k`, `metric` |
+| `observed_predicted`, `residuals` | one half of the same picture | `k`, `metric`, `partition` |
+| `score_heatmap` | compare two categorical dimensions | `x`, `y`, `metric`, `aggregate` |
+| `score_distribution` | overall score distribution | `metric`, `scope`, `bins` |
+| `confusion_matrix` | top classification models | `k`, `metric`, `partition` |
+| `spectra`, `targets` | a dataset: `chart("spectra", dataset=dataset)` | `partition` |
 
-### 7.2 Core examples
+`x` and `y` are `dataset`, `model`, `steps`, `config`, `variant`, `fold` or `partition`.
+`scope` is `refit`, `cv`, `average` or `all`.
 
-Top-k regression comparison:
+### 7.2 `PredictionAnalyzer`
 
-```python
-analyzer.plot_top_k(k=5, rank_metric="rmse")
-analyzer.plot_top_k(k=5, rank_metric="r2", rank_partition="val", display_partition="all")
-```
-
-Heatmaps:
+It keeps the charts that Core does not have, as matplotlib figures:
 
 ```python
-analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="preprocessings",
-    rank_metric="rmse",
-    display_metric="rmse",
-)
+from nirs4all.visualization import PredictionAnalyzer
 
-analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="dataset_name",
-    rank_metric="r2",
-    display_metric="r2",
-    display_partition="test",
-)
-```
-
-Candlestick and histogram:
-
-```python
+analyzer = PredictionAnalyzer(result.predictions, save=True, output_dir="exports/figures")
 analyzer.plot_candlestick(variable="model_name", display_metric="rmse")
-analyzer.plot_candlestick(variable="preprocessings", display_metric="r2")
-analyzer.plot_histogram(display_metric="rmse")
-```
 
-Classification confusion matrices:
-
-```python
-analyzer.plot_confusion_matrix(
-    k=4,
-    rank_metric="balanced_accuracy",
-    display_partition="test",
-)
-
-analyzer.plot_confusion_matrix(
-    k=4,
-    rank_metric="balanced_accuracy",
-    display_metric=["balanced_accuracy", "accuracy"],
-)
-```
-
-Branch outputs:
-
-```python
 summary = analyzer.branch_summary(metrics=["rmse", "r2"])
 print(summary.to_string())
-
 analyzer.plot_branch_comparison(display_metric="rmse")
 analyzer.plot_branch_boxplot(display_metric="rmse")
-analyzer.plot_branch_heatmap(y_var="fold_id", display_metric="rmse")
 ```
+
+Saved files are PNGs named like `<dataset>_<chart_type>_<counter>.png`.
 
 ### 7.3 Ranking vs display
 
 The charting rule to remember:
-- rank on validation,
-- display on test.
-
-Example:
-
-```python
-analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="preprocessings",
-    rank_metric="rmse",
-    rank_partition="val",
-    display_metric="r2",
-    display_partition="test",
-)
-```
+- rank on validation (`rank_partition="val"`, the default),
+- display on test (`partition="test"`).
 
 ### 7.4 Aggregation for repeated samples
 
-If several rows belong to the same physical sample, aggregate charts by the repetition column:
+If several rows belong to the same physical sample, join them by the repetition column:
 
 ```python
-analyzer = PredictionAnalyzer(result.predictions, default_aggregate="ID")
-analyzer.plot_top_k(k=5)
-analyzer.plot_heatmap(x_var="model_name", y_var="preprocessings")
-analyzer.plot_top_k(k=5, aggregate="ID")
+chart("top_models", result, by_repetition=True)   # The repetition column of the dataset
+chart("top_models", result, by_repetition="ID")
 analyzer.plot_candlestick(variable="model_name", aggregate="ID")
 ```
 
-If `save=False`, chart methods return figure objects, so you can still call `fig.savefig(...)` manually.
+If `save=False`, the methods of `PredictionAnalyzer` return figure objects, so you can still call `fig.savefig(...)` manually.
 
 ---
 
@@ -594,7 +514,7 @@ If `save=False`, chart methods return figure objects, so you can still call `fig
 - Put the CV splitter before the first model you want scored.
 - Use `_or_` for alternatives and `_range_` for simple numeric sweeps.
 - Use `_zip_` when parameters are paired; use `_grid_` only when you truly want the full cartesian product.
-- Use `result.top()` and `PredictionAnalyzer` immediately after a run instead of guessing which pipeline won.
+- Use `result.top()` and `chart` immediately after a run instead of guessing which pipeline won.
 - For regression charts, rank by `rmse` or `r2`. For classification charts, rank by `accuracy` or `balanced_accuracy`.
 - Remember that `result.best` may be a final/refit entry; use `result.cv_best` when you want the pre-refit winner.
 - Export metadata with `result.predictions.to_dataframe()`. Export deployable models with `result.export("file.n4a")`.

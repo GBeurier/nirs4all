@@ -3,7 +3,7 @@
 The SDK publishes supported runs to a native Core project directory.
 `nirs4all.run(..., workspace_path=path)` creates a project at a fresh path
 or appends to an existing project. To initialize one explicitly, use
-`nirs4all workspace init PATH` or Core's `native_workspace(path, "create",
+`nirs4all workspace-create --workspace PATH` or Core's `native_workspace(path, "create",
 project_id=...)`.
 
 Use the workspace ID, revision and run ID together when reading a
@@ -416,16 +416,14 @@ with WorkspaceStore.open_readonly("sensor-project") as store:
     chains = store.query_chain_summaries(run_id=run_id)
 ```
 
-`nirs4all workspace inspect PATH` reports the Core project ID, workspace
-ID and revision. For SDK history records already saved in that project,
-`workspace tuning`, `workspace conformal` and `workspace robustness`
-support `list`, `show` and `export`. Use a saved record ID or result
-fingerprint for `show` and `export`.
+`nirs4all workspace-inspect --workspace PATH` reports the workspace ID, the
+revision and the number of runs, predictions and records. `workspace-records`
+lists the saved tuning, conformal and robustness results, and
+`workspace-record` shows one of them.
 
 ```bash
-nirs4all workspace tuning list --workspace ./trial --json
-nirs4all workspace conformal show RESULT_ID --workspace ./trial --json
-nirs4all workspace conformal export RESULT_ID --workspace ./trial --output ./calibration.json
+nirs4all workspace-records --workspace ./trial --profile nirs4all.python.tuning-result.v1
+nirs4all workspace-record --workspace ./trial --profile nirs4all.python.conformal-result.v1 --record-id RESULT_ID --output ./calibration.json
 ```
 
 These reads use stored results without training or tuning.
@@ -475,17 +473,22 @@ or nonbinary target values, including unexpected classes on held-out rows.
 
 Before upgrading an environment, retain its approved wheel inventory and
 interpreter alongside the original archives. To compare a DAG-ML Python
-multimodal host archive with the current installation, run
+multimodal host archive with the current installation, read its declaration:
 
-```sh
-nirs4all artifacts requirements model.n4a
+```python
+from pathlib import Path
+
+from nirs4all.pipeline.dagml.host_container import open_n4a_source
+from nirs4all.pipeline.dagml.multimodal_contracts import dependency_report
+
+with open_n4a_source(Path("model.n4a")) as source:
+    report = dependency_report(source.require_host().bundle_manifest)
 ```
 
-The JSON report lists the recorded and installed Python versions, compares
+The report lists the recorded and installed Python versions, compares
 their major and minor numbers and checks each declared package version
-exactly. A missing distribution has a null installed version. A successful
-inspection can report `declared_versions_match` as false. Unsupported
-archive profiles fail explicitly. The command reads host metadata without
+exactly. A missing distribution has no installed version. Unsupported
+archive profiles are refused. This reads host metadata without
 deserializing the estimator, installing packages or running prediction.
 
 The declaration covers selected dependencies. It cannot authenticate the

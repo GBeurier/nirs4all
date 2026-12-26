@@ -334,7 +334,6 @@ tests/unit/pipeline/storage/artifacts/test_types.py
 tests/unit/pipeline/storage/artifacts/test_utils.py
 tests/unit/pipeline/storage/test_aggregated_predictions.py::TestDrillDown
 tests/unit/pipeline/storage/test_aggregated_predictions.py::TestViewCreation
-tests/unit/pipeline/storage/test_audit_storage_extra.py::test_artifact_cli_stats_and_cleanup_use_shared_shards
 tests/unit/pipeline/storage/test_audit_storage_extra.py::test_cleanup_protects_all_dataset_manifests_and_store_rows
 tests/unit/pipeline/storage/test_audit_storage_extra.py::test_failed_atomic_artifact_write_preserves_previous_file
 tests/unit/pipeline/storage/test_audit_storage_extra.py::test_invalid_manifest_blocks_destructive_cleanup

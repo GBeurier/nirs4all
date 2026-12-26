@@ -39,7 +39,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Multi-Datasets Example')
@@ -150,26 +150,17 @@ print("\n" + "-" * 60)
 print("Creating Cross-Dataset Visualizations")
 print("-" * 60)
 
+# Heatmaps: models vs datasets
+charts = {metric: chart("score_heatmap", result, x="model", y="dataset", metric=metric) for metric in ("rmse", "r2")}
+for name, drawn in charts.items():
+    if args.plots:
+        drawn.save(f"workspace/figures/U02_datasets_{name}.svg")  # Core draws SVG and PNG
+    if args.show:
+        drawn.figure()  # The same numbers in a matplotlib window
+print("   ✓ Heatmaps: models and datasets (RMSE, R²)")
+
 # Create analyzer with all predictions
 analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
-
-# Heatmap: models vs datasets
-fig1 = analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="dataset_name",
-    rank_metric='rmse',
-    display_metric='rmse',
-)
-print("   ✓ Heatmap: model_name vs dataset_name (RMSE)")
-
-# Heatmap: models vs datasets (R²)
-fig2 = analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="dataset_name",
-    rank_metric='r2',
-    display_metric='r2',
-)
-print("   ✓ Heatmap: model_name vs dataset_name (R²)")
 
 # Candlestick by model (across all datasets)
 fig3 = analyzer.plot_candlestick(
@@ -225,7 +216,7 @@ Multi-Dataset Analysis:
      result.top(n=3, dataset_name='path1')
 
   3. Cross-dataset visualization:
-     analyzer.plot_heatmap(x_var="model_name", y_var="dataset_name")
+     chart("score_heatmap", result, x="model", y="dataset")
 
 Use cases:
   • Compare model generalization across samples

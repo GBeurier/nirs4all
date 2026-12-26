@@ -13,7 +13,6 @@ from sklearn.neighbors import KNeighborsClassifier
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.data.predictions import Predictions
-from nirs4all.visualization.reports import TabReportManager
 
 TRAIN, TEST = slice(0, 88), slice(88, 120)
 PLANT = np.repeat(np.arange(30), 4)
@@ -72,11 +71,6 @@ def test_scikit_learn_classifier(tmp_path: Path, method: str | None, rule: str, 
                 twin = next(row for row in rows if row["fold_id"] == f"{fold}_agg")
                 scores = twin["scores"] if isinstance(twin["scores"], dict) else json.loads(twin["scores"])
                 assert scores["test"]["balanced_accuracy"] == pytest.approx(expected[fold][rule])
-            final = next(row for row in rows if row["fold_id"] == "final")
-            report = TabReportManager.generate_per_model_summary(
-                [final], ascending=False, metric="balanced_accuracy", aggregate="plant", predictions=predictions,
-            )
-            assert f"{expected['final'][rule]:.4f}" in str(report)
 
 
 @pytest.mark.parametrize("method", [None, "vote"])

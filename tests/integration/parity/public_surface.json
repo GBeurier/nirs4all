@@ -43,6 +43,22 @@
       "matches_ast": "9ac9a7631bdb7e31",
       "prefixes": []
     },
+    "DataChartController": {
+      "keywords": [
+        "2d_chart",
+        "3d_chart",
+        "chart_2d",
+        "chart_3d",
+        "chart_fold",
+        "chart_y",
+        "fold_chart",
+        "y_chart"
+      ],
+      "matches_ast": "4712c21ea6f0ccf6",
+      "prefixes": [
+        "fold_"
+      ]
+    },
     "DummyController": {
       "keywords": [],
       "matches_ast": "5f9196d52930c7d7",
@@ -74,16 +90,6 @@
       "keywords": [],
       "matches_ast": "3cbf9988d94271cc",
       "prefixes": []
-    },
-    "FoldChartController": {
-      "keywords": [
-        "chart_fold",
-        "fold_chart"
-      ],
-      "matches_ast": "d64b0a19a500cb25",
-      "prefixes": [
-        "fold_"
-      ]
     },
     "JaxModelController": {
       "keywords": [],
@@ -154,16 +160,6 @@
       "matches_ast": "77773c2ae7a7005a",
       "prefixes": []
     },
-    "SpectraChartController": {
-      "keywords": [
-        "2d_chart",
-        "3d_chart",
-        "chart_2d",
-        "chart_3d"
-      ],
-      "matches_ast": "01872f4637305836",
-      "prefixes": []
-    },
     "SpectralDistributionController": {
       "keywords": [
         "spectra_dist",
@@ -188,14 +184,6 @@
     "TransformerMixinController": {
       "keywords": [],
       "matches_ast": "53060f966034eed2",
-      "prefixes": []
-    },
-    "YChartController": {
-      "keywords": [
-        "chart_y",
-        "y_chart"
-      ],
-      "matches_ast": "777e8343fbcbf680",
       "prefixes": []
     },
     "YTransformerMixinController": {

@@ -1,6 +1,5 @@
 """VIZ-10: installation smoke success requires the mandatory sklearn lane."""
 
-import builtins
 import subprocess
 import sys
 from importlib.metadata import PackageNotFoundError
@@ -28,39 +27,16 @@ for name in ("run", "predict", "session", "retrain", "explain"):
     subprocess.run([sys.executable, "-IB", "-c", script, str(source)], check=True)
 
 
-@pytest.mark.parametrize('required_passes', [False, True])
-@pytest.mark.parametrize('optional_state', ['passed', 'failed', 'unavailable'])
-def test_integration_never_counts_optional_skips_as_required_success(monkeypatch, required_passes, optional_state):
-    original_import = builtins.__import__
+@pytest.mark.parametrize("rows, passes", [(17, True), (0, False), (None, False)])
+def test_integration_passes_only_with_predictions(monkeypatch, capsys, rows, passes):
+    def run(*args, **kwargs):
+        if rows is None:
+            raise RuntimeError("pipeline execution is broken")
+        return SimpleNamespace(predictions=SimpleNamespace(num_predictions=rows))
 
-    def import_module(name, *args, **kwargs):
-        if name == 'tensorflow' or name == 'optuna' and optional_state == 'unavailable':
-            raise ImportError(f'{name} unavailable in smoke fixture')
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, '__import__', import_module)
-    logger = MagicMock()
-    monkeypatch.setattr(installation_test, 'logger', logger)
-    runs = []
-
-    def run(runner, *args, **kwargs):
-        is_required = not runs
-        runs.append(is_required)
-        if is_required and not required_passes or not is_required and optional_state == 'failed':
-            raise RuntimeError('pipeline execution is broken')
-        return SimpleNamespace(predictions=SimpleNamespace(num_predictions=100))
-
-    monkeypatch.setattr('nirs4all.run', run)
-    assert installation_test.test_integration() is required_passes
-    warnings = '\n'.join(str(call.args[0]) for call in logger.warning.call_args_list)
-    successes = '\n'.join(str(call.args[0]) for call in logger.success.call_args_list)
-    assert 'SKIP TensorFlow' in warnings
-    assert 'PASS TensorFlow' not in successes
-    if optional_state == 'unavailable':
-        assert 'SKIP Optuna' in warnings
-        assert 'PASS Optuna' not in successes
-    if not required_passes:
-        assert 'Basic pipeline functionality is working' not in successes
+    monkeypatch.setattr("nirs4all.run", run)
+    assert installation_test.test_integration() is passes
+    assert ("PASSED" if passes else "FAILED") in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("failure", [None, "missing", "incompatible", "broken"])

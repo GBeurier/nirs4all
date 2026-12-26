@@ -211,6 +211,15 @@ def predict(
         - :class:`nirs4all.api.result.PredictResult`: Result class
     """
     from .catalog import CatalogResult, CatalogSession
+    from .core_model import core_model
+    from .core_model import predict as predict_on_core
+
+    if (fitted := core_model(model)) is not None:
+        options = {key: value for key, value in runner_kwargs.items() if key not in ("engine", "allow_fallback", "plots_visible", "methods_library_path")}
+        if "sample_ids" in options:
+            data = {"X": data, "sample_ids": options.pop("sample_ids")}
+        options |= {"chain_id": chain_id, "output": output, "all_predictions": all_predictions, "session": session, "coverage": coverage, "save_to_workspace": save_to_workspace}
+        return predict_on_core(fitted, data, options)
 
     requested_engine = runner_kwargs.pop("engine", None)
     native_source = isinstance(session, (NativeArchiveSession, NativeMethodsSession, CatalogSession)) or isinstance(model, (NativeMethodsRunResult, NativeMethodsRefitResult, CatalogResult))

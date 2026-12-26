@@ -1,0 +1,182 @@
+"""TensorFlow and JAX networks in a run of Core, beside a training by hand."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+from nirs4all_core import SklearnHost, run_pipeline
+from sklearn.preprocessing import StandardScaler
+
+from nirs4all.hosts import PythonHost
+from nirs4all.utils.backend import framework, is_available
+
+from .test_networks import CLASSES, FOLDS, ROWS, X, Y, data, descent, held_out, predicted
+
+pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
+needs = {name: pytest.mark.skipif(not is_available(name), reason=f"needs {name}") for name in ("tensorflow", "jax")}
+
+
+@framework("tensorflow")
+def keras_line(input_shape, params):
+    import keras
+
+    layers = [keras.layers.Input(input_shape), keras.layers.Flatten()]
+    if "width" in params:
+        layers += [keras.layers.Dense(params["width"], activation="tanh"), keras.layers.Dropout(0.2)]
+    start = "glorot_uniform" if "width" in params else "zeros"
+    return keras.Sequential([*layers, keras.layers.Dense(params.get("outputs", 1), activation=params.get("activation"), kernel_initializer=start)])
+
+
+@framework("jax")
+def flax_line(input_shape, params):
+    import flax.linen as nn
+
+    from nirs4all.operators.models.jax.nicon import DynamicModel, Flatten
+
+    hidden = [nn.Dense(params["width"]), nn.tanh] if "width" in params else []
+    return DynamicModel(layers=[Flatten(), *hidden, nn.Dense(params.get("outputs", 1))])
+
+
+FACTORIES = [pytest.param(keras_line, marks=needs["tensorflow"]), pytest.param(flax_line, marks=needs["jax"])]
+
+
+def run(steps, y=Y):
+    from nirs4all.hosts.jax import JaxHost
+    from nirs4all.hosts.tensorflow import TensorFlowHost
+
+    return run_pipeline(data(y), steps, host=PythonHost((TensorFlowHost(), JaxHost(), SklearnHost())))
+
+
+@needs["tensorflow"]
+@pytest.mark.parametrize("network", ["factory", "object", "compiled"])
+def test_a_keras_network_learns_the_rows_of_each_fold(network):
+    import keras
+
+    model, options = keras_line, {"optimizer": "sgd", "lr": 0.05}
+    if network != "factory":
+        model = keras.Sequential([keras.layers.Input((6, 1)), keras.layers.Flatten(), keras.layers.Dense(1, kernel_initializer="zeros")])
+    if network == "compiled":
+        model.compile(optimizer=keras.optimizers.SGD(0.05), loss="mse")
+        options = {}
+    step = {"model": model, "params": {"epochs": 30, "batch_size": 64, "validation_split": 0, "best_model_memory": False, **options}}
+    result = run([StandardScaler(), step])
+    expected = np.empty(ROWS)
+    for train, held in FOLDS:
+        scaler = StandardScaler().fit(X[train])
+        expected[held] = descent(scaler.transform(X[train]), Y[train], 30, 0.05)(scaler.transform(X[held]))
+    np.testing.assert_allclose(held_out(result), expected, atol=2e-5)
+
+
+@needs["jax"]
+def test_a_flax_network_starts_from_the_seed_of_each_fit():
+    import jax
+    import jax.numpy as jnp
+    import optax
+
+    class Spy(PythonHost):
+        def __call__(self, fields, x, y, state):
+            import json
+
+            call = json.loads(fields)
+            if call["action"] == "fit":
+                seeds.append((call["task"]["fold_id"], call["task"]["seed"]))
+            return super().__call__(fields, x, y, state)
+
+    from nirs4all.hosts.jax import JaxHost
+
+    seeds: list = []
+    result = run_pipeline(data(), [{"model": flax_line, "params": {"epochs": 5, "batch_size": 64, "lr": 0.05}}], host=Spy((JaxHost(), SklearnHost())))
+    expected = np.empty(ROWS)
+    network = flax_line((6, 1), {})
+    for fold, seed in seeds[:3]:
+        train, held = FOLDS[int(fold.rsplit(":", 1)[1])]
+        rows, target = jnp.array(X[train][:, :, None], jnp.float32), jnp.array(Y[train][:, None], jnp.float32)
+        _, start = jax.random.split(jax.random.PRNGKey(seed))
+        params = network.init(start, jnp.ones((1, 6, 1)))["params"]
+        adam = optax.adam(0.05)
+        state = adam.init(params)
+        for _ in range(5):
+            gradient = jax.grad(lambda p, rows=rows, target=target: jnp.mean((network.apply({"params": p}, rows) - target) ** 2))(params)
+            step, state = adam.update(gradient, state, params)
+            params = optax.apply_updates(params, step)
+        expected[held] = np.asarray(network.apply({"params": params}, jnp.array(X[held][:, :, None], jnp.float32)))[:, 0]
+    np.testing.assert_allclose(held_out(result), expected, atol=1e-4)
+
+
+@pytest.mark.parametrize("model", FACTORIES)
+def test_the_seed_of_core_repeats_a_run(model):
+    steps = [{"model": model, "params": {"epochs": 3, "batch_size": 5, "width": 4}}]
+    first, second = run(steps), run(steps)
+    np.testing.assert_array_equal(held_out(first), held_out(second))
+    np.testing.assert_array_equal(predicted(first), predicted(second))
+
+
+@pytest.mark.parametrize("model", FACTORIES)
+@pytest.mark.parametrize("outputs", [1, 2])
+@pytest.mark.parametrize("labels", [CLASSES, np.where(CLASSES == 7, "ripe", "green")], ids=["numbers", "text"])
+def test_a_classifier_gives_the_classes_of_the_user(model, outputs, labels):
+    end = {"activation": "softmax" if outputs == 2 else "sigmoid"} if model is keras_line else {}
+    result = run([{"model": model, "params": {"epochs": 200, "batch_size": 64, "lr": 0.05, "outputs": outputs, **end}}], labels)
+    answer = result.predict(X)
+    found = np.array(answer.get("labels") or answer["outputs"][0]["predictions"][0]["values"]).reshape(-1)
+    assert np.mean(found == labels) > 0.9
+    block, = answer["classification_probabilities"]
+    shares = np.array(block["values"])
+    np.testing.assert_allclose(shares.sum(axis=1), 1)
+    names = np.array(answer.get("class_labels") or [int(name) for name in block["class_labels"]])
+    np.testing.assert_array_equal(names[shares.argmax(axis=1)], found)
+
+
+@pytest.mark.parametrize("model", FACTORIES)
+def test_a_saved_network_predicts_and_retrains_in_another_process(model, tmp_path):
+    result = run([StandardScaler(), {"model": model, "params": {"epochs": 4, "width": 3}}])
+    result.export(tmp_path / "model.n4a")
+    np.save(tmp_path / "expected.npy", predicted(result))
+    code = """
+import sys, numpy as np
+from nirs4all_core import NativePipeline
+from nirs4all.hosts import PythonHost
+from tests.unit.hosts.test_networks import data, predicted
+model = NativePipeline.load(f"{sys.argv[1]}/model.n4a", host=PythonHost())
+expected = np.load(f"{sys.argv[1]}/expected.npy")
+np.testing.assert_allclose(predicted(model), expected, rtol=0, atol=1e-12)
+np.testing.assert_allclose(predicted(model.retrain(data())), expected, rtol=0, atol=1e-12)
+"""
+    done = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, cwd=os.getcwd(), check=False)
+    assert done.returncode == 0, done.stderr[-3000:]
+
+
+@needs["tensorflow"]
+def test_logits_are_read_with_the_loss_of_the_network():
+    import keras
+
+    from nirs4all.hosts.tensorflow import TensorFlowNetwork
+
+    model = keras.Sequential([keras.layers.Input((6, 1)), keras.layers.Flatten(), keras.layers.Dense(2, kernel_initializer="zeros")])
+    model.compile(optimizer=keras.optimizers.SGD(0.5), loss=keras.losses.SparseCategoricalCrossentropy(from_logits=True))
+    result = run([{"model": model, "params": {"epochs": 100, "batch_size": 64, "validation_split": 0}}], CLASSES)
+    design, truth, weights = np.column_stack([X, np.ones(ROWS)]), np.eye(2)[(CLASSES == 7).astype(int)], np.zeros((7, 2))
+    for _ in range(100):  # A softmax regression by hand.
+        powers = np.exp(design @ weights)
+        weights -= 0.5 / ROWS * design.T @ (powers / powers.sum(axis=1, keepdims=True) - truth)
+    powers = np.exp(design @ weights)
+    shares = np.array(result.predict(X)["classification_probabilities"][0]["values"])
+    np.testing.assert_allclose(shares, powers / powers.sum(axis=1, keepdims=True), atol=1e-4)
+    network = TensorFlowNetwork(f"{__name__}.keras_line", {"epochs": 1, "outputs": 2})
+    network.seed = 1
+    network.fit(X, CLASSES)
+    with pytest.raises(ValueError, match="End it with a softmax"):
+        network.predict(X)  # This line stays at 0 for every class.
+    network.model.set_weights([np.eye(6, 2), np.zeros(2)])
+    with pytest.raises(ValueError, match="End it with a softmax"):
+        network.predict(X)
+
+
+@needs["jax"]
+def test_a_flax_network_has_one_optimizer():
+    with pytest.raises(ValueError, match="trains with Adam"):
+        run([{"model": flax_line, "params": {"optimizer": "SGD"}}])

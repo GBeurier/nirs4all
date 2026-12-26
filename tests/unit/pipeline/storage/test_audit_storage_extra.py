@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.cli.commands import artifacts as artifact_cli
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 from nirs4all.pipeline.storage.library import PipelineLibrary
@@ -113,29 +112,8 @@ def test_purge_preserves_other_dataset_shared_and_unknown_blobs(tmp_path):
     unknown = registry.binaries_dir / "stray.pkl"
     unknown.write_bytes(b"unknown ownership")
     assert registry.purge_dataset_artifacts(confirm=True) == (0, 0)
-    artifact_cli.artifacts_purge(Namespace(workspace=str(tmp_path), dataset="A", force=True, yes=True))
     assert shared.exists() and unknown.exists()
     assert registry.resolve(record.artifact_id) is not None
-
-
-def test_artifact_cli_stats_and_cleanup_use_shared_shards(tmp_path, monkeypatch):
-    blob = tmp_path / "artifacts" / "aa" / "orphan.pkl"
-    blob.parent.mkdir(parents=True)
-    blob.write_bytes(b"orphan")
-    log = Mock()
-    monkeypatch.setattr(artifact_cli, "logger", log)
-    args = Namespace(workspace=str(tmp_path), dataset=None, force=False, verbose=True)
-    artifact_cli.artifacts_stats(args)
-    assert any("Files on disk: 1" in str(call) for call in log.info.call_args_list)
-    artifact_cli.artifacts_cleanup(args)
-    assert blob.exists()
-    args.dataset = "A"
-    args.force = True
-    artifact_cli.artifacts_cleanup(args)
-    assert blob.exists()
-    args.dataset = None
-    artifact_cli.artifacts_cleanup(args)
-    assert not blob.exists()
 
 
 @pytest.mark.parametrize("component", ["", ".", "..", "../outside", "/outside", "a\\b", "\0"])

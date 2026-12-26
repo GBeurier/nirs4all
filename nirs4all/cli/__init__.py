@@ -1,7 +1,5 @@
-"""
-CLI module for nirs4all.
-"""
+"""The command line of nirs4all."""
 
 from .main import main
 
-__all__ = ['main']
+__all__ = ["main"]

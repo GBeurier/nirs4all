@@ -42,13 +42,10 @@ def _reports(result: object) -> list[Path]:
     return reports
 
 
-def _assert_rendered_options(previous_figures: set[int], *, layout: str | None = None, alphas: tuple[float, ...] = ()) -> None:
+def _assert_rendered_options(previous_figures: set[int], *, title: str = "", alphas: tuple[float, ...] = ()) -> None:
     figures = [plt.figure(number) for number in set(plt.get_fignums()) - previous_figures]
     try:
-        if layout is not None:
-            labels = [text.get_text() for figure in figures for text in figure.texts]
-            labels.extend(axis.get_title() for figure in figures for axis in figure.axes)
-            assert any(f"[{layout}]" in label for label in labels)
+        assert any(title in text.get_text() for figure in figures for text in figure.texts)
         if alphas:
             rendered = {line.get_alpha() for figure in figures for axis in figure.axes for line in axis.lines}
             assert set(alphas) <= rendered
@@ -108,13 +105,13 @@ def test_spectra_and_y_charts_preserve_excluded_rows_when_requested(
 
     pipeline = [
         {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
-        {"chart_2d": {"include_excluded": True, "highlight_excluded": True}},
-        {"chart_y": {"include_excluded": True, "highlight_excluded": True, "layout": "staggered"}},
+        {"chart_2d": {"include_excluded": True}},
+        {"chart_y": {"include_excluded": True}},
         {"model": Ridge()},
     ]
     previous_figures = set(plt.get_fignums())
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True, save_artifacts=False, verbose=0)
-    _assert_rendered_options(previous_figures, layout="staggered")
+    _assert_rendered_options(previous_figures, title="Distribution of the targets")
     reports = _reports(native)
     assert len(reports) == 2
     for report in reports:
@@ -129,7 +126,7 @@ def test_spectra_and_y_charts_preserve_excluded_rows_when_requested(
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process"])
-def test_augmentation_details_and_y_layout_preserve_legacy_chart_options(
+def test_augmentation_details_preserve_legacy_chart_options(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
     _mechanism(monkeypatch, mechanism)
@@ -143,12 +140,12 @@ def test_augmentation_details_and_y_layout_preserve_legacy_chart_options(
         augmentation,
         {"augment_details_chart": {"alpha_original": 0.7, "alpha_augmented": 0.3, "max_samples": 8}},
         KFold(2),
-        {"chart_y": {"layout": "stacked"}},
+        "chart_y",
         {"model": Ridge()},
     ]
     previous_figures = set(plt.get_fignums())
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True, save_artifacts=False, verbose=0)
-    _assert_rendered_options(previous_figures, layout="stacked", alphas=(0.7, 0.3))
+    _assert_rendered_options(previous_figures, title="Distribution of the targets", alphas=(0.7, 0.3))
     reports = _reports(native)
     assert len(reports) == 2
     for report in reports:
@@ -253,16 +250,18 @@ def test_source_specific_spectra_and_envelope_reports_export_only_plotted_source
         samples.add_targets(y)
         return samples
 
-    pipeline = [{"chart_2d": {"include_excluded": True, "highlight_excluded": True}}, "spectra_envelope", KFold(2), {"model": Ridge()}]
+    pipeline = [{"chart_2d": {"include_excluded": True}}, "spectra_envelope", KFold(2), {"model": Ridge()}]
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     reports = _reports(native)
-    assert len(reports) == 4
-    for index, report in enumerate(reports):
+    # One picture of the spectra has a panel for each source. The envelopes have a picture for each source.
+    assert len(reports) == 3
+    for report, sources in zip(reports, ({0, 1}, {0}, {1}), strict=True):
         with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
             rows = list(csv.DictReader(stream))
-        assert {int(row["source"]) for row in rows} == {index % 2}
-        values = np.asarray([float(row["value"]) for row in rows]).reshape(20, 6)
-        np.testing.assert_allclose(values, left if index % 2 == 0 else right, rtol=0, atol=1e-5)
+        assert {int(row["source"]) for row in rows} == sources
+        for source in sources:
+            values = np.asarray([float(row["value"]) for row in rows if int(row["source"]) == source]).reshape(20, 6)
+            np.testing.assert_allclose(values, left if source == 0 else right, rtol=0, atol=1e-5)
     native.close()
 
 
@@ -365,7 +364,7 @@ def test_categorical_fold_colors_and_spectra_dist_alias_with_test_partition(
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_two_source_3d_spectra_include_and_highlight_excluded_samples(
+def test_two_source_3d_spectra_include_excluded_samples(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
     _mechanism(monkeypatch, mechanism)
@@ -385,17 +384,17 @@ def test_two_source_3d_spectra_include_and_highlight_excluded_samples(
 
     pipeline = [
         {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
-        {"chart_3d": {"include_excluded": True, "highlight_excluded": True}},
+        {"chart_3d": {"include_excluded": True}},
         {"model": Ridge()},
     ]
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     reports = _reports(native)
-    assert len(reports) == 2
-    for source, report in enumerate(reports):
-        with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
-            rows = list(csv.DictReader(stream))
-        assert {int(row["source"]) for row in rows} == {source}
+    report, = reports
+    with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
+        stored = list(csv.DictReader(stream))
+    for source in range(2):
+        rows = [row for row in stored if int(row["source"]) == source]
         assert {int(row["sample_index"]) for row in rows} == set(range(25))
         assert {int(row["sample_index"]) for row in rows if row["excluded"] == "True"} >= {0}
         values = np.asarray([float(row["value"]) for row in rows]).reshape(25, 6)
@@ -485,10 +484,10 @@ def test_y_chart_preserves_classification_targets_and_fold_membership(
         samples.add_targets(y)
         return samples
 
-    pipeline = [StratifiedKFold(2), {"chart_y": {"layout": "stacked"}}, {"model": LogisticRegression(max_iter=200)}]
+    pipeline = [StratifiedKFold(2), "chart_y", {"model": LogisticRegression(max_iter=200)}]
     previous_figures = set(plt.get_fignums())
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True, save_artifacts=False, verbose=0)
-    _assert_rendered_options(previous_figures, layout="stacked")
+    _assert_rendered_options(previous_figures, title="Distribution of the targets")
     reports = _reports(native)
     assert len(reports) == 1
     with reports[0].with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
@@ -515,3 +514,11 @@ def test_spectra_chart_keeps_the_wavelengths_until_a_step_replaces_them(
     drawn = figure.axes[0].lines[0].get_xdata() if figure.axes[0].lines else figure.axes[0].collections[0].get_segments()[0][:, 0]
     plt.close(figure)
     assert (min(drawn), max(drawn)) == limits
+
+
+@pytest.mark.parity
+def test_an_unknown_chart_option_names_those_of_the_step(tmp_path: Path) -> None:
+    x = np.random.default_rng(1).normal(size=(18, 4))
+    pipeline = [{"y_chart": {"layout": "stacked"}}, KFold(3), {"model": Ridge()}]
+    with pytest.warns(UserWarning, match=r"y_chart is not drawn: .*no option 'layout', only \['include_excluded'\]"):
+        nirs4all.run(pipeline, (x, x[:, 0]), workspace_path=tmp_path, save_charts=True, save_artifacts=False, verbose=0).close()

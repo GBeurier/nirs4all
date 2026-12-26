@@ -1,15 +1,13 @@
 """Masked workspace reports use recorded validation and test measurements."""
 
-import csv
-import io
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from nirs4all.data import PredictionResult, Predictions
-from nirs4all.visualization.reports import TabReportManager
 from nirs4all.workspace.store import WorkspaceStore
 from tests.integration.api.test_multimodal_partial_targets import _partial_cohort, _run
 
@@ -23,7 +21,6 @@ def test_masked_workspace_reports_use_linked_metrics_without_dense_recomputation
         (descriptor,) = workspace.get_chain_predictions(chain["chain_id"], partition="test", fold_id="final").to_dicts()
         final = PredictionResult(workspace.get_prediction(descriptor["prediction_id"], load_arrays=True))
         workspace.load_predictions(predictions, dataset_name=None, load_arrays=True)
-        index = TabReportManager._build_prediction_index(predictions)
 
     stored = final["scores"]["test"]
     assert np.isnan(final["y_true"]).any() and np.isfinite(final["y_true"]).any()
@@ -31,7 +28,6 @@ def test_masked_workspace_reports_use_linked_metrics_without_dense_recomputation
     with (
         patch("nirs4all.core.metrics.prediction_scores", side_effect=AssertionError("masked truth entered the dense metric path")),
         patch("nirs4all.core.metrics.eval_multi", side_effect=AssertionError("masked truth entered dense evaluation")),
-        patch("nirs4all_core.validation_diagnostics", side_effect=AssertionError("masked truth entered pooled validation")),
     ):
         assert final.eval_score() == stored
         assert final.eval_score(["RMSE", "rmse:protein", "sep"]) == {
@@ -45,14 +41,12 @@ def test_masked_workspace_reports_use_linked_metrics_without_dense_recomputation
         assert unrelated.eval_score(["rmse"]) == {"rmse": None}
         assert unrelated.eval_score() == {}
 
-        assert f"{stored['rmse']:.3f}" in final.summary()
-        _, report = TabReportManager.generate_best_score_tab_report({"test": final}, aggregate=True)
-        (score_row,) = csv.DictReader(io.StringIO(report))
-        assert score_row["RMSE"] == f"{stored['rmse']:.3f}"
-        assert score_row["SEP"] == "" and score_row["Consistency"] == ""
-
-        TabReportManager.enrich_refit_entries([final], index, "rmse")
-        assert final["rmsecv"] is None
-        assert final["mf_val"] == chain["cv_val_score"]
-        per_model = TabReportManager.generate_per_model_summary([final], pred_index=index)
-        assert f"{chain['cv_val_score']:.4f}" in per_model and "N/A" in per_model
+        (row,) = predictions.report()
+        test = next(part for part in row["partitions"] if part["partition"] == "test")
+        assert row["test_score"] == test["scores"]["rmse"] == stored["rmse"]
+        assert test["statistics"]["sample_count"] == np.isfinite(final["y_true"]).any(axis=1).sum()
+        assert row["cv_fold_mean"] == chain["cv_val_score"]
+        (pooled,) = predictions.filter_predictions(partition="val", fold_id="avg")
+        squares = (pooled["y_true"] - pooled["y_pred"]) ** 2
+        assert row["cv_basis"] == "oof" and np.isnan(squares).any()
+        assert row["cv_score"] == pytest.approx(np.sqrt(np.nanmean(squares, axis=0)).mean())

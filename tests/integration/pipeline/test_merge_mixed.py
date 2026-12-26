@@ -36,7 +36,6 @@ def _make_runner(tmp_path) -> PipelineRunner:
         workspace_path=tmp_path / "workspace",
         verbose=0,
         save_artifacts=False,
-        log_file=False,
     )
 
 def create_test_dataset(n_samples: int = 100, n_features: int = 50, seed: int = 42) -> SpectroDataset:
@@ -587,7 +586,6 @@ class TestMixedMergeOnMissing:
             workspace_path=tmp_path / "workspace",
             verbose=1,
             save_artifacts=False,
-            log_file=False,
         )
 
         with warnings.catch_warnings(record=True):

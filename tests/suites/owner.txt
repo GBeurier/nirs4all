@@ -250,5 +250,3 @@ tests/unit/pipeline/test_methods_contract.py
 tests/unit/test_hashing.py
 tests/unit/test_scoring_invariants.py::test_best_val_avg_not_best_individual_fold
 tests/unit/test_scoring_invariants.py::test_best_val_comes_from_avg_fold
-tests/unit/test_scoring_invariants.py::test_rmsecv_equals_sqrt_press_over_n
-tests/unit/test_scoring_invariants.py::test_rmsecv_pooled_differs_from_fold_averaged

@@ -120,6 +120,18 @@ print(f"Total predictions: {result.num_predictions}")
 print(result.summary())
 ```
 
+### Report table
+
+`result.report()` gives one row for each model of each dataset, the best cross-validation score
+first. See {doc}`/user_guide/scoring_and_refit` for the names of the scores.
+
+```python
+import pandas as pd
+
+table = pd.DataFrame(result.report())
+print(table[["dataset", "model_name", "cv_score", "test_score"]])
+```
+
 ### Validation
 
 Check for common issues in the run result:
@@ -266,57 +278,21 @@ with your own targets.
 
 ## Visualization with PredictionAnalyzer
 
-`PredictionAnalyzer` provides a suite of chart types for visual analysis of predictions. It works directly with the `Predictions` object from a run result.
-
-### Setup
+`chart` draws the results of a run. {doc}`/user_guide/visualization/prediction_charts` has all its options.
 
 ```python
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
-analyzer = PredictionAnalyzer(
-    result.predictions,
-)
+chart("top_models", result, k=10).save("figures/top_models.svg")       # The best models
+chart("confusion_matrix", result).save("figures/confusion.svg")        # For classification
+chart("score_distribution", result, scope="cv").save("figures/scores.png")
+chart("score_heatmap", result, x="model", y="steps").save("figures/heatmap.svg")
 ```
 
-### Top-K Comparison
-
-Compare the top K models side by side:
+`PredictionAnalyzer` has the candlestick and branch charts:
 
 ```python
-fig = analyzer.plot_top_k(
-    k=10,
-    rank_metric="rmse",
-)
-```
-
-### Confusion Matrix (Classification)
-
-```python
-fig = analyzer.plot_confusion_matrix(
-    rank_metric="accuracy",
-)
-```
-
-### Score Histogram
-
-Distribution of scores across all predictions:
-
-```python
-fig = analyzer.plot_histogram(
-    display_metric="rmse",
-)
-```
-
-### Heatmap
-
-Compare models across two variables:
-
-```python
-fig = analyzer.plot_heatmap(
-    x_var="model_classname",
-    y_var="preprocessings",
-    rank_metric="rmse",
-)
+analyzer = PredictionAnalyzer(result.predictions)
 ```
 
 ### Candlestick Plot
@@ -349,34 +325,26 @@ fig = analyzer.plot_branch_boxplot(
 When your dataset has multiple measurements per sample (e.g., 4 spectra per sample ID), you can aggregate predictions before visualization:
 
 ```python
-# Aggregate by a metadata column
+chart("top_models", result, by_repetition="sample_id", repetition_method="mean")
+
 analyzer = PredictionAnalyzer(
     result.predictions,
     default_aggregate="sample_id",
     default_aggregate_method="mean",
 )
-
-# All plots now show aggregated results
-fig = analyzer.plot_top_k(k=5, rank_metric="rmse")
 ```
 
 ### Saving Charts
 
-Charts stay in memory by default. Save them only when you explicitly pass an
-`output_dir` or enable `save=True`:
+`chart(...).save(path)` writes an SVG or PNG file. The figures of `PredictionAnalyzer` stay in memory by default. Save
+them with an `output_dir` or `save=True`:
 
 ```python
-# In-memory only
-analyzer = PredictionAnalyzer(result.predictions)
-
-# Save charts to an explicit directory
 analyzer = PredictionAnalyzer(
     result.predictions,
     output_dir="workspace/figures",
 )
-
-# Save a chart
-fig = analyzer.plot_top_k(k=10, rank_metric="rmse")
+fig = analyzer.plot_candlestick("model_name")
 # Saved to workspace/figures/...
 ```
 

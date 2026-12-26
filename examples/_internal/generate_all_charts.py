@@ -180,21 +180,21 @@ def run_chart_options_demo():
     print("=" * 60)
 
     pipeline = [
-        # Y chart with different layouts
-        {"y_chart": {"layout": "standard"}},
+        # Training and test targets, also those of excluded samples
+        {"y_chart": {"include_excluded": True}},
 
         # Preprocessing
         roles.SNV(),
 
-        # 2D chart with exclusion highlighting
+        # Spectra without the excluded samples
         {"chart_2d": {
             "include_excluded": False,
         }},
 
         # Cross-validation
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        {"y_chart": {"layout": "stacked"}},
-        {"y_chart": {"layout": "staggered"}},
+        # One panel for each fold
+        "y_chart",
 
         # Model
         {"model": PLSRegression(n_components=8)},

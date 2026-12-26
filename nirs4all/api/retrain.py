@@ -405,6 +405,12 @@ def retrain(
         - :class:`nirs4all.pipeline.RetrainMode`: Retrain mode enum
     """
     from .catalog import CatalogResult
+    from .core_model import core_model
+    from .core_model import retrain as retrain_on_core
+
+    if (fitted := core_model(source)) is not None:
+        asked = {key: value for key, value in kwargs.items() if key not in ("engine", "plugin", "allow_fallback", "trust_host_state")}
+        return cast(RunResult, retrain_on_core(fitted, data, {**asked, "epochs": epochs, "session": session}, mode=mode, new_model=new_model))
 
     options = dict(kwargs)
     requested_engine = options.pop("engine", None)

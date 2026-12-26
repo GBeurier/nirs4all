@@ -521,10 +521,7 @@ def test_dual_mismatch_removes_the_isolated_legacy_workspace(monkeypatch: pytest
             return str(transient)
 
         def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-            from nirs4all.core.logging import get_config
-
             observed.extend(transient.rglob("*"))
-            assert get_config()._file_handler is None
             shutil.rmtree(transient)
 
     native = _Result(

@@ -212,8 +212,8 @@ def _prepare_structure(pipeline: Any, dataset_input: Any, tuning: Any, run_optio
                        "project", "report_naming", "results_path", "session", "workspace_path", "store_run_id", "should_stop", "cpu_threads", "gpu_devices"}
     if unknown_options := run_options.keys() - allowed_options:
         raise ValueError(f"unsupported structural run controls: {sorted(unknown_options)}")
-    if run_options.get("report_naming", "nirs") not in {"nirs", "ml", "auto"}:
-        raise ValueError("report_naming must be 'nirs', 'ml', or 'auto'")
+    if run_options.get("report_naming", "nirs") not in {"nirs", "ml"}:
+        raise ValueError("report_naming must be 'nirs' or 'ml'")
     if type(run_options.get("verbose", 0)) is not int or run_options.get("verbose", 0) not in range(4):
         raise ValueError("verbose must be an integer from zero through three")
     if run_options.get("save_artifacts") is not None and type(run_options["save_artifacts"]) is not bool:

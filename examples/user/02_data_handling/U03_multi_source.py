@@ -40,7 +40,7 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import chart
 from nirs4all.workspace import get_active_workspace
 
 # Parse command-line arguments
@@ -168,23 +168,16 @@ print("\n" + "-" * 60)
 print("Creating Visualizations")
 print("-" * 60)
 
-analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
-
-# Top-k comparison
-fig1 = analyzer.plot_top_k(k=3, rank_metric='rmse')
-print("   ✓ Top-k comparison plot")
-
-# Heatmap
-fig2 = analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="preprocessings",
-    rank_metric="rmse",
-    rank_partition="val",
-    display_metric="rmse",
-    display_partition="test",
-    aggregation='best'
-)
-print("   ✓ Heatmap: models vs preprocessing")
+charts = {
+    "top_models": chart("top_models", result, k=3),
+    "models_and_steps": chart("score_heatmap", result, x="model", y="steps", partition="test", aggregate="best"),
+}
+for name, drawn in charts.items():
+    if args.plots:
+        drawn.save(f"workspace/figures/U03_multi_source_{name}.svg")  # Core draws SVG and PNG
+    if args.show:
+        drawn.figure()  # The same numbers in a matplotlib window
+print(f"   ✓ Created {', '.join(charts)}")
 
 # =============================================================================
 # Section 7: Model Reuse Demonstration

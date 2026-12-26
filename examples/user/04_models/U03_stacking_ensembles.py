@@ -50,7 +50,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Stacking Ensembles Example')
@@ -353,9 +353,12 @@ print("-" * 60)
 
 if args.plots or args.show:
     # Visualize regression results
-    analyzer = PredictionAnalyzer(result_stacking.predictions, save=args.plots or args.show)
+    top_models = chart("top_models", result_stacking, k=4)
+    top_models.save("workspace/figures/U03_stacking_top_models.svg")
+    if args.show:
+        top_models.figure()
 
-    fig1 = analyzer.plot_top_k(k=4, rank_metric='rmse')
+    analyzer = PredictionAnalyzer(result_stacking.predictions, save=args.plots or args.show)
     fig2 = analyzer.plot_candlestick(variable="model_name", display_partition="test")
 
     print("Charts generated (use --show to display)")

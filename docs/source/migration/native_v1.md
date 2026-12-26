@@ -35,7 +35,7 @@ from nirs4all_core import native_workspace
 native_workspace("/data/new-project", "create", project_id="trial")
 ```
 
-Use `nirs4all workspace inspect PATH` to identify a workspace read-only.
+Use `nirs4all workspace-inspect --workspace PATH` to know if this version reads a workspace.
 Historical DuckDB, filesystem and older SQLite stores should be kept intact
 and reopened with the software version that wrote them. Workspace migration
 is unavailable. This includes the SQLite store that version 1.10.0 wrote. See

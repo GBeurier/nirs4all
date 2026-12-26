@@ -15,10 +15,10 @@ This guide helps diagnose and resolve common issues when loading NIRS datasets.
 | `path does not exist: ...` or `file not found: ...` | A path given to `run` or `predict`, or in the configuration, is wrong | Check the path. In a configuration file, a relative path starts at the folder of that file. In Python, it starts at the folder where Python runs |
 | `train_y and test_y are the same file ...` | One targets file is declared for the training rows and the test rows | Give one file for each, with `train_y` and `test_y` |
 
-## Messages of `nirs4all dataset validate`
+## Messages of `nirs4all dataset-check`
 
-`validate` reads the configuration without a run. An error says what is wrong and what to
-write. A warning names a file that does not exist, or a key that a run ignores. For such a key,
+`dataset-check` reads the configuration without a run. An error says what is wrong.
+`missing_files` names the files that do not exist, and `unknown_keys` the keys that a run ignores. For such a key,
 look for a typing error, and compare with {doc}`/reference/configuration`.
 
 **Example - no data source:**
@@ -83,31 +83,15 @@ files in the same order before the run. To join files by a sample column, see
 
 ## Validation Workflow
 
-Use the CLI to validate configurations before running pipelines:
+Check a configuration before a run:
 
 ```bash
-# Validate configuration syntax
-nirs4all dataset validate config.yaml
-
-# Inspect data with auto-detection
-nirs4all dataset inspect data.csv --detect
-
-# Export normalized configuration
-nirs4all dataset export config.yaml -o normalized.yaml
-
-# Compare configurations
-nirs4all dataset diff config1.yaml config2.yaml
+nirs4all dataset-check --input config.yaml
 ```
 
 ---
 
-## Getting Diagnostic Reports
-
-For a report that a script can read, ask for JSON:
-
-```bash
-nirs4all dataset validate config.yaml --format json
-```
+## Look at the Data
 
 To see what nirs4all has loaded, print the dataset:
 
@@ -122,10 +106,10 @@ print(DatasetConfigs("config.yaml").get_dataset_at(0))
 ## FAQ
 
 **Q: My file loads but wavelengths are wrong**
-A: Check `header_unit` matches your data. Use `nirs4all dataset inspect file.csv --detect` to see detected parameters.
+A: Check `header_unit` matches your data. `nirs4all_io.infer("file.csv")` shows what it finds in a file.
 
-**Q: `inspect --detect` finds the right delimiter, but the run does not**
-A: `run` does not detect the format. Copy the detected values to `global_params`.
+**Q: `infer` finds the right delimiter, but the run does not**
+A: `run` does not detect the format. Copy the values of `resolved_spec` to `global_params`.
 
 **Q: Aggregation removes too many samples**
 A: Remove `aggregate_exclude_outliers`.

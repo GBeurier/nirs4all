@@ -374,12 +374,10 @@ def test_native_docs_describe_dagml_cache_namespace_boundary() -> None:
 def test_public_reference_docs_describe_composite_tuning_conformal_accessors() -> None:
     docs_root = Path(__file__).resolve().parents[3] / "docs" / "source"
     module_api = docs_root / "api" / "module_api.md"
-    cli = docs_root / "reference" / "cli.md"
     predictions_api = docs_root / "reference" / "predictions_api.md"
     public_interfaces = docs_root / "reference" / "public_interfaces.md"
     text = "\n".join(
         [
-            cli.read_text(encoding="utf-8"),
             module_api.read_text(encoding="utf-8"),
             predictions_api.read_text(encoding="utf-8"),
             public_interfaces.read_text(encoding="utf-8"),
@@ -425,10 +423,7 @@ def test_public_reference_docs_describe_composite_tuning_conformal_accessors() -
     assert "save_workspace_predict_result" in normalized
     assert "predict(..., save_to_workspace=True, workspace_result_metadata=...)" in normalized
     assert "robustness_from_workspace_prediction" in normalized
-    assert "workspace robustness from-prediction" in normalized
-    assert "--scenarios-json" in normalized
     prediction_reference = predictions_api.read_text(encoding="utf-8")
-    cli_reference = " ".join(cli.read_text(encoding="utf-8").split())
     assert 'prediction_id = nirs4all.save_workspace_predict_result(' in prediction_reference
     assert 'restored = nirs4all.load_workspace_predict_result("workspace/", prediction_id)' in prediction_reference
     assert 'report = nirs4all.robustness_from_workspace_prediction(' in prediction_reference
@@ -438,31 +433,12 @@ def test_public_reference_docs_describe_composite_tuning_conformal_accessors() -
     assert "Predictions.to_predict_results()" in prediction_reference
     assert "from_prediction_record(record)" in prediction_reference
     assert "Validation folds cannot use this final model" in prediction_reference
-    assert "The CLI has no opt-in for executing a retained Python workspace REFIT" in cli_reference
     assert "calibrated.to_predict_result()" in normalized
     assert "`PredictResult` with intervals and provenance accessors" in normalized
-    assert "workspace conformal show --as-predict-result --json" in normalized
-    assert "`tuning_calibration_source`. Use this form for bindings, Studio and notebook diagnostics" in normalized
     assert "`predictor.predict`, or `nirs4all.predict`" in normalized
     assert "str(result)` also reports the guarantee status, effective engine and selected coverages" in normalized
     assert 'all_predictions = nirs4all.load_workspace_predict_results("workspace/", dataset_name="wheat")' in prediction_reference
     assert "Use the public conformal result loaders" in prediction_reference
-    assert "Inspection does not execute a predictor" in cli_reference
-
-
-def test_cli_reference_documents_the_static_exports() -> None:
-    docs_root = Path(__file__).resolve().parents[3] / "docs" / "source"
-    cli = docs_root / "reference" / "cli.md"
-    text = cli.read_text(encoding="utf-8")
-    normalized = " ".join(text.split())
-
-    assert "nirs4all keyword-registry --output artifacts/keyword-registry.json" in text
-    assert "nirs4all tuning-space --input tuning.json --output artifacts/tuning-space.json" in text
-    assert "nirs4all tuning-space --schema --output artifacts/tuning-space.schema.json" in text
-    assert "`nirs4all.tuning.ordered_search_space` artifact" in normalized
-    assert "`nirs4all.inspect_tuning_space(...)`" in normalized
-    assert "`tuning-space --schema`" in normalized
-    assert "does not execute a pipeline" in normalized
 
 
 def test_native_tuning_conformal_guide_documents_all_supported_robustness_scenarios() -> None:

@@ -13,7 +13,7 @@ from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.controllers.charts.spectra import SpectraChartController
+from nirs4all.controllers.charts.data import DataChartController
 from nirs4all.pipeline.dagml import chart_projection
 
 pytestmark = pytest.mark.sklearn
@@ -42,14 +42,15 @@ def test_spectra_chart_with_two_targets(chart: str, tmp_path: Path) -> None:
 @pytest.mark.parametrize("place", ["drawing", "report"])
 def test_a_chart_that_fails_gives_one_warning(place: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The other charts are drawn, and the run keeps its models."""
-    write = chart_projection._write_alternative
+    owner, name = (DataChartController, "execute") if place == "drawing" else (chart_projection, "_write_alternative")
+    original = getattr(owner, name)
 
-    def fail(*arguments: Any, **options: Any) -> None:
-        if place == "drawing" or arguments[1].startswith("step_000"):
+    def fail(*arguments: Any, **options: Any) -> Any:
+        if (arguments[1].keyword == "chart_2d") if place == "drawing" else arguments[1].startswith("step_000"):
             raise IndexError("no such sample")
-        write(*arguments, **options)
+        return original(*arguments, **options)
 
-    monkeypatch.setattr(*((SpectraChartController, "execute") if place == "drawing" else (chart_projection, "_write_alternative")), fail)
+    monkeypatch.setattr(owner, name, fail)
     with pytest.warns(UserWarning) as caught:
         result = nirs4all.run(["chart_2d", "y_chart", KFold(3), PLSRegression(2)], (X, Y, {"train": 45}), save_charts=True, workspace_path=tmp_path / "ws", verbose=0)
     assert [str(item.message) for item in caught if "not drawn" in str(item.message)] == ["chart_2d is not drawn: IndexError: no such sample"]

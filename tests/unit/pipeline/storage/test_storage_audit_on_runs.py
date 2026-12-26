@@ -14,7 +14,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 import nirs4all.api._native_prediction  # noqa: F401  (binds the Core functions before a test replaces them)
-from nirs4all.cli.main import main
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
 from nirs4all.pipeline.config.context import MapArtifactProvider
@@ -309,15 +308,3 @@ def test_a_failed_export_of_a_stored_model_leaves_the_earlier_archive(workspace,
             store.export_chain(chain_id, path)
     assert path.read_bytes() == original
     assert [item.name for item in folder.iterdir()] == ["model.n4a"]
-
-
-def test_the_cleanup_commands_change_no_file_of_a_workspace(workspace, monkeypatch):
-    with WorkspaceStore(workspace) as store:
-        store.delete_run(_ids(store, "weak")["run_id"])
-        kept = _ids(store, "strong")["chain_id"]
-    before = {item: item.read_bytes() for item in workspace.rglob("*") if item.is_file()}
-    for command in (["cleanup", "--force"], ["purge", "--dataset", "wheat", "--force", "--yes"]):
-        monkeypatch.setattr("sys.argv", ["nirs4all", "artifacts", *command, "--workspace", str(workspace)])
-        main()
-    assert {item: item.read_bytes() for item in workspace.rglob("*") if item.is_file()} == before
-    np.testing.assert_allclose(_predict(workspace, kept), _expected(50.0), rtol=1e-5)

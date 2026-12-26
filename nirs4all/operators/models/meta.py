@@ -19,6 +19,8 @@ Example:
     ... ]
 """
 
+import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Optional, Union
@@ -463,6 +465,67 @@ class MetaModel(BaseModelOperator):
             return self._name
         return f"MetaModel_{type(self.model).__name__}"
 
+    def recipe_steps(self, before: list[Any], step: Mapping[str, Any]) -> list[Any]:
+        """Write this stack in the language of the recipes: a merge of predictions, then the learner.
+
+        Args:
+            before: The steps before this one, already written.
+            step: The step that holds this operator, with its other keys.
+
+        Returns:
+            The steps before, the merge and the model.
+        """
+        config = self.stacking_config
+        closes = before[-1] if before and isinstance(before[-1], Mapping) else {}
+        if "branch" in closes and config.branch_scope == BranchScope.CURRENT_ONLY:
+            raise ValueError("this MetaModel follows a branch and reads only its own branch; write it at the end of each branch, or give branch_scope=BranchScope.ALL_BRANCHES")
+        if config.test_aggregation != TestAggregation.MEAN:
+            raise ValueError("the saved stack predicts new samples with the base models fitted on all training rows, and its test scores must describe those models; leave test_aggregation out")
+        if config.coverage_strategy != CoverageStrategy.STRICT:
+            warnings.warn(f"coverage_strategy={config.coverage_strategy.name} changes nothing: the inner folds of a stack predict each of its training rows", stacklevel=2)
+        merged = "prediction" in str(closes.get("merge", ""))
+        entry = self._source_entry(before)
+        if merged and entry != {"select": "all"} and closes["merge"] not in ("predictions", {"predictions": "all"}):
+            raise ValueError("this merge already chooses the models; leave source_models, selector and use_proba out of the MetaModel")
+        if not (merged and entry == {"select": "all"}):
+            before = before[:-1] if merged else before
+            before = [*before, {"merge": "predictions" if entry == {"select": "all"} else {"predictions": [entry]}}]
+        written = {"name": self.name, **step, "model": self.model}
+        if self.finetune_space:
+            finetune = self.get_finetune_params() or {}
+            space = {key.removeprefix("model__"): values for key, values in finetune["model_params"].items()}
+            written["finetune_params"] = {**finetune, "model_params": space}
+        return [*before, written]
+
+    def _source_entry(self, before: list[Any]) -> dict[str, Any]:
+        """The models that the merge reads."""
+        from .selection import AllPreviousModelsSelector, DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
+
+        named, stacked = _named_models(before)
+        selector, sources = self.selector, self.source_models
+        entry: dict[str, Any] = {}
+        if type(selector) is TopKByMetricSelector:
+            order = {} if selector.ascending is None else {"ascending": selector.ascending}
+            per_class = {"diverse_fold_candidates": {"max_per_class": selector.k, "preferred_classes": [], **order}}
+            entry["select"] = per_class if selector.per_class else {"fold_candidates_top_k": selector.k, **order}
+            entry |= {} if selector.metric == "val_score" else {"metric": selector.metric}
+        elif type(selector) is DiversitySelector:
+            entry["select"] = {"diverse_fold_candidates": {"max_per_class": selector.max_per_class, "preferred_classes": list(selector.preferred_classes)}}
+        elif type(selector) is ExplicitModelSelector:
+            entry["select"] = [name for name in selector.model_names if selector.strict or name in named]
+        elif type(selector) is AllPreviousModelsSelector and not selector.include_averaged:
+            entry["select"] = [name for name, model in named.items() if type(model).__name__ not in selector.exclude_classnames]
+        elif selector is not None:
+            raise ValueError(f"{type(selector).__name__} has no recipe text; name the models in source_models")
+        elif sources != "all":
+            entry["select"] = list(sources)
+        elif stacked:
+            # A plain merge reads only the models after the last stack.
+            entry["select"] = [name for name in named if self.stacking_config.allow_meta_sources or name not in stacked]
+        else:
+            entry["select"] = "all"
+        return entry | ({"proba": True} if self.use_proba else {})
+
     def __repr__(self) -> str:
         """Return string representation."""
         source_str = (
@@ -474,3 +537,24 @@ class MetaModel(BaseModelOperator):
             f"source_models={source_str}, "
             f"use_proba={self.use_proba})"
         )
+
+
+def _named_models(steps: list[Any]) -> tuple[dict[str, Any], set[str]]:
+    """The models of these steps by name, and the names of those that learn from a merge."""
+    named: dict[str, Any] = {}
+    stacked: set[str] = set()
+    after_merge = False
+    for step in steps:
+        fields = step if isinstance(step, Mapping) else {"model": step}
+        branches = fields.get("branch", [])
+        for branch in branches.values() if isinstance(branches, Mapping) else branches:
+            inner, inner_stacked = _named_models(branch if isinstance(branch, list) else [branch])
+            named |= inner
+            stacked |= inner_stacked
+        model = fields.get("model")
+        if hasattr(model, "predict"):
+            name = str(fields.get("name") or type(model).__name__)
+            named[name] = model
+            stacked |= {name} if after_merge else set()
+        after_merge = "prediction" in str(fields.get("merge", ""))
+    return named, stacked

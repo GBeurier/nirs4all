@@ -251,7 +251,7 @@ pipeline = [
 ]
 ```
 
-**Behavior**: Resolves to a registered controller (here `SpectraChartController`).
+**Behavior**: Resolves to a registered controller (here `DataChartController`).
 
 **Serializes to**:
 ```json

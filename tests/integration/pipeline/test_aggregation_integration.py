@@ -3,7 +3,7 @@ Integration tests for dataset-level aggregation by sample ID.
 
 Tests Phase 3 of the aggregation feature: Pipeline Integration.
 Verifies that aggregation settings propagate correctly from DatasetConfigs
-through the pipeline to the TabReportManager.
+through the pipeline to the stored rows.
 """
 
 import shutil
@@ -30,8 +30,8 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline import PipelineConfigs
 from nirs4all.pipeline.config.context import ExecutionContext
+from nirs4all.visualization import chart
 from nirs4all.visualization.predictions import PredictionAnalyzer
-from nirs4all.visualization.reports import TabReportManager
 from tests.fixtures.data_generators import SyntheticNIRSDataGenerator
 from tests.fixtures.data_generators import TestDataManager as DataManager
 
@@ -478,8 +478,7 @@ class TestRepetitionAutoAggregation:
 class TestAggregationReporting:
     """Test aggregated reporting in pipeline output."""
 
-    def test_tab_report_includes_aggregated_rows(self, tmp_path):
-        """Test that TabReportManager includes aggregated rows when aggregate is set."""
+    def test_the_workspace_keeps_the_aggregate_column(self, tmp_path):
         # Create simple dataset without metadata (aggregate by y)
         generator = SyntheticNIRSDataGenerator(random_state=42)
         X, y = generator.generate_regression_data(60)
@@ -520,22 +519,7 @@ class TestAggregationReporting:
         (validation,) = predictions.filter_predictions(partition="val", fold_id="0")
         assert cold["id"] == validation["id"]
         np.testing.assert_array_equal(cold["y_pred"], validation["y_pred"])
-        report, csv = TabReportManager.generate_best_score_tab_report(
-            {"val": cold}, aggregate=predictions.aggregate_column,
-        )
         assert predictions.aggregate_column == "y"
-        assert "Cros Val*" in report
-        table = pd.read_csv(StringIO(csv), keep_default_na=False).set_index("Unnamed: 0")
-        assert list(table.index) == ["Cros Val", "Cros Val*"]
-        truth = np.ravel(cold["y_true"])
-        points = np.ravel(cold["y_pred"])
-        labels = np.unique(truth)
-        expected = np.asarray([points[truth == label].mean() for label in labels])
-        rmse = float(np.sqrt(np.mean((labels - expected) ** 2)))
-        assert table.loc["Cros Val*", "Aggregated"] == "y"
-        assert table.loc["Cros Val*", "Nsample"] == len(labels)
-        assert table.loc["Cros Val*", "RMSE"] == pytest.approx(rmse, abs=5e-4)
-
 
     def test_aggregated_predictions_have_fewer_samples(self):
         """Test that aggregated predictions have fewer samples than raw predictions."""
@@ -587,64 +571,36 @@ class TestAnalyzerCustomAggregationCharts:
             if not reopen:
                 assert all("lot_id" not in row["metadata"] for row in cold.to_dicts())
             predictions = cold if reopen else live
-            analyzer = PredictionAnalyzer(predictions)
+            raw_top_k = chart("top_models", predictions, k=2, scope="refit", rank_partition="test")
+            top_k = chart("top_models", predictions, k=2, scope="refit", rank_partition="test", by_repetition="lot_id")
+            histogram = chart("score_distribution", predictions, by_repetition="lot_id")
+            heatmap = chart("score_heatmap", predictions, x="partition", y="model", by_repetition="lot_id")
+            candlestick = PredictionAnalyzer(predictions).plot_candlestick("model_name", display_metric="rmse", aggregate="lot_id")
 
-        figures = []
-        try:
-            view = {"display_partition": "test", "score_scope": "refit"}
-            raw_top_k = analyzer.plot_top_k(k=2, aggregate=False, **view)
-            figures.extend(raw_top_k if isinstance(raw_top_k, list) else [raw_top_k])
-            top_k = analyzer.plot_top_k(k=2, aggregate="lot_id", **view)
-            histogram = analyzer.plot_histogram(display_metric="rmse", aggregate="lot_id")
-            heatmap = analyzer.plot_heatmap("partition", "model_name", rank_metric="rmse", display_metric="rmse", aggregate="lot_id")
-            candlestick = analyzer.plot_candlestick("model_name", display_metric="rmse", aggregate="lot_id")
-
-            figures.extend(top_k if isinstance(top_k, list) else [top_k])
-            figures.extend(histogram if isinstance(histogram, list) else [histogram])
-            figures.extend(heatmap if isinstance(heatmap, list) else [heatmap])
-            figures.extend(candlestick if isinstance(candlestick, list) else [candlestick])
-
-            assert not isinstance(top_k, list)
-            assert not isinstance(histogram, list)
-            assert not isinstance(heatmap, list)
-            assert not isinstance(candlestick, list)
-
-            assert "lot_id" in top_k._suptitle.get_text()
-            assert "lot_id" in histogram.axes[0].get_title()
-            assert "lot_id" in heatmap.axes[0].get_title()
-            assert "lot_id" in candlestick.axes[0].get_title()
-            assert not isinstance(raw_top_k, list)
-            candidates = predictions.filter_predictions(partition="test", fold_id="final")
-            physical_lots = pd.read_csv(data_path / "Mval.csv", sep=";")["lot_id"].to_numpy()
-            expected = []
-            for row in candidates:
-                idx = np.asarray(row["sample_indices"]) - 36
-                assert sorted(idx) == list(range(12))
-                lots = physical_lots[idx]
-                keys = np.unique(lots)
-                truth, points = (np.ravel(row[field]) for field in ("y_true", "y_pred"))
-                raw = np.column_stack((truth, points))
-                grouped = np.array([raw[lots == key].mean(axis=0) for key in keys])
-                expected.append((row["model_name"], raw, grouped))
-            for figure, aggregated in ((raw_top_k, False), (top_k, True)):
-                axes = [ax for ax in figure.axes if ax.get_ylabel() == "Predicted Values"]
-                assert len(axes) == 2
-                for ax in axes:
-                    (artist,) = ax.collections
-                    observed = np.asarray(artist.get_offsets())
-                    name = ax.get_title().splitlines()[0]
-                    assert observed.shape == ((2 if aggregated else 12), 2)
-                    assert any(
-                        name == model and np.allclose(observed, grouped if aggregated else raw, rtol=0, atol=1e-10)
-                        for model, raw, grouped in expected
-                    )
-            assert "not applied" not in top_k._suptitle.get_text()
-            for row in candidates:
-                idx = np.asarray(row["sample_indices"]) - 36
-                np.testing.assert_array_equal(row["metadata"]["lot_id"], physical_lots[idx])
-        finally:
-            for fig in figures:
-                plt.close(fig)
+        assert "lot_id" in candlestick.axes[0].get_title()
+        plt.close(candlestick)
+        assert all(drawn.description["title"].endswith("scans joined by lot_id") for drawn in (top_k, histogram, heatmap))
+        candidates = predictions.filter_predictions(partition="test", fold_id="final")
+        physical_lots = pd.read_csv(data_path / "Mval.csv", sep=";")["lot_id"].to_numpy()
+        expected = []
+        for row in candidates:
+            idx = np.asarray(row["sample_indices"]) - 36
+            assert sorted(idx) == list(range(12))
+            lots = physical_lots[idx]
+            raw = np.column_stack([np.ravel(row[field]) for field in ("y_true", "y_pred")])
+            expected.append((row["model_name"], raw, np.array([raw[lots == key].mean(axis=0) for key in np.unique(lots)])))
+            np.testing.assert_array_equal(row["metadata"]["lot_id"], physical_lots[idx])
+        for drawn, aggregated in ((raw_top_k, False), (top_k, True)):
+            panels = [panel for panel in drawn.description["panels"] if panel["y"]["label"] == "Predicted values"]
+            assert len(panels) == 2
+            for panel in panels:
+                (points,) = (series for series in panel["series"] if series["color"] == {"category": "test"})
+                observed = np.column_stack((points["x"], points["y"]))
+                assert observed.shape == ((2 if aggregated else 12), 2)
+                assert any(
+                    panel["title"].startswith(model) and np.allclose(observed, grouped if aggregated else raw, rtol=0, atol=1e-10)
+                    for model, raw, grouped in expected
+                )
 
     @pytest.mark.parametrize("reopen", [False, True])
     def test_classification_confusion_matrix_renders_custom_aggregated_variant(self, tmp_path, reopen):
@@ -672,41 +628,31 @@ class TestAnalyzerCustomAggregationCharts:
             if not reopen:
                 assert all("lot_id" not in row["metadata"] for row in cold.to_dicts())
             predictions = cold if reopen else live
-            analyzer = PredictionAnalyzer(predictions)
+            joined = chart("confusion_matrix", predictions, k=2, by_repetition="lot_id")
+            raw = chart("confusion_matrix", predictions, k=2)
 
-        figures = []
-        try:
-            confusion = analyzer.plot_confusion_matrix(k=2, aggregate="lot_id")
-            figures.extend(confusion if isinstance(confusion, list) else [confusion])
-
-            assert not isinstance(confusion, list)
-            assert "lot_id" in confusion._suptitle.get_text()
-            raw_figure = analyzer.plot_confusion_matrix(k=2, aggregate=False)
-            figures.extend(raw_figure if isinstance(raw_figure, list) else [raw_figure])
-            assert not isinstance(raw_figure, list)
-            physical_lots = pd.read_csv(data_path / "Mval.csv", sep=";")["lot_id"].to_numpy()
-            expected = []
-            for row in predictions.filter_predictions(partition="test", fold_id="final"):
-                idx = np.asarray(row["sample_indices"]) - 36
-                assert sorted(idx) == list(range(18))
-                lots = physical_lots[idx]
-                keys = np.unique(lots)
-                truth, points = (np.ravel(row[field]) for field in ("y_true", "y_pred"))
-                assert np.all(truth == 2)
-                grouped_truth = np.asarray([truth[lots == key][0] for key in keys])
-                # No aggregate method is declared, so the scans of a lot vote. Their mean probability would give 0, 1, 1.
-                grouped_points = np.asarray([np.bincount(points[lots == key].astype(int)).argmax() for key in keys])
-                np.testing.assert_array_equal(grouped_points, [0, 0, 0])
-                expected.append((confusion_matrix(truth, points), confusion_matrix(grouped_truth, grouped_points)))
-            for figure, aggregated in ((raw_figure, False), (confusion, True)):
-                matrices = [np.asarray(image.get_array()) for ax in figure.axes if ax.get_ylabel() == "True label" for image in ax.images]
-                assert matrices
-                for matrix in matrices:
-                    assert int(matrix.sum()) == (3 if aggregated else 18)
-                    assert any(np.array_equal(matrix, pair[int(aggregated)]) for pair in expected)
-        finally:
-            for fig in figures:
-                plt.close(fig)
+        assert joined.description["title"].endswith("scans joined by lot_id")
+        physical_lots = pd.read_csv(data_path / "Mval.csv", sep=";")["lot_id"].to_numpy()
+        expected = []
+        for row in predictions.filter_predictions(partition="test", fold_id="final"):
+            idx = np.asarray(row["sample_indices"]) - 36
+            assert sorted(idx) == list(range(18))
+            lots = physical_lots[idx]
+            keys = np.unique(lots)
+            truth, points = (np.ravel(row[field]) for field in ("y_true", "y_pred"))
+            assert np.all(truth == 2)
+            grouped_truth = np.asarray([truth[lots == key][0] for key in keys])
+            # No aggregate method is declared, so the scans of a lot vote. Their mean probability would give 0, 1, 1.
+            grouped_points = np.asarray([np.bincount(points[lots == key].astype(int)).argmax() for key in keys])
+            np.testing.assert_array_equal(grouped_points, [0, 0, 0])
+            expected.append((confusion_matrix(truth, points), confusion_matrix(grouped_truth, grouped_points)))
+        for drawn, aggregated in ((raw, False), (joined, True)):
+            assert drawn.description["panels"]
+            for panel in drawn.description["panels"]:
+                size = len(panel["x"]["categories"])
+                matrix = np.reshape(panel["series"][0]["color"]["values"], (size, size))
+                assert int(matrix.sum()) == (3 if aggregated else 18)
+                assert any(np.array_equal(matrix, pair[int(aggregated)]) for pair in expected)
 
 
 def _group_means(raw):
@@ -929,7 +875,7 @@ class TestAggregationEndToEnd:
             assert "independent_units" not in manifest
 
     def test_store_reload_preserves_repetition_context_for_aggregate_true(self, repetition_data, tmp_path):
-        """PredictionAnalyzer should resolve aggregate=True from repetition context after reload."""
+        """``by_repetition=True`` finds the repetition column after a reload."""
         data_path, _, _, _ = repetition_data
 
         ws_path = tmp_path / "workspace"
@@ -944,27 +890,11 @@ class TestAggregationEndToEnd:
         ) as result:
             predictions = result.predictions
 
-        live_analyzer = PredictionAnalyzer(predictions)
-        live_fig = live_analyzer.plot_top_k(k=2, rank_metric="rmse", aggregate=True)
-        live_figures = live_fig if isinstance(live_fig, list) else [live_fig]
-
         reloaded = Predictions.from_workspace(ws_path)
         assert reloaded.repetition_column == "sample_id"
-
-        reloaded_analyzer = PredictionAnalyzer(reloaded)
-        reloaded_fig = reloaded_analyzer.plot_top_k(k=2, rank_metric="rmse", aggregate=True)
-        reloaded_figures = reloaded_fig if isinstance(reloaded_fig, list) else [reloaded_fig]
-
-        try:
-            assert live_analyzer.default_aggregate is None
-            assert reloaded_analyzer.default_aggregate is None
-            assert len(live_figures) == 1
-            assert len(reloaded_figures) == 1
-            assert "aggregated by sample_id" in live_figures[0]._suptitle.get_text()
-            assert "aggregated by sample_id" in reloaded_figures[0]._suptitle.get_text()
-        finally:
-            for fig in [*live_figures, *reloaded_figures]:
-                plt.close(fig)
+        live, cold = (chart("top_models", rows, k=2, by_repetition=True).description for rows in (predictions, reloaded))
+        assert live["title"].endswith("scans joined by sample_id")
+        assert live == cold
 
     def test_store_reload_explicit_aggregate_works_without_context(self, repetition_data, tmp_path):
         """Explicit aggregation should work even if dataset context is unavailable."""
@@ -992,15 +922,8 @@ class TestAggregationEndToEnd:
         assert len(top_explicit) > 0
         assert top_explicit[0].get("aggregated", False)
 
-        analyzer = PredictionAnalyzer(reloaded)
-        figures = analyzer.plot_top_k(k=2, rank_metric="rmse", aggregate="sample_id")
-        figure_list = figures if isinstance(figures, list) else [figures]
-        try:
-            assert len(figure_list) == 1
-            assert "aggregated by sample_id" in figure_list[0]._suptitle.get_text()
-        finally:
-            for fig in figure_list:
-                plt.close(fig)
+        drawn = chart("top_models", reloaded, k=2, by_repetition="sample_id")
+        assert drawn.description["title"].endswith("scans joined by sample_id")
 
     def test_store_reload_preserves_variant_step_idx_lookup(self, repetition_data, tmp_path):
         """Aggregated twins must retain the chain of same-name model variants."""

@@ -323,22 +323,11 @@ dataset_config = DatasetConfigs(
 ### Visualization with Aggregation
 
 ```python
-analyzer = PredictionAnalyzer(predictions)
+from nirs4all.visualization import chart
 
-# Raw + sample_id aggregation
-analyzer.plot_top_k(k=3, rank_metric="rmse")
-
-# Raw + custom lot_id aggregation
-analyzer.plot_heatmap(
-    "partition",
-    "model_name",
-    rank_metric="rmse",
-    display_metric="rmse",
-    aggregate="lot_id",
-)
-
-# Raw only for this chart
-analyzer.plot_histogram(display_metric="rmse", aggregate="")
+chart("top_models", predictions, k=3)                             # One point for each spectrum
+chart("top_models", predictions, k=3, by_repetition="sample_id")  # One point for each sample
+chart("score_heatmap", predictions, x="partition", y="model", by_repetition="lot_id")
 ```
 
 ### When to Use It

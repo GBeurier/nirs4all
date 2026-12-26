@@ -67,7 +67,7 @@ NIRS4ALL bridges the gap between spectroscopic data and machine learning by prov
 - **Versioned contracts** — Check the changelog for Python API changes and the workspace guide for supported storage formats
 
 <div align="center">
-<img src="docs/source/assets/heatmap.png" width="400" alt="Performance Heatmap">
+<img src="docs/source/assets/score_heatmap.png" width="400" alt="Performance Heatmap">
 <img src="docs/source/assets/candlestick.png" width="400" alt="Performance Distribution">
 <img src="docs/source/assets/stacking.png" width="400" alt="Regression Scatter Plot">
 <br><em>Advanced visualization capabilities for model performance analysis</em>

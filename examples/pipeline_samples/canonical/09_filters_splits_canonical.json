@@ -28,8 +28,7 @@
     },
     {
       "chart_2d": {
-        "include_excluded": true,
-        "highlight_excluded": true
+        "include_excluded": true
       }
     },
     {

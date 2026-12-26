@@ -30,7 +30,7 @@ import tempfile
 import warnings
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import yaml
@@ -311,9 +311,8 @@ def _reject_unsupported_run_options(*, refit: Any, project: str | None, session:
             continue
         if key in _PERSISTENCE_REJECT_MESSAGES:
             raise DagMlUnsupported(_PERSISTENCE_REJECT_MESSAGES[key])
-        if key in {"log_file", "log_format", "json_output", "use_unicode", "use_colors"}:
-            call = "log_file=True, log_dir=<folder>" if key == "log_file" else f"{key}=..."
-            raise DagMlUnsupported(f"{key!r} is not an option of run(). Call nirs4all.core.logging.configure_logging({call}) before the run.")
+        if key in {"log_file", "json_output", "use_colors"}:
+            raise DagMlUnsupported(f"{key!r} is not an option of run(). Call nirs4all.core.logging.configure_logging({key}=...) before the run.")
         raise DagMlUnsupported(f"engine='dag-ml' does not yet honor the run() option {key!r}.")
     return quota
 
@@ -417,7 +416,7 @@ def run_via_dagml(
 
     project tags the stored run; session retains the scored result and workspace
     without constructing PipelineRunner. verbose configures logging, and
-    report_naming selects the existing NIRS/ML metric display labels. Samples
+    report_naming selects the titles of the scores in ``result.report()``. Samples
     with a missing selected target are excluded from training and scoring and
     predicted afterwards (see :mod:`.target_missing`). Remaining unsupported
     execution options are rejected before operators execute.
@@ -428,8 +427,8 @@ def run_via_dagml(
         raise ValueError("verbose must be an integer from 0 through 3")
     if save_artifacts is not None and not isinstance(save_artifacts, bool):
         raise TypeError("save_artifacts must be a bool")
-    if report_naming not in {"nirs", "ml", "auto"}:
-        raise ValueError("report_naming must be 'nirs', 'ml', or 'auto'")
+    if report_naming not in {"nirs", "ml"}:
+        raise ValueError("report_naming must be 'nirs' or 'ml'")
     effective_runner_kwargs = dict(runner_kwargs or {})
     retain_inputs = effective_runner_kwargs.pop("retain_inputs", False)
     if not isinstance(retain_inputs, bool):
@@ -457,8 +456,7 @@ def run_via_dagml(
     if parent_run_id is not None and (not isinstance(parent_run_id, str) or not parent_run_id or not effective_runner_kwargs.get("workspace_path")):
         raise ValueError("store_run_id requires an existing run ID and its explicit workspace_path")
     quota = _reject_unsupported_run_options(refit=refit, project=project, session=session, cache=cache, runner_kwargs=effective_runner_kwargs)
-    from nirs4all.core.logging import get_logger
-    from nirs4all.core.logging.config import configure_run_logging
+    from nirs4all.core.logging import configure_run_logging, get_logger
 
     configure_run_logging(verbose)
     logger = get_logger(__name__)
@@ -867,15 +865,14 @@ def run_via_dagml(
                     raise RuntimeError("Expected a complete Methods multimodal result for native workspace publication")
         if session is not None and output is None:
             session._adopt_dagml_result(result, dataset)
-        from nirs4all.visualization.naming import get_metric_names
-
+        result.predictions._report_naming = report_naming
         full_train = any(metadata.get("execution_profile") == "full_train" for metadata in result.per_dataset.values())
         selected = result.best if full_train else result.cv_best
-        metric_names = get_metric_names(cast(Any, report_naming), str(selected.get("task_type", "regression")), str(selected.get("metric", "rmse")))
+        metric = selected.get("metric", "score")
         if full_train:
-            logger.info("DAG-ML completed without cross-validation: training_score=%s, %s=%s", selected.get("train_score"), metric_names["test_score"], selected.get("test_score"))
+            logger.info("DAG-ML completed without cross-validation: training %s=%s, test %s=%s", metric, selected.get("train_score"), metric, selected.get("test_score"))
         else:
-            logger.info("DAG-ML completed: %s=%s", metric_names["cv_score"], result.cv_best_score)
+            logger.info("DAG-ML completed: cross-validation %s=%s", metric, result.cv_best_score)
         return result
     finally:
         USED_METHODS_STEP.reset(methods_token)

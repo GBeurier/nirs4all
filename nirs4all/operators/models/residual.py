@@ -22,6 +22,7 @@ Example:
     ... ]
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from .base import BaseModelOperator
@@ -105,6 +106,13 @@ class ResidualModel(BaseModelOperator):
         if self._name:
             return self._name
         return f"Residual_{type(self.base).__name__}+{type(self.learner).__name__}"
+
+    def recipe_steps(self, before: list[Any], step: Mapping[str, Any]) -> list[Any]:
+        """Write this model in the language of the recipes: the steps before it, then a ``residual`` step."""
+        if self.finetune_space or set(step) - {"model", "residual", "name"}:
+            raise ValueError("a residual model has no search of its own; write the choices of its base and of its learner with `_or_` in a `residual` step")
+        options = {key: getattr(self, key) for key in ("base", "learner", "lam", "gate", "rli_threshold", "train_params")}
+        return [*before, {"residual": {**options, "name": step.get("name") or self.name}}]
 
     def __repr__(self) -> str:
         return (f"ResidualModel(base={type(self.base).__name__}, "

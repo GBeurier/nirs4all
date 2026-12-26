@@ -293,47 +293,6 @@ class PredictionResult(dict):
             return {key: scores for key in partitions if self[key] is not None and (scores := evaluate(self[key], key))}
         return evaluate(self, self.get("partition", "test"))
 
-    def summary(self) -> str:
-        """
-        Generate a summary tab report for this prediction.
-
-        Works with both aggregated and non-aggregated prediction results.
-
-        Returns:
-            Formatted string with tab report
-
-        Examples:
-            >>> report = result.summary()
-            >>> print(report)
-        """
-        # Import tab report manager
-        try:
-            from nirs4all.visualization.reports import TabReportManager
-        except ImportError:
-            return "WARNING: TabReportManager not available"
-
-        # Check if this is an aggregated result (has train/val/test keys)
-        has_partitions = all(k in self for k in ["train", "val", "test"])
-
-        if has_partitions:
-            # Build partition dictionary with y_true/y_pred and metadata
-            best_by_partition = {}
-            for partition in ["train", "val", "test"]:
-                if partition in self and self[partition] is not None:
-                    partition_data = self[partition].copy() if isinstance(self[partition], dict) else {}
-                    # Add metadata from root level
-                    partition_data['n_features'] = self.get('n_features', 0)
-                    partition_data['task_type'] = self.get('task_type', 'regression')
-                    best_by_partition[partition] = partition_data
-        else:
-            # Single partition result - treat as test partition
-            partition = self.get('partition', 'test')
-            best_by_partition = {partition: {'y_true': [], 'y_pred': [], 'task_type': 'regression', **self}}
-
-        # Generate tab report using TabReportManager
-        formatted_string, _ = TabReportManager.generate_best_score_tab_report(best_by_partition)
-        return formatted_string
-
     def __repr__(self) -> str:
         """String representation showing key info."""
         return f"PredictionResult(id={self.id}, model={self.model_name}, dataset={self.dataset_name}, fold={self.fold_id}, step={self.step_idx}, op={self.op_counter})"

@@ -14,7 +14,7 @@ Several languages use the package name `nirs4all`. The table shows where to get 
 | JavaScript/TypeScript | `nirs4all` on npm | `import … from 'nirs4all'` | Core, DAG, IO and Methods compiled to WebAssembly |
 | MATLAB/Octave | MATLAB/Octave package from [nirs4all-core releases](https://github.com/GBeurier/nirs4all-core/releases) | Add the directory containing `+nirs4all` to your path | Core CLI and Methods native bindings/MEX |
 | Rust | `nirs4all` on crates.io | Add `nirs4all` to your Cargo dependencies | Native Rust coordination and the Methods shared library |
-| Command line | Included with the `nirs4all` Python library | `nirs4all workflow …` | Command-line interface for the native workflow |
+| Command line | Included with the `nirs4all` Python library | `nirs4all help` | The commands of Nirs4all Core |
 
 ## Which function performs my task?
 

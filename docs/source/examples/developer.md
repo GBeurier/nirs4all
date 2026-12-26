@@ -85,7 +85,7 @@ summary = analyzer.branch_summary(metrics=['rmse', 'r2'])
 # Visualizations
 analyzer.plot_branch_comparison(display_metric='rmse', show_ci=True)
 analyzer.plot_branch_boxplot(display_metric='rmse')
-analyzer.plot_branch_heatmap(y_var='fold_id', display_metric='rmse')
+chart("score_heatmap", result, x="steps", y="fold", scope="cv")
 ```
 
 ### D03: Merge Basics
