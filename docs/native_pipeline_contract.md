@@ -411,8 +411,13 @@ The prediction is `base + lam * gate * learner`, with `lam` 1 by default.
   model. The output of the outcome names the node of the model.
 
 The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
-retrain are the same functions as below. A `.n4a` archive cannot be written from
-this recipe yet.
+retrain are the same functions as below. `pipeline-archive --input <record> --destination
+model.n4a` writes the run as a `.n4a` file, and `pipeline-load --archive model.n4a` gives
+the record back, without the result rows. `n4a-inspect`, `n4a-predict` and `n4a-retrain`
+read this file. The file has the recipe as the user wrote it (`recipe.json`), the scores
+and one member for each fitted state. It has no row of the dataset, but it has the
+predictions of the run. `n4a-retrain` runs the recipe again on the new rows, with its
+folds and its selection; `--mode transfer` is for a recipe with `steps`.
 
 ## Operators of a host language
 
@@ -445,9 +450,17 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
   recipe does not change. A generator of the whole process (NumPy, Python, PyTorch) is
   seeded for the call, then put back. The `warnings` of the outcome give the seed of the
   last fit of each step, and `lineage` the seed of each fit in `host_seed`.
-- The stored model holds the bytes that the host gave for the refit, with the language.
-  It predicts with the same hosts only. Python writes them with `pickle`: open only files
-  that you trust.
+- The stored model, a record or a `.n4a` file, holds the bytes that the host gave for the
+  refit, with their digest, the language, the operator, and the library with its version.
+  It predicts and retrains with a host of this language only. Without one, the refusal names
+  the operator, its library and the language, and the scores, the recipe and the inventory
+  stay readable. Another major version of the library gives a warning with both versions.
+- Python writes the bytes with `pickle`, and a pickle can run code when it loads: Core never
+  loads one, only the Python host does, when you predict with the model. Open no file from a
+  source that you do not trust.
+- A new session retrains when the recipe has a text for each operator: a class, and
+  parameters made of numbers, text, lists, tuples and other operators. For another object,
+  such as `FunctionTransformer(np.tanh)`, pass the recipe again to `run_pipeline`.
 - A filter, an augmentation and `exclude` take Methods operators only.
 
 ## Folds as a list
