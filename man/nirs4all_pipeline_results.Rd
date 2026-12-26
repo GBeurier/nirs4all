@@ -12,7 +12,8 @@ nirs4all_run_pipelines(datasets, pipelines, source_id = NULL,
  cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
  n_jobs = NULL, checkpoint = NULL, workspace = NULL, results_path = NULL)
 nirs4all_pipeline_results(object,
- name = c("top", "best", "query", "report", "models", "notes", "validate"), ...)
+ name = c("top", "best", "query", "report", "models", "notes", "validate",
+  "classes"), ...)
 nirs4all_pipeline_model(object, row = NULL)
 nirs4all_pipeline_save(object, directory)
 nirs4all_pipeline_explain(object, X = NULL, sample_ids = NULL, options = list(),
@@ -24,7 +25,7 @@ nirs4all_pipeline_explain(object, X = NULL, sample_ids = NULL, options = list(),
 \item{source_id, methods_library, run_id, cli, n_jobs, checkpoint, workspace, metadata}{See \code{\link{nirs4all_run_pipeline}}. The model gives \code{methods_library} and \code{cli} when they are \code{NULL}.}
 \item{results_path}{Folder that gets one experiment for each run: its scores, its predictions and its model.}
 \item{object}{Result of \code{nirs4all_run_pipeline()} or \code{nirs4all_run_pipelines()}. \code{nirs4all_pipeline_explain()} also takes the path of a \code{.n4a} file.}
-\item{name}{\code{"top"} for the best rows by the validation score, \code{"best"} for the selected model, \code{"query"} for the rows that have the values of \code{filters}, \code{"report"} for the table of the models, \code{"models"} for the best row of each model name, \code{"notes"} for the warnings, the notices and the failed recipes, \code{"validate"} for the scores that are not numbers.}
+\item{name}{\code{"top"} for the best rows by the validation score, \code{"best"} for the selected model, \code{"query"} for the rows that have the values of \code{filters}, \code{"report"} for the table of the models, \code{"models"} for the best row of each model name, \code{"notes"} for the warnings, the notices and the failed recipes, \code{"validate"} for the scores that are not numbers, \code{"classes"} for the classes of the final model in the order of its probabilities.}
 \item{...}{Members of the request: \code{n}, \code{metric}, \code{partition}, \code{scope} (\code{"cv"}, \code{"folds"} or \code{"refit"}), \code{group_by}, \code{ascending}, \code{aggregate} and \code{arrays} for \code{"top"}, a named list \code{filters} for \code{"top"}, \code{"best"} and \code{"query"}, \code{naming} for \code{"report"}.}
 \item{row}{Row of the results, or the identifier of a run in \code{run_ids}. Without it, the run of the best model.}
 \item{directory}{New folder of the experiment, which a workspace imports.}

@@ -52,7 +52,7 @@ nirs4all_run_pipelines <- function(datasets, pipelines, source_id = NULL,
 
 #' Read the scored rows of one or several runs
 nirs4all_pipeline_results <- function(object,
-    name = c("top", "best", "query", "report", "models", "notes", "validate"), ...) {
+    name = c("top", "best", "query", "report", "models", "notes", "validate", "classes"), ...) {
   .nirs4all_has_results(object)
   request <- c(list(name = match.arg(name)), list(...))
   if (!is.null(request$group_by)) request$group_by <- as.list(request$group_by)
@@ -65,6 +65,7 @@ nirs4all_pipeline_results <- function(object,
     notes = list(warnings = as.character(unlist(rows[[1L]]$warnings)),
                  notices = as.character(unlist(rows[[1L]]$notices)), failed = rows[[1L]]$failed),
     validate = rows[[1L]],
+    classes = unlist(rows[[1L]]$classes),
     models = lapply(rows, function(entry) {
       for (part in c("cv_entry", "final_entry")) entry[part] <- list(.nirs4all_result_row(entry[[part]]))
       entry

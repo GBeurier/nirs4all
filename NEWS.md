@@ -2,7 +2,7 @@
 
 - `nirs4all_run_pipelines()` runs several recipes on several datasets.
   `nirs4all_pipeline_results()` reads the rows of a run with their parameters, the ranking, the
-  report and the notices, and `nirs4all_pipeline_model()` gives the final model of a row.
+  report, the notices and the classes, and `nirs4all_pipeline_model()` gives the final model of a row.
 - `nirs4all_run_pipeline()` has `n_jobs`, `checkpoint` and `workspace`.
 - `nirs4all_calibrate_pipeline()`, `nirs4all_predict_intervals()`, `nirs4all_pipeline_robustness()`,
   `nirs4all_change_spectra()`, `nirs4all_robustness_report()` and `nirs4all_pipeline_explain()`
