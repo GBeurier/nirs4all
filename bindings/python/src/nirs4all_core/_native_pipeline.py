@@ -244,6 +244,18 @@ class NativePipeline:
         return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path, host)
 
 
+class PipelineRuns(list[NativePipeline]):
+    """The runs of several recipes, those of the first dataset first.
+
+    `failed` has the recipes whose operator failed in cross-validation: `pipeline` and
+    `dataset`, their places in the call, `error`, the error of the operator with its fold, and
+    `message`, which names the step. `warnings` says it to the user.
+    """
+
+    failed: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+
 def run_pipelines(
     datasets: Sequence[Mapping[str, Any]],
     pipelines: Sequence[Any],
@@ -258,11 +270,12 @@ def run_pipelines(
     results_path: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
     trials: Callable[[dict[str, Any]], object] | None = None,
-) -> list[NativePipeline]:
+) -> PipelineRuns:
     """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
 
     An item of ``datasets`` has a ``dataset``, and optional ``operands`` and ``folds``, as
     `run_pipeline` takes them. The answer has the runs of the first dataset first.
+    A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
     ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
     ``results_path`` names a folder that gets one experiment for each run, with its scores, its
@@ -291,7 +304,9 @@ def run_pipelines(
 
     text = json.dumps(request, default=named)
     record = json.loads(run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices, trials))
-    return [NativePipeline._of(run, library, hosts) for run in record["runs"]]
+    runs = PipelineRuns(NativePipeline._of(run, library, hosts) for run in record["runs"])
+    runs.failed, runs.warnings = record["failed"], record["warnings"]
+    return runs
 
 
 def _hosts(host: Any) -> list[Any]:

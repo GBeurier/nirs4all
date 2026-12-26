@@ -120,7 +120,8 @@ impl Present {
         output.fit = put(&self.whole.fit, &output.fit);
         output.validation = view(&self.whole.validation, &output.validation);
         output.test = view(&self.whole.test, &output.test);
-        output.fit_scoring = view(&self.whole.fit_scoring, &output.fit_scoring);
+        let raw = self.whole.fit_scoring.as_ref().unwrap_or(&self.whole.fit);
+        output.fit_scoring = output.fit_scoring.as_ref().map(|made| put(raw, made));
         output.layout.add_presence(&self.whole.layout);
         output
     }

@@ -580,9 +580,13 @@ One request runs each recipe on each dataset. It has `datasets` and `pipelines` 
 ```
 
 An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `operands`. The answer is
-`{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...]}`: the complete record of
-each pair, the recipes of the first dataset first. The run IDs are the one of the request with
-`.1`, `.2` and so on. The first pair that fails stops the request, and its error names the pair:
+`{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...], "failed": [...], "warnings": [...]}`.
+`runs` has the complete record of each pair, the recipes of the first dataset first. The run IDs are
+the one of the request with the number of the pair: `.1`, `.2` and so on. When an operator fails in
+the cross-validation of a pair, the other pairs go on. The pair is then in `failed`, with the places
+`pipeline` and `dataset` of the request, the `error` of the operator with its fold, and the
+`message` that names the step. `warnings` has one sentence for the user. The request stops when no
+pair worked, or for any other error, such as a wrong recipe, and the error names the pair:
 `pipelines[1] on datasets[0]: ...`. The rows of the results show the name of the dataset and the
 `id` of the recipe as `dataset` and `pipeline`. A second dataset with the name `corn` is `corn_2`.
 
@@ -599,11 +603,14 @@ each pair, the recipes of the first dataset first. The run IDs are the one of th
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
-also has `branch_name` (for a branch by metadata, the group), `preprocessings`, `n_samples` and
+also has `branch_name` (for a branch by metadata, the group), `params` (those of its model, as
+written), `best_params` (those that the search of its fold chose), `preprocessings`, `n_samples` and
 `n_features`, and `query` filters by `branch_name`.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
-`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset.
+`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
+when the recipes of a list were validated on different numbers of rows of a dataset, as when one
+recipe has a splitter and another one uses the declared validation rows.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.

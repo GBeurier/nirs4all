@@ -223,6 +223,8 @@ struct Operators<'a> {
     target_step: bool,
     /// A unit has several training rows and counts once: a step that learns needs weights.
     weigh_units: bool,
+    /// The operators of a host that make folds of their own from the rows of a fit.
+    inner_folds: BTreeSet<String>,
 }
 
 impl<'a> Operators<'a> {
@@ -238,6 +240,7 @@ impl<'a> Operators<'a> {
             },
             target_step: false,
             weigh_units: false,
+            inner_folds: BTreeSet::new(),
         }
     }
 
@@ -398,10 +401,13 @@ impl<'a> Operators<'a> {
         single.admit(&self.catalog.manifest, self.target_names)?;
         let step = single.steps.remove(0);
         *params = step.bound_params(self.target_names)?;
-        // The values of a search are not known yet.
-        if !searched {
-            host::describe_step(method_id, role, params)?;
-        }
+        let described = match host::describe_step(method_id, role, params) {
+            // The values of a search are not known yet.
+            Err(_) if searched => None,
+            described => described?,
+        };
+        let inner = described.into_iter().flat_map(|step| step.inner_folds);
+        self.inner_folds.extend(inner);
 
         params.extend(before_split.map(|steps| (SPLIT_STEPS_PARAM.into(), steps)));
         params.extend(fill.map(|value| (dag_ml_core::FILL_MISSING_PARAM.into(), value)));
@@ -1056,6 +1062,10 @@ fn fit_dsl_fields(
         request = compile(&mut operators, &provider, &facts, &targets)?;
     }
     check_terminal_role(&request, chosen)?;
+    warnings.extend(super::dsl_groups::inner_folds_warning(
+        &operators.inner_folds,
+        provider.relations(),
+    ));
     let gives_probabilities = |step: &NativePipelineStep| {
         let method = catalog.method(&step.method_id);
         step.role == "classifier"
@@ -1319,13 +1329,15 @@ fn leave_unread_groups(
     }
     let names = used.iter().filter_map(|(name, _)| name.rsplit('.').next());
     let names = names.collect::<Vec<_>>().join(", ");
+    let tested = super::dsl_groups::tested_groups(record);
     groups_to_metadata(record.to_mut());
     Ok(Some(format!(
         "The {} 'groups' of the dataset are not used: {names} reads no groups, so rows of one \
          group can be in both the training and the validation part of a fold. To keep each group \
          in one part, use a splitter that reads groups, such as GroupKFold, or write `group_by` \
-         beside `split`.",
-        groups.len()
+         beside `split`.{}",
+        groups.len(),
+        tested.unwrap_or_default()
     )))
 }
 

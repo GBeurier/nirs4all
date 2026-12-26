@@ -49,6 +49,9 @@ pub enum HostAction {
     Describe,
     /// Answers `handle`, and `classes` for a classifier. With a `state`, only for an operator
     /// with the capability `warm_start`: the fit starts from the weights of this fitted model.
+    /// A transformer that gives the rows of its own fit another form than `Transform`, as one
+    /// that learns from the target and leaves each row out of its own code, also answers these
+    /// rows as a block.
     Fit,
     Transform,
     InverseTransform,
@@ -233,6 +236,10 @@ pub struct HostOperator {
     /// of a script. A checkpoint goes on only with the same code.
     #[serde(default)]
     pub code: Option<String>,
+    /// For the operator of a step: the names of its parts that share out the rows of a fit by
+    /// themselves and read no groups, as a search with its own `cv`.
+    #[serde(default)]
+    pub inner_folds: Vec<String>,
 }
 
 #[derive(Debug)]
