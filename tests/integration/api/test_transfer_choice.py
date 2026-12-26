@@ -38,7 +38,7 @@ def run(steps: list[Any], x: np.ndarray, y: np.ndarray, folder: Path) -> Any:
 
 def test_the_run_is_the_one_of_the_chosen_steps(tmp_path: Path) -> None:
     x, y = two_instruments()
-    search = {"auto_transfer_preproc": {"preprocessing_spec": [StandardScaler(), roles.SNV(), FunctionTransformer(np.negative)], "n_components": 3}}
+    search = {"auto_transfer_preproc": {"preprocessing_spec": [StandardScaler(), roles.SNV(), FunctionTransformer(np.negative)], "n_components": 3, "top_k": 1}}
     result = run([search], x, y, tmp_path / "search")
     snv = FunctionTransformer(lambda rows: (rows - rows.mean(1, keepdims=True)) / rows.std(1, keepdims=True))
     model = make_pipeline(snv, Ridge(0.1)).fit(x[:TRAIN], y[:TRAIN])
@@ -52,7 +52,7 @@ def test_the_run_is_the_one_of_the_chosen_steps(tmp_path: Path) -> None:
 def test_the_folds_compare_the_best_chains(tmp_path: Path) -> None:
     """The test targets have no part in the choice, nor in the one of the folds."""
     x, y = two_instruments()
-    search = {"auto_transfer_preproc": {"preprocessing_spec": [StandardScaler(), roles.SNV()], "n_components": 3, "top_k": 3}}
+    search = {"auto_transfer_preproc": {"preprocessing_spec": [StandardScaler(), roles.SNV()], "n_components": 3}}
     result = run([search], x, y, tmp_path / "search")
     wrong = np.where(np.arange(len(y)) < TRAIN, y, -50.0)
     again = run([search], x, wrong, tmp_path / "wrong")
