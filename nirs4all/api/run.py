@@ -456,6 +456,16 @@ def run(
             - show_spinner, show_progress_bar: Only ``False`` is accepted. A run shows neither.
               For a log file or another log format, call
               ``nirs4all.core.logging.configure_logging`` before the run.
+            - n_jobs: Number of workers of the cross-validation, and -1 for one per processor. Each
+              worker is a thread for the methods of ``n4m``, with a Python process for the operators
+              of Python. The scores do not depend on it.
+            - checkpoint: Path of a file that keeps each finished fold. The same call with the same
+              file goes on after a stop, and gives the result of a run without a stop. Another
+              recipe, seed, dataset or library version is refused. A change inside your own
+              classes is not seen: use a new file then.
+            - progress: A function that receives each finished task as a dictionary, with ``node_id``,
+              ``phase``, ``variant_id``, ``fold_id``, ``folds_done`` and ``folds_total``. An error
+              that it raises stops the run.
             - max_generation_count: Max pipeline combinations (for generators)
 
     Returns:

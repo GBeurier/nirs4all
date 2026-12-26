@@ -13,7 +13,7 @@ from collections.abc import Iterator, Sequence
 from importlib import import_module
 from typing import Any, Protocol
 
-from nirs4all_core import SklearnHost, write_recipe
+from nirs4all_core import HostWorker, SklearnHost, write_recipe
 
 from .autogluon import AutoGluonHost, write_autogluon
 from .jax import JaxHost
@@ -72,6 +72,10 @@ class PythonHost:
         if self._names.setdefault(name, member) is not member:
             raise ValueError(f"Two hosts give the name `{name}` to an operator.")
         return written
+
+    def worker(self) -> HostWorker:
+        """This host in its own process, for one worker of ``n_jobs``."""
+        return HostWorker(self)
 
     def __call__(self, fields: str, x: Any, y: Any, state: bytes | None) -> tuple[str, bytes | None]:
         """Give one call of Core to the member that runs its operator."""

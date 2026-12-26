@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The rows have `dataset`, `variant_id` and `model_id`. They have no
     `chain_id` and no `branch_name`.
   - A recipe without a splitter has a validation score, from two folds.
+  - `n_jobs` computes the folds with several workers, and `-1` takes one for
+    each processor. The scores do not depend on it. `checkpoint` names a file
+    that keeps the finished folds, and the same call goes on from there after
+    a stop. `progress` receives each finished task, and an error that it
+    raises stops the run. The Python engine does not take these options.
 - `nirs4all.hosts.PythonHost` gives each operator to the Python library that
   runs it: PyTorch, TensorFlow, JAX, AutoGluon, then scikit-learn. A network is a factory
   with the decorator `framework`, or an object of its library.

@@ -67,6 +67,7 @@ def run_on_core(
     """
     options = dict(options or {})
     tuning = options.pop("tuning", None)
+    computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run` yet.")
     search = None
@@ -89,7 +90,7 @@ def run_on_core(
         inner = record["dataset"]["dataset"]
         if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
             inner["name"] += f"_{position + 1}"
-    runs = run_pipelines(records, recipes, host=host, methods_library_path=methods_library())
+    runs = run_pipelines(records, recipes, host=host, methods_library_path=methods_library(), **computing)
     for run in runs:
         manifest = run._record["results"]["manifest"]
         RUNS[manifest["run_id"]] = run

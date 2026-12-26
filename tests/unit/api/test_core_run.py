@@ -53,6 +53,28 @@ def test_every_recipe_runs_on_every_dataset_and_the_workspace_keeps_the_runs(tmp
     assert len(listed["predictions"]) == result.pipelines[0]._record["results"]["predictions"].__len__()
 
 
+def test_a_run_takes_workers_and_goes_on_after_a_stop(tmp_path):
+    recipe = [StandardScaler(), KFold(3), {"model": {"_or_": [Ridge(alpha=0.5), PLSRegression(2)]}}]
+
+    def run(**options):
+        return nirs4all.run(recipe, (X, Y, PARTS), save_artifacts=False, random_state=3, **options)
+
+    whole, tasks = run(), []
+
+    def stop(task):
+        tasks.append(task)
+        if len(tasks) == 6:
+            raise InterruptedError("enough")
+
+    with pytest.raises(InterruptedError, match="enough"):
+        run(n_jobs=2, checkpoint=tmp_path / "run.jsonl", progress=stop)
+    again = run(n_jobs=2, checkpoint=tmp_path / "run.jsonl")
+    assert (again.cv_best_score, again.best_rmse) == (whole.cv_best_score, whole.best_rmse)
+    assert again.best["y_pred"].tolist() == whole.best["y_pred"].tolist()
+    with pytest.raises(ValueError, match="random state 3, not 4"):
+        nirs4all.run(recipe, (X, Y, PARTS), save_artifacts=False, random_state=4, checkpoint=tmp_path / "run.jsonl")
+
+
 def test_only_what_core_does_not_support_goes_to_the_python_engine(monkeypatch):
     refused = []
 
