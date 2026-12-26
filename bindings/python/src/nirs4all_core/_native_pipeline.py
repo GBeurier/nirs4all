@@ -196,14 +196,15 @@ def run_pipelines(
     host: Any = None,
     n_jobs: int | None = None,
     checkpoint: str | Path | None = None,
+    workspace: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
 ) -> list[NativePipeline]:
     """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
 
     An item of ``datasets`` has a ``dataset``, and optional ``operands`` and ``folds``, as
     `run_pipeline` takes them. The answer has the runs of the first dataset first.
-    ``n_jobs``, ``checkpoint`` and ``progress`` are those of `run_pipeline`. One checkpoint
-    holds every run, and a task has ``pair``, the recipe and the dataset of its run.
+    ``n_jobs``, ``checkpoint``, ``workspace`` and ``progress`` are those of `run_pipeline`.
+    One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
     """
     from ._native import run_pipeline_json
 
@@ -211,7 +212,7 @@ def run_pipelines(
     request = {
         "datasets": [{**item, "dataset": _record(item["dataset"])} for item in datasets],
         "pipelines": [_recipe(pipeline, hosts) for pipeline in pipelines],
-        **_run_options(n_jobs, checkpoint),
+        **_run_options(n_jobs, checkpoint, workspace),
     }
     library, run_id = _library(methods_library_path), run_id or "run:pipeline:" + uuid4().hex
     record = json.loads(run_pipeline_json(json.dumps(request), source_id, library, run_id, hosts, progress))
@@ -222,8 +223,9 @@ def _hosts(host: Any) -> list[Any]:
     return list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
 
 
-def _run_options(n_jobs: int | None, checkpoint: str | Path | None) -> dict[str, Any]:
-    options = {"n_jobs": n_jobs, "checkpoint": None if checkpoint is None else str(Path(checkpoint).resolve())}
+def _run_options(n_jobs: int | None, checkpoint: str | Path | None, workspace: str | Path | None) -> dict[str, Any]:
+    paths = {"checkpoint": checkpoint, "workspace": workspace}
+    options = {"n_jobs": n_jobs} | {name: None if path is None else str(Path(path).resolve()) for name, path in paths.items()}
     return {key: value for key, value in options.items() if value is not None}
 
 
@@ -256,6 +258,7 @@ def run_pipeline(
     host: Any = None,
     n_jobs: int | None = None,
     checkpoint: str | Path | None = None,
+    workspace: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
     _retrain_of: Mapping[str, Any] | None = None,
 ) -> NativePipeline:
@@ -306,7 +309,12 @@ def run_pipeline(
     ``checkpoint`` names a file that keeps each finished fold. The same call with the same
     file goes on after a stop and gives the result of a run without a stop. Another recipe,
     seed, dataset or library version is refused. Core does not see a change inside your own
-    classes: use a new file then. ``progress`` is a function that receives each finished
+    classes: use a new file then.
+
+    ``workspace`` names the folder of a workspace, which is created when it is absent. It
+    keeps each run with its results and its model, and a run that fails with its error.
+
+    ``progress`` is a function that receives each finished
     task as a dictionary: ``node_id``, ``phase``, ``variant_id``, ``fold_id``,
     ``folds_done`` and ``folds_total``. An error that it raises stops the run, as Ctrl-C does.
     """
@@ -314,7 +322,7 @@ def run_pipeline(
         raise ValueError("Provide exactly one pipeline or stack recipe")
     library = _library(methods_library_path)
     hosts = _hosts(host)
-    request: dict[str, Any] = {"dataset": _record(data), **_run_options(n_jobs, checkpoint)}
+    request: dict[str, Any] = {"dataset": _record(data), **_run_options(n_jobs, checkpoint, workspace)}
     if stack is not None:
         request["stack"] = dict(stack)
     else:

@@ -6,6 +6,7 @@ function model = runPipeline(dataset, recipe, varargin)
 %   run that finds this file continues its search.
 %   'nJobs' is the number of workers of the cross-validation, and -1 is one for each
 %   processor. The scores do not depend on it. 'checkpoint' names a file that keeps the
-%   finished folds: the same call goes on after a stop.
+%   finished folds: the same call goes on after a stop. 'workspace' names the folder of a
+%   workspace, created when it is absent, which keeps the run, also a failed one.
 model = nirs4all.NativePipeline.fit(recipe, dataset, varargin{:});
 end

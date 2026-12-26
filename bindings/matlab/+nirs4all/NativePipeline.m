@@ -25,6 +25,7 @@ classdef NativePipeline
             addParameter(p, 'predictionNames', {});
             addParameter(p, 'searchCheckpoint', '');
             addParameter(p, 'nJobs', []); addParameter(p, 'checkpoint', '');
+            addParameter(p, 'workspace', '');
             addParameter(p, 'folds', []); addParameter(p, 'aggregate', []);
             addParameter(p, 'sourceId', ''); addParameter(p, 'cli', '');
             addParameter(p, 'methodsLibrary', getenv('N4M_LIBRARY_PATH'));
@@ -56,6 +57,9 @@ classdef NativePipeline
             end
             if ~isempty(options.checkpoint)
                 record = [record ',"checkpoint":' jsonencode(options.checkpoint)];
+            end
+            if ~isempty(options.workspace)
+                record = [record ',"workspace":' jsonencode(options.workspace)];
             end
             if ~isempty(options.aggregate)
                 record = [record ',"aggregate":' jsonencode(options.aggregate)];
