@@ -1030,13 +1030,22 @@ fn check_conformal_rows(observation: &Value, recipe: &Value, data: &Value, spec:
         let mut differences = Vec::new();
         equal(&result[key], &want, 0.0, key, &mut differences);
         push(checks, &format!("conformal_rows.{key}[{name}]"), differences.is_empty() && number(&result["coverage"]) == Some(c), format!("radii {radii:?} {differences:?}"));
-        let mut covered: BTreeMap<String, bool> = BTreeMap::new();
-        for ((unit, error), r) in units(query).into_iter().zip(errors(query, &new, part)).zip(&radii) {
-            *covered.entry(unit).or_insert(true) &= error <= *r;
+        // A unit with rows in two groups counts once in each.
+        let mut covered: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
+        for (((group, unit), error), r) in groups(query).into_iter().zip(units(query)).zip(errors(query, &new, part)).zip(&radii) {
+            *covered.entry(group).or_default().entry(unit).or_insert(true) &= error <= *r;
         }
-        let kept = covered.values().filter(|c| **c).count();
-        let ok = result["n_units"] == covered.len() && result["n_covered_units"] == kept && number(&result["unit_coverage"]) == Some(kept as f64 / covered.len() as f64);
-        push(checks, &format!("conformal_rows.unit_coverage[{name}]"), ok, format!("{kept} of {} units", covered.len()));
+        let share = |parts: &[&BTreeMap<String, bool>]| {
+            let (kept, count) = parts.iter().fold((0, 0), |sum, part| (sum.0 + part.values().filter(|c| **c).count(), sum.1 + part.len()));
+            json!({"n_covered_units": kept, "n_units": count, "unit_coverage": kept as f64 / count as f64})
+        };
+        let all = share(&covered.values().collect::<Vec<_>>());
+        let ok = all.as_object().into_iter().flatten().all(|(key, value)| result[key] == *value);
+        push(checks, &format!("conformal_rows.unit_coverage[{name}]"), ok, format!("want {all}"));
+        if !policies.is_empty() {
+            let want: BTreeMap<&String, Value> = covered.iter().map(|(group, units)| (group, share(&[units]))).collect();
+            push(checks, &format!("conformal_rows.group_coverage[{name}]"), result["groups"] == json!(want), format!("want {}", json!(want)));
+        }
     }
     let messages = strings(&observation["fit"]["warnings"]);
     let wanted = strings(&spec["warnings"]);

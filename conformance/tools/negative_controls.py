@@ -492,6 +492,15 @@ def c_scan_coverage(o):
     o["replay"]["results"][0].update(n_covered_units=3, n_units=6, unit_coverage=0.5)
 
 
+def c_shared_unit_joined(o):
+    # A plot of two seasons counted once, and lost in both when one season misses it.
+    o["replay"]["results"][0].update(n_covered_units=0, n_units=2, unit_coverage=0.0)
+
+
+def c_group_coverage_missing(o):
+    o["replay"]["results"][0]["groups"].popitem()
+
+
 def c_result_missing(o):
     o["replay"]["results"].pop()
 
@@ -792,6 +801,8 @@ CONTROLS = [
     ("native.conformal.repeated_scans@rust", "Each scan counted as a sample", c_scan_radius, ["conformal_rows.cells[0.5]"]),
     ("native.conformal.repeated_scans@rust", "Coverage counted by scan", c_scan_coverage, ["conformal_rows.unit_coverage[0.5]"]),
     ("native.conformal.repeated_scans@rust", "Second coverage missing", c_result_missing, ["conformal_rows.results"]),
+    ("native.conformal.unit_in_two_groups@rust", "Plot of two seasons counted once", c_shared_unit_joined, ["conformal_rows.unit_coverage[0.5]"]),
+    ("native.conformal.unit_in_two_groups@rust", "Coverage of a season missing", c_group_coverage_missing, ["conformal_rows.group_coverage[0.5]"]),
     ("native.conformal.training_overlap@rust", "Overlap forgotten by the prediction", c_overlap_forgotten, ["conformal_rows.guarantee"]),
     ("native.conformal.training_overlap@rust", "Overlap without a warning", c_warning_lost, ["conformal_rows.warnings"]),
     ("native.conformal.class_sets@rust", "One of two tied classes dropped", c_top_class_alone, ["conformal_rows.sets[0.5]"]),

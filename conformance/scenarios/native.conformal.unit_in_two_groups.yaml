@@ -1,0 +1,27 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.unit_in_two_groups
+title: A plot measured in two seasons has one score in each season
+families: [T15]
+origin:
+  kind: definition
+  ref: "Vovk, Gammerman and Shafer 2005, Mondrian conformal prediction: one rank ceil((n + 1) c) for each category"
+route: conformal-rows
+data: data/conformal_rows.unit_in_two_groups.json
+operations: [calibrate, apply]
+recipe:
+  coverages: [0.5, 0.75]
+  multi_target_policy: "marginal"
+  small_sample_policy: "error"
+  unit: "plot"
+  group_by: ["season"]
+  training_ids: []
+  training_unit_ids: []
+# Plots p1 and p2 have a score in each season. The radii are 2 and 4 in dry, and 16 and 32 in wet.
+expect:
+  outcome: run
+  conformal_rows:
+    guarantee: active
+    warnings: ["2 units have rows in several groups: p1, p2. The coverage is promised in each group alone"]
+  cross_host:
+    fields: []
+    numeric_atol: 0.0

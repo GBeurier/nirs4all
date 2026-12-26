@@ -113,6 +113,35 @@ fn select(matrix: &[Vec<f64>], columns: &[usize]) -> Vec<Vec<f64>> {
     matrix.iter().map(row).collect()
 }
 
+impl Identities<'_> {
+    /// Units that have rows in several groups.
+    fn shared_units(&self) -> (usize, String) {
+        let mut first = BTreeMap::new();
+        let rows = self.units.iter().zip(&self.groups);
+        named(
+            rows.filter(|(unit, group)| *first.entry(*unit).or_insert(*group) != *group)
+                .map(|(unit, _)| unit),
+        )
+    }
+
+    /// Units of each group, and those whose rows are all covered there.
+    fn coverage(&self, covered: &[bool]) -> Result<BTreeMap<&str, (usize, usize)>, String> {
+        let mut rows = BTreeMap::<&str, (Vec<bool>, Vec<String>)>::new();
+        for ((group, unit), covered) in self.groups.iter().zip(self.units).zip(covered) {
+            let (seen, units) = rows.entry(group).or_default();
+            seen.push(*covered);
+            units.push(unit.clone());
+        }
+        let count = |(group, (covered, units)): (_, (Vec<bool>, Vec<String>))| {
+            Ok((
+                group,
+                aligned::covered_units(&covered, &units).map_err(text)?,
+            ))
+        };
+        rows.into_iter().map(count).collect()
+    }
+}
+
 impl ConformalOptions {
     fn identities<'a>(&self, rows: &'a ConformalRows) -> Result<Identities<'a>, String> {
         let count = rows.sample_ids.len();
@@ -196,8 +225,11 @@ impl ConformalOptions {
 /// Calibrate the intervals or the class sets of a model on rows that it never saw.
 ///
 /// One unit gives one score, the largest of its rows. A coverage of 0.9 then promises that
-/// for 90 % of the new units, every row is covered. Rows that trained the model are
-/// accepted, with a warning and an `invalidated` guarantee.
+/// for 90 % of the new units, every row is covered. With groups, the promise holds in each
+/// group (Vovk, Gammerman and Shafer 2005, Mondrian conformal prediction): among the new
+/// units with rows in a group, 90 % have all of their rows of this group covered. A unit in
+/// two groups has a score in each, and no promise joins its two groups. Rows that trained
+/// the model are accepted, with a warning and an `invalidated` guarantee.
 pub fn calibrate_predictions(
     rows: &ConformalRows,
     options: &ConformalOptions,
@@ -235,16 +267,24 @@ pub fn calibrate_predictions(
     }
     let mut warnings = Vec::new();
     for (group, part) in calibrators.first().ok_or("there is no prediction")? {
+        let rows = match options.group_by.is_empty() {
+            true => "the calibration".into(),
+            false => format!("group {group}"),
+        };
         for (coverage, radius) in levels.iter().zip(&part.radii) {
             if *radius == ConformalRadius::Unbounded {
                 let needed = minimum_conformal_sample_count(*coverage).map_err(text)?;
                 let units = part.scores.len();
-                warnings.push(format!("group {group} has {units} independent units, coverage {coverage} needs {needed}: its intervals are infinite"));
+                warnings.push(format!("{rows} has {units} independent units, coverage {coverage} needs {needed}: its intervals are infinite"));
             }
         }
     }
     if options.small_sample_policy == ConformalSmallSamplePolicy::Error && !warnings.is_empty() {
         return Err(warnings.join("; "));
+    }
+    let (shared, names) = ids.shared_units();
+    if shared > 0 {
+        warnings.push(format!("{shared} units have rows in several groups: {names}. The coverage is promised in each group alone, not for all the rows of such a unit together"));
     }
     // Without a named unit, `training_unit_ids` names nothing that these rows hold.
     let training_units = training_units.filter(|_| options.unit.is_some());
@@ -290,12 +330,20 @@ impl PredictionCalibration {
     pub fn from_value(value: Value) -> Result<Self, String> {
         let read: Self = serde_json::from_value(value).map_err(text)?;
         let levels = read.options.coverages.len();
-        let mut parts = read.calibrators.iter().flat_map(BTreeMap::values);
+        let parts = || read.calibrators.iter().flatten();
         if read.schema != PREDICTION_CALIBRATION_SCHEMA
             || read.calibrators.len() != read.options.columns(read.width).len()
-            || parts.any(|part| part.radii.len() != levels)
+            || parts().any(|(_, part)| part.radii.len() != levels)
         {
             return Err("this is not a complete conformal calibration".into());
+        }
+        for (group, part) in parts() {
+            let own = aligned::calibrate_scores(&part.scores, &read.options.coverages, None, None);
+            if own.map_err(text)?.all.radii != part.radii {
+                return Err(format!(
+                    "the radii of group {group} are not those of its scores: the calibration was changed after it was made"
+                ));
+            }
         }
         Ok(read)
     }
@@ -350,10 +398,23 @@ impl PredictionCalibration {
                     rows.map(|rows| rows.map(|(set, class)| set[class[0] as usize]).collect())
                 };
                 if let Some(covered) = covered {
-                    let units = aligned::covered_units(&covered, ids.units).map_err(text)?;
-                    result["n_covered_units"] = json!(units.0);
-                    result["n_units"] = json!(units.1);
-                    result["unit_coverage"] = json!(units.0 as f64 / units.1 as f64);
+                    let count = |(covered, units): (usize, usize)| {
+                        json!({"n_covered_units": covered, "n_units": units,
+                            "unit_coverage": covered as f64 / units as f64})
+                    };
+                    let groups = ids.coverage(&covered)?;
+                    // A unit in two groups counts once in each, like in the calibration.
+                    let all = groups.values();
+                    let all = all.fold((0, 0), |sum, group| (sum.0 + group.0, sum.1 + group.1));
+                    for (name, value) in count(all).as_object().into_iter().flatten() {
+                        result[name] = value.clone();
+                    }
+                    if !options.group_by.is_empty() {
+                        let groups = groups
+                            .into_iter()
+                            .map(|(group, units)| (group, count(units)));
+                        result["groups"] = json!(groups.collect::<BTreeMap<_, _>>());
+                    }
                 }
                 results.push(result);
             }
