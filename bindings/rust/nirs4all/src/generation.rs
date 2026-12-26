@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+#[path = "variant_changes.rs"]
+mod variant_changes;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -111,6 +114,7 @@ pub(crate) fn seed_draws(recipe: &mut DslTrainingRecipe) -> Result<Option<String
 
 /// A template to expand. `recipe` applies the rules of a run, see
 /// [`OrderedTemplate::compile_recipe`]. `sample` keeps that number of variants, drawn at random.
+/// `changes` adds in words the steps of the first variant, and what each variant changes from it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExpansionRequest {
@@ -125,6 +129,8 @@ struct ExpansionRequest {
     constraint_key: Option<String>,
     #[serde(default)]
     sample: Option<usize>,
+    #[serde(default)]
+    changes: bool,
     #[serde(default)]
     start: usize,
     #[serde(default)]
@@ -144,6 +150,7 @@ pub struct RecipeExpansion {
     sample: Option<Vec<usize>>,
     /// The first page of the request.
     window: (usize, Option<usize>),
+    changes: bool,
     warnings: Vec<String>,
 }
 
@@ -186,6 +193,7 @@ impl RecipeExpansion {
             template: expanded,
             sample,
             window: (request.start, request.stop),
+            changes: request.changes,
             warnings: warnings.into_iter().collect(),
         })
     }
@@ -200,7 +208,26 @@ impl RecipeExpansion {
 
     /// Variants `start` to `stop`, excluded, as JSON with their choices.
     pub fn page_json(&self, start: usize, stop: Option<usize>) -> Result<String, String> {
-        let page = match &self.sample {
+        let page = self.page(start, stop)?;
+        let warnings = &self.warnings;
+        let page = ExpansionPage { page, warnings };
+        let text = |error: serde_json::Error| error.to_string();
+        if !self.changes {
+            return serde_json::to_string(&page).map_err(text);
+        }
+        let mut page = serde_json::to_value(&page).map_err(text)?;
+        let first = self.page(0, Some(1))?;
+        let first = serde_json::to_value(first.variants.first().map(|one| &one.value));
+        let first = first.map_err(text)?;
+        page["first"] = variant_changes::steps(&first).into();
+        for variant in page["variants"].as_array_mut().into_iter().flatten() {
+            variant["changes"] = variant_changes::changes(&first, &variant["value"]).into();
+        }
+        serde_json::to_string(&page).map_err(text)
+    }
+
+    fn page(&self, start: usize, stop: Option<usize>) -> Result<TemplatePage, String> {
+        Ok(match &self.sample {
             None => self.template.page(start, stop)?,
             Some(drawn) => {
                 let stop = stop.unwrap_or(drawn.len()).min(drawn.len());
@@ -211,9 +238,7 @@ impl RecipeExpansion {
                 }
                 page
             }
-        };
-        let warnings = &self.warnings;
-        serde_json::to_string(&ExpansionPage { page, warnings }).map_err(|error| error.to_string())
+        })
     }
 }
 
@@ -290,6 +315,26 @@ mod tests {
         let last: Value = serde_json::from_str(&expansion.page_json(3, None).unwrap()).unwrap();
         assert_eq!(last["variants"][0]["value"].to_string(), all[3]);
         assert_eq!(last["total_count"], 50);
+    }
+
+    #[test]
+    fn each_variant_of_a_page_compares_with_the_first_of_all() {
+        let template =
+            r#"[{"_or_":["snv","msc"]},{"model":{"class":"r","params":{"alpha":{"_or_":[1,2]}}}}]"#;
+        let request =
+            format!(r#"{{"template":{template},"recipe":true,"changes":true,"start":1}}"#);
+        let page: Value = serde_json::from_str(&expand_recipe_json(&request).unwrap()).unwrap();
+        assert_eq!(page["first"], serde_json::json!(["snv", "r(alpha=1)"]));
+        let changes = page["variants"].as_array().unwrap().iter();
+        let changes = changes.map(|variant| variant["changes"].to_string());
+        assert_eq!(
+            changes.collect::<Vec<_>>(),
+            [
+                r#"["step 2 (r): alpha 2, was 1"]"#,
+                r#"["step 1: msc, was snv"]"#,
+                r#"["step 1: msc, was snv","step 2 (r): alpha 2, was 1"]"#,
+            ]
+        );
     }
 
     #[test]

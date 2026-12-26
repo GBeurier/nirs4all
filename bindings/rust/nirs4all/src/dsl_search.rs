@@ -194,7 +194,6 @@ pub(super) fn search(
             Some(&search.plan().graph_plan.graph),
         )?;
         store.bind_rows(&provider.run_relations())?;
-        let objective = request.options.selection.metric.objective;
         let mut optimizer = |search: &StructureSearch<'_>| {
             let candidates = search.structures().iter().map(|one| {
                 let bindings = one.parameter_bindings.iter().map(|(path, binding)| {
@@ -212,7 +211,12 @@ pub(super) fn search(
                 })
             });
             let candidates = candidates.collect::<dag_ml_core::Result<_>>()?;
-            proposals(candidates, search.tuning(), objective, search.plan())
+            proposals(
+                candidates,
+                search.tuning(),
+                search.direction(),
+                search.plan(),
+            )
         };
         let file = checkpoint.map(CheckpointFile);
         let finished = file.as_ref().map(CheckpointFile::read).transpose()?;

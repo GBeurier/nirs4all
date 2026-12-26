@@ -15,6 +15,8 @@ mod archive;
 mod explain;
 #[path = "dsl_jobs_tests.rs"]
 mod jobs;
+#[path = "pipeline_steps_tests.rs"]
+mod steps;
 
 const LINE: &str = "toy:lib.Line";
 const CENTER: &str = "toy:lib.Center";

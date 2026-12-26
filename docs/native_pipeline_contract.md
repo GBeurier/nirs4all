@@ -227,8 +227,17 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   parameter of the model, as `alpha`. The results keep the written name.
 - `score_sample_ids` in `tuning` names the training rows that score the trials. No model
   learns from them, the final one included, and a notice of the run gives their number.
+- `metric` in `tuning` can be a measure of the prediction intervals: `conformal_mean_width`,
+  `conformal_median_width`, `conformal_mean_interval_score` (also `conformal_interval_score`),
+  `conformal_abs_coverage_gap`, `conformal_missed_rate` or `conformal_observed_coverage`. It needs
+  `score_sample_ids`, and `calibration_sample_ids` with other training rows. Each trial predicts the
+  calibration rows, takes from them the half width for `coverage` (0.9), measures the intervals on
+  the score rows, and drops this calibrator. No model learns from the calibration rows, and they
+  are in no score. The results keep the ordinary metrics. For intervals on new rows, calibrate the
+  final model with `pipeline-calibrate` and other rows.
 - `score_data` beside `pipeline` is a dataset with these rows, when they are not in the first
-  one, and `test_data` is a dataset with test rows. Both have the sources of the first dataset
+  one, `calibration_data` is the same for `calibration_sample_ids`, and `test_data` is a
+  dataset with test rows. They have the sources of the first dataset
   and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
   only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
 - A retrain searches again on the new rows, with the same seed.
@@ -643,6 +652,8 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 | `{"name": "top", "n": 5}` | The best rows by the validation score |
 | `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
 | `{"name": "report"}` | The table of the models |
+| `{"name": "compare", "rows": [{"branch_name": "snv"}, {"branch_name": "msc"}]}` | For each pair of rows: their scores on the samples that both predict, `difference` (first minus second), `better`, `n_rows` and `n_units`, the number of independent samples |
+| `{"name": "summary", "by": ["branch_name"], "metrics": ["rmse"]}` | For each group of rows: `count`, `mean`, `sd` (population), `min` and `max` of the scores over the single folds, and its `rank` |
 | `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
 | `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
 | `{"name": "classes"}` | `classes` of the final model, names or numbers, in the order of its probabilities. A regression has none |
@@ -652,7 +663,14 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
 also has `branch_name` (for a branch by metadata, the group), `params` (those of its model, as
 written), `best_params` (those that the search of its fold chose), `preprocessings`, `n_samples` and
-`n_features`, and `query` filters by `branch_name`.
+`n_features`, and `query` filters by `branch_name`. `weights` of a `w_avg` row on the train or the
+test rows gives the part of each fold, from its validation score. The other rows have none: on
+the validation rows, one model predicts each row, so `w_avg` is `avg`.
+
+In `compare`, each of `rows` has the filters of `query` and must name one row. Without `fold_id` it
+is the average over the folds, or the final model when `partition` is `test`. `metric` is the
+selection metric by default. A score on all common samples together can differ from the mean of
+the scores of the folds. The answer has no confidence interval.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
 `rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
@@ -1051,6 +1069,30 @@ recipe-specific fit inputs as `operands=` in Python or `{ operands }` in
 Node's options. Retraining takes fresh operands when the recipe needs them.
 Both façades refuse requests that supply a stack together with a linear
 pipeline. The Core CLI validates the stack recipe and its fit inputs.
+
+## Rows after the steps of a model
+
+`transform_pipeline` gives new rows after the fitted steps of a stored model. It makes the ordinary
+prediction, in which each step notes the rows that it gives.
+
+```python
+[spectra] = model.transform(X, step="snv")
+```
+
+In JavaScript it is `pipelineTransform(model, X, { step: 'snv' })`, in Octave
+`nirs4all.pipelineTransform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
+or `--archive`, and the rows as `pipeline-predict`, with `step`. Without `step`, the answer has the rows as
+each model of the pipeline reads them.
+
+- `tables` has one table for a plain pipeline, one for each model of a stack, and one for each branch or
+  source that has the step. A table has `node`, `name`, `branch`, `sample_ids` in the order of the request,
+  and `values`.
+- `sources` describes the columns, which stand side by side: `name`, `columns`, `feature_names`, `unit` and
+  `coordinates`. They are null for columns that the steps made, such as the scores of a PCA, and `name` is
+  null for the predictions that the last model of a stack reads.
+- `step` is a name, or the `node` of a step. The request `{"name": "steps"}` of `results-read` lists the
+  steps before the models, with their operators and parameters. A name of steps that follow each other in one
+  chain is refused: give the `node`. A step on the target gives no rows.
 
 ## Explain a model
 

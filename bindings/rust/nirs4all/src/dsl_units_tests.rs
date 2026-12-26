@@ -145,6 +145,19 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
     let results = &run["results"];
     let shown = best(results);
     close(&shown["cv"]["rank_score"], scores[usize::from(centred)]);
+    // Two rows of the results compare by these units too.
+    let variants = run["training_outcome"]["variant_records"].as_array();
+    let named = variants
+        .unwrap()
+        .iter()
+        .map(|one| json!({"variant_id": one["variant_id"]}));
+    let request = json!({"name": "compare", "rows": named.collect::<Vec<_>>()});
+    let pair = read_results(results, &request).unwrap().remove(0);
+    close(&pair["first_score"], scores[0]);
+    close(&pair["second_score"], scores[1]);
+    assert_eq!(pair["n_rows"], 12);
+    let several = (0..12).map(|row| UNITS[row]).collect::<BTreeSet<_>>();
+    assert_eq!(pair["n_units"], several.len());
     // The rows weigh 1/n in the fit, and the row predictions stay in the results.
     let predicted = held_out(centred, &once);
     let rows = shown["cv"]["sample_ids"].as_array().unwrap();

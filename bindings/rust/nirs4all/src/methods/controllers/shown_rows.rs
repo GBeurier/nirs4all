@@ -1,16 +1,23 @@
 //! What the charts of a recipe show: the rows that a step gives in the final fit, the rows
 //! that a filter removes and the copies that an augmentation adds. A step of the final fit
-//! only notes them. Nothing reads them before the run is complete.
+//! only notes them. Nothing reads them before the run is complete. The steps of a stored model
+//! note the new rows of a prediction in the same way, and a model the rows that it reads.
 use super::*;
 
 type OfVariant<T> = BTreeMap<(Option<VariantId>, dag_ml_core::NodeId), T>;
 
 /// The steps to show, and what the final fits gave for them.
-#[derive(Default)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // The browser draws no chart step.
 pub(crate) struct ShownSteps {
     nodes: BTreeSet<dag_ml_core::NodeId>,
+    /// The columns of a stored model, for the rows of a prediction. The final fit of a run has
+    /// them in its data.
+    columns: Option<ReadColumns>,
     notes: Mutex<Notes>,
+}
+
+thread_local! {
+    /// The steps that the prediction of this thread shows.
+    static ASKED: RefCell<Option<Arc<ShownSteps>>> = const { RefCell::new(None) };
 }
 
 #[derive(Default)]
@@ -44,6 +51,8 @@ pub(crate) struct StepCopy {
 pub(crate) struct StepRows {
     pub sources: Vec<crate::methods::SourceColumns>,
     pub columns: usize,
+    /// The names of the columns of a stored model that are still there.
+    pub names: Option<Vec<Option<String>>>,
     pub ids: Vec<String>,
     /// The number of training rows, which come first. The others are test rows.
     pub trained: usize,
@@ -72,6 +81,7 @@ impl StepRows {
         Self {
             sources,
             columns: fit.x.cols,
+            names: None,
             ids: ids.map(ToString::to_string).collect(),
             trained: fit.sample_ids.len(),
             x: rows.flat_map(|rows| &rows.x.values).copied().collect(),
@@ -84,8 +94,68 @@ impl ShownSteps {
     pub(crate) fn of(nodes: BTreeSet<dag_ml_core::NodeId>) -> Self {
         Self {
             nodes,
-            ..Self::default()
+            columns: None,
+            notes: Mutex::default(),
         }
+    }
+
+    /// Let the prediction that `predict` makes note the rows of `nodes`. `columns` are those of
+    /// the model.
+    pub(crate) fn in_prediction<T>(
+        nodes: BTreeSet<dag_ml_core::NodeId>,
+        columns: ReadColumns,
+        predict: impl FnOnce() -> T,
+    ) -> (T, Arc<Self>) {
+        struct Restore(Option<Arc<ShownSteps>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                ASKED.set(self.0.take());
+            }
+        }
+        let shown = Arc::new(Self {
+            columns: Some(columns),
+            ..Self::of(nodes)
+        });
+        let _before = Restore(ASKED.replace(Some(Arc::clone(&shown))));
+        (predict(), shown)
+    }
+
+    /// The steps that the prediction of this thread shows, for its feature store.
+    pub(super) fn asked() -> OnceLock<Arc<Self>> {
+        ASKED.with_borrow(|asked| asked.clone().map_or_else(OnceLock::new, OnceLock::from))
+    }
+
+    pub(super) fn with_columns(
+        &self,
+        data: Arc<MethodsDatasetOperands>,
+        width: usize,
+    ) -> Arc<MethodsDatasetOperands> {
+        match &self.columns {
+            Some(columns) => columns.given_to(data, width),
+            None => data,
+        }
+    }
+
+    /// The rows after `node` in a prediction: those that it gives, or those that a model reads.
+    /// `of_source` says that its columns come from the sources of the model only.
+    pub(crate) fn predicted(
+        &self,
+        node: &dag_ml_core::NodeId,
+        of_source: bool,
+    ) -> Option<StepRows> {
+        let notes = self.notes();
+        let mut given = notes.given.iter();
+        let (_, given) = given.find(|((_, other), _)| other == node)?;
+        let mut rows = StepRows::of(&given.layout, &given.fit, None);
+        let columns = self.columns.as_ref()?;
+        rows.names = columns.names(&given.layout);
+        if let [only] = rows.sources.as_mut_slice() {
+            let unnamed = only.name.is_empty() && of_source;
+            if let (true, Some(name)) = (unnamed, &columns.source) {
+                only.name.clone_from(name);
+            }
+        }
+        Some(rows)
     }
 
     pub(super) fn notes(&self) -> std::sync::MutexGuard<'_, Notes> {
@@ -146,8 +216,18 @@ impl ShownSteps {
 
 impl SharedState {
     fn shown(&self, task: &NodeTask) -> Option<&ShownSteps> {
-        let shown = self.shown.get().filter(|_| task.phase == Phase::Refit);
+        let shown = self.shown.get().filter(|shown| match shown.columns {
+            Some(_) => task.phase == Phase::Predict,
+            None => task.phase == Phase::Refit,
+        });
         shown.map(Arc::as_ref)
+    }
+
+    /// Note the rows that a model reads in a prediction.
+    pub(super) fn note_input(&self, task: &NodeTask, features: &Arc<FeatureSet>) {
+        if task.phase == Phase::Predict {
+            self.note_output(task, features);
+        }
     }
 
     /// Note the columns that a model reads to learn.

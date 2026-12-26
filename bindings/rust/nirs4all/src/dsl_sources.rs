@@ -163,7 +163,8 @@ fn incomplete(sources: &[Value]) -> Vec<String> {
     sources.iter().filter_map(words).collect()
 }
 
-fn axis(source: &Value) -> Option<Arc<(String, Vec<f64>)>> {
+/// The unit and the coordinates of the columns of a source, or of its schema.
+pub(crate) fn axis(source: &Value) -> Option<Arc<(String, Vec<f64>)>> {
     let axis = source["axes"].get(1)?.as_str()?;
     let unit = source["axis_units"][axis].as_str()?;
     let coordinates = source["axis_coordinates"][axis].as_array()?;

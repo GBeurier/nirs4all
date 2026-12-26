@@ -77,6 +77,7 @@ from ._recipe import write_recipe
 from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
 from ._robustness import change_spectra, pipeline_robustness, robustness, robustness_report, robustness_rows
 from ._run_result import Predictions, RunResult
+from ._step_rows import StepRows
 from ._runtime_provider import (
     bind_training_runtimes,
     prepare_python_runtime,
@@ -147,6 +148,7 @@ __all__ = [
     "PortableDataset",
     "Predictions",
     "RunResult",
+    "StepRows",
     "SklearnHost",
     "TuningResult",
     "Upstream",

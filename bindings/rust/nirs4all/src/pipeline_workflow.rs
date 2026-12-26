@@ -43,6 +43,8 @@ mod fitted_pipeline;
 mod pipeline_explain;
 #[path = "pipeline_result.rs"]
 mod pipeline_result;
+#[path = "pipeline_steps.rs"]
+pub(crate) mod pipeline_steps;
 #[path = "stack_recipe.rs"]
 mod stack_recipe;
 #[path = "training_dataset.rs"]
@@ -53,6 +55,7 @@ pub(crate) use fitted_pipeline::FittedPipeline;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pipeline_explain::explain_pipeline;
 pub use pipeline_result::*;
+pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};

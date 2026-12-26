@@ -2,7 +2,10 @@
 //! their predictions.
 use super::*;
 use dag_ml_core::StateBytes;
-use nirs4all::n4a_owner_native::{host_model, predict_rows, retrain_model, ModelFile, ModelSource};
+use nirs4all::n4a_owner_native::{
+    host_model, host_step, model_steps, predict_rows, retrain_model, transform_rows, ModelFile,
+    ModelSource,
+};
 use pyo3::pybacked::PyBackedBytes;
 
 fn refused(detail: impl std::fmt::Display) -> PyErr {
@@ -89,6 +92,62 @@ fn predict_model_json(
     .map_err(refused)
 }
 
+/// `rows` after the fitted steps of the model of an archive, as `transform_pipeline_json`.
+#[pyfunction]
+#[pyo3(signature = (archive, rows, library, run_id, hosts = Vec::new()))]
+fn transform_model_json(
+    py: Python<'_>,
+    archive: &[u8],
+    rows: &str,
+    library: &str,
+    run_id: &str,
+    hosts: Vec<Bound<'_, PyAny>>,
+) -> PyResult<String> {
+    let archive = open_caller_bytes(archive, memory_budget(None)).map_err(core_error)?;
+    let rows: serde_json::Value = serde_json::from_str(rows).map_err(refused)?;
+    host::attempt(py, hosts, || {
+        let answer = transform_rows(&archive, rows, library.as_ref(), run_id);
+        answer.map_err(|error| error.to_string())
+    })?
+    .map(|answer| answer.to_string())
+    .map_err(refused)
+}
+
+/// The steps before the model of an archive, as `results-read` gives those of a run.
+#[pyfunction]
+fn model_steps_json(archive: &[u8]) -> PyResult<String> {
+    let archive = open_caller_bytes(archive, memory_budget(None)).map_err(core_error)?;
+    let steps = model_steps(&archive).map_err(refused)?;
+    serde_json::to_string(&steps).map_err(refused)
+}
+
+/// The object of the host that is the fitted step `node` of `model`, the record of a run as JSON
+/// or the bytes of an archive. `None` for a step of Methods. `states` are as for
+/// `retrain_model_archive`.
+#[pyfunction]
+#[pyo3(signature = (model, node, states = Vec::new()))]
+fn host_step_state<'py>(
+    py: Python<'py>,
+    model: &Bound<'_, PyAny>,
+    node: &str,
+    states: Vec<PyBackedBytes>,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    let state = match model.cast::<PyBytes>() {
+        Ok(bytes) => {
+            let archive = open_caller_bytes(bytes.as_bytes(), memory_budget(None));
+            host_step(ModelSource::Archive(&archive.map_err(core_error)?), node)
+        }
+        Err(_) => {
+            let run = serde_json::from_str(model.extract()?).map_err(refused)?;
+            let states = states.into_iter().map(StateBytes::from_owner).collect();
+            let read = || host_step(ModelSource::Run(&run), node);
+            nirs4all::run_states::beside(states, read).0
+        }
+    };
+    let state = state.map_err(refused)?;
+    Ok(state.map(|state| PyBytes::new(py, &state)))
+}
+
 /// The object of the host that is the fitted model of a run, as this host stored it.
 /// `states` are as for `retrain_model_archive`.
 #[pyfunction]
@@ -107,5 +166,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(model_file, module)?)?;
     module.add_function(wrap_pyfunction!(retrain_model_archive, module)?)?;
     module.add_function(wrap_pyfunction!(predict_model_json, module)?)?;
+    module.add_function(wrap_pyfunction!(transform_model_json, module)?)?;
+    module.add_function(wrap_pyfunction!(model_steps_json, module)?)?;
+    module.add_function(wrap_pyfunction!(host_step_state, module)?)?;
     module.add_function(wrap_pyfunction!(host_model_state, module)?)
 }

@@ -304,6 +304,155 @@ fn the_models_and_the_checks_of_a_result() {
 }
 
 /// Two classes in training and a third one in the test rows only.
+/// The true and the predicted value of each sample of a row.
+fn cells(row: &Value) -> BTreeMap<String, (f64, f64)> {
+    let ids = row["sample_ids"].as_array().unwrap().iter();
+    let ids = ids.map(|id| id.as_str().unwrap().to_string());
+    let cells = numbers(&row["y_true"])
+        .into_iter()
+        .zip(numbers(&row["y_pred"]));
+    ids.zip(cells).collect()
+}
+
+#[test]
+fn two_rows_compare_on_the_samples_that_both_predict() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let results = run(ridges(), &data())["results"].clone();
+    let averages = rows(&results, json!({"partition": "val", "fold_id": "avg"}));
+    let name = |row: &Value| json!({"variant_id": row["variant_id"]});
+    let compared = |results: &Value, rows: Value, more: Value| {
+        let mut request = json!({"name": "compare", "rows": rows});
+        for (key, value) in more.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        ask(results, request)
+    };
+    let both = json!([name(&averages[0]), name(&averages[1])]);
+    // The same samples: the scores of the two rows.
+    let whole = compared(&results, both.clone(), json!({})).unwrap();
+    assert_eq!(whole.len(), 1);
+    let error = rmse;
+    for (side, row) in [("first", &averages[0]), ("second", &averages[1])] {
+        let score = whole[0][format!("{side}_score")].as_f64().unwrap();
+        assert!((score - error(row)).abs() < 1e-12);
+        assert_eq!(whole[0][side]["variant_id"], row["variant_id"]);
+    }
+    let better = if error(&averages[0]) < error(&averages[1]) {
+        "first"
+    } else {
+        "second"
+    };
+    assert_eq!(whole[0]["better"], better);
+
+    // One row has the samples of a fold only: the other one is scored on these samples.
+    let fold = rows(&results, json!({"partition": "val", "fold_id": "f0"}));
+    let mut held = name(&fold[0]);
+    held["fold_id"] = json!("f0");
+    let other = averages
+        .iter()
+        .find(|row| row["variant_id"] != fold[0]["variant_id"]);
+    let other = other.unwrap();
+    let part = compared(
+        &results,
+        json!([held, name(other)]),
+        json!({"metric": "mae"}),
+    )
+    .unwrap();
+    let own = cells(&fold[0]);
+    let mean = |row: &Value| {
+        let cells = cells(row).into_iter();
+        let cells = cells.filter(|(id, _)| own.contains_key(id));
+        let errors = cells.map(|(_, (truth, made))| (truth - made).abs());
+        errors.sum::<f64>() / own.len() as f64
+    };
+    assert_eq!(part[0]["n_rows"], own.len());
+    let difference = part[0]["difference"].as_f64().unwrap();
+    assert!((difference - (mean(&fold[0]) - mean(other))).abs() < 1e-12);
+
+    let test = json!({"partition": "test"});
+    for (rows, more, expected) in [
+        (json!([{}, {}]), json!({}), "to name one"),
+        (json!([{}]), json!({}), "two rows or more"),
+        (
+            both.clone(),
+            json!({"metric": "bias"}),
+            "no metric with a best direction",
+        ),
+        (
+            json!([{"model_name": "other"}, {}]),
+            json!({}),
+            "no row has model_name=\"other\"",
+        ),
+        (both, test, "no row has"),
+    ] {
+        let error = compared(&results, rows, more).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+
+    // The table of the groups: the mean and the population spread over the folds.
+    let request = json!({"name": "summary", "by": ["variant_id"], "metrics": ["rmse", "r2"]});
+    let table = ask(&results, request).unwrap();
+    assert_eq!(table.len(), 2);
+    let selected = &results["manifest"]["selected_variant_id"];
+    assert_eq!(
+        (&table[0]["variant_id"], &table[0]["rank"]),
+        (selected, &json!(1))
+    );
+    for line in &table {
+        let folds = ["f0", "f1", "f2"].map(|fold| {
+            let filters =
+                json!({"variant_id": line["variant_id"], "partition": "val", "fold_id": fold});
+            error(&rows(&results, filters)[0])
+        });
+        let mean = folds.iter().sum::<f64>() / 3.0;
+        let sd = folds.iter().map(|one| (one - mean).powi(2)).sum::<f64>();
+        let sd = (sd / 3.0).sqrt();
+        let shown = &line["scores"]["rmse"];
+        assert_eq!((&line["count"], &shown["count"]), (&json!(3), &json!(3)));
+        assert!((shown["mean"].as_f64().unwrap() - mean).abs() < 1e-12);
+        assert!((shown["sd"].as_f64().unwrap() - sd).abs() < 1e-12);
+        assert_eq!(shown["max"].as_f64(), folds.into_iter().reduce(f64::max));
+        assert!(line["scores"]["r2"]["mean"].is_number());
+    }
+}
+
+#[test]
+fn a_weighted_average_has_the_weight_of_each_fold() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let results = stored(&run(ridges(), &data())["results"]);
+    let variant = results["manifest"]["selected_variant_id"].clone();
+    let row = |partition: &str, fold: &str| {
+        let filters = json!({"variant_id": variant, "partition": partition, "fold_id": fold});
+        rows(&results, filters).remove(0)
+    };
+    let folds = ["f0", "f1", "f2"];
+    // The inverse of the validation errors, which sum to 1.
+    let inverse = folds.map(|fold| 1.0 / rmse(&row("val", fold)));
+    let total = inverse.iter().sum::<f64>();
+    for partition in ["test", "train"] {
+        let average = row(partition, "w_avg");
+        for (fold, inverse) in folds.iter().zip(inverse) {
+            let weight = average["weights"][fold].as_f64().unwrap();
+            assert!((weight - inverse / total).abs() < 1e-12);
+        }
+    }
+    let average = row("test", "w_avg");
+    let single = folds.map(|fold| numbers(&row("test", fold)["y_pred"]));
+    for (at, value) in numbers(&average["y_pred"]).iter().enumerate() {
+        let own = single.iter().zip(inverse);
+        let own = own.map(|(row, inverse)| row[at] * inverse / total);
+        assert!((value - own.sum::<f64>()).abs() < 1e-12);
+    }
+    // One model holds each validation row out, so that average has no weights.
+    for (partition, fold) in [("val", "w_avg"), ("test", "avg"), ("test", "f0")] {
+        assert!(row(partition, fold)["weights"].is_null());
+    }
+}
+
 fn classes(labels: [Value; 3]) -> Value {
     let mut data = data();
     let y = numbers(&data["dataset"]["y"]["values"]);

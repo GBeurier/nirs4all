@@ -61,6 +61,8 @@ mod source_columns;
 mod source_forms;
 #[path = "stacked.rs"]
 mod stacked;
+#[path = "step_columns.rs"]
+mod step_columns;
 #[path = "target.rs"]
 mod target;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
@@ -80,10 +82,12 @@ use projection::Layout;
 pub(crate) use projection::{reads_positions, NativeInputs};
 use row_branch::{RowBranch, RowLabels, RowUse};
 use run_notes::{FewerFits, RunNote};
-pub(crate) use shown_rows::{ModelWidth, ShownSteps};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use shown_rows::{StepCopy, StepRows};
+pub(crate) use shown_rows::StepCopy;
+pub(crate) use shown_rows::StepRows;
+pub(crate) use shown_rows::{ModelWidth, ShownSteps};
 use source_columns::NodeSources;
+pub(crate) use step_columns::ReadColumns;
 pub(crate) use target::{admit_target_steps, target_state_index};
 use target::{FittedTarget, TargetSteps};
 
@@ -425,7 +429,7 @@ pub fn register_host_feature_store(
         components: Mutex::default(),
         starts: Mutex::default(),
         only_fold: OnceLock::new(),
-        shown: OnceLock::new(),
+        shown: ShownSteps::asked(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
         registry.register(Box::new(MethodsEstimatorController {
@@ -587,6 +591,10 @@ impl SharedState {
         let operands = self.operands.read();
         let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
         let data = operands.get(&key).cloned().unwrap_or_default();
+        let data = match self.shown.get() {
+            Some(shown) => shown.with_columns(data, rows.x.cols),
+            None => data,
+        };
         Layout::raw(data, rows)
     }
 
@@ -3268,6 +3276,7 @@ impl RuntimeController for MethodsEstimatorController {
         let result = match self.role {
             N4mRole::Transformer | N4mRole::Selector => self.transform(task, &method, &features),
             N4mRole::Regressor | N4mRole::Classifier => {
+                self.shared.note_input(task, &features);
                 self.model(task, &method, &features, prediction_ports)
             }
             N4mRole::SampleFilter if self.kind == Some(dag_ml_core::NodeKind::Tag) => {

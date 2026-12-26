@@ -293,6 +293,11 @@ pub(super) fn retrain(
         return refit(stored, recipe, &value, &rows, &request);
     }
     let written = DslTrainingRecipe::deserialize(recipe).map_err(untrained)?;
+    let tuning = written.tuning.as_ref();
+    if tuning.is_some_and(|tuning| tuning.intervals().is_some()) {
+        let detail = "the rows that calibrated and scored the trials of `tuning` belong to the first data. Run the recipe on the new data with its own `calibration_data` and `score_data`, or retrain with the mode `transfer`, which keeps the parameters";
+        return Err(untrained(detail));
+    }
     let (written, scored) = written.for_other_rows();
     let recipe = &match scored {
         0 => recipe.clone(),

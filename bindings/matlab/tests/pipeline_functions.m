@@ -60,6 +60,20 @@ assert(exist(fullfile(place, 'saved', 'experiment.json'), 'file') == 2);
 
 % A transfer keeps the fitted steps, and a model of one fit is read from its file.
 moved = nirs4all.transfer(best, text('calibration'));
+
+% New rows after the only step, which scales with the training rows.
+steps = nirs4all.pipelineResults(best, 'steps'); assert(strcmp(steps{1}.name, 'standard_scale'));
+fit = jsondecode(text('train')); rows = fit.dataset.sources(1).array.values;
+if isfield(fit.dataset, 'partitions') && ~isempty(fit.dataset.partitions)
+    rows = rows(strcmp(fit.dataset.partitions.values, 'train'), :);
+end
+scaled = (X - mean(rows, 1)) ./ std(rows, 1, 1);
+for model = {best, file, moved}
+    for step = {'', 'standard_scale', steps{1}.node}
+        tables = nirs4all.pipelineTransform(model{1}, X, step{1}, 'sampleIds', ids);
+        close(tables{1}.values, scaled); assert(isequal(tables{1}.sample_ids(:), ids(:)));
+    end
+end
 close(values(moved.predict([], 'dataset', text('new'))), wanted.transfer);
 other = nirs4all.transfer(file, text('calibration'), cases.new_model);
 stored = nirs4all.loadModel(other.export(fullfile(place, 'fit.n4a')));
