@@ -125,10 +125,11 @@ if TORCH_AVAILABLE:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
             MinMaxScaler(),
+            {'y_processing': MinMaxScaler()},  # a network learns better on values between 0 and 1
             {
                 'model': nicon,
                 'train_params': {
-                    'epochs': 20,
+                    'epochs': 60,
                     'batch_size': 16,
                     'learning_rate': 0.001,
                     'verbose': 0

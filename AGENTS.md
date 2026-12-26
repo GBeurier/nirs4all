@@ -2,27 +2,26 @@
 
 ## Supported role and ownership
 
-- The SDK supplies supported public APIs/orchestration, Python ML/DL controllers, SHAP/explain, workspace/host integrations and expressly identified scientific references over Core.
+- The SDK supplies the public Python functions, the hosts that run the operators of Python libraries (scikit-learn, PyTorch, TensorFlow, JAX, AutoGluon), the operators that only Python has, and SHAP figures. Core runs the recipes.
 - Existing duplicated portable algorithms migrate to their owners, not another Python shim.
 - [Core](../nirs4all-core/AGENTS.md) aggregates [Methods](../nirs4all-methods/AGENTS.md), [DAG](../dag-ml/AGENTS.md), [DMD](../dag-ml-data/AGENTS.md), [Formats](../nirs4all-formats/AGENTS.md), IO and Datasets.
 - Methods owns numerics/splitter algorithms; DAG execution/variant/fold/selection/scoring context, with its named generic identity-aligned conformal exception.
 - Sibling links are optional navigation.
-- Preserve supported published API and artifact semantics while following clean V1: obsolete lanes/compatibility alternatives disappear only after affected active callers migrate and parity is established within authorization.
-- Historical explicit legacy rollback prose is not a mandate to preserve a removed lane or introduce fallback.
-- Read [public interfaces](docs/source/reference/public_interfaces.md) and [native migration](docs/source/migration/native_v1.md) before execution/persistence changes.
+- There is one engine, Core. A recipe, a dataset or an option that it does not run raises `UnsupportedRecipe` with what to change. Nothing else may run it: no second engine, no fallback, no compatibility shim.
+- Read the [public functions](docs/source/api/module_api.md), the [architecture](docs/source/developer/architecture.md) and the [migration page](docs/source/migration/python_1_11.md) before a change of the execution or of the files.
 - Discover current package/license/version from owner manifests and LICENSE/notices; never freeze old instruction release labels.
 - Core owns `.n4a` container/inventory; payload owners keep semantics.
-- SDK Python-host bundles use Core V1 transport; BundleLoader adapts shared verified host readers. Joblib payloads require a trusted producer and remain nonportable.
+- A `.n4a` file with Python operators holds their pickled objects: open only a file of a trusted producer. `nirs4all/archive_1_10/` reads the files that version 1.10 wrote, to predict only.
 - Route by declared schema/owner/profile/operation, not suffix; a readable artifact is not executable support.
 - [Development](docs/development.md) and [agent workflow](docs/AGENT_WORKFLOW.md) retain local commands/mechanics. [Pipeline keywords](docs/source/reference/pipeline_keywords.md) links its generator reference; neither is a complete inventory of all registered tokens.
 
-- Supported public entrypoints include `run`, `predict`, `explain`, `retrain` and `session`; preserve their advertised API/artifact semantics while routing work through owners. Explicit execution selectors remain strict; no silent legacy fallback.
+- The public functions are the names of `nirs4all.__all__`: `run`, `predict`, `explain`, `retrain`, `session`, `calibrate`, `robustness` and the others. `tests/regression/test_public_names.py` holds this list. Change both together, and add a line to the migration page.
 
 - Preserve the distribution-specific licensing boundaries in LICENSE/notices: AGPL-3.0-or-later, the documented GPL-3.0/CeCILL-2.1 variants and commercial terms are not interchangeable redistribution grants.
 
-- `@register_controller` and `OperatorController` are the public Python controller API; see [controllers](docs/source/developer/controllers.md) and the [architecture/module map](docs/source/developer/architecture.md). Examples and the controller inventory exercise them through explicit `engine="legacy"` while that rollback lane exists. Do not assume default `native`/`dag-ml` routing: those selectors fail closed on unsupported shapes. Use this registry, not a parallel dispatcher; generic capabilities go to their owners.
+- An operator with the interface of scikit-learn needs no code here. A library with another interface needs a host in `nirs4all/hosts/`, with the methods of `HostMember` (`owns`, `reference` and `__call__`): see the [architecture](docs/source/developer/architecture.md). An algorithm that every language must have belongs to Methods.
 
-- [Module API](docs/source/api/module_api.md) documents `RunResult` and `NIRSPipeline`.
+- [Module API](docs/source/api/module_api.md) documents the functions and their results.
 
 ## Local gates and engineering
 
@@ -42,7 +41,7 @@ python -m build --sdist --wheel --outdir dist
 - Retain the documented additional `mypy .` scope and pre-publish/examples commands in workflow.
 - Tests mirror unit/integration areas, `test_*.py`/Test*/test_*; use slow/sklearn/tensorflow/torch/keras/jax/gpu/stress markers and small reusable fixtures.
 - API changes require `cd examples && ./run.sh`; user-facing changes update docs/examples.
-- Backends are lazy-loaded; preserve YAML list roundtrips and supported workspace serialization.
+- `import nirs4all` loads no library of networks. Keep these imports inside the functions that need them.
 - No impossible-case defenses, one-use abstractions, hard-coded test workarounds or unrelated speculative cleanup; validate at external/user/API boundaries.
 - Read files before proposing edits and again before/after edits; preserve local read/output bounds and complete rename coverage in workflow.
 - CodeGraph-first supersedes grep-only navigation, not direct/type/string/dynamic-import/re-export/test coverage.

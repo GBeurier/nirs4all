@@ -284,6 +284,7 @@ from sklearn.model_selection import StratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
 
+# The classes are seven neighbouring levels of protein: a guess gives a balanced accuracy of 14 %.
 pipeline_classif = [
     roles.SNV(),
     StandardScaler(),

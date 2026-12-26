@@ -73,7 +73,7 @@ from n4m import roles
 
 ```python
 pipeline = [
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
 
     # Base models in branches
     {"branch": {
@@ -179,7 +179,7 @@ from nirs4all.operators.models.pytorch.nicon import nicon
 pipeline = [
     roles.SNV(),
     MinMaxScaler(),
-    ShuffleSplit(n_splits=3),
+    ShuffleSplit(n_splits=3, random_state=42),
 
     # The input size comes from the data
     {"model": nicon,

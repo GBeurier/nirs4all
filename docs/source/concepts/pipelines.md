@@ -74,7 +74,7 @@ A splitter step determines how the training partition is divided into folds:
 ```python
 from sklearn.model_selection import ShuffleSplit
 
-ShuffleSplit(n_splits=5, test_size=0.2)
+ShuffleSplit(n_splits=5, test_size=0.2, random_state=42)
 ```
 
 See [Execution Order](#execution-order) for how preprocessing affects the split.
@@ -106,7 +106,7 @@ Place an object directly in the list. nirs4all infers its role from its type:
 ```python
 pipeline = [
     MinMaxScaler(),              # transformer
-    ShuffleSplit(n_splits=5),    # splitter
+    ShuffleSplit(n_splits=5, random_state=42),    # splitter
     PLSRegression(10),           # model
 ]
 ```
@@ -177,7 +177,7 @@ from n4m import roles
 pipeline = [
     roles.SNV(),                                   # transformer
     {"y_processing": MinMaxScaler()},        # y-processing
-    ShuffleSplit(n_splits=5, test_size=0.2), # splitter
+    ShuffleSplit(n_splits=5, test_size=0.2, random_state=42), # splitter
     {"model": PLSRegression(n_components=10)}, # model
 ]
 ```

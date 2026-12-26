@@ -310,7 +310,7 @@ Group Splitting Methods:
     DatasetConfigs("path", repetition="sample_id")
     # These splitters respect the repetition groups:
     KFold(n_splits=3)
-    ShuffleSplit(n_splits=5)
+    ShuffleSplit(n_splits=5, random_state=42)
     StratifiedKFold(n_splits=3)
 
   NATIVE GROUP SPLITTERS (still work with explicit "group" parameter):

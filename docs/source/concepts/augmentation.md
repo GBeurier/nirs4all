@@ -52,7 +52,7 @@ from n4m import roles
 
 pipeline = [
     {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 2}},
-    ShuffleSplit(n_splits=5),
+    ShuffleSplit(n_splits=5, random_state=42),
     {"model": PLSRegression(10)},
 ]
 ```

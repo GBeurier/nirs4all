@@ -100,7 +100,7 @@ result = nirs4all.run(
     pipeline=[
         roles.SNV(),
         MinMaxScaler(),
-        ShuffleSplit(n_splits=3, test_size=0.25),
+        ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
         {"model": PLSRegression(n_components=10)}
     ],
     dataset="sample_data/regression.yaml",

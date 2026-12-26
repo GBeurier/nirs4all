@@ -51,7 +51,7 @@ result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),                              # Feature scaling
         {"y_processing": MinMaxScaler()},            # Target scaling
-        ShuffleSplit(n_splits=3, test_size=0.25),    # Cross-validation
+        ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),    # Cross-validation
         {"model": PLSRegression(n_components=10)}    # Model
     ],
     dataset=dataset,
@@ -180,7 +180,7 @@ pipeline = [
         }
     },
 
-    ShuffleSplit(n_splits=3, test_size=0.25),
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)}
 ]
 ```
@@ -233,7 +233,7 @@ pipeline = [
     ]},
 
     StandardScaler(),
-    ShuffleSplit(n_splits=3, test_size=0.25),
+    ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
 
     # Classifier
     {"model": RandomForestClassifier(n_estimators=50, max_depth=8)}

@@ -78,7 +78,8 @@ $userExamples = @(
     "user/02_data_handling/U01_flexible_inputs.py"
     "user/02_data_handling/U02_multi_datasets.py"
     "user/02_data_handling/U03_multi_source.py"
-    "user/02_data_handling/U04_wavelength_handling.py"
+    "user/02_data_handling/U04_wavelength_handling.py",
+    "user/02_data_handling/U05_sources_of_several_kinds.py"
     # 03_preprocessing
     "user/03_preprocessing/U01_preprocessing_basics.py"
     "user/03_preprocessing/U02_feature_augmentation.py"
@@ -94,7 +95,8 @@ $userExamples = @(
     "user/04_models/U05_advanced_finetuning.py"
     "user/04_models/U06_tabpfn_nirs.py"
     "user/04_models/U07_aom_panoply.py"
-    "user/04_models/U08_native_finetuning.py"
+    "user/04_models/U08_native_finetuning.py",
+    "user/04_models/U09_models_of_r.py"
     # 05_cross_validation
     "user/05_cross_validation/U01_cv_strategies.py"
     "user/05_cross_validation/U02_group_splitting.py"
@@ -106,7 +108,9 @@ $userExamples = @(
     "user/06_deployment/U01_save_load_predict.py"
     "user/06_deployment/U02_export_bundle.py"
     "user/06_deployment/U03_workspace_management.py"
-    "user/06_deployment/U04_sklearn_integration.py"
+    "user/06_deployment/U04_sklearn_integration.py",
+    "user/06_deployment/U05_workspace_and_recipes.py",
+    "user/06_deployment/U06_calibration_and_robustness.py"
     # 07_explainability
     "user/07_explainability/U01_shap_basics.py"
     "user/07_explainability/U02_shap_sklearn.py"

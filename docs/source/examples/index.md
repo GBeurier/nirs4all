@@ -1,6 +1,6 @@
 # Interactive Example Browser
 
-NIRS4ALL ships with **70+ comprehensive examples** organized into three categories, each demonstrating real-world spectroscopy workflows. Browse by difficulty, topic, or learning path to find the perfect starting point for your use case.
+NIRS4ALL ships with **more than 60 examples** organized into three categories, each demonstrating real-world spectroscopy workflows. Browse by difficulty, topic, or learning path to find the perfect starting point for your use case.
 
 ```{toctree}
 :maxdepth: 2
@@ -252,6 +252,7 @@ Loading data and multi-source datasets.
 | [U02: Multi-Datasets](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U02_multi_datasets.py) | ★★☆☆☆ | Analyze multiple datasets in one run |
 | [U03: Multi-Source](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U03_multi_source.py) | ★★★☆☆ | Combine NIR, markers, and other data sources |
 | [U04: Wavelength Handling](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U04_wavelength_handling.py) | ★★☆☆☆ | Resample, downsample, focus on spectral regions |
+| [U05: Sources of Several Kinds](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U05_sources_of_several_kinds.py) | ★★★☆☆ | Spectra, photos and soil values of the same samples |
 
 **Key APIs**: `SpectroDataset`, `DatasetConfigs`
 
@@ -285,6 +286,8 @@ Model training, hyperparameter tuning, ensembles, PLS variants, and AOM models.
 | [U05: Advanced Fine-Tuning](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U05_advanced_finetuning.py) | ★★★★☆ | Advanced model fine-tuning workflows |
 | [U06: TabPFN NIRS](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U06_tabpfn_nirs.py) | ★★☆☆☆ | Fixed-recipe TabPFN regressor for NIRS |
 | [U07: AOM Panoply](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U07_aom_panoply.py) | ★★★★★ | AOM-PLS, AOM-Ridge, Blender and operator chains |
+| [U08: Samplers](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U08_native_finetuning.py) | ★★★☆☆ | The samplers of `finetune_params` on one model |
+| [U09: Models of R](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U09_models_of_r.py) | ★★☆☆☆ | Models of R and of scikit-learn in one recipe |
 
 **Key APIs**: `finetune_params`, `StackingRegressor`, PLS variants, AOM models, hyperparameter search
 
@@ -316,7 +319,9 @@ Model persistence, bundle export, sklearn integration, workspace management.
 | [U01: Save, Load, Predict](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U01_save_load_predict.py) | ★★☆☆☆ | Basic prediction workflow with workspace |
 | [U02: Export Bundle](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U02_export_bundle.py) | ★★☆☆☆ | Export to .n4a bundles |
 | [U03: Workspace Management](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U03_workspace_management.py) | ★★☆☆☆ | Session context, Core project (`catalog.sqlite` and `objects/`), library management |
-| [U04: sklearn Integration](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U04_sklearn_integration.py) | ★★☆☆☆ | Use NIRSPipeline as sklearn estimator for GridSearchCV |
+| [U04: sklearn Integration](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U04_sklearn_integration.py) | ★★☆☆☆ | Give a trained recipe to the tools of scikit-learn that predict |
+| [U05: Workspace and Named Recipes](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U05_workspace_and_recipes.py) | ★★☆☆☆ | Find the best run, name its recipe, share the folder |
+| [U06: Prediction Intervals and Robustness](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U06_calibration_and_robustness.py) | ★★★☆☆ | Intervals around the predictions, and errors on changed spectra |
 
 **Key APIs**: `nirs4all.predict()`, `export()`, `NIRSPipeline`, `nirs4all.session()`
 
