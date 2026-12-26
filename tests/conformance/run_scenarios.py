@@ -312,7 +312,9 @@ def observe(plan: dict, work: Path) -> dict:
         retrain_data = json.loads(Path(plan["retrain_data"]).read_text())
         options = {"operands": operands} if operands is not None else {}
         observation["retrain"] = model.retrain(retrain_data, **options).outcome
-    if "predict" in plan["operations"]:
+    if "predict" in plan["operations"] and plan.get("query_record"):
+        observation["replay"] = model.predict(dataset=Path(plan["query_record"]).read_text())
+    elif "predict" in plan["operations"]:
         observation["replay"] = model.predict(query["x"], sample_ids=query["sample_ids"], metadata=query.get("metadata"))
     return observation
 
