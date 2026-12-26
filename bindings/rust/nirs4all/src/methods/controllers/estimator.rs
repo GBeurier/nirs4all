@@ -49,6 +49,8 @@ mod projection;
 mod row_branch;
 #[path = "run_notes.rs"]
 mod run_notes;
+#[path = "shown_rows.rs"]
+mod shown_rows;
 #[path = "source_columns.rs"]
 mod source_columns;
 #[path = "source_forms.rs"]
@@ -73,6 +75,9 @@ use projection::Layout;
 pub(crate) use projection::NativeInputs;
 use row_branch::{RowBranch, RowLabels, RowUse};
 use run_notes::RunNote;
+pub(crate) use shown_rows::ShownSteps;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use shown_rows::{StepCopy, StepRows};
 use source_columns::NodeSources;
 pub(crate) use target::{admit_target_steps, target_state_index};
 use target::{FittedTarget, TargetSteps};
@@ -412,6 +417,7 @@ pub fn register_host_feature_store(
         borrowed_fits: Mutex::default(),
         left_out: Mutex::default(),
         starts: Mutex::default(),
+        shown: OnceLock::new(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
         registry.register(Box::new(MethodsEstimatorController {
@@ -815,6 +821,8 @@ struct SharedState {
     left_out: Mutex<BTreeMap<String, BTreeSet<String>>>,
     /// The state of the fold that the final fit of a node and variant starts from.
     starts: Mutex<Starts>,
+    /// What the charts of the recipe show.
+    shown: OnceLock<Arc<ShownSteps>>,
 }
 
 type StartKey = (dag_ml_core::NodeId, Option<dag_ml_core::VariantId>);
@@ -1805,6 +1813,7 @@ impl MethodsEstimatorController {
         self.shared.stacked(task, features)
     }
     fn emit_features(&self, task: &NodeTask, features: Arc<FeatureSet>) -> Result<HandleRef> {
+        self.shared.note_output(task, &features);
         let handle = self.handle(HandleKind::Data);
         self.shared
             .features
@@ -2257,6 +2266,7 @@ impl MethodsEstimatorController {
                         Ok(keep_rows(raw, &measured_keep))
                     })
                     .transpose()?;
+                self.shared.note_removed(task, features, &keep);
                 let fit = keep_rows(&features.fit, &keep);
                 let removed_sample_ids = judged
                     .fit
@@ -2494,6 +2504,13 @@ impl MethodsEstimatorController {
                     if !mixes {
                         layout.append(&generated, &origins);
                     }
+                    let operators = runs.iter().flat_map(|run| {
+                        let method = &augmenters[run.augmenter].info.method_id;
+                        std::iter::repeat_n(method.as_str(), run.origins.len())
+                    });
+                    let copies = generated.iter().zip(&origins).zip(operators);
+                    let copies = copies.map(|((copy, origin), method)| (copy, origin, method));
+                    self.shared.note_copies(task, copies);
                     appended.sample_ids.extend(generated);
                     #[cfg(target_arch = "wasm32")]
                     if crate::bridge::observing() && !origins.is_empty() {
@@ -3459,6 +3476,7 @@ mod tests {
             next_handle: AtomicU64::default(),
             features: Mutex::default(),
             starts: Mutex::default(),
+            shown: OnceLock::new(),
             exported: Mutex::default(),
             hydrated: Mutex::default(),
             kept: OnceLock::new(),
@@ -8216,6 +8234,8 @@ impl RuntimeController for MethodsFeatureJoinController {
             kind: HandleKind::Data,
             owner_controller: self.id.clone(),
         };
+        let joined = Arc::new(joined);
+        self.shared.note_output(task, &joined);
         self.shared
             .features
             .lock()
@@ -8223,7 +8243,7 @@ impl RuntimeController for MethodsFeatureJoinController {
             .entry(FeatureScope::from_task(task))
             .or_default()
             .handles
-            .insert(handle.handle, (self.id.clone(), Arc::new(joined)));
+            .insert(handle.handle, (self.id.clone(), joined));
         // Reuse the native result/lineage constructor; no method or fit is invoked.
         let mut result = MethodsEstimatorController::result_with_flags(
             &self.id,

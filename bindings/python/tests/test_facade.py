@@ -59,6 +59,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "robustness",
             "pipeline_robustness",
             "robustness_report",
+            "robustness_rows",
             "change_spectra",
             "CalibratedWorkflow",
             "calibrate",

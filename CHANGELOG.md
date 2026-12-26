@@ -9,6 +9,18 @@
   language without a program is refused before any fit. The fitted models go in the `.n4a`, and
   `manifest.run.operators` of the results names the library, the program and the versions of each
   step. See "Operators of several languages in one recipe" in `docs/host_programs.md`.
+- A chart step can stand after any step. It shows the rows and columns that the next step receives in
+  the final fit, with one panel for each source and each open branch, and the winner of a choice before
+  it. `include_excluded` and `highlight_excluded` show the rows that `exclude` removed. The record of
+  a run has the pictures in `charts`. They never change a fit, a fold or a score.
+- New charts: `spectral_distribution`, `exclusion_chart`, `candlestick`, `branch_summary` and
+  `pipeline_diagram`, and the steps `augment_chart` and `augment_details_chart`. The manifest of a run
+  has the rows and columns that leave each step in the final fit, in `run.shapes`.
+- A chart with `scope: cv` leaves out the folds inside a fold, which only prepare the inputs of a
+  stack. It joined their scores with those of the outer folds.
+- New commands: `dataset-diff` lists the places where two dataset files are read differently, and
+  `robustness-report` writes a robustness report as a page in Markdown or HTML. `workspace-predictions`
+  takes `--min-score` and `--max-score`. Python: `robustness_rows` gives the rows of a report.
 - A fitted state stays bytes from the controller to the archive. The record of a run has version 2:
   its field `states` has each state once, in base64, where the outcome and the package repeated it
   as lists of numbers. Rust and Python keep the bytes beside the JSON (`run_states::beside`, the

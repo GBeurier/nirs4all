@@ -434,7 +434,7 @@ def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any
     """The names of the samples and, in a fit, the groups, when the call has an argument for them. A `Pipeline` predicts with its last step."""
     import numpy as np
 
-    while action.startswith("predict") and hasattr(operator, "steps"):
+    while action.startswith("predict") and isinstance(getattr(operator, "steps", None), list):
         operator = operator.steps[-1][1]
     takes = inspect.signature(getattr(operator, action)).parameters
     given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes else {}

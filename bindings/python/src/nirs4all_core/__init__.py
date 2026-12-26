@@ -75,7 +75,7 @@ from ._pipeline import (
 )
 from ._recipe import write_recipe
 from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
-from ._robustness import change_spectra, pipeline_robustness, robustness, robustness_report
+from ._robustness import change_spectra, pipeline_robustness, robustness, robustness_report, robustness_rows
 from ._run_result import Predictions, RunResult
 from ._runtime_provider import (
     bind_training_runtimes,
@@ -235,6 +235,7 @@ __all__ = [
     "change_spectra",
     "pipeline_robustness",
     "robustness_report",
+    "robustness_rows",
     "run",
     "run_command",
     "run_multimodal",

@@ -4,11 +4,15 @@
 //! colours of the picture. [`draw_svg`] and [`draw_png`] draw it. A host with its own renderer reads the same
 //! description and computes nothing. Only `charts/draw.rs` knows the drawing library.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[path = "charts/data.rs"]
 mod data;
+#[path = "charts/diagram.rs"]
+mod diagram;
 #[path = "charts/draw.rs"]
 mod draw;
 #[path = "charts/numbers.rs"]
@@ -17,8 +21,11 @@ mod numbers;
 mod predictions;
 #[path = "charts/scores.rs"]
 mod scores;
+#[path = "charts/steps.rs"]
+mod steps;
 
 pub use draw::{draw_png, draw_svg};
+pub(crate) use steps::{Rows, StepCharts};
 
 pub const CHART_SCHEMA: &str = "nirs4all.chart.v1";
 
@@ -92,6 +99,8 @@ pub enum Color {
     Category(String),
     /// A value of the colour scale for each line, bar or cell row by row.
     Values(Vec<Option<f64>>),
+    /// A name of the legend for each box.
+    Categories(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -113,6 +122,20 @@ pub enum Marks {
         width: f64,
         base: Vec<f64>,
         height: Vec<f64>,
+    },
+    /// The area between two lines. A null value breaks it.
+    Band {
+        x: Vec<f64>,
+        low: Vec<Option<f64>>,
+        high: Vec<Option<f64>>,
+    },
+    /// Boxes of 1 by 1 at these centres, with one text for each line. `links` joins two boxes by
+    /// their index. A panel of boxes has no axes.
+    Boxes {
+        x: Vec<f64>,
+        y: Vec<f64>,
+        texts: Vec<Vec<String>>,
+        links: Vec<[usize; 2]>,
     },
     /// The text of each cell. Row 0 is the first category of `y`.
     Cells {
@@ -137,8 +160,8 @@ pub struct ChartOptions {
     /// Keeps the results of one dataset or one model.
     pub dataset: Option<String>,
     pub model: Option<String>,
-    /// Axes of the heatmap: `dataset`, `model`, `steps` (those before the model), `config`,
-    /// `variant`, `fold` or `partition`.
+    /// Axes of the heatmap: `dataset`, `model`, `steps` (those before the model), `branch`,
+    /// `config`, `variant`, `fold` or `partition`. The candlestick chart has `x` alone.
     pub x: Option<String>,
     pub y: Option<String>,
     /// How a cell joins its scores: `mean` (default), `median`, `best` or `worst`.
@@ -177,9 +200,31 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
         "confusion_matrix" => result()?.confusion_matrix(options),
         "score_heatmap" => scores::heatmap(&result()?, options),
         "score_distribution" => scores::distribution(&result()?, options),
-        "spectra" => data::spectra(&request.dataset, options),
-        "folds" => data::folds(&request.dataset, &request.result),
-        "targets" => data::targets(&request.dataset, &request.result),
+        "candlestick" => scores::candlestick(&result()?, options),
+        "branch_summary" => scores::branches(&result()?, options),
+        "pipeline_diagram" => diagram::pipeline(&result()?, &request.result, options),
+        "spectra" => {
+            let table = data::read(&request.dataset, None)?;
+            data::spectra(&[table], options.partition.as_deref(), false)
+        }
+        "spectral_distribution" => {
+            let mut table = data::read(&request.dataset, None)?;
+            table.samples.place_validation(&request.result);
+            data::spectral_distribution(&[table], &request.result)
+        }
+        name @ ("folds" | "targets") => {
+            let mut samples = data::read(&request.dataset, None)?.samples;
+            samples.place_validation(&request.result);
+            match name {
+                "folds" => data::folds(samples, &request.result),
+                _ => data::targets(samples, &request.result),
+            }
+        }
+        "exclusion_chart" => steps::exclusion(&request.dataset, &request.result),
+        name @ ("augment_chart" | "augment_details_chart") => Err(format!(
+            "`{name}` shows the copies that a run makes, and no result keeps their spectra: write \
+             the step `{name}` in the recipe, after its `sample_augmentation`"
+        )),
         name => Err(format!("unknown chart `{name}`")),
     }?;
     chart.chart.clone_from(&request.chart);
@@ -213,19 +258,33 @@ fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
         "#db2777", "#65a30d",
     ];
     let mut legend: Vec<(String, String)> = Vec::new();
-    for series in panels.iter().flat_map(|panel| &panel.series) {
-        let Color::Category(name) = &series.color else {
-            continue;
-        };
+    let names = panels.iter().flat_map(|panel| &panel.series);
+    let names = names.flat_map(|series| match &series.color {
+        Color::Category(name) => std::slice::from_ref(name),
+        Color::Categories(names) => names,
+        Color::Values(_) => &[],
+    });
+    for name in names {
         if legend.iter().all(|known| known.0 != *name) {
             let color = match name.as_str() {
                 "train" => "#0d9488",
                 "validation" => "#4f46e5",
                 "test" => "#d97706",
                 "ideal" => "#6b7280",
+                "original" => "#94a3b8",
+                "copy" => "#ea580c",
+                "included" => "#059669",
+                "excluded" => "#e11d48",
+                "data" => "#cbd5e1",
+                "preprocessing" => "#93c5fd",
+                "augmentation" => "#86efac",
+                "exclusion" => "#fda4af",
+                "merge" => "#5eead4",
+                "target" => "#fcd34d",
+                "model" => "#fca5a5",
                 _ => OTHERS[legend.len() % OTHERS.len()],
             };
-            legend.push((name.clone(), color.into()));
+            legend.push((name.to_owned(), color.into()));
         }
     }
     Chart {
