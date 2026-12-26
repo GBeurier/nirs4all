@@ -122,7 +122,7 @@ def test_query_refuses_cursor_drift_and_corruption(tmp_path):
         ({"run_ids": ["first", "first"]}, "duplicate_prediction_run"),
         ({"run_ids": ["first", "missing"]}, "unknown_entry"),
         ({"limit": 0}, "invalid_prediction_limit"),
-        ({"filters": {"dataset": "label"}}, "unknown field"),
+        ({"filters": {"colour": "label"}}, "unknown field"),
         ({"cursor": cursor | {"row_index": 0}}, "invalid_prediction_cursor"),
         (
             {"cursor": cursor, "filters": {"fold_id": "avg"}},
