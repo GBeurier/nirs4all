@@ -176,6 +176,22 @@ observe <- function(plan, work) {
     dataset <- if (record) nirs4all_dataset(plan$data) else jsonlite::fromJSON(data_text, simplifyVector = TRUE)
     return(list(fit = owner(nirs4all_run_portable_pipeline(recipe, dataset)), replay = raw("null")))
   }
+  if (identical(plan$route, "conformal-rows")) {
+    data <- jsonlite::fromJSON(data_text, simplifyVector = FALSE)
+    options <- plan$recipe
+    values <- function(rows) if (!is.null(rows$truth)) {
+      if (length(options$classes)) vapply(rows$truth, function(row) as.character(row[[1L]]), "") else do.call(rbind, lapply(rows$truth, unlist))
+    }
+    points <- function(rows) do.call(rbind, lapply(rows$predictions, unlist))
+    columns <- function(rows) c(list(y_true = values(rows), y_pred = points(rows)),
+                                lapply(rows[intersect(names(rows), c("sample_ids", "unit_ids", "origin_ids", "groups"))], identity))
+    calibrated <- data$calibration
+    calibration <- do.call(nirs4all_calibrate_predictions, c(
+      columns(calibrated), list(augmented = unlist(calibrated$augmented)), options[names(options) != "coverages"],
+      list(coverages = unlist(options$coverages))))
+    applied <- do.call(nirs4all_apply_calibration, c(list(calibration), columns(data$query)))
+    return(list(fit = owner(calibration), replay = owner(applied)))
+  }
   if (identical(plan$route, "native-conformal")) {
     options <- plan$recipe
     archive <- file.path(work, paste0(host, ".n4a"))

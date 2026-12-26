@@ -32,7 +32,7 @@
   if (is.list(value)) rapply(value, exact, classes = "integer64", how = "replace") else value
 }
 
-.nirs4all_id_strings <- function(ids, n, label = "sample_ids") {
+.nirs4all_id_strings <- function(ids, n, label = "sample_ids", unique = TRUE) {
   refuse <- function(why) stop(paste(label, why), call. = FALSE)
   integer64 <- function(x) {
     number <- .nirs4all_integer64_value(x)
@@ -68,7 +68,7 @@
   if (length(ids) != n)
     refuse(sprintf("must have one entry per row (%d for %d rows)", length(ids), n))
   if (anyNA(ids) || any(!nzchar(trimws(ids)))) refuse("must not be missing or empty")
-  if (anyDuplicated(ids))
+  if (unique && anyDuplicated(ids))
     refuse(sprintf("must be unique ('%s' is repeated)", ids[anyDuplicated(ids)]))
   ids
 }

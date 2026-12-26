@@ -1,5 +1,10 @@
 # nirs4all 0.12.0
 
+- `nirs4all_calibrate_predictions()` and `nirs4all_apply_calibration()` give conformal
+  intervals, or sets of classes, from the held-out predictions of any model. Repeated scans
+  of a sample give one score, `unit` names a larger independent unit such as a plot, and
+  `groups` gives each group its own intervals. The calibration can be written in the
+  `.n4a` of its model.
 - The classes of a dataset can be names: a character vector or a factor in `y`, with
   `dtype` `"<U8"` for names of at most 8 characters. The order of the levels is not used.
   `nirs4all_pipeline_predict()` and `nirs4all_n4a_predict()` return the predicted names in

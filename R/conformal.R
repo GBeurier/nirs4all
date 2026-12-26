@@ -86,3 +86,60 @@ nirs4all_load_calibrated <- function(path, cli = Sys.getenv("NIRS4ALL_CORE_CLI")
   structure(list(archive = path, calibration = result$calibration, cli = cli), class = "nirs4all_calibrated",
             native_json = attr(result, "native_json"))
 }
+
+# One entry per row in every column. Repeated scans of a sample repeat its ID.
+.nirs4all_conformal_rows <- function(y_pred, sample_ids, y_true = NULL, classes = NULL,
+                                     unit_ids = NULL, groups = NULL, origin_ids = NULL, augmented = NULL) {
+  predictions <- .nirs4all_uncertainty_rows(y_pred, what = "y_pred")
+  n <- length(predictions)
+  names_of <- function(ids, label) if (!is.null(ids)) as.list(.nirs4all_id_strings(ids, n, label, unique = FALSE))
+  cells <- function(values, label) if (is.numeric(values) && !is.object(values)) as.list(unname(values)) else names_of(values, label)
+  rows <- list(sample_ids = names_of(sample_ids, "sample_ids"), predictions = predictions,
+               unit_ids = names_of(unit_ids, "unit_ids"), origin_ids = names_of(origin_ids, "origin_ids"))
+  if (!is.null(y_true)) rows$truth <- if (is.null(classes)) .nirs4all_uncertainty_rows(y_true, what = "y_true") else
+    lapply(cells(if (is.null(dim(y_true))) y_true else y_true[, 1L], "y_true"), list)
+  if (!is.null(augmented)) rows$augmented <- as.list(as.logical(augmented))
+  if (length(groups)) rows$groups <- Map(cells, as.list(groups), names(groups))
+  rows[!vapply(rows, is.null, logical(1))]
+}
+
+#' Calibrate intervals or class sets from the held-out predictions of any model
+nirs4all_calibrate_predictions <- function(y_true, y_pred, sample_ids, coverages = 0.9,
+                                           multi_target_policy = "marginal", small_sample_policy = "error",
+                                           unit = NULL, unit_ids = NULL, group_by = names(groups), groups = NULL,
+                                           classes = NULL, origin_ids = NULL, augmented = NULL,
+                                           training_ids = NULL, training_unit_ids = NULL,
+                                           model = NULL, archive = NULL, cli = Sys.getenv("NIRS4ALL_CORE_CLI")) {
+  known <- function(ids, label) if (!is.null(ids)) {
+    if (length(ids)) as.list(.nirs4all_id_strings(ids, length(ids), label, unique = FALSE)) else list()
+  }
+  options <- list(coverages = as.list(unname(as.numeric(coverages))), multi_target_policy = multi_target_policy,
+                  small_sample_policy = small_sample_policy, unit = unit, group_by = as.list(group_by),
+                  classes = if (is.numeric(classes)) as.list(classes) else as.list(as.character(classes)),
+                  training_ids = known(training_ids, "training_ids"),
+                  training_unit_ids = known(training_unit_ids, "training_unit_ids"))
+  rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids, augmented)
+  calibration <- .nirs4all_workflow_native_call("conformal-predictions", list(
+    archive = if (!is.null(model)) normalizePath(if (is.character(model)) model else model$archive, mustWork = TRUE),
+    destination = archive), record = list(rows = rows, options = options), cli = cli)
+  for (message in unlist(calibration$warnings)) warning(message, call. = FALSE)
+  calibration
+}
+
+#' Apply a calibration to new predictions of its model
+nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true = NULL, unit_ids = NULL,
+                                       groups = NULL, origin_ids = NULL, cli = Sys.getenv("NIRS4ALL_CORE_CLI")) {
+  stored <- is.character(calibration)
+  classes <- if (!stored && length(calibration$options$classes)) calibration$options$classes
+  if (stored && !is.numeric(y_true)) classes <- y_true
+  rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids)
+  record <- list(rows = rows)
+  if (stored) flags <- list(archive = normalizePath(calibration, mustWork = TRUE)) else {
+    flags <- list()
+    text <- attr(calibration, "native_json")
+    if (is.null(text)) stop("calibration must be the untouched result of nirs4all_calibrate_predictions()", call. = FALSE)
+    rows_text <- jsonlite::toJSON(rows, auto_unbox = TRUE, null = "null", digits = I(17L), force = TRUE)
+    record <- structure(paste0("{\"rows\":", rows_text, ",\"calibration\":", text, "}"), class = "nirs4all_native_json")
+  }
+  .nirs4all_workflow_native_call("conformal-predictions", flags, record = record, cli = cli)
+}
