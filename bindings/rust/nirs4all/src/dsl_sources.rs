@@ -200,7 +200,7 @@ pub(super) fn positions_without_unit<'a>(
             }
             let step = id.rsplit(['.', ':']).next().unwrap_or(id);
             notices.insert(format!(
-                "the source `{name}` has no unit for its axis: `{step}` reads the positions `{}` to `{}` in the names of the columns, and its parameters are in the same unit. Give the unit in `axis_units` to have it checked and converted",
+                "the source `{name}` has no unit for its axis: `{step}` reads the positions `{}` to `{}` in the names of the columns, and its parameters are in the same unit. Give the unit, in `header_unit` or in `axis_units` of a record, to have it checked and converted",
                 names[0],
                 names[names.len() - 1]
             ));
