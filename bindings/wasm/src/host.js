@@ -1,6 +1,7 @@
 // Node.js as a program that runs JavaScript models for a pipeline of any language. Core starts
 // `serve` when a recipe names `javascript:<module>#<export>`, a regression model:
-//   { fit(x, y, params) -> state, predict(state, x) -> one number or one row for each row of x }
+//   { fit(x, y, params, seed) -> state, predict(state, x) -> one number or one row for each row of x }
+// `Math.random` takes no seed, so a model that draws makes its numbers from `seed`.
 // `x` and `y` are { rows, cols, values }, row after row. The frames are those of
 // docs/host_programs.md. A web page cannot start a program.
 const MARK = 'N4AHOST1';
@@ -38,13 +39,17 @@ export async function serve() {
   const fitted = new Map();
   let last = 0;
   const keep = (state) => { fitted.set(++last, state); return { handle: last }; };
-  const act = async ({ action, operator, params, handle, rows }, x, y, state) => {
+  const act = async ({ action, operator, params, handle, rows, task }, x, y, state) => {
     if (action === 'describe') {
       const known = await model(operator).catch(() => null);
       const roles = { roles: ['regressor'], capabilities: ['open_params'], inputs: { y: 'required' }, library: null };
       return [{ operator: known && roles }];
     }
-    if (action === 'fit') return [keep(await (await model(operator)).fit(matrix(x, rows.x), matrix(y, rows.y), params))];
+    if (action === 'fit') {
+      const found = await model(operator);
+      const kept = keep(await found.fit(matrix(x, rows.x), matrix(y, rows.y), params, task.seed));
+      return [found.fit.length > 3 ? { ...kept, seeded: ['seed'] } : kept];
+    }
     if (action === 'load') return [keep(v8.deserialize(state))];
     if (action === 'export') return [{}, v8.serialize(fitted.get(handle))];
     if (action === 'release') { fitted.delete(handle); return [{}]; }

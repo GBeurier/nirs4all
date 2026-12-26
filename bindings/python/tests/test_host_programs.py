@@ -185,7 +185,9 @@ def test_classes_seeds_and_refusals_of_r():
 
 
 def check_small_program(run, path, expected):
-    """The run, and its model file read again, give these predictions."""
+    """Each fit received a seed. The run, and its model file read again, give these predictions."""
+    fits = run._record["results"]["manifest"]["run"]["random_state"]["fits"]
+    assert len({fit["seed"] for fit in fits}) == len(fits) > 0
     np.testing.assert_allclose(values(run), expected, atol=1e-9)
     run.export(path)
     np.testing.assert_allclose(values(load_model(path)), expected, atol=1e-9)

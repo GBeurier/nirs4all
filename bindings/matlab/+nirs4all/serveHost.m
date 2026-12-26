@@ -4,6 +4,7 @@ function serveHost()
 %   regression model on the path of Octave:
 %     state = model('fit', x, y, params);
 %     y = model('predict', state, x);
+%   Each fit starts rand and randn from the seed of its step.
 %   The variable NIRS4ALL_HOST_OCTAVE names the octave-cli to use. The frames
 %   are those of docs/host_programs.md. MATLAB cannot read bytes from its
 %   standard input.
@@ -23,7 +24,10 @@ while true
      fields.operator=struct('roles',{{'regressor'}},'capabilities',{{'open_params'}},'inputs',struct('y','required'),'library',NaN);
     end
    case 'fit'
+    seeded=isfield(call.task,'seed') && ~isempty(call.task.seed);
+    if seeded, rand('twister',call.task.seed); randn('twister',call.task.seed); drawn=draws(); end
     fitted{end+1}=feval(call.operator,'fit',x,y,call.params); fields.handle=numel(fitted);
+    if seeded && ~isequal(drawn,draws()), fields.seeded={'rand and randn'}; end
    case 'load'
     fitted{end+1}=saved(state); fields.handle=numel(fitted);
    case 'predict'
@@ -47,6 +51,10 @@ end
 function values=numbers(bytes,shape)
 values=[];
 if bytes>=0, values=reshape(fread(stdin,bytes/8,'double=>double',0,'ieee-le'),shape(2),shape(1)).'; end
+end
+
+function states=draws()
+states={rand('twister'),randn('twister')};
 end
 
 function answer(fields,block)

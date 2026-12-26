@@ -48,8 +48,8 @@ the call. The command line has no such host, so write `python:` there.
 | --- | --- | --- |
 | `python:` | `sklearn.linear_model.Ridge` | the classes that the Python SDK runs |
 | `r:` | `mixOmics::pls` | the models in the help of `nirs4all_host()`, and each function of a package that returns a `nirs4all_controller()` |
-| `octave:` | `mymodel` | a regression function: `state = mymodel('fit', x, y, params)`, `y = mymodel('predict', state, x)` |
-| `javascript:` | `./models.js#ridge` | a regression model: `{fit(x, y, params), predict(state, x)}` |
+| `octave:` | `mymodel` | a regression function: `state = mymodel('fit', x, y, params)`, `y = mymodel('predict', state, x)`. `rand` and `randn` start from the seed of the step |
+| `javascript:` | `./models.js#ridge` | a regression model: `{fit(x, y, params, seed), predict(state, x)}`. `Math.random` takes no seed: make the random numbers from `seed` |
 
 The result says what ran each step, in `manifest.run.operators` (`RunResult.operators` in
 Python): the operator, its library with the version, the path of the program and the version
