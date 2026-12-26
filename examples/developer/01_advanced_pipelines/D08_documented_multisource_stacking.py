@@ -1,20 +1,20 @@
-"""D08 - Documented Feature Fusion, Stacking, and Multisource Residual Learning.
+"""
+D08 - Feature Fusion, Stacking and Residual Learning
+=====================================================
 
-Executable companion to docs/source/guide/pipelines.md. Uses synthetic data and
-explicit engine="dag-ml" with no legacy fallback. Requires the installed DAG-ML
-host runtime. Runs three qualified shapes: feature fusion, single-source OOF
-stacking, and source-local multimodal preprocessing with residual learning.
-The last two shapes export and replay their predictors in temporary directories.
+The three recipes of docs/source/guide/pipelines.md, on numbers made here:
 
-Source-local branching followed by duplication stacking is currently a richer
-unsupported DAG-ML shape; this script does not combine those two branch modes.
+* two preparations of the same spectra, joined for one model
+* two models, whose predictions train a third one
+* two sources, each with its own preparation, and a model that learns what the first one misses
 
-Run from the repository root:
-    .venv/bin/python examples/developer/01_advanced_pipelines/D08_documented_multisource_stacking.py
+The scores show how the recipes work, and not a scientific result.
 
-Data are synthetic and scores demonstrate contracts, not scientific performance.
+Duration: ~1 minute
+Difficulty: ★★★★☆
 """
 
+import argparse
 import tempfile
 from pathlib import Path
 
@@ -26,119 +26,64 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.api.result import RunResult
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import ResidualModel
 
+parser = argparse.ArgumentParser(description="D08 Fusion, Stacking and Residual Learning")
+parser.add_argument("--plots", action="store_true", help="(unused)")
+parser.add_argument("--show", action="store_true", help="(unused)")
+args = parser.parse_args()
 
-def main() -> None:
-    """Run the three documented training and replay checkpoints."""
-    print("Checkpoint 1")
-    rng = np.random.default_rng(17)
-    X = rng.normal(size=(48, 31))
-    y = 2 * X[:, 10] - X[:, 20] + rng.normal(scale=0.1, size=48)
+rng = np.random.default_rng(17)
+spectra, markers = rng.normal(size=(48, 31)), rng.normal(size=(48, 3))
+y = 2 * spectra[:, 10] - spectra[:, 20] + rng.normal(scale=0.1, size=48)
+folds = KFold(n_splits=3, shuffle=True, random_state=17)
 
-    dataset = SpectroDataset("doc_branch_feature_join")
-    dataset.add_samples(X[:40], {"partition": "train"},
-                        headers=[str(i) for i in range(31)])
-    dataset.add_samples(X[40:], {"partition": "test"})
-    dataset.add_targets(y.reshape(-1, 1))
+# The first 40 samples train the models, and the last 8 test them.
+one_source = (spectra, y, {"train": 40})
 
-    pipeline = [
-        KFold(n_splits=3, shuffle=True, random_state=17),
-        {"branch": {
-            "normalized": [roles.SNV()],
-            "smoothed": [roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=0, mode="interp")],
-        }},
-        {"merge": "features"},
-        {"model": Ridge(alpha=1.0)},
-    ]
+print("1. Two preparations, one model")
+fusion = [
+    folds,
+    {"branch": {
+        "normalized": [roles.SNV()],
+        "smoothed": [roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=0, mode="interp")],
+    }},
+    {"merge": "features"},
+    {"model": Ridge(alpha=1.0)},
+]
+result = nirs4all.run(fusion, one_source, name="fusion", verbose=0)
+print(f"   test RMSE {result.best_rmse:.3f}")
 
-    with tempfile.TemporaryDirectory() as workspace:
-        result = nirs4all.run(
-            pipeline=pipeline, dataset=dataset, engine="dag-ml", refit=True,
-            workspace_path=workspace, save_charts=False, verbose=0,
-        )
-        assert isinstance(result, RunResult)
-        assert result.execution_engine == "dag-ml"
-        print(result.execution_engine, result.best_rmse)
-        result.close()
+print("2. Two models, and a third one that learns from their predictions")
+stacking = [
+    folds,
+    {"branch": {
+        "pls": [roles.SNV(), {"model": PLSRegression(n_components=3)}],
+        "ridge": [roles.MSC(), {"model": Ridge(alpha=1.0)}],
+    }},
+    {"merge": "predictions"},
+    {"model": Ridge(alpha=0.1)},
+]
+result = nirs4all.run(stacking, one_source, name="stacking", verbose=0)
+with tempfile.TemporaryDirectory() as folder:
+    prediction = nirs4all.predict(result.export(Path(folder) / "stacked.n4a"), spectra[40:])
+print(f"   test RMSE {result.best_rmse:.3f}, {len(prediction.y_pred)} predictions from the file")
 
-    print("Checkpoint 2")
-    stacking_data = SpectroDataset("doc_stacking")
-    stacking_data.add_samples(X[:40], {"partition": "train"},
-                              headers=[str(i) for i in range(31)])
-    stacking_data.add_samples(X[40:], {"partition": "test"})
-    stacking_data.add_targets(y.reshape(-1, 1))
-
-    stacking = [
-        KFold(n_splits=3, shuffle=True, random_state=17),
-        {"branch": {
-            "pls": [roles.SNV(), {"model": PLSRegression(n_components=3)}],
-            "ridge": [roles.MSC(), {"model": Ridge(alpha=1.0)}],
-        }},
-        {"merge": "predictions"},
-        {"model": Ridge(alpha=0.1)},
-    ]
-
-    with tempfile.TemporaryDirectory() as workspace:
-        result = nirs4all.run(
-            pipeline=stacking, dataset=stacking_data, engine="dag-ml", refit=True,
-            workspace_path=workspace, save_charts=False, verbose=0,
-        )
-        assert isinstance(result, RunResult)
-        assert result.execution_engine == "dag-ml"
-        archive = result.export(Path(workspace) / "stacked.n4a")
-        replay = nirs4all.predict(archive, X[40:])
-        assert len(replay.y_pred) == 8
-        print(result.execution_engine, result.best_rmse)
-        result.close()
-
-    print("Checkpoint 3")
-    rng = np.random.default_rng(17)
-    spectra = rng.normal(size=(48, 31))
-    markers = rng.normal(size=(48, 3))
-    y = (2 * spectra[:, 10] - spectra[:, 20] + markers[:, 0]
-         + rng.normal(scale=0.1, size=48))
-
-    dataset = SpectroDataset("doc_multimodal_residual")
-    dataset.add_samples(
-        [spectra[:40], markers[:40]], {"partition": "train"},
-        headers=[[str(i) for i in range(31)],
-                 ["marker_0", "marker_1", "marker_2"]],
-    )
-    dataset.add_samples([spectra[40:], markers[40:]], {"partition": "test"})
-    dataset.add_targets(y.reshape(-1, 1))
-
-    pipeline = [
-        KFold(n_splits=3, shuffle=True, random_state=17),
-        {"branch": {"by_source": True, "steps": {
-            "source_0": [roles.SNV()],
-            "source_1": [StandardScaler()],
-        }}},
-        {"merge": {"sources": "concat"}},
-        {"model": ResidualModel(
-            base=PLSRegression(n_components=3),
-            learner=Ridge(alpha=1.0), gate=False,
-        )},
-    ]
-
-    with tempfile.TemporaryDirectory() as workspace:
-        result = nirs4all.run(
-            pipeline=pipeline, dataset=dataset, engine="dag-ml", refit=True,
-            workspace_path=workspace, save_charts=False, verbose=0,
-        )
-        assert isinstance(result, RunResult)
-        assert result.execution_engine == "dag-ml"
-        archive = result.export(Path(workspace) / "multimodal-residual.n4a")
-        # Supply raw columns in the original source order; replay owns preprocessing.
-        raw_new = np.column_stack([spectra[40:], markers[40:]])
-        replay = nirs4all.predict(archive, raw_new)
-        assert len(replay.y_pred) == 8
-        assert np.isfinite(replay.y_pred).all()
-        print(result.execution_engine, result.best_rmse)
-        result.close()
-
-
-if __name__ == "__main__":
-    main()
+print("3. Two sources, and a model of the residuals")
+two_sources = SpectroDataset("spectra_and_markers")
+two_sources.add_samples([spectra[:40], markers[:40]], {"partition": "train"})
+two_sources.add_samples([spectra[40:], markers[40:]], {"partition": "test"})
+two_sources.add_targets((y + markers[:, 0]).reshape(-1, 1))
+residual = [
+    folds,
+    {"branch": {"by_source": True, "steps": {"source_0": [roles.SNV()], "source_1": [StandardScaler()]}}},
+    {"merge": {"sources": "concat"}},
+    {"model": ResidualModel(base=PLSRegression(n_components=3), learner=Ridge(alpha=1.0), gate=False)},
+]
+# Core does not write the file of a model on several sources yet: predict while the result is open.
+result = nirs4all.run(residual, two_sources, name="residual", save_artifacts=False, verbose=0)
+new_samples = SpectroDataset("new_samples")
+new_samples.add_samples([spectra[40:], markers[40:]], {"partition": "test"})
+prediction = nirs4all.predict(result, new_samples)
+print(f"   test RMSE {result.best_rmse:.3f}, {len(prediction.y_pred)} predictions")

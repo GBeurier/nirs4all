@@ -96,7 +96,6 @@ All samples from the same group stay together.
 
 
 result_groupkfold = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Visualize samples by sample_id before split
         "fold_sample_id",
@@ -134,7 +133,6 @@ StratifiedGroupKFold combines:
 
 
 result_strat_group = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         "fold_sample_id",
 
@@ -174,7 +172,6 @@ How it works:
 # KFold with repetition - automatic group awareness
 
 result_auto = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         "fold_sample_id",
 
@@ -209,7 +206,6 @@ contributes one class vote result to the validation score.
 
 
 result_shuffle_group = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
 
@@ -234,15 +230,13 @@ print("-" * 60)
 
 print("""
 Combine stratification with group awareness using repetition.
-Use y_aggregation to specify how to aggregate targets within groups.
+The folds keep the spectra of a sample together, and the balance of the classes.
 """)
 
 
 result_strat_auto = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
-        {"split": StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
-         "y_aggregation": "mode"},  # Use mode for classification targets
+        StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
 
         "fold_chart",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
@@ -271,7 +265,6 @@ Without group splitting: often overly optimistic!
 # WITHOUT group splitting (leakage possible)
 
 result_no_group = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),  # No group awareness
@@ -285,7 +278,6 @@ result_no_group = nirs4all.run(
 # WITH group splitting via repetition
 
 result_with_group = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),
@@ -328,10 +320,6 @@ Group Splitting Methods:
   ADDITIONAL GROUPING (combine with repetition):
     {"split": KFold(n_splits=3), "group_by": ["Year", "Location"]}
     # Rows stay together when they share a sample_id, or the same Year and Location
-
-y_aggregation Options (for stratified splitters):
-  "mode"   - Most common value (classification)
-  "mean"   - Average value (regression)
 
 When to Use Group Splitting:
   ✓ Repeated measurements per sample

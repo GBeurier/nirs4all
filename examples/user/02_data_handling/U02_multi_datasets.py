@@ -39,7 +39,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Multi-Datasets Example')
@@ -111,7 +111,6 @@ print("Training Pipeline on All Datasets")
 print("-" * 60)
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline,
     dataset=data_paths,
     name="MultiDataset",
@@ -138,43 +137,30 @@ for dataset_name in per_dataset:
     print(f"\n📁 Dataset: {dataset_name}")
 
     # Rank the predictions of this dataset with display_metrics
-    top_models = result.top(n=3, dataset_name=dataset_name, rank_metric='rmse', display_partition="val", display_metrics=['rmse', 'r2'])
+    top_models = result.top(n=3, dataset=dataset_name, rank_metric='rmse')
     print("   Top 3 predictions:")
     for idx, model in enumerate(top_models, 1):
-        print(f"   {idx}. {model['model_name']} - RMSE: {model['rmse']:.4f}, R²: {model['r2']:.4f}")
+        print(f"   {idx}. {model['model_name']} - RMSE: {model['scores']['val']['rmse']:.4f}, R²: {model['scores']['val']['r2']:.4f}")
 
 # =============================================================================
-# Section 5: Cross-Dataset Visualizations
+# Section 5: Charts of Each Dataset
 # =============================================================================
 print("\n" + "-" * 60)
-print("Creating Cross-Dataset Visualizations")
+print("Charts of Each Dataset")
 print("-" * 60)
 
-# Heatmaps: models vs datasets
-charts = {metric: chart("score_heatmap", result, x="model", y="dataset", metric=metric) for metric in ("rmse", "r2")}
-for name, drawn in charts.items():
-    if args.plots:
-        drawn.save(f"workspace/figures/U02_datasets_{name}.svg")  # Core draws SVG and PNG
-    if args.show:
-        drawn.figure()  # The same numbers in a matplotlib window
-print("   ✓ Heatmaps: models and datasets (RMSE, R²)")
-
-# Create analyzer with all predictions
-analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
-
-# Candlestick by model (across all datasets)
-fig3 = analyzer.plot_candlestick(
-    variable="model_name",
-    display_metric='rmse',
-)
-print("   ✓ Candlestick: model performance distribution")
-
-# Candlestick by dataset
-fig4 = analyzer.plot_candlestick(
-    variable="dataset_name",
-    display_metric='rmse',
-)
-print("   ✓ Candlestick: dataset difficulty comparison")
+# One heatmap and the scores of the folds, for each dataset
+for dataset_name, one in per_dataset.items():
+    charts = {
+        "heatmap": chart("score_heatmap", one, x="model", y="steps", metric="rmse"),
+        "distribution": chart("score_distribution", one, scope="cv", metric="rmse"),
+    }
+    for name, drawn in charts.items():
+        if args.plots:
+            drawn.save(f"workspace/figures/U02_{dataset_name}_{name}.svg")  # Core draws SVG and PNG
+        if args.show:
+            drawn.figure()  # The same numbers in a matplotlib window
+print("   ✓ Heatmap and score distribution of each dataset")
 
 # =============================================================================
 # Section 6: Best Model Selection
@@ -184,21 +170,21 @@ print("Best Model Selection")
 print("-" * 60)
 
 # Overall best model - use top() with display_metrics
-best_list = predictions.top(n=1, rank_metric='rmse', display_partition="val", display_metrics=['rmse', 'r2'])
+best_list = predictions.top(n=1, rank_metric='rmse')
 assert isinstance(best_list, list)
 if best_list:
     best = best_list[0]
     print("\n🏆 Overall Best Model:")
     print(f"   Model: {best.get('model_name')}")
     print(f"   Dataset: {best.get('dataset')}")
-    print(f"   RMSE: {best.get('rmse', 0):.4f}")
-    print(f"   R²: {best.get('r2', 0):.4f}")
+    print(f"   RMSE: {best['scores']['val'].get('rmse', 0):.4f}")
+    print(f"   R²: {best['scores']['val'].get('r2', 0):.4f}")
 
 # Best model per dataset
 print("\n🏆 Best Model Per Dataset:")
 for dataset_name in per_dataset:
-    best_for_ds = result.top(n=1, dataset_name=dataset_name, rank_metric='rmse', display_partition="val", display_metrics=['rmse'])[0]
-    print(f"   {dataset_name}: {best_for_ds['model_name']} (RMSE: {best_for_ds['rmse']:.4f})")
+    best_for_ds = result.top(n=1, dataset=dataset_name, rank_metric='rmse')[0]
+    print(f"   {dataset_name}: {best_for_ds['model_name']} (RMSE: {best_for_ds['scores']['val']['rmse']:.4f})")
 
 # =============================================================================
 # Summary
@@ -213,10 +199,10 @@ Multi-Dataset Analysis:
      dataset=['path1', 'path2', 'path3']
 
   2. Access per-dataset results:
-     result.top(n=3, dataset_name='path1')
+     result.top(n=3, dataset='path1')
 
-  3. Cross-dataset visualization:
-     chart("score_heatmap", result, x="model", y="dataset")
+  3. Charts of one dataset:
+     chart("score_heatmap", result.per_dataset['path1'], x="model", y="steps")
 
 Use cases:
   • Compare model generalization across samples

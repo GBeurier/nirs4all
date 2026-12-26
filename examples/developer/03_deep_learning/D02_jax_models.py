@@ -38,7 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.utils.backend import JAX_AVAILABLE
+from nirs4all.utils.backend import is_available
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D02 JAX Models Example')
@@ -70,7 +70,7 @@ nirs4all integrates JAX models with:
 # =============================================================================
 # Check JAX Availability
 # =============================================================================
-if not JAX_AVAILABLE:
+if not is_available("jax"):
     print("\n✗ JAX/Flax not installed.")
     print("  Install with: pip install jax jaxlib flax")
     print("  Showing code examples only.")
@@ -115,7 +115,6 @@ JaxMLPRegressor is a JIT-compiled MLP. Use it with the 'model' + 'train_params' 
 from nirs4all.operators.models.jax import JaxMLPRegressor
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
@@ -220,7 +219,6 @@ nicon architecture implemented in JAX:
 from nirs4all.operators.models.jax.nicon import nicon as nicon_jax
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
@@ -273,7 +271,6 @@ pipeline_compare = [
 ]
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_compare,
     dataset="sample_data/regression.yaml",
     name="JAXComparison",

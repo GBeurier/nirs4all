@@ -25,7 +25,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from n4m import roles
-from n4m.model_selection.aom_search import AOMPLSRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
@@ -56,32 +55,20 @@ print("U07 - AOM Panoply")
 print("=" * 60)
 print("""
 This example uses one user-defined KFold split for the whole pipeline.
-AOMPLSRegressor uses these same folds for its internal CV, because its step sets
-train_params.use_pipeline_folds_for_aom. The nodes of n4m.roles make their own
-cv folds inside the training rows of each outer fold.
+Each AOM model makes its own cv folds inside the training rows of each outer fold.
 """)
 
 
-AOM_SPLIT_REQUIRED = {"use_pipeline_folds_for_aom": "required"}
-
 # Replace this step with {"split": GroupKFold(n_splits=4), "group_by": "sample_id"}
-# when grouped samples must stay together. AOMPLSRegressor will receive that
-# grouped split too. The nodes of n4m.roles do not know the groups.
+# when grouped samples must stay together. The inner folds of the models do not
+# know the groups.
 user_split = KFold(n_splits=4, shuffle=True, random_state=42)
 
 pipeline = [
     roles.SNV(),
     user_split,
     {"model": PLSRegression(n_components=5, scale=False), "name": "PLS-5"},
-    {
-        "model": AOMPLSRegressor(
-            max_components=5,
-            operators=None,
-            cv=4,
-        ),
-        "name": "AOMPLS-compact",
-        "train_params": AOM_SPLIT_REQUIRED,
-    },
+    {"model": roles.AOMPLS(max_components=5, cv=4), "name": "AOMPLS"},
     {"model": roles.AOMRidgeGlobal(cv=4), "name": "AOMRidge-global"},
     {"model": roles.AOMRidgeSuperblock(cv=4), "name": "AOMRidge-superblock"},
     {"model": roles.AOMRidgeMKLSuperblock(cv=4), "name": "AOMRidge-mkl"},
@@ -99,23 +86,15 @@ result = nirs4all.run(
 validate_result(result, "U07_AOM_Panoply", min_predictions=5)
 
 print("\nTop AOM panoply results:")
-top_rows = result.top(n=10, display_partition="val", display_metrics=["rmse", "r2"])
+top_rows = result.top(n=10)
 for rank, pred in enumerate(top_rows, 1):
     model_name = str(pred.get("model_name", "Unknown"))
-    rmse = pred.get("rmse", float("nan"))
-    r2 = pred.get("r2", float("nan"))
+    rmse, r2 = pred["scores"]["val"]["rmse"], pred["scores"]["val"]["r2"]
     print(f"  {rank:2d}. {model_name:<24s} RMSE={rmse:.4f}  R2={r2:.4f}")
-
-print("""
-Split note:
-  AOMPLSRegressor receives the folds of the pipeline as fold_ids. "required"
-  refuses the run when the pipeline cannot give compatible folds.
-  The other AOM models use their own cv folds.
-""")
 
 if args.plots:
     labels = [str(pred.get("model_name", "Unknown")) for pred in top_rows]
-    rmses = [float(pred.get("rmse", 0.0)) for pred in top_rows]
+    rmses = [float(pred["scores"]["val"].get("rmse", 0.0)) for pred in top_rows]
     fig, ax = plt.subplots(figsize=(10, 4))
     ax.bar(range(len(labels)), rmses, color="#2f6f73")
     ax.set_xticks(range(len(labels)))

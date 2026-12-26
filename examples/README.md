@@ -10,20 +10,20 @@ Examples are organized into two main learning paths, with **per-folder numbering
 examples/
 ├── user/                    # 👤 User Path
 │   ├── 01_getting_started/  # U01-U04: Your first pipelines
-│   ├── 02_data_handling/    # U01-U06: Loading and managing data
-│   ├── 03_preprocessing/    # U01-U04: NIRS preprocessing techniques
-│   ├── 04_models/           # U01-U10: Model training, tuning, calibration, robustness
-│   ├── 05_cross_validation/ # U01-U04: Validation strategies
+│   ├── 02_data_handling/    # U01-U04: Loading and managing data
+│   ├── 03_preprocessing/    # U01-U06: NIRS preprocessing techniques
+│   ├── 04_models/           # U01-U08: Model training and tuning
+│   ├── 05_cross_validation/ # U01-U06: Validation strategies
 │   ├── 06_deployment/       # U01-U04: Saving, loading, and deploying
 │   └── 07_explainability/   # U01-U03: SHAP and feature importance
 │
 ├── developer/               # 🔧 Developer Path
-│   ├── 01_advanced_pipelines/  # D01-D05: Branching and merging
+│   ├── 01_advanced_pipelines/  # D01-D08: Branching and merging
 │   ├── 02_generators/          # D01-D04: Pipeline generation
 │   ├── 03_deep_learning/       # D01-D04: TensorFlow, PyTorch, JAX
 │   ├── 04_transfer_learning/   # D01-D03: Domain adaptation
 │   ├── 05_advanced_features/   # D01-D03: Metadata, outliers, etc.
-│   └── 06_internals/           # D01-D02: Custom controllers, sessions
+│   └── 06_internals/           # Sessions, parallel branches, search
 │
 ├── reference/               # 📚 Reference Examples (R01-R04)
 │   ├── R01-R03                  # Pipeline syntax documentation
@@ -68,16 +68,6 @@ The User Path provides a complete introduction to nirs4all, from your first pipe
 | U02_multi_datasets.py | Analyze multiple datasets | ★★☆☆☆ |
 | U03_multi_source.py | Multi-source data (NIR + other sensors) | ★★★☆☆ |
 | U04_wavelength_handling.py | Wavelength interpolation and units | ★★☆☆☆ |
-| U07_multimodal.py | Four raw modalities, grouped tuning, durable resume and complete archive replay | ★★★☆☆ |
-| U07_multimodal_qualification.py | Synthetic per-source baselines and fusion qualification, with JSON/CSV/text reports | ★★★☆☆ |
-| U08_multimodal_targets.py | Synthetic string classification, named regression outputs, partial target masks and archive replay without fit | ★★★☆☆ |
-| U09_multimodal_missing_sources.py | Incomplete modalities and targets, explicit presence indicators, durable tuning and prediction without images | ★★★☆☆ |
-| U10_multimodal_late_tuning.py | Tune source encoders, base models and the OOF meta-model with durable native resume and complete ensemble replay | ★★★☆☆ |
-| U11_multimodal_data_provider.py | Execute complete/partial synthetic providers, resume finite batches and replay without regenerating training data | ★★★☆☆ |
-| U12_multimodal_ragged_series.py | Train and replay a synthetic multimodal cohort with variable-length temporal series | ★★★☆☆ |
-| U13_multimodal_late_missing_sources.py | Train and tune late fusion with absent series, then replay without refitting | ★★★☆☆ |
-| U14_multimodal_fold_provider.py | Generate NIR views per native fold, optionally tune in parallel, then export and replay without regeneration | ★★★☆☆ |
-| U15_octave_multimodal_archive.py | Tune four numeric sources in real Octave through the public SDK, save five models and replay in a new process | ★★★☆☆ |
 
 ### 03_preprocessing/ - Preprocessing
 
@@ -87,21 +77,21 @@ The User Path provides a complete introduction to nirs4all, from your first pipe
 | U02_feature_augmentation.py | Feature augmentation modes | ★★★☆☆ |
 | U03_sample_augmentation.py | Sample augmentation (noise, drift) | ★★★☆☆ |
 | U04_signal_conversion.py | Absorbance, reflectance, Kubelka-Munk | ★★☆☆☆ |
+| U05_orthogonalization.py | OSC and EPO | ★★★☆☆ |
+| U06_wavelet_denoise.py | Noise removal with wavelets | ★★★☆☆ |
 
 ### 04_models/ - Models
 
 | Example | Description | Complexity |
 |---------|-------------|------------|
 | U01_multi_model.py | Compare PLS, RF, Ridge, XGBoost | ★★☆☆☆ |
-| U02_hyperparameter_tuning.py | Optuna optimization | ★★★☆☆ |
+| U02_hyperparameter_tuning.py | Search of the parameters | ★★★☆☆ |
 | U03_stacking_ensembles.py | Stacking and Voting | ★★★☆☆ |
 | U04_pls_variants.py | PLSR, OPLS, SparsePLS, iPLS | ★★★☆☆ |
 | U05_advanced_finetuning.py | Advanced model fine-tuning patterns | ★★★★☆ |
 | U06_tabpfn_nirs.py | Fixed-recipe TabPFN for NIRS | ★★☆☆☆ |
 | U07_aom_panoply.py | AOM-PLS, AOM-Ridge, Blender, operator chains | ★★★★★ |
-| U08_native_finetuning.py | Native n4m optimizer for finetuning | ★★★☆☆ |
-| U09_native_tuning_conformal.py | Native `run(tuning)` + conformal calibration + calibrated prediction + robustness report + workspace/artifact reload | ★★★☆☆ |
-| U10_native_pls_conformal_robustness.py | Native PLS `n_components` tuning + conformal intervals + robustness audit | ★★★☆☆ |
+| U08_native_finetuning.py | Samplers of `finetune_params` | ★★★☆☆ |
 
 ### 05_cross_validation/ - Cross-Validation
 
@@ -111,6 +101,8 @@ The User Path provides a complete introduction to nirs4all, from your first pipe
 | U02_group_splitting.py | GroupKFold, repetition | ★★★☆☆ |
 | U03_sample_filtering.py | Outlier filtering (IQR, Z-score) | ★★★☆☆ |
 | U04_aggregation.py | Repetition/sample aggregation | ★★★☆☆ |
+| U05_tagging_analysis.py | Tags, and branches by tag | ★★★☆☆ |
+| U06_exclusion_strategies.py | Rows left out of the training | ★★★☆☆ |
 
 ### 06_deployment/ - Deployment
 
@@ -140,18 +132,17 @@ The Developer Path covers advanced features for power users and contributors.
 | Example | Description | Complexity |
 |---------|-------------|------------|
 | D01_branching_basics.py | Introduction to branching | ★★★☆☆ |
-| D02_branching_advanced.py | BranchAnalyzer, statistics | ★★★★☆ |
 | D03_merge_basics.py | Merge features/predictions | ★★★★☆ |
 | D04_merge_sources.py | Per-source preprocessing | ★★★★☆ |
 | D05_meta_stacking.py | Multi-level stacking | ★★★★★ |
+| D06_separation_branches.py | One model for each group of rows | ★★★★☆ |
+| D08_documented_multisource_stacking.py | Feature fusion, stacking and residual learning | ★★★★☆ |
 
 ### 02_generators/ - Generators
 
 | Example | Description | Complexity |
 |---------|-------------|------------|
-| D01_generator_syntax.py | _or_, pick, count, _range_ | ★★★☆☆ |
-| D02_generator_advanced.py | _grid_, _zip_, _chain_, _sample_ | ★★★★☆ |
-| D03_generator_iterators.py | Generator iterators | ★★★★★ |
+| D01_generator_syntax.py | _or_, pick, count, _range_, _grid_, _zip_ | ★★★☆☆ |
 | D04_nested_generators.py | Nested generators, _cartesian_ | ★★★★★ |
 
 
@@ -169,7 +160,7 @@ The Developer Path covers advanced features for power users and contributors.
 | Example | Description | Complexity |
 |---------|-------------|------------|
 | D01_transfer_analysis.py | `auto_transfer_preproc` | ★★★★☆ |
-| D02_retrain_modes.py | Full, transfer, finetune modes | ★★★★☆ |
+| D02_retrain_modes.py | Full and transfer modes | ★★★★☆ |
 | D03_pca_geometry.py | PCA analysis for transfer | ★★★★★ |
 
 ### 05_advanced_features/ - Advanced Features
@@ -185,8 +176,8 @@ The Developer Path covers advanced features for power users and contributors.
 | Example | Description | Complexity |
 |---------|-------------|------------|
 | D01_session_workflow.py | Session-based workflows | ★★★☆☆ |
-| D02_custom_controllers.py | Custom controller development | ★★★★★ |
-| D03_cache_performance.py | Cache performance comparison (step cache + CoW) | ★★★★☆ |
+| D04_parallel_branches.py | Several branches at the same time | ★★★★☆ |
+| D05_ternary_search_sampler.py | Search of a whole number with one best region | ★★★☆☆ |
 
 ---
 

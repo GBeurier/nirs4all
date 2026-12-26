@@ -4,7 +4,7 @@
   "pipeline": [
     [
       {"class": "n4m:splitters.spxy", "params": {"test_size": 0.2}},
-      {"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": [0.1, 0.9]}},
+      {"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": {"tuple": [0.1, 0.9]}}},
       {"y_processing": {"class": "sklearn.preprocessing.StandardScaler"}},
       {
         "sample_augmentation": {
@@ -20,7 +20,7 @@
       {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 5}}, "name": "PLS-SPXY-Augmented"}
     ],
     [
-      {"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": [0.1, 0.9]}},
+      {"class": "sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": {"tuple": [0.1, 0.9]}}},
       {"y_processing": {"class": "sklearn.preprocessing.StandardScaler"}},
       {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3, "shuffle": true, "random_state": 42}},
       {
@@ -56,7 +56,6 @@
               "name": "PLS-Finetuned",
               "finetune_params": {
                 "n_trials": 5,
-                "approach": "single",
                 "eval_mode": "mean",
                 "sampler": "random",
                 "verbose": 0,

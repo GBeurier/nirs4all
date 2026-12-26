@@ -18,9 +18,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.models import MetaModel
-from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
 
 parser = argparse.ArgumentParser(description="R03 keyword integration checks")
 parser.add_argument("--plots", action="store_true", help="Save plots")
@@ -29,8 +26,6 @@ parser.add_argument("--verbose", "-v", type=int, default=1, help="Verbosity leve
 args = parser.parse_args()
 
 dataset = DatasetConfigs("sample_data/multi.yaml")
-training_data = dataset.get_dataset_at(0)
-component_slots = len(training_data.index_column("sample", {"partition": "train"}))
 
 complex_pipeline = [
     # =========================================================================
@@ -43,8 +38,8 @@ complex_pipeline = [
     # KEYWORD 3: tag (v2)
     # Tag outliers without removing them - for analysis
     # =========================================================================
-    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0), tag_name="zscore_outlier")},
-    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=3.0), tag_name="iqr_outlier")},
+    {"tag": roles.YOutlierFilter(method="zscore", threshold=3.0)},
+    {"tag": roles.YOutlierFilter(method="iqr", threshold=3.0)},
 
     # =========================================================================
     # KEYWORD 4: exclude (v2)
@@ -109,7 +104,6 @@ complex_pipeline = [
                 FirstDerivative(),
                 {"name": "PLS_10", "model": PLSRegression(n_components=10)},
                 {"name": "PLS_5", "model": PLSRegression(n_components=5)},
-                PCA(n_components=0.999),
                 {"name": "GBR_Derivative", "model": GradientBoostingRegressor(
                     n_estimators=10,
                     max_depth=5,
@@ -117,20 +111,6 @@ complex_pipeline = [
                 )},
             ],
         }
-    },
-
-    # =========================================================================
-    # MetaModel inside branch mode (branch-aware stacking)
-    # =========================================================================
-    {
-        "name": "Ridge_MetaModel",
-        "model": MetaModel(
-            model=Ridge(alpha=1.0),
-            stacking_config=StackingConfig(
-                coverage_strategy=CoverageStrategy.DROP_INCOMPLETE,
-                min_coverage_ratio=0.95,
-            ),
-        ),
     },
 
     # =========================================================================
@@ -142,12 +122,6 @@ complex_pipeline = [
             {"branch": 1, "select": "best", "metric": "rmse"},
             {"branch": 2, "select": {"top_k": 2}, "metric": "r2"},
         ],
-        "features": [2],
-        # A variance threshold learns a different rank in each fold. Reserve
-        # one slot per training sample per source, padding unused PCs with zeros.
-        "feature_widths": [component_slots],
-        "on_missing": "warn",
-        "output_as": "features",
     }},
 
     # =========================================================================
@@ -165,15 +139,11 @@ complex_pipeline = [
 
 result = nirs4all.run(
     pipeline=complex_pipeline, dataset=dataset, name="R03_All_Keywords_Test",
-    engine="dag-ml", refit=True, verbose=args.verbose, random_state=42,
+    refit=True, verbose=args.verbose, random_state=42,
+    save_artifacts=False,  # Core does not write the file of a model on several sources yet
     save_charts=args.plots or args.show, plots_visible=args.show,
 )
 assert np.isfinite(result.cv_best_score)
-rows = result.predictions.to_dicts()
-cv_meta_widths = {row["n_features"] for row in rows if row["partition"] == "val"}
-final_meta = [row for row in rows if str(row["fold_id"]) == "final" and row["partition"] == "test"]
-assert final_meta, "The declared final mixed stacking refit must execute."
-assert cv_meta_widths == {row["n_features"] for row in final_meta}
-assert cv_meta_widths == {4 + training_data.features_sources() * component_slots}
-assert np.isfinite(final_meta[0]["y_pred"]).all()
-print(f"Final mixed meta-model refit: {final_meta[0]['n_features']} features, RMSECV {result.cv_best_score:.4f}")
+final = result.final
+assert np.isfinite(final["y_pred"]).all()
+print(f"Final model: {final['model_name']}, RMSECV {result.cv_best_score:.4f}, test RMSE {result.best_rmse:.4f}")

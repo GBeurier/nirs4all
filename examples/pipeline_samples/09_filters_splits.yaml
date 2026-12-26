@@ -31,17 +31,12 @@ pipeline:
           max_value: 4.0
           min_value: -0.5
     mode: any
-    keep_in_oof: true
 
-  # Step 3: Highlight exclusions from the full training fit used for refitting.
-  - chart_2d:
-      include_excluded: true
-
-  # Step 4: Target processing
+  # Step 3: Target processing
   - y_processing:
       class: sklearn.preprocessing.StandardScaler
 
-  # Step 5: The regression example already supplies an independent test set.
+  # Step 4: The regression example already supplies an independent test set.
   # For a single SPXY validation split, replace the KFold step below with:
   # - class: n4m:splitters.spxy
   #   params:
@@ -67,7 +62,7 @@ pipeline:
   #       n_splits: 3
   #   group: Sample_ID
 
-  # Step 6: Spectral preprocessing
+  # Step 5: Spectral preprocessing
   # For datasets with metadata, use metadata_partitioner instead:
   # - metadata_partitioner:
   #     column: variety
@@ -80,10 +75,10 @@ pipeline:
   #       - class: n4m:preprocessing.baselines.detrend
   - class: n4m:preprocessing.scatter.snv
 
-  # Step 7: Feature scaling
+  # Step 6: Feature scaling
   - class: sklearn.preprocessing.MinMaxScaler
 
-  # Step 8: Fit both model checkpoints on the same folds
+  # Step 7: Fit both model checkpoints on the same folds
   - model:
       class: sklearn.cross_decomposition.PLSRegression
       params:

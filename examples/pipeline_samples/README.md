@@ -2,8 +2,8 @@
 
 These recipes exercise the Python SDK on the single-source regression data
 in `examples/sample_data/regression.yaml`. The loader accepts JSON and YAML.
-Some steps require Python controllers. Importing the recipe in an editor
-does not establish that it can run on a different host.
+The steps of Python libraries, such as scikit-learn, need Python: another
+language reads the recipe and does not run them.
 
 | Sample | What to check |
 | --- | --- |

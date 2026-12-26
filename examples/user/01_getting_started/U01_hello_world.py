@@ -108,9 +108,9 @@ print("Top 3 Models")
 print("-" * 60)
 
 # Get top predictions with display_metrics to include RMSE and R²
-for i, pred in enumerate(result.top(n=3, display_metrics=['rmse', 'r2']), 1):
-    rmse = pred.get('rmse', 0)
-    r2 = pred.get('r2', 0)
+for i, pred in enumerate(result.top(n=3), 1):
+    rmse = pred['scores']['val'].get('rmse', 0)
+    r2 = pred['scores']['val'].get('r2', 0)
     print(f"   {i}. {pred.get('model_name', 'unknown')} - RMSE: {rmse:.4f}, R²: {r2:.4f}")
 
 # =============================================================================

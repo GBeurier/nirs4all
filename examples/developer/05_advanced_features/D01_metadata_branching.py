@@ -12,7 +12,6 @@ This tutorial covers:
 
 * by_metadata branch basics
 * Partitioning by categorical metadata
-* Value mapping for grouping
 * Combining with regular branching
 * Concat merge for reassembly
 
@@ -27,7 +26,6 @@ Next Steps
 ----------
 See D02_concat_transform for feature concatenation.
 See D06_separation_branches for comprehensive separation branch examples.
-See D07_value_mapping for advanced value mapping syntax.
 
 Duration: ~4 minutes
 Difficulty: ★★★★☆
@@ -157,57 +155,10 @@ print("  - Same preprocessing applied to all branches")
 print("  - Useful when you don't know all possible values")
 
 # =============================================================================
-# Section 3: Value Mapping for Grouping
+# Section 3: Per-Branch Model Training
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 3: Value Mapping for Grouping")
-print("-" * 60)
-
-print("""
-Use "values" to group metadata values into named branches:
-
-    {"branch": {
-        "by_metadata": "instrument",
-        "values": {
-            "portable": ["NIR_100", "NIR_200"],    # Group portable devices
-            "benchtop": ["NIR_500", "NIR_700"],    # Group benchtop devices
-        },
-        "steps": {
-            "portable": [SNV(), FirstDerivative()],  # Aggressive preprocessing
-            "benchtop": [SNV()],                     # Minimal preprocessing
-        }
-    }}
-
-Value mapping groups multiple metadata values into logical branches.
-See D07_value_mapping.py for advanced value mapping syntax.
-""")
-
-pipeline_grouped = [
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {
-        "by_metadata": "instrument",
-        "values": {
-            "portable": ["NIR_100", "NIR_200"],
-            "benchtop": ["NIR_500", "NIR_700"],
-        },
-        "steps": {
-            "portable": [roles.SNV(), FirstDerivative()],
-            "benchtop": [roles.SNV()],
-        }
-    }},
-    {"merge": "concat"},
-    PLSRegression(n_components=5),
-]
-
-print("Value mapping:")
-print("  - Multiple instruments grouped into 'portable' and 'benchtop'")
-print("  - Each group gets appropriate preprocessing")
-
-# =============================================================================
-# Section 4: Per-Branch Model Training
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 4: Per-Branch Model Training")
+print("Example 3: Per-Branch Model Training")
 print("-" * 60)
 
 print("""
@@ -237,44 +188,10 @@ print("  - Each farm gets its own PLS model")
 print("  - Predictions merged back in sample order")
 
 # =============================================================================
-# Section 5: Minimum Samples Per Branch
+# Section 4: Combining with Duplication Branching
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 5: Minimum Samples Per Branch")
-print("-" * 60)
-
-print("""
-Use min_samples to skip branches with too few samples:
-
-    {"branch": {
-        "by_metadata": "variety",
-        "min_samples": 10,  # Skip varieties with < 10 samples
-        "steps": [SNV()],
-    }}
-
-Branches with insufficient samples are skipped to avoid training issues.
-""")
-
-pipeline_min_samples = [
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {
-        "by_metadata": "variety",
-        "min_samples": 10,  # Skip varieties with fewer than 10 samples
-        "steps": [roles.SNV()],
-    }},
-    {"merge": "concat"},
-    PLSRegression(n_components=5),
-]
-
-print("Minimum samples option:")
-print("  - Varieties with < 10 samples are skipped")
-print("  - Prevents training on tiny partitions")
-
-# =============================================================================
-# Section 6: Combining with Duplication Branching
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 6: Combining with Duplication Branching")
+print("Example 4: Combining with Duplication Branching")
 print("-" * 60)
 
 print("""
@@ -314,10 +231,10 @@ print("  2. concat merge: reassemble samples")
 print("  3. Regular branch: compare PLS components (duplication)")
 
 # =============================================================================
-# Section 7: Other Separation Branch Types
+# Section 5: Other Separation Branch Types
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 7: Other Separation Branch Types")
+print("Example 5: Other Separation Branch Types")
 print("-" * 60)
 
 print("""
@@ -329,18 +246,18 @@ by_metadata is one of several separation branch types:
   by_source:    Branch by feature source (for multi-source data)
 
 Example - by_tag branching:
-    {"tag": YOutlierFilter()}           # First create a tag
-    {"branch": {"by_tag": "y_outlier_iqr", "steps": {...}}}
+    {"tag": {"odd_target": YOutlierFilter()}}  # Just before the branch
+    {"branch": {"by_tag": "odd_target", "steps": {...}}}
 
 Example - by_filter branching:
     {"branch": {"by_filter": YOutlierFilter(), "steps": {...}}}
 """)
 
 # =============================================================================
-# Section 8: Use Cases for Metadata Branching
+# Section 6: Use Cases for Metadata Branching
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 8: Use Cases for Metadata Branching")
+print("Example 6: Use Cases for Metadata Branching")
 print("-" * 60)
 
 print("""
@@ -376,17 +293,13 @@ print("""
 What we learned:
 1. by_metadata is a SEPARATION branch - different samples to different branches
 2. Auto-discovery: branches created for each unique value
-3. Value mapping: group metadata values into logical branches
-4. Per-branch models: train separate models per partition
-5. min_samples option: skip partitions with too few samples
-6. Combining with duplication branches
+3. Per-branch models: train separate models per partition
+4. Combining with duplication branches
 
 Key syntax (v2):
     {"branch": {
         "by_metadata": "column_name",
         "steps": {...},       # Per-value OR shared preprocessing
-        "values": {...},      # Optional: group values
-        "min_samples": 10,    # Optional: minimum partition size
     }}
     {"merge": "concat"}       # Reassemble samples in order
 
@@ -398,7 +311,6 @@ Separation branch types:
 
 Next: D02_concat_transform.py - Feature concatenation
       D06_separation_branches.py - Comprehensive separation branch examples
-      D07_value_mapping.py - Advanced value mapping syntax
 """)
 
 if args.show:

@@ -12,7 +12,7 @@ This tutorial covers:
 * Dict-format parameter specs (most flexible)
 * Nested parameter tuning (TabPFN-style dicts)
 * PyTorch model tuning with train_params (customizable_nicon)
-* Stacking ensemble tuning with MetaModel and finetune_space
+* Several tuned models in one recipe
 * Combined complex pipeline with diverse model types
 
 Prerequisites
@@ -37,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.models import MetaModel
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U05 Advanced Finetuning Example')
@@ -63,7 +62,7 @@ model tuning scenarios.
      Dict-format      - Most flexible parameter specification
      Nested params    - TabPFN-style nested dict configs
      PyTorch tuning   - Neural net architecture + train_params
-     Stacking tuning  - MetaModel with finetune_space
+     Several models   - One search for each choice of _or_
      Combined         - Diverse model types in one pipeline
 """)
 
@@ -82,7 +81,6 @@ exploits promising regions (TPE with prior knowledge).
 
 
 result_multiphase = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
     
@@ -131,7 +129,6 @@ for a different objective:
 
 
 result_r2 = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
     
@@ -145,7 +142,6 @@ result_r2 = nirs4all.run(
                 "sampler": "tpe",
                 "seed": 42,
                 "verbose": 1,
-                "approach": "single",
                 "metric": "r2",          # Maximize R2 instead of minimizing MSE
                 "model_params": {
                     "alpha": ('float_log', 1e-4, 1e2),
@@ -175,7 +171,6 @@ then improves upon it.
 
 
 result_force = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
     
@@ -189,7 +184,6 @@ result_force = nirs4all.run(
                 "sampler": "tpe",
                 "seed": 42,
                 "verbose": 1,
-                "approach": "single",
                 "force_params": {"n_components": 5},   # Known good baseline
                 "model_params": {
                     "n_components": ('int', 1, 15),
@@ -221,7 +215,6 @@ Dict-format parameters offer the most control:
 
 
 result_dict = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
     
@@ -235,7 +228,6 @@ result_dict = nirs4all.run(
                 "sampler": "tpe",
                 "seed": 42,
                 "verbose": 1,
-                "approach": "single",
                 "metric": "rmse",
                 "model_params": {
                     "n_estimators": {'type': 'int', 'min': 10, 'max': 50, 'step': 10},
@@ -281,7 +273,6 @@ useful for models that accept nested configuration dicts
 # GBR with nested subsample_config to demonstrate the pattern
 
 result_nested = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
     
@@ -295,7 +286,6 @@ result_nested = nirs4all.run(
                 "sampler": "tpe",
                 "seed": 42,
                 "verbose": 1,
-                "approach": "single",
                 "metric": "rmse",
                 "model_params": {
                     # Flat params
@@ -350,7 +340,6 @@ except ImportError:
 if TORCH_AVAILABLE:
 
     result_torch = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             MinMaxScaler(),
     
@@ -364,7 +353,6 @@ if TORCH_AVAILABLE:
                     "sampler": "random",
                     "seed": 42,
                     "verbose": 1,
-                    "approach": "single",
                     "metric": "rmse",
                     "model_params": {
                         # Conv layer 1 architecture
@@ -395,69 +383,29 @@ else:
     print("  Code shown above demonstrates the configuration pattern.")
 
 # =============================================================================
-# Section 8: Stacking with MetaModel Finetuning
+# Section 8: Several Tuned Models
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 8: Stacking with MetaModel Finetuning")
+print("Section 8: Several Tuned Models")
 print("-" * 60)
 
 print("""
-Each Optuna trial evaluates the entire stack inside the training fold.
-DAG-ML rebuilds out-of-fold base predictions for each trial split.
-Only inner validation scores select alpha. The final refit repeats the
-search on the training partition and fits the complete stack.
-""")
-
-pipeline_stacking = [
-    KFold(n_splits=3, shuffle=True, random_state=42),
-    {"branch": [
-        [roles.SNV(), MinMaxScaler(), {"model": PLSRegression(n_components=5)}],
-        [roles.SNV(), MinMaxScaler(), {"model": RandomForestRegressor(n_estimators=50, random_state=42)}],
-    ]},
-    {"merge": "predictions"},
-    {"model": MetaModel(model=Ridge(), finetune_space={
-        "model__alpha": ("float_log", 1e-3, 1e2),
-        "n_trials": 3, "sampler": "tpe", "seed": 42, "metric": "rmse",
-    }), "name": "Meta-Ridge-Tuned"},
-]
-
-result_stacking = nirs4all.run(
-    engine="dag-ml",
-    pipeline=pipeline_stacking,
-    dataset="sample_data/regression.yaml",
-    name="StackingTuning",
-    refit=True,
-    verbose=1,
-)
-
-print(f"\nStacking RMSECV: {result_stacking.cv_best_score:.4f}")
-
-# =============================================================================
-# Section 9: Combined Complex Pipeline (All Model Types)
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 9: Combined Complex Pipeline (All Model Types)")
-print("-" * 60)
-
-print("""
-Combining sklearn, stacking, and (optionally) PyTorch models
-with different finetuning strategies in a single pipeline.
-Each model can use its own approach, sampler, and metric.
+Several tuned models in one recipe are choices of `_or_`.
+Each one has its own sampler, and the cross-validation selects the best.
 """)
 
 
 result_complex = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
-        # Try multiple preprocessings
+        # The raw spectra and two prepared views
         {"feature_augmentation": [
             roles.SNV(),
             roles.Detrend(),
         ], "action": "extend"},
         MinMaxScaler(),
-    
         ShuffleSplit(n_splits=2, random_state=42),
     
+        {"_or_": [
         # PLS with grid search (small discrete space)
         {
             "model": PLSRegression(),
@@ -467,7 +415,6 @@ result_complex = nirs4all.run(
                 "sampler": "grid",
                 "seed": 42,
                 "verbose": 1,
-                "approach": "grouped",
                 "model_params": {
                     "n_components": [3, 5, 8],
                 },
@@ -483,7 +430,6 @@ result_complex = nirs4all.run(
                 "sampler": "tpe",
                 "seed": 42,
                 "verbose": 1,
-                "approach": "single",
                 "metric": "r2",
                 "model_params": {
                     "alpha": ('float_log', 1e-4, 1e2),
@@ -509,6 +455,7 @@ result_complex = nirs4all.run(
                 },
             }
         },
+        ]},
     ],
     dataset="sample_data/regression.yaml",
     name="ComplexFinetune",
@@ -520,10 +467,10 @@ print(f"Best RMSE: {result_complex.best_score:.4f}")
 
 # Show top results
 print("\nTop 5 configurations:")
-for i, pred in enumerate(result_complex.top(5, display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_complex.top(5), 1):
     preproc = pred.get('preprocessings', 'N/A')
     model = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {preproc} + {model}: RMSE={pred.get('rmse', 0):.4f}")
+    print(f"   {i}. {preproc} + {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Summary
@@ -563,9 +510,6 @@ Advanced Finetuning Features:
         "model_params": {"filters1": [8, 16], "dropout_rate": ('float', 0.1, 0.4)},
         "train_params": {"epochs": ('int', 5, 50), "device": "cpu"},
     }
-
-  STACKING (MetaModel + finetune_space)
-    MetaModel(model=Ridge(), finetune_space={"model__alpha": [0.001, 1.0, 100.0], "n_trials": 3})
 
 Previous: U02_hyperparameter_tuning.py - Basic tuning
 """)

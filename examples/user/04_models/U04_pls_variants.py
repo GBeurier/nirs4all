@@ -38,7 +38,6 @@ def evaluate(name, estimator, dataset, preprocessing=()):
         pipeline=[*preprocessing, KFold(3, shuffle=True, random_state=42), {"model": estimator}],
         dataset=dataset,
         name=name,
-        engine="dag-ml",
         save_artifacts=False,
         verbose=0,
     ) as result:

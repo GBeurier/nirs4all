@@ -10,7 +10,6 @@ This tutorial covers:
 * Comparison of the best models, heatmaps, score distributions
 * The partition that ranks and the partition that is shown
 * The scope: refitted models or cross-validation
-* Candlestick charts of PredictionAnalyzer
 
 Prerequisites
 -------------
@@ -39,7 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Visualization Example')
@@ -85,7 +84,6 @@ print("\n📋 Training pipeline with 5 models on 2 datasets...")
 
 # Train on multiple datasets for more visualization options
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline,
     dataset=['sample_data/regression.yaml', 'sample_data/regression_2'],
     name="VisualizationDemo",
@@ -107,7 +105,7 @@ print("""
 chart(name, result, **options) makes one chart. Core computes its numbers:
   • top_models          - Predicted against observed values, and residuals, of the best models
   • observed_predicted  - The same without the residuals
-  • score_heatmap       - One score for each pair of models, datasets, steps or folds
+  • score_heatmap       - One score for each pair of models, steps or folds
   • score_distribution  - How the scores are spread
   • confusion_matrix    - For classification tasks
 """)
@@ -126,9 +124,8 @@ print("   ✓ The three best models by RMSE, by R², and on the test rows only")
 # Section 4: Heatmaps
 # =============================================================================
 charts["models_and_steps"] = chart("score_heatmap", result, x="model", y="steps")
-charts["models_and_datasets"] = chart("score_heatmap", result, x="model", y="dataset", metric="r2")
 charts["models_and_folds"] = chart("score_heatmap", result, x="model", y="fold", scope="cv", aggregate="best")
-print("   ✓ Heatmaps: models with preprocessing steps, datasets and folds")
+print("   ✓ Heatmaps: models with preprocessing steps and folds")
 
 # =============================================================================
 # Section 5: Score Distributions
@@ -167,18 +164,6 @@ for name, drawn in charts.items():
     if args.show:
         drawn.figure()  # The same numbers in a matplotlib window
 print(f"   ✓ {len(charts)} charts")
-
-# =============================================================================
-# Section 8: Candlestick Charts
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 8: Candlestick Charts")
-print("-" * 60)
-
-analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
-for variable, metric in (("model_name", "rmse"), ("dataset_name", "r2"), ("fold_id", "rmse")):
-    analyzer.plot_candlestick(variable=variable, display_metric=metric)
-    print(f"   ✓ Candlestick: {metric} for each {variable}")
 
 # =============================================================================
 # Summary

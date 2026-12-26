@@ -79,7 +79,7 @@ def make_dataset() -> SpectroDataset:
 
 def run(title: str, pipeline: list) -> None:
     """Run a pipeline and print its scores."""
-    result = nirs4all.run(pipeline, make_dataset(), verbose=0, plots_visible=args.show)
+    result = nirs4all.run(pipeline, make_dataset(), save_artifacts=False, verbose=0, plots_visible=args.show)
     test_rows = len(result.best["y_pred"])
     print(f"{title}: validation RMSE = {result.best_score:.3f}, {test_rows} predictions in the best entry")
 
@@ -116,6 +116,7 @@ print("-" * 60)
 
 print("""
 A branch by source runs the same steps on each scan and fits one model for each.
+The merge gives the mean of the three predictions.
 The preprocessing also sees one scan at a time without the branch.
 """)
 
@@ -123,7 +124,7 @@ run("branch by source", [
     rep_to_sources,
     splitter,
     {"branch": {"by_source": True, "steps": [roles.SNV(), {"model": PLSRegression(n_components=5)}]}},
-    {"merge": {"sources": "concat"}},
+    {"merge": "mean"},
 ])
 
 # =============================================================================

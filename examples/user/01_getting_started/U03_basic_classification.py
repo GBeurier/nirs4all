@@ -44,7 +44,7 @@ except ImportError:
 from n4m.roles import FirstDerivative, Haar
 
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Basic Classification Example')
@@ -123,7 +123,6 @@ print("Training Pipeline")
 print("-" * 60)
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline,
     dataset="sample_data/binary.yaml",
     name="BasicClassification",
@@ -149,13 +148,13 @@ predictions = result.predictions
 
 # Display top models with classification metrics
 # Use display_metrics to include accuracy and balanced_recall in results
-top_models = predictions.top(5, rank_metric='balanced_accuracy', display_partition="val", display_metrics=['balanced_accuracy', 'balanced_recall'])
+top_models = predictions.top(5, rank_metric='balanced_accuracy')
 assert isinstance(top_models, list)
 for i, pred in enumerate(top_models, 1):
     model_name = pred.get('model_name', 'unknown')
     preproc = pred.get('preprocessings', 'N/A')
-    accuracy = pred.get('balanced_accuracy')
-    balanced = pred.get('balanced_recall')
+    accuracy = pred['scores']['val'].get('balanced_accuracy')
+    balanced = pred['scores']['val'].get('balanced_recall')
     accuracy_text = "n/a" if accuracy is None else f"{accuracy:.4f}"
     balanced_text = "n/a" if balanced is None else f"{balanced:.4f}"
     print(f"{i}. {model_name}")
@@ -180,14 +179,6 @@ for name, drawn in charts.items():
     if args.show:
         drawn.figure()  # The same numbers in a matplotlib window
 print(f"   ✓ Created {', '.join(charts)}")
-
-# Candlestick chart for model comparison
-analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
-analyzer.plot_candlestick(
-    variable="model_name",
-    display_metric='balanced_accuracy',
-)
-print("   ✓ Created candlestick chart (balanced accuracy)")
 
 # =============================================================================
 # Summary

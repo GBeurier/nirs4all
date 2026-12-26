@@ -38,7 +38,6 @@ from sklearn.preprocessing import StandardScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs, SpectroDataset
-from nirs4all.pipeline import PipelineConfigs
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Flexible Inputs Example')
@@ -71,13 +70,12 @@ pipeline_steps = [
 ]
 
 # =============================================================================
-# Section 2: Traditional Approach (PipelineConfigs + DatasetConfigs)
+# Section 2: A DatasetConfigs (DatasetConfigs)
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 1: Traditional Approach")
+print("Example 1: A DatasetConfigs")
 print("-" * 60)
 
-pipeline_configs = PipelineConfigs(pipeline_steps, name="traditional")
 dataset_configs = DatasetConfigs({
     "name": "traditional_dataset",
     "train_x": X[:160],
@@ -87,9 +85,9 @@ dataset_configs = DatasetConfigs({
 })
 
 result1 = nirs4all.run(
-    pipeline_configs, dataset_configs, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+    pipeline_steps, dataset_configs, name="traditional", save_artifacts=False, save_charts=False, verbose=0,
 )
-print("   ✓ PipelineConfigs + DatasetConfigs works!")
+print("   ✓ A list of steps and a DatasetConfigs")
 
 # =============================================================================
 # Section 3: Direct List + Tuple (Simplest!)
@@ -101,7 +99,6 @@ print("-" * 60)
 # Just pass list of steps and tuple of (X, y, partition_info)
 partition_info: dict[str, Any] = {"train": 160}  # First 160 samples for training
 result2 = nirs4all.run(
-    engine="dag-ml",
     save_artifacts=False,
     save_charts=False,
     verbose=0,
@@ -127,7 +124,6 @@ dataset_dict = {
 }
 
 result3 = nirs4all.run(
-    engine="dag-ml",
     save_artifacts=False,
     save_charts=False,
     verbose=0,
@@ -151,7 +147,6 @@ dataset.add_samples(X[160:], indexes={"partition": "test"})
 dataset.add_targets(y[160:])
 
 result4 = nirs4all.run(
-    engine="dag-ml",
     save_artifacts=False,
     save_charts=False,
     verbose=0,
@@ -174,7 +169,6 @@ partition_advanced = {
 }
 
 result5 = nirs4all.run(
-    engine="dag-ml",
     save_artifacts=False,
     save_charts=False,
     verbose=0,
@@ -194,7 +188,6 @@ print("-" * 60)
 # Pipeline with embedded cross-validation
 
 result6 = nirs4all.run(
-    engine="dag-ml",
     save_artifacts=False,
     save_charts=False,
     verbose=0,
@@ -216,7 +209,6 @@ print("Example 7: Direct (X, y) tuple")
 print("-" * 60)
 
 result7 = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         StandardScaler(),
         KFold(n_splits=3, shuffle=True, random_state=42),
@@ -262,8 +254,8 @@ Pipeline Input Formats:
   1. List of steps
      pipeline=[MinMaxScaler(), PLSRegression()]
 
-  2. PipelineConfigs object
-     pipeline=PipelineConfigs(steps, name="my_pipeline")
+  2. A recipe file
+     pipeline="recipe.yaml"
 
 Partition Info Options:
 
@@ -272,7 +264,7 @@ Partition Info Options:
   {"train": [0,1,2,...]}      # Explicit indices
 
 Key Takeaways:
-  • No need to wrap in PipelineConfigs/DatasetConfigs
+  • No need to wrap in a DatasetConfigs
   • Direct numpy array support for quick experiments
   • Use nirs4all.run() for each input form shown above
 

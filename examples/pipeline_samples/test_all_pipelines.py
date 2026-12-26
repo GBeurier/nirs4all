@@ -4,7 +4,7 @@ Pipeline Samples Test Runner
 =============================
 
 This script loads and executes all pipeline sample definitions (JSON/YAML)
-from the pipeline_samples directory to verify their DAG-ML execution.
+of the pipeline_samples directory and runs them.
 
 Usage:
     cd examples/pipeline_samples
@@ -21,7 +21,6 @@ Usage:
 
 Features Tested:
 - All 10 pipeline sample files (JSON and YAML)
-- Public DAG-ML execution
 - Successful prediction generation
 - Error reporting for failed pipelines
 
@@ -62,11 +61,6 @@ SLOW_PIPELINES = [
 
 TENSORFLOW_PIPELINES = [
     "08_complex_finetune.json",  # Has NICON neural network
-]
-
-# Pipelines that need multi-source data (no longer used)
-MULTI_SOURCE_PIPELINES: list[str] = [
-    # "10_complete_all_features.json",  # Simplified to work with single source
 ]
 
 # ============================================================================
@@ -140,15 +134,6 @@ def simplify_for_quick_run(pipeline: list[Any]) -> list[Any]:
         simplified.append(step)
     return simplified
 
-def get_dataset_for_pipeline(pipeline_name: str, examples_dir: Path) -> str:
-    """Get appropriate dataset for a pipeline."""
-    if pipeline_name in MULTI_SOURCE_PIPELINES:
-        # Use multi-source dataset if available
-        multi_path = examples_dir / "sample_data" / "multi.yaml"
-        if multi_path.exists():
-            return "sample_data/multi.yaml"
-    return DEFAULT_DATASET
-
 # ============================================================================
 # Test Runner
 # ============================================================================
@@ -163,8 +148,6 @@ class PipelineTestResult:
         self.num_predictions = 0
         self.num_models = 0
         self.duration: float = 0.0
-        self.warnings: list[str] = []
-        self.dummy_controller_triggered = False
 
     def __str__(self) -> str:
         status = "✓" if self.success else "✗"
@@ -198,20 +181,16 @@ def run_pipeline_test(
         if quick:
             pipeline_steps = simplify_for_quick_run(pipeline_steps)
 
-        # Get appropriate dataset
-        dataset_path = get_dataset_for_pipeline(pipeline_file.name, examples_dir)
-
         # Change to examples directory for relative paths
         original_dir = os.getcwd()
         os.chdir(examples_dir)
 
         try:
-            dataset_config = DatasetConfigs(dataset_path)
+            dataset_config = DatasetConfigs(DEFAULT_DATASET)
             run_result = run(
                 pipeline_steps,
                 dataset_config,
                 name=f"Test_{pipeline_name}",
-                engine="dag-ml",
                 workspace_path="workspace/pipeline_samples_test",
                 save_artifacts=False,
                 save_charts=False,
@@ -330,13 +309,6 @@ def print_summary(results: list[PipelineTestResult], passed: int, failed: int):
         for r in results:
             if not r.success:
                 print(f"    ✗ {r.name}: {r.error}")
-
-    # Check for DummyController warnings
-    dummy_warnings = [r for r in results if r.dummy_controller_triggered]
-    if dummy_warnings:
-        print("\n  ⚠ DummyController Warnings:")
-        for r in dummy_warnings:
-            print(f"    - {r.name}")
 
     print()
 

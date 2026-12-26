@@ -18,7 +18,7 @@ Prerequisites
 
 Next Steps
 ----------
-See D02_generator_advanced for constraints and presets.
+See R02_generator_reference for constraints and presets.
 
 Duration: ~5 minutes
 Difficulty: ★★★☆☆
@@ -30,6 +30,10 @@ import json
 from typing import Any
 
 from n4m import roles
+from nirs4all_core.generator import (
+    count_combinations,
+    expand_spec,
+)
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
@@ -38,11 +42,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.pipeline.config.generator import (
-    count_combinations,
-    expand_spec,
-    is_generator_node,
-)
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D01 Generator Syntax Example')
@@ -304,7 +303,6 @@ pipeline = [
 ]
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline,
     dataset="sample_data/regression.yaml",
     name="GeneratorDemo",
@@ -314,32 +312,6 @@ result = nirs4all.run(
 )
 
 print(f"\nTotal predictions: {result.num_predictions}")
-
-# =============================================================================
-# Section 11: Utility Function - is_generator_node
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 11: Utility - is_generator_node")
-print("-" * 60)
-
-print("""
-is_generator_node() detects if a dict contains generator syntax:
-""")
-
-test_cases: list[dict[str, Any]] = [
-    {"_or_": ["A", "B"]},
-    {"_range_": [1, 10]},
-    {"_log_range_": [0.01, 1, 5]},
-    {"_grid_": {"x": [1, 2]}},
-    {"_zip_": {"x": [1], "y": [2]}},
-    {"class": "PCA"},  # Not a generator
-    {"n_components": 10},  # Not a generator
-]
-
-for tc in test_cases:
-    first_key = list(tc.keys())[0]
-    is_gen = is_generator_node(tc)
-    print(f"  {first_key:15} -> is_generator_node: {is_gen}")
 
 # =============================================================================
 # Summary
@@ -361,7 +333,6 @@ What we learned:
 Key functions:
 - expand_spec(spec) - Expand generator to list of configs
 - count_combinations(spec) - Count without generating
-- is_generator_node(node) - Check if node is a generator
 
 Key formulas:
 - _or_: n variants for n options
@@ -369,7 +340,7 @@ Key formulas:
 - arrange(n,k): P(n,k) = n!/(n-k)! permutations
 - Multiple generators: multiply counts
 
-Next: D02_generator_advanced.py - Constraints, presets, and advanced patterns
+Next: D04_nested_generators.py - Generators inside generators
 """)
 
 if args.show:

@@ -27,7 +27,7 @@ Prerequisites
 
 Next Steps
 ----------
-See D07_value_mapping for user-friendly value mapping syntax.
+See 05_advanced_features/D01_metadata_branching for branches by metadata.
 
 Duration: ~8 minutes
 Difficulty: ★★★★☆
@@ -43,6 +43,9 @@ from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
+
+# NIRS4All imports
+import nirs4all
 
 # NIRS4All imports
 
@@ -84,20 +87,20 @@ print("-" * 60)
 print("""
 Branch samples based on a prior tag:
 
-    {"tag": roles.YOutlierFilter()}  # Creates tag "YOutlierFilter"
-    {"branch": {"by_tag": "YOutlierFilter", "steps": [SNV()]}}
+    {"tag": {"odd_target": roles.YOutlierFilter()}}  # Just before the branch
+    {"branch": {"by_tag": "odd_target", "steps": [SNV()]}}
     {"merge": "concat"}
 
 Use a common transform for both groups. Prediction rows have no Y value.
 """)
 
 pipeline_by_tag = [
-    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Group by the training tag and keep the inference path shared.
+    {"tag": {"odd_target": roles.YOutlierFilter(method="iqr", threshold=1.5)}},
     {"branch": {
-        "by_tag": "YOutlierFilter",
+        "by_tag": "odd_target",
         "steps": [roles.SNV()],
     }},
     {"merge": "concat"},  # Reassemble in original order
@@ -111,6 +114,8 @@ print("""Pipeline structure:
   3. Concat merge: reassemble
   4. Single PLS model on all samples
 """)
+result_by_tag = nirs4all.run(pipeline_by_tag, "sample_data/regression.yaml", verbose=0)
+print(f"RMSECV: {result_by_tag.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 2: by_metadata Branching
@@ -385,7 +390,7 @@ Key difference from duplication:
   Duplication: Same samples → different preprocessing → compare results
   Separation:  Different samples → parallel processing → reassemble
 
-Next: D07_value_mapping.py - User-friendly value mapping syntax
+Next: 05_advanced_features/D01_metadata_branching.py - Branches by metadata
 """)
 
 if args.show:

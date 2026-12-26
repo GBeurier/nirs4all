@@ -6,14 +6,11 @@
 # - PLS Regression model
 #
 # Usage:
-#   from nirs4all.pipeline import PipelineConfigs
-#   config = PipelineConfigs("examples/configs/pipelines/simple_pls.yaml", name="simple_pls")
+#   nirs4all.run("examples/configs/pipelines/simple_pls.yaml", dataset)
 
 pipeline:
   # Step 1: Feature scaling
   - class: sklearn.preprocessing.MinMaxScaler
-    params:
-      feature_range: [0, 1]
 
   # Step 2: Cross-validation splitter
   - class: sklearn.model_selection.ShuffleSplit

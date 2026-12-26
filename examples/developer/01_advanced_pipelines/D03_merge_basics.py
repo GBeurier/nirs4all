@@ -108,7 +108,6 @@ pipeline_feature_merge = [
 ]
 
 result_feature = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_feature_merge,
     dataset="sample_data/regression.yaml",
     name="FeatureMerge",
@@ -156,7 +155,6 @@ pipeline_prediction_merge = [
 ]
 
 result_prediction = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_prediction_merge,
     dataset="sample_data/regression.yaml",
     name="PredictionMerge",
@@ -196,7 +194,6 @@ pipeline_mixed_merge = [
 ]
 
 result_mixed = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_mixed_merge,
     dataset="sample_data/regression.yaml",
     name="MixedMerge",
@@ -228,7 +225,6 @@ pipeline_selection = [
 ]
 
 result_selection = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_selection,
     dataset="sample_data/regression.yaml",
     name="BranchSelection",
@@ -261,7 +257,6 @@ pipeline_aggregation = [
 ]
 
 result_aggregation = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_aggregation,
     dataset="sample_data/regression.yaml",
     name="FeatureAggregation",
@@ -295,7 +290,6 @@ pipeline_nested = [
 ]
 
 result_nested = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_nested,
     dataset="sample_data/regression.yaml",
     name="NestedBranching",
@@ -330,7 +324,6 @@ pipeline_with_original = [
 ]
 
 result_with_original = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_with_original,
     dataset="sample_data/regression.yaml",
     name="MergeWithOriginal",

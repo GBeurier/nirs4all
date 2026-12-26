@@ -84,7 +84,6 @@ Good for exploring different preprocessing approaches.
 
 
 result_extend = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Add SNV, FirstDerivative as independent alternatives
         {"feature_augmentation": [roles.SNV, FirstDerivative], "action": "extend"},
@@ -103,8 +102,8 @@ print(f"Best Score (RMSE): {result_extend.best_score:.4f}")
 
 # Show top results with display_metrics
 print("\nTop preprocessing variants:")
-for pred in result_extend.top(3, display_partition="val", display_metrics=['rmse']):
-    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred.get('rmse', 0):.4f}")
+for pred in result_extend.top(3):
+    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 3: ADD Mode - Chain While Keeping Originals
@@ -120,7 +119,6 @@ Good for ablation studies where you need baselines for comparison.
 
 
 result_add = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Base preprocessing
         roles.SNV(),
@@ -140,8 +138,8 @@ result_add = nirs4all.run(
 print(f"\nPrediction rows: {result_add.num_predictions}")
 print("Variants include: SNV alone, SNV + FirstDerivative")
 
-for pred in result_add.top(5, display_partition="val", display_metrics=['rmse']):
-    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred.get('rmse', 0):.4f}")
+for pred in result_add.top(5):
+    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 4: REPLACE Mode - Pure Chaining
@@ -157,7 +155,6 @@ Good for multi-stage preprocessing pipelines without intermediate bloat.
 
 
 result_replace = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Stage 1: Smoothing (extend to explore options)
         {"feature_augmentation": [Gaussian(sigma=2), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=0, mode="interp")], "action": "extend"},
@@ -180,8 +177,8 @@ result_replace = nirs4all.run(
 print(f"\nPrediction rows: {result_replace.num_predictions}")
 print("Both variants end with: _FirstDerivative_SNV")
 
-for pred in result_replace.top(5, display_partition="val", display_metrics=['rmse']):
-    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred.get('rmse', 0):.4f}")
+for pred in result_replace.top(5):
+    print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 5: Comprehensive Preprocessing Search
@@ -196,7 +193,6 @@ Combine extend and add to explore a large preprocessing space efficiently.
 
 
 result_search = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Stage 1: Scatter correction options (extend)
         {"feature_augmentation": [
@@ -225,8 +221,8 @@ print(f"Best Score (RMSE): {result_search.best_score:.4f}")
 
 # Show all results ranked
 print("\nAll preprocessing variants (ranked by RMSE):")
-for i, pred in enumerate(result_search.top(20, display_partition="val", display_metrics=['rmse']), 1):
-    print(f"   {i}. {pred.get('preprocessings', 'N/A')}: RMSE={pred.get('rmse', 0):.4f}")
+for i, pred in enumerate(result_search.top(20), 1):
+    print(f"   {i}. {pred.get('preprocessings', 'N/A')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 5b: Best Preprocessing Chain Analysis
@@ -257,7 +253,7 @@ print(f"   • Val:   {best.get('val_score', float('nan')):.6f}")
 print(f"   • Test:  {best.get('test_score', float('nan')):.6f}")
 
 # Get additional metrics using display_metrics
-top_with_metrics = result_search.top(n=1, display_partition="val", display_metrics=['rmse', 'r2', 'mae'])
+top_with_metrics = result_search.top(n=1)
 if top_with_metrics:
     best_with_metrics = top_with_metrics[0]
     print("\n   Additional metrics:")
@@ -273,7 +269,7 @@ print(f"   • Task type: {best.get('task_type', 'N/A')}")
 
 # Compare top 3 preprocessing chains
 print("\n🔍 Top 3 Preprocessing Chains Comparison:")
-for i, pred in enumerate(result_search.top(n=3, display_partition="val", display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_search.top(n=3), 1):
     preproc = pred.get('preprocessings', 'N/A')
     rmse = pred.get('rmse', float('nan'))
     r2 = pred.get('r2', float('nan'))
@@ -296,19 +292,19 @@ transforms = [FirstDerivative, SecondDerivative]
 
 # REPLACE: Chain, discard original
 
-res_ext = nirs4all.run(engine="dag-ml", pipeline=[
+res_ext = nirs4all.run(pipeline=[
     MinMaxScaler(),
     {"feature_augmentation": transforms, "action": "extend"},
     ShuffleSplit(n_splits=1),
     {"model": PLSRegression(n_components=5)},
 ], dataset="sample_data/regression.yaml", name="ext", verbose=0)
-res_add = nirs4all.run(engine="dag-ml", pipeline=[
+res_add = nirs4all.run(pipeline=[
     MinMaxScaler(),
     {"feature_augmentation": transforms, "action": "add"},
     ShuffleSplit(n_splits=1),
     {"model": PLSRegression(n_components=5)},
 ], dataset="sample_data/regression.yaml", name="add", verbose=0)
-res_rep = nirs4all.run(engine="dag-ml", pipeline=[
+res_rep = nirs4all.run(pipeline=[
     MinMaxScaler(),
     {"feature_augmentation": transforms, "action": "replace"},
     ShuffleSplit(n_splits=1),
@@ -357,8 +353,8 @@ Accessing Best Preprocessing Chain:
   print(f"RMSE: {best.get('test_score')}")
 
   # Get top N with specific metrics
-  for pred in result.top(n=5, display_partition="val", display_metrics=['rmse', 'r2']):
-      print(f"{pred['preprocessings']}: RMSE={pred['rmse']:.4f}")
+  for pred in result.top(n=5):
+      print(f"{pred['preprocessings']}: RMSE={pred['scores']['val']['rmse']:.4f}")
 
 Prediction Entry Fields:
   pred['preprocessings']  # Full preprocessing chain string
@@ -366,7 +362,7 @@ Prediction Entry Fields:
   pred['train_score']     # Training score (primary metric)
   pred['val_score']       # Validation score
   pred['test_score']      # Test score
-  pred['rmse'], pred['r2'] # When using display_metrics
+  pred['scores']['val']['rmse'], pred['scores']['val']['r2'] # When using display_metrics
 
 Next: U03_sample_augmentation.py - Data augmentation techniques
 """)

@@ -39,8 +39,6 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.operators.filters.native import NativeRoleFilter
-
 # =============================================================================
 # SECTION 1: Basic Step Formats
 # =============================================================================
@@ -58,27 +56,20 @@ step_class = MinMaxScaler  # Will become MinMaxScaler()
 # Pre-configured with specific parameters.
 step_instance = MinMaxScaler(feature_range=(0.1, 0.8))
 
-# Format 3: String - Controller name or saved file
-# ------------------------------------------------
-# Special strings trigger specific controllers or load saved objects.
-step_string_controller = "chart_2d"           # Triggers a controller by name
-step_string_file_pkl = "my_transformer.pkl"   # Load saved sklearn transformer
-step_string_file_h5 = "my_model.h5"           # Load saved TensorFlow model
+# Format 3: String - Word of the language or class name
+# ----------------------------------------------------
+# A string is a word of the recipe language or the name of a class.
+step_string_controller = "chart_2d"           # A chart of the dataset
 step_string_class_path = "sklearn.linear_model.Ridge"  # Full class path
 
 # Format 4: Dictionary - Explicit configuration
 # ---------------------------------------------
 # Most flexible format, supports all options.
 step_dict_class_path = {
-    "class": "sklearn.preprocessing.MinMaxScaler",
+    "class": "sklearn.preprocessing.RobustScaler",
     "params": {
-        "feature_range": (0, 1)
+        "with_centering": False
     }
-}
-
-step_dict_custom_code = {
-    "source_file": "my_custom_module.py",
-    "class": "MyCustomTransformer"
 }
 
 # =============================================================================
@@ -168,7 +159,8 @@ step_concat_transform = {
 step_tag_simple = {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)}
 
 # Creates a tag column (e.g., "YOutlierFilter") in predictions
-step_tag_named = {"tag": NativeRoleFilter(roles.YOutlierFilter(method="zscore"), tag_name="zscore_outlier")}
+# A name, for the branch `by_tag` that comes just after
+step_tag_named = {"tag": {"odd_target": roles.YOutlierFilter(method="zscore")}}
 
 # 3.2 exclude - Remove samples from training
 # ------------------------------------------
@@ -232,10 +224,10 @@ step_branch_by_metadata = {
     }
 }
 
-# by_tag: Branch by tag values (from prior tag/exclude step)
+# by_tag: Branch by the values of the named tag of the step just before
 step_branch_by_tag = {
     "branch": {
-        "by_tag": "YOutlierFilter",
+        "by_tag": "odd_target",
         # Future rows have no target. Both groups use the same transform.
         "steps": [roles.SNV()],
     }
@@ -255,8 +247,8 @@ step_branch_by_source = {
     "branch": {
         "by_source": True,
         "steps": {
-            "NIR": [roles.SNV(), FirstDerivative()],
-            "markers": [StandardScaler()],
+            "source_0": [roles.SNV(), FirstDerivative()],  # The sources of files have these names
+            "source_1": [StandardScaler()],
         }
     }
 }
@@ -277,7 +269,6 @@ step_merge_selective = {
             {"branch": 1, "select": {"top_k": 2}, "metric": "r2"},
         ],
         "features": [0],  # Also include features from branch 0
-        "output_as": "features",  # "features" | "sources" | "dict"
     }
 }
 
@@ -286,7 +277,6 @@ step_merge_concat = {"merge": "concat"}  # Reassemble samples in original order
 
 # For by_source branches (source merge):
 step_merge_sources = {"merge": {"sources": "concat"}}  # Concatenate source features
-step_merge_sources_stack = {"merge": {"sources": "stack"}}  # 3D stacking for CNNs
 
 # =============================================================================
 # SECTION 5: Cross-Validation Splitters
@@ -332,7 +322,6 @@ model_finetune = {
     "finetune_params": {
         "n_trials": 20,
         "verbose": 2,
-        "approach": "single",           # "single" | "grouped" | "individual"
         "eval_mode": "mean",            # "mean" | "best" | "robust_best"
         "sampler": "grid",              # "auto" | "grid" | "tpe" | "random" | "cmaes"
         "seed": 42,                     # Reproducible optimization
@@ -375,11 +364,6 @@ if _HAS_TENSORFLOW:
             "verbose": 0
         }
     }
-
-# 5.5 Load saved model
-model_saved_pkl = "my_model.pkl"               # Pickle format
-model_saved_h5 = "my_tf_model.h5"              # TensorFlow/Keras format
-model_saved_pt = "my_pytorch_model.pt"         # PyTorch format
 
 # =============================================================================
 # SECTION 7: Generator Syntax (Overview)
@@ -507,7 +491,6 @@ STEP FORMATS:
   Instance            MinMaxScaler(feature_range=(0, 1))
   String              "sklearn.preprocessing.MinMaxScaler"
   Dict (class path)   {"class": "...", "params": {...}}
-  Dict (file)         {"source_file": "...", "class": "..."}
 
 STEP KEYWORDS:
   preprocessing       {"preprocessing": transformer}
@@ -547,7 +530,6 @@ MODELS:
   Basic               {"model": estimator}
   Named               {"name": "...", "model": estimator}
   Finetuned           {"model": ..., "finetune_params": {...}}
-  Saved               "path/to/model.pkl"
 
 For runnable examples, see:
   - R02_generator_reference.py  (generator syntax)

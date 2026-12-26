@@ -25,7 +25,7 @@ Prerequisites
 
 Next Steps
 ----------
-After this example, see :ref:`D02_branching_advanced` for statistics and HTML reports.
+After this example, see :ref:`D03_merge_basics` to join the branches.
 See :ref:`D06_separation_branches` for full separation branch documentation.
 
 Duration: ~5 minutes
@@ -45,7 +45,13 @@ from sklearn.preprocessing import StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
+
+
+def branch_names(result):
+    """The names of the branches of a run."""
+    return sorted({row["branch_name"] for row in result.filter() if row.get("branch_name")})
+
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D01 Branching Basics Example')
@@ -91,7 +97,6 @@ print("  2. Branch: [SNV | MSC | FirstDerivative]")
 print("  3. PLSRegression (runs 3 times, once per branch)")
 
 result_basic = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_basic,
     dataset="sample_data/regression.yaml",
     name="BasicBranching",
@@ -101,7 +106,7 @@ result_basic = nirs4all.run(
 )
 
 print(f"\nTotal predictions: {result_basic.num_predictions}")
-branches = result_basic.predictions.get_unique_values('branch_name')
+branches = branch_names(result_basic)
 print(f"Branches: {branches}")
 
 # =============================================================================
@@ -127,7 +132,6 @@ pipeline_named = [
 ]
 
 result_named = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_named,
     dataset="sample_data/regression.yaml",
     name="NamedBranches",
@@ -136,7 +140,7 @@ result_named = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nBranch names: {result_named.predictions.get_unique_values('branch_name')}")
+print(f"\nBranch names: {branch_names(result_named)}")
 
 # =============================================================================
 # Section 3: Generator-Based Branching
@@ -157,7 +161,6 @@ pipeline_generator = [
 ]
 
 result_generator = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_generator,
     dataset="sample_data/regression.yaml",
     name="GeneratorBranches",
@@ -202,7 +205,6 @@ pipeline_multistep = [
 ]
 
 result_multistep = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_multistep,
     dataset="sample_data/regression.yaml",
     name="MultiStepBranches",
@@ -211,7 +213,7 @@ result_multistep = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nMulti-step branches: {result_multistep.predictions.get_unique_values('branch_name')}")
+print(f"\nMulti-step branches: {branch_names(result_multistep)}")
 
 # =============================================================================
 # Section 5: In-Branch Model Training
@@ -236,7 +238,6 @@ pipeline_in_branch = [
 ]
 
 result_in_branch = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_in_branch,
     dataset="sample_data/regression.yaml",
     name="InBranchModels",
@@ -246,7 +247,7 @@ result_in_branch = nirs4all.run(
 )
 
 print(f"\nIn-branch model predictions: {result_in_branch.num_predictions}")
-print(f"Branches: {result_in_branch.predictions.get_unique_values('branch_name')}")
+print(f"Branches: {branch_names(result_in_branch)}")
 
 # =============================================================================
 # Section 6: Introduction to Separation Branches
@@ -298,48 +299,16 @@ print("Example 7: Branch Comparison Visualization")
 print("-" * 60)
 
 print("""
-PredictionAnalyzer provides methods for comparing branch performance:
-- branch_summary(): Statistics table
-- plot_branch_comparison(): Bar chart with CI
-- plot_branch_boxplot(): Score distributions
-
-A heatmap compares the branches fold by fold: chart("score_heatmap", result, x="steps", y="fold")
+Each row of a result names its branch, and a heatmap compares the branches fold by fold:
+chart("score_heatmap", result, x="steps", y="fold")
 """)
 
-# Create analyzer for the last run's predictions
-analyzer = PredictionAnalyzer(result_in_branch.predictions, output_dir="charts")
+print("\nBest validation score of each branch:")
+for row in result_in_branch.top(20):
+    print(f"  {row['branch_name']}: {row['model_name']} {row['val_score']:.4f}")
 
-# Get branch summary statistics
-print("\n📊 Branch Summary:")
-summary = analyzer.branch_summary(metrics=['rmse', 'r2'])
-if hasattr(summary, 'to_string'):
-    print(summary.to_string(index=False))
-else:
-    print(summary)
-
-# Get list of branches
-print(f"\nAvailable branches: {analyzer.get_branches()}")
-
-# Create visualizations if requested
 if args.plots or args.show:
-    # Bar chart comparing branches with confidence intervals
-    fig_comparison = analyzer.plot_branch_comparison(
-        display_metric='rmse',
-        display_partition='test',
-        show_ci=True,
-        ci_level=0.95
-    )
-    print("Created branch comparison bar chart")
-
-    # Boxplot showing distribution across branches
-    fig_boxplot = analyzer.plot_branch_boxplot(
-        display_metric='rmse',
-        display_partition='test'
-    )
-    print("Created branch boxplot")
-
-    # Heatmap of branch performance across folds
-    heatmap = chart("score_heatmap", result_in_branch, x="steps", y="fold", scope="cv", partition="test")
+    heatmap = chart("score_heatmap", result_in_branch, x="steps", y="fold", scope="cv", partition="val")
     heatmap.save("charts/branch_heatmap.svg")
     if args.show:
         heatmap.figure()
@@ -373,8 +342,7 @@ Key benefits:
 - Shared splits across all branches
 - Easy comparison with visualization tools
 
-Next: D02_branching_advanced.py - BranchAnalyzer and statistical comparison
-      D06_separation_branches.py - Full separation branch documentation
+Next: D06_separation_branches.py - Full separation branch documentation
 """)
 
 if args.show:

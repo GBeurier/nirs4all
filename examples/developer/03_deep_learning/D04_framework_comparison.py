@@ -37,7 +37,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.utils.backend import JAX_AVAILABLE, TF_AVAILABLE, TORCH_AVAILABLE
+from nirs4all.utils.backend import is_available
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D04 Framework Comparison Example')
@@ -69,7 +69,7 @@ print("\n" + "-" * 60)
 print("Framework Availability Check")
 print("-" * 60)
 
-if TORCH_AVAILABLE:
+if is_available("torch"):
     import torch
     # CUDA-enabled PyTorch imports Triton lazily when the first optimizer is
     # created.  Load it before TensorFlow initializes its native runtime: some
@@ -80,13 +80,13 @@ if TORCH_AVAILABLE:
 else:
     print("✗ PyTorch not available")
 
-if TF_AVAILABLE:
+if is_available("tensorflow"):
     import tensorflow as tf
     print(f"✓ TensorFlow {tf.__version__}")
 else:
     print("✗ TensorFlow not available")
 
-if JAX_AVAILABLE:
+if is_available("jax"):
     import jax
     print(f"✓ JAX {jax.__version__}")
 else:
@@ -116,7 +116,6 @@ timings = {}
 print("\n📊 Running PLS baseline...")
 t0 = time.time()
 result_pls = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
@@ -139,13 +138,12 @@ print("\n" + "-" * 60)
 print("Example 2: TensorFlow nicon")
 print("-" * 60)
 
-if TF_AVAILABLE:
+if is_available("tensorflow"):
     from nirs4all.operators.models.tensorflow.nicon import nicon as nicon_tf
 
     print("Running TensorFlow nicon...")
     t0 = time.time()
     result_tf = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
@@ -173,13 +171,12 @@ print("\n" + "-" * 60)
 print("Example 3: PyTorch nicon")
 print("-" * 60)
 
-if TORCH_AVAILABLE:
+if is_available("torch"):
     from nirs4all.operators.models.pytorch.nicon import nicon as nicon_pt
 
     print("Running PyTorch nicon...")
     t0 = time.time()
     result_pt = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
@@ -207,13 +204,12 @@ print("\n" + "-" * 60)
 print("Example 4: JAX nicon")
 print("-" * 60)
 
-if JAX_AVAILABLE:
+if is_available("jax"):
     from nirs4all.operators.models.jax.nicon import nicon as nicon_jax
 
     print("Running JAX nicon...")
     t0 = time.time()
     result_jax = nirs4all.run(
-        engine="dag-ml",
         pipeline=[
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),

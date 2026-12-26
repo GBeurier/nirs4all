@@ -102,11 +102,7 @@ Each original sample generates 'count' augmented samples.
 
 
 result_basic = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
-        # Show original data
-        "fold_chart",
-    
         # Augment: each sample generates 2 augmented versions
         {"sample_augmentation": {
             "transformers": [
@@ -117,9 +113,6 @@ result_basic = nirs4all.run(
             "selection": "random",
             "random_state": 42,
         }},
-    
-        # Show augmented data
-        "fold_chart",
     
         # Simple model
         ShuffleSplit(n_splits=2, random_state=42),
@@ -135,56 +128,10 @@ result_basic = nirs4all.run(
 print(f"\nResult with augmentation: RMSE = {result_basic.best_rmse:.4f}")
 
 # =============================================================================
-# Section 3: Visualizing Augmentation Effects
+# Section 3: Balanced Augmentation for Classification
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 3: Visualizing Augmentation Effects")
-print("-" * 60)
-
-print("""
-Use special chart keywords to visualize augmentation:
-  augment_chart - Overlay original vs augmented
-  augment_details_chart - Show each transformer separately
-""")
-
-
-result_visual = nirs4all.run(
-    engine="dag-ml",
-    pipeline=[
-        {"sample_augmentation": {
-            "transformers": [
-                roles.RotateTranslate(p_range=2, y_factor=3),
-                roles.GaussianNoise(sigma=0.01),
-                roles.WavelengthShift(),
-            ],
-            "count": 2,
-            "selection": "random",
-            "random_state": 42,
-        }},
-    
-        # Overlay: original (blue) vs augmented (orange)
-        "augment_chart",
-    
-        # Details: each transformer shown separately
-        "augment_details_chart",
-    
-        ShuffleSplit(n_splits=1),
-        {"model": PLSRegression(n_components=5)},
-    ],
-    dataset=regression_data,
-    name="VisualAug",
-    verbose=0,
-    save_charts=args.plots or args.show,
-    plots_visible=args.show
-)
-
-print("Charts saved with --plots and shown with --show")
-
-# =============================================================================
-# Section 4: Balanced Augmentation for Classification
-# =============================================================================
-print("\n" + "-" * 60)
-print("Section 4: Balanced Augmentation for Classification")
+print("Section 3: Balanced Augmentation for Classification")
 print("-" * 60)
 
 print("""
@@ -197,10 +144,7 @@ split_step = {"split": GroupKFold(n_splits=2), "group": "Sample_ID"}
 
 
 result_balanced = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
-        "fold_chart",
-    
         # Balanced augmentation: augment to match majority class
         {"sample_augmentation": {
             "transformers": [roles.RotateTranslate(p_range=2, y_factor=3)],
@@ -210,8 +154,7 @@ result_balanced = nirs4all.run(
             "random_state": 42,
         }},
     
-        "fold_chart",
-        split_step,
+    split_step,
         {"model": RandomForestClassifier(n_estimators=5, random_state=42)},
     ],
     dataset="sample_data/classification",
@@ -222,10 +165,10 @@ result_balanced = nirs4all.run(
 )
 
 # =============================================================================
-# Section 5: Balanced Augmentation with Limits
+# Section 4: Balanced Augmentation with Limits
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 5: Balanced Augmentation with Limits")
+print("Section 4: Balanced Augmentation with Limits")
 print("-" * 60)
 
 print("""
@@ -238,7 +181,6 @@ Control augmentation intensity with:
 # Option 1: Fixed target size
 
 result_fixed = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
             "transformers": [roles.RotateTranslate()],
@@ -258,7 +200,6 @@ print(f"   target_size=30 CV balanced accuracy {result_fixed.cv_best_score:.1%}"
 # Option 2: Max factor
 
 result_maxfactor = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
             "transformers": [roles.RotateTranslate()],
@@ -276,10 +217,10 @@ result_maxfactor = nirs4all.run(
 print(f"   max_factor=2.0 CV balanced accuracy {result_maxfactor.cv_best_score:.1%}")
 
 # =============================================================================
-# Section 6: Regression Balancing with Binning
+# Section 5: Regression Balancing with Binning
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 6: Regression Balancing with Binning")
+print("Section 5: Regression Balancing with Binning")
 print("-" * 60)
 
 print("""
@@ -290,10 +231,7 @@ For regression, use bins to create pseudo-classes for balancing.
 
 
 result_reg_balanced = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
-        "fold_chart",
-    
         {"sample_augmentation": {
             "transformers": [
                 roles.RotateTranslate(p_range=2, y_factor=3),
@@ -306,8 +244,7 @@ result_reg_balanced = nirs4all.run(
             "random_state": 42,
         }},
     
-        "fold_chart",
-        ShuffleSplit(n_splits=2, random_state=42),
+    ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
     dataset=regression_data,
@@ -320,15 +257,14 @@ result_reg_balanced = nirs4all.run(
 print(f"\nBalanced regression augmentation: RMSE = {result_reg_balanced.best_rmse:.4f}")
 
 # =============================================================================
-# Section 7: Comprehensive Augmentation Example
+# Section 6: Comprehensive Augmentation Example
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 7: Comprehensive Augmentation Pipeline")
+print("Section 6: Comprehensive Augmentation Pipeline")
 print("-" * 60)
 
 
 result_comprehensive = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
             "transformers": [
@@ -352,7 +288,6 @@ result_comprehensive = nirs4all.run(
             "random_state": 42,
         }},
     
-        "augment_chart",
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
@@ -398,10 +333,6 @@ Sample Augmentation Configuration:
         "bins": 5,                    # Number of bins
         "binning_strategy": "quantile",  # or 'equal_width'
     }}
-
-Visualization Charts:
-  "augment_chart"         - Original vs augmented overlay
-  "augment_details_chart" - Each transformer shown separately
 
 Available Augmenters:
   roles.RotateTranslate, roles.GaussianNoise, roles.MultiplicativeNoise,

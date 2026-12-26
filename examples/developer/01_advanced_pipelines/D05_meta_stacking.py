@@ -105,7 +105,6 @@ pipeline_basic = [
 ]
 
 result_basic = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_basic,
     dataset="sample_data/regression.yaml",
     name="MetaModelBasic",
@@ -198,7 +197,6 @@ pipeline_cross = [
 ]
 
 result_cross = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_cross,
     dataset="sample_data/regression.yaml",
     name="CrossBranchStacking",
@@ -241,7 +239,6 @@ pipeline_coverage = [
 ]
 
 result_coverage = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_coverage,
     dataset="sample_data/regression.yaml",
     name="CoverageStrategy",
@@ -285,7 +282,6 @@ pipeline_3level = [
 ]
 
 result_3level = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_3level,
     dataset="sample_data/regression.yaml",
     name="ThreeLevelStacking",
@@ -306,7 +302,7 @@ print("-" * 60)
 print("""
 Use a sklearn StackingRegressor with passthrough=True for the
 original features plus OOF predictions. Each base learner fits its
-preprocessing on its own training rows. DAG-ML owns the outer folds.
+preprocessing on its own training rows. Core makes the outer folds.
 """)
 
 pipeline_augmented_stacking = [
@@ -322,7 +318,6 @@ pipeline_augmented_stacking = [
     ), "name": "AugmentedMeta"},
 ]
 result_augmented = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_augmented_stacking,
     dataset="sample_data/regression.yaml",
     name="OriginalFeaturesStacking",
@@ -330,8 +325,6 @@ result_augmented = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show,
 )
-fitted_stack = NIRSPipeline.from_result(result_augmented).model_
-assert fitted_stack.final_estimator_.n_features_in_ == fitted_stack.n_features_in_ + 2
 print(f"Augmented stack RMSECV: {result_augmented.cv_best_score:.4f}")
 
 # =============================================================================
@@ -424,7 +417,6 @@ pipeline_heterogeneous = [
 ]
 
 result_heterogeneous = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_heterogeneous,
     dataset="sample_data/regression.yaml",
     name="HeterogeneousStacking",

@@ -14,7 +14,7 @@ This reference covers:
 * Advanced generators: _log_range_, _grid_, _zip_, _chain_, _sample_
 * Constraints: _mutex_, _requires_, _exclude_
 * Presets: _preset_ for reusable templates
-* Utilities: expand_spec, count_combinations, export tools
+* Utilities: expand_spec, expand_spec_iter, count_combinations
 
 For pipeline syntax, see :ref:`R01_pipeline_syntax`.
 For a runnable all-keywords test, see :ref:`R03_all_keywords`.
@@ -28,26 +28,7 @@ import argparse
 import json
 
 # Generator API imports
-from nirs4all.pipeline.config.generator import (
-    batch_iter,
-    clear_presets,
-    count_combinations,
-    diff_configs,
-    # Core expansion functions
-    expand_spec,
-    # Iterator API for large spaces
-    expand_spec_iter,
-    # Detection
-    is_generator_node,
-    list_presets,
-    print_expansion_tree,
-    # Preset functions
-    register_preset,
-    resolve_presets_recursive,
-    summarize_configs,
-    # Export utilities
-    to_dataframe,
-)
+from nirs4all_core.generator import count_combinations, expand_spec, expand_spec_iter, resolve_presets
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='R02 Generator Syntax Reference')
@@ -338,26 +319,16 @@ print("4.2 Presets - Reusable templates")
 print("-" * 40)
 print()
 
-clear_presets()
-
-register_preset(
-    "spectral_transforms",
-    {"_or_": ["SNV", "MSC", "Detrend"], "pick": (1, 2)}
-)
-
-register_preset(
-    "pls_components",
-    {"_range_": [2, 15]}
-)
-
-print(f"Registered presets: {list_presets()}")
-print()
+presets = {
+    "spectral_transforms": {"_or_": ["SNV", "MSC", "Detrend"], "pick": (1, 2)},
+    "pls_components": {"_range_": [2, 15]},
+}
 
 config = {
     "transforms": {"_preset_": "spectral_transforms"},
     "n_components": {"_preset_": "pls_components"}
 }
-resolved = resolve_presets_recursive(config)
+resolved = resolve_presets(config, presets)
 print(f"Config with presets: {json.dumps(config, indent=2)}")
 print(f"Resolved: {json.dumps(resolved, indent=2, default=str)}")
 print(f"Total combinations: {count_combinations(resolved)}")
@@ -379,32 +350,6 @@ from itertools import islice
 
 first_10 = list(islice(expand_spec_iter(large_spec), 10))
 print(f"First 10 (lazy iteration): {first_10}")
-print()
-
-# Batch processing
-print("Batch processing")
-print("-" * 40)
-for i, batch in enumerate(batch_iter({"_range_": [1, 15]}, batch_size=5)):
-    print(f"Batch {i}: {batch}")
-print()
-
-# Export utilities
-print("Export utilities")
-print("-" * 40)
-configs = expand_spec({"_grid_": {"model": ["PLS", "RF"], "n": [5, 10]}})
-print(f"Configs: {configs}")
-print()
-
-summary = summarize_configs(configs)
-print(f"Summary: {summary['count']} configs")
-for key, info in summary['keys'].items():
-    print(f"  {key}: {info['unique_values']}")
-print()
-
-print("diff_configs():")
-print(f"  Config 0: {configs[0]}")
-print(f"  Config 2: {configs[2]}")
-print(f"  Diff: {diff_configs(configs[0], configs[2])}")
 print()
 
 # =============================================================================
@@ -440,14 +385,13 @@ CONSTRAINTS (Phase 4):
   _exclude_: [[A, C]]           -> Exclude specific combination
 
 PRESETS (Phase 4):
-  register_preset("name", spec) -> Define reusable template
-  _preset_: "name"              -> Reference preset
+  _preset_: "name"              -> Name of a template
+  resolve_presets(spec, presets) -> Put the templates in their places
 
 UTILITIES:
   expand_spec(spec)             -> Get all expansions
   count_combinations(spec)      -> Count without expanding
   expand_spec_iter(spec)        -> Lazy iterator
-  batch_iter(spec, batch_size)  -> Batch processing
 
 PIPELINE USAGE:
   # In feature_augmentation

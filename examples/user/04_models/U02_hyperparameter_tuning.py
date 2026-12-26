@@ -2,13 +2,13 @@
 U02 - Hyperparameter Tuning: Automated Optimization
 ====================================================
 
-Automatically tune model hyperparameters using Optuna.
+Tune the hyperparameters of a model inside each training fold.
 
 This tutorial covers:
 
 * finetune_params for automated tuning
 * Search methods: grid, random, tpe, auto
-* Tuning approaches: single, grouped, individual
+* Where the search runs
 * Combining tuning with preprocessing search
 
 Prerequisites
@@ -38,7 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization import PredictionAnalyzer, chart
+from nirs4all.visualization import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Hyperparameter Tuning Example')
@@ -56,14 +56,14 @@ print("=" * 60)
 print("""
 Hyperparameter tuning finds optimal model settings automatically.
 
-nirs4all uses Optuna for efficient hyperparameter optimization:
+Add finetune_params to a model:
 
   📊 SEARCH METHODS (sampler)
      grid      - Exhaustive grid search
      random    - Random sampling
      tpe       - Tree-Parzen Estimator (Bayesian)
      cmaes     - CMA-ES (good for continuous params)
-     binary    - Binary search (for unimodal integers like PLS n_components)
+     ternary   - Ternary search (one integer with one optimum, like PLS n_components)
      auto      - Automatic selection based on search space
 
   📈 TUNING APPROACHES
@@ -98,7 +98,6 @@ Good for small parameter spaces.
 
 
 result_grid = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
         MinMaxScaler(),
@@ -112,7 +111,6 @@ result_grid = nirs4all.run(
                 "n_trials": 2,              # Number of trials
                 "sampler": "grid",            # Grid search
                 "verbose": 1,                # 0=silent, 1=basic, 2=detailed
-                "approach": "single",        # Global search
                 "model_params": {
                     "n_components": ('int', 1, 10),  # Search 1-10 components
                 },
@@ -126,8 +124,8 @@ result_grid = nirs4all.run(
 
 print(f"\nBest RMSE: {result_grid.best_score:.4f}")
 print("Top configurations:")
-for pred in result_grid.top(3, display_partition="val", display_metrics=['rmse', 'r2']):
-    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred.get('rmse', 0):.4f}")
+for pred in result_grid.top(3):
+    print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 3: Bayesian Optimization (TPE)
@@ -143,7 +141,6 @@ More efficient than grid search for larger spaces.
 
 
 result_tpe = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Both transforms are row-wise and learn no population statistics.
         SNV(),
@@ -158,7 +155,6 @@ result_tpe = nirs4all.run(
                 "n_trials": 2,              # Number of trials
                 "sampler": "tpe",             # Bayesian optimization
                 "verbose": 1,
-                "approach": "single",
                 "model_params": {
                     "n_estimators": [2, 5],           # Categorical (reduced)
                     "max_depth": ('int', 3, 6),          # Integer range
@@ -192,7 +188,6 @@ exploration probability:
 from sklearn.linear_model import Ridge
 
 result_log = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
     
@@ -205,7 +200,6 @@ result_log = nirs4all.run(
                 "n_trials": 2,
                 "sampler": "tpe",
                 "verbose": 1,
-                "approach": "single",
                 "model_params": {
                     # Log-uniform: good for regularization spanning 1e-4 to 1e+2
                     "alpha": ('float_log', 1e-4, 1e2),
@@ -243,7 +237,6 @@ Seed ensures reproducible optimization results.
 
 
 result_pruning = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
     
@@ -258,7 +251,6 @@ result_pruning = nirs4all.run(
                 "pruner": "median",     # Prune unpromising trials
                 "seed": 42,             # Reproducible results
                 "verbose": 1,
-                "approach": "grouped",
                 "model_params": {
                     "n_components": ('int', 1, 15),
                 },
@@ -293,7 +285,6 @@ accuracy (classification). Use 'metric' and 'direction' to customize:
 
 
 result_metric = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         roles.SNV(),
     
@@ -307,7 +298,6 @@ result_metric = nirs4all.run(
                 "sampler": "tpe",
                 "seed": 42,
                 "verbose": 1,
-                "approach": "single",
                 "metric": "r2",              # Optimize for R2 instead of MSE
                 # direction auto-inferred as "maximize" for r2
                 "model_params": {
@@ -324,24 +314,22 @@ result_metric = nirs4all.run(
 print(f"\nBest R2-optimized score: {result_metric.best_score:.4f}")
 
 # =============================================================================
-# Section 6: Tuning Approaches
+# Section 6: Ranking a Trial
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 6: Tuning Approaches")
+print("Section 6: Ranking a Trial")
 print("-" * 60)
 
 print("""
-Different approaches for multi-preprocessing scenarios:
+Each fold has its own search, on its training rows. eval_mode ranks a trial:
 
-  single     - One global search (fastest)
-  grouped    - Search per preprocessing (balanced)
-  individual - Search per fold (most thorough)
+  mean - by the mean of its fold scores (the default)
+  best - by its best single fold
 """)
 
 # Generate preprocessing variants
 
-result_grouped = nirs4all.run(
-    engine="dag-ml",
+result_grid_mean = nirs4all.run(
     pipeline=[
         {"feature_augmentation": [
             roles.SNV,
@@ -352,12 +340,11 @@ result_grouped = nirs4all.run(
     
         {
             "model": PLSRegression(),
-            "name": "PLS-Grouped",
+            "name": "PLS-Grid",
             "finetune_params": {
                 "n_trials": 2,
                 "sampler": "grid",
                 "verbose": 1,
-                "approach": "grouped",       # Search per preprocessing
                 "eval_mode": "mean",         # Rank a trial by the mean of its fold scores
                 "model_params": {
                     "n_components": ('int', 2, 8),
@@ -366,12 +353,11 @@ result_grouped = nirs4all.run(
         },
     ],
     dataset="sample_data/regression.yaml",
-    name="Grouped",
+    name="RankTrials",
     verbose=1
 )
 
-print(f"\nGrouped search - Best RMSE: {result_grouped.best_score:.4f}")
-print("Each preprocessing gets its own optimal n_components!")
+print(f"\nGrid search - Best RMSE: {result_grid_mean.best_score:.4f}")
 
 # =============================================================================
 # Section 7: Combined Preprocessing + Model Tuning
@@ -387,7 +373,6 @@ to find the best preprocessing + hyperparameters together.
 
 
 result_combined = nirs4all.run(
-    engine="dag-ml",
     pipeline=[
         # Explore preprocessing
         {"feature_augmentation": [
@@ -406,7 +391,6 @@ result_combined = nirs4all.run(
                 "n_trials": 2,
                 "sampler": "tpe",
                 "verbose": 1,
-                "approach": "single",
                 "model_params": {
                     "n_components": ('int', 1, 10),
                 },
@@ -423,10 +407,10 @@ print(f"Best RMSE: {result_combined.best_score:.4f}")
 
 # Show top results
 print("\nTop 5 configurations:")
-for i, pred in enumerate(result_combined.top(5, display_partition="val", display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_combined.top(5), 1):
     preproc = pred.get('preprocessings', 'N/A')
     model = pred.get('model_name', 'Unknown')
-    print(f"   {i}. {preproc} + {model}: RMSE={pred.get('rmse', 0):.4f}")
+    print(f"   {i}. {preproc} + {model}: RMSE={pred['scores']['val'].get('rmse', 0):.4f}")
 
 # =============================================================================
 # Section 8: Visualizing Tuning Results
@@ -439,19 +423,12 @@ if args.plots or args.show:
     charts = {
         "top_models": chart("top_models", result_combined, k=10),
         "models_and_steps": chart("score_heatmap", result_combined, x="model", y="steps"),
+        "scores": chart("score_distribution", result_combined, partition="test"),
     }
     for name, drawn in charts.items():
         drawn.save(f"workspace/figures/U02_tuning_{name}.svg")
         if args.show:
             drawn.figure()
-
-    analyzer = PredictionAnalyzer(result_combined.predictions, save=args.plots or args.show)
-
-    # Candlestick: performance distribution
-    fig3 = analyzer.plot_candlestick(
-        variable="model_name",
-        display_partition="test"
-    )
 
     print("Charts generated (use --show to display)")
 
@@ -475,8 +452,7 @@ Hyperparameter Tuning Configuration:
       "n_trials": 2,                    # Number of trials
       "sampler": "tpe",                   # Search method
       "verbose": 1,                      # 0=silent, 1=basic, 2=detailed
-      "approach": "single",              # Tuning approach
-      "eval_mode": "mean",               # For grouped: "mean" or "best"
+      "eval_mode": "mean",               # "mean" or "best"
       "seed": 42,                        # Reproducible optimization
       "pruner": "median",               # Prune unpromising trials
       "metric": "rmse",                  # Metric to optimize (auto-infers direction)
@@ -486,7 +462,7 @@ Hyperparameter Tuning Configuration:
         "tol": ('float', 1e-6, 1e-4),    # Float range
       },
       "train_params": {                  # Training params (also sampable)
-        "epochs": ('int', 50, 300),      # Sampled by Optuna
+        "epochs": ('int', 50, 300),      # Sampled
         "verbose": 0,                    # Static value (not sampled)
       },
     }
@@ -497,13 +473,8 @@ Search Methods:
   random    - Random sampling (quick baseline)
   tpe       - Bayesian (efficient for medium spaces)
   cmaes     - CMA-ES (continuous parameter spaces)
-  binary    - Binary search (unimodal integers like PLS n_components, 2-3x faster)
+  ternary   - Ternary search (one integer with one optimum, like PLS n_components)
   auto      - Automatic selection based on search space
-
-Tuning Approaches:
-  single     - Global search (fastest)
-  grouped    - Per preprocessing group (balanced)
-  individual - Per fold (most thorough)
 
 Parameter Types (Tuple Format):
   ('int', min, max)        - Integer uniform sampling

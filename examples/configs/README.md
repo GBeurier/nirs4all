@@ -15,11 +15,7 @@ configs/
 └── datasets/           # Dataset configuration examples
     ├── regression_basic.yaml   # Basic regression dataset config
     ├── classification.json     # Classification dataset config
-    ├── multi_source.yaml       # Multi-source dataset config
-    ├── heterogeneous_repetitions_per_source_aggregate.yaml
-    ├── heterogeneous_repetitions_late_fusion.yaml
-    ├── heterogeneous_repetitions_cartesian_full.yaml
-    └── heterogeneous_repetitions_missing_source.yaml
+    └── multi_source.yaml       # Multi-source dataset config
 ```
 
 ## Usage
@@ -32,12 +28,10 @@ retained test samples.
 ```python
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs
 
-pipeline = PipelineConfigs("examples/configs/pipelines/simple_pls.yaml", name="simple_pls")
 dataset = DatasetConfigs("examples/configs/datasets/regression_basic.yaml")
 
-with nirs4all.run(pipeline, dataset, workspace_path="workspace", verbose=1) as result:
+with nirs4all.run("examples/configs/pipelines/simple_pls.yaml", dataset, name="simple_pls", workspace_path="workspace", verbose=1) as result:
     print(result.best["model_name"])
     test, = result.predictions.filter_predictions(partition="test", fold_id="final")
     print(test["y_pred"].shape)  # (60,)
@@ -74,10 +68,3 @@ nirs4all dataset-check --input examples/configs/datasets/regression_basic.yaml
 | `signal_type` | string | "absorbance", "reflectance", "transmittance", etc. |
 | `aggregate` | string/bool | Column name or True for y-based aggregation |
 | `global_params` | object | Loading parameters (delimiter, header_unit, etc.) |
-| `experimental_relation_pipeline` | bool | Opt in to source-aware heterogeneous repetition contracts |
-| `repetition_spec` | object | Physical sample key, source repetition columns, cardinalities and missing policies |
-| `representations` | list | Materialization plans such as `per_source_aggregate` or `cartesian_full` |
-| `reducers` | list | `ReductionPlan` declarations for score, refit, meta features and final output |
-| `fit_influence` | object | Not used: every training row has weight 1, and a warning says so |
-| `meta_features` | object | Late-fusion or stacking alignment contract |
-| `refit_slots` | list | Scope-aware refit selection slots |

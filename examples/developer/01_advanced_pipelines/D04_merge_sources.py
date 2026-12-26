@@ -2,16 +2,15 @@
 D04 - Merge Sources: Multi-Source Data Handling
 ================================================
 
-When working with multiple data sources (e.g., NIR + Raman, or multiple
-spectrometers), nirs4all provides ``by_source`` branching and source merge
-for per-source processing.
+A dataset can hold several sources, such as NIR and Raman spectra, or the spectra of
+two instruments. A ``by_source`` branch prepares each source apart, and a merge joins them.
 
 This tutorial covers:
 
-* Multi-source data loading
-* by_source branching for per-source preprocessing
-* Source merging with unified merge syntax
-* Hybrid source and regular branching
+* A model on the joined sources
+* One preprocessing for each source
+* The selection of features in one source
+* The comparison of models on the joined sources
 
 Syntax:
   - Branch by source: {"branch": {"by_source": True, "steps": {...}}}
@@ -25,7 +24,7 @@ Next Steps
 ----------
 See D05_meta_stacking for advanced stacking patterns.
 
-Duration: ~5 minutes
+Duration: ~2 minutes
 Difficulty: ★★★★☆
 """
 
@@ -39,7 +38,7 @@ from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.feature_selection import VarianceThreshold
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
 # NIRS4All imports
 import nirs4all
@@ -58,331 +57,98 @@ print("D04 - Merge Sources: Multi-Source Data Handling")
 print("=" * 60)
 
 print("""
-Multi-source scenarios in spectroscopy:
-  - NIR + Raman spectroscopy
-  - Multiple spectrometers (e.g., portable vs. benchtop)
-  - Spectral + metadata features
+Each sample of the dataset `sample_data/multi.yaml` has three spectra, one for each source.
+The sources are named source_0, source_1 and source_2, in the order of the files.
 
-nirs4all handles this with source-aware branching (v2 syntax):
-
-    {"branch": {"by_source": True, "steps": {...}}}  - Per-source processing
-    {"merge": {"sources": "concat"}}                 - Combine processed sources
-
-This is a type of SEPARATION branch: each source is processed independently,
-then samples are reassembled during merge.
+    {"branch": {"by_source": True, "steps": {...}}}  - Steps for each source
+    {"merge": {"sources": "concat"}}                 - Join the prepared sources
 """)
 
+
+def train(name, *steps):
+    """Train a recipe on the three sources, and print its validation score."""
+    result = nirs4all.run(
+        pipeline=[ShuffleSplit(n_splits=3, test_size=0.2, random_state=42), *steps],
+        dataset="sample_data/multi.yaml",
+        name=name,
+        verbose=0,
+        save_artifacts=False,  # Core does not write the file of a model on several sources yet
+        save_charts=args.plots or args.show,
+        plots_visible=args.show,
+    )
+    print(f"{name}: RMSECV {result.cv_best_score:.4f}, test RMSE {result.best_rmse:.4f}")
+    return result
+
+
 # =============================================================================
-# Section 1: Loading Multi-Source Data
+# Section 1: One Model on the Joined Sources
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 1: Multi-Source Data Loading")
+print("Example 1: One Model on the Joined Sources")
 print("-" * 60)
 
 print("""
-Multi-source data can be loaded by specifying multiple paths or using
-a structured directory format. Each source has its own feature matrix.
+Without a branch, the model reads the columns of the three sources side by side.
 """)
 
-# For demonstration, we'll use the same data twice to simulate multi-source
-# In real use, you'd have: {"NIR": "path/to/nir", "Raman": "path/to/raman"}
-
-
-# Single source (baseline)
-result_single = nirs4all.run(
-    engine="dag-ml",
-    pipeline=[
-        MinMaxScaler(),
-        ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        PLSRegression(n_components=5),
-    ],
-    dataset="sample_data/regression.yaml",
-    name="SingleSource",
-    verbose=1,
-    save_charts=args.plots or args.show,
-    plots_visible=args.show
-)
-
-print(f"\nSingle source predictions: {result_single.num_predictions}")
+train("joined", PLSRegression(n_components=5))
 
 # =============================================================================
-# Section 2: Source Branching Basics
+# Section 2: One Preprocessing for Each Source
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 2: Source Branching Basics")
+print("Example 2: One Preprocessing for Each Source")
 print("-" * 60)
 
 print("""
-Use by_source branching to apply different preprocessing per data source:
-
-    {"branch": {
-        "by_source": True,
-        "steps": {
-            "NIR": [SNV(), FirstDerivative()],
-            "Raman": [MSC(), SavitzkyGolay()],
-            "markers": [StandardScaler()],
-        }
-    }}
-
-Each source name maps to its pipeline steps. Sources not listed get no processing.
+`steps` names every source of the dataset. A source without preprocessing has a scaler here.
 """)
 
-# Multi-source branching configuration using v2 syntax
-# Note: This requires multi-source dataset support
-pipeline_source_branch = [
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {
-        "by_source": True,
-        "steps": {
-            "main": [roles.SNV(), MinMaxScaler()],  # Main spectral source
-            "auxiliary": [roles.MSC(), StandardScaler()],  # Could be another source
-        }
-    }},
-    PLSRegression(n_components=5),
-]
+by_source = {"branch": {"by_source": True, "steps": {
+    "source_0": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"), FirstDerivative()],
+    "source_1": [roles.MSC(), FirstDerivative()],
+    "source_2": [StandardScaler()],
+}}}
+join = {"merge": {"sources": "concat"}}
 
-print("Pipeline with by_source branch:")
-print("  - main source: SNV → MinMaxScaler")
-print("  - auxiliary source: MSC → StandardScaler")
-print("\nNote: Requires multi-source dataset for full functionality")
+train("prepared_apart", by_source, join, PLSRegression(n_components=5))
 
 # =============================================================================
-# Section 3: Merge Sources Operations
+# Section 3: Select Features in One Source
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 3: Merge Sources Operations")
+print("Example 3: Select Features in One Source")
 print("-" * 60)
 
 print("""
-After by_source branching, use the unified merge syntax to combine sources:
-
-    {"merge": {"sources": "concat"}}  - Horizontal concatenation
-    {"merge": {"sources": "stack"}}   - 3D stacking for CNNs
-    {"merge": {"sources": "dict"}}    - Keep as dict for multi-input models
-
-This is the v2 unified syntax. The merge keyword now handles both
-branch merging AND source merging through the "sources" key.
+A branch can keep fewer columns of its source. The merge joins what is left.
 """)
 
-# Conceptual pipeline showing source merge with unified syntax
-pipeline_merge_sources = [
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {
-        "by_source": True,
-        "steps": {
-            "nir": [roles.SNV(), FirstDerivative()],
-            "raman": [roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp")],
-        }
-    }},
-    {"merge": {"sources": "concat"}},  # Combine horizontally (unified syntax)
-    PLSRegression(n_components=10),
-]
+selected = {"branch": {"by_source": True, "steps": {
+    "source_0": [roles.SNV(), VarianceThreshold(threshold=0.01)],  # Remove low-variance wavelengths
+    "source_1": [StandardScaler()],
+    "source_2": [StandardScaler()],
+}}}
 
-print("Merge modes:")
-print("  concat  - shape: (n, p_nir + p_raman)")
-print("  stack   - shape: (n, 2, max_p) - for 2D convolutions")
-print("  dict    - keep as dict for multi-input neural networks")
+train("selected_features", selected, join, PLSRegression(n_components=5))
 
 # =============================================================================
-# Section 4: Source-Specific Feature Selection
+# Section 4: Compare Models on the Joined Sources
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 4: Source-Specific Feature Selection")
+print("Example 4: Compare Models on the Joined Sources")
 print("-" * 60)
 
 print("""
-Each source can have its own feature selection within the by_source branch.
-This allows tuning dimensionality per source type.
+After the merge, a branch that copies the samples compares several models.
 """)
 
-pipeline_selection = [
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {
-        "by_source": True,
-        "steps": {
-            "spectra": [
-                roles.SNV(),
-                VarianceThreshold(threshold=0.01),  # Remove low-variance wavelengths
-            ],
-            "metadata": [
-                StandardScaler(),
-                # No feature selection - keep all metadata
-            ],
-        }
-    }},
-    {"merge": {"sources": "concat"}},
-    PLSRegression(n_components=5),
-]
-
-print("Source-specific processing:")
-print("  spectra  - SNV → VarianceThreshold")
-print("  metadata - StandardScaler only")
-
-# =============================================================================
-# Section 5: Hybrid Source and Regular Branching
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 5: Hybrid Source and Regular Branching")
-print("-" * 60)
-
-print("""
-Combine source branching with regular branching for complex experiments:
-
-    1. by_source branch processes each data source (separation branch)
-    2. merge sources combines them
-    3. Regular branch tests different models (duplication branch)
-""")
-
-pipeline_hybrid = [
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-
-    # First: Per-source preprocessing (separation branch)
-    {"branch": {
-        "by_source": True,
-        "steps": {
-            "nir": [roles.SNV()],
-            "raman": [roles.MSC()],
-        }
-    }},
-    {"merge": {"sources": "concat"}},
-
-    # Then: Compare models on merged features (duplication branch)
-    {"branch": {
-        "pls": [PLSRegression(n_components=5)],
-        "pls_more": [PLSRegression(n_components=10)],
-    }},
-]
-
-print("Hybrid pipeline:")
-print("  1. by_source branch: NIR→SNV, Raman→MSC")
-print("  2. merge sources: concatenate")
-print("  3. duplication branch: compare PLS components")
-
-# =============================================================================
-# Section 6: Source Weights in Merging
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 6: Source Weights in Merging")
-print("-" * 60)
-
-print("""
-Weight sources differently during merging:
-
-    {"merge": {"sources": {"mode": "concat", "weights": {"nir": 1.0, "raman": 0.5}}}}
-
-This scales source contributions before combining.
-""")
-
-pipeline_weighted = [
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {
-        "by_source": True,
-        "steps": {
-            "nir": [roles.SNV()],
-            "raman": [roles.MSC()],
-        }
-    }},
-    {"merge": {
-        "sources": {
-            "mode": "concat",
-            "weights": {"nir": 1.0, "raman": 0.5}  # Weight Raman less
-        }
-    }},
-    PLSRegression(n_components=5),
-]
-
-print("Weighted merge:")
-print("  NIR features × 1.0")
-print("  Raman features × 0.5")
-
-# =============================================================================
-# Section 7: Selective Source Merging
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 7: Selective Source Merging")
-print("-" * 60)
-
-print("""
-Select specific sources to include in merge:
-
-    {"merge": {"sources": {"select": ["nir", "markers"], "mode": "concat"}}}
-
-Unselected sources are discarded.
-""")
-
-pipeline_selective = [
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {
-        "by_source": True,
-        "steps": {
-            "nir": [roles.SNV()],
-            "raman": [roles.MSC()],
-            "markers": [StandardScaler()],
-        }
-    }},
-    {"merge": {
-        "sources": {
-            "select": ["nir", "markers"],  # Exclude raman
-            "mode": "concat"
-        }
-    }},
-    PLSRegression(n_components=5),
-]
-
-print("Selective merge:")
-print("  Include: nir, markers")
-print("  Exclude: raman")
-
-# =============================================================================
-# Section 8: Practical Multi-Source Workflow
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 8: Practical Multi-Source Workflow")
-print("-" * 60)
-
-print("""
-Complete workflow for multi-instrument fusion:
-
-    1. Load multi-source data (NIR portable + NIR benchtop)
-    2. Apply device-specific calibration (by_source branch)
-    3. Harmonize preprocessing
-    4. Merge and model
-""")
-
-# Simulated practical pipeline
-pipeline_practical = [
-    ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
-
-    # Device-specific preprocessing
-    {"branch": {
-        "by_source": True,
-        "steps": {
-            "portable": [
-                # Portable needs more aggressive preprocessing
-                roles.SNV(),
-                roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
-                FirstDerivative(),
-            ],
-            "benchtop": [
-                # Benchtop is more stable
-                roles.SNV(),
-                FirstDerivative(),
-            ],
-        }
-    }},
-
-    # Merge with equal weight
-    {"merge": {"sources": "concat"}},
-
-    # Final model
-    PLSRegression(n_components=10),
-]
-
-print("Multi-instrument fusion pipeline:")
-print("  portable: SNV → SavGol → 1st Deriv (aggressive)")
-print("  benchtop: SNV → 1st Deriv (stable)")
-print("  merge: concatenate sources")
-print("  model: PLS(n=10)")
+result = train("compared_models", by_source, join, {"branch": {
+    "pls": [PLSRegression(n_components=5)],
+    "pls_more": [PLSRegression(n_components=10)],
+}})
+for row in result.top(2):
+    print(f"  {row['branch_name']}: RMSECV {row['scores']['val']['rmse']:.4f}")
 
 # =============================================================================
 # Summary
@@ -392,22 +158,14 @@ print("Summary")
 print("=" * 60)
 print("""
 What we learned:
-1. by_source branching for per-source preprocessing (separation branch)
-2. Unified merge syntax: {"merge": {"sources": "concat"}}
-3. Merge modes: concat, stack, dict
-4. Weighted merging scales source contributions
-5. Selective merging filters sources
-6. Hybrid workflows combine source and regular branching
-
-Syntax Reference (v2):
-  Branch:  {"branch": {"by_source": True, "steps": {...}}}
-  Merge:   {"merge": {"sources": "concat"}}
+1. A by_source branch gives each source its own steps, and names every source
+2. {"merge": {"sources": "concat"}} joins the prepared sources side by side
+3. Steps, branches and models after the merge read the joined features
 
 Use cases:
-- Multi-spectrometer fusion (NIR + Raman)
-- Portable vs. benchtop harmonization
-- Spectral + metadata combination
-- Multi-instrument calibration transfer
+- Two spectrometers, such as NIR and Raman
+- A portable and a benchtop instrument
+- Spectra and laboratory values
 
 Next: D05_meta_stacking.py - Advanced stacking patterns with MetaModel
 """)

@@ -7,8 +7,7 @@
 # - Y processing for target scaling
 #
 # Usage:
-#   from nirs4all.pipeline import PipelineConfigs
-#   config = PipelineConfigs("examples/configs/pipelines/advanced_preprocessing.yaml")
+#   nirs4all.run("examples/configs/pipelines/advanced_preprocessing.yaml", dataset)
 
 pipeline:
   # Step 1: SNV (Standard Normal Variate) for scatter correction
@@ -24,14 +23,10 @@ pipeline:
 
   # Step 3: Feature scaling
   - class: sklearn.preprocessing.MinMaxScaler
-    params:
-      feature_range: [0, 1]
 
   # Step 4: Target scaling (applied to y values)
   - y_processing:
       class: sklearn.preprocessing.MinMaxScaler
-      params:
-        feature_range: [0, 1]
 
   # Step 5: Cross-validation with group-aware splitting
   - class: sklearn.model_selection.KFold

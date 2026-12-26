@@ -36,7 +36,6 @@ pipeline_basic = [
 
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_basic,
     dataset=DATASET_PATH,
     verbose=2,
@@ -64,7 +63,6 @@ pipeline_explicit = [
 ]
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_explicit,
     dataset=DATASET_PATH,
     verbose=2,
@@ -88,7 +86,6 @@ pipeline_named = [
 ]
 
 result = nirs4all.run(
-    engine="dag-ml",
     pipeline=pipeline_named,
     dataset=DATASET_PATH,
     verbose=2,
