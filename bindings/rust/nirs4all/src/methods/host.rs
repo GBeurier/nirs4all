@@ -22,6 +22,8 @@ use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 /// Kind of the artifacts that hold the bytes of a host model. `plugin` names its operator, and
 /// `plugin_version` the library that wrote it.
 pub const HOST_ESTIMATOR_ARTIFACT_KIND: &str = "host_estimator";
+/// An operator whose training is watched by some of its rows.
+pub(crate) const WATCHED_TRAINING: &str = "watched_training";
 /// `kind` of a host operator beside the methods of Methods.
 pub(crate) const HOST_METHOD_KIND: &str = "host";
 /// Seed of the run, that Core writes for a host splitter.
@@ -120,6 +122,9 @@ pub struct HostRows<'a> {
     pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
     /// Unit and position of each column.
     pub axis: Option<(String, Vec<f64>)>,
+    /// The positions of the rows that watch the training and teach nothing, for an operator
+    /// with `watched_training`. None: every row trains the model.
+    pub watch: Option<Vec<usize>>,
 }
 
 fn shape<S: Serializer>(matrix: &Option<&NumericMatrix>, serializer: S) -> Result<S::Ok, S::Error> {
@@ -186,7 +191,9 @@ pub struct HostOperator {
     /// `inverse_transform`, `column_aligned`, and `open_params` for an operator that reads
     /// parameters which it cannot list, so that a search may name any of them. `affine` says
     /// that a model, and `affine_transform` that a transformer, answers `x B + c`: an
-    /// explanation then reads its coefficients.
+    /// explanation then reads its coefficients. `watched_training` asks for the rows that watch
+    /// a fit: its step takes `validation_split` and `patience`, and the default of the
+    /// parameter `validation_split` is the part of a fit without them.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required` or `optional`, for `y`, `sample_weight` and `groups`.

@@ -663,6 +663,10 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
   that the class refuses, stops the run there, also in one choice of a generator.
 - An operator alone in a list of steps takes the step of the role that its host describes: a
   splitter makes the folds, and a regressor or a classifier is a model.
+- A network that stops early declares `watched_training`. DAG-ML draws the rows that watch its
+  training from the rows of the fit, for `validation_split` or `patience`: with the seed of
+  the fit, by class for a classifier, and with the rows of one sample, origin or group on
+  the same side. The host receives their positions as `watch`.
 - The library checks the parameters. Its error stops the run with the step, the fold and
   the text of the library. Parameters that the data refuse take one variant out of a
   comparison, as with Methods.

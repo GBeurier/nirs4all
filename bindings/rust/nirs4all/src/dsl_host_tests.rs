@@ -72,8 +72,8 @@ fn operator(name: &str) -> Option<Value> {
         ),
         "lib.Net" => {
             return Some(json!({
-                "roles": ["regressor", "classifier"], "capabilities": ["open_params"],
-                "inputs": {"y": "required"},
+                "roles": ["regressor", "classifier"],
+                "capabilities": ["open_params", "watched_training"], "inputs": {"y": "required"},
             }))
         }
         "lib.Halves" => ("splitter", json!([]), json!({"x": "none", "y": "optional"})),
@@ -809,6 +809,67 @@ fn the_task_of_the_dataset_gives_the_role_of_a_network() {
     let record = hosted(&toy("toy"), json!([{"model": "lib.Net"}]), &data, json!({})).unwrap();
     let expected = hosted(&toy("toy"), json!(["lib.Nearest"]), &data, json!({})).unwrap();
     close(&record, &expected);
+}
+
+/// The rows that stop a training early are training rows of the fit, drawn with its seed.
+#[test]
+fn a_network_receives_the_rows_that_watch_its_training() {
+    let mut data = data();
+    // Two rows of each group.
+    let groups = (0..12)
+        .map(|row| format!("g{}", row % 6))
+        .collect::<Vec<_>>();
+    data["dataset"]["groups"] = json!({"dtype": "<U2", "shape": [12], "values": groups});
+    data["fold_ids"] = json!((0..12)
+        .map(|row| format!("f{}", row % 3))
+        .collect::<Vec<_>>());
+    let ids = data["dataset"]["sample_ids"].clone();
+    let group = |id: &Value| {
+        let row = ids.as_array().unwrap().iter().position(|one| one == id);
+        row.unwrap() % 6
+    };
+    let network = |params: Value| json!([{"model": {"class": "toy:lib.Net", "params": params}}]);
+    let run = |params: Value| {
+        let toy = toy("toy");
+        let record = hosted(&toy, network(params), &data, json!({}));
+        (record, calls(&toy, "fit"))
+    };
+    let (record, fits) = run(json!({"validation_split": 0.25}));
+    assert_eq!(fits.len(), 4);
+    let mut drawn = BTreeSet::new();
+    for fit in &fits {
+        let rows = fit["rows"]["sample_ids"].as_array().unwrap();
+        let watch: Vec<usize> = serde_json::from_value(fit["rows"]["watch"].clone()).unwrap();
+        // One group of the 8 rows of a fold, and two of the 12 rows of the final fit.
+        assert_eq!(watch.len(), if rows.len() == 8 { 2 } else { 4 });
+        let sides = (0..rows.len()).map(|row| (group(&rows[row]), watch.contains(&row)));
+        let sides = sides.collect::<BTreeSet<_>>();
+        let groups = rows.iter().map(group).collect::<BTreeSet<_>>();
+        assert_eq!(sides.len(), groups.len(), "a group is on one side");
+        drawn.insert(sides);
+    }
+    let run_facts = &record.unwrap()["results"]["manifest"]["run"];
+    for seed in run_facts["random_state"]["fits"].as_array().unwrap() {
+        assert_eq!(seed["received"], json!(["validation_split"]));
+    }
+    let again = run(json!({"validation_split": 0.25})).1;
+    let watch = |fits: &[Value]| {
+        fits.iter()
+            .map(|fit| fit["rows"]["watch"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(watch(&fits), watch(&again));
+    assert!(watch(&run(json!({"patience": 5})).1)
+        .iter()
+        .all(Value::is_array));
+    assert!(watch(&run(json!({})).1).iter().all(Value::is_null));
+    let refused = run(json!({"patience": 5, "validation_split": 0}))
+        .0
+        .unwrap_err();
+    assert!(
+        refused.contains("`patience` needs rows that watch"),
+        "{refused}"
+    );
 }
 
 #[test]

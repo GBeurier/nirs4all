@@ -6,6 +6,7 @@ use super::*;
 use crate::methods::host::{
     host_session, operator_params, Host, HostAction, HostAnswer, HostCall, HostError, HostRows,
     HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
+    WATCHED_TRAINING,
 };
 
 /// Whether an artifact holds the state of an estimator, native or of a host.
@@ -101,8 +102,9 @@ impl HostNode {
         let HostTask {
             node_id, fold_id, ..
         } = &self.task;
+        let watched = call.rows.watch.is_some();
         let answer = operator_clock(|| self.host.call(&call));
-        let answer = answer.map_err(|HostError { message, refused }| {
+        let mut answer = answer.map_err(|HostError { message, refused }| {
             let fold = fold_id.as_ref().map(|fold| format!(", fold `{fold}`"));
             let fold = fold.unwrap_or_default();
             DagMlError::RuntimeValidation(format!(
@@ -110,6 +112,11 @@ impl HostNode {
             ))
             .caused_by_operator(refused.then_some(message))
         })?;
+        if watched {
+            answer
+                .seeded
+                .push(dag_ml_core::VALIDATION_SPLIT_PARAM.into());
+        }
         if let Some(seed) = self.task.seed.filter(|_| !answer.seeded.is_empty()) {
             self.seeded.store(true, Ordering::SeqCst);
             let seed = ReceivedSeed {
@@ -149,6 +156,24 @@ impl HostNode {
     pub(super) fn fit(self: &Arc<Self>, rows: HostRows<'_>) -> Result<Fitted> {
         let answer = self.call(HostAction::Fit, None, rows, None)?;
         self.fitted(HostAction::Fit, answer)
+    }
+
+    /// The rows of this fit that watch the training of its operator.
+    pub(super) fn watching_rows(
+        &self,
+        layout: &Layout,
+        rows: &NumericView,
+    ) -> Result<Option<Vec<usize>>> {
+        if !self.info.capabilities.contains(WATCHED_TRAINING) {
+            return Ok(None);
+        }
+        let own = self.info.param(dag_ml_core::VALIDATION_SPLIT_PARAM);
+        let default = own.and_then(|param| param.default.as_ref()?.as_f64());
+        let share = dag_ml_core::watching_share(&self.params, default)?;
+        let classifies = self.task.role == Some(N4mRole::Classifier.as_str());
+        let seed = self.task.seed.unwrap_or_default() as u32;
+        let watch = |share| layout.watching_rows(rows, share, classifies, seed);
+        share.map(watch).transpose()
     }
 
     pub(super) fn load(self: &Arc<Self>, state: &[u8]) -> Result<Fitted> {

@@ -156,7 +156,9 @@ class SklearnHost:
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
                 y = y.astype(int) if classifies else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
-                fitted.fit(x, *([] if y is None else [y]), **weight)
+                # Core sends the rows that watch a training to an operator with `watched_training`.
+                watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
+                fitted.fit(x, *([] if y is None else [y]), **weight, **watch)
             elif action == "mask":
                 block = np.asarray(fitted.get_mask(x, *([] if y is None else [y])), dtype=bool)
             elif action == "predict_proba" and not hasattr(fitted, action):

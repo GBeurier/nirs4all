@@ -680,7 +680,35 @@ impl Layout {
                 .filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)))
                 .collect(),
             axis: axis.ok().map(|(unit, values)| (unit.to_owned(), values)),
+            watch: None,
         })
+    }
+
+    /// The rows of a fit that watch its training: `share` of them, by class for a classifier.
+    pub(super) fn watching_rows(
+        &self,
+        rows: &NumericView,
+        share: f64,
+        classifies: bool,
+        seed: u32,
+    ) -> Result<Vec<usize>> {
+        let labels = rows.sample_ids.iter().map(|id| {
+            let key = self.key(id);
+            let origin = self.data.origins.get(key);
+            let group = self.data.groups.get(key);
+            let origin = origin.map(|origin| ("sample", origin.as_str()));
+            let group = group.map(|group| ("group", group.as_str()));
+            let own = Some(("sample", key));
+            [own, origin, group].into_iter().flatten().collect()
+        });
+        let classes = rows.y.as_ref().filter(|_| classifies);
+        let classes = classes.map(|y| {
+            y.values
+                .iter()
+                .map(|class| *class as i64)
+                .collect::<Vec<_>>()
+        });
+        dag_ml_core::watching_rows(share, &Vec::from_iter(labels), classes.as_deref(), seed)
     }
 
     /// The caller has already restricted supervised rows to observed targets.
