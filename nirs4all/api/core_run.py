@@ -303,7 +303,9 @@ def item_of(data: Any) -> dict[str, Any]:
     if data.aggregate:
         item["aggregate"] = _aggregate(data)
     if folds := [fold for fold in data.folds if len(fold[1])]:
-            item["folds"] = [
+        if unknown := next(((number, lost) for number, fold in enumerate(folds) if (lost := sorted({int(row) for part in fold for row in part} - names.keys()))), None):
+            raise ValueError(f"The fold {unknown[0]} attached to the dataset has {len(unknown[1])} rows that the dataset does not have, as {unknown[1][0]}: `set_folds` takes the sample numbers of the dataset.")
+        item["folds"] = [
             {"fold_id": f"fold{number}", "train_sample_ids": [names[int(row)] for row in train], "validation_sample_ids": [names[int(row)] for row in validation]}
             for number, (train, validation) in enumerate(folds)
         ]
