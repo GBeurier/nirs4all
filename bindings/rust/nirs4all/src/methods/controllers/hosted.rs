@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use super::*;
 use crate::methods::host::{
     host_session, Host, HostAction, HostAnswer, HostCall, HostError, HostRows, HostSession,
-    HostTask, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
+    HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
 };
 
 /// Whether an artifact holds the state of an estimator, native or of a host.
@@ -110,7 +110,14 @@ impl HostNode {
         if let Some(seed) = self.task.seed.filter(|_| !answer.seeded.is_empty()) {
             self.seeded.store(true, Ordering::SeqCst);
             let session = &self.session;
-            session.note_seed(node_id, id, &answer.seeded, seed);
+            session.note_seed(ReceivedSeed {
+                step: node_id.clone(),
+                variant_id: self.task.variant_id.clone(),
+                fold_id: fold_id.clone(),
+                operator: id.clone(),
+                received: answer.seeded.clone(),
+                seed,
+            });
         }
         Ok(answer)
     }

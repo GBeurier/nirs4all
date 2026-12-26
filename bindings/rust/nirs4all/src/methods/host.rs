@@ -155,7 +155,8 @@ impl HostAnswer {
 pub struct HostOperator {
     /// `transformer`, `regressor`, `classifier` or `splitter`.
     pub roles: Vec<N4mRole>,
-    /// `inverse_transform`, `column_aligned`.
+    /// `inverse_transform`, `column_aligned`, and `ignores_features` for a splitter whose folds
+    /// depend on the rows, the targets or the groups alone.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required` or `optional`, for `y`, `sample_weight` and `groups`.
@@ -180,15 +181,27 @@ fn language(reference: &str) -> Option<&str> {
     (!name.starts_with(':')).then_some(language)
 }
 
-/// By step: the operator, what received the seed, and the last seed.
-type Seeds = BTreeMap<String, (String, Vec<String>, u64)>;
+/// One seed that an operator received. Each step, variant and fold has its own.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct ReceivedSeed {
+    pub step: String,
+    pub variant_id: Option<String>,
+    /// None in the refit, and for a splitter.
+    pub fold_id: Option<String>,
+    pub operator: String,
+    /// The parameters or the generators that received it.
+    pub received: Vec<String>,
+    pub seed: u64,
+}
+/// Seeds that one step shows in the notice. The results of the run hold them all.
+const SHOWN_SEEDS: usize = 20;
 
 /// The hosts of one run or prediction, and the seeds that their operators received.
 pub(crate) struct HostSession {
     hosts: Vec<Arc<dyn Host>>,
     /// Seed of the run, and whether the user gave it.
     pub(crate) run_seed: OnceLock<(u64, bool)>,
-    seeds: Mutex<Seeds>,
+    seeds: Mutex<BTreeSet<ReceivedSeed>>,
 }
 
 impl HostSession {
@@ -212,24 +225,55 @@ impl HostSession {
         format!("the `{}` host does not have it", host.language())
     }
 
-    pub(crate) fn note_seed(&self, step: &str, operator: &str, seeded: &[String], seed: u64) {
+    pub(crate) fn note_seed(&self, seed: ReceivedSeed) {
         let mut seeds = self.seeds.lock().unwrap_or_else(|error| error.into_inner());
-        seeds.insert(step.into(), (operator.into(), seeded.to_vec(), seed));
+        seeds.insert(seed);
+    }
+
+    /// Every seed that an operator of a host received.
+    pub(crate) fn received_seeds(&self) -> Vec<ReceivedSeed> {
+        let seeds = self.seeds.lock().unwrap_or_else(|error| error.into_inner());
+        seeds.iter().cloned().collect()
     }
 
     /// One notice for the run, when an operator received a seed.
     pub(crate) fn notice(&self) -> Option<String> {
-        let seeds = self.seeds.lock().unwrap_or_else(|error| error.into_inner());
+        let seeds = self.received_seeds();
         let (run, given) = self.run_seed.get().filter(|_| !seeds.is_empty())?;
         let run = match given {
             true => format!("seed {run} of the run"),
             false => format!("no random_state given: seed {run} used for the run"),
         };
-        let steps = seeds.iter().map(|(step, (operator, seeded, seed))| {
-            format!(
-                "step `{step}` `{operator}` received {seed} ({})",
-                seeded.join(", ")
-            )
+        let steps = seeds.chunk_by(|left, right| left.step == right.step);
+        let steps = steps.map(|step| {
+            let ReceivedSeed {
+                step: name,
+                operator,
+                received,
+                seed,
+                ..
+            } = &step[0];
+            let received = received.join(", ");
+            let start = format!("step `{name}` `{operator}` received");
+            if step.iter().all(|other| other.seed == *seed) {
+                return format!("{start} {seed} ({received})");
+            }
+            let several = step.iter().any(|one| one.variant_id != step[0].variant_id);
+            let shown = step.iter().take(SHOWN_SEEDS).map(|one| {
+                let variant = one.variant_id.as_ref().filter(|_| several);
+                let variant = variant.map(|id| format!("variant `{id}`, "));
+                let variant = variant.unwrap_or_default();
+                match &one.fold_id {
+                    Some(fold) => format!("{} for {variant}fold `{fold}`", one.seed),
+                    None => format!("{} for {variant}the refit", one.seed),
+                }
+            });
+            let shown = shown.collect::<Vec<_>>().join(", ");
+            let more = match step.len().saturating_sub(SHOWN_SEEDS) {
+                0 => String::new(),
+                more => format!(" and {more} others, in `random_state` of the results"),
+            };
+            format!("{start} its own seed in each fit ({received}): {shown}{more}")
         });
         Some(format!("{run}; {}", steps.collect::<Vec<_>>().join("; ")))
     }
@@ -261,6 +305,12 @@ pub fn with_hosts<T>(hosts: Vec<Arc<dyn Host>>, run: impl FnOnce() -> T) -> T {
 
 pub(crate) fn host_session() -> Option<Arc<HostSession>> {
     SESSION.with_borrow(Clone::clone)
+}
+
+/// Run one workflow of several with the hosts of this session and its own seeds.
+pub(crate) fn with_same_hosts<T>(run: impl FnOnce() -> T) -> T {
+    let session = host_session();
+    with_hosts(session.map_or(Vec::new(), |s| s.hosts.clone()), run)
 }
 
 /// The operator `reference` of a host, as a method beside those of Methods.

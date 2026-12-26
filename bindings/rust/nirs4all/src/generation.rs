@@ -79,8 +79,9 @@ pub fn generate_variants_json(input: &str) -> Result<String, String> {
     serde_json::to_string(&variants).map_err(|error| error.to_string())
 }
 
-/// Seed of a random generator when neither the recipe nor the host gives one.
-const DEFAULT_SEED: u64 = 0;
+/// Seed of a random generator when neither the recipe nor the host gives one: the one that
+/// the run gets too.
+const DEFAULT_SEED: u64 = dag_ml_core::DEFAULT_ROOT_SEED;
 
 fn default_seed_text(seed: u64) -> String {
     format!(
@@ -269,8 +270,8 @@ mod tests {
         };
         let (values, warnings) = expanded(&request(""));
         assert_eq!(values.len(), 3);
-        assert!(warnings.len() == 1 && warnings[0].contains("the seed 0 is used"));
-        assert_eq!(expanded(&request(r#","seed":0"#)), (values, vec![]));
+        assert!(warnings.len() == 1 && warnings[0].contains("the seed 91 is used"));
+        assert_eq!(expanded(&request(r#","seed":91"#)), (values, vec![]));
         // `random.Random(5).sample(range(1, 9), 3)` of Python.
         assert_eq!(
             expanded(&request(r#","seed":5"#)),
@@ -323,7 +324,7 @@ mod tests {
         let run = r#"{"root_seed":7,"pipeline":[{"_or_":["a","b","c"],"count":1}]}"#;
         let own = r#"[{"_or_":["a","b","c"],"count":1,"_seed_":null}]"#;
         for (mut recipe, seeds, told) in [
-            (recipe("", draw), (Some(0), None), true),
+            (recipe("", draw), (Some(91), None), true),
             (recipe("", run), (Some(7), None), false),
             (recipe(r#","seed":3"#, draw), (Some(3), None), false),
             (recipe(r#","seed":3"#, own), (Some(3), Some(3)), false),

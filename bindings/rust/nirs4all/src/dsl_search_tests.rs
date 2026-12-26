@@ -16,7 +16,7 @@ fn tuned(dsl: &Value, tuning: &Value, data: &Value, extra: &Value) -> Result<Val
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    run_pipeline(&record, "spectra", &library(), "search-test")
+    Ok(run_pipeline(&record, "spectra", &library(), "search-test")?)
 }
 
 /// A scaler or none, then a ridge or a PLS.

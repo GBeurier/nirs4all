@@ -3,6 +3,7 @@
 //! Scores and predictions remain owned by the native results triple; a linked
 //! Core Archive V2 is a separate model transport, not a checkpoint or workspace.
 
+pub use crate::results_read::{read_results, ResultsReader};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};

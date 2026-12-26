@@ -42,7 +42,11 @@ fn operator(name: &str) -> Option<Value> {
             json!({"y": "required", "sample_weight": "optional"}),
         ),
         "lib.Nearest" => ("classifier", json!([]), json!({"y": "required"})),
-        "lib.Halves" => ("splitter", json!([]), json!({"y": "optional"})),
+        "lib.Halves" => (
+            "splitter",
+            json!(["ignores_features"]),
+            json!({"y": "optional"}),
+        ),
         _ => return None,
     };
     Some(json!({
@@ -282,10 +286,11 @@ fn a_host_model_takes_every_place_of_a_model() {
         json!([{"model": {"_or_": [LINE, ridge()]}}]),
         json!([{"_grid_": {"slope": [0.5, 1.0]}, "model": LINE}]),
         json!([{"split": "lib.Halves"}, {"model": LINE}]),
+        json!([SNV, {"split": "lib.Halves"}, {"model": LINE}]),
     ] {
         let toy = toy("toy");
         let mut data = data.clone();
-        if steps[0].get("split").is_some() {
+        if steps.to_string().contains("split") {
             data["fold_ids"] = json!(vec![Value::Null; 12]);
         }
         let record = hosted(&toy, steps.clone(), &data, json!({}))
@@ -439,6 +444,24 @@ fn a_run_without_a_seed_is_repeated_and_says_the_seed() {
         "{notice}"
     );
     assert!(notice.contains("`toy:lib.Noise` received"), "{notice}");
+    let told = &first["results"]["manifest"]["run"];
+    assert_eq!(told["warnings"], json!([]));
+    assert_eq!(told["notices"][0], first["training_outcome"]["warnings"][0]);
+    // The notice and the results give the seed of every fit.
+    let fits = &first["results"]["manifest"]["run"]["random_state"]["fits"];
+    let mut stored = Vec::new();
+    for fit in fits.as_array().unwrap() {
+        let place = match fit["fold_id"].as_str() {
+            Some(fold) => format!("{} for fold `{fold}`", fit["seed"]),
+            None => format!("{} for the refit", fit["seed"]),
+        };
+        assert!(notice.contains(&place), "{notice} lacks {place}");
+        stored.push(fit["seed"].as_u64().unwrap());
+    }
+    assert_eq!(
+        stored.iter().collect::<BTreeSet<_>>(),
+        seeds.iter().collect::<BTreeSet<_>>()
+    );
     assert!(first["training_outcome"].to_string().contains("host_seed"));
 
     let (chosen, other) = run(json!({"pipeline": steps, "root_seed": 7}));

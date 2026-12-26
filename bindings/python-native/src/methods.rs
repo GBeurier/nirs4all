@@ -2928,6 +2928,28 @@ fn run_pipeline_json(
     serialize_json(&output)
 }
 
+/// The results of one or several runs. It answers the requests of `results-read`.
+#[pyclass(frozen)]
+struct ResultsReader(nirs4all::results::ResultsReader);
+
+#[pymethods]
+impl ResultsReader {
+    #[new]
+    fn new(results: &str) -> PyResult<Self> {
+        let results = parse_strict_json(results, "results")?;
+        let reader = nirs4all::results::ResultsReader::new(&results);
+        reader
+            .map(Self)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    fn read(&self, request: &str) -> PyResult<String> {
+        let request = parse_strict_json(request, "results request")?;
+        let rows = self.0.read(&request);
+        serialize_json(&rows.map_err(pyo3::exceptions::PyValueError::new_err)?)
+    }
+}
+
 #[pyfunction]
 #[pyo3(signature = (request, library, run_id, hosts=Vec::new()))]
 fn predict_pipeline_json(
@@ -2939,7 +2961,9 @@ fn predict_pipeline_json(
 ) -> PyResult<String> {
     let record = parse_strict_json(request, "pipeline prediction")?;
     let output = crate::host::run_with(py, hosts, || {
-        nirs4all::pipeline_workflow::predict_pipeline(&record, library.as_ref(), run_id)
+        let answer =
+            nirs4all::pipeline_workflow::predict_pipeline(&record, library.as_ref(), run_id);
+        Ok(answer?)
     })?;
     serialize_json(&output)
 }
@@ -3131,6 +3155,9 @@ fn py_core_error(error: CoreDagMlError) -> PyErr {
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(run_numerical_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_pipeline_json, module)?)?;
+    module.add_class::<ResultsReader>()?;
+    let unsupported = module.py().get_type::<crate::host::UnsupportedRecipe>();
+    module.add("UnsupportedRecipe", unsupported)?;
     module.add_function(wrap_pyfunction!(predict_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(generated_sample_ids_json, module)?)?;
