@@ -148,7 +148,7 @@ def repetitions(data: Path, anchors: Path) -> None:
     """Three scans of 10 wavelengths for each of 40 samples."""
     x, y, ids, folds, parts = spectra(json.loads((data / "portable_dense_40x28.json").read_text()))
     x = x[:, :10]
-    record = lambda rows, **options: scans(x, y, ids, folds, parts, rows, **options)  # noqa: E731
+    record = lambda rows, **options: scans(x, y, ids, folds, parts, rows, **options)
     even = [(i, r) for r in range(3) for i in range(40)]
     write(data / "native_scans_40x3.json", record(even, name="scans-40x3"))
     # The new samples: four test samples, whose scans come mixed. The scans of a sample keep their order.
@@ -168,7 +168,7 @@ def repetitions(data: Path, anchors: Path) -> None:
     def samples(name, left_out=()):
         """The rows that the training must have, for the verifier."""
         keep = [i for i in range(40) if i not in left_out]
-        cells = lambda values: {"values": [values[i] for i in keep]}  # noqa: E731
+        cells = lambda values: {"values": [values[i] for i in keep]}
         ds = {"sample_ids": cells(ids)["values"], "partitions": cells(parts), "y": cells([float(v) for v in y])}
         write(data / name, {"dataset": ds, "fold_ids": [folds[i] for i in keep]})
 
