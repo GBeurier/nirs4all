@@ -267,36 +267,3 @@ class ParameterNormalizer:
                 params[key] = value
 
         return params
-
-    def validate_count(self, count: int, param_name: str = "count") -> None:
-        """
-        Validate that count is positive.
-
-        Args:
-            count: Count value to validate.
-            param_name: Parameter name for error messages.
-
-        Raises:
-            ValueError: If count <= 0.
-        """
-        if count <= 0:
-            raise ValueError(f"{param_name} must be positive, got {count}")
-
-    def validate_partition(self, partition: PartitionType) -> None:
-        """
-        Validate partition value.
-
-        Args:
-            partition: Partition value to validate.
-
-        Raises:
-            ValueError: If partition is not a valid value.
-
-        Note:
-            Currently accepts any string for flexibility, but could be
-            enhanced to enforce specific values.
-        """
-        valid_partitions = {"train", "test", "val", "validation"}
-        if partition not in valid_partitions:
-            # For now, allow any partition but could warn or raise
-            pass

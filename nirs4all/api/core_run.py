@@ -129,13 +129,14 @@ def run_on_core(
         manifest = run._record["results"]["manifest"]
         RUNS[manifest["run_id"]] = run
         CONTENTS[run] = contents[position // len(recipes)]
-        for found in manifest["run"]["searches"] if search is not None else []:
-            search.rename(found)
+        for found in manifest["run"]["searches"]:
+            if search is not None:
+                search.rename(found)
     result = RunResult(runs)
     if search is not None:
         search.check(result.best_score)
     for warning in result.warnings:
-        warnings.warn(warning, UserWarning, stacklevel=2)
+        warnings.warn(warning, UserWarning, stacklevel=3)
     for notice in result.notices:
         logger.info(notice)
     for run in runs if results_path is not None else []:

@@ -94,7 +94,7 @@ class QueryBuilder:
 
             # Validate column if validation is enabled
             if self._valid_columns is not None and col not in self._valid_columns:
-                continue  # Skip invalid columns silently for backward compatibility
+                continue  # A column that the index does not have does not filter.
 
             # Build condition based on value type
             if isinstance(value, list):

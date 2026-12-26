@@ -186,7 +186,7 @@ class PreprocPCAEvaluator:
 
         from n4m import roles
 
-        from nirs4all.api.catalog import procedure_outputs
+        from nirs4all.core.procedures import procedure_outputs
 
         diagnostic = roles.TransferMetrics(n_components=self.r, seed=0, paired=False, compute_trust=False)
         rows = []

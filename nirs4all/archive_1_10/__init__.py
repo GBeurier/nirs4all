@@ -86,11 +86,12 @@ def _rows(data: Any) -> tuple[Any, list[str] | None]:
     from .models import Rows
 
     if isinstance(data, MultimodalDataset):
-        return Rows(None, {name: source.values for name, source in data.sources.items()}, {}), list(data.sample_ids)
-    names, metadata = None, {}
+        return Rows(None, {name: np.asarray(source.values) for name, source in data.sources.items()}, {}), list(data.sample_ids)
+    names: list[str] | None = None
+    metadata: dict[str, np.ndarray] = {}
     if isinstance(data, Mapping) and "X" in data:
-        names, metadata, data = data.get("sample_ids"), data.get("metadata"), data["X"]
-        metadata = {} if metadata is None else {str(name): np.asarray(cells) for name, cells in pd.DataFrame(metadata).items()}
+        names, columns, data = data.get("sample_ids"), data.get("metadata"), data["X"]
+        metadata = {} if columns is None else {str(name): np.asarray(cells) for name, cells in pd.DataFrame(columns).items()}
     if not isinstance(data, (np.ndarray, list)):
         dataset = read_dataset(data)
         table = dataset.metadata({})

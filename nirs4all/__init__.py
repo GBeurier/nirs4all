@@ -29,10 +29,8 @@ if TYPE_CHECKING:
         RunResult,
         Session,
         UnsupportedRecipe,
-        calibrate,
         calibrate_predictions,
         conformal_metrics,
-        explain,
         export_onnx_linear,
         generate_variants,
         get_keyword_registry,
@@ -41,18 +39,20 @@ if TYPE_CHECKING:
         load_workspace_calibrated_result,
         load_workspace_robustness_report,
         open_experiment,
-        predict,
         predict_calibrated,
-        retrain,
-        robustness,
         robustness_rows,
-        run,
         run_multimodal,
         save_experiment,
         save_workspace_calibrated_result,
         save_workspace_robustness_report,
-        session,
     )
+    from .api.calibrate import calibrate as calibrate
+    from .api.explain import explain as explain
+    from .api.predict import predict as predict
+    from .api.retrain import retrain as retrain
+    from .api.robustness import robustness as robustness
+    from .api.run import run as run
+    from .api.session import session as session
     from .utils import framework, is_gpu_available, is_tensorflow_available
 
 __all__ = [

@@ -19,7 +19,6 @@ import yaml
 from nirs4all.data._features.feature_constants import AssumedUnit
 from nirs4all.data.bands import loaded_bands, project
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.data.relations import RELATION_KEYS, refuse_relation_config
 
 _SETTINGS = ("task_type", "aggregate", "aggregate_method", "aggregate_exclude_outliers", "repetition")
 # Notes for the reader of a configuration.
@@ -47,9 +46,10 @@ def describe(config: Any, *, name: str | None = None, conventions: list[str] | N
         ValueError: If the configuration is not valid.
     """
     written = _written(config)
-    refuse_relation_config(written)
+    if declared := next((key for key in ("repetition_spec", "relations") if written.get(key)), None):
+        raise ValueError(f"`{declared}` relates sources with different rows, and a dataset pairs its sources by row. Give the sources with their sample names to `nirs4all_io.MultimodalDataset`.")
     names = nio.canonical_keys(written)
-    unknown = [key for key, value in written.items() if value is not None and names[str(key)] is None and key not in {*_NOTES, *RELATION_KEYS} and not str(key).startswith("_")]
+    unknown = [key for key, value in written.items() if value is not None and names[str(key)] is None and key not in _NOTES and not str(key).startswith("_")]
     if unknown:
         warnings.warn(f"The dataset key(s) {unknown} have no effect. Settings of a dataset are for example 'global_params', 'train_x_params', "
                       "'repetition', 'task_type' and 'signal_type'.", UserWarning, stacklevel=4)
@@ -171,7 +171,6 @@ def read(spec: Any, name: str | None = None, *, limits: Any = "unlimited") -> Sp
     if any(len(bands["kept"]) < bands["width"] or not bands["names"] or bands["sample"] for bands in training):
         dataset._removed_bands = training
     dataset._may_contain_nan = dataset.has_nan
-    dataset._validation_measures = "val" in described.get("parts", ()) and "test" not in described["parts"]
     dataset._targets.refuse_missing = any(_policy(spec, source) == "abort" for source in _sources_with(spec, "targets"))
     return dataset
 

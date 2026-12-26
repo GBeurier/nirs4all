@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from nirs4all.core.task_type import _TASK_TYPE_ALIASES, TaskType
+from nirs4all.core.task_type import TASK_NAMES, TaskType
 
 
 def detect_task_type(y: np.ndarray) -> TaskType:
@@ -17,4 +17,4 @@ def detect_task_type(y: np.ndarray) -> TaskType:
     if not confidence:
         hint = "" if np.size(y) else ". The dataset has no target: declare train_y, or target_column for a column of the feature file"
         raise ValueError(f"Target array contains only NaN or empty values{hint}")
-    return TaskType(_TASK_TYPE_ALIASES[task])
+    return TaskType(TASK_NAMES[task])

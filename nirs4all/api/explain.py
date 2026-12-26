@@ -11,7 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 import numpy as np
-from nirs4all_core import RunResult
+from nirs4all_core import NativePipeline, RunResult
 
 from .core_model import core_model, name_of, rows_to_explain
 from .results import ExplainResult
@@ -111,7 +111,7 @@ def explain(
     if isinstance(model, (str, Path)) and not Path(model).exists():
         raise FileNotFoundError(f"There is no model file `{model}`.")
     fitted = core_model(model)
-    if fitted is None:
+    if not isinstance(fitted, NativePipeline):
         raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")
     if n_samples is not None:
         options["n_background"] = n_samples

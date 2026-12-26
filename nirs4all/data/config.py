@@ -16,7 +16,6 @@ import nirs4all_io as nio
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.reading import DatasetDescription, describe, is_array_input, read
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
-from nirs4all.utils.memory import estimate_dataset_bytes
 
 
 def _describe(config: Any) -> DatasetDescription:
@@ -362,7 +361,7 @@ class DatasetConfigs:
         if dataset is None and (dataset := self.cache.get(id(config))) is None:
             dataset = read(config, name)
             known = any(config is own for own, _ in self.configs)
-            if known and sum(map(estimate_dataset_bytes, [*self.cache.values(), dataset])) <= self.max_cache_bytes:
+            if known and sum(map(_bytes, [*self.cache.values(), dataset])) <= self.max_cache_bytes:
                 self.cache[id(config)] = dataset
         loaded: SpectroDataset = copy.deepcopy(dataset)
         return loaded
@@ -416,3 +415,8 @@ class DatasetConfigs:
 
     def get_datasets(self) -> list[SpectroDataset]:
         return list(self.iter_datasets())
+
+
+def _bytes(dataset: SpectroDataset) -> int:
+    """The memory of the arrays of a dataset."""
+    return sum(source._storage.nbytes for source in dataset._features.sources) + sum(targets.nbytes for targets in dataset._targets._data.values())

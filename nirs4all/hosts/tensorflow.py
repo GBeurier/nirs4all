@@ -64,7 +64,7 @@ class TensorFlowNetwork(Network):
         if not getattr(network, "compiled", False):
             if rate is None and ("compile" not in options or options.get("cyclic_lr")):
                 rate = 0.001
-            kept = {"optimizer": "adam", "loss": "mse", "metrics": ["mae", "mse"]}
+            kept: dict[str, Any] = {"optimizer": "adam", "loss": "mse", "metrics": ["mae", "mse"]}
             if classifies and not one_output:  # The targets are class numbers.
                 kept |= {"loss": "sparse_categorical_crossentropy", "metrics": ["accuracy"]}
             elif classifies:

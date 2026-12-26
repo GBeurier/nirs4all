@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, Unpack
+from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack
 
 import numpy as np
 from nirs4all_core import RunResult
@@ -95,7 +95,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
     )
 
 
-def _are_recipes(pipeline: Any) -> bool:
+def _are_recipes(pipeline: Any) -> TypeGuard[list[Any]]:
     """Whether each item of a list is a complete recipe. A list of steps can hold a list too, next to other steps."""
     return isinstance(pipeline, list) and bool(pipeline) and all(
         isinstance(item, (list, Path)) or isinstance(item, Mapping) and bool({"pipeline", "steps"} & item.keys())
@@ -104,5 +104,5 @@ def _are_recipes(pipeline: Any) -> bool:
     )
 
 
-def _are_datasets(dataset: Any) -> bool:
+def _are_datasets(dataset: Any) -> TypeGuard[list[Any]]:
     return isinstance(dataset, list) and bool(dataset) and all(isinstance(item, (str, Path, np.ndarray, tuple, Mapping, SpectroDataset, DatasetConfigs, MultimodalDataset)) for item in dataset)

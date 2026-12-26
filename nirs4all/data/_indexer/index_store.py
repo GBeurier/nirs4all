@@ -72,7 +72,7 @@ class IndexStore:
             pl.DataFrame: The complete index DataFrame.
 
         Note:
-            Direct DataFrame access is provided for backward compatibility
+            Direct DataFrame access is provided for exports
             and advanced use cases. Prefer using query methods when possible.
         """
         df: pl.DataFrame = self._df

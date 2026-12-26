@@ -50,17 +50,6 @@ def test_archives_of_1_10_predict_the_same_values(name: str) -> None:
     _assert_same(nirs4all.predict(ROOT / "1.10.0" / f"{name}.n4a", rows).y_pred, _expected("1.10.0", f"{name}/y_pred"))
 
 
-def test_a_dataset_pickled_by_1_10_gives_the_rows_to_predict() -> None:
-    """1.10.0 had no declared identities, no groups column and no roles of the validation rows."""
-    rows = SpectroDataset("rows")
-    rows.add_samples(make.new_rows({}), {"partition": "test"})
-    later = {"_identity_columns", "_groups_column", "_validation_measures", "_regressors_choose_class"}
-    published = SpectroDataset.__new__(SpectroDataset)
-    published.__setstate__({name: value for name, value in vars(rows).items() if name not in later})
-    result = nirs4all.predict(ROOT / "1.10.0" / "preprocessing.n4a", published)
-    _assert_same(result.y_pred, _expected("1.10.0", "preprocessing/y_pred"))
-
-
 def test_a_transferred_model_of_1_10_predicts_the_same_values() -> None:
     _assert_same(nirs4all.predict(ROOT / "1.10.0" / "transferred.n4a", make.new_rows({})).y_pred, _expected("1.10.0", "transferred/y_pred"))
 

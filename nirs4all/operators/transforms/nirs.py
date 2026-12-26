@@ -4,10 +4,6 @@ import scipy
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 
-from .._removed_names import missing_name
-
-__getattr__ = missing_name(__name__)
-
 # =============================================================================
 # PyBaselines Wrapper - General baseline correction
 # =============================================================================

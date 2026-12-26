@@ -11,7 +11,6 @@ from typing import Any
 
 import numpy as np
 
-from nirs4all.core.exceptions import RunRefusal
 from nirs4all.core.logging import get_logger
 
 from .networks import Network, NetworkHost, build, has_base
@@ -71,7 +70,7 @@ class TorchNetwork(Network):
         return train(network, (x[rows], targets[rows]), None if watched is None else (x[watched], targets[watched]), classes=classes, **options)
 
     def _values(self, x: np.ndarray) -> np.ndarray:
-        found = self._outputs(x).numpy()
+        found: np.ndarray = self._outputs(x).numpy()
         return found.reshape(-1, 1) if found.ndim == 1 else found
 
     def _class_numbers(self, x: np.ndarray) -> np.ndarray:
@@ -276,17 +275,17 @@ def _classification_loss(network: Any, outputs: Any, loss: Any, classes: int | N
         classes: Number of classes of the training rows.
 
     Raises:
-        RunRefusal: If the network has several outputs, but fewer than classes, or one output with ``CrossEntropyLoss``.
+        ValueError: If the network has several outputs, but fewer than classes, or one output with ``CrossEntropyLoss``.
     """
     from torch import nn
 
     assert classes is not None
     width = outputs.shape[1] if outputs.ndim == 2 else 0
     if width != 1 and width < classes:
-        raise RunRefusal(f"The network gives outputs of shape {tuple(outputs.shape)} for {len(outputs)} rows, and the training rows have {classes} classes. Give it one output "
+        raise ValueError(f"The network gives outputs of shape {tuple(outputs.shape)} for {len(outputs)} rows, and the training rows have {classes} classes. Give it one output "
                          "per class, with the loss 'CrossEntropyLoss'. For two classes, one output with the loss 'BCEWithLogitsLoss' is also possible.")
     if width == 1 and classes > 1 and isinstance(loss, nn.CrossEntropyLoss):
-        raise RunRefusal(f"CrossEntropyLoss needs one output per class. The network has one output, and the training rows have {classes} classes. Give it one output per class"
+        raise ValueError(f"CrossEntropyLoss needs one output per class. The network has one output, and the training rows have {classes} classes. Give it one output per class"
                          f"{', or keep one output with the loss BCEWithLogitsLoss' if classes == 2 else ''}")
     if width > classes:
         warnings.warn(f"The network has {width} outputs and the training rows have {classes} classes: the predictions use the first {classes} outputs only.", UserWarning, stacklevel=2)

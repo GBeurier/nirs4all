@@ -12,12 +12,7 @@ from typing import Any
 _LAZY_EXPORTS = {
     "Chart": "nirs4all.visualization.core_charts",
     "chart": "nirs4all.visualization.core_charts",
-    "PredictionAnalyzer": "nirs4all.visualization.predictions",
     "show_figures": "nirs4all.visualization.display",
-    "PipelineDiagram": "nirs4all.visualization.pipeline_diagram",
-    "plot_pipeline_diagram": "nirs4all.visualization.pipeline_diagram",
-    "BranchAnalyzer": "nirs4all.visualization.analysis.branch",
-    "BranchSummary": "nirs4all.visualization.analysis.branch",
 }
 
 __all__ = list(_LAZY_EXPORTS)

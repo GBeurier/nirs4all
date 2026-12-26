@@ -74,7 +74,7 @@ class Chart:
             ends = sorted((scale["low"], scale["high"]))
             palette = mpl.colormaps[_PALETTES[scale["palette"]]]
             colors = mpl.cm.ScalarMappable(mpl.colors.Normalize(*ends), palette if ends[0] == scale["low"] else palette.reversed())
-        shown: dict[str, Any] = {}
+        shown: dict[str | None, Any] = {}
         for series in panel["series"]:
             name = series["color"].get("category")
             values = np.array(series["color"].get("values", []), dtype=np.float64)
@@ -108,7 +108,7 @@ class Chart:
             axis = panel[side]
             title = f"{axis['label']} ({axis['unit']})" if axis["unit"] else axis["label"]
             if depth and side == "y":
-                axes.set_zlabel(title)
+                axes.set(zlabel=title)
                 axes.set_ylabel(scale["label"] if scale else "Class")
                 continue
             axes.set(**{f"{side}label": title})
@@ -123,9 +123,9 @@ class Chart:
             axes.tick_params("x", rotation=45)
         if scale:
             figure.colorbar(colors, ax=axes, label=scale["label"])
-        shown.pop(None, None)
-        if shown:
-            axes.legend(shown.values(), shown.keys(), fontsize="small")
+        named = {name: artist for name, artist in shown.items() if name is not None}
+        if named:
+            axes.legend(named.values(), named.keys(), fontsize="small")
 
 
 def chart(
@@ -162,16 +162,10 @@ def chart(
     """
     from nirs4all_core import chart as core_chart
 
-    from nirs4all.data._predictions.core_results import core_results, specimen_entries
     from nirs4all.data.core_record import core_dataset, core_folds
     from nirs4all.data.dataset import SpectroDataset
-    from nirs4all.data.predictions import Predictions
 
-    predictions = getattr(result, "predictions", result)
-    if isinstance(predictions, Predictions):
-        entries = specimen_entries(predictions, by_repetition, repetition_method, repetition_exclude_outliers) if by_repetition else predictions.filter_predictions()
-        result = core_results(entries)
-    elif by_repetition:
+    if by_repetition:
         options["by_sample"] = {"column": None if by_repetition is True else by_repetition, "method": repetition_method or "mean", "exclude_outliers": repetition_exclude_outliers}
     if isinstance(dataset, SpectroDataset):
         folds = dataset.folds
@@ -179,6 +173,5 @@ def chart(
         result = core_folds(folds) if folds else result
     description = core_chart(name, result, dataset, **options)
     if by_repetition:
-        column = getattr(predictions, "repetition_column", "repetition") if by_repetition is True else by_repetition
-        description["title"] += f", scans joined by {column}"
+        description["title"] += ", scans joined" + ("" if by_repetition is True else f" by {by_repetition}")
     return Chart(description)

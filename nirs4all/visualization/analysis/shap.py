@@ -909,22 +909,3 @@ class ShapAnalyzer:
             indices = indices[:top_n]
 
         return {int(idx): float(mean_shap[idx]) for idx in indices}
-
-    def save_results(self, results: dict[str, Any], output_path: str):
-        """Save SHAP results to disk using the new serializer."""
-        from nirs4all.pipeline.storage.artifacts.artifact_persistence import to_bytes
-
-        data, _ = to_bytes(results, format_hint=None)
-        with open(output_path, 'wb') as f:
-            f.write(data)
-        logger.info(f"Results saved to: {output_path}")
-
-    @staticmethod
-    def load_results(input_path: str) -> dict[str, Any]:
-        """Load SHAP results from disk using the new serializer."""
-        from nirs4all.pipeline.storage.artifacts.artifact_persistence import from_bytes
-
-        with open(input_path, 'rb') as f:
-            data = f.read()
-        result: dict[str, Any] = from_bytes(data, 'cloudpickle')
-        return result

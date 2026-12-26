@@ -1,16 +1,11 @@
 from collections.abc import Sequence
-
-# Import DataSelector for type annotations
-from typing import TYPE_CHECKING, Any, Literal, Union, overload
+from typing import Any, Literal
 
 import numpy as np
 
-if TYPE_CHECKING:
-    from nirs4all.pipeline.config.context import DataSelector, ExecutionContext
-
 IndexDict = dict[str, Any]
-# Selector can be either dict (legacy) or DataSelector (new typed) or ExecutionContext
-Selector = Union[IndexDict, 'DataSelector', 'ExecutionContext', None]  # noqa: UP007
+#: The rows of a dataset by the columns of its index, such as `{"partition": "train"}`. None is every row.
+Selector = IndexDict | None
 SourceSelector = int | list[int] | None
 OutputData = np.ndarray | list[np.ndarray]
 InputData = np.ndarray | list[np.ndarray]
@@ -23,17 +18,6 @@ SampleIndices = list[int] | np.ndarray
 PartitionType = Literal["train", "test", "val", "validation"]
 ProcessingList = list[str]
 SampleConfig = dict[str, Any]
-
-
-def as_block(values: Any) -> Any:
-    """Return the values of a source as an array, with a table of real numbers in float64.
-
-    Images, series and words keep their type. Series of uneven lengths stay as they are for their encoder.
-    """
-    if hasattr(values, "take_rows"):
-        return values
-    array = np.asarray(values)
-    return array.astype(np.float64, copy=False) if array.ndim == 2 and array.dtype.kind == "f" else array
 
 
 def get_num_samples(data: InputData | OutputData) -> int:

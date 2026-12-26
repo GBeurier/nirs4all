@@ -5,19 +5,23 @@ This module contains the main facade that coordinates all dataset blocks
 and provides the primary public API for users.
 """
 
+import contextlib
 import copy
+import hashlib
 import re
 import warnings
+from collections.abc import Iterable
+from typing import Any, Literal
 
 import numpy as np
+from sklearn.base import TransformerMixin
 
 from nirs4all.core.logging import get_logger
-from nirs4all.core.task_type import _TASK_TYPE_ALIASES, TaskType
+from nirs4all.core.task_type import TASK_NAMES, TaskType
 from nirs4all.data._dataset import FeatureAccessor, MetadataAccessor, TargetAccessor
 from nirs4all.data.features import Features
 from nirs4all.data.indexer import Indexer
 from nirs4all.data.metadata import Metadata
-from nirs4all.data.predictions import Predictions
 from nirs4all.data.signal_type import (
     SignalType,
     SignalTypeInput,
@@ -28,13 +32,14 @@ from nirs4all.data.targets import Targets
 from nirs4all.data.types import IndexDict, InputData, InputFeatures, Layout, OutputData, ProcessingList, Selector, SourceSelector, get_num_samples
 
 logger = get_logger(__name__)
-import contextlib
-from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast
 
-from sklearn.base import TransformerMixin
+def _sha256(arrays: Iterable[np.ndarray]) -> str:
+    """The SHA-256 of the bytes of these arrays, whatever their layout in memory."""
+    digest = hashlib.sha256()
+    for array in arrays:
+        digest.update(np.ascontiguousarray(array).data)
+    return digest.hexdigest()
 
-if TYPE_CHECKING:
-    from nirs4all.operators.data.repetition import RepetitionConfig
 
 class SpectroDataset:
     """
@@ -101,12 +106,8 @@ class SpectroDataset:
         # (e.g., loaded with na_policy="ignore" or after a transform introduces NaN).
         # Controllers check this flag to decide whether to run the runtime NaN guard.
         self._may_contain_nan: bool = False
-        # A configuration with ``val_x`` and no ``test_x``: these rows measure the model, as in SDK 1.10.0.
-        self._validation_measures: bool = False
         # The bands of each source, if some were removed or their names are uncertain (see ``nirs4all.data.bands``).
         self._removed_bands: list[dict[str, Any]] | None = None
-        # Two classes, and a step that chooses between a regressor and a classifier.
-        self._regressors_choose_class: bool = False
 
         # Initialize internal blocks
         _features_block = Features()
@@ -118,15 +119,9 @@ class SpectroDataset:
         self._target_accessor = TargetAccessor(self._indexer, _targets_block)
         self._metadata_accessor = MetadataAccessor(self._indexer, _metadata_block)
 
-        # Keep direct references for backward compatibility with internal code
         self._features = _features_block
         self._targets = _targets_block
         self._metadata = _metadata_block
-
-    def __setstate__(self, state: dict[str, Any]) -> None:
-        """Load a dataset that an earlier version pickled without the attributes added since 1.10.0."""
-        added: dict[str, Any] = {"_identity_columns": {}, "source_ids": [], "_groups_column": None, "_validation_measures": False, "_removed_bands": None, "_regressors_choose_class": False}
-        self.__dict__.update({**added, **state})
 
     # ========== PRIMARY API: Feature Methods ==========
 
@@ -140,7 +135,7 @@ class SpectroDataset:
             concat_source: If True, concatenate multiple sources along feature axis
             include_augmented: If True, include augmented versions of selected samples.
                              If False, return only base samples (origin=null).
-                             Default True for backward compatibility.
+                             Default True.
             include_excluded: If True, include samples marked as excluded.
                             If False (default), exclude samples marked as excluded=True.
                             Use True when transforming ALL features (e.g., preprocessing).
@@ -164,7 +159,7 @@ class SpectroDataset:
 
         Unlike :meth:`x`, this bypasses the two-phase base-keyed selection: each sample int
         (base OR augmented) addresses its own storage row directly, and rows are returned in
-        request order. The dag-ml resolver uses it to materialize a view whose ids may include
+        request order. It serves views whose ids may include
         augmented children, which the base-keyed ``x`` path filters out.
 
         Args:
@@ -198,7 +193,7 @@ class SpectroDataset:
             include_augmented: If True, include augmented versions of selected samples.
                              Augmented samples are automatically mapped to their origin's y value.
                              If False, return only base samples.
-                             Default True for backward compatibility.
+                             Default True.
             include_excluded: If True, include samples marked as excluded.
                             If False (default), exclude samples marked as excluded=True.
                             Use True when transforming ALL targets (e.g., y_processing).
@@ -834,10 +829,6 @@ class SpectroDataset:
                 return column
         return None
 
-    def identity_values(self, role: str, origins: list[int]) -> np.ndarray:
-        """Read identity metadata for explicit storage origins, including excluded rows."""
-        return self._metadata.get_column(self._identity_columns[role], np.asarray(origins, dtype=np.int64))
-
     @property
     def repetition(self) -> str | None:
         """
@@ -1080,7 +1071,7 @@ class SpectroDataset:
 
     # ========== Repetition Transformation Methods ==========
 
-    def _get_sample_groups(self, column: str, *, storage_rows: np.ndarray | None = None) -> dict[Any, list[int]]:
+    def _get_sample_groups(self, column: str) -> dict[Any, list[int]]:
         """Get sample groups by a metadata column or target values.
 
         Groups samples by the unique values in the specified column, returning
@@ -1091,7 +1082,6 @@ class SpectroDataset:
             column: Column name to group by. Special values:
                 - "y": Group by target values (y_true)
                 - Any other string: Metadata column name
-            storage_rows: Base row IDs to retain when grouping for a reshape.
 
         Returns:
             Dict mapping group keys (sample IDs) to lists of row indices.
@@ -1119,547 +1109,20 @@ class SpectroDataset:
                     "Cannot group by 'y': no target values available. "
                     "Add targets first using add_targets(). [Error: REP-E003]"
                 )
-            values = y if storage_rows is None else y[storage_rows]
+            values = y
         else:
             if column not in self.metadata_columns:
                 raise ValueError(
                     f"Column '{column}' not found in metadata. "
                     f"Available columns: {self.metadata_columns}. [Error: REP-E001]"
                 )
-            values = self.metadata_column(column) if storage_rows is None else self._metadata.get_column(column, storage_rows)
+            values = self.metadata_column(column)
 
         groups: dict[Any, list[int]] = defaultdict(list)
         for index, value in enumerate(values):
             key = tuple(value) if hasattr(value, "__iter__") and not isinstance(value, str) else value
-            groups[key].append(index if storage_rows is None else int(storage_rows[index]))
+            groups[key].append(index)
         return dict(groups)
-
-    def _reshape_groups(self, config: "RepetitionConfig") -> tuple[dict[Any, list[int]], int]:
-        """Keep storage IDs aligned across features, targets, metadata and partitions."""
-        column = config.resolve_column(self.aggregate)
-        if self._identity_columns and column != self._identity_columns.get("sample_id"):
-            raise ValueError("Repetition fusion must use the declared sample_id column")
-        if len(self._indexer.x_indices({}, include_augmented=False, include_excluded=True)) != self.num_samples:
-            raise ValueError("Reshape physical repetitions before data augmentation")
-        rows = self._indexer.x_indices({}, include_augmented=False)
-        groups = self._get_sample_groups(column, storage_rows=rows)
-        if "group_id" in self._identity_columns:
-            labels = self.identity_values("group_id", rows.tolist())
-            group_by_row = dict(zip(rows, labels, strict=True))
-            if any(len({group_by_row[i] for i in indices}) > 1 for indices in groups.values()):
-                raise ValueError("Repetition fusion cannot collapse a specimen with different declared group IDs")
-        return self._validate_repetition_groups(groups, config)
-
-    def _validate_repetition_groups(
-        self,
-        groups: dict[Any, list[int]],
-        config: "RepetitionConfig"
-    ) -> tuple[dict[Any, list[int]], int]:
-        """Validate and optionally adjust sample groups for equal repetitions.
-
-        Args:
-            groups: Dict mapping sample IDs to row indices lists.
-            config: RepetitionConfig with validation settings.
-
-        Returns:
-            Tuple of (validated_groups, n_reps) where n_reps is the number
-            of repetitions per sample.
-
-        Raises:
-            ValueError: If groups have unequal sizes and on_unequal="error",
-                or if expected_reps doesn't match actual counts.
-        """
-        from nirs4all.operators.data.repetition import UnequelRepsStrategy
-
-        if not groups:
-            raise ValueError(
-                "No sample groups found. Check that the grouping column "
-                "has valid values. [Error: REP-E002]"
-            )
-
-        # The rebuilt sample inherits its first row's partition. Check before
-        # truncation or padding so no test spectrum can become a training feature.
-        partitions = self._indexer.get_column_values("partition")
-        if partitions and any(len({partitions[row] for row in rows}) > 1 for rows in groups.values()):
-            raise ValueError("A repetition group spans multiple partitions. "
-                             "Assign every measurement of each specimen to the same partition before reshaping.")
-
-        # Get counts per group
-        counts = {k: len(v) for k, v in groups.items()}
-        unique_counts = set(counts.values())
-        min_count = min(unique_counts)
-        max_count = max(unique_counts)
-
-        # Determine expected repetitions
-        if config.expected_reps is not None:
-            n_reps = config.expected_reps
-        else:
-            # Use mode (most common count) as expected
-            from collections import Counter
-            count_freq = Counter(counts.values())
-            n_reps = count_freq.most_common(1)[0][0]
-
-        # Check for unequal counts
-        if len(unique_counts) > 1 or (config.expected_reps and n_reps not in unique_counts):
-            strategy = config.get_unequal_strategy()
-
-            if strategy == UnequelRepsStrategy.ERROR:
-                count_summary = {c: sum(1 for v in counts.values() if v == c) for c in unique_counts}
-                raise ValueError(
-                    f"Unequal repetition counts detected: {count_summary}. "
-                    f"Expected {n_reps} repetitions per sample. "
-                    f"Use on_unequal='drop', 'pad', or 'truncate' to handle this. "
-                    f"[Error: REP-E002]"
-                )
-
-            elif strategy == UnequelRepsStrategy.DROP:
-                # Keep only groups with expected count
-                groups = {k: v for k, v in groups.items() if len(v) == n_reps}
-                if not groups:
-                    raise ValueError(
-                        f"After dropping, no samples remain with {n_reps} repetitions. "
-                        f"[Error: REP-E002]"
-                    )
-                logger.warning(
-                    f"Dropped {len(counts) - len(groups)} samples with != {n_reps} repetitions"
-                )
-
-            elif strategy == UnequelRepsStrategy.TRUNCATE:
-                # Use minimum count
-                n_reps = min_count
-                groups = {k: v[:n_reps] for k, v in groups.items()}
-                logger.warning(
-                    f"Truncated all groups to {n_reps} repetitions (minimum)"
-                )
-
-            elif strategy == UnequelRepsStrategy.PAD:
-                # Pad will be handled during reshaping (use NaN/repeat last)
-                n_reps = max_count
-                logger.warning(
-                    f"Will pad shorter groups to {n_reps} repetitions with NaN"
-                )
-
-        # Sort indices within each group if preserve_order is True
-        if config.preserve_order:
-            groups = {k: sorted(v) for k, v in groups.items()}
-
-        return groups, n_reps
-
-    def reshape_reps_to_sources(self, config: "RepetitionConfig") -> None:
-        """Transform repetitions into separate data sources.
-
-        Each repetition index becomes a new source, reducing the number of
-        samples but increasing the number of sources. This enables per-source
-        branching and multi-source modeling strategies.
-
-        Input: n_sources × (n_samples, n_pp, n_features)
-        Output: (n_sources × n_reps) × (n_unique_samples, n_pp, n_features)
-
-        Args:
-            config: RepetitionConfig with column and options.
-
-        Raises:
-            ValueError: If grouping column not found, groups have unequal sizes
-                and on_unequal="error", or no valid groups found.
-
-        Example:
-            >>> # With 120 samples (30 unique × 4 reps), 1 source, 500 features
-            >>> config = RepetitionConfig(column="Sample_ID")
-            >>> dataset.reshape_reps_to_sources(config)
-            >>> # Result: 4 sources × (30 samples, 1 pp, 500 features)
-        """
-        groups, n_reps = self._reshape_groups(config)
-
-        n_unique = len(groups)
-        n_existing_sources = self.n_sources
-
-        logger.info(
-            f"Reshaping repetitions to sources: "
-            f"{self.num_samples} samples → {n_unique} samples × {n_reps} reps"
-        )
-        logger.info(f"  Sources: {n_existing_sources} → {n_existing_sources * n_reps}")
-
-        # Collect new source data
-        # For each existing source, create n_reps new sources
-        new_sources_data = []
-        new_processing_ids = []
-
-        for src_idx in range(n_existing_sources):
-            # Get current source data in 3D layout
-            X = self.x({}, layout="3d", concat_source=False, include_augmented=True, include_excluded=True)
-            X_src = X[src_idx] if isinstance(X, list) else X
-
-            n_pp = X_src.shape[1]
-            n_features = X_src.shape[2]
-            processing_ids = self.features_processings(src_idx)
-
-            # Create one new source per repetition index
-            for rep_idx in range(n_reps):
-                # Gather samples for this repetition
-                rep_data = np.zeros((n_unique, n_pp, n_features), dtype=X_src.dtype)
-
-                for sample_idx, (_sample_id, row_indices) in enumerate(groups.items()):
-                    if rep_idx < len(row_indices):
-                        rep_data[sample_idx] = X_src[row_indices[rep_idx]]
-                    else:
-                        # Pad with NaN for missing repetitions
-                        rep_data[sample_idx] = np.nan
-
-                new_sources_data.append(rep_data)
-                new_processing_ids.append(processing_ids)
-
-        # Get sample keys in order
-        sample_keys = list(groups.keys())
-
-        # Rebuild metadata - take first row from each group
-        first_indices = [groups[k][0] for k in sample_keys]
-        old_metadata = self._metadata.df if self._metadata.num_rows > 0 else None
-
-        # Clear and rebuild the dataset
-        self._rebuild_dataset_from_sources(
-            sources_data=new_sources_data,
-            processing_ids=new_processing_ids,
-            sample_keys=sample_keys,
-            old_metadata=old_metadata,
-            first_indices=first_indices,
-            config=config,
-            transformation_type="sources"
-        )
-
-        logger.success(
-            f"Reshaped to {len(new_sources_data)} sources × {n_unique} samples"
-        )
-
-    def reshape_reps_to_preprocessings(self, config: "RepetitionConfig") -> None:
-        """Transform repetitions into additional preprocessing slots.
-
-        Each repetition becomes a new preprocessing dimension, reducing the
-        number of samples but increasing the preprocessing count. This enables
-        multi-preprocessing modeling strategies.
-
-        Input: n_sources × (n_samples, n_pp, n_features)
-        Output: n_sources × (n_unique_samples, n_pp × n_reps, n_features)
-
-        Args:
-            config: RepetitionConfig with column and options.
-
-        Raises:
-            ValueError: If grouping column not found, groups have unequal sizes
-                and on_unequal="error", or no valid groups found.
-
-        Example:
-            >>> # With 120 samples (30 unique × 4 reps), 1 source, 1 pp, 500 features
-            >>> config = RepetitionConfig(column="Sample_ID")
-            >>> dataset.reshape_reps_to_preprocessings(config)
-            >>> # Result: 1 source × (30 samples, 4 pp, 500 features)
-        """
-        groups, n_reps = self._reshape_groups(config)
-
-        n_unique = len(groups)
-        n_existing_sources = self.n_sources
-
-        logger.info(
-            f"Reshaping repetitions to preprocessings: "
-            f"{self.num_samples} samples → {n_unique} samples × {n_reps} reps"
-        )
-
-        # Collect new source data
-        new_sources_data = []
-        new_processing_ids = []
-
-        for src_idx in range(n_existing_sources):
-            # Get current source data in 3D layout
-            X = self.x({}, layout="3d", concat_source=False, include_augmented=True, include_excluded=True)
-            X_src = X[src_idx] if isinstance(X, list) else X
-
-            n_existing_pp = X_src.shape[1]
-            n_features = X_src.shape[2]
-            existing_processing_ids = self.features_processings(src_idx)
-
-            # New shape: (n_unique, n_existing_pp * n_reps, n_features)
-            new_n_pp = n_existing_pp * n_reps
-            new_data = np.zeros((n_unique, new_n_pp, n_features), dtype=X_src.dtype)
-
-            # Build new processing names
-            new_pp_names = []
-            for rep_idx in range(n_reps):
-                for pp_name in existing_processing_ids:
-                    new_pp_names.append(config.get_pp_name(rep_idx, pp_name))
-
-            # Fill data: for each unique sample, stack all repetitions
-            for sample_idx, (_sample_id, row_indices) in enumerate(groups.items()):
-                for rep_idx in range(n_reps):
-                    if rep_idx < len(row_indices):
-                        row_idx = row_indices[rep_idx]
-                        # Copy all existing preprocessings for this repetition
-                        pp_start = rep_idx * n_existing_pp
-                        pp_end = pp_start + n_existing_pp
-                        new_data[sample_idx, pp_start:pp_end] = X_src[row_idx]
-                    else:
-                        # Pad with NaN
-                        pp_start = rep_idx * n_existing_pp
-                        pp_end = pp_start + n_existing_pp
-                        new_data[sample_idx, pp_start:pp_end] = np.nan
-
-            new_sources_data.append(new_data)
-            new_processing_ids.append(new_pp_names)
-
-            logger.info(
-                f"  Source {src_idx}: {n_existing_pp} pp → {new_n_pp} pp"
-            )
-
-        # Get sample keys in order
-        sample_keys = list(groups.keys())
-
-        # Rebuild metadata - take first row from each group
-        first_indices = [groups[k][0] for k in sample_keys]
-        old_metadata = self._metadata.df if self._metadata.num_rows > 0 else None
-
-        # Clear and rebuild the dataset
-        self._rebuild_dataset_from_sources(
-            sources_data=new_sources_data,
-            processing_ids=new_processing_ids,
-            sample_keys=sample_keys,
-            old_metadata=old_metadata,
-            first_indices=first_indices,
-            config=config,
-            transformation_type="preprocessings"
-        )
-
-        logger.success(
-            f"Reshaped to {n_unique} samples × {new_sources_data[0].shape[1]} preprocessings"
-        )
-
-    def _rebuild_dataset_from_sources(
-        self,
-        sources_data: list[np.ndarray],
-        processing_ids: list[list[str]],
-        sample_keys: list[Any],
-        old_metadata: Any | None,
-        first_indices: list[int],
-        config: "RepetitionConfig",
-        transformation_type: str
-    ) -> None:
-        """Rebuild dataset with new sources/structure after repetition transformation.
-
-        This internal method replaces the feature storage, indexer, and metadata
-        with new data after rep_to_sources or rep_to_pp transformation.
-
-        Args:
-            sources_data: List of 3D arrays, one per new source.
-            processing_ids: List of processing ID lists, one per new source.
-            sample_keys: Sample identifiers (from grouping column).
-            old_metadata: Original metadata DataFrame (or None).
-            first_indices: Row indices to extract metadata from (first per group).
-            config: RepetitionConfig for naming options.
-            transformation_type: "sources" or "preprocessings" for logging.
-        """
-        n_samples = len(sample_keys)
-        n_sources = len(sources_data)
-
-        if self._targets.num_samples and any(idx >= self._targets.num_samples for idx in first_indices):
-            raise ValueError("Cannot reshape repetitions with partially unlabeled targets; target rows would not align with rebuilt samples")
-        new_features = self._build_rebuilt_features(sources_data, processing_ids)
-        replicas = n_sources // self.n_sources if transformation_type == "sources" else 1
-        for idx, source in enumerate(new_features.sources):
-            original = idx // replicas
-            source._header_mgr = copy.deepcopy(self._features.sources[original]._header_mgr)
-        new_indexer = self._build_rebuilt_indexer(processing_ids, first_indices, n_samples)
-        self._rebuild_metadata_from_indices(old_metadata, first_indices, new_indexer)
-        self._rebuild_targets_from_indices(first_indices, new_indexer)
-
-        # Replace internal storage
-        self._features = new_features
-        self._indexer = new_indexer
-        self._feature_accessor = self._feature_accessor.__class__(
-            new_indexer, new_features
-        )
-
-        # Reset signal types for new sources
-        self._signal_types = [SignalType.AUTO] * n_sources
-        self._signal_type_forced = [False] * n_sources
-
-        # A fused row identifies the specimen. The first scan's observation
-        # and repetition labels no longer describe the resulting feature row.
-        self._identity_columns.pop("observation_id", None)
-        self._identity_columns.pop("repetition_id", None)
-
-        # Clear folds (CV needs to be re-run on new sample count)
-        self._folds = []
-
-        # Invalidate content hash since features were rebuilt
-        self._invalidate_content_hash()
-
-    @staticmethod
-    def _build_rebuilt_features(
-        sources_data: list[np.ndarray],
-        processing_ids: list[list[str]],
-    ) -> "Features":
-        """Create a fresh ``Features`` block from per-source 3D arrays.
-
-        Args:
-            sources_data: List of 3D arrays, one per new source.
-            processing_ids: List of processing ID lists, one per new source.
-
-        Returns:
-            Newly built ``Features`` block with one ``FeatureSource`` per input source.
-        """
-        # Reset feature storage
-        from nirs4all.data._features import FeatureSource
-        from nirs4all.data.features import Features
-
-        # Create new features block
-        new_features = Features()
-        new_features.sources = []
-
-        for _src_idx, (data_3d, pp_ids) in enumerate(zip(sources_data, processing_ids, strict=False)):
-            source = FeatureSource()
-            # Add samples as 2D (first pp), then reset with full 3D
-            source.reset_features(data_3d, pp_ids)
-            new_features.sources.append(source)
-
-        return new_features
-
-    def _build_rebuilt_indexer(
-        self,
-        processing_ids: list[list[str]],
-        first_indices: list[int],
-        n_samples: int,
-    ) -> "Indexer":
-        """Create a fresh ``Indexer`` with reduced sample count after a repetition transform.
-
-        Reads partition/group columns from ``self._indexer`` at ``first_indices`` and
-        replays them into a new indexer in the same order as the rebuilt arrays.
-
-        Args:
-            processing_ids: List of processing ID lists, one per new source.
-            first_indices: Row indices (first per group) into the old indexer.
-            n_samples: Total number of samples in the rebuilt dataset.
-
-        Returns:
-            Newly built ``Indexer``.
-        """
-        from nirs4all.data.indexer import Indexer
-
-        # Create new indexer with reduced sample count
-        new_indexer = Indexer()
-
-        # Get partition info from old indexer if possible
-        old_partitions = self._indexer.get_column_values("partition")
-        new_partitions = [str(old_partitions[idx]) for idx in first_indices] if old_partitions else None
-
-        # Get group info
-        old_groups = self._indexer.get_column_values("group")
-        new_groups = [old_groups[idx] for idx in first_indices] if old_groups else None
-
-        # Preserve partition labels in the rebuilt sample order.
-        if new_partitions:
-            # Replay labels in feature/metadata order; grouping by partition
-            # would move interleaved test rows without moving their arrays.
-            new_indexer.add_samples(
-                count=n_samples, partition=cast(Any, new_partitions),
-                group=new_groups, processings=processing_ids[0] if processing_ids else ["raw"],
-            )
-        else:
-            # All train by default
-            new_indexer.add_samples(
-                count=n_samples,
-                partition="train",
-                group=new_groups,
-                processings=processing_ids[0] if processing_ids else ["raw"]
-            )
-
-        return new_indexer
-
-    def _rebuild_metadata_from_indices(
-        self,
-        old_metadata: Any | None,
-        first_indices: list[int],
-        new_indexer: "Indexer",
-    ) -> None:
-        """Rebuild the metadata block from selected rows, if metadata exists.
-
-        Extracts rows at ``first_indices`` from ``old_metadata`` and replaces
-        ``self._metadata`` / ``self._metadata_accessor``. No-op when there is no metadata.
-
-        Args:
-            old_metadata: Original metadata DataFrame (or None).
-            first_indices: Row indices to extract (first per group).
-            new_indexer: The rebuilt indexer the new accessor is bound to.
-        """
-        # Rebuild metadata if exists
-        if old_metadata is not None and len(old_metadata) > 0:
-            import polars as pl
-
-            # Extract rows corresponding to first_indices
-            new_metadata_rows = old_metadata[first_indices]
-
-            # Reset metadata block using add_metadata (proper method)
-            from nirs4all.data.metadata import Metadata
-            new_metadata = Metadata()
-            # Rebuild only the internal index; preserve user row_id metadata.
-            if self._metadata.row_id_column in new_metadata_rows.columns:
-                new_metadata_rows = new_metadata_rows.drop(self._metadata.row_id_column)
-            new_metadata.add_metadata(new_metadata_rows)
-
-            self._metadata = new_metadata
-            self._metadata_accessor = self._metadata_accessor.__class__(
-                new_indexer, new_metadata
-            )
-
-    def _rebuild_targets_from_indices(
-        self,
-        first_indices: list[int],
-        new_indexer: "Indexer",
-    ) -> None:
-        """Rebuild the targets block from selected rows, if targets exist.
-
-        Selects every target processing at ``first_indices``, preserves the fitted
-        conversion chain and task type, and replaces ``self._targets`` / ``self._target_accessor``. No-op
-        when there are no targets (or no numeric values).
-
-        Args:
-            first_indices: Row indices to extract (first per group).
-            new_indexer: The rebuilt indexer the new accessor is bound to.
-        """
-        # Rebuild targets if exists (use first_indices)
-        if self._targets.num_samples > 0:
-            new_targets = copy.deepcopy(self._targets)
-            new_targets._data = {name: values[first_indices].copy() for name, values in self._targets._data.items()}
-            new_targets._stats_cache.clear()
-
-            self._targets = new_targets
-            self._target_accessor = self._target_accessor.__class__(
-                new_indexer, new_targets
-            )
-
-    def short_preprocessings_str(self) -> str:
-        """Get shortened processing string for display."""
-        processings = "|".join(self.features_processings(0))
-        replacements = [
-            ("raw_", ""),
-            ("SavitzkyGolay", "SG"),
-            ("MultiplicativeScatterCorrection", "MSC"),
-            ("StandardNormalVariate", "SNV"),
-            ("FirstDerivative", "1stDer"),
-            ("SecondDerivative", "2ndDer"),
-            ("Detrend", "Detr"),
-            ("Gaussian", "Gauss"),
-            ("Haar", "Haar"),
-            ("LogTransform", "Log"),
-            ("MinMaxScaler", "MinMax"),
-            ("RobustScaler", "Rbt"),
-            ("StandardScaler", "Std"),
-            ("QuantileTransformer", "Quant"),
-            ("PowerTransformer", "Pow"),
-        ]
-        for long, short in replacements:
-            processings = processings.replace(long, short)
-
-        # replace expr _<digit>_ with | then remaining _<digits> with nothing
-        processings = re.sub(r'_\d+_', '>', processings)
-        processings = re.sub(r'_\d+', '', processings)
-        return processings
 
     def features_sources(self) -> int:
         """Get number of feature sources."""
@@ -1689,27 +1152,10 @@ class SpectroDataset:
         Returns:
             64-character SHA-256 hex digest, identical in every environment.
         """
-        from nirs4all.utils.hashing import compute_data_hash
-
-        # Per-source requests are not cached (uncommon, cheap enough)
         if source_index is not None:
-            arr = self._features.sources[source_index]._storage.array
-            return compute_data_hash(arr)
-
-        if self._content_hash_cache is not None:
-            return self._content_hash_cache
-
-        # Hash all sources by concatenating their bytes. The identity is persisted and
-        # validated across environments, so it is always SHA-256.
-        import hashlib
-
-        hasher = hashlib.sha256()
-
-        for source in self._features.sources:
-            arr = np.ascontiguousarray(source._storage.array)
-            hasher.update(arr.data.tobytes())
-
-        self._content_hash_cache = hasher.hexdigest()
+            return _sha256([self._features.sources[source_index]._storage.array])
+        if self._content_hash_cache is None:
+            self._content_hash_cache = _sha256(source._storage.array for source in self._features.sources)
         return self._content_hash_cache
 
     # ========== PRIMARY API: Target Methods ==========
@@ -1738,7 +1184,7 @@ class SpectroDataset:
 
         Args:
             task_type: Task type as a string or TaskType enum. Accepted strings (see
-                ``_TASK_TYPE_ALIASES``): 'regression'/'reg', 'binary'/'binary_classification',
+                ``TASK_NAMES``): 'regression'/'reg', 'binary'/'binary_classification',
                 'multiclass'/'multiclass_classification', and the generic
                 'classification'/'clf' (binary vs multiclass is resolved from the targets).
             forced: If True, prevents auto-detection from overriding this value
@@ -1748,7 +1194,7 @@ class SpectroDataset:
             ValueError: If ``task_type`` is a string that is not a recognized alias.
         """
         if isinstance(task_type, str):
-            resolved = _TASK_TYPE_ALIASES.get(task_type.lower())
+            resolved = TASK_NAMES.get(task_type.lower())
             if resolved is None:
                 raise ValueError(
                     f"Unknown task_type {task_type!r}. Valid values: 'regression', "
@@ -1827,7 +1273,7 @@ class SpectroDataset:
             selector: Filter selector (e.g., {"partition": "train"})
             columns: Specific columns to return (None = all)
             include_augmented: If True, include augmented versions of selected samples.
-                             Default True for backward compatibility.
+                             Default True.
 
         Returns:
             Polars DataFrame with metadata
@@ -1845,7 +1291,7 @@ class SpectroDataset:
             column: Column name
             selector: Filter selector (e.g., {"partition": "train"})
             include_augmented: If True, include augmented versions of selected samples.
-                             Default True for backward compatibility.
+                             Default True.
 
         Returns:
             Numpy array of column values
@@ -1865,7 +1311,7 @@ class SpectroDataset:
             selector: Filter selector (e.g., {"partition": "train"})
             method: "label" for label encoding or "onehot" for one-hot encoding
             include_augmented: If True, include augmented versions of selected samples.
-                             Default True for backward compatibility.
+                             Default True.
 
         Returns:
             Tuple of (numeric_array, encoding_info)
@@ -1885,7 +1331,7 @@ class SpectroDataset:
             values: New values
             selector: Filter selector (None = all samples)
             include_augmented: If True, include augmented versions of selected samples.
-                             Default True for backward compatibility.
+                             Default True.
         """
         self._metadata_accessor.update_metadata(column, values, selector, include_augmented)
 
@@ -1918,18 +1364,6 @@ class SpectroDataset:
     def set_folds(self, folds_iterable) -> None:
         """Set cross-validation folds from an iterable of (train_idx, val_idx) tuples."""
         self._folds = list(folds_iterable)
-
-    @property
-    def num_folds(self) -> int:
-        """Return the number of folds."""
-        return len(self._folds)
-
-    def _fold_str(self) -> str:
-        """Get string representation of folds."""
-        if not self._folds:
-            return ""
-        folds_count = [(len(train), len(val)) for train, val in self._folds]
-        return str(folds_count)
 
     # ========== Index and Size Properties ==========
 
@@ -2058,8 +1492,7 @@ class SpectroDataset:
         """
         condition = None
         if selector:
-            selector_dict = self._indexer._ensure_selector_dict(selector)
-            condition = self._indexer._query_builder.build(selector_dict, exclude_columns=["processings"])
+            condition = self._indexer._query_builder.build(dict(selector), exclude_columns=["processings"])
 
         values = self._indexer._store.get_tags(name, condition)
         return np.array(values)
@@ -2141,182 +1574,6 @@ class SpectroDataset:
         """
         return self._indexer._store.has_tag_column(name)
 
-    # ========== Rich Metadata for Run Manifests ==========
-
-    def get_dataset_metadata(self, include_y_stats: bool = True) -> dict[str, Any]:
-        """
-        Get comprehensive dataset metadata for run manifests.
-
-        Returns metadata suitable for efficient path resolution and
-        dataset version tracking in run manifests.
-
-        Args:
-            include_y_stats: If True, include target variable statistics
-
-        Returns:
-            Dict with:
-                - name: Dataset name
-                - path: Original file path (if set)
-                - hash: Content hash (if computed)
-                - file_size: File size in bytes (if available)
-                - n_samples: Number of samples
-                - n_features: Number of features
-                - n_sources: Number of feature sources
-                - task_type: Classification or regression
-                - num_classes: Number of classes (classification only)
-                - y_columns: Target column names
-                - y_stats: Target statistics (min, max, mean, std)
-                - wavelength_range: [min, max] wavelength
-                - wavelength_unit: Unit (nm, cm-1)
-                - signal_types: List of signal types per source
-                - metadata_columns: Available metadata columns
-
-        Example:
-            >>> meta = dataset.get_dataset_metadata()
-            >>> print(meta["n_samples"], meta["y_stats"])
-        """
-        meta: dict[str, Any] = {
-            "name": self.name,
-            "n_samples": self._feature_accessor.num_samples if self._features.sources else 0,
-            "n_features": self._feature_accessor.num_features if self._features.sources else 0,
-            "n_sources": self._feature_accessor.num_sources if self._features.sources else 0,
-        }
-
-        self._add_path_metadata(meta)
-        self._add_hash_metadata(meta)
-        self._add_task_type_metadata(meta)
-        self._add_y_stats_metadata(meta, include_y_stats)
-
-        # Wavelength info
-        if self._features.sources:
-            self._add_wavelength_metadata(meta)
-            self._add_signal_types_metadata(meta)
-
-        # Metadata columns
-        if self._metadata.num_rows > 0:
-            meta["metadata_columns"] = self._metadata.columns
-
-        return meta
-
-    def _add_path_metadata(self, meta: dict[str, Any]) -> None:
-        """Add ``path`` / ``file_size`` to ``meta`` when loaded from a file (in place)."""
-        from pathlib import Path
-
-        # Path and file info (if loaded from file)
-        source_path = getattr(self, '_source_path', None)
-        if source_path:
-            meta["path"] = str(source_path)
-            path_obj = Path(source_path)
-            if path_obj.exists():
-                meta["file_size"] = path_obj.stat().st_size
-
-    def _add_hash_metadata(self, meta: dict[str, Any]) -> None:
-        """Add content ``hash`` to ``meta`` via the non-materializing path (in place).
-
-        Reads ``meta["n_samples"]``; falls back to the cached hash if recomputation raises.
-        """
-        # Content hash (non-materializing feature path).
-        if self._features.sources and meta["n_samples"] > 0:
-            try:
-                meta["hash"] = self.content_hash()
-            except Exception:
-                if self._content_hash_cache:
-                    meta["hash"] = self._content_hash_cache
-
-    def _add_task_type_metadata(self, meta: dict[str, Any]) -> None:
-        """Add ``task_type`` (and ``num_classes`` for classification) to ``meta`` (in place)."""
-        # Task type
-        task_type = self._target_accessor.task_type
-        if task_type:
-            meta["task_type"] = task_type.value if hasattr(task_type, 'value') else str(task_type)
-
-            # Classification-specific
-            if self.is_classification:
-                meta["num_classes"] = self.num_classes
-
-    def _add_y_stats_metadata(self, meta: dict[str, Any], include_y_stats: bool) -> None:
-        """Add target ``y_stats`` to ``meta`` when requested and targets exist (in place).
-
-        Emits a class-distribution dict for classification or min/max/mean/std for
-        regression; swallows any error (leaving ``meta`` untouched).
-        """
-        # Target statistics
-        if include_y_stats and self._targets.num_samples > 0:
-            try:
-                y = self.y(None)
-                if y is not None and len(y) > 0:
-                    if self.is_classification:
-                        # For classification, show class distribution
-                        unique, counts = np.unique(y, return_counts=True)
-                        meta["y_stats"] = {
-                            "n_classes": len(unique),
-                            "class_distribution": dict(zip(unique.astype(str).tolist(), counts.tolist(), strict=False)),
-                        }
-                    else:
-                        # For regression, show numeric stats
-                        meta["y_stats"] = {
-                            "min": float(np.nanmin(y)),
-                            "max": float(np.nanmax(y)),
-                            "mean": float(np.nanmean(y)),
-                            "std": float(np.nanstd(y)) if len(y) > 1 else 0.0,
-                        }
-            except Exception:
-                pass
-
-    def _add_wavelength_metadata(self, meta: dict[str, Any]) -> None:
-        """Add ``wavelength_range`` / ``wavelength_unit`` from the first source (in place).
-
-        Swallows any error (leaving ``meta`` untouched). Caller guards on ``self._features.sources``.
-        """
-        try:
-            # Get wavelength range from first source
-            wavelengths = self.float_headers(0)
-            if wavelengths is not None and len(wavelengths) > 0:
-                meta["wavelength_range"] = [float(wavelengths.min()), float(wavelengths.max())]
-
-                # Detect unit
-                header_unit = self.header_unit(0)
-                if header_unit:
-                    meta["wavelength_unit"] = header_unit
-                elif wavelengths.max() > 100:
-                    meta["wavelength_unit"] = "nm" if wavelengths.max() < 3000 else "cm-1"
-        except Exception:
-            pass
-
-    def _add_signal_types_metadata(self, meta: dict[str, Any]) -> None:
-        """Add per-source ``signal_types`` to ``meta`` (in place).
-
-        Reads ``meta["n_sources"]``; swallows any error. Caller guards on ``self._features.sources``.
-        """
-        # Signal types
-        with contextlib.suppress(Exception):
-            meta["signal_types"] = [
-                self.signal_type(src).value if hasattr(self.signal_type(src), 'value') else str(self.signal_type(src))
-                for src in range(meta["n_sources"])
-            ]
-
-    def set_source_path(self, path: str) -> None:
-        """
-        Set the source file path for metadata tracking.
-
-        Args:
-            path: Path to the original dataset file
-        """
-        self._source_path = path
-
-    def set_content_hash(self, hash_value: str) -> None:
-        """
-        Set the content hash for version tracking.
-
-        The value is stored in the canonical ``_content_hash_cache`` attribute
-        so that ``content_hash()`` returns it immediately.  Any subsequent
-        feature mutation will invalidate the cache and force recomputation.
-
-        Args:
-            hash_value: Content hash string
-        """
-        self._content_hash_cache = hash_value
-
     # ========== String Representations ==========
 
     def __str__(self):
@@ -2330,7 +1587,7 @@ class SpectroDataset:
         if self._metadata.num_rows > 0:
             txt += f"\n{str(self._metadata)}"
         if self._folds:
-            txt += f"\nFolds: {self._fold_str()}"
+            txt += f"\nFolds: {[(len(train), len(val)) for train, val in self._folds]}"
         return txt
 
     def print_summary(self) -> None:

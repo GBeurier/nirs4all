@@ -25,8 +25,8 @@ class Rows:
 
 
 def _columns(values: Any) -> np.ndarray:
-    values = np.asarray(values)
-    return values.reshape(len(values), -1)
+    matrix = np.asarray(values)
+    return matrix.reshape(len(matrix), -1)
 
 
 class Model:
@@ -260,8 +260,8 @@ class StandardNormalVariate(FittedStep):
 
     def transform(self, X: Any) -> np.ndarray:
         X = np.asarray(X)
-        kernel = SNV(with_mean=bool(self.with_mean), with_std=bool(self.with_std), ddof=self.ddof)  # type: ignore[attr-defined]
-        return np.asarray(kernel.transform(X.T).T if self.axis == 0 else kernel.transform(X), dtype=X.dtype)  # type: ignore[attr-defined]
+        kernel = SNV(with_mean=bool(self.with_mean), with_std=bool(self.with_std), ddof=self.ddof)
+        return np.asarray(kernel.transform(X.T).T if self.axis == 0 else kernel.transform(X), dtype=X.dtype)
 
 
 class Smoothing(FittedStep):

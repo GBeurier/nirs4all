@@ -90,21 +90,14 @@ class Features:
     def _stage_sources_for_append(self) -> list[FeatureSource]:
         """Stage append-only updates without copying existing spectral arrays.
 
-        Raw and batch appends allocate new concatenated arrays. Separate block
-        lists, storage state and header managers keep these updates private until
-        every source succeeds, including late dtype/header failures. Shared 3D
-        arrays are read through views; staging never acquires or releases their
-        references, so failed updates leave existing CoW snapshots unchanged.
+        Raw and batch appends allocate new concatenated arrays. Separate block lists and
+        header managers keep these updates private until every source succeeds.
         """
         staged = []
         for source in self.sources:
             clone = copy.copy(source)
             clone._storage = copy.copy(source._storage)
             clone._storage._blocks = list(source._storage._blocks)
-            if not clone._storage._blocks and source._storage._shared is not None:
-                array = source._storage._shared.array
-                clone._storage._blocks = [array[:, idx, :] for idx in range(array.shape[1])]
-            clone._storage._shared = None
             clone._storage._cached_3d = None
             clone._header_mgr = copy.deepcopy(source._header_mgr)
             staged.append(clone)
@@ -116,8 +109,6 @@ class Features:
             self.sources = staged
             return
         for source, clone in zip(self.sources, staged, strict=True):
-            if source._storage._shared is not None:
-                source._storage._shared.release()
             source._storage.__dict__.update(clone._storage.__dict__)
             source._header_mgr.__dict__.update(clone._header_mgr.__dict__)
 
@@ -205,20 +196,6 @@ class Features:
         res: list[list[str]] = []
         for src in self.sources:
             res.append(src.processing_ids)
-        return res
-
-    @property
-    def headers_list(self) -> list[list[str] | None]:
-        """Get the list of feature headers per source.
-
-        Returns:
-            List of header lists, one per source (None if no headers for that source).
-        """
-        if not self.sources:
-            return []
-        res: list[list[str] | None] = []
-        for src in self.sources:
-            res.append(src.headers)
         return res
 
     def headers(self, src: int) -> list[str] | None:

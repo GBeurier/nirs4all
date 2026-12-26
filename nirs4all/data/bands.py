@@ -7,9 +7,7 @@ sides have names, otherwise by the column position in the file.
 
 import math
 import warnings
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Sequence
 from typing import Any, TypeAlias
 
 import numpy as np
@@ -18,12 +16,6 @@ import numpy as np
 # in the file, the ``width`` of the file, the declared ``unit`` of the names, and whether the
 # names can be a ``sample`` that was read as the header row. Data of IO adds the id of the ``source``.
 SourceBands: TypeAlias = dict[str, Any]
-
-# The bands of a prediction matrix whose caller has already taken it out of its dataset.
-_MATRIX_BANDS: ContextVar[list[SourceBands] | None] = ContextVar("nirs4all_matrix_bands", default=None)
-# The bands of the frozen preprocessing that a transfer applies, and ``True``: models
-# saved before nirs4all 1.11 have ``None``. A full retraining takes the order of the sources only: ``False``.
-_FROZEN_BANDS: ContextVar[tuple[list[SourceBands] | None, bool] | None] = ContextVar("nirs4all_frozen_bands", default=None)
 
 _OTHER_SOURCES = "The new data holds the bands of the training data in another order and in other sources."
 _BY_POSITION = "Columns are matched by position. Check that each column holds the same band."
@@ -63,12 +55,8 @@ def loaded_bands(full: dict[str, Any], part: str, source: int) -> SourceBands:
     }
 
 
-def dataset_bands(dataset: Any) -> list[SourceBands] | None:
-    """Describe the sources of a loaded dataset, or return ``None`` for raw multimodal data."""
-    from nirs4all.data.multimodal import MultimodalSpectroDataset
-
-    if isinstance(dataset, MultimodalSpectroDataset) and not dataset.is_table or not dataset.n_sources:
-        return None
+def dataset_bands(dataset: Any) -> list[SourceBands]:
+    """Describe the sources of a loaded dataset."""
     sources = dataset._features.sources
     recorded = dataset._removed_bands
     ids = [{"source": name} for name in dataset.source_ids] if len(dataset.source_ids) == len(sources) else [{}] * len(sources)
@@ -173,82 +161,12 @@ def project(training: SourceBands, other: SourceBands, label: str) -> list[int]:
     return columns
 
 
-@contextmanager
-def matrix_bands(dataset: Any) -> Iterator[None]:
-    """Keep the bands of ``dataset`` for a prediction on a matrix taken out of it."""
-    token = _MATRIX_BANDS.set(dataset_bands(dataset))
-    try:
-        yield
-    finally:
-        _MATRIX_BANDS.reset(token)
-
-
-@contextmanager
-def frozen_bands(training: list[SourceBands] | None, transfer: bool = True) -> Iterator[None]:
-    """Give the data of the runs started here the bands of their frozen preprocessing, or only the order of the sources."""
-    token = _FROZEN_BANDS.set((training, transfer))
-    try:
-        yield
-    finally:
-        _FROZEN_BANDS.reset(token)
-
-
-def align_transfer_data(dataset: Any) -> Any:
-    """Give training data the bands of a transfer, or refuse other bands. A full retraining takes the order of the sources only."""
-    training, transfer = _FROZEN_BANDS.get() or (None, False)
-    if transfer:
-        return align_new_data(training, dataset)
-    names: list[Any] = [bands.get("source") for bands in training or ()]
-    if None in names or names == dataset.source_ids or sorted(names) != sorted(dataset.source_ids):
-        return dataset
-    return dataset.with_sources([dataset.source_ids.index(name) for name in names])
-
-
-def source_read(manifest: dict[str, Any], output: str | None = None) -> int | None:
-    """The only source that an archived model or its named ``output`` reads, or ``None`` if it reads all of them."""
-    entry = manifest.get("dagml_selected_source")
-    if entry is None and output is not None:
-        topology = manifest.get("dagml_independent_output_topology") or {}
-        outputs = [*topology.get("outputs", ()), *topology.get("ranked_outputs", ())]
-        entry = next((item for item in outputs if item.get("output_binding_id") == output), None)
-    return None if entry is None else entry.get("source_index", entry.get("index"))
-
-
-def _unread(training: SourceBands, other: SourceBands) -> list[int]:
-    """Choose columns that the model does not read. Only their number counts."""
-    width = len(training["kept"])
-    return list(range(width)) if len(other["kept"]) == width else [0] * width
-
-
-def _align_part(training: list[SourceBands], source: int, whole: SourceBands, matrix: SourceBands, dataset: Any) -> Any:
-    """Align the columns of one source in a matrix of all sources. The model does not read the others."""
-    start = sum(len(bands["kept"]) for bands in training[:source])
-    part = slice(start, start + len(training[source]["kept"]))
-    found = project({**whole, "names": whole["names"] and whole["names"][part], "kept": whole["kept"][part], "sample": training[source]["sample"]}, matrix, f"new data of source {source}")
-    columns = _unread(whole, matrix)
-    if len(found) != len(columns[part]):
-        return dataset
-    columns[part] = found
-    if columns == list(range(len(matrix["kept"]))):
-        return dataset
-    if dataset.n_sources != 1:
-        raise ValueError(_OTHER_SOURCES)
-    return dataset.with_bands([columns], None)
-
-
-def other_columns(training: Sequence[int], new: Sequence[int]) -> str:
-    """Say that the numbers of columns of the sources differ."""
-    return (f"The model was trained on {' + '.join(map(str, training))} columns, and these data have {' + '.join(map(str, new))}. "
-            "Give the same sources and columns, in the same order")
-
-
-def align_new_data(training: list[SourceBands] | None, dataset: Any, source: int | None = None) -> Any:
+def align_new_data(training: list[SourceBands], dataset: Any) -> Any:
     """Return new data with the bands of the training data, or refuse other bands.
 
     Args:
-        training: The ``training_bands`` stored with the model. Models saved before nirs4all 1.11 have none.
+        training: The bands of the training data, from :func:`dataset_bands`.
         dataset: The loaded data that the model reads. It is not changed.
-        source: The only training source that the model reads (see :func:`source_read`).
 
     Returns:
         ``dataset``, or a copy of it if its columns had to change.
@@ -256,40 +174,21 @@ def align_new_data(training: list[SourceBands] | None, dataset: Any, source: int
     Raises:
         ValueError: If the new data holds other bands than the model.
     """
-    new = _MATRIX_BANDS.get() or dataset_bands(dataset)
-    if new is None:
-        return dataset
-    if training is None:
-        if any(len(bands["kept"]) < bands["width"] for bands in new):
-            warnings.warn(
-                f"na_policy 'remove_feature' removed bands from the new data, and the bands of the training data are not recorded. {_BY_POSITION}", UserWarning, stacklevel=3,
-            )
-        return dataset
+    new = dataset_bands(dataset)
     names, given = [bands.get("source") for bands in training], [bands.get("source") for bands in new]
-    if len(names) > 1 and len(given) in (len(names), 1 if source is not None else 0) and None not in names + given:
-        if given != names and len(given) > 1 and set(given) == set(names) and dataset.n_sources == len(names):
+    if len(names) > 1 and len(given) == len(names) and None not in names + given and given != names:
+        if set(given) == set(names):
             order = [given.index(name) for name in names]
             dataset, new = dataset.with_sources(order), [new[index] for index in order]
         else:  # IO names the sources of files without an `id`, such as `train_x_0` and `test_x_0`: names that share nothing say nothing.
-            expected = names if len(given) > 1 else [names[source or 0]]
             differ = f"The model was trained on the sources {names}, and the new data has {given}."
-            if any(name in names and name != there for name, there in zip(given, expected, strict=True)):
+            if any(name in names and name != there for name, there in zip(given, names, strict=True)):
                 raise ValueError(f"{differ} Give the same sources in the same order, with the same `id`.")
-            if given != expected and set(given) & set(names):
+            if set(given) & set(names):
                 warnings.warn(f"{differ} The sources are read by position. If one of them is another measurement, the predictions are wrong.", UserWarning, stacklevel=3)
-    first_source = 0
-    if source is not None and len(new) == 1 and len(new[0]["kept"]) < sum(len(bands["kept"]) for bands in training):
-        # The new data holds only the source that the model reads.
-        training, first_source, source = [training[source]], source, None
-    if len(training) != len(new) or dataset.n_sources != len(new):
-        whole, matrix = _joined(training), _joined(new)
-        if source is not None:
-            return _align_part(training, source, whole, matrix, dataset)
-        training, new = [whole], [matrix]
-    columns = [
-        project(first, other, f"new data of source {first_source + index}") if source in (None, index) else _unread(first, other)
-        for index, (first, other) in enumerate(zip(training, new, strict=True))
-    ]
+    if len(training) != len(new):
+        training, new = [_joined(training)], [_joined(new)]
+    columns = [project(first, other, f"new data of source {index}") for index, (first, other) in enumerate(zip(training, new, strict=True))]
     if all(part == list(range(len(bands["kept"]))) for part, bands in zip(columns, new, strict=True)):
         return dataset
     if len(columns) != dataset.n_sources:
