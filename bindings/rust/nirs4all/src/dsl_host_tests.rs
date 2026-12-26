@@ -448,6 +448,47 @@ fn a_run_ends_without_the_test_rows_that_a_step_cannot_compute() {
     assert!(refused.is_err());
 }
 
+/// Such a row does not change the data that the checkpoint of a search belongs to.
+#[test]
+fn a_search_continues_when_a_step_cannot_compute_a_test_row() {
+    let toy = toy("toy");
+    let folder = tempfile::tempdir().unwrap();
+    let mut data = crate::run_result::tests::data();
+    let rows = data["dataset"]["sources"][0]["array"]["values"].as_array_mut();
+    for (index, row) in rows.unwrap().iter_mut().enumerate() {
+        for cell in row.as_array_mut().unwrap() {
+            *cell = json!(cell.as_f64().unwrap().abs() + 1.0);
+        }
+        if index == 5 {
+            row[0] = json!(-1.0);
+        }
+    }
+    let search = |count: usize, checkpoint: &str| {
+        let tuning = json!({"engine": "n4m", "n_trials": count, "sampler": "random", "seed": 3,
+            "space": {"model.alpha": {"type": "float", "low": 0.01, "high": 10.0}}});
+        let record = json!({"dataset": data,
+            "search_checkpoint": folder.path().join(checkpoint),
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning,
+                "dsl": ["toy:lib.Root", {"model": ridge()}]}});
+        with_toys(&[&toy], || {
+            run_pipeline(&record, "spectra", &library(), "search-test")
+        })
+    };
+    let whole = search(4, "whole").unwrap();
+    search(2, "parts").unwrap();
+    let resumed = search(4, "parts").unwrap();
+    let trials = |record: &Value| {
+        let trials = record["training_outcome"]["variant_records"].as_array();
+        let trials = trials.unwrap().iter();
+        let trials = trials.map(|one| json!([one["params"], one["score"]]));
+        trials.collect::<Vec<_>>()
+    };
+    assert_eq!(trials(&whole).len(), 4);
+    assert_eq!(trials(&resumed), trials(&whole));
+    let left = &resumed["results"]["manifest"]["run"]["test_rows_without_prediction"];
+    assert_eq!(left[0]["sample_id"], "s5");
+}
+
 #[test]
 fn a_host_filter_removes_or_marks_rows() {
     let data = data();

@@ -1042,6 +1042,7 @@ impl RuntimeController for MethodsNativeRegressionController {
             regression_targets: targets,
             procedure_results: Vec::new(),
             operator_elapsed_ns: None,
+            rows_without_prediction: Default::default(),
             lineage,
         })
     }

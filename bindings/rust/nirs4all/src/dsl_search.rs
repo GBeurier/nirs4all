@@ -144,10 +144,7 @@ pub(super) fn search(
             })
         });
         let checkpoint = checkpoint.transpose()?;
-        let found = search.run(&mut optimizer, &controllers, provider, checkpoint);
-        let failed = provider.note_failed_rows(store.failed_rows()?);
-        failed.map_err(DagMlError::RuntimeValidation)?;
-        let mut outcome = found?;
+        let mut outcome = search.run(&mut optimizer, &controllers, provider, checkpoint)?;
         // The points of a grid come from the recipe, where `8` can stand for `8.0`.
         for node in &mut outcome.request.graph.nodes {
             if let Ok(method) = method(manifest, Some(&node.params)) {

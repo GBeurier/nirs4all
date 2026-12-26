@@ -114,7 +114,6 @@ pub(crate) fn execute_ranked_training(
     #[cfg(target_arch = "wasm32")]
     let search = None;
     let trained = dag_ml_core::execute_ranked_training(input, search, top_k);
-    provider.note_failed_rows(store.failed_rows().map_err(|e| e.to_string())?)?;
     let (mut outcome, ranked) = trained.map_err(|error| error.to_string())?;
     // The controllers know only after the run which fits had no row of their own.
     let warnings = store.warnings().map_err(|error| error.to_string())?;

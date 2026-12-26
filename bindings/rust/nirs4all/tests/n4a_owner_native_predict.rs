@@ -597,7 +597,7 @@ fn training_view_of_a_sealed_producer_export_matches_its_model_evidence() {
     let read = read_n4a_training_view(&produced.container).unwrap();
     assert_eq!(read.source_id, "spectra");
     assert_eq!(read.source_id, produced.training.source_id);
-    assert_eq!(read.outcome, produced.training.outcome);
+    assert_eq!(json!(read.outcome), json!(produced.training.outcome));
     // The view outcome is the one the sealed `EvidenceFor` link declares for
     // the model, and the model package references exactly that fingerprint.
     let evidence: Vec<_> = produced
@@ -1081,8 +1081,8 @@ fn mixed_cohort_matches_train_only_and_cold_test_replay() {
     assert_eq!(root(&mixed.container, "training-data"), bytes);
     let a = read_n4a_training_view(&mixed.container).unwrap();
     let b = read_n4a_training_view(&only_train.container).unwrap();
-    assert_eq!(a.outcome, mixed.training.outcome);
-    assert_eq!(b.outcome, only_train.training.outcome);
+    assert_eq!(json!(a.outcome), json!(mixed.training.outcome));
+    assert_eq!(json!(b.outcome), json!(only_train.training.outcome));
     let a: dag_ml_core::TrainingOutcome = dag_ml_core::TrainingOutcome::from_json(
         std::str::from_utf8(root(&mixed.container, "result")).unwrap(),
     )
