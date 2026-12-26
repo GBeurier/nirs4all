@@ -37,6 +37,17 @@ test_that("the results of several recipes have their failures, parameters and no
   expect_identical(nirs4all_pipeline_model(runs, runs$run_ids[[1L]])$outcome$selected_variant_id, wanted$best_variant)
 })
 
+test_that("a run gives the classes of its final model", {
+  expect_length(nirs4all_pipeline_results(runs, "classes"), 0L)
+  file <- file.path(folder, "..", "scenarios", "data", "native_spectra_text_classes.json")
+  data <- paste(readLines(file, encoding = "UTF-8"), collapse = "\n")
+  recipe <- list(schema = "dag-ml.pipeline-dsl.v1", dsl = list(id = "classes", pipeline = list(list(model = list(
+    class = "n4m:models.classification.pls_logistic", params = list(n_components = 1L))))))
+  run <- nirs4all_run_pipelines(list(list(dataset = data)), list(recipe))
+  names <- unlist(jsonlite::fromJSON(data, simplifyVector = FALSE)$dataset$y$values)
+  expect_setequal(nirs4all_pipeline_results(run, "classes"), names)
+})
+
 test_that("each final model predicts, and its record and its archive predict the same", {
   expect_warning(same(values(nirs4all_pipeline_predict(best, X, ids)), wanted$predict$best), bands)
   second <- nirs4all_pipeline_model(runs, rows[[2L]])
