@@ -586,7 +586,9 @@ fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
         let target = |id: &String| y[ids.iter().position(|other| other == id).unwrap()].as_f64();
         let all = oof(record);
         assert_eq!(all[0].len(), 12);
-        let errors = all[0].iter().map(|(id, row)| (row[0] - target(id).unwrap()).powi(2));
+        let errors = all[0]
+            .iter()
+            .map(|(id, row)| (row[0] - target(id).unwrap()).powi(2));
         errors.sum::<f64>()
     };
     let best = usize::from(error(&finals[1]) < error(&finals[0]));

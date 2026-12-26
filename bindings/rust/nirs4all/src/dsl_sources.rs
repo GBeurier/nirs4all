@@ -255,7 +255,9 @@ pub(crate) fn with_unread(mut config: Value, graph: &GraphSpec) -> Value {
 
 /// Zeros for a source that no step reads. A table of words has none.
 fn zeros(schema: &Value, sample_ids: &Value) -> Option<Value> {
-    let shape = schema["shape"].as_array().filter(|_| !io::is_table(schema))?;
+    let shape = schema["shape"]
+        .as_array()
+        .filter(|_| !io::is_table(schema))?;
     let lengths = shape.iter().skip(1).map(Value::as_u64);
     let lengths = lengths.collect::<Option<Vec<_>>>()?;
     let zeros = |values: Value, length: &u64| json!(vec![values; *length as usize]);
@@ -266,7 +268,8 @@ fn zeros(schema: &Value, sample_ids: &Value) -> Option<Value> {
     fields.retain(|key, _| !["shape", "dtype", UNREAD].contains(&key.as_str()));
     source["sample_ids"] = sample_ids.clone();
     let shape = [&[rows][..], &lengths].concat();
-    source["array"] = json!({"dtype": schema["dtype"], "values": zeros(row, &rows), "shape": shape});
+    source["array"] =
+        json!({"dtype": schema["dtype"], "values": zeros(row, &rows), "shape": shape});
     Some(source)
 }
 

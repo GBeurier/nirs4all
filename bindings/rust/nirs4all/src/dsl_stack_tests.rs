@@ -403,6 +403,39 @@ fn the_final_model_leaves_out_the_rows_marked_in_its_own_fit() {
     }
 }
 
+/// A mean counts every model of its branches once: a model that another step follows, and one
+/// that learns from fewer rows. Each gives what it gives alone.
+#[test]
+fn a_mean_reads_every_model_of_its_branches() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let filter = json!({"exclude": {"class": "n4m:filters.y_outlier",
+        "params": {"method": "zscore", "threshold": 1.6}}});
+    let (snv, msc) = (json!({"class": SNV}), json!({"class": MSC}));
+    let branches = json!([[snv, pls(2), msc, ridge(0.5)], [filter, msc, pls(3)]]);
+    let mean = run(json!([{"branch": branches}, {"merge": "mean"}]), &data).unwrap();
+    let alone = [
+        json!([snv, pls(2)]),
+        json!([snv, msc, ridge(0.5)]),
+        json!([filter, msc, pls(3)]),
+    ];
+    let alone = alone.map(|dsl| run(dsl, &data).unwrap());
+    let oof = alone.each_ref().map(held_out);
+    let kept = held_out(&run(json!([msc, pls(3)]), &data).unwrap());
+    assert!((error(&kept, &data) - error(&oof[2], &data)).abs() > 1e-4);
+    let expected = |id: &String| oof.iter().map(|rows| rows[id]).sum::<f64>() / 3.0;
+    let rows = held_out(&mean);
+    assert_eq!(rows.len(), 36);
+    for (id, value) in &rows {
+        assert_near(*value, expected(id));
+    }
+    let new = alone.each_ref().map(|record| new_rows(record, &data));
+    let new = (0..4).map(|row| new.iter().map(|rows| rows[row]).sum::<f64>() / 3.0);
+    assert_rows(&new_rows(&mean, &data), &new.collect::<Vec<_>>());
+}
+
 /// The text order of the names (`b1`, `b10`, `b11`, `b2`) is not the written order.
 #[test]
 fn eleven_branches_keep_one_column_for_each_model() {

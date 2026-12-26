@@ -7,6 +7,10 @@
   need neither the other sources nor a dataset record, and one matrix is enough.
 - Each group of a branch by metadata, and each source of a branch by source, has its own choice.
   The choices are combined, and a notice gives the number of variants when it is large.
+- Rows with groups, repetitions, origins or independent units need no splitter. One model learns
+  from all training rows, and candidates are compared on two folds that alternate over the groups.
+- `merge: mean` counts every model of its branches once. A branch can have several models and can
+  `exclude` rows that its models do not learn from.
 - A dataset record can keep rows for the validation, with the partition `val`. Without a splitter
   they are one holdout, which the final model does not learn from. A splitter in the recipe wins
   over them and over the folds of the dataset, which was refused, and a warning gives the number of

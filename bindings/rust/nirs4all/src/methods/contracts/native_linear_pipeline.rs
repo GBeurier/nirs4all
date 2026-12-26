@@ -595,18 +595,14 @@ pub(crate) fn lower_pipeline(
             .map(|r| r.sample_id.to_string())
             .collect()
     });
-    // Samples joined by a group, a unit or an origin stay on one side of a fold.
-    let blocks = facts.relations.split_blocks().map_err(|e| e.to_string())?;
-    let dependent = blocks.values().collect::<BTreeSet<_>>().len() != blocks.len();
+    let blocks = dependent_blocks(&facts.relations)?;
+    let dependent = !blocks.is_empty();
     let trained: BTreeSet<_> = facts
         .relations
         .records
         .iter()
         .map(|r| r.sample_id.as_str())
         .collect();
-    if !refit_only && dependent && facts.declared_folds.is_empty() && recipe.splitter().is_none() {
-        return Err("dependent/grouped samples require explicit leakage-safe fold_ids".into());
-    }
     if !facts.declared_folds.is_empty() {
         let name = |i: usize| match facts.declared_fold_ids.get(i) {
             Some(id) => id.to_string(),
@@ -694,16 +690,28 @@ pub(crate) struct RegressionData<'a> {
     pub target_names: &'a [String],
 }
 
-/// DAG-ML owns the assignment. Core retains its published fold identifiers.
+/// The samples that a group, a unit or an origin joins, which stay on one side of a fold. Empty
+/// when each sample is alone.
+fn dependent_blocks(
+    relations: &SampleRelationSet,
+) -> Result<BTreeMap<dag_ml_core::SampleId, dag_ml_core::GroupId>, String> {
+    let blocks = relations.split_blocks().map_err(|e| e.to_string())?;
+    let alone = blocks.values().collect::<BTreeSet<_>>().len() == blocks.len();
+    Ok(if alone { BTreeMap::new() } else { blocks })
+}
+
+/// DAG-ML owns the assignment. Core retains its published fold identifiers. The samples of one
+/// block stay in one fold.
 pub(crate) fn canonical_folds(
     sample_ids: &[dag_ml_core::SampleId],
+    blocks: &BTreeMap<dag_ml_core::SampleId, dag_ml_core::GroupId>,
 ) -> Result<dag_ml_core::FoldSet, String> {
     let mut split = dag_ml_core::KFoldSpec {
         n_splits: 2,
         shuffle: false,
         seed: None,
     }
-    .split_in_input_order("core:canonical:two-fold", sample_ids)
+    .split_blocks_in_input_order("core:canonical:two-fold", sample_ids, blocks)
     .map_err(|error| error.to_string())?;
     for (index, fold) in split.folds.iter_mut().enumerate() {
         fold.fold_id = dag_ml_core::FoldId::new(format!("core.fold.{index}"))
@@ -815,7 +823,8 @@ pub(crate) fn base_regression_training_request(
     let split_invocation = if refit_only {
         Value::Null
     } else {
-        let folds = canonical_folds(&sample_ids)?;
+        let blocks = dependent_blocks(facts.relations)?;
+        let folds = canonical_folds(&sample_ids, &blocks)?;
         json!({
             "id": folds.id,
             "controller_id": null,
