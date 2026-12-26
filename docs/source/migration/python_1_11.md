@@ -38,6 +38,9 @@ to change. No other engine tries it.
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
 | `sample` in `finetune_params` | `sampler` |
+| `"eval_mode": "robust_best"` in `finetune_params` | `"best"` |
+| `"warm_start_fold": "best"`, `"last"` or `"fold_1"` | The name of a fold: `"fold0"`, `"fold1"` |
+| The path of a saved operator as a step, `{"model": "model.joblib"}` | `{"model": joblib.load("model.joblib")}` |
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
 | `row["id"]`, `row["branch_id"]`, `row["metadata"]` | `row["variant_id"]`, `row["branch_name"]`, and `sample_ids` to join your own columns |
 | `fold_id` `"0"`, `"1"` | `"fold0"`, `"fold1"` |
