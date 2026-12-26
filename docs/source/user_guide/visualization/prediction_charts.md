@@ -117,6 +117,7 @@ chart("preprocessing_planes", evaluator)
 
 A distance is in the unit of the spectra. SNV gives values near 1 and a derivative gives small ones, so a
 derivative has small distances whatever it does. Compare preprocessings that give values of the same size.
+A distance is measured on the `r_components` common components: it does not count a difference outside them.
 
 ## The diagram of a run
 
