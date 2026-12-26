@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import os
 import shutil
-import subprocess
-import textwrap
 from collections import Counter
 from copy import deepcopy
 from functools import wraps
@@ -20,7 +16,7 @@ from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import GroupKFold, KFold
-from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, LabelEncoder, StandardScaler
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
@@ -138,117 +134,48 @@ def _native_only(monkeypatch: pytest.MonkeyPatch) -> None:
     forbid_pipeline_runner(monkeypatch)
 
 
-@pytest.mark.parametrize("split", [False, True])
-def test_public_weighted_encoders_refit_native_group_scores_and_replay(split: bool, tmp_path: Path,
-                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    installed_python = os.environ.get("NIRS4ALL_EXPERIMENTAL_UNITS_INSTALLED_PYTHON")
-    if os.environ.get("NIRS4ALL_REQUIRE_EXPERIMENTAL_UNITS_INSTALLED") == "1" and not installed_python:
-        pytest.fail("NIRS4ALL_EXPERIMENTAL_UNITS_INSTALLED_PYTHON is mandatory")
-    cohort, observer = _cohort(), _Observer()
-    observer.install(monkeypatch)
-    result = nirs4all.run(_pipeline(split=split), cohort, engine="dag-ml", refit=True, save_artifacts=True,
-                         save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path / "training")
-    try:
-        _assert_native_scopes(cohort, observer.tasks, partial=False)
-        assert any(task["phase"] == "FIT_CV" for task in observer.tasks) is split
-        artifact = next(artifact for artifact in _artifacts(result) if artifact["controller_id"] == "controller:nirs4all.model")
-        fitted = artifact["estimator"]
-        influence = fitted._nirs4all_fit_influence
-        ids = influence["fit_sample_ids"]
-        rows = [cohort.sample_ids.index(sample) for sample in ids]
-        weights = _weight_oracle(cohort, ids)
-        # The internal captured wrapper uses its signed source order; dict
-        # serialization may order the model's transformer names differently.
-        assert set(fitted.source_names) == set(cohort.sources)
-        raw = cohort.source_values(source_names=fitted.source_names)
-        encoders = [StandardScaler().fit(block[rows], sample_weight=weights) for block in raw]
-        encoded_train = np.hstack([encoder.transform(block[rows]) for encoder, block in zip(encoders, raw, strict=True)])
-        truth = np.asarray(cohort.y)
-        oracle = Ridge(alpha=.4).fit(encoded_train, truth[rows], sample_weight=weights)
-        encoded_all = np.hstack([encoder.transform(block) for encoder, block in zip(encoders, raw, strict=True)])
-        expected = oracle.predict(encoded_all)
-        np.testing.assert_allclose(np.asarray(fitted.predict(raw)).ravel(), expected, rtol=1e-10, atol=1e-10)
-        reports = [report for report in result._dagml_score_set["reports"] if report["level"] == "group"]
-        unit_key = {"kind": "relation_metadata", "key": "independent_unit_id"}
-        assert reports and all(report["grouping_key"] == unit_key for report in reports)
-        test_reports = [report for report in reports if report["partition"] == "test" and report.get("fold_id") is None]
-        assert len(test_reports) == 1 and test_reports[0]["row_count"] == 4
-        test_units = sorted({cohort.independent_unit_ids[row] for row, partition in enumerate(cohort.partitions) if partition == "test"})
-        errors = [np.mean(expected[[row for row, unit in enumerate(cohort.independent_unit_ids) if unit == wanted]])
-                  - truth[cohort.independent_unit_ids.index(wanted)] for wanted in test_units]
-        np.testing.assert_allclose(test_reports[0]["metrics"]["rmse"], np.sqrt(np.mean(np.square(errors))), rtol=1e-10, atol=1e-10)
-        run = next(run for run in (getattr(result, "runs", None) or [result])
-                   if any(candidate is artifact for candidate in run._dagml_refit_artifacts))
-        archive = run.export(tmp_path / "weighted.n4a")
-    finally:
-        result.close()
+def _reports(result: Any, partition: str, level: str = "group") -> list[dict[str, Any]]:
+    """The reports of the final model for a partition."""
+    reports = result.pipeline.to_dict()["results"]["score_set"]["reports"]
+    return [report for report in reports if (report["partition"], report.get("fold_id"), report["level"]) == (partition, None, level)]
+
+
+def _weighted_features(cohort: MultimodalDataset) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The scaled sources, the training rows and their weights, computed with scikit-learn."""
+    rows = np.flatnonzero(np.asarray(cohort.partitions) == "train")
+    weights = _weight_oracle(cohort, [cohort.sample_ids[row] for row in rows])
+    blocks = cohort.source_values(source_names=list(cohort.sources))
+    return np.hstack([StandardScaler().fit(block[rows], sample_weight=weights).transform(block) for block in blocks]), rows, weights
+
+
+def test_public_weighted_encoders_refit_native_group_scores_and_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cohort = _cohort()
+    truth = np.asarray(cohort.y)
+    features, rows, weights = _weighted_features(cohort)
+    expected = Ridge(alpha=.4).fit(features[rows], truth[rows], sample_weight=weights).predict(features)
+    result = nirs4all.run(_pipeline(), cohort, save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path / "training")
+    report, = _reports(result, "test")
+    assert report["grouping_key"] == {"kind": "relation_metadata", "key": "independent_unit_id"}
+    assert report["row_count"] == 4
+    units = np.asarray(cohort.independent_unit_ids)
+    test_units = np.unique(units[np.asarray(cohort.partitions) == "test"])
+    errors = [expected[units == unit].mean() - truth[units == unit][0] for unit in test_units]
+    np.testing.assert_allclose(report["metrics"]["rmse"], np.sqrt(np.mean(np.square(errors))), rtol=1e-10, atol=1e-10)
+    archive = result.export(tmp_path / "weighted.n4a")
+    result.close()
     prediction = MultimodalDataset(cohort.sources, sample_ids=cohort.sample_ids, partitions=["predict"] * len(cohort),
                                   task_type="regression", target_names=["a"],
                                   independent_unit_ids=cohort.independent_unit_ids, repetition_ids=cohort.repetition_ids)
-    # Both replay paths must work after the training workspace is gone.
+    # The file predicts after the training workspace is gone.
     shutil.rmtree(tmp_path / "training")
 
     def forbidden(*args: Any, **kwargs: Any) -> None:
-        pytest.fail("weighted replay attempted FIT")
+        pytest.fail("a prediction attempted a fit")
 
     monkeypatch.setattr(Ridge, "fit", forbidden)
     monkeypatch.setattr(StandardScaler, "fit", forbidden)
-    replay = nirs4all.predict(archive, prediction, engine="dag-ml", verbose=0)
+    replay = nirs4all.predict(archive, prediction, verbose=0)
     np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-10, atol=1e-10)
-    assert replay.metadata["training_performed"] is False and replay.metadata["scores"] is None
-    if installed_python:
-        _assert_installed_replay(installed_python, Path(archive), prediction, expected, tmp_path)
-
-
-def _assert_installed_replay(python: str, archive: Path, cohort: MultimodalDataset,
-                             expected: np.ndarray, directory: Path) -> None:
-    """No training data, source checkout or parent estimator reaches the child."""
-    inputs = directory / "predict-inputs.json"
-    inputs.write_text(json.dumps(cohort.to_dict()), encoding="utf-8")
-    clean = directory / "clean-process"
-    clean.mkdir()
-    script = textwrap.dedent("""\
-        import importlib, json, pathlib, sys
-        sys.modules["nirs4all.pipeline.runner"] = sys.modules["tests._legacy_runner"] = None
-        import numpy as np
-        import dag_ml, nirs4all
-        from nirs4all_io import MultimodalDataset
-        from sklearn.linear_model import Ridge
-        from sklearn.preprocessing import StandardScaler
-        prefix = pathlib.Path(sys.prefix).resolve()
-        for name in ('nirs4all', 'nirs4all_io', 'dag_ml', 'dag_ml._dag_ml',
-                     'nirs4all.pipeline.dagml.experimental_units',
-                     'nirs4all.pipeline.dagml.general_replay'):
-            path = pathlib.Path(importlib.import_module(name).__file__).resolve()
-            assert path.is_relative_to(prefix), (name, str(path))
-        def forbidden(*args, **kwargs):
-            raise AssertionError('FIT/HPO during independent-unit archive replay')
-        Ridge.fit = forbidden
-        StandardScaler.fit = forbidden
-        dag_ml.run_host_hpo_search_in_process = forbidden
-        cohort = MultimodalDataset.from_dict(json.loads(pathlib.Path(sys.argv[2]).read_text()))
-        assert cohort.y is None and cohort.independent_unit_ids and cohort.repetition_ids
-        assert set(cohort.partitions) == {'predict'}
-        result = nirs4all.predict(sys.argv[1], cohort, engine='dag-ml', verbose=0)
-        assert result.metadata['training_performed'] is False
-        assert result.metadata['scores'] is None
-        print(json.dumps({'values': np.asarray(result.y_pred).ravel().tolist(),
-                          'sample_ids': list(cohort.sample_ids),
-                          'independent_unit_ids': list(cohort.independent_unit_ids),
-                          'repetition_ids': list(cohort.repetition_ids)}))
-    """)
-    environment = dict(os.environ)
-    environment.pop("PYTHONPATH", None)
-    environment.pop("PYTHONHOME", None)
-    environment["N4A_DAGML_INPROCESS"] = "1"
-    child = subprocess.run([python, "-I", "-B", "-c", script, str(archive.resolve()), str(inputs.resolve())],
-                           cwd=clean, env=environment, capture_output=True, text=True, timeout=180, check=False)
-    assert child.returncode == 0, child.stdout + "\n" + child.stderr
-    report = json.loads(child.stdout.strip().splitlines()[-1])
-    assert report["sample_ids"] == list(cohort.sample_ids)
-    assert report["independent_unit_ids"] == list(cohort.independent_unit_ids)
-    assert report["repetition_ids"] == list(cohort.repetition_ids)
-    np.testing.assert_allclose(report["values"], expected, rtol=1e-10, atol=1e-10)
 
 
 def test_partial_late_targets_consume_native_source_target_intersection_weights(tmp_path: Path,
@@ -375,51 +302,31 @@ def test_per_target_late_native_oof_weights_align_actual_observed_fit_rows(
         result.close()
 
 
-def test_classifier_weighted_refit_preserves_full_vocabulary_and_native_unit_vote(tmp_path: Path,
-                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+def test_classifier_weighted_refit_preserves_full_vocabulary_and_native_unit_vote(tmp_path: Path) -> None:
     original = _cohort()
     labels = np.asarray(["healthy", "mild", "severe"])
-    y = labels[[int(unit.rsplit(".", 1)[1]) % 3 for unit in original.independent_unit_ids]]
+    units = np.asarray(original.independent_unit_ids)
+    y = labels[[int(unit.rsplit(".", 1)[1]) % 3 for unit in units]]
     cohort = MultimodalDataset(original.sources, sample_ids=original.sample_ids, y=y, task_type="classification",
         target_names=["diagnosis"], partitions=original.partitions, groups=original.groups,
         independent_unit_ids=original.independent_unit_ids, repetition_ids=original.repetition_ids)
-    observer = _Observer()
-    observer.install(monkeypatch)
-    model = MultimodalClassifier({"nir": StandardScaler(), "metadata": StandardScaler()},
-                                LogisticRegression(C=.4, max_iter=500))
-    result = nirs4all.run([GroupKFold(3), {"model": model}], cohort, engine="dag-ml", refit=True,
-        save_artifacts=True, save_charts=False, verbose=0, random_state=23,
-        workspace_path=tmp_path / "classification")
-    try:
-        _assert_native_scopes(cohort, observer.tasks, partial=False)
-        artifact = next(item for item in _artifacts(result) if item["controller_id"] == "controller:nirs4all.model")
-        fitted = artifact["estimator"]
-        ids = fitted._nirs4all_fit_influence["fit_sample_ids"]
-        rows = [cohort.sample_ids.index(sample) for sample in ids]
-        weights = _weight_oracle(cohort, ids)
-        assert set(fitted.source_names) == set(cohort.sources)
-        blocks = cohort.source_values(source_names=fitted.source_names)
-        encoders = [StandardScaler().fit(block[rows], sample_weight=weights) for block in blocks]
-        features = np.hstack([encoder.transform(block) for encoder, block in zip(encoders, blocks, strict=True)])
-        vocabulary = LabelEncoder().fit(cohort.y[rows])
-        oracle = LogisticRegression(C=.4, max_iter=500).fit(features[rows], vocabulary.transform(cohort.y[rows]), sample_weight=weights)
-        np.testing.assert_array_equal(fitted.classes_, oracle.classes_)
-        np.testing.assert_allclose(fitted.predict_proba(blocks), oracle.predict_proba(features), rtol=1e-10, atol=1e-10)
-        assert fitted.predict_proba(blocks).shape == (len(cohort), 3)
-        reports = [report for report in result._dagml_score_set["reports"]
-                   if report["level"] == "group" and report["partition"] == "test" and report.get("fold_id") is None]
-        assert len(reports) == 1 and reports[0]["row_count"] == 4
-        assert reports[0]["grouping_key"] == {"kind": "relation_metadata", "key": "independent_unit_id"}
-        expected = oracle.predict(features)
-        correct = []
-        for unit in sorted({cohort.independent_unit_ids[row] for row, partition in enumerate(cohort.partitions) if partition == "test"}):
-            unit_rows = [row for row, candidate in enumerate(cohort.independent_unit_ids) if candidate == unit]
-            votes = Counter(expected[unit_rows])
-            winner = min(votes, key=lambda label: (-votes[label], label))
-            correct.append(winner == vocabulary.transform(cohort.y[unit_rows[:1]])[0])
-        np.testing.assert_allclose(reports[0]["metrics"]["accuracy"], np.mean(correct), rtol=0, atol=0)
-    finally:
-        result.close()
+    features, rows, weights = _weighted_features(cohort)
+    codes = LabelEncoder().fit(y[rows]).transform(y)
+    oracle = LogisticRegression(C=.4, max_iter=500).fit(features[rows], codes[rows], sample_weight=weights)
+    model = MultimodalClassifier({"nir": StandardScaler(), "metadata": StandardScaler()}, LogisticRegression(C=.4, max_iter=500))
+    with nirs4all.run([GroupKFold(3), {"model": model}], cohort, save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path) as result:
+        report, = _reports(result, "test")
+        final = result.final
+    test = np.flatnonzero(np.asarray(cohort.partitions) == "test")
+    assert final is not None and final["sample_ids"] == [cohort.sample_ids[row] for row in test]
+    np.testing.assert_allclose(final["y_proba"], oracle.predict_proba(features[test]), rtol=1e-10, atol=1e-10)
+    expected, correct = oracle.predict(features), []
+    for unit in np.unique(units[test]):
+        votes = Counter(expected[units == unit])
+        winner = min(votes, key=lambda label: (-votes[label], label))
+        correct.append(winner == codes[units == unit][0])
+    assert report["row_count"] == len(correct) == 4
+    assert report["metrics"]["accuracy"] == np.mean(correct)
 
 
 def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
@@ -432,9 +339,10 @@ def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
     result = nirs4all.run([KFold(5), *_pipeline(split=False)], cohort, engine="dag-ml", save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path)
     try:
-        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
-        held_out = [set(units[np.asarray(row["sample_indices"], dtype=int)]) for row in rows if str(row["fold_id"]).isdigit()]
-        observations = [int(sample) for row in rows if str(row["fold_id"]).isdigit() for sample in row["sample_indices"]]
+        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] not in ("avg", "w_avg")]
+        position = {sample: row for row, sample in enumerate(cohort.sample_ids)}
+        held_out = [set(units[[position[sample] for sample in row["sample_ids"]]]) for row in rows]
+        observations = [position[sample] for row in rows for sample in row["sample_ids"]]
     finally:
         result.close()
     assert len(held_out) == 5 and sorted(observations) == sorted(train)
@@ -451,12 +359,13 @@ def test_group_folds_follow_the_names_of_the_units(tmp_path: Path) -> None:
     result = nirs4all.run([GroupKFold(3), *_pipeline(split=False)], cohort, engine="dag-ml", save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path)
     try:
-        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
-        folds = {int(row["fold_id"]): sorted(map(int, row["sample_indices"])) for row in rows if str(row["fold_id"]).isdigit()}
+        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] not in ("avg", "w_avg")]
+        position = {sample: row for row, sample in enumerate(cohort.sample_ids)}
+        folds = [sorted(position[sample] for sample in row["sample_ids"]) for row in rows]
     finally:
         result.close()
     expected = [sorted(train[held_out].tolist()) for _, held_out in GroupKFold(3).split(train, groups=units[train])]
-    assert [folds[index] for index in range(3)] == expected
+    assert folds == expected
 
 
 @pytest.mark.parametrize("metric", ["rmse", "mae"])
@@ -482,7 +391,8 @@ def test_tuning_scores_each_candidate_on_the_units(metric: str, tmp_path: Path) 
         "engine": "n4m", "sampler": "random", "seed": 3, "n_trials": 8, "metric": metric, "space": {"model__alpha": values},
     })
     try:
-        trials = {next(iter(trial.params.values())): trial.value for trial in result.tuning_result.trials}
+        search, = result.searches
+        trials = {next(iter(trial["params"].values())): trial["score"] for trial in search["trials"]}
         best = result.tuning_best_params
     finally:
         result.close()
@@ -514,7 +424,12 @@ def test_unit_contract_refusals_precede_all_numerical_fit(case: str, tmp_path: P
     assert fitted == []
 
 
-def test_sample_augmentation_is_refused_with_the_other_form() -> None:
-    step = {"sample_augmentation": {"transformers": [StandardScaler()], "count": 1}}
-    with pytest.raises(Exception, match="sample_augmentation does not run on a MultimodalDataset"):
-        nirs4all.run([step, KFold(4), {"model": Ridge()}], _cohort(), verbose=0, save_charts=False, save_artifacts=False)
+def test_copies_give_a_unit_no_more_weight(tmp_path: Path) -> None:
+    """The copies of a scan share the weight of its unit, so exact copies change no score."""
+    copies = {"sample_augmentation": {"transformers": [FunctionTransformer()], "count": 2}}
+    scores = []
+    for number, steps in enumerate(([], [copies])):
+        with nirs4all.run([GroupKFold(3), *steps, *_pipeline(split=False)], _cohort(), save_charts=False, verbose=0,
+                          workspace_path=tmp_path / str(number)) as result:
+            scores.append([result.cv_best_score, result.best_score])
+    np.testing.assert_allclose(scores[1], scores[0], rtol=1e-10)

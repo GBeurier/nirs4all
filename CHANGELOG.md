@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Independent units in Core
+
+- `independent_unit_ids` with several rows for a unit now runs in Core, with one source or
+  several. The n rows of a unit weigh 1/n in each fit, and each score takes the mean
+  prediction of a unit first, as in 1.10.0. SNV and the other steps that learn nothing from the
+  rows are now accepted, and so are `WeightedPLS` and every fold average: 1.10.0 had no
+  score by unit for the average of the fold models on the test rows.
+- `val_score`, `test_score` and `scores` of a prediction row count each unit once, as
+  `best_score` does. In 1.10.0 they counted each row, so a table could rank the models in
+  another order than the run.
+
 ### The rows that validate, decided by Core
 
 - A dataset with folds or a partition `val` runs with several recipes of which only some have a
