@@ -22,6 +22,8 @@ def _row(row: dict[str, Any]) -> dict[str, Any]:
 
         for name in _ARRAYS:
             row[name] = np.asarray(row[name], dtype=float).reshape(row[f"{name}_shape"] or (0,))
+        if (mask := row.get("y_true_mask")) is not None:  # A row without a target.
+            row["y_true"][~np.reshape(mask, row["y_true"].shape)] = np.nan
         row["sample_indices"] = np.asarray(row["sample_indices"], dtype=int)
     return row
 

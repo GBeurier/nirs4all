@@ -11,13 +11,14 @@ import pytest
 
 pytest.importorskip("sklearn")
 from nirs4all_core import NativePipeline, SklearnHost, run_pipeline, write_recipe
-from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
+from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier
-from sklearn.feature_selection import SelectKBest, f_regression
+from sklearn.feature_selection import RFE, SelectFromModel, SelectKBest, f_regression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import (
+    GridSearchCV,
     GroupKFold,
     GroupShuffleSplit,
     KFold,
@@ -99,8 +100,11 @@ def test_a_splitter_of_scikit_learn_gives_the_folds():
     # Its place among the steps does not matter, because it reads no spectra.
     scaled = [run_pipeline(record, steps, host=SklearnHost()) for steps in ([KFold(3), StandardScaler(), Ridge()], [StandardScaler(), KFold(3), Ridge()])]
     np.testing.assert_array_equal(held_out(scaled[0]), held_out(scaled[1]))
-    with pytest.raises(ValueError, match="kennard_stone` chooses the folds from the raw spectra.* write `split` first"):
-        run_pipeline(record, [StandardScaler(), {"split": {"class": "n4m:splitters.kennard_stone"}}, Ridge()], host=SklearnHost())
+    # A splitter by distances reads the spectra after the steps before it.
+    split = {"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}}
+    after = held_out(run_pipeline(record, [StandardScaler(), split, Ridge()], host=SklearnHost()))
+    folds = pytest.importorskip("n4m.roles").SPXYFold(n_splits=3).split(StandardScaler().fit_transform(X[:12]), Y[:12])
+    np.testing.assert_allclose(after, by_hand(lambda: make_pipeline(StandardScaler(), Ridge()), folds), rtol=0, atol=1e-9)
     # The seed of the run reaches a splitter that has none.
     result = run_pipeline(record, [KFold(4, shuffle=True), Ridge(random_state=0)], host=SklearnHost())
     assert "`python:sklearn.model_selection.KFold` received 91 (random_state)" in seeds(result)[0]
@@ -244,12 +248,48 @@ def test_a_number_keeps_its_type():
     assert len(generated.outcome["oof_averages"]) >= 1
 
 
+class Doubled(BaseEstimator):
+    """A model that does not say what it learns."""
+
+    def fit(self, X, y):
+        self.model_ = LogisticRegression().fit(X, y) if set(np.unique(y)) <= {0, 1} else Ridge().fit(X, y)
+        return self
+
+    def predict(self, X):
+        return self.model_.predict(X)
+
+
+def test_the_target_gives_the_task_of_a_model_that_declares_none():
+    assert SklearnHost()._describe(f"{__name__}.Doubled")["roles"] == ["regressor", "classifier"]
+    assert SklearnHost()._describe("sklearn.linear_model.Ridge")["roles"] == ["regressor"]
+    assert "as_regressor." in SklearnHost().reference(GridSearchCV(Ridge(), {"alpha": [1.0]}))["class"]
+
+
+def test_a_selector_with_predict_is_a_step_beside_a_transformer():
+    selector = RFE(Ridge(), n_features_to_select=2)
+    choices = run_pipeline(RECORD, [{"_or_": [selector, StandardScaler()]}, Ridge()], host=SklearnHost())
+    written = run_pipeline(RECORD, [{"preprocessing": selector}, Ridge()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(written), by_hand(lambda: make_pipeline(RFE(Ridge(), n_features_to_select=2), Ridge())), rtol=0, atol=1e-9)
+    kept = [by_hand(lambda step=step: make_pipeline(step, Ridge())) for step in (selector, StandardScaler())]
+    assert any(np.allclose(held_out(choices), one, rtol=0, atol=1e-9) for one in kept)
+    with pytest.warns(UserWarning, match="RFE has `predict`, so it runs as a model of its own"):
+        SklearnHost().recipe([selector, Ridge()])
+
+
 def test_a_dictionary_keeps_the_type_of_its_keys():
     host = SklearnHost()
     recipe = host.recipe([{"model": LogisticRegression(class_weight={0: 1.0, 1: 40.0})}])
     params = recipe[0]["model"]["params"]
     assert params == {"class_weight": {"dict": [[0, 1.0], [1, 40.0]]}}
     assert SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight == {0: 1.0, 1: 40.0}
+
+
+def test_an_infinite_parameter_is_written():
+    selector = SelectFromModel(Ridge(), threshold=-np.inf, max_features=2)
+    written = json.loads(json.dumps(SklearnHost().reference(selector), allow_nan=False))
+    assert SklearnHost()._make(written["class"].removeprefix("python:"), written["params"]).threshold == -np.inf
+    result = run_pipeline(RECORD, [selector, Ridge()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: make_pipeline(clone(selector), Ridge())), rtol=0, atol=1e-9)
 
 
 def test_a_search_replaces_a_parameter_without_default():
@@ -340,7 +380,7 @@ def test_a_splitter_that_leaves_out_rows_tells_its_seed():
 def test_n4m_operators_are_written_for_core():
     roles = pytest.importorskip("n4m.roles")
     host = SklearnHost()
-    assert host.recipe(roles.SNV()) == {"class": "n4m:preprocessing.scatter.snv", "params": {}}
+    assert host.recipe(roles.SNV()) == "n4m:preprocessing.scatter.snv"
     result = run_pipeline(RECORD, [roles.SNV(), Ridge()], host=host)
     assert "n4m:" in json.dumps(host.recipe([roles.KennardStone(test_size=0.25)]))
     assert np.isfinite(held_out(result)).all()

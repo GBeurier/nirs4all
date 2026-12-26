@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -15,23 +16,30 @@ def write_recipe(value: Any, reference: Callable[[Any], Any], *, _steps: bool = 
     A class or an object of the package `n4m` becomes its `n4m:` name with the parameters
     that differ from the defaults. `reference` names each other class, object and function.
     A step that is an operator with `predict` is a model, also when it can transform: the name
-    of a class does not say it.
+    of a class does not say it. It is a transformer in `preprocessing`, and as a choice beside
+    one that cannot predict.
     An operator with a method `recipe_steps` stands for several steps, and writes them itself.
     """
     if isinstance(value, Mapping):
         # Each choice of a generator is a list of steps.
         value = {key: [[item] if _writer(item) else item for item in items] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
+        if isinstance(choices := value.get("_or_"), list) and any(hasattr(item, "transform") and not hasattr(item, "predict") for item in choices):
+            value["_or_"] = [{"preprocessing": item} if _both(item) else item for item in choices]
         written = {}
         for key, item in value.items():
-            if key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
+            if key == "preprocessing" and _both(item):
+                written[key] = _as_transformer(reference(item))
+            elif key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
                 written[key] = {name: write_recipe(steps, reference, _steps=_steps) for name, steps in item.items()}
             else:
                 item = _search(item) if key in ("finetune_params", "tuning") else item
                 written[key] = write_recipe(item, reference, _steps=_steps and key in _STEP_LISTS)
         return written
     if isinstance(value, (list, tuple)):
-        items = []
-        for old in _expanded(value) if _steps else value:
+        items, steps = [], _expanded(value) if _steps else value
+        if _steps:
+            _warn_of_two_models(steps)
+        for old in steps:
             item = write_recipe(old, reference, _steps=_steps)
             key = "split" if _is_splitter(old) else "model" if _steps and _is_model(old) else None
             items.append({key: item} if key else item)
@@ -47,6 +55,35 @@ def write_recipe(value: Any, reference: Callable[[Any], Any], *, _steps: bool = 
     if hasattr(value, "test_fold") and _is_splitter(value) and not isinstance(value, type):  # `PredefinedSplit` holds its folds.
         return {"folds": [{"train": train.tolist(), "val": held_out.tolist()} for train, held_out in value.split()]}
     return reference(value)
+
+
+def _both(operator: Any) -> bool:
+    return hasattr(operator, "transform") and _is_model(operator) and not _is_n4m(operator)
+
+
+def _as_transformer(written: Any) -> Any:
+    """The reference of an operator that runs as a transformer and not as a model."""
+    if isinstance(written, str):
+        host, _, name = written.partition(":")
+        name = name.partition(".")[2] if name.startswith("as_") else name
+        return f"{host}:as_transformer.{name}"
+    return {**written, "class": _as_transformer(written["class"])}
+
+
+def _warn_of_two_models(steps: list[Any]) -> None:
+    """Say that `RFE()` or `KMeans()` before a model is a second model, and not a step of the first one."""
+    for index, step in enumerate(steps):
+        last = step.steps[-1][1] if type(step).__name__ == "Pipeline" and hasattr(step, "steps") else step
+        kinds = {base.__name__ for base in type(last).__mro__}
+        later = [other for item in steps[index + 1:] for other in (item["_or_"] if isinstance(item, Mapping) and isinstance(item.get("_or_"), list) else [item])]
+        if _is_model(step) and kinds & {"ClusterMixin", "SelectorMixin"} and any("model" in other if isinstance(other, Mapping) else hasattr(other, "predict") for other in later):
+            name = type(step).__name__
+            warnings.warn(
+                f"{name} has `predict`, so it runs as a model of its own. The next model gets the data without this step. To prepare the "
+                f"data of the next model, write {{'preprocessing': {name}(...)}}. To compare two models, write {{'model': {name}(...)}}.",
+                UserWarning, stacklevel=2,
+            )
+            return
 
 
 def _writer(step: Any) -> Any:
