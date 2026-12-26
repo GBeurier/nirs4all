@@ -119,11 +119,13 @@ def named_rows(run: NativePipeline, data: Any, selector: Mapping[str, Any] | Non
     """
     if _is_record(data):
         return cast(Mapping[str, Any], data)
+    from nirs4all_io import is_row_number
+
     from nirs4all.api import core_run
 
     rows, trained = labelled_rows(data, selector), core_run.training_samples(run)
     if rows.spectro is None:
-        return rows if rows.named and not all(core_run.NUMBERED.fullmatch(name) for name in trained) else None
+        return rows if rows.named and not all(is_row_number(name) for name in trained) else None
     spectro = rows.spectro
     known = core_run.names_in(run, spectro)
     if known is None:

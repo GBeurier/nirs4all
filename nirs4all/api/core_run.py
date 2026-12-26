@@ -7,22 +7,20 @@ run yet raises `UnsupportedRecipe`; an error in the request raises its own error
 
 from __future__ import annotations
 
-import json
 import os
-import re
 import warnings
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from weakref import WeakKeyDictionary, WeakValueDictionary
+from weakref import WeakKeyDictionary
 
 import n4m
 import numpy as np
 import pandas as pd
-from nirs4all_core import NativePipeline, RunResult, run_pipelines
+from nirs4all_core import NativePipeline, RunResult, recipe_makes_folds, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import MultimodalDataset
+from nirs4all_io import MultimodalDataset, name_samples
 from nirs4all_io.multimodal import RaggedSeriesSource
 
 from nirs4all.core.logging import get_logger
@@ -30,7 +28,6 @@ from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.dagml.folds import _contains_split_step
 
 if TYPE_CHECKING:
     from polars import DataFrame
@@ -38,22 +35,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 SCHEMA = "dag-ml.pipeline-dsl.v1"
-CHART = re.compile(r"^(chart_|2d_|3d_|fold_|.*chart|y_chart|spectra_dist|augment_.*_chart)")
-#: The charts of Core for the chart steps. `fold_<column>` shows the folds with the colours of a metadata column.
-CHARTS = {
-    "chart_2d": "spectra", "2d_chart": "spectra", "chart_3d": "spectra", "3d_chart": "spectra",
-    "fold_chart": "folds", "chart_fold": "folds", "y_chart": "targets", "chart_y": "targets",
-}
-#: Names that a record of IO gives to its own columns.
-RESERVED = {
-    "origin_id", "input_origin_id", "group_id", "independent_unit_id", "repetition_id", "partition", "fold_id",
-}
-#: The name of a row that the user gave no name.
-GENERATED = "s{}"
-NUMBERED = re.compile(GENERATED.format(r"\d+"))
-#: The runs of this process that somebody still holds, by the `run_id` of their rows.
-RUNS: WeakValueDictionary[str, NativePipeline] = WeakValueDictionary()
-#: The content of the dataset that trained each of these runs.
+#: The content of the dataset that trained each run of this process that somebody still holds.
 CONTENTS: WeakKeyDictionary[NativePipeline, str | None] = WeakKeyDictionary()
 
 
@@ -105,30 +87,18 @@ def run_on_core(
         search = Tuning(pipelines[0], datasets[0], tuning)
         pipelines = [search.steps]
     host = PythonHost()
-    written = [steps_of(pipeline) for pipeline in pipelines]
-    drawn = [chart_steps(steps) if charts else [] for steps in written]
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit) for pipeline in pipelines]
     if search is not None:
         recipes[0] |= host.recipe({"tuning": search.options})
     if search is not None and search.rows is not None:
         records = [search.rows]
     else:
-        text, splits = json.dumps(recipes), {_contains_split_step(steps) for steps in written}
-        records = [item_of(one, text, splits) for data in datasets for one in _each(data)]
-    if refit and (workspace is not None or results_path is not None):
-        repeated = any("rep_to_" in json.dumps(recipe) for recipe in recipes)
-        if repeated or any(len(record["dataset"]["dataset"]["sources"]) > 1 for record in records):
-            raise UnsupportedRecipe("Core does not write the model file of several sources, or of repetitions side by side, yet. Use save_artifacts=False.")
-    records = [{**record, **(search.checkpoint if search is not None else {})} for record in records]
+        splits = {recipe_makes_folds(recipe, methods_library_path=methods_library(), host=host) for recipe in recipes}
+        records = [item_of(one, splits) for data in datasets for one in _each(data)]
     contents = [record.pop("content", None) for record in records]
-    for position, record in enumerate(records):  # The results name a dataset, so two datasets have two names.
-        inner = record["dataset"]["dataset"]
-        if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
-            inner["name"] += f"_{position + 1}"
-    runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, **computing)
+    records = [{**record, "charts": charts, **(search.checkpoint if search is not None else {})} for record in records]
+    runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, **computing)
     for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
-        manifest = run._record["results"]["manifest"]
-        RUNS[manifest["run_id"]] = run
         CONTENTS[run] = contents[position // len(recipes)]
     result = RunResult(runs)
     if search is not None:
@@ -137,12 +107,9 @@ def run_on_core(
         warnings.warn(warning, UserWarning, stacklevel=2)
     for notice in result.notices:
         logger.info(notice)
-    for run in runs if results_path is not None else []:
-        RunResult(run).save(Path(results_path) / _folder(run))
     result.artifacts_path = workspace
-    if any(drawn):
-        for position, run in enumerate(runs):
-            _draw(run, records[position // len(recipes)]["dataset"], drawn[position % len(recipes)], workspace, visible)
+    for position, run in enumerate(runs):
+        _draw(run, records[position // len(recipes)]["dataset"], workspace, visible)
     return result
 
 
@@ -151,7 +118,7 @@ def _folder(run: NativePipeline) -> str:
     return str(run._record["results"]["manifest"]["run_id"]).replace(":", "-")
 
 
-def _draw(run: NativePipeline, record: dict[str, Any], charts: list[tuple[str, str, str | None]], workspace: Path | None, visible: bool) -> None:
+def _draw(run: NativePipeline, record: dict[str, Any], workspace: Path | None, visible: bool) -> None:
     """Draw the chart steps of a recipe in `charts/<run>/` of the workspace, and in windows when they are visible."""
     from nirs4all_core import chart
 
@@ -159,15 +126,14 @@ def _draw(run: NativePipeline, record: dict[str, Any], charts: list[tuple[str, s
     from nirs4all.visualization.core_charts import Chart
     from nirs4all.visualization.display import keep_or_close_figures
 
-    for number, (keyword, name, column) in enumerate(charts, start=1):
+    for number, step in enumerate(run._record["results"]["manifest"]["run"].get("charts", []), start=1):
+        keyword, column = step["keyword"], step["column"]
         shown = {**record, "dataset": {**record["dataset"], "sources": [
             {**source, "array": {**source["array"], "values": np.asarray(source["array"]["values"]).tolist()}} for source in record["dataset"]["sources"]]}}
         if column is not None:  # This metadata column gives the colours.
             inner = shown["dataset"]
-            if column not in (inner["metadata"] or {}):
-                raise ValueError(f"The dataset has no metadata column `{column}` for the chart `{keyword}`.")
             shown = {**record, "dataset": {**inner, "y": _array([[str(value)] for value in inner["metadata"][column]]), "target_names": [column], "task_type": "classification", "target_mask": None}}
-        picture = Chart(chart(name, run, shown))
+        picture = Chart(chart(step["chart"], run, shown))
         file = None if workspace is None else Path(workspace) / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
         if visible or "3d" in keyword:  # Core has no drawing in three dimensions.
             figure = picture.figure(projection="3d" if "3d" in keyword else None)
@@ -188,6 +154,8 @@ def _each(data: Any) -> list[Any]:
 
 def steps_of(pipeline: Any) -> list[Any]:
     """The steps of a recipe as the user wrote them."""
+    if isinstance(pipeline, Mapping) and {"steps", "pipeline"} <= pipeline.keys():
+        raise ValueError("A recipe has either 'steps' or 'pipeline', not both.")
     steps = pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(str(pipeline) if isinstance(pipeline, Path) else pipeline)
     return [step for step in steps if step is not None]
 
@@ -196,38 +164,10 @@ def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | N
     """Write a recipe of the user in the language of DAG-ML."""
     root = {key: value for key, value in pipeline.items() if key not in ("pipeline", "steps", "name")} if isinstance(pipeline, Mapping) else {}
     seed = root.pop("random_state", None) if random_state is None else random_state
-    dsl = {**host.recipe(root), "pipeline": host.recipe([step for step in steps_of(pipeline) if not _is_chart(step)])}
+    dsl = {**host.recipe(root), "pipeline": host.recipe(steps_of(pipeline))}
     dsl |= {"id": name} if name else {}
     dsl |= {"root_seed": seed} if seed is not None else {}
     return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False}
-
-
-def chart_steps(steps: Sequence[Any]) -> list[tuple[str, str, str | None]]:
-    """The charts of a recipe: the word of each step, the chart of Core, and the metadata column of its colours.
-
-    They show the rows of the dataset, so no step before them changes what they show.
-    """
-    charts, changed = [], set()
-    for step in steps:
-        if not _is_chart(step):
-            if not _contains_split_step(step):
-                on_rows = isinstance(step, Mapping) and not {"preprocessing", "model", "transform"} & set(step)
-                changed |= {"spectra", "folds", "targets"} if on_rows else {"spectra"}
-            continue
-        keyword = step if isinstance(step, str) else next(key for key in step if CHART.match(key))
-        column = keyword.removeprefix("fold_") if keyword.startswith("fold_") and keyword not in CHARTS else None
-        name = CHARTS.get(keyword) or ("folds" if column else None)
-        if name is None or isinstance(step, Mapping) and isinstance(step[keyword], Mapping) and step[keyword]:
-            raise UnsupportedRecipe(f"Core has no chart for the step `{keyword}` with these options.")
-        if name in changed:
-            raise UnsupportedRecipe(f"Core draws the rows of the dataset, and a step changes them before `{keyword}`: write the chart first, or `save_charts=False`.")
-        charts.append((keyword, name, column))
-    return charts
-
-
-def _is_chart(step: Any) -> bool:
-    keys = [step] if isinstance(step, str) else list(step) if isinstance(step, Mapping) else []
-    return any(isinstance(key, str) and CHART.match(key) for key in keys)
 
 
 def names_in(run: NativePipeline, data: SpectroDataset) -> dict[int, str] | None:
@@ -240,12 +180,12 @@ def names_in(run: NativePipeline, data: SpectroDataset) -> dict[int, str] | None
     parts = sorted(part for part, ids in samples.items() if len(ids))
     numbers = np.concatenate([samples[part] for part in parts])
     order = np.argsort(numbers)
-    generated = [GENERATED.format(row) for row in range(len(order))]
+    generated, _ = name_samples({}, [], len(order))
     if training_samples(run) <= set(generated):
         names = generated if CONTENTS.get(run) == data.content_hash() else None
     else:
         columns = _metadata([data.metadata({"partition": part}) for part in parts], [len(samples[part]) for part in parts], order)
-        names, _ = _sample_ids(data, columns, len(order), "")
+        names, _ = _named(data, columns, len(order))
         names = None if names == generated else names
     return None if names is None else {int(number): name for number, name in zip(numbers[order], names, strict=True)}
 
@@ -256,20 +196,19 @@ def training_samples(run: NativePipeline) -> set[str]:
     return {name for entry in entries for name in entry["physical_sample_ids"]}
 
 
-def record_of(data: Any, recipe: str) -> dict[str, Any]:
-    """Write a dataset of the user as the record of IO. `recipe` is the text of the recipes that read it."""
-    record = item_of(data, recipe)["dataset"]
+def record_of(data: Any) -> dict[str, Any]:
+    """Write a dataset of the user as the record of IO."""
+    record = item_of(data)["dataset"]
     for source in record["dataset"]["sources"]:
         source["array"]["values"] = np.asarray(source["array"]["values"]).tolist()
     return dict(record)
 
 
-def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict[str, Any]:
+def item_of(data: Any, splits: Collection[bool] = (False,)) -> dict[str, Any]:
     """Write a dataset for a run: its record, and the folds and the aggregation that it declares.
 
     Args:
         data: The dataset, or what makes one.
-        recipe: The text of the recipes that read it.
         splits: Whether each of these recipes has a splitter, which wins over the folds of the dataset.
     """
     if isinstance(data, MultimodalDataset):
@@ -294,7 +233,7 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
     rows = np.concatenate([samples[part] for part in parts])
     order, counts = np.argsort(rows), [len(samples[part]) for part in parts]
     columns = _metadata([data.metadata({"partition": part}) for part in parts], counts, order)
-    ids, metadata = _sample_ids(data, columns, len(order), recipe)
+    ids, metadata = _named(data, columns, len(order))
     options: dict[str, Any] = {"partitions": np.repeat(["train" if part == "val" else part for part in parts], counts)[order].tolist()}
     if (repetition := data.repetition) is not None:
         options["origin_ids"] = _column(columns, repetition)
@@ -423,15 +362,7 @@ def _metadata(tables: list[DataFrame], counts: list[int], order: np.ndarray) -> 
     return columns
 
 
-def _sample_ids(data: SpectroDataset, columns: dict[str, list[str | None]], rows: int, recipe: str) -> tuple[list[str], dict[str, list[str | None]]]:
-    """The names of the samples: those of the user when they are unique, else their numbers."""
-    ids = [GENERATED.format(row) for row in range(rows)]
-    for name in (data.identity_columns.get("observation_id"), data.identity_columns.get("sample_id"), "sample_id"):
-        values = columns.get(name or "", [])
-        if values and None not in values and len(set(values)) == rows:
-            ids = [str(value) for value in values]
-            break
-    reserved = [name for name in columns if name in RESERVED or name.startswith("io.")]
-    if read := [name for name in reserved if json.dumps(name) in recipe]:
-        raise UnsupportedRecipe(f"The recipe reads the metadata column `{read[0]}`, a name that the dataset of IO keeps for itself: rename the column.")
-    return ids, {name: values for name, values in columns.items() if name not in reserved}
+def _named(data: SpectroDataset, columns: dict[str, list[str | None]], rows: int) -> tuple[list[str], dict[str, list[str | None]]]:
+    """The names of the samples, and the metadata columns of the record. IO gives both."""
+    identity = [data.identity_columns.get("observation_id"), data.identity_columns.get("sample_id"), "sample_id"]
+    return name_samples(columns, [name for name in identity if name], rows)

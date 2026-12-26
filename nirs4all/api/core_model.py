@@ -92,7 +92,7 @@ def rows_to_explain(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
 
     if isinstance(data, (str, Path, SpectroDataset, DatasetConfigs)) or isinstance(data, Mapping) and "X" not in data:
         dataset = _materialize_dataset(str(data) if isinstance(data, Path) else data)
-        record = record_of(dataset, "")
+        record = record_of(dataset)
         rows = np.asarray(record["dataset"]["sources"][0]["array"]["values"], dtype=float)
         headers = [str(header) for header in dataset.headers(0) or []]
         return rows, {"dataset": record, **({"feature_names": headers} if len(headers) == rows.shape[1] else {})}
@@ -108,7 +108,7 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     """
     _refuse(options)
     source = materialized(data)
-    record = record_of(source, "")
+    record = record_of(source)
     if mode not in ("full", "transfer"):
         raise ValueError(f"mode='{mode}' is not available. Use 'full', or 'transfer' to keep the fitted steps before the model.")
     if mode == "full" and new_model is not None:

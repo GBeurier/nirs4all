@@ -73,6 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     nirs4all-methods is refused there: `export` writes it.
   - A row of a result holds its run. A row that another program rebuilt is
     refused by `predict` and `retrain`: pass the result or its `.n4a` file.
+  - A metadata column that a dataset cannot hold, such as `group_id` or
+    `partition`, is left out with a warning.
   - `n_jobs` computes the folds with several workers, and `-1` takes one for
     each processor. The scores do not depend on it. `checkpoint` names a file
     that keeps the finished folds, and the same call goes on from there after
