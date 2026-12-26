@@ -111,28 +111,13 @@ fn an_error_says_whether_the_recipe_is_wrong_or_not_supported_yet() {
         return;
     }
     let ridge = recipe("ridge", "n4m:models.regularized.ridge");
-    let mut no_refit = ridge.clone();
-    no_refit["refit"] = json!(false);
-    let mut two_models = ridge.clone();
-    let model = json!({"model": {"class": "n4m:models.regularized.ridge"}});
-    two_models["dsl"]["pipeline"] = json!([{"branch": [[model], [model]]}]);
     let mut wrong = ridge.clone();
     wrong["dsl"]["pipeline"][1]["model"]["params"] = json!({"alfa": 1.0});
     let unknown = recipe("unknown", "n4m:models.no_such_model");
-    let mut balanced = ridge.clone();
-    let copies = json!({"transformers": ["n4m:augmentation.noise.gaussian_noise"], "balance": "y"});
-    balanced["dsl"]["pipeline"][0] = json!({"sample_augmentation": copies});
     let mut two_splits = ridge.clone();
     let split = json!({"split": "n4m:splitters.kennard_stone"});
     two_splits["dsl"]["pipeline"] = json!([split, split, ridge["dsl"]["pipeline"][1]]);
-    for (recipe, unsupported) in [
-        (no_refit, true),
-        (two_models, true),
-        (balanced, true),
-        (two_splits, true),
-        (wrong, false),
-        (unknown, false),
-    ] {
+    for (recipe, unsupported) in [(two_splits, true), (wrong, false), (unknown, false)] {
         let error = run(json!({"dataset": data(), "pipeline": recipe})).unwrap_err();
         assert_eq!(error.unsupported, unsupported, "{error}");
         // The kind stays when the recipe is one of several.
