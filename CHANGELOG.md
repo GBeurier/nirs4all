@@ -8,6 +8,10 @@
   each class stands beside the probabilities in `class_labels` when the classes are numbers.
 - `RunResult.export_model` in Python writes the fitted model of the host language alone, with
   joblib, and refuses a model of Methods, which `export` writes.
+- The results answer `models`, each model name with its best scores, and `validate`. `best`
+  and `top` over several datasets say that their errors have no common scale, and
+  `group_by: ["dataset"]` ranks inside each one. A mean of models has the name of its models,
+  as `mean of Ridge, PLSRegression`.
 - `results_path` beside a recipe names a folder that gets the scores, the predictions and the
   model of each run.
 - `validation_split` and `patience` of a network use training rows that DAG-ML draws: with the

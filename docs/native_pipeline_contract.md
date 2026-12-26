@@ -567,11 +567,16 @@ each pair, the recipes of the first dataset first. The run IDs are the one of th
 | `{"name": "top", "n": 5}` | The best rows by the validation score |
 | `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
 | `{"name": "report"}` | The table of the models |
+| `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
+| `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
 also has `branch_name` (for a branch by metadata, the group), `preprocessings`, `n_samples` and
 `n_features`, and `query` filters by `branch_name`.
+
+Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
+`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.

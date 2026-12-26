@@ -118,6 +118,8 @@ class Predictions:
         `score_scope` is `cv` for one row per model (its average over the folds), `folds`
         for the single folds, or `refit` for the refitted models. The direction comes
         from the metric. With `group_by`, `n` rows for each value of these fields.
+        A ranking of errors over several datasets has a `rank_notice` in each row:
+        `group_by="dataset"` ranks inside each one.
         `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
         makes these scores now: `True` joins the repetitions that the dataset declares, and a
         name joins the rows with one value in this metadata column. `repetition_method` is
@@ -145,6 +147,16 @@ class Predictions:
         `naming="ml"`, they are the words of machine learning.
         """
         return self._ask("report", naming=naming)
+
+    def models(self) -> list[dict[str, Any]]:
+        """For each `model_name`: `cv_entry`, its best row in cross-validation, `final_entry`, its
+        refitted row when `best` is this model, their scores and their `metric`."""
+        entries = self._answers("models")
+        return [{**entry, **{name: entry[name] and self._row(entry[name]) for name in ("cv_entry", "final_entry")}} for entry in entries]
+
+    def validate(self) -> dict[str, Any]:
+        """See `RunResult.validate`."""
+        return dict(self._answers("validate")[0])
 
     @property
     def num_predictions(self) -> int:
@@ -301,18 +313,10 @@ class RunResult:
     @property
     def models(self) -> dict[str, dict[str, Any]]:
         """The best row of each model name, with its refitted row when it has one."""
-        final = self.final or {}
         found = {}
-        for row in self.top(1, group_by="model_name") or [final]:
-            same = all(final.get(name) == row[name] for name in ("run_id", "variant_id", "model_id"))
-            refitted = final if same else {}
-            found[row["model_name"]] = {
-                "cv_entry": row,
-                "cv_score": self._number(row["val_score"]),
-                "final_entry": refitted or None,
-                "final_score": self._number(refitted.get("test_score")),
-                "metric": row["metric"],
-            }
+        for entry in self.predictions.models():
+            entry |= {score: self._number(entry[score]) for score in ("cv_score", "final_score")}
+            found[entry.pop("model_name")] = entry
         return found
 
     @property
@@ -348,8 +352,9 @@ class RunResult:
 
     @property
     def notices(self) -> list[str]:
-        """What Core set because the recipe did not."""
-        return self._notes("notices")
+        """What Core set because the recipe did not, and what limits the ranking of `best`."""
+        mixed = self.cv_best.get("rank_notice")
+        return self._notes("notices") + ([mixed] if mixed else [])
 
     @property
     def random_state(self) -> dict[str, Any]:
@@ -363,13 +368,10 @@ class RunResult:
 
     def validate(self, *, raise_on_failure: bool = True) -> dict[str, Any]:
         """Look for runs without predictions and for scores that are not numbers."""
-        rows = self.filter(load_arrays=False)
-        broken = sum(any(math.isnan(score or 0.0) for part in row["scores"].values() for score in part.values()) for row in rows)
-        issues = [] if rows else ["no predictions"]
-        issues += [f"{broken} of {len(rows)} predictions have a score that is not a number"] if broken else []
-        if issues and raise_on_failure:
-            raise ValueError("; ".join(issues))
-        return {"valid": not issues, "issues": issues, "nan_count": broken, "total_count": len(rows)}
+        found = self.predictions.validate()
+        if found["issues"] and raise_on_failure:
+            raise ValueError("; ".join(found["issues"]))
+        return found
 
     def summary(self) -> str:
         """The datasets, the models and the scores of `best`, as text."""
