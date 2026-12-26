@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
 import numpy as np
+import pandas as pd
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
 from sklearn.base import is_classifier
@@ -39,6 +41,7 @@ class Tuning:
         self._names = {name for name, _ in steps} | {"model"}
         kept = [(name, step) for name, step in steps[:-1] if step != "passthrough" and not isinstance(step, _PassthroughTransformer)]
         self.steps = [*({"name": name, "transform": step} for name, step in kept), {"name": steps[-1][0], "model": steps[-1][1]}]
+        self._winner_score: Any = None
         self._classifier = is_classifier(steps[-1][1])
         self._parts = self._rows(data, pipeline)
 
@@ -54,12 +57,17 @@ class Tuning:
             parts["score"] = (x, y, ids, groups, metadata)
         if (winner := self._options.get("winner")) is not None:
             x, y, score, _, ids, *_, metadata = _winner_payload_for_run(winner, pipeline)
-            if x is None or y is None or score is not None:
-                raise UnsupportedRecipe("Core gives the scores of `winner` itself: write its `X` and its `y_true`, and no `score`.")
+            if x is None or y is None:
+                raise UnsupportedRecipe("Core gives the scores of `winner` itself: write its `X` and its `y_true`.")
+            self._winner_score = score
             parts["test"] = (x, y, ids, None, metadata)
-        if any(part[4] is not None for part in parts.values()):
-            raise UnsupportedRecipe("Core does not take the metadata of the arrays of `tuning` yet.")
         return parts
+
+    def check(self, best_score: float) -> None:
+        """Warn when the user gave a score of the winner that its predictions do not have."""
+        given = self._winner_score
+        if given is not None and not np.isclose(float(given), best_score):
+            warnings.warn(f"`winner` gives the score {float(given):.6g}, and the predictions of its `X` have {best_score:.6g}. The result has the second one.", UserWarning, stacklevel=3)
 
     def path(self, name: str) -> str:
         """A searched parameter in the recipe language: `<step>.<parameter>`, or the name of a step."""
@@ -77,19 +85,20 @@ class Tuning:
 
     def record(self) -> dict[str, Any]:
         """The rows, with one validation fold for `score_data`, and the file of the trials."""
-        from .core_run import finite, target_values
+        from .core_run import _metadata, finite, target_values
 
         ids = {part: [f"{part}:{row}" for row in range(len(x))] if given is None else [str(name) for name in given] for part, (x, _, given, *_) in self._parts.items()}
         partitions = ["test" if part == "test" else "train" for part in ids for _ in ids[part]]
         y = target_values(np.concatenate([np.asarray(part[1]) for part in self._parts.values()]), self._classifier)
         groups = [part[3] for part in self._parts.values()]
+        counts = [len(names) for names in ids.values()]
+        tables = [pd.DataFrame(part[4], index=range(count)) for part, count in zip(self._parts.values(), counts, strict=True)]
         built = io_dataset(
             {"spectra": finite(np.concatenate([np.asarray(part[0], dtype=float) for part in self._parts.values()]))},
-            y=y, sample_ids=[name for part in ids.values() for name in part], partitions=partitions, name="dataset",
+            sample_ids=[name for part in ids.values() for name in part], partitions=partitions, name="dataset",
             groups=None if any(group is None for group in groups) else [str(name) for group in groups for name in group],
-            task_type="classification" if self._classifier else "regression",
-            target_names=["y"] if y.ndim == 1 else [f"y{column}" for column in range(y.shape[1])],
-            representations={"spectra": "tabular_numeric"},
+            task_type="classification" if self._classifier else "regression", **y,
+            metadata=_metadata(tables, counts, np.arange(sum(counts))) or None, representations={"spectra": "tabular_numeric"},
         )
         record: dict[str, Any] = {"dataset": dict(built.to_dict())}
         if "score" in ids:

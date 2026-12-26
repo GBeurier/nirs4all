@@ -172,12 +172,13 @@ def chart(
         entries = specimen_entries(predictions, by_repetition, repetition_method, repetition_exclude_outliers) if by_repetition else predictions.filter_predictions()
         result = core_results(entries)
     elif by_repetition:
-        raise ValueError("by_repetition needs the result of nirs4all.run or its predictions")
+        options["by_sample"] = {"column": None if by_repetition is True else by_repetition, "method": repetition_method or "mean", "exclude_outliers": repetition_exclude_outliers}
     if isinstance(dataset, SpectroDataset):
         folds = dataset.folds
         dataset = core_dataset(dataset)
         result = core_folds(folds) if folds else result
     description = core_chart(name, result, dataset, **options)
     if by_repetition:
-        description["title"] += f", scans joined by {predictions.repetition_column if by_repetition is True else by_repetition}"
+        column = getattr(predictions, "repetition_column", "repetition") if by_repetition is True else by_repetition
+        description["title"] += f", scans joined by {column}"
     return Chart(description)

@@ -63,7 +63,7 @@ def test_only_what_core_does_not_support_goes_to_the_python_engine(monkeypatch):
     monkeypatch.setattr("nirs4all.pipeline.dagml.public_batch.run_dagml_public", engine)
     step = {"model": Ridge()}
     with pytest.raises(RuntimeError, match="the Python engine"):
-        nirs4all.run([{"chart_2d": {}}, step], (X, Y, PARTS), save_charts=True)
+        nirs4all.run([StandardScaler(), "chart_2d", step], (X, Y, PARTS), save_charts=True)
     assert refused == [True]
     # A wrong parameter is an error of the user: no other engine tries the recipe again.
     with pytest.raises(ValueError, match="alhpa"):
@@ -73,7 +73,7 @@ def test_only_what_core_does_not_support_goes_to_the_python_engine(monkeypatch):
 
 def test_the_recipe_holds_names():
     steps = [roles.SNV(), StandardScaler, None, "fold_chart", {"model": PLSRegression(n_components=3)}]
-    written = core_run.recipe_of(steps, PythonHost(), name="mine", random_state=7, charts=False)
+    written = core_run.recipe_of(steps, PythonHost(), name="mine", random_state=7)
     assert written["dsl"] == {
         "id": "mine",
         "root_seed": 7,
@@ -100,11 +100,104 @@ def test_the_rows_keep_the_order_and_the_names_of_the_user():
     assert inner["sample_ids"] == [f"leaf {row}" for row in range(30)]
     assert inner["partitions"]["values"] == ["test"] * 10 + ["train"] * 20
     np.testing.assert_allclose(inner["sources"][0]["array"]["values"], np.concatenate([X[20:], X[:20]]))
-    assert inner["metadata"] == {"lot": [str(row // 3) for row in range(30)]}
+    assert inner["metadata"] == {"sample_id": inner["sample_ids"], "lot": [str(row // 3) for row in range(30)]}
 
 
 def test_a_name_that_repeats_is_not_a_sample():
     repeated = dataset(sample_id=[f"leaf {row % 5}" for row in range(30)])
     assert core_run.record_of(repeated, "")["dataset"]["sample_ids"] == [f"s{row}" for row in range(30)]
-    with pytest.raises(core_run.UnsupportedRecipe, match="sample_id"):
-        core_run.record_of(repeated, '{"group_by": "sample_id"}')
+    with pytest.raises(core_run.UnsupportedRecipe, match="group_id"):
+        core_run.record_of(dataset(group_id=[row // 5 for row in range(30)]), '{"group_by": "group_id"}')
+
+
+def test_several_sources_and_the_folds_of_a_dataset_reach_core():
+    data = SpectroDataset("two")
+    data.add_samples([X[:, :4], X[:, 4:]], {"partition": "train"})
+    data.add_targets(Y)
+    folds = [(list(range(20)), list(range(20, 30))), (list(range(10, 30)), list(range(10)))]
+    data.set_folds(folds)
+    result = nirs4all.run([{"model": Ridge(alpha=0.5)}], data, save_artifacts=False)
+    assert isinstance(result, core_run.RunResult)
+    assert result.cv_best_score == pytest.approx(rmse(Ridge(alpha=0.5), folds), rel=1e-10)
+    with pytest.warns(UserWarning, match="set_folds are not used: the splitter"):
+        other = nirs4all.run([KFold(3), {"model": Ridge(alpha=0.5)}], data, save_artifacts=False)
+    assert len({row["fold_id"] for row in other.top(None, score_scope="folds")}) == 3
+
+
+def test_the_validation_rows_choose_and_the_final_model_does_not_learn_them():
+    data = SpectroDataset("holdout")
+    for part, rows in (("train", slice(0, 16)), ("val", slice(16, 24)), ("test", slice(24, 30))):
+        data.add_samples(X[rows], {"partition": part})
+    data.add_targets(Y)
+    result = nirs4all.run([{"model": {"_or_": [Ridge(alpha=0.5), Ridge(alpha=500.0)]}}], data, save_artifacts=False)
+    train, held, test = np.arange(16), np.arange(16, 24), np.arange(24, 30)
+    assert result.cv_best_score == pytest.approx(rmse(Ridge(alpha=0.5), [(train, held)]), rel=1e-10)
+    assert result.best_rmse == pytest.approx(rmse(Ridge(alpha=0.5), [(train, test)]), rel=1e-10)
+    with pytest.warns(UserWarning, match="8 rows of the partition `val` are not used"):
+        split = nirs4all.run([KFold(4), {"model": Ridge(alpha=0.5)}], data, save_artifacts=False)
+    assert split.best_rmse == pytest.approx(rmse(Ridge(alpha=0.5), [(train, test)]), rel=1e-10)
+
+
+def test_rows_without_a_target_get_a_prediction_and_no_score():
+    y = Y.copy()
+    y[[2, 27]] = np.nan
+    item = core_run.item_of((X, y, PARTS), "")
+    mask = item["dataset"]["dataset"]["target_mask"]["values"]
+    assert [row for row, known in enumerate(mask) if not known] == [2, 27]
+    data = SpectroDataset("unknown")
+    data.add_samples(X[:24], {"partition": "train"})
+    data.add_targets(Y[:24])
+    data.add_samples(X[24:], {"partition": "test"})
+    result = nirs4all.run([{"model": Ridge(alpha=0.5)}], data, save_artifacts=False)
+    fitted = Ridge(alpha=0.5).fit(X[:24], Y[:24])
+    (row,) = result.filter(partition="test", fold_id="final")
+    np.testing.assert_allclose(row["y_pred"].ravel(), fitted.predict(X[24:]))
+    assert np.isnan(result.best_score)
+
+
+def test_the_repetitions_give_scores_by_sample():
+    data = dataset(leaf=[f"leaf {row // 2}" for row in range(30)])
+    data.set_aggregate("leaf")
+    result = nirs4all.run([{"model": Ridge(alpha=0.5)}], data, save_artifacts=False)
+    order = np.concatenate([np.arange(20, 30), np.arange(20)])
+    predicted = Ridge(alpha=0.5).fit(X[:20], Y[:20]).predict(X[20:]).reshape(-1, 2).mean(axis=1)
+    expected = np.sqrt(np.mean((predicted - Y[order][:10].reshape(-1, 2).mean(axis=1)) ** 2))
+    (row,) = result.top(1, score_scope="refit", rank_partition="test", aggregated=True)
+    assert row["test_score"] == pytest.approx(expected, rel=1e-10)
+    plain = dataset(leaf=[f"leaf {row // 2}" for row in range(30)])
+    finished = nirs4all.run([{"model": Ridge(alpha=0.5)}], plain, save_artifacts=False)
+    (later,) = finished.top(1, score_scope="refit", rank_partition="test", by_repetition="leaf")
+    assert later["test_score"] == pytest.approx(expected, rel=1e-10)
+
+
+def test_the_best_models_are_refitted(tmp_path):
+    models = {"model": {"_or_": [Ridge(alpha=alpha) for alpha in (0.1, 1.0, 100.0)]}}
+    result = nirs4all.run([KFold(3), models], (X, Y, PARTS), refit={"top_k": 2}, save_artifacts=False, results_path=tmp_path / "out")
+    assert len(result.pipeline.refits) == 2
+    (folder,) = (tmp_path / "out").iterdir()
+    assert (folder / "model.n4a").exists()
+    scores_only = nirs4all.run([KFold(3), models], (X, Y, PARTS), refit=None, results_path=tmp_path / "out", workspace_path=tmp_path / "ws")
+    assert scores_only.final is None
+    assert len(list((tmp_path / "out").iterdir())) == 2
+
+
+def test_the_charts_of_the_rows_go_to_the_workspace(tmp_path):
+    steps = ["chart_2d", {"fold_lot": {}}, KFold(3), StandardScaler(), "y_chart", {"model": Ridge()}]
+    result = nirs4all.run(steps, dataset(lot=[row % 3 for row in range(30)]), workspace_path=tmp_path)
+    (folder,) = (tmp_path / "charts").iterdir()
+    assert folder.name == result.run_id.replace(":", "-")
+    assert sorted(file.name for file in folder.iterdir()) == ["01_chart_2d.png", "02_fold_lot.png", "03_y_chart.png"]
+    with pytest.raises(core_run.UnsupportedRecipe, match="a step changes them before `y_chart`"):
+        core_run.chart_steps([{"y_processing": StandardScaler()}, "y_chart"])
+
+
+def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():
+    tuning = {
+        "engine": "n4m", "sampler": "grid", "n_trials": 2, "metric": "rmse", "space": {"model.alpha": [0.1, 50.0]},
+        "score_data": {"X": X[16:24], "y": Y[16:24], "metadata": {"site": ["a"] * 8}},
+        "winner": {"X": X[24:], "y_true": Y[24:], "score": 123.0},
+    }
+    with pytest.warns(UserWarning, match="`winner` gives the score 123"):
+        result = nirs4all.run([Ridge()], {"X": X[:16], "y": Y[:16], "metadata": [{"site": "b"}] * 16}, tuning=tuning, save_artifacts=False)
+    assert isinstance(result, core_run.RunResult)
+    assert set(result.pipeline._record["results"]["manifest"]["run"]["samples"]["metadata"]["site"]) == {"a", "b", None}

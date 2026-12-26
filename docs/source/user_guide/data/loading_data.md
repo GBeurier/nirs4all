@@ -95,13 +95,8 @@ What the validation rows do depends on the recipe:
 
 | Recipe | With `test_x` | Without `test_x` |
 |--------|---------------|------------------|
-| One model, no splitter | They give `cv_best_score` | They give `final_score`, like test rows |
-| Several models, no splitter | They choose the model | They choose the model. There is no test score |
+| No splitter | They choose the model and give `cv_best_score` | The same, and there is no test score |
 | With a splitter | Not used, with a warning | They give `final_score`, like test rows |
-
-A recipe with a merged branch, an exclusion or an augmentation cannot use them to
-choose. With `test_x` they are then not used, with a warning. Without `test_x`
-they measure each model, and you choose one yourself.
 
 When the validation rows choose, DAG-ML uses them as one fixed holdout. Candidate
 models and fitted preprocessing see only training rows. Selection compares

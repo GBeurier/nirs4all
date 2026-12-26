@@ -68,7 +68,7 @@ def predict(model: NativePipeline, data: Any, options: Mapping[str, Any]) -> Pre
         sample_ids=list(names["sample_ids"]) if "sample_ids" in names else None,
         y_proba=np.asarray(scores["values"]) if scores else None,
         # Core gives the names of text classes. The others are numbers.
-        class_names=(answer.get("class_labels") or [json.loads(label) for label in scores["class_labels"]]) if scores else None,
+        class_names=(answer.get("class_labels") or [json.loads(str(label)) for label in scores["class_labels"]]) if scores else None,
     )
 
 
