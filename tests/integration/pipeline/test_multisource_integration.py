@@ -64,8 +64,7 @@ class TestMultisourceIntegration:
         assert len(top_models) >= 1
 
         for pred in top_models:
-            assert 'rmse' in pred
-            assert np.isfinite(pred['rmse'])
+            assert pred['rank_metric'] == 'rmse' and np.isfinite(pred['rank_score'])
 
 
     def test_multi_source_model_reuse(self, test_data_manager):
@@ -86,9 +85,6 @@ class TestMultisourceIntegration:
 
         # Get best model
         best_prediction = result.top(n=1, rank_partition="test")[0]
-        model_id = best_prediction['id']
-
-        print(f"Best model ID for multi-source: {model_id}")
 
         # Test prediction reuse (on same data for simplicity)
         prediction_dataset = DatasetConfigs(dataset_folder)
@@ -97,7 +93,7 @@ class TestMultisourceIntegration:
 
         # Verify predictions
         assert pred_result is not None
-        assert np.isfinite(pred_result).all()
+        assert np.isfinite(pred_result.y_pred).all()
 
     def test_multi_source_different_models(self, test_data_manager):
         """Test multiple models on multi-source data."""

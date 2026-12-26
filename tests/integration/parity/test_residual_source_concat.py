@@ -59,7 +59,7 @@ def test_residual_after_by_source_concat_refit_and_replay(tmp_path, source_style
     assert np.isfinite(native.best_rmse)
     archive = native.export(tmp_path / "residual_by_source.n4a")
     dataset = DatasetConfigs(source).get_dataset_at(0)
-    features = dataset.x({"partition": "test"}, layout="2d")
+    features = {"X": dataset.x({"partition": "test"}, layout="2d", concat_source=False)}
     targets = np.asarray(dataset.y({"partition": "test"})).ravel()
     replay = nirs4all.predict(archive, features)
     _assert_replay_matches_training(native, np.asarray(replay.y_pred).ravel(), targets)

@@ -77,7 +77,7 @@ def test_validation_rows_that_choose_give_no_test_score(tmp_path: Path, pipeline
 
 
 def test_a_splitter_leaves_the_validation_rows_out_with_a_warning(tmp_path: Path) -> None:
-    with pytest.warns(UserWarning, match="12 rows of the declared validation set are not used"):
+    with pytest.warns(UserWarning, match="The 12 rows of the partition `val` are not used"):
         result = _run(tmp_path, [KFold(3), Ridge()], TESTED)
     with result:
         assert [result.cv_best_score, result.final_score] == pytest.approx([PUBLISHED_CV, PUBLISHED_TEST], abs=1e-5)
@@ -103,7 +103,7 @@ def test_a_branch_recipe_without_splitter_runs_with_and_without_test_rows(tmp_pa
         warnings.filterwarnings("error", message=".*validation set are not used")
         with _run(tmp_path / "val", pipeline, MEASURED) as result:
             assert result.final_score == pytest.approx(_rmse(predicted[VAL], Y[VAL]), abs=1e-5)
-    with pytest.warns(UserWarning, match="not used"), _run(tmp_path / "test", pipeline, TESTED) as result:
+    with pytest.warns(UserWarning, match="are not used"), _run(tmp_path / "test", pipeline, TESTED) as result:
         assert result.final_score == pytest.approx(_rmse(predicted[TEST], Y[TEST]), abs=1e-5)
 
 

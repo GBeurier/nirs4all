@@ -2,24 +2,11 @@
 
 from __future__ import annotations
 
-import copy
-import hashlib
-import json
-import subprocess
-import sys
-
 import numpy as np
 import pytest
-from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
-from sklearn.metrics import root_mean_squared_error
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-
-from nirs4all.data.config import DatasetConfigs
-from tests._core_reads import predict_stored
-
-from ._datasets import dataset_path
 
 
 @pytest.mark.parity
@@ -137,7 +124,7 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
     expected_replay = points(full, replay_x, replay_groups)
 
     if heldout == "unknown":
-        with pytest.warns(UserWarning, match=r"1 of 4 test rows are in no group with training rows \('group': alien\)"), run():
+        with pytest.warns(UserWarning, match="1 of 4 test rows have no prediction.*`group` `alien`, which no training row has"), run():
             pass
     else:
         with run():

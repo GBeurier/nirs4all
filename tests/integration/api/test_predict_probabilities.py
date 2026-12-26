@@ -111,7 +111,9 @@ def test_classifier_on_joined_sources(spectra: Any, tmp_path: Path) -> None:
     direct = make_pipeline(
         ColumnTransformer([("first", StandardScaler(), slice(0, 3)), ("second", MinMaxScaler(), slice(3, None))]), LogisticRegression(),
     ).fit(x, y)
-    check(path, new, direct.predict_proba(new), direct.classes_, 1e-5)
+    predicted = nirs4all.predict(path, {"X": [new[:, :3], new[:, 3:]]})
+    assert predicted.class_names == direct.classes_.tolist()
+    np.testing.assert_allclose(predicted.y_proba, direct.predict_proba(new), rtol=0, atol=1e-5)
 
 
 class _Scores(ClassifierMixin, BaseEstimator):
@@ -216,7 +218,7 @@ def test_a_model_without_folds_keeps_no_part_of_its_probabilities(two_classes: A
     with pytest.warns(UserWarning, match="probabilities of _Some are left out: in the final model"):
         result = nirs4all.run([_Some(rows=60, size=40)], {"train_x": x, "train_y": y, "test_x": new, "test_y": truth}, verbose=0, save_charts=False, workspace_path=tmp_path)
     assert result.best_score == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
-    assert not any(np.size(row["y_proba"]) for row in result.predictions.filter_predictions() if row.get("y_proba") is not None)
+    assert not any(np.size(row["y_proba"]) for row in result.predictions.filter_predictions(fold_id="final") if row.get("y_proba") is not None)
 
 
 def test_another_value_of_a_choice_does_not_remove_the_probabilities(two_classes: Any, tmp_path: Path) -> None:

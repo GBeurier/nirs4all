@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import warnings
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
@@ -30,7 +29,7 @@ def _shared_cohort(new_names: bool) -> MultimodalDataset:
     )
 
 
-@pytest.mark.parametrize("group_by", [{}, {"group_by": "group_id"}])
+@pytest.mark.parametrize("group_by", [{}, {"group_by": "groups"}])
 def test_a_training_group_in_the_test_data_changes_only_the_warning(tmp_path: Path, group_by: dict[str, str]) -> None:
     pipeline = [
         {"split": {"class": "sklearn.model_selection.GroupKFold", "params": {"n_splits": 3}}, **group_by},
@@ -65,4 +64,4 @@ def test_a_training_group_in_the_test_data_changes_only_the_warning(tmp_path: Pa
     assert scores[0] == scores[1]
     assert messages[1] == []
     message, = messages[0]
-    assert message.startswith("12 group(s) of 'group_id' are in both the training and the test partition.")
+    assert message.startswith("12 group(s) are in both the training and the test partition.")

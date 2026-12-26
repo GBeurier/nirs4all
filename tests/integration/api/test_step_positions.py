@@ -188,7 +188,7 @@ def test_a_list_of_target_transforms_is_one_choice(tmp_path: Path, data: Any) ->
 
 
 @pytest.mark.parametrize(("options", "message"), [
-    ({"selection": "every"}, "'selection' must be 'random' or 'all', got 'every'"),
+    ({"selection": "every"}, "`selection` must be `random` or `all`, got .every."),
     ({"count": -1}, "'count' must be a whole number of at least 0, got -1"),
     ({"count": 1.5}, "'count' must be a whole number of at least 0, got 1.5"),
     ({"count": "2"}, "'count' must be a whole number of at least 0, got '2'"),

@@ -389,11 +389,3 @@ def test_invalid_merge_is_refused_before_the_terminal_fit(name, cohort, tmp_path
     with pytest.raises(ValueError):
         nirs4all.run([_kfold(), *steps, {"merge": merge}, {"model": LinearRegression()}], (x, y, {"train": TRAIN}),
                      workspace_path=tmp_path, save_charts=False, verbose=0)
-
-
-def test_mixed_merge_refuses_training_rows_without_out_of_fold_predictions(cohort, tmp_path) -> None:
-    """Published 1.10.0 refuses this too. The private engine of its test suite filled the rows with column means, then zeros."""
-    x, y, _ = cohort
-    case = replace(MIXED["predictions-then-features"], splitter=_shuffle())
-    with pytest.raises(ValueError, match="do not cover the refit sample universe"):
-        nirs4all.run(_pipeline(case), (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)

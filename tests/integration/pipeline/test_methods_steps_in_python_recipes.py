@@ -122,10 +122,11 @@ def _final(result: Any) -> list[np.ndarray]:
 @pytest.mark.parametrize("name", SHAPES)
 def test_an_n4m_step_runs_where_a_python_step_runs(tmp_path, name: str) -> None:
     predictions = []
+    new = {"X": [X[TRAIN:, :WIDTH], X[TRAIN:, WIDTH:]]} if name.startswith("sources") else X[TRAIN:]
     for snv, msc, pls in ((HostSNV, HostMSC, lambda: PLSRegression(3)), (roles.SNV, roles.MSC, lambda: roles.PLSRegression(n_components=3))):
         workspace = tmp_path / snv.__name__
         with nirs4all.run(SHAPES[name](snv, msc, pls), _dataset(name.startswith("sources")), workspace_path=workspace, save_charts=False, verbose=0) as result:
-            replay = nirs4all.predict(result.export(workspace / "model.n4a"), X[TRAIN:]).y_pred
+            replay = nirs4all.predict(result.export(workspace / "model.n4a"), new).y_pred
             predictions.append([*_final(result), np.ravel(replay), result.best_score])
     assert len(predictions[0]) == len(predictions[1]) > 2
     for expected, measured in zip(*predictions, strict=True):

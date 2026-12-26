@@ -771,7 +771,7 @@ def test_tuning_on_explicit_arrays_scores_the_declared_cohort(tmp_path: Path) ->
         np.testing.assert_allclose(trial["score"], np.sqrt(np.mean((predict(trial["params"]["model.alpha"], slice(14, 20)) - y[14:20]) ** 2)), rtol=1e-10)
     best = min(trials, key=lambda trial: trial["score"])
     assert result.tuning_best_value == best["score"] and result.tuning_best_params == best["params"]
-    (row,) = result.predictions.filter_predictions()
+    (row,) = result.predictions.filter_predictions(partition="test", fold_id="final")
     np.testing.assert_allclose(np.ravel(row["y_pred"]), predict(best["params"]["model.alpha"], slice(20, None)), rtol=1e-10)
 
 

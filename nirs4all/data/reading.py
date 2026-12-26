@@ -157,7 +157,9 @@ def read(spec: Any, name: str | None = None, *, limits: Any = "unlimited") -> Sp
                     raise ValueError(f"Feature dimension mismatch for source {slot}: {parts[0]} has {len(first['kept'])}, {part} has {len(found)}")
         return {part: list(zip(order[part], columns[part], strict=True)) for part in parts}
 
-    dataset: SpectroDataset = nio.load(spec, target="spectrodataset", name=name, align=align, limits=limits)
+    with warnings.catch_warnings():  # IO pairs the targets of each partition, after it added the samples of all of them.
+        warnings.filterwarnings("ignore", message=r"The \d+ rows of targets belong to the partition")
+        dataset: SpectroDataset = nio.load(spec, target="spectrodataset", name=name, align=align, limits=limits)
     if all(re.fullmatch(r"(train|val|test)_x(_\d+)?", source) for source in dataset.source_ids):
         dataset.source_ids = []  # IO made these names from the keys of the configuration.
     training = described.get("training", [])

@@ -13,13 +13,12 @@ import pytest
 from scipy.special import expit
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import TransformedTargetRegressor
-from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LassoCV, LogisticRegression, Ridge, RidgeCV
 from sklearn.model_selection import GridSearchCV, KFold, ShuffleSplit
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
+from sklearn.preprocessing import FunctionTransformer
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
@@ -79,15 +78,17 @@ def _forest():
     [KFold(3), make_pipeline(_forest())], [KFold(3), TransformedTargetRegressor(_forest())], [KFold(3), {"_or_": [make_pipeline(_forest()), Ridge()]}],
     [KFold(3, shuffle=True, random_state=np.random.RandomState(4)), {"model": Ridge(), "alpha": {"_range_": [1, 3]}}],
 ], ids=["pipeline", "inside a model", "choice", "splitter beside a range"])
-def test_a_random_state_without_text_form_is_refused(tmp_path, recipe):
-    with pytest.raises(Exception, match=r"(RandomForestRegressor|KFold) cannot keep random_state=RandomState\(.*Write a whole number, such as random_state=4"):
-        _run(recipe, tmp_path)
+def test_a_random_state_object_runs_and_is_saved(tmp_path, recipe):
+    with _run(recipe, tmp_path) as result:
+        predicted = nirs4all.predict(result, X[:4]).y_pred
+        np.testing.assert_array_equal(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[:4]).y_pred, predicted)
 
 
 @pytest.mark.parametrize("value", [{3}, [1, {3}], pathlib.Path("a"), decimal.Decimal(3), b"a", 3 + 1j, slice(3), np.random.default_rng(4), expit], ids=lambda value: type(value).__name__)
-def test_a_value_without_text_form_is_refused_in_a_pipeline(tmp_path, value):
-    with pytest.raises(Exception, match="Holder cannot keep value=.*Write a"):
-        _run([KFold(3), make_pipeline(Holder(value), Ridge())], tmp_path)
+@pytest.mark.parametrize("place", [lambda step: make_pipeline(step, Ridge()), lambda step: {"model": make_pipeline(step, Ridge())}], ids=["alone", "model"])
+def test_a_value_without_text_form_stays_in_the_operator(tmp_path, value, place):
+    with _run([KFold(3), place(Holder(value))], tmp_path) as result:
+        assert result.cv_best_score == pytest.approx(_by_hand(Ridge()), rel=1e-5)
 
 
 @pytest.mark.parametrize("step", [FunctionTransformer(np.fix), FunctionTransformer(operator.neg), Holder(np.dtype("float32")), Holder(set()), Holder((1, "a")), Holder(np.arange(3))],
@@ -155,11 +156,9 @@ def test_a_search_tries_the_objects_that_it_names(tmp_path):
 
 
 @pytest.mark.parametrize("step, message", [
-    (_forest(), "cannot keep random_state=RandomState.*Write a whole number, such as random_state=4"), (KNeighborsRegressor(weights=lambda distances: 1 / distances), "cannot keep weights=<function"),
-    (FunctionTransformer(lambda X: X), "cannot keep func=<function"), (Holder({3}), r"cannot keep value=\{3\}"), (Holder(expit), "cannot keep value=<ufunc 'expit'>"),
-    (functools.partial(Ridge, 3), r"such as Ridge\(\.\.\.\)"),
-], ids=["random state", "lambda", "lambda of a step", "set", "other ufunc", "partial"])
-def test_a_value_without_text_form_is_refused_in_a_step(tmp_path, step, message):
+    (FunctionTransformer(lambda X: X), "Can't pickle <function <lambda>"), (functools.partial(Ridge, 3), "No library of this version runs `functools.partial`"),
+], ids=["lambda of a step", "partial"])
+def test_what_no_file_can_hold_is_refused(tmp_path, step, message):
     with pytest.raises(Exception, match=message):
         _run([KFold(3), step, Ridge()], tmp_path)
 
@@ -216,8 +215,8 @@ def test_a_compiled_keras_network_keeps_its_optimizer_and_loss(tmp_path):
     assert score(compiled()) == pytest.approx(by_hand, rel=0.05)
 
 
-def test_an_unknown_key_at_the_root_of_a_recipe_gives_a_warning(tmp_path):
-    with pytest.warns(UserWarning, match="random_stat"), _run({"pipeline": [KFold(3), Ridge()], "name": "mine", "random_stat": 3}, tmp_path):
+def test_an_unknown_key_at_the_root_of_a_recipe_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="random_stat"), _run({"pipeline": [KFold(3), Ridge()], "name": "mine", "random_stat": 3}, tmp_path):
         pass
 
 
@@ -313,12 +312,3 @@ def test_a_date_with_a_time_is_refused_as_a_class_and_its_text_is_used(tmp_path,
     with _run([KFold(3), LogisticRegression()], tmp_path, (X, days.astype(str))) as result:
         path = result.export(tmp_path / "model.n4a")
     assert nirs4all.predict(path, X).y_pred.ravel().tolist() == LogisticRegression().fit(X, days.astype(str)).predict(X).tolist()
-
-
-def test_several_final_models_of_pipeline_configs_name_the_list_form(tmp_path):
-    from n4m import roles
-
-    recipe = [KFold(3), {"_or_": [roles.SNV(), StandardScaler()]}, Ridge()]
-    with pytest.raises(Exception, match="give the list of steps to run"):
-        nirs4all.run(recipe, (X, Y), refit={"top_k": 2}, verbose=0, save_charts=False, workspace_path=tmp_path / "a")
-    nirs4all.run(recipe, (X, Y), refit={"top_k": 2}, verbose=0, save_charts=False, workspace_path=tmp_path / "b").close()

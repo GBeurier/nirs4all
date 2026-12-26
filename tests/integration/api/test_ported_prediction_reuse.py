@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import dag_ml
 import numpy as np
 import pytest
 from n4m import roles
@@ -128,10 +127,10 @@ def test_unsupported_retraining_is_refused_before_any_fit(options: dict[str, Any
 
 
 def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
-    """Fold models are not stored: the final model of the same configuration answers for a fold row, with a warning."""
+    """Fold models are not stored: the final model of the same configuration answers for a fold row."""
     folds = RepeatedKFold(n_splits=2, n_repeats=1, random_state=42)
     steps: list[Any] = [MinMaxScaler(), SCALED_TARGET, folds, *({"model": PLSRegression(count), "name": f"PLS_{count}"} for count in (5, 8))]
-    result = nirs4all.run(steps, (cohort["x"], cohort["y"], {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)
+    result = nirs4all.run(steps, (cohort["x"], cohort["y"], {"train": TRAIN}), refit={"top_k": 2}, workspace_path=tmp_path, save_charts=False, verbose=0)
     rows = result.predictions.filter_predictions()
 
     def replay(row: dict[str, Any]) -> Any:
@@ -144,5 +143,4 @@ def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], t
         _same(replay(final[f"PLS_{count}"]), model.fit(cohort["x"][:TRAIN], cohort["y"][:TRAIN]).predict(cohort["unseen"]))
     for row in rows:
         if str(row["fold_id"]) in ("fold0", "fold1"):
-            with pytest.warns(UserWarning, match="comes from cross-validation"):
-                _same(replay(row), np.ravel(replay(final[row["model_name"]]).y_pred))
+            _same(replay(row), np.ravel(replay(final[row["model_name"]]).y_pred))

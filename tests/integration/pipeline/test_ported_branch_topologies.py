@@ -16,13 +16,12 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
+from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import Pipeline, make_pipeline, make_union
 from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
 import nirs4all
 from nirs4all.operators.models import MetaModel
-from tests._core_reads import predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -234,12 +233,12 @@ def test_every_final_model_of_a_named_stack_replays_from_its_archive(cohort: Any
     """Named bases, their meta models and the last model predict the same values cold, whatever the batch size."""
     x, y, _ = cohort
     selection = [{"branch": index, "select": "best", "metric": "rmse"} for index in range(2)]
+    meta = {"name": "Meta", "model": MetaModel(Ridge(alpha=1.0))}
     steps = [
         KFold(3, shuffle=True, random_state=42),
-        {"branch": {"latent": [StandardScaler(), {"concat_transform": [PCA(2), SelectKBest(f_regression, k=2)]}, {"name": "PLS", "model": PLSRegression(2)}],
-                    "ridge": [MinMaxScaler(), {"name": "Base", "model": Ridge(alpha=0.5)}]}},
-        {"name": "Meta", "model": MetaModel(Ridge(alpha=1.0))},
-        {"merge": {"predictions": selection, "output_as": "features"}},
+        {"branch": {"latent": [StandardScaler(), {"concat_transform": [PCA(2), SelectKBest(f_regression, k=2)]}, {"name": "PLS", "model": PLSRegression(2)}, meta],
+                    "ridge": [MinMaxScaler(), {"name": "Base", "model": Ridge(alpha=0.5)}, meta]}},
+        {"merge": {"predictions": selection}},
         {"model": Ridge(alpha=0.1), "name": "Last"},
     ]
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:

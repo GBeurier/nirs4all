@@ -11,7 +11,6 @@ Tests:
 These tests verify the Phase 6 implementation from the branching_concat_merge_design.
 """
 
-import warnings
 
 import numpy as np
 import pytest
@@ -465,53 +464,3 @@ class TestComplexAsymmetricScenarios:
         assert result is not None
         assert result.num_predictions > 0
 
-class TestMixedMergeOnMissing:
-    """Test on_missing handling with mixed merge."""
-
-    def test_mixed_on_missing_skip(self, tmp_path):
-        """Test that on_missing='skip' works with mixed merge."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
-                [roles.MSC(), StandardScaler()],
-            ]},
-            {"merge": {
-                "predictions": [0, 1],  # Branch 1 has no models - should skip
-                "features": [],
-                "on_missing": "skip"
-            }},
-            {"model": Ridge(alpha=1.0)}
-        ]
-
-        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
-
-        # Should complete (branch 1 predictions skipped)
-        assert result is not None
-
-    def test_mixed_on_missing_warn(self, tmp_path):
-        """Test that on_missing='warn' logs warnings with mixed merge."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
-                [roles.MSC(), StandardScaler()],
-            ]},
-            {"merge": {
-                "predictions": [0, 1],  # Branch 1 has no models - should warn
-                "on_missing": "warn"
-            }},
-            {"model": Ridge(alpha=1.0)}
-        ]
-
-
-        with warnings.catch_warnings(record=True):
-            warnings.simplefilter("always")
-            result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
-
-        # Should complete with warning
-        assert result is not None

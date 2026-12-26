@@ -178,5 +178,5 @@ def test_each_source_drops_invalidated_wavelengths_independently(tmp_path) -> No
     native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "multisource.n4a")
-    assert np.asarray(nirs4all.predict(archive, np.hstack([left[14:], right[14:]])).y_pred).shape == (4,)
+    assert np.asarray(nirs4all.predict(archive, {"X": [left[14:], right[14:]]}).y_pred).shape == (4,)
     native.close()

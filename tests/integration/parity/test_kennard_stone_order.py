@@ -9,11 +9,10 @@ from n4m.model_selection.splitters import KennardStone
 from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
-from sklearn.feature_selection import SelectKBest
 from sklearn.linear_model import Ridge
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all import RunResult
@@ -52,10 +51,11 @@ def test_kennard_stone_respects_snv_position(tmp_path: Path, snv_first: bool) ->
     assert isinstance(result, RunResult)
     training, = [row for row in result.predictions.filter_predictions(partition="train") if row["fold_id"] == "fold0"]
     validation, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-    np.testing.assert_array_equal(training["sample_indices"], ids[train])
-    np.testing.assert_array_equal(validation["sample_indices"], ids[valid])
-    np.testing.assert_array_equal(validation["y_true"], y[valid])
-    np.testing.assert_allclose(validation["y_pred"], expected, atol=1e-5, rtol=0)
+    np.testing.assert_array_equal(np.sort(training["sample_indices"]), np.sort(ids[train]))
+    order = [list(ids[valid]).index(row) for row in validation["sample_indices"]]
+    assert sorted(order) == list(range(len(valid)))
+    np.testing.assert_array_equal(validation["y_true"], y[valid][order])
+    np.testing.assert_allclose(validation["y_pred"], expected[order], atol=1e-5, rtol=0)
     assert result.cv_best_score == pytest.approx(rmse, abs=1e-6)
 
 

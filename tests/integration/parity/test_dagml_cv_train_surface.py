@@ -11,7 +11,6 @@ from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from tests._core_reads import score_set
 
 
 def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(cv_training_reference):
@@ -26,7 +25,7 @@ def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(cv_training
         def rows(result):
             return {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
 
-        expected = {(row["fold"], row["partition"]): row for row in reference["rows"]}
+        expected = {(f"fold{row['fold']}" if row["fold"].isdigit() else row["fold"], row["partition"]): row for row in reference["rows"]}
         actual = rows(native)
         assert actual.keys() == expected.keys()
         for key in expected:

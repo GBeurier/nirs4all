@@ -52,7 +52,7 @@ def test_rows_without_a_group_label_stay_together_with_a_warning(values: list[An
     """Unlabelled rows can be replicates of one sample, so no fold separates them, as in SDK 1.10.0."""
     unlabelled = set(range(12))
     labels = [missing if i in unlabelled else value for i, value in enumerate(values)]
-    with pytest.warns(UserWarning, match="12 of 24 training rows have no label in 'unit'"):
+    with pytest.warns(UserWarning, match="12 of 30 rows have no `unit`, so their group is unknown"):
         result = nirs4all.run(
             [{"split": GroupKFold(3), "group_by": "unit"}, Ridge()], _dataset(24, {"unit": labels}),
             verbose=0, save_artifacts=False, save_charts=False, plots_visible=False,
@@ -77,7 +77,7 @@ def test_a_site_may_be_in_training_and_test_but_not_on_both_sides_of_a_fold() ->
         result = _run([{"split": GroupKFold(4), "group_by": "site"}, Ridge()], dataset)
     messages = [str(item.message) for item in caught if "known groups" in str(item.message)]
     assert len(messages) == 1
-    assert messages[0].startswith("2 group(s) of 'site'")
+    assert messages[0].startswith("2 group(s) are in both the training and the test partition")
     folds = list(_validation_rows(result).values())
     assert {frozenset(sites[row] for row in fold) for fold in folds} == {frozenset(site) for site in "ABCD"}
 
@@ -156,7 +156,7 @@ class _RowRecorder(LinearRegression):
 
 
 @pytest.mark.parametrize(("relation", "recipe"), [
-    *((relation, recipe) for relation in ("repetition", "group_by") for recipe in ("residual", "grouped", "individual", "choice")),
+    *((relation, recipe) for relation in ("repetition", "group_by") for recipe in ("residual", "grouped", "choice")),
     ("group_by", "branch"),
 ])
 def test_inner_fits_never_separate_related_rows(relation: str, recipe: str) -> None:
@@ -166,8 +166,7 @@ def test_inner_fits_never_separate_related_rows(relation: str, recipe: str) -> N
     X = np.column_stack([RNG.normal(size=(76, 7)), np.arange(76.0)])
     dataset = _dataset(60, {"sample": [f"s{i // 2}" for i in range(76)]}, repetition="sample" if relation == "repetition" else None, X=X, y=X[:, 0] + X[:, 1])
     split = KFold(3, shuffle=True, random_state=3) if relation == "repetition" else {"split": GroupKFold(3), "group_by": "sample"}
-    approach = recipe if recipe == "individual" else "grouped"
-    search = {"model": _RowRecorder(), "finetune_params": {"n_trials": 2, "sampler": "grid", "approach": approach, "model_params": {"alpha": [0.0, 1.0]}}}
+    search = {"model": _RowRecorder(), "finetune_params": {"n_trials": 2, "sampler": "grid", "approach": "grouped", "model_params": {"alpha": [0.0, 1.0]}}}
     steps = {
         "residual": [{"model": ResidualModel(base=_RowRecorder("base"), learner=_RowRecorder("learner"))}],
         "choice": [{"_or_": [search, {"model": Ridge()}]}],

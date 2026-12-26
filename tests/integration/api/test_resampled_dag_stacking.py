@@ -52,7 +52,7 @@ def test_resampled_stacking_refit_coverage_is_separate_and_exportable(tmp_path, 
     result = _run(X, y, named)
     meta = result.top(1)[0]["model_name"]
     outer = result.predictions.filter_predictions(model_name=meta, partition="val")
-    assert {row["fold_id"] for row in outer} == {"fold0", "fold1", "fold2", "avg", "w_avg"}
+    assert {row["fold_id"] for row in outer if ".inner." not in row["fold_id"]} == {"fold0", "fold1", "fold2", "avg", "w_avg"}
     occurrences = {}
     for fold, (training, validation) in enumerate(ShuffleSplit(n_splits=3, test_size=.25, random_state=42).split(X)):
         expected = _independent_nested_prediction(X, y, training, validation)

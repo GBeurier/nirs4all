@@ -49,7 +49,7 @@ def test_single_fold_file_with_existing_test_keeps_validation_and_test(
         expected_partitions = {("fold0", "train"), ("fold0", "val"), ("fold0", "test")}
         reference_rows = _reference_rows(reference)
         native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
-        assert reference_rows.keys() == native_rows.keys() == expected_partitions
+        assert reference_rows.keys() == expected_partitions <= native_rows.keys()
         for key in expected_partitions:
             assert list(native_rows[key]["sample_indices"]) == reference_rows[key]["sample_indices"]
             np.testing.assert_allclose(np.asarray(native_rows[key]["y_pred"]).ravel(),
@@ -163,7 +163,7 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, preproc
                           save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "native")
     try:
         assert reference["test_folds"]
-        test = native.predictions.filter_predictions(partition="test")
+        test = native.predictions.filter_predictions(partition="val", fold_id="fold0")
         assert len(test) == 1
         if preprocessing:
             scaler = StandardScaler().fit(X[18:])

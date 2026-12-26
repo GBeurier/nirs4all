@@ -222,9 +222,8 @@ def test_retraining_learns_the_measured_values(mode: str, tmp_path: Path, monkey
     monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "retrained"))
     with nirs4all.run([StandardScaler(), Ridge()], _dataset(), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
-    options = {"plugin": "nirs4all-python-library"} if mode == "transfer" else {}
-    with nirs4all.retrain(archive, _dataset(y=PROTEIN), mode=mode, verbose=0, **options) as retrained:
-        row, = retrained.predictions.filter_predictions(partition="test")
+    with nirs4all.retrain(archive, _dataset(y=PROTEIN), mode=mode, verbose=0) as retrained:
+        row, = retrained.predictions.filter_predictions(partition="test", fold_id="final")
     truth, predicted = _pair(row)
     np.testing.assert_array_equal(truth, PROTEIN[TEST])
     np.testing.assert_allclose(predicted, make_pipeline(StandardScaler(), Ridge()).fit(X[TRAIN], PROTEIN[TRAIN]).predict(X[TEST]), rtol=1e-4)
@@ -294,7 +293,8 @@ def test_a_choice_between_a_regressor_and_a_classifier_of_two_classes(names: lis
     assert scores == pytest.approx(expected)
     assert expected[final["model_name"]] == max(expected.values())
     classes = (values(final["model_name"], np.arange(80), np.arange(80, 120)) > 0.5).astype(int)
-    np.testing.assert_array_equal(_pair(final)[1], classes)
+    # A row holds the numbers of a target, and the codes of names.
+    np.testing.assert_array_equal(_pair(final)[1], classes if isinstance(names[0], str) else np.array(names)[classes])
     np.testing.assert_array_equal(predicted, np.array(names)[classes])
 
 

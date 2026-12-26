@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from n4m.model_selection.splitters import SPXY as ProceduralSPXY
 from n4m.roles import SNV, SPXY
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import StandardScaler
@@ -30,15 +29,14 @@ def _spxy_reference(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarra
     return np.asarray(train), np.flatnonzero(available)
 
 
-@pytest.mark.parametrize("procedural", [False, True], ids=["role", "procedural"])
 @pytest.mark.parametrize("position", ["before-scaler", "after-scaler", "between-snv-and-scaler"])
-def test_spxy_chooses_at_its_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, position: str, procedural: bool) -> None:
+def test_spxy_chooses_at_its_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, position: str) -> None:
     x = np.random.default_rng(42).standard_normal((29, 7)).astype(np.float32)
     y = x[:, 0] + x[:, 3] ** 2
     dataset = (x, y, {"train": 24})
     calibration, test = np.arange(24), np.arange(24, 29)
 
-    split = ProceduralSPXY(test_size=0.3) if procedural else SPXY(test_size=0.3)
+    split = SPXY(test_size=0.3)
     matrix = x.astype(np.float64)
     if position == "between-snv-and-scaler":
         steps = [SNV(), split, StandardScaler()]

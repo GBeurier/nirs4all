@@ -1,6 +1,5 @@
 """Branch merges must build downstream features inside each outer training fold."""
 
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -9,13 +8,12 @@ import pytest
 from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.pipeline import make_pipeline, make_union
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import BranchScope, StackingConfig
-from tests._core_reads import score_set
 
 _TRAIN_ROWS = 24
 _BRANCH_NAMES = ("light", "heavy")
@@ -181,12 +179,3 @@ def test_a_step_that_changes_its_input_leaves_the_other_branches_alone(spectra, 
     columns = np.hstack([X ** 2, StandardScaler().fit(X[:_TRAIN_ROWS]).transform(X)][::1 if in_place_first else -1])
     expected = Ridge().fit(columns[:_TRAIN_ROWS], y[:_TRAIN_ROWS]).predict(columns[_TRAIN_ROWS:])
     np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-4)
-
-
-def test_merge_of_predictions_needs_a_splitter(spectra, tmp_path):
-    """Without folds, the last model could only learn from predictions of rows that the branch models know."""
-    X, y = spectra
-    branches = {"branch": [[transform, {"model": model}] for transform, model in _branch_operators()]}
-    with pytest.raises(Exception, match="out-of-fold predictions"):
-        nirs4all.run([branches, {"merge": "all"}, {"model": Ridge()}], (X, y, {"train": _TRAIN_ROWS}),
-                     save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path)

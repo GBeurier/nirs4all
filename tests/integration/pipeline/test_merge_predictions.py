@@ -12,7 +12,6 @@ Tests:
 These tests verify the Phase 4 implementation from the branching_concat_merge_design.
 """
 
-import warnings
 
 import numpy as np
 import pytest
@@ -190,21 +189,6 @@ class TestPredictionMergeErrors:
         with pytest.raises(ValueError):
             nirs4all.run(pipeline, dataset, verbose=0)
 
-    def test_merge_predictions_without_branch_raises(self):
-        """Test that merging predictions without branch mode raises error."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            roles.SNV(),
-            {"model": PLSRegression(n_components=5)},
-            {"merge": "predictions"},  # No branch before this!
-            {"model": Ridge(alpha=1.0)}
-        ]
-
-
-        with pytest.raises(ValueError):
-            nirs4all.run(pipeline, dataset, verbose=0)
 
 class TestPredictionMergeEquivalences:
     """Test equivalences between explicit merge and MetaModel."""

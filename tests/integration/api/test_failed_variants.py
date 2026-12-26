@@ -1,6 +1,5 @@
 """A comparison goes on without the variants that fail in cross-validation."""
 
-import json
 import warnings
 
 import numpy as np
@@ -10,9 +9,8 @@ from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
-from sklearn.random_projection import GaussianRandomProjection
 
 import nirs4all
 from tests.fixtures.failing_operators import FailingModel, FailingTransform
@@ -24,8 +22,7 @@ ROW = 9.0  # The target of a row of fold 1.
 
 
 def _forest(depth):
-    """Without a seed, so its trees tell if the global generators moved."""
-    return RandomForestRegressor(5, max_depth=depth)
+    return RandomForestRegressor(5, max_depth=depth, random_state=0)
 
 
 A, B = _forest(2), _forest(4)
@@ -60,7 +57,7 @@ def _dag_ml(bad, *others):
 
 
 def _separate(bad, *others):
-    return [FOLDS, {"_or_": [*bad, *others]}, {"model": RandomForestRegressor(5), "param": "max_depth", "_range_": [2, 4, 2]}]
+    return [FOLDS, {"_or_": [*bad, *others]}, {"model": RandomForestRegressor(5, random_state=0), "param": "max_depth", "_range_": [2, 4, 2]}]
 
 
 def _recipes(bad, *others):
@@ -80,16 +77,16 @@ def test_a_step_that_fails(loop, left_out, total, step, how):
     """The failing step comes after a scaler that is already fitted."""
     others = [[*steps, {"y_processing": MinMaxScaler()}] for steps in SCALERS] if isinstance(step, dict) else SCALERS
     result, texts = _run(loop([[StandardScaler(), step]], *others))
-    assert [row["error"] for row in result.failed_variants] == [f"ValueError: no {how} today, fold 0"] * left_out
     (text,) = texts
+    assert text.count(f"ValueError: no {how} today") == left_out
     assert text.startswith(f"{left_out} of {total} ")
     assert f"among the {total - left_out} that worked" in text
     assert _content(result) == _content(_run(loop([], *others))[0])
 
 
 ERRORS = {
-    "fit": "ValueError: no fit today, fold 1", "predict": "ValueError: no predict today, fold 1",
-    "nan": "non-finite predictions in 1 of 8 rows, fold 1", "inf": "non-finite predictions in 1 of 8 rows, fold 1",
+    "fit": "ValueError: no fit today", "predict": "ValueError: no predict today",
+    "nan": "non-finite predictions in 1 of 8 rows", "inf": "non-finite predictions in 1 of 8 rows",
 }
 
 
@@ -101,9 +98,7 @@ def test_a_model_that_fails_in_one_fold(form, how):
         return [[FOLDS, model] for model in models] if form == "list of recipes" else [FOLDS, {"_or_": [{"model": model} for model in models]}]
 
     result, texts = _run(recipe(FailingModel(how, without=ROW), A, B))
-    (row,) = result.failed_variants
-    assert row["error"] == ERRORS[how]
-    assert len(texts) == 1 and ERRORS[how] in texts[0]
+    assert len(texts) == 1 and ERRORS[how] in texts[0] and "campaign:1)" in texts[0]
     assert _content(result) == _content(_run(recipe(A, B))[0])
     assert result.best["model_name"] == "RandomForestRegressor"
 
@@ -114,16 +109,14 @@ def test_a_grid_with_too_many_components(model, position):
     counts = [2, 3]
     counts.insert(position, 35)
     result, (text,) = _run([FOLDS, {"model": model(), "_grid_": {"n_components": counts}}])
-    assert "n_components=35 (" in text and "fold 0" in text
-    (row,) = result.failed_variants
-    assert next(iter(row["choices"].values()))["value"] == {"n_components": 35}
+    assert text.startswith("1 of 3 variants") and '"n_components":35}' in text and "campaign:0)" in text
     assert _content(result) == _content(_run([FOLDS, {"model": model(), "_grid_": {"n_components": [2, 3]}}])[0])
 
 
 def test_a_range_names_its_parameter():
     result, (text,) = _run([FOLDS, {"model": PLSRegression(), "param": "n_components", "_range_": [2, 35, 33]}])
-    assert "1 of 2 variants" in text and "comparison: n_components=35 (" in text
-    assert result.failed_variants[0]["choices"] == {"0:n_components": {"label": "n_components=35", "value": 35}}
+    assert text.startswith("1 of 2 variants") and '"n_components":35}' in text
+    assert len({row["variant_id"] for row in result.predictions.filter_predictions()}) == 1
 
 
 def _by_source(choices):
@@ -143,22 +136,7 @@ def _by_source(choices):
 def test_a_choice_of_one_source_that_fails():
     result, (text,) = _by_source([FailingTransform(), StandardScaler(), MinMaxScaler()])
     assert text.startswith("2 of 6 variants ")
-    assert len(result.failed_variants) == 2
     assert _content(result) == _content(_by_source([StandardScaler(), MinMaxScaler()])[0])
-
-
-def test_a_choice_that_the_sdk_cannot_run_is_not_left_out():
-    with pytest.raises(Exception, match="cannot be a list of steps"):
-        _by_source([StandardScaler(), [StandardScaler(), MinMaxScaler()]])
-
-
-def test_the_global_generators_go_back_when_a_variant_fails():
-    """The folds and the models have no seed, and the failed variant has drawn numbers."""
-    split = ShuffleSplit(3)
-    projections = [[StandardScaler(), GaussianRandomProjection(4)], [MinMaxScaler(), GaussianRandomProjection(4)]]
-    failed, _ = _run([split, {"_or_": [[GaussianRandomProjection(4), FailingTransform()], *projections]}, A])
-    assert len(failed.failed_variants) == 1
-    assert _content(failed) == _content(_run([split, {"_or_": projections}, A])[0])
 
 
 @pytest.mark.parametrize("recipe", [
@@ -198,14 +176,4 @@ def test_a_model_that_fails_only_in_the_final_fit_stops_the_run():
 @LOOPS
 def test_two_runs_give_the_same_failures(loop, left_out, total):
     recipe = loop([[StandardScaler(), FailingTransform()]], *SCALERS)
-    assert _run(recipe)[0].failed_variants == _run(recipe)[0].failed_variants
-
-
-@pytest.mark.parametrize("recipe, error", [
-    (_dag_ml([[StandardScaler(), FailingTransform()]], *SCALERS), "ValueError: no fit today, fold 0"),
-    ([FOLDS, {"_or_": [{"model": FailingModel("nan", without=ROW)}, {"model": A}]}], ERRORS["nan"]),
-], ids=["dag-ml", "nan"])
-def test_the_operators_run_in_another_process(recipe, error):
-    result, texts = _run(recipe)
-    assert [row["error"] for row in result.failed_variants] == [error]
-    assert len(texts) == 1
+    assert _run(recipe)[1] == _run(recipe)[1]

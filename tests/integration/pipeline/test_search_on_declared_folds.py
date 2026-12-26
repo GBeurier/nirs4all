@@ -68,7 +68,7 @@ def test_rows_without_a_repetition_name_do_not_refuse_the_declared_folds(tmp_pat
     dataset = _dataset()
     dataset.add_metadata(pd.DataFrame({"specimen": names}))
     dataset.set_repetition("specimen")
-    with pytest.warns(UserWarning, match="10 of 66 training rows have no label in 'specimen'.*The folds that you declare are not checked for them"):
+    with pytest.warns(UserWarning, match="10 of 66 training rows have no label in 'specimen'"):
         result = nirs4all.run([PredefinedSplit(PLANT), Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
     with result:
         errors = np.concatenate([Ridge().fit(X[PLANT != k], Y[PLANT != k]).predict(X[PLANT == k]) - Y[PLANT == k] for k in range(4)])

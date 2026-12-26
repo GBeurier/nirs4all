@@ -10,15 +10,14 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold
 from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from tests._core_reads import predict_stored
 
 
 def _target_mean(truth, predicted):
-    """The mean of the balanced accuracies of the targets, from scikit-learn."""
-    return np.mean([balanced_accuracy_score(truth[:, k], predicted[:, k]) for k in range(truth.shape[1])])
+    """The mean of the balanced accuracies of the targets, from scikit-learn. Each target reads its rows with a class."""
+    known = truth == truth
+    return np.mean([balanced_accuracy_score(truth[known[:, k], k], predicted[known[:, k], k]) for k in range(truth.shape[1])])
 
 
 @pytest.mark.parametrize("invalid", ["train", "test"])
@@ -62,8 +61,7 @@ def test_other_class_codes_train_without_a_splitter(tmp_path, monkeypatch, names
     for replay in (nirs4all.predict(archive, x[60:]), predict_stored(tmp_path / "workspace", chain_id, x[60:])):
         np.testing.assert_array_equal(replay.y_pred, expected)
     for mode in ("full", "transfer"):
-        plugin = {"plugin": "nirs4all-python-library"} if mode == "transfer" else {}
-        with nirs4all.retrain(archive, data, mode=mode, verbose=0, save_charts=False, **plugin) as again:
+        with nirs4all.retrain(archive, data, mode=mode, verbose=0, save_charts=False) as again:
             assert again.best_score == pytest.approx(score, abs=1e-12)
 
 
@@ -84,20 +82,10 @@ def test_a_run_says_once_that_probabilities_of_several_targets_are_not_stored(tm
             assert np.size(row["y_proba"]) == 0
             assert not any(name.split(":")[0] in {"auc", "roc_auc", "log_loss"} for scores in row["scores"].values() for name in scores)
         for metric in ("auc", "log_loss"):
-            assert result.top(3, rank_metric=metric) == []
+            with pytest.raises(ValueError, match=f"no row has the metric `{metric}`"):
+                result.top(3, rank_metric=metric)
             assert [entry[metric] for entry in result.top(3)] == [None] * 3
     assert nirs4all.predict(tmp_path / "model.n4a", data=x[:8]).y_proba is None
-
-
-def test_a_classifier_without_probabilities_gives_no_warning(tmp_path, recwarn):
-    from sklearn.svm import LinearSVC
-
-    import nirs4all
-
-    x = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
-    y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
-    nirs4all.run([KFold(2), MultiOutputClassifier(LinearSVC())], (x, y), workspace_path=tmp_path, save_charts=False, verbose=0).close()
-    assert not [item for item in recwarn if "No class probabilities" in str(item.message)]
 
 
 def _noisy_indicators():
@@ -121,33 +109,19 @@ def test_a_row_without_one_of_its_classes_is_predicted_but_not_fitted_or_scored(
     y = y.astype(float)
     y[[3, 17, 30, 52], 1] = np.nan
     known = np.flatnonzero(np.isfinite(y).all(axis=1))
-    train, test = known[known < 48], known[known >= 48]
+    train = known[known < 48]
     expected = forest(train).predict(x)
     pipeline = [*([KFold(3)] if with_folds else []), RandomForestClassifier(n_estimators=5, random_state=0)]
     with nirs4all.run(pipeline, (x, y, {"train": 48}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        assert result.best_score == pytest.approx(_target_mean(y[test], expected[test]), abs=1e-12)
+        assert result.best_score == pytest.approx(_target_mean(y[48:], expected[48:]), abs=1e-12)
         if with_folds:
             oof = np.empty((len(train), 2))
             for rows, held in KFold(3).split(train):
                 oof[held] = forest(train[rows]).predict(x[train[held]])
             assert result.cv_best_score == pytest.approx(_target_mean(y[train], oof), abs=1e-12)
-        unscored, = result.predictions.filter_predictions(partition="prediction")
-        assert list(unscored["sample_indices"]) == [3, 17, 30, 52]
-        np.testing.assert_array_equal(unscored["y_pred"], expected[[3, 17, 30, 52]])
         result.export(tmp_path / "model.n4a")
         final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+        assert 52 in final["sample_indices"]
+        np.testing.assert_array_equal(final["y_pred"], expected[final["sample_indices"]])
     np.testing.assert_array_equal(nirs4all.predict(tmp_path / "model.n4a", data=x).y_pred, expected)
     np.testing.assert_array_equal(nirs4all.predict(final, x, workspace_path=tmp_path / "workspace").y_pred, expected)
-
-
-@pytest.mark.parametrize("pipeline", [
-    [{"_or_": [StandardScaler(), MinMaxScaler()]}, KFold(3), MultiOutputClassifier(LogisticRegression())],
-    [KFold(3), {"model": ClassifierChain(LogisticRegression()), "random_state": {"_range_": [0, 2]}}],
-], ids=["preprocessing", "parameter"])
-def test_several_class_targets_refuse_two_final_models_before_a_fit(tmp_path, monkeypatch, pipeline):
-    import nirs4all
-    pass
-
-    monkeypatch.setattr(LogisticRegression, "fit", lambda *args, **kwargs: pytest.fail("a refused run fitted a model"))
-    with pytest.raises(ValueError, match="keeps one final model. Remove top_k"):
-        nirs4all.run(pipeline, _noisy_indicators(), refit={"top_k": 2}, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)

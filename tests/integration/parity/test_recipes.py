@@ -92,7 +92,7 @@ def test_a_filter_on_the_target_does_not_choose_the_model_of_new_rows(name: str)
     """The branch of a new row would depend on the value to predict. One chain for both branches needs no choice."""
     case = get(name)
     data = DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
-    with pytest.raises(ValueError, match="YOutlierFilter"):
+    with pytest.raises(ValueError, match="y_outlier.*cannot choose the branch of new rows"):
         nirs4all.run(case.pipeline, data, save_charts=False, verbose=0)
     recipe = case.pipeline
     next(step["branch"] for step in recipe if isinstance(step, dict) and "branch" in step)["steps"] = [roles.SNV()]

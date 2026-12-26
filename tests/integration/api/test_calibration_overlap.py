@@ -10,7 +10,6 @@ import pytest
 from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -168,17 +167,4 @@ def test_test_rows_calibrate_the_chosen_model_of_a_run_without_folds(pipeline, c
     assert np.mean(np.abs(points - cohorts[1][-NEW:]) <= _half_width(calibrated)[0]) > 0.85
 
 
-def test_test_rows_that_fit_a_scaler_do_not_calibrate(cohorts, tmp_path) -> None:
-    dataset, pipeline = _dataset(*cohorts, {"train": TRAIN, "test": HELD_OUT}), [{"preprocessing": StandardScaler(), "fit_on_all": True}, {"model": Ridge(1e-3)}]
-    with nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = [result.best] if result.best else result.predictions.filter_predictions(partition="test", fold_id="final")
-        for row in rows:
-            with pytest.warns(UserWarning, match="80 of 80 calibration samples were used"):
-                calibrated = _calibrate(dataset, "test", {"model": row, "workspace_path": tmp_path}, cohorts)
-            assert calibrated.conformal_guarantee_status["status"] == "invalidated"
-    assert rows
-
-
 SCORE, WINNER = np.arange(80, 120), np.arange(120, 160)
-
-

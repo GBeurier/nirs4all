@@ -1,6 +1,5 @@
 """One estimator learns features that each site prepared from its own training rows."""
 
-import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -231,7 +230,7 @@ def test_a_site_without_training_rows_in_a_fold(tmp_path: Path) -> None:
             scaled[sites == site] = StandardScaler().fit(X[own if own.size else fit].astype(float)).transform(X[sites == site])
         held_out.append(Ridge().fit(scaled[fit], y[fit]).predict(scaled[rows]))
     with (
-        pytest.warns(UserWarning, match="StandardScaler learns from the training rows of each group.*site='west'"),
+        pytest.warns(UserWarning, match="learn from the training rows with the `site` `west`. 1 fit.s. have none"),
         nirs4all.run(recipe(StandardScaler()), data, workspace_path=tmp_path / "scaler", save_charts=False, verbose=0) as result,
     ):
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((np.concatenate(held_out) - y[:36]) ** 2)), rel=1e-4)

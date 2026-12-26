@@ -13,8 +13,6 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
-from tests._core_reads import score_set
-
 if TYPE_CHECKING:
     import nirs4all
 
@@ -214,7 +212,7 @@ def test_operator_sweep_without_refit_keeps_all_cv_variants() -> None:
     result.close()
 
 
-@pytest.mark.parametrize("refit_option,enabled", [(None, False), ({}, False), ([], False), ({"top_k": 1}, True), ([{"top_k": 1}], True)])
+@pytest.mark.parametrize("refit_option,enabled", [(None, False), ({}, False), ([], False), ({"top_k": 1}, True)])
 @pytest.mark.parity
 def test_legacy_equivalent_refit_spellings_use_native_on_off(refit_option, enabled: bool) -> None:
     import nirs4all

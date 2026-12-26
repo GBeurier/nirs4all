@@ -17,7 +17,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from tests._core_reads import score_set
 
 from ._datasets import dataset_path
 from ._float32_targets import assert_float64_targets
@@ -133,7 +132,7 @@ def test_multiple_model_checkpoints_across_augmentation_match_legacy(
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
         expected_models = sorted(type(model).__name__ for model in [*models_before, *models_after])
-        assert native.get_models() == expected_models
+        assert sorted(native.get_models()) == expected_models
         native_rows = native.predictions.filter_predictions()
         legacy_rows = historical["rows"]
         for model_name in (native.best["model_name"],):  # Only the best model has a final model

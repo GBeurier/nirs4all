@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 from sklearn.base import clone
-from sklearn.cross_decomposition import PLSRegression
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
@@ -132,10 +131,11 @@ def test_classifier_folds_and_final_model_match_sklearn(tmp_path: Path, model) -
             ids = np.asarray(row["sample_indices"])
             np.testing.assert_array_equal(np.sort(ids), held)
             expected = clone(estimator).fit(x[fit], y[fit]).predict(x[ids])
-            np.testing.assert_array_equal(np.ravel(row["y_true"]), y[ids])
-            np.testing.assert_array_equal(np.ravel(row["y_pred"]), expected)
+            names = np.array(row["class_names"])  # A row holds the codes of the classes.
+            np.testing.assert_array_equal(names[np.ravel(row["y_true"]).astype(int)], y[ids])
+            np.testing.assert_array_equal(names[np.ravel(row["y_pred"]).astype(int)], expected)
             recall = np.mean([np.mean(expected[y[ids] == label] == label) for label in np.unique(y[ids])])
             assert row["val_score"] == pytest.approx(recall)
         (row,) = _rows(result, partition="test", fold_id="final")
-        np.testing.assert_array_equal(np.ravel(row["y_true"]), y[N_TRAIN:])
-        np.testing.assert_array_equal(np.ravel(row["y_pred"]), clone(estimator).fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:]))
+        np.testing.assert_array_equal(names[np.ravel(row["y_true"]).astype(int)], y[N_TRAIN:])
+        np.testing.assert_array_equal(names[np.ravel(row["y_pred"]).astype(int)], clone(estimator).fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:]))

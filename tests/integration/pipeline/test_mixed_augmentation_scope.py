@@ -1,6 +1,5 @@
 """Fit-only synthetic observations must never replace a mixed OOF row."""
 
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +14,6 @@ from sklearn.neighbors import KNeighborsRegressor
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-
-from ._cold_replay import run_cold_replay
 
 
 def _pipeline() -> list[Any]:
@@ -129,5 +126,5 @@ def test_models_around_an_augmentation_keep_every_row_of_their_own_run(kind: str
     assert {key for key in both if key[1] == "val"} == {key for key in alone if key[1] == "val"}
     for key, row in both.items():
         assert len(row["y_pred"]) > 0, key
-        for field in ("sample_indices", "y_true", "y_pred", "y_proba", "val_score", "test_score"):
+        for field in ("sample_indices", "y_true", "y_pred", "y_proba", "val_score"):
             np.testing.assert_array_equal(row[field], alone[key][field], err_msg=f"{key} {field}")

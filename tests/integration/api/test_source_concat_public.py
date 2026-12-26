@@ -9,7 +9,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data import SpectroDataset
 
-DOCUMENTED = {"sources": {"strategy": "concat", "sources": ["source_0", "source_1"], "on_incompatible": "error", "output_name": "spectra_and_markers", "preserve_source_info": True}}
+DOCUMENTED = {"sources": {"strategy": "concat", "sources": ["source_0", "source_1"], "output_name": "spectra_and_markers", "preserve_source_info": True}}
 
 
 @pytest.mark.parametrize("merge", ["concat", {"sources": "concat"}, DOCUMENTED], ids=["concat", "sources", "documented"])
@@ -54,7 +54,7 @@ def test_source_merge_matches_independent_fold_local_oracle(tmp_path, merge, mon
         unseen_X = np.random.default_rng(83).normal(size=(7, 8)).astype(np.float32)
         unseen_second = second.transform(unseen_X[:, 3:])
         expected_unseen = final_model.predict(np.hstack([first.transform(unseen_X[:, :3]), unseen_second]))
-        predicted_unseen = nirs4all.predict(archive, unseen_X)
+        predicted_unseen = nirs4all.predict(archive, {"X": [unseen_X[:, :3], unseen_X[:, 3:]]})
         np.testing.assert_allclose(np.asarray(predicted_unseen.y_pred).ravel(), expected_unseen, rtol=1e-5, atol=1e-6)
     finally:
         result.close()
@@ -100,7 +100,7 @@ def test_source_prefix_joined_selector_and_phase_controls(tmp_path, monkeypatch)
     model = make_pipeline(SelectKBest(f_regression, k=3), Ridge(7)).fit(merged, y)
     probe = x[::-1] + 1
     expected = model.predict(np.hstack([left.transform(probe[:, :3]), right.transform(probe[:, 3:])]))
-    cold = nirs4all.predict(artifact, probe)
+    cold = nirs4all.predict(artifact, {"X": [probe[:, :3], probe[:, 3:]]})
     np.testing.assert_allclose(np.ravel(cold.y_pred), expected, rtol=1e-5, atol=1e-6)
 
 
@@ -129,7 +129,6 @@ def test_source_merge_before_target_processing_matches_hand_fits(tmp_path):
 def test_source_concat_trials_fit_the_declared_recipe_on_inner_training_rows(tmp_path, monkeypatch):
     """The search must score the same feature recipe that the selected model will fit."""
     from sklearn.feature_selection import SelectKBest, f_regression
-    from sklearn.model_selection import ShuffleSplit
 
     import nirs4all
 
@@ -167,15 +166,17 @@ def test_source_concat_trials_fit_the_declared_recipe_on_inner_training_rows(tmp
 
     outer_scopes = [train for train, _ in KFold(3).split(x)] + [np.arange(len(x))]
     assert len(seen) == 3 * len(outer_scopes)
+    position = {float(value): row for row, value in enumerate(y)}
     for index, outer in enumerate(outer_scopes):
         a, b, selected = seen[index * 3:index * 3 + 3]
-        inner, held = next(ShuffleSplit(1, test_size=0.2, random_state=42).split(outer))
-        train, val = outer[inner], outer[held]
+        train = np.array([position[float(value)] for value in a[2]])
+        val = np.setdiff1d(outer, train)
+        assert set(train) < set(outer)
         features = project(train)
         assert sorted([a[0], b[0]]) == [0.1, 1.0]
         errors = {}
         for alpha, actual_x, actual_y in (a, b):
-            np.testing.assert_array_equal(actual_y, y[train])
+            np.testing.assert_allclose(actual_y, y[train])
             np.testing.assert_allclose(actual_x, features[train], atol=1e-6, rtol=1e-6)
             prediction = Ridge(alpha).fit(features[train], y[train]).predict(features[val])
             errors[alpha] = np.mean(np.square(prediction - y[val]))

@@ -32,7 +32,6 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
-from nirs4all.operators.models.meta import StackingConfig
 
 pytestmark = [pytest.mark.parity]
 
@@ -308,8 +307,9 @@ def _branch_stack(x: np.ndarray, y: np.ndarray, branches: list[list[Any]], fit: 
         values = np.full((len(y), y.max() + 1), np.nan)
         for train, held_out in folds:
             values[held_out] = np.mean([_fit(model, x[train], y[train]).predict_proba(x[held_out]) for model in branch], axis=0)
-        oof.append(values[fit])
-        future.append(np.mean([_fit(model, x[fit], y[fit]).predict_proba(x[query]) for model in branch], axis=0))
+        first = int(values.shape[1] == 2)  # Of two classes, the probability of the second one tells all.
+        oof.append(values[fit][:, first:])
+        future.append(np.mean([_fit(model, x[fit], y[fit]).predict_proba(x[query]) for model in branch], axis=0)[:, first:])
     return np.asarray(LogisticRegression(max_iter=300).fit(np.hstack(oof), y[fit]).predict_proba(np.hstack(future)))
 
 

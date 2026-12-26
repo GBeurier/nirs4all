@@ -89,7 +89,7 @@ def test_the_model_learns_with_the_weight_column_of_the_new_data(tmp_path, monke
         origin = original.export(tmp_path / "source.n4a") if source == "archive" else original.best
         with nirs4all.retrain(origin, new, mode=mode, verbose=0, save_charts=False) as result:
             again = result.export(tmp_path / "again.n4a")
-        with pytest.raises(Exception, match="`w`"):
+        with pytest.raises(Exception, match="missing metadata w"):
             nirs4all.retrain(origin, _weighted_data(NEW, "other"), mode=mode, verbose=0, save_charts=False)
         if mode == "transfer":  # Another model has no weight column to read.
             nirs4all.retrain(origin, _weighted_data(NEW, "other"), mode=mode, new_model=Ridge(), verbose=0, save_charts=False).close()
@@ -121,5 +121,5 @@ def test_a_full_retrain_after_a_transfer_fits_the_preprocessing_with_its_declare
             transferred = second.export(tmp_path / "second.n4a") if source == "archive" else second.best
             with nirs4all.retrain(transferred, new, mode="full", verbose=0, save_charts=False) as result:
                 np.testing.assert_allclose(predicted(result, "full.n4a"), expected, rtol=1e-6)
-            with pytest.raises(Exception, match="`w`"):
+            with pytest.raises(Exception, match="missing metadata w"):
                 nirs4all.retrain(transferred, _weighted_data(NEW, "other"), mode="full", verbose=0, save_charts=False)

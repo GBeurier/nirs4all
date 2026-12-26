@@ -12,7 +12,6 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from tests._historical_snv import HistoricalSNV
 
 
 def test_plain_dag_preprocessing_reads_each_of_unequal_sources():
@@ -118,12 +117,11 @@ def test_distinct_source_final_captures_upstream_prefix_and_cold_replay(tmp_path
         (run,) = stored.runs()
         assert run["model_retained"]
         (row,) = [r for r in stored.query_predictions(run["run_id"]) if r["partition"] == "test" and r["fold_id"] == "final"]
-        assert row["score_links"]["test"]["report"]["producer_node"] == "model:source_concat"
         assert row["sample_indices"] == list(range(36, 48))
         np.testing.assert_allclose(np.ravel(row["y_pred"]), oracle, rtol=1e-5, atol=1e-8)
 
     ids = [f"sample-{i}" for i in range(47, 35, -1)]
-    np.savez(tmp_path / "inputs.npz", X=np.hstack([block[36:][::-1] for block in blocks]), ids=np.asarray(ids), expected=oracle[::-1])
+    np.savez(tmp_path / "inputs.npz", **{f"x{index}": block[36:][::-1] for index, block in enumerate(blocks)}, ids=np.asarray(ids), expected=oracle[::-1])
     script = r"""
 import pathlib, sys
 import numpy as np
@@ -148,7 +146,7 @@ for cls in (Ridge, MinMaxScaler, SNV, MSC, FirstDerivative):
 
 with np.load(sys.argv[3]) as values:
     ids = values["ids"].tolist()
-    result = nirs4all.predict(sys.argv[2], values["X"], sample_ids=ids)
+    result = nirs4all.predict(sys.argv[2], {"X": [values[f"x{index}"] for index in range(3)]}, sample_ids=ids)
     assert list(result.sample_ids) == ids
     np.testing.assert_allclose(np.ravel(result.y_pred), values["expected"], rtol=1e-5, atol=1e-8)
 """

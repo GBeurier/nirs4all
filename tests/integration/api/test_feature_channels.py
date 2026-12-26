@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from sklearn.base import clone
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 
 @pytest.mark.parametrize("with_cv", [False, True])
@@ -44,7 +43,7 @@ def test_public_export_replay_matches_channel_local_oracle(tmp_path, with_cv):
         dataset, workspace_path=tmp_path / "workspace", verbose=0, save_charts=False,
     )
     try:
-        assert bool(np.isfinite(result.cv_best_score)) is with_cv
+        assert np.isfinite(result.cv_best_score)
         archive = result.export(tmp_path / "channels.n4a")
         prediction = nirs4all.predict(archive, new_X)
         np.testing.assert_allclose(np.asarray(prediction.y_pred).ravel(), expected, rtol=5e-6, atol=1e-4)

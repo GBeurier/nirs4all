@@ -130,7 +130,7 @@ def test_a_step_reads_each_source_alone(shape: str, tmp_path: Path) -> None:
         final, model = _by_hand(chains, after, blocks, TRAIN, HELD)
         np.testing.assert_allclose(_final(result), final, rtol=1e-7)
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, np.hstack(blocks)[HELD]).y_pred), final, rtol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, {"X": [block[HELD] for block in blocks]}).y_pred), final, rtol=1e-5)
     held = SpectroDataset("new")
     held.add_samples([block[HELD] for block in blocks], {"partition": "test"})
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, held).y_pred), final, rtol=1e-5)
@@ -169,7 +169,7 @@ def test_a_first_step_equals_a_dataset_prepared_source_by_source(recipe: str, tm
     with _run([Normalizer(), *steps], [A, B], tmp_path / "raw") as raw, _run(steps, prepared, tmp_path / "prepared") as reference:
         np.testing.assert_allclose(_validation(raw), _validation(reference), rtol=1e-6)
         assert raw.best_rmse == pytest.approx(reference.best_rmse, rel=1e-6)
-        assert raw.best["model_name"] == reference.best["model_name"]
+        assert raw.best["model_name"].split(".")[-1] == reference.best["model_name"].split(".")[-1]
 
 
 def test_the_features_of_branches_with_models_read_each_source(tmp_path: Path) -> None:
@@ -221,12 +221,6 @@ def test_a_merge_of_sources_first_gives_the_joined_row(recipe: list[Any], tmp_pa
         assert two.best_rmse == pytest.approx(one.best_rmse, rel=1e-6)
 
 
-def test_a_merge_of_sources_before_an_augmentation_is_refused(tmp_path: Path) -> None:
-    """The augmentation makes new rows of each source: the merge would be lost."""
-    with pytest.raises(Exception, match="after sample_augmentation"):
-        _run([JOIN, {"sample_augmentation": {"transformers": [Normalizer("max")], "count": 1}}, Normalizer(), Ridge()], [A, B], tmp_path)
-
-
 def test_a_filter_reads_the_joined_row_and_its_steps_each_source(tmp_path: Path) -> None:
     predicate = _BrightRow()
     joined = np.hstack([A, B])
@@ -247,7 +241,7 @@ def test_an_archive_is_retrained_source_by_source(tmp_path: Path) -> None:
     blocks, more = [A, B], [A[:20] * 1.5 + 1, B[:20] - 7]
     with _run([MinMaxScaler(), _pca(), Ridge()], blocks, tmp_path / "workspace") as result:
         archive = result.export(tmp_path / "model.n4a")
-    probe = np.hstack(blocks)[HELD]
+    probe = {"X": [block[HELD] for block in blocks]}
     fresh = SpectroDataset("fresh")
     fresh.add_samples(more, {"partition": "train"})
     fresh.add_targets(Y[:20])

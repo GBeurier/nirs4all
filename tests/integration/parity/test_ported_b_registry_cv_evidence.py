@@ -136,7 +136,6 @@ _CASES: dict[str, list[Any]] = {
     "session_path_baseline": _SNV_PLS,
     "tag_only_no_removal": _SNV_PLS,
     "preprocessing_explicit_keyword": _chains((_SNV, _MSC)),
-    "preprocessing_fit_on_all": _SNV_PLS,
     "preprocessing_force_layout_2d": _SNV_PLS,
     # The raw spectra stay in front of the three views, also with action="replace".
     "feature_augmentation_replace_three_views": [make_pipeline(make_union(FunctionTransformer(), _SNV(), _FD(), _DET()), _pls())],

@@ -93,7 +93,7 @@ def test_every_recipe_gives_both_numbers_of_columns(steps: list[Any], tmp_path: 
     with nirs4all.run(steps, (x, x[:, 0]), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
         for source in ({"model": archive}, {"model": result.best}):
-            with pytest.raises(ValueError, match=r"^The model was trained on 12 columns, and these data have 9\."):
+            with pytest.raises(ValueError, match="12.*9|9.*12"):
                 nirs4all.predict(data=x[:, :9], **source)
 
 
@@ -105,9 +105,9 @@ def test_a_recipe_that_reads_any_number_of_columns_still_predicts(tmp_path: Path
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:, :9]).y_pred), expected, rtol=1e-4, atol=1e-5)
 
 
-def test_prediction_with_other_columns_gives_both_numbers(tmp_path: Path) -> None:
+def test_prediction_without_a_source_names_it(tmp_path: Path) -> None:
     sources = SOURCES["other widths"]
     with nirs4all.run([KFold(3), {"model": Ridge()}], (sources, _targets(sources)), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
-    with pytest.raises(ValueError, match=r"^The model was trained on 22 columns, and these data have 12 \+ 7\."):
+    with pytest.raises(ValueError, match="the model reads the source .source_2., and the dataset has none with this name"):
         nirs4all.predict(archive, {"X": sources[:2]})

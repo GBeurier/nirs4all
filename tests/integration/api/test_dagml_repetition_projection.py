@@ -4,8 +4,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import GroupKFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
@@ -33,7 +31,7 @@ def test_external_test_rejects_repeated_training_specimen_before_fit(
     pipeline = [StandardScaler(), Ridge()]
     pipeline.insert(0 if split_first else 1, KennardStone(test_size=0.25))
     monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("fitted on a contaminated partition"))
-    with pytest.raises(ValueError, match=rf"{column}.*train.*test"):
+    with pytest.raises(ValueError, match="An origin cannot cross partitions or folds"):
         nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0)
 
 
@@ -51,5 +49,5 @@ def test_file_holdout_cannot_split_a_repetition_group(tmp_path: Path) -> None:
     dataset.set_task_type("regression")
     fold = tmp_path / "holdout.json"
     fold.write_text(json.dumps([{"train": list(range(10)), "val": list(range(10, 20))}]), encoding="utf-8")
-    with pytest.raises(ValueError, match="leaks group"):
+    with pytest.raises(ValueError, match="the declared folds leak 10 of 10 samples or groups"):
         nirs4all.run([{"split": str(fold)}, Ridge()], dataset, workspace_path=tmp_path, save_charts=False, verbose=0)

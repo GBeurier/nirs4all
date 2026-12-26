@@ -13,7 +13,6 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.utils import framework
 
 
 def _dataset(sources=1):
@@ -129,11 +128,11 @@ def test_multisource_merge_cv_matches_independent_fold_oracle_and_replays(tmp_pa
         archive = result.export(archive)
         selection = result.best
 
-    raw = np.concatenate([source[held_out] for source in sources], axis=1)
     permutation = [3, 0, 5, 1, 4, 2]
-    cold = nirs4all.predict(archive, raw[permutation])
+    raw = {"X": [source[held_out][permutation] for source in sources]}
+    cold = nirs4all.predict(archive, raw)
     np.testing.assert_allclose(cold.y_pred.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
-    replay = nirs4all.predict(model=selection, data=raw[permutation], workspace_path=project)
+    replay = nirs4all.predict(model=selection, data=raw, workspace_path=project)
     np.testing.assert_allclose(replay.y_pred.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
     assert sorted(fit_calls) == sorted(expected_fits)
 
@@ -159,7 +158,7 @@ def test_source_concat_applies_a_non_idempotent_prefix_once(tmp_path):
         dataset, workspace_path=tmp_path / "project", refit=True, save_charts=False, verbose=0,
     ) as result:
         archive = result.export(tmp_path / "non-idempotent-prefix.n4a")
-    raw = np.concatenate([source[24:] for source in sources], axis=1)
+    raw = {"X": [source[24:] for source in sources]}
     replay = nirs4all.predict(archive, raw)
     np.testing.assert_allclose(replay.y_pred.ravel(), expected, rtol=1e-5, atol=1e-6)
 
@@ -236,8 +235,12 @@ def test_supervised_source_branch_routing_fits_only_fold_training_rows(tmp_path,
         pipeline, dataset, workspace_path=tmp_path, refit=False,
         save_artifacts=False, verbose=0, save_charts=False,
     ) as result:
-        attached = {}
+        attached = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions() if (row["fold_id"], row["partition"]) in expected}
         assert attached.keys() == expected.keys()
+        for key, (ids, values) in expected.items():
+            row = attached[key]
+            np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], values, rtol=1e-5, atol=1e-6)
+            np.testing.assert_array_equal(np.sort(row["sample_indices"]), ids)
 
     for actual, original in zip(dataset.x({}, concat_source=False), before.x({}, concat_source=False), strict=True):
         np.testing.assert_array_equal(actual, original)

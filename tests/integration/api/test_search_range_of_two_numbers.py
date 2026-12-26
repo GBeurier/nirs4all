@@ -77,7 +77,7 @@ def test_the_n4m_optimizer_reads_the_same_range(tmp_path: Path) -> None:
 def test_a_range_gives_its_smallest_value_first(tmp_path: Path) -> None:
     pytest.importorskip("optuna")
     recipe = [KFold(3), {"model": CountedPLS(), "finetune_params": {"n_trials": 2, "model_params": {"n_components": (6, 1)}}}]
-    with pytest.raises(ValueError, match=r"\(6, 1\) of 'n_components' must give its smallest value first. Write the list \[6, 1\]"):
+    with pytest.raises(ValueError, match="`n_components` has invalid bounds"):
         nirs4all.run(recipe, _data(), workspace_path=tmp_path, save_charts=False, verbose=0)
 
 

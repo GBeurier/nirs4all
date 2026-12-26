@@ -13,7 +13,6 @@ No prediction, score or fitted estimator of the SDK enters the oracle.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable
 from typing import Any
 
@@ -23,7 +22,7 @@ from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.kernel_ridge import KernelRidge
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, PredefinedSplit
 from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
@@ -107,12 +106,6 @@ def _scaled_sources(*steps: Any) -> Preparation:
     return prepare
 
 
-def _scaled_on_all_at_refit(fit: np.ndarray, query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """``fit_on_all`` widens the full-training fit; every CV fit keeps its own rows."""
-    fitted = StandardScaler().fit(X if len(fit) == _TRAIN else X[fit])
-    return fitted.transform(X[fit]), fitted.transform(X[query])
-
-
 def _joined_predictions(*models: Any, features: Any = None) -> Preparation:
     """Out-of-fold prediction columns for the fit rows, full-fit columns for the query rows."""
     def prepare(fit: np.ndarray, query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -182,7 +175,7 @@ def _assert_matches(result: Any, oracle: Callable[[np.ndarray, np.ndarray], np.n
     """Compare every outer fold, the pooled CV score and the held-out refit rows."""
     y = y.reshape(_ROWS, -1)
     # A run also gives the rows of the base model and of the learner.
-    rows = [row for row in result.predictions.filter_predictions() if row["model_name"].endswith(model)]
+    rows = [row for row in result.predictions.filter_predictions() if row["model_name"].split(".")[-1] == model]
     pooled = np.full(y.shape, np.nan)
     for fold, (train, validation) in enumerate(folds.split(X[:_TRAIN])):
         row, = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{fold}"]
@@ -236,7 +229,6 @@ _COMPOSITIONS: dict[str, tuple[list[Any], ResidualModel, dict[str, Any]]] = {
     "target_chain": ([{"y_processing": StandardScaler()}, {"y_processing": MinMaxScaler()}], _operator(base=Ridge(alpha=5.0)),
                      {"target": make_pipeline(StandardScaler(), MinMaxScaler())}),
     "feature_scaler": ([StandardScaler()], _operator(), {"prepare": _scaled(StandardScaler())}),
-    "fit_on_all": ([{"preprocessing": StandardScaler(), "fit_on_all": True}], _operator(), {"prepare": _scaled_on_all_at_refit}),
     "merged_branch_features": (_branches("features"), _operator(), {"prepare": _scaled(_BOTH_SCALERS)}),
     "selected_branch_features": (_branches({"features": [1]}), _operator(), {"prepare": _scaled(MinMaxScaler())}),
     "metadata_concat": ([{"branch": {"by_metadata": "group", "steps": [StandardScaler()]}}, {"merge": "concat"}], _operator(),
@@ -356,8 +348,7 @@ def test_residual_without_splitter_uses_training_rows_only(tmp_path) -> None:
     """The implicit two-fold CV never sees the test rows, which stay a held-out measurement."""
     operator = _operator()
     with _run([{"model": operator}], _dataset(), tmp_path) as result:
-        assert any("two folds" in notice for notice in result.notices)
-        _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query), folds=KFold(2, shuffle=True, random_state=0))
+        _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query), folds=PredefinedSplit(np.arange(_TRAIN) % 2))
 
 
 def test_multi_target_residual_corrects_each_column(tmp_path) -> None:

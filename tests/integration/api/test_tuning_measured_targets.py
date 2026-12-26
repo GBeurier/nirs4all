@@ -53,7 +53,7 @@ def test_regression_is_tuned_on_the_measured_values(given: np.ndarray, measured:
     for trial in result.searches[0]["trials"]:
         assert trial["score"] == pytest.approx(rmse(trial["params"]["model.alpha"], "val"), rel=1e-5)
     assert result.best_score == pytest.approx(rmse(best, "test"), rel=1e-5)
-    np.testing.assert_allclose(np.ravel(result.filter(fold_id="final")[0]["y_true"]), measured[ROWS["test"]], rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(result.filter(partition="test", fold_id="final")[0]["y_true"]), measured[ROWS["test"]], rtol=1e-6)
 
 
 @pytest.mark.parametrize("mapping", [False, True], ids=["pairs", "mappings"])

@@ -10,8 +10,6 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -61,7 +59,7 @@ def test_the_headline_scores_cover_the_rows_of_all_groups(tmp_path: Path, merge:
     recipe = [KFold(4), {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}, *merge]
     with nirs4all.run(recipe, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         assert (result.cv_best_score, result.best_score) == pytest.approx((_rmse(held_out, y[train]), _rmse(tested, y[test])), abs=2e-6)
-        by_name = {row["branch_name"]: row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")}
+        by_name = {row["branch_name"]: row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["branch_name"]}
     if not merge:
         # Each group keeps its own score. SDK 1.10.0 gave the lowest one as the score of the run.
         assert by_name == pytest.approx({name: _rmse(held_out[site[train] == name], y[train][site[train] == name]) for name in ("north", "south", "west")}, abs=2e-6)

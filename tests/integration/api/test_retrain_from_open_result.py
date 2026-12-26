@@ -3,7 +3,6 @@
 The fixed numbers come from the published SDK 1.10.0. Each one is computed again here with scikit-learn.
 """
 
-import gc
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +10,6 @@ import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.neighbors import KNeighborsRegressor
-from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 
@@ -59,8 +57,7 @@ def test_every_row_of_the_winner_names_its_recipe(tmp_path: Path) -> None:
             _retrained_rmse(tmp_path, loser)
         # Fold models are not stored: the final model of the configuration answers.
         final = Ridge(alpha=1.0).fit(X[OLD], Y[OLD]).predict(X[NEW])
-        with pytest.warns(UserWarning, match="comes from cross-validation"):
-            np.testing.assert_allclose(np.ravel(nirs4all.predict(winner, X[NEW]).y_pred), final, atol=1e-5)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(winner, X[NEW]).y_pred), final, atol=1e-5)
         with pytest.raises(ValueError, match="no final model of its own"):
             nirs4all.predict(loser, X[NEW])
 

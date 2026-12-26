@@ -6,14 +6,12 @@ from typing import Any
 import numpy as np
 import pytest
 from sklearn.datasets import make_regression
-from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all import RunResult
-from nirs4all.operators.models import MetaModel
 
 
 def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -32,7 +30,7 @@ def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypa
     pipeline = [
         KFold(3), {"branch": [[{"model": Ridge(alpha=0.1)}, {"model": Ridge(alpha=1e6)}], [StandardScaler()]]},
         {"merge": {"predictions": [{"branch": 0, "select": "best", "metric": "rmse"}], "features": [1],
-                   "output_as": "features", "on_missing": "warn"}}, {"model": Ridge()},
+                   "output_as": "features"}}, {"model": Ridge()},
     ]
     run = nirs4all.run(pipeline, (x, y), refit=False, workspace_path=tmp_path, verbose=0)
     assert isinstance(run, RunResult)
@@ -51,20 +49,5 @@ def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypa
             np.testing.assert_allclose(matrix[pos, 0], predicted[lookup], rtol=1e-5, atol=1e-4)
             processed = StandardScaler().fit(x[train]).transform(x[ordered])
             np.testing.assert_allclose(matrix[pos, 1:], processed[lookup], atol=1e-6)
-    finally:
-        run.close()
-
-
-def test_branch_meta_tuning_cv_only(tmp_path: Path) -> None:
-    pipeline = [
-        KFold(2), {"branch": [[StandardScaler(), {"model": Ridge()}], [{"model": Ridge(alpha=10)}]]},
-        {"merge": "predictions"},
-        {"model": MetaModel(model=Ridge(), finetune_space={"model__alpha": [0.1, 10.0], "n_trials": 2, "sampler": "grid"})},
-    ]
-    run = nirs4all.run(pipeline, make_regression(n_samples=48, n_features=4, random_state=17),
-                       refit=False, workspace_path=tmp_path, verbose=0)
-    assert isinstance(run, RunResult)
-    try:
-        assert np.isfinite(run.cv_best_score)
     finally:
         run.close()

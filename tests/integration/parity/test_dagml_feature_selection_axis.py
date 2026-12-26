@@ -34,7 +34,7 @@ def _dataset(multi_source):
         headers = [first_headers, second_headers]
         dataset.add_samples([first[:24], second[:24]], {"partition": "train"}, headers=headers, header_unit=["cm-1", "cm-1"])
         dataset.add_samples([first[24:], second[24:]], {"partition": "test"}, headers=headers, header_unit=["cm-1", "cm-1"])
-        held_out = np.hstack([first[24:], second[24:]])
+        held_out = {"X": [first[24:], second[24:]]}
         targets = [np.linspace(1020, 1180, 7), np.linspace(850, 1450, 7)]
     dataset.add_targets(y)
     return dataset, held_out, targets
@@ -106,7 +106,7 @@ def test_selection_accepts_mixed_numeric_and_index_source_axes(tmp_path):
     native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "mixed_selected_axes.n4a")
-    assert np.asarray(nirs4all.predict(archive, np.hstack([first[24:], second[24:]])).y_pred).shape == (6,)
+    assert np.asarray(nirs4all.predict(archive, {"X": [first[24:], second[24:]]}).y_pred).shape == (6,)
 
 
 def test_selection_with_invalid_numeric_headers_uses_indices():

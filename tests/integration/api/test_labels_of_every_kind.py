@@ -109,10 +109,9 @@ def test_two_group_columns_with_missing_cells_keep_the_unnamed_rows_together(tmp
 def test_scores_per_sample_with_a_missing_name(tmp_path: Path) -> None:
     samples = SAMPLE.astype(float)
     samples[SAMPLE == 3] = np.nan
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        result = _run([KFold(3), Ridge()], _table({"sample": samples}, repetition="sample"), tmp_path)
-    with result:
+    with pytest.raises(ValueError, match="row.s. have no value in `sample`"):
+        _run([KFold(3), Ridge()], _table({"sample": samples}, repetition="sample"), tmp_path)
+    with _run([KFold(3), Ridge()], _table({"sample": SAMPLE.astype(float)}, repetition="sample"), tmp_path) as result:
         plain = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="val")}
         rows = [row for row in result.top(10, by_repetition="sample", score_scope="folds") if str(row["fold_id"]).removeprefix("fold").isdigit()]
         assert len(rows) == 3

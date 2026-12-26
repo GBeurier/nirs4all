@@ -21,7 +21,7 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
@@ -33,18 +33,16 @@ from ._float32_targets import assert_complete_oof_rows, assert_float64_targets, 
 pytestmark = pytest.mark.parity
 
 
-@pytest.mark.parametrize("fit_on_all", [None, False, True])
 @pytest.mark.parametrize("with_splitter", [False, True])
-def test_public_preprocessing_fit_scope_matches_legacy_and_replays(tmp_path, fit_on_all: bool | None, with_splitter: bool) -> None:
-    """Only the explicit opt-in fits on train and test, and the archive keeps that fit."""
+def test_public_preprocessing_fits_on_the_training_rows_and_replays(tmp_path, with_splitter: bool) -> None:
+    """A step learns from the training rows only, and the archive keeps that fit."""
     path = dataset_path("regression")
-    preprocessing = StandardScaler() if fit_on_all is None else {"preprocessing": StandardScaler(), "fit_on_all": fit_on_all}
-    pipeline = [preprocessing]
+    pipeline = [StandardScaler()]
     if with_splitter:
         pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
     pipeline.append({"model": Ridge(alpha=1.0)})
 
-    historical_best_rmse = 11.442328928971282 if fit_on_all else 11.603154866256691
+    historical_best_rmse = 11.603154866256691
     historical_cv_best_score = 17.793598087067547
     if with_splitter:
         native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
@@ -56,10 +54,10 @@ def test_public_preprocessing_fit_scope_matches_legacy_and_replays(tmp_path, fit
     x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
     y_train = np.asarray(dataset.y({"partition": "train"}))
     y_test = np.asarray(dataset.y({"partition": "test"}))
-    scaler = StandardScaler().fit(np.vstack([x_train, x_test]) if fit_on_all else x_train)
+    scaler = StandardScaler().fit(x_train)
     direct = Ridge(alpha=1.0).fit(scaler.transform(x_train), y_train)
     expected = root_mean_squared_error(y_test, direct.predict(scaler.transform(x_test)))
-    other_scaler = StandardScaler().fit(x_train if fit_on_all else np.vstack([x_train, x_test]))
+    other_scaler = StandardScaler().fit(np.vstack([x_train, x_test]))
     other_model = Ridge(alpha=1.0).fit(other_scaler.transform(x_train), y_train)
     other_score = root_mean_squared_error(y_test, other_model.predict(other_scaler.transform(x_test)))
     assert abs(expected - other_score) > 0.01
@@ -67,259 +65,12 @@ def test_public_preprocessing_fit_scope_matches_legacy_and_replays(tmp_path, fit
     assert historical_best_rmse == pytest.approx(expected, abs=1e-5)
     assert native.best_rmse == pytest.approx(expected, abs=1e-5)
     if with_splitter:
-        # Even an explicit full-data refit must leave validation rows out of CV.
         assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-5)
 
-    archive = tmp_path / f"fit_scope_{fit_on_all}_{with_splitter}.n4a"
+    archive = tmp_path / "fit_scope.n4a"
     native.export(archive)
     replay = nirs4all.predict(archive, x_test)
     assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(expected, abs=1e-5)
-
-
-@pytest.mark.parametrize("all_first", [False, True])
-def test_public_mixed_preprocessing_fit_scopes_preserve_each_node(tmp_path, all_first: bool) -> None:
-    """Each transform consumes its predecessor's fitted output and keeps its own fit cohort."""
-    path = dataset_path("regression")
-    all_step = {"preprocessing": StandardScaler(), "fit_on_all": True}
-    local_step = MinMaxScaler()
-    pipeline = [all_step, local_step] if all_first else [local_step, all_step]
-    pipeline += [KFold(n_splits=2, shuffle=True, random_state=42), {"model": Ridge(alpha=1.0)}]
-
-    historical_best_rmse = {
-        False: 11.442328928970749,
-        True: 14.962109040154655,
-    }[all_first]
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
-    x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
-    y_train = np.asarray(dataset.y({"partition": "train"}))
-    y_test = np.asarray(dataset.y({"partition": "test"}))
-    if all_first:
-        first = StandardScaler().fit(np.vstack([x_train, x_test]))
-        second = MinMaxScaler().fit(first.transform(x_train))
-    else:
-        first = MinMaxScaler().fit(x_train)
-        second = StandardScaler().fit(first.transform(np.vstack([x_train, x_test])))
-    direct = Ridge(alpha=1.0).fit(second.transform(first.transform(x_train)), y_train)
-    expected = root_mean_squared_error(y_test, direct.predict(second.transform(first.transform(x_test))))
-
-    assert historical_best_rmse == pytest.approx(expected, abs=1e-5)
-    assert native.best_rmse == pytest.approx(expected, abs=1e-5)
-    native.export(tmp_path / "mixed_fit_scopes.n4a")
-    replay = nirs4all.predict(tmp_path / "mixed_fit_scopes.n4a", x_test)
-    assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(expected, abs=1e-5)
-
-
-@pytest.mark.parametrize("with_splitter", [False, True])
-@pytest.mark.parametrize("chained", [False, True])
-def test_public_multisource_fit_on_all_fits_each_source_and_replays(tmp_path, with_splitter: bool, chained: bool) -> None:
-    """A width-changing transform fits each source on all base observations."""
-    path = dataset_path("multi")
-    pipeline = [{"preprocessing": PCA(n_components=3), "fit_on_all": True}]
-    if chained:
-        pipeline.append(MinMaxScaler())
-    if with_splitter:
-        pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
-    pipeline.append({"model": Ridge(alpha=1.0)})
-
-    historical_best_rmse = {
-        (False, False): 21.09509399653522,
-        (False, True): 21.095094719868747,
-        (True, False): 20.920919566029628,
-        (True, True): 20.9209210247407,
-    }[chained, with_splitter]
-    if with_splitter:
-        native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    else:
-        with pytest.warns(UserWarning):
-            native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    y_train = np.asarray(dataset.y({"partition": "train"}))
-    y_test = np.asarray(dataset.y({"partition": "test"}))
-    train_blocks = [np.asarray(block).reshape(len(y_train), -1) for block in dataset.x({"partition": "train"}, "3d", concat_source=False)]
-    test_blocks = [np.asarray(block).reshape(len(y_test), -1) for block in dataset.x({"partition": "test"}, "3d", concat_source=False)]
-    transformers = [PCA(n_components=3).fit(np.vstack([train, test])) for train, test in zip(train_blocks, test_blocks, strict=True)]
-    train_transformed = [transformer.transform(block) for transformer, block in zip(transformers, train_blocks, strict=True)]
-    test_transformed = [transformer.transform(block) for transformer, block in zip(transformers, test_blocks, strict=True)]
-    if chained:
-        local_steps = [MinMaxScaler().fit(block) for block in train_transformed]
-        train_transformed = [step.transform(block) for step, block in zip(local_steps, train_transformed, strict=True)]
-        test_transformed = [step.transform(block) for step, block in zip(local_steps, test_transformed, strict=True)]
-    x_train = np.hstack(train_transformed)
-    x_test = np.hstack(test_transformed)
-    direct = Ridge(alpha=1.0).fit(x_train, y_train)
-    expected = root_mean_squared_error(y_test, direct.predict(x_test))
-
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-5)
-    assert native.best_rmse == pytest.approx(expected, abs=1e-5)
-    archive = tmp_path / "multisource_fit_on_all.n4a"
-    native.export(archive)
-    replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(expected, abs=1e-5)
-
-
-@pytest.mark.parametrize("with_splitter", [False, True])
-@pytest.mark.parametrize("chained", [False, True])
-def test_public_multisource_fit_on_all_fits_each_different_source_and_replays(tmp_path, with_splitter: bool, chained: bool) -> None:
-    """A width-changing transform fits each source on all base observations."""
-    path = dataset_path("multi_distinct")
-    pipeline = [{"preprocessing": PCA(n_components=3), "fit_on_all": True}]
-    if chained:
-        pipeline.append(MinMaxScaler())
-    if with_splitter:
-        pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
-    pipeline.append({"model": Ridge(alpha=1.0)})
-
-    if with_splitter:
-        native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    else:
-        with pytest.warns(UserWarning):
-            native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    y_train = np.asarray(dataset.y({"partition": "train"}))
-    y_test = np.asarray(dataset.y({"partition": "test"}))
-    train_blocks = [np.asarray(block).reshape(len(y_train), -1) for block in dataset.x({"partition": "train"}, "3d", concat_source=False)]
-    test_blocks = [np.asarray(block).reshape(len(y_test), -1) for block in dataset.x({"partition": "test"}, "3d", concat_source=False)]
-    transformers = [PCA(n_components=3).fit(np.vstack([train, test])) for train, test in zip(train_blocks, test_blocks, strict=True)]
-    train_transformed = [transformer.transform(block) for transformer, block in zip(transformers, train_blocks, strict=True)]
-    test_transformed = [transformer.transform(block) for transformer, block in zip(transformers, test_blocks, strict=True)]
-    if chained:
-        local_steps = [MinMaxScaler().fit(block) for block in train_transformed]
-        train_transformed = [step.transform(block) for step, block in zip(local_steps, train_transformed, strict=True)]
-        test_transformed = [step.transform(block) for step, block in zip(local_steps, test_transformed, strict=True)]
-    x_train = np.hstack(train_transformed)
-    x_test = np.hstack(test_transformed)
-    direct = Ridge(alpha=1.0).fit(x_train, y_train)
-    expected = root_mean_squared_error(y_test, direct.predict(x_test))
-
-    assert native.best_rmse == pytest.approx(expected, abs=1e-5)
-    archive = tmp_path / "multisource_fit_on_all.n4a"
-    native.export(archive)
-    replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(expected, abs=1e-5)
-
-
-def test_public_multiblock_fit_on_all_keeps_fitted_source_chains(tmp_path) -> None:
-    """An intermediate-fusion model receives each source's global-fit scaler."""
-    path = dataset_path("multi")
-    pipeline = [
-        {"preprocessing": StandardScaler(), "fit_on_all": True},
-        KFold(n_splits=2, shuffle=True, random_state=42),
-        {"model": roles.MBPLS(n_components=2, standardize=True)},
-    ]
-    historical_best_rmse, historical_cv_best_score = (20.344177784359537, 23.59114417505514)
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-8)
-    assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-8)
-
-    archive = tmp_path / "multiblock_fit_on_all.n4a"
-    native.export(archive)
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replay.y_pred))
-    assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-8)
-    assert_float64_targets(native, path)
-
-
-def test_public_multiblock_fit_on_all_matches_direct_mbpls_on_different_sources(tmp_path) -> None:
-    """An intermediate-fusion model receives each source's global-fit scaler."""
-    source = dataset_path("multi_distinct")
-    path = float32_target_copy(source, tmp_path)
-    pipeline = [
-        {"preprocessing": StandardScaler(), "fit_on_all": True},
-        KFold(n_splits=2, shuffle=True, random_state=42),
-        {"model": roles.MBPLS(n_components=2, standardize=True)},
-    ]
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    y_train, y_test = (np.asarray(dataset.y({"partition": part})).ravel() for part in ("train", "test"))
-    train_blocks, test_blocks = (dataset.x({"partition": part}, "2d", concat_source=False) for part in ("train", "test"))
-    scalers = [StandardScaler().fit(np.vstack(pair)) for pair in zip(train_blocks, test_blocks, strict=True)]
-    x_train, x_test = (
-        np.hstack([scaler.transform(block) for scaler, block in zip(scalers, blocks, strict=True)])
-        for blocks in (train_blocks, test_blocks)
-    )
-
-    def direct(fit_rows, query):
-        model = roles.MBPLS(n_components=2, standardize=True)
-        model.fit(x_train[fit_rows], y_train[fit_rows], blocks=[block.shape[1] for block in train_blocks])
-        return np.asarray(model.predict(query)).ravel()
-
-    held_out = np.empty(len(y_train))
-    for fit_rows, valid_rows in KFold(n_splits=2, shuffle=True, random_state=42).split(x_train):
-        held_out[valid_rows] = direct(fit_rows, x_train[valid_rows])
-    assert native.best_rmse == pytest.approx(root_mean_squared_error(y_test, direct(np.arange(len(y_train)), x_test)), abs=1e-5)
-    assert native.cv_best_score == pytest.approx(root_mean_squared_error(y_train, held_out), abs=1e-5)
-
-    archive = tmp_path / "multiblock_fit_on_all.n4a"
-    native.export(archive)
-    replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replay.y_pred))
-    assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-8)
-    assert_float64_targets(nirs4all.run(pipeline, source, save_artifacts=False, verbose=0), source)
-
-
-def test_public_fit_on_all_after_sample_augmentation_includes_children(tmp_path) -> None:
-    """An all-observation transform sees test rows and earlier augmented train rows."""
-    path = dataset_path("regression")
-    augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
-        "count": 1, "selection": "all", "random_state": 42,
-    }}
-    pipeline = [
-        augmentation,
-        {"preprocessing": StandardScaler(), "fit_on_all": True},
-        KFold(n_splits=2, shuffle=True, random_state=42),
-        {"model": Ridge(alpha=1.0)},
-    ]
-    historical_best_rmse = 11.482967721566276
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    x_fit = np.asarray(dataset.x({}, layout="2d", include_augmented=True))
-    x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d", include_augmented=True))
-    y_train = np.asarray(dataset.y({"partition": "train"}, include_augmented=True))
-    x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
-    y_test = np.asarray(dataset.y({"partition": "test"}))
-    scaler = StandardScaler().fit(x_fit)
-    direct = Ridge(alpha=1.0).fit(scaler.transform(x_train), y_train)
-    expected = root_mean_squared_error(y_test, direct.predict(scaler.transform(x_test)))
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-5)
-    assert native.best_rmse == pytest.approx(expected, abs=1e-5)
-
-    archive = tmp_path / "fit_on_all_after_augmentation.n4a"
-    native.export(archive)
-    replay = nirs4all.predict(archive, x_test)
-    assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(expected, abs=1e-5)
-
-
-def test_public_fit_on_all_after_fold_local_augmentation_refits_original_pool(tmp_path) -> None:
-    """CV augmentation passes use a stable base, so refit does not inherit their children."""
-    path = str(PARSER_FIXTURES["with_metadata"])
-    balanced = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
-        "balance": "y", "max_factor": 2.0, "random_state": 42,
-    }}
-    pipeline = [
-        balanced,
-        {"preprocessing": StandardScaler(), "fit_on_all": True},
-        KFold(n_splits=3, shuffle=True, random_state=42),
-        {"model": PLSRegression(n_components=3)},
-    ]
-    historical_best_rmse = 5.274594003936082
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-8)
-    assert np.isfinite(native.cv_best_score)
-
-    archive = tmp_path / "fold_local_fit_on_all.n4a"
-    native.export(archive)
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
-    replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replay.y_pred))
-    assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-8)
-    assert_float64_targets(native, path)
 
 
 @pytest.mark.parametrize("augmentation_count", [1, 2])
@@ -337,11 +88,7 @@ def test_augmentation_without_splitter_trains_and_scores_augmented_children(
         },
     }
     augmentations = [augmentation] * augmentation_count
-    with pytest.warns(UserWarning):
-        result = nirs4all.run(
-            [*augmentations, {"model": PLSRegression(n_components=3)}],
-            path, save_artifacts=False,
-        )
+    result = nirs4all.run([*augmentations, {"model": PLSRegression(n_components=3)}], path, save_artifacts=False)
 
     # Reproduce the controller's augmented fit pool with the same seed, then fit sklearn directly.
     dataset = DatasetConfigs(path).get_dataset_at(0)
@@ -617,16 +364,13 @@ def test_pre_augmentation_transform_replays_after_export(tmp_path, with_splitter
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
-    if with_splitter:
-        result = nirs4all.run(pipeline, path, save_artifacts=False)
-    else:
-        with pytest.warns(UserWarning):
-            result = nirs4all.run(pipeline, path, save_artifacts=False)
+    result = nirs4all.run(pipeline, path, save_artifacts=False)
     archive = tmp_path / "augmented.n4a"
     result.export(archive)
 
     dataset = DatasetConfigs(path).get_dataset_at(0)
-    prediction = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
+    held_out = dataset.x({"partition": "test"}, layout="2d", concat_source=False)
+    prediction = nirs4all.predict(archive, {"X": held_out} if isinstance(held_out, list) else held_out)
     replay_rmse = root_mean_squared_error(
         np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred),
     )
@@ -655,7 +399,7 @@ def test_multisource_balanced_augmentation_is_fold_local_and_exportable(tmp_path
     archive = tmp_path / "balanced.n4a"
     result.export(archive)
     dataset = DatasetConfigs(path).get_dataset_at(0)
-    prediction = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
+    prediction = nirs4all.predict(archive, {"X": dataset.x({"partition": "test"}, layout="2d", concat_source=False)})
     replay_rmse = root_mean_squared_error(
         np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred),
     )
@@ -681,11 +425,7 @@ def test_public_exclusion_and_augmentation_compose(tmp_path, exclude_first: bool
     # Scores and arrays of the four recipes computed with scikit-learn in float64 (1.10.0 gives the same ones in float32).
     references = json.loads((Path(__file__).parent / "fixtures" / "exclusion_augmentation_reference.json").read_text(encoding="utf-8"))
     historical = references[f"{with_splitter}-{exclude_first}"]
-    if with_splitter:
-        result = nirs4all.run(pipeline, path, save_artifacts=False)
-    else:
-        with pytest.warns(UserWarning):
-            result = nirs4all.run(pipeline, path, save_artifacts=False)
+    result = nirs4all.run(pipeline, path, save_artifacts=False)
     assert result.best_rmse == pytest.approx(historical["best_rmse"], abs=1e-8)
     if with_splitter:
         assert result.cv_best_score == pytest.approx(historical["cv_best_score"], abs=1e-8)
@@ -792,11 +532,7 @@ def test_interleaved_preprocessing_and_augmentation_replays_after_export(tmp_pat
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
-    if with_splitter:
-        result = nirs4all.run(pipeline, path, save_artifacts=False)
-    else:
-        with pytest.warns(UserWarning):
-            result = nirs4all.run(pipeline, path, save_artifacts=False)
+    result = nirs4all.run(pipeline, path, save_artifacts=False)
     archive = tmp_path / "interleaved.n4a"
     result.export(archive)
     dataset = DatasetConfigs(path).get_dataset_at(0)
@@ -821,11 +557,7 @@ def test_augmentation_with_duplication_feature_branch_exports(tmp_path, with_spl
         {"merge": "features"},
         {"model": PLSRegression(n_components=3)},
     ])
-    if with_splitter:
-        result = nirs4all.run(pipeline, path, save_artifacts=False)
-    else:
-        with pytest.warns(UserWarning):
-            result = nirs4all.run(pipeline, path, save_artifacts=False)
+    result = nirs4all.run(pipeline, path, save_artifacts=False)
     archive = tmp_path / "branch_augmentation.n4a"
     result.export(archive)
     dataset = DatasetConfigs(path).get_dataset_at(0)
@@ -876,11 +608,7 @@ def test_exclude_after_post_augmentation_transform_replays(tmp_path, with_splitt
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
-    if with_splitter:
-        result = nirs4all.run(pipeline, path, save_artifacts=False)
-    else:
-        with pytest.warns(UserWarning):
-            result = nirs4all.run(pipeline, path, save_artifacts=False)
+    result = nirs4all.run(pipeline, path, save_artifacts=False)
     archive = tmp_path / "exclude_after_transform.n4a"
     result.export(archive)
     dataset = DatasetConfigs(path).get_dataset_at(0)
@@ -904,11 +632,7 @@ def test_augmentation_with_branch_model_mean_fusion(tmp_path, with_splitter: boo
         {"branch": [[{"model": PLSRegression(n_components=3)}], [{"model": Ridge(alpha=1.0)}]]},
         {"merge": "mean"},
     ])
-    if with_splitter:
-        result = nirs4all.run(pipeline, path, save_artifacts=False)
-    else:
-        with pytest.warns(UserWarning):
-            result = nirs4all.run(pipeline, path, save_artifacts=False)
+    result = nirs4all.run(pipeline, path, save_artifacts=False)
     archive = tmp_path / "fusion_augmentation.n4a"
     result.export(archive)
     dataset = DatasetConfigs(path).get_dataset_at(0)
@@ -1068,7 +792,7 @@ def test_multisource_fold_local_interleaved_prefix_replays(tmp_path) -> None:
     archive = tmp_path / "multisource_interleaved.n4a"
     result.export(archive)
     dataset = DatasetConfigs(path).get_dataset_at(0)
-    prediction = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
+    prediction = nirs4all.predict(archive, {"X": dataset.x({"partition": "test"}, layout="2d", concat_source=False)})
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred))
     assert np.isfinite(result.cv_best_score)
     assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)

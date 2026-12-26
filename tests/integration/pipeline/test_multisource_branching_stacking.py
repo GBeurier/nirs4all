@@ -220,14 +220,13 @@ class TestMultisourceStacking:
         stacking_preds = [p for p in result.predictions.filter_predictions()
                          if 'Stacking' in p['model_name'] and p['partition'] == 'train']
         stacking_pred = stacking_preds[0]
-        model_id = stacking_pred['id']
 
         # Get original predictions and their sample indices
         sample_indices = np.array(stacking_pred['sample_indices'][:10]).astype(int)
         original_preds = np.array(stacking_pred['y_pred'][:10]).flatten()
 
         # Reload and predict
-        reloaded_preds = nirs4all.predict(model_id, DatasetConfigs(dataset_folder))
+        reloaded_preds = nirs4all.predict(stacking_pred, DatasetConfigs(dataset_folder)).y_pred
 
         # Compare predictions for the SAME samples (reloaded is in sample order)
         reloaded_for_samples = reloaded_preds[sample_indices].flatten()

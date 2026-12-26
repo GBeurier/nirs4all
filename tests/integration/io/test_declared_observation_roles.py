@@ -151,7 +151,7 @@ def test_same_specimen_across_partitions_is_refused_before_fit(tmp_path, monkeyp
 def test_a_group_on_both_sides_of_the_test_boundary_gives_a_warning(tmp_path):
     rows = [(*row[:4], "g-a", *row[5:]) if row[0] == "test" else row for row in _ROWS]
     config = _config(_spec(tmp_path / "group.parquet", rows))
-    with pytest.warns(UserWarning, match="1 group.* of 'group' are in both the training and the test partition"), _run(config, tmp_path / "project"):
+    with pytest.warns(UserWarning, match="1 group.* are in both the training and the test partition"), _run(config, tmp_path / "project"):
         pass
 
 
@@ -161,7 +161,7 @@ def test_a_group_in_training_and_validation_does_not_stop_the_run(tmp_path, step
     rows = [*_ROWS, ("val", "003", "0030", "01", "g-a", 2.0, 18.5), ("val", "004", "0040", "01", "g-c", 4.0, 21.5)]
     spec = _spec(tmp_path / "validation.parquet", rows)
     spec["partitions"]["val_values"] = ["val"]
-    with pytest.warns(UserWarning, match="2 rows of .* are not used"), nirs4all.run(
+    with pytest.warns(UserWarning, match="The 2 rows of the partition `val` are not used"), nirs4all.run(
         steps, _config(spec), workspace_path=tmp_path / "project", save_artifacts=False, save_charts=False, verbose=0,
     ):
         pass

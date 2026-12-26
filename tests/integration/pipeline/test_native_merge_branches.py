@@ -147,7 +147,7 @@ def test_mixed_best_selection_pairs_oof_predictions_and_features_by_identity(tmp
 
     with nirs4all.run(pipeline, dataset, refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.to_dicts() if row["partition"] == "val" and str(row["fold_id"]) in expected]
+        rows = [row for row in result.predictions.to_dicts() if row["partition"] == "val" and str(row["fold_id"]) in expected and row["model_name"] == "Ridge"]
         _assert_fold_predictions(rows, expected, ids, y)
         measured = [sample for row in rows for sample in row["sample_ids"]]
         assert len(measured) == len(set(measured)) == 80
@@ -176,7 +176,7 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
         {"branch": 1, "select": "all", "aggregate": "mean"},
     ]}}, {"model": LinearRegression()}]
     expected_producers = [
-        (f"branch:{branch}.node:{step}", branch, branch_name, names[branch * 2 + step - 1])
+        ((branch_name, names[branch * 2 + step - 1]), branch)
         for branch, branch_name in enumerate(("z-pick", "a-mean"))
         for step in (1, 2)
     ]
@@ -218,31 +218,25 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
     )
 
     def producer(row):
-        return "merge:stack" if row["model_name"].startswith("MetaModel") else row["model_id"]
+        return (row["branch_name"], row["model_name"])
 
-    archives = {}
+    terminal = (None, "LinearRegression")
     with nirs4all.run(pipeline, dataset, refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         predictions = result.predictions.to_dicts()
         rows = [row for row in predictions if row["partition"] == "val" and str(row["fold_id"]) in expected]
-        declaration = list(dict.fromkeys(
-            (producer(row), row["branch_name"], row["model_name"])
-            for row in rows if producer(row) != "merge:stack"
-        ))
-        assert declaration == expected_producers
+        assert {producer(row) for row in rows} == {terminal, *base_expected}
         for node, *_ in expected_producers:
             _assert_fold_predictions([row for row in rows if producer(row) == node], base_expected[node], ids, y)
-        _assert_fold_predictions([row for row in rows if producer(row) == "merge:stack"], expected, ids, y)
-        for node in [*base_expected, "merge:stack"]:
-            selected, = [row for row in predictions if producer(row) == node and row["partition"] == "test" and str(row["fold_id"]) == "final"]
-            archives[node] = result.export(tmp_path / f"{node.replace(':', '-')}.n4a", source=selected)
+        _assert_fold_predictions([row for row in rows if producer(row) == terminal], expected, ids, y)
+        selected, = [row for row in predictions if producer(row) == terminal and row["partition"] == "test" and str(row["fold_id"]) == "final"]
+        archive = result.export(tmp_path / "stack.n4a", source=selected)
 
     def no_training(*args, **kwargs):
         pytest.fail("Archive prediction attempted to train a fitted branch or terminal")
 
     for model_type in (roles.SNV, roles.MSC, PLSRegression, Ridge, LinearRegression):
         monkeypatch.setattr(model_type, "fit", no_training)
-    for node, points in zip([*base_expected, "merge:stack"], [*fresh_bases.T, fresh_terminal], strict=True):
-        replay = nirs4all.predict(archives[node], fresh, sample_ids=fresh_ids)
-        assert replay.sample_ids == fresh_ids
-        np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), points, rtol=1e-6, atol=1e-6)
+    replay = nirs4all.predict(archive, fresh, sample_ids=fresh_ids)
+    assert replay.sample_ids == fresh_ids
+    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), fresh_terminal, rtol=1e-6, atol=1e-6)

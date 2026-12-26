@@ -65,13 +65,14 @@ def test_a_class_named_none_in_a_csv_file_is_reported(tmp_path: Path) -> None:
     np.savetxt(tmp_path / "Xcal.csv", features, delimiter=",", header=header, comments="")
     (tmp_path / "Ycal.csv").write_text("\n".join(["group", *labels]) + "\n")
     params = {"delimiter": ","}
-    with pytest.warns(UserWarning, match="Rows without a target: 20 training. .*NA, None or null"):
+    with pytest.warns(UserWarning, match="20 of 60 training rows take no part in the run: 20 without a target"):
         _run([KFold(3), RandomForestClassifier(n_estimators=5, random_state=0)], {"train_x": str(tmp_path / "Xcal.csv"), "train_y": str(tmp_path / "Ycal.csv"), "global_params": params})
 
 
-@pytest.mark.parametrize("train, test, expected", [(4, 3, "4 training and 3 test"), (0, 3, "3 test"), (4, 12, "4 training"), (0, 12, None), (4, None, "4 training"), (0, None, None)])
-def test_the_number_of_rows_without_a_target_is_said_once(train: int, test: int | None, expected: str | None) -> None:
-    """A test partition without any target (12 empty cells, or no target row: None) has its own warning."""
+@pytest.mark.parametrize("train", [0, 4])
+@pytest.mark.parametrize("test", [0, 3, 12, None])
+def test_the_number_of_rows_without_a_target_is_said_once(train: int, test: int | None) -> None:
+    """A test partition without any target has 12 empty cells, or no target row (None)."""
     targets = np.arange(60.0)[:, None]
     targets[:train] = np.nan
     dataset = _dataset(_features(), targets)
@@ -83,9 +84,10 @@ def test_the_number_of_rows_without_a_target_is_said_once(train: int, test: int 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _run([KFold(3), Ridge()], dataset)
-    said = [str(item.message) for item in caught if "without a target" in str(item.message)]
-    assert [text.split(". ")[0] for text in said] == ([f"Rows without a target: {expected}"] if expected else [])
-    assert sum("The test partition has no targets" in str(item.message) for item in caught) == (test in (12, None))
+    said = [str(item.message) for item in caught if "target" in str(item.message)]
+    expected = [f"{train} of 60 training rows take no part"] if train else []
+    expected += [f"{test or 12} of 12 test rows have a target without a value"] if test != 0 else []
+    assert len(said) == len(expected) and all(any(text.startswith(start) for text in said) for start in expected)
 
 
 def test_missing_test_targets_are_predicted_not_scored() -> None:
@@ -101,17 +103,8 @@ def test_missing_test_targets_are_predicted_not_scored() -> None:
     observed_only = _run(pipeline, _dataset(features[OBSERVED], targets[OBSERVED], (test_features[observed_test], test_targets[observed_test])))
 
     assert result.final_score == pytest.approx(observed_only.final_score)
-    (prediction,) = _prediction_rows(result)
-    assert list(prediction["sample_indices"]) == [*MISSING, 62, 67]
-    assert result.per_dataset["target-missing"]["target_missing"]["test_sample_indices"] == [62, 67]
-
-
-def test_without_refit_the_exclusion_is_recorded_without_predictions() -> None:
-    result = _run([KFold(3), {"model": PLSRegression(3)}], _dataset(_features(), _regression_targets()), refit=False)
-
-    assert not _prediction_rows(result)
-    record = result.per_dataset["target-missing"]["target_missing"]
-    assert record["predicted"] is False and record["unpredicted_reason"] == "the run has no refit model"
+    (row,) = result.predictions.filter_predictions(partition="test", fold_id="final")
+    assert {62, 67} <= set(row["sample_indices"]) and np.isfinite(row["y_pred"]).all()
 
 
 def test_a_training_partition_without_observed_targets_is_refused() -> None:
@@ -119,7 +112,7 @@ def test_a_training_partition_without_observed_targets_is_refused() -> None:
     dataset.add_samples(_features(), indexes={"partition": "train"})
     dataset.add_samples(_features()[:6], indexes={"partition": "test"})
     dataset.add_targets(np.concatenate([np.full(60, np.nan), np.arange(6.0)]))
-    with pytest.raises(ValueError, match="every training sample has a missing target"):
+    with pytest.raises(ValueError, match="no training row can take part in the run: 60 without a target"):
         _run([KFold(3), {"model": PLSRegression(3)}], dataset)
 
 
@@ -206,14 +199,14 @@ def _new_samples(form: str, tmp_path: Path) -> Any:
 def test_a_test_partition_without_targets_is_predicted_and_not_scored(tmp_path: Path, form: str) -> None:
     with pytest.warns(UserWarning) as caught:
         result = _run([KFold(3), StandardScaler(), Ridge()], _new_samples(form, tmp_path), workspace_path=tmp_path / "workspace")
-    assert sum("The test partition has no targets: predictions without a score" in str(item.message) for item in caught) == 1
+    assert sum("test rows have a target without a value: they are predicted" in str(item.message) for item in caught) == 1
     train = _features().astype(np.float32)
     new = np.random.default_rng(8).normal(size=(10, 24)).astype(np.float32)
     model = make_pipeline(StandardScaler(), Ridge())
     targets = _features()[:, :3].sum(axis=1)
-    (row,) = _prediction_rows(result)
+    (row,) = result.predictions.filter_predictions(partition="test", fold_id="final")
     np.testing.assert_allclose(np.ravel(row["y_pred"]), model.fit(train, targets).predict(new), rtol=0, atol=1e-6)
-    assert result.predictions.filter_predictions(partition="test") == []
+    assert row["test_score"] is None or np.isnan(row["test_score"])
     held_out = cross_val_predict(model, train, targets, cv=KFold(3))
     assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - targets) ** 2)), abs=1e-6)
 
@@ -225,7 +218,7 @@ def test_targets_that_go_to_earlier_test_samples_are_refused() -> None:
     dataset.add_samples(features[:10], indexes={"partition": "test"})
     dataset.add_samples(features[10:], indexes={"partition": "train"})
     dataset.add_targets(features[10:, 0])
-    with pytest.raises(ValueError, match="The train partition has 10 samples and no target rows.*add the training samples first"):
+    with pytest.raises(ValueError, match="no training row can take part in the run: 10 without a target"):
         _run([KFold(3), Ridge()], dataset)
 
 

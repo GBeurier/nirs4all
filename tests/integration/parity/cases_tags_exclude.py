@@ -1,4 +1,4 @@
-"""Parity cases for `tag`, `exclude`, explicit `preprocessing`, `fit_on_all`, `force_layout`.
+"""Parity cases for `tag`, `exclude`, explicit `preprocessing`, `force_layout`.
 
 `tag` marks samples without removing them; `exclude` removes them from
 training (and keeps them for prediction). With multiple filters the
@@ -6,7 +6,7 @@ training (and keeps them for prediction). With multiple filters the
 that decision-table is exactly what the dag-ml bridge has to encode in
 ADR-04.
 
-`fit_on_all`, `force_layout`, and the explicit `preprocessing` keyword
+`force_layout`, and the explicit `preprocessing` keyword
 cover the workflow-keyword surface that simple baseline cases don't
 exercise because they pass operator instances directly.
 """
@@ -160,26 +160,6 @@ register(
         dataset_key="regression",
         pipeline_factory=_factory_preprocessing_explicit,
         tags=frozenset({"keywords", "fast"}),
-    )
-)
-
-
-def _factory_fit_on_all() -> list[Any]:
-    return [
-        {"preprocessing": roles.SNV(), "fit_on_all": True},
-        ShuffleSplit(n_splits=3, random_state=42),
-        {"model": PLSRegression(n_components=10)},
-    ]
-
-
-register(
-    PipelineCase(
-        name="preprocessing_fit_on_all",
-        description="`fit_on_all: True` forces preprocessing to fit on train + val + test together "
-        "(leakage-aware semantics — must be reproduced verbatim by the bridge).",
-        dataset_key="regression",
-        pipeline_factory=_factory_fit_on_all,
-        tags=frozenset({"keywords", "fast", "leakage_aware"}),
     )
 )
 

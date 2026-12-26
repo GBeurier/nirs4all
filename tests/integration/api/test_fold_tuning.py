@@ -26,9 +26,9 @@ def _run(pipeline: list, dataset, workspace: Path, **options):
 
 
 @pytest.mark.parametrize(("engine", "approach", "phases"), [
-    ("optuna", "grouped", False), ("optuna", "individual", False), ("optuna", "single", False),
+    ("optuna", "grouped", False), ("optuna", "single", False),
     ("optuna", "grouped", True), ("optuna", "single", True),
-    ("n4m", "grouped", False), ("n4m", "individual", False), ("n4m", "single", False),
+    ("n4m", "grouped", False), ("n4m", "single", False),
 ])
 def test_every_trial_selects_features_on_its_own_training_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine: str, approach: str, phases: bool,
@@ -44,6 +44,7 @@ def test_every_trial_selects_features_on_its_own_training_rows(
 
     tuning = {"engine": engine, "approach": approach, "n_trials": 1, "model_params": {"alpha": [1.0]}, "seed": 3}
     if phases:
+        del tuning["n_trials"]
         tuning["phases"] = [{"n_trials": 1, "sampler": "random"}, {"n_trials": 1, "sampler": "random"}]
     with monkeypatch.context() as scoped:
         scoped.setattr(Ridge, "fit", observe)

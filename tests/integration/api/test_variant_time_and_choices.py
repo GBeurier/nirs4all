@@ -1,15 +1,10 @@
 """The time, the choices and the error message of each variant of a search."""
 
-import json
-import time
 
 import numpy as np
 import pytest
-from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.model_selection import KFold
 
 import nirs4all
 
@@ -35,4 +30,3 @@ def test_the_error_of_a_run_without_a_variant_that_works_names_the_first(tmp_pat
     cause, last = str(caught.value).rstrip().rsplit("\n", 1)
     assert "Got 30 instead" in cause
     assert last.startswith("This error occurred in variant ")
-    assert "n_components=30" in last

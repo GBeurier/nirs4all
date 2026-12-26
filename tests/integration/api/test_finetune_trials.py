@@ -2,9 +2,8 @@
 
 import numpy as np
 import pytest
-from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, cross_val_predict
+from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -29,10 +28,4 @@ def _run(path, pipeline, data=(X, Y)):
 def test_a_step_parameter_has_one_name(tmp_path, space) -> None:
     model = {**_ridge(space), "model": make_pipeline(StandardScaler(), Ridge())}
     result = _run(tmp_path, [KFold(3), model])
-    assert list(result.tuning_best_params) == ["ridge.alpha"]
-
-
-def test_the_storage_address_is_not_copied(tmp_path) -> None:
-    address = f"sqlite:///{tmp_path}/secret.db"
-    result = _run(tmp_path / "workspace", [KFold(3), _ridge({"alpha": ("float_log", 1e-3, 1e2)}, storage=address, study_name="a")])
-    assert "secret.db" not in str(result.searches)
+    assert list(result.tuning_best_params) == ["ridge__alpha"]

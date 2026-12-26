@@ -97,6 +97,7 @@ register(
 
 
 def _factory_dup_named_with_metamodel() -> list[Any]:
+    meta = {"name": "Ridge_MetaModel", "model": MetaModel(model=Ridge(alpha=1.0, random_state=42))}
     return [
         KFold(n_splits=3, shuffle=True, random_state=42),
         {
@@ -105,21 +106,19 @@ def _factory_dup_named_with_metamodel() -> list[Any]:
                     roles.SNV(),
                     {"concat_transform": [PCA(n_components=10, random_state=42), TruncatedSVD(n_components=10, random_state=42)]},
                     {"name": "PLS_Latent", "model": PLSRegression(n_components=10)},
+                    meta,
                 ],
                 "rf_path": [
                     roles.MSC(),
                     {"name": "RF", "model": RandomForestRegressor(n_estimators=20, max_depth=6, random_state=42)},
+                    meta,
                 ],
             }
-        },
-        {
-            "name": "Ridge_MetaModel",
-            "model": MetaModel(model=Ridge(alpha=1.0, random_state=42)),
         },
         {"merge": {"predictions": [
             {"branch": 0, "select": "best", "metric": "rmse"},
             {"branch": 1, "select": "best", "metric": "rmse"},
-        ], "output_as": "features"}},
+        ]}},
         {"model": Ridge(alpha=1.0, random_state=42)},
     ]
 

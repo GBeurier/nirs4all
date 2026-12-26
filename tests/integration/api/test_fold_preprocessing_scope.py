@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any
 
 import numpy as np
 import pytest
@@ -13,7 +12,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.models import MetaModel
 from tests._core_reads import predict_stored, score_set
 
 
@@ -67,8 +65,8 @@ def test_fold_and_refit_populations_survive_validation_perturbation(monkeypatch,
             np.testing.assert_allclose(observed, reference, rtol=2e-6, atol=2e-6)
 
 
-@pytest.mark.parametrize("with_meta", [False, True])
-def test_branch_transform_fits_only_declared_training_populations(monkeypatch, tmp_path, with_meta: bool) -> None:
+@pytest.mark.parametrize("selected", [False, True])
+def test_branch_transform_fits_only_declared_training_populations(monkeypatch, tmp_path, selected: bool) -> None:
     """Observe outer, nested and REFIT fits through the actual public controller."""
     X = np.column_stack((np.arange(16.0), np.arange(16.0) ** 2))
     fits: list[frozenset[int]] = []
@@ -80,10 +78,7 @@ def test_branch_transform_fits_only_declared_training_populations(monkeypatch, t
 
     monkeypatch.setattr(StandardScaler, "fit", record_fit)
     branches = {"scaled": [StandardScaler(), {"model": Ridge()}], "raw": [{"model": Ridge()}]}
-    merge = [
-        {"model": MetaModel(Ridge())},
-        {"merge": {"predictions": [{"branch": i, "select": "best", "metric": "rmse"} for i in range(2)], "output_as": "features"}},
-    ] if with_meta else [{"merge": "all"}]
+    merge = [{"merge": {"predictions": [{"branch": i, "select": "best", "metric": "rmse"} for i in range(2)]} if selected else "all"}]
     pipeline = [KFold(3), {"branch": branches}, *merge, {"model": Ridge()}]
     result = nirs4all.run(pipeline, (X, X[:, 0] + 10, {"train": 12}), workspace_path=tmp_path, verbose=0)
     assert isinstance(result, nirs4all.RunResult)
@@ -96,10 +91,10 @@ def test_branch_transform_fits_only_declared_training_populations(monkeypatch, t
             assert scope in fits
             assert any(fit_ids < scope for fit_ids in fits)
         assert all(ids == train or any(ids <= scope for scope in outer) for ids in fits)
-        if not with_meta:
+        if not selected:
             from nirs4all.workspace import open_workspace
 
-            held, = result.runs[-1].predictions.filter_predictions(partition="test", fold_id="final")
+            held, = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final") if row["model_id"] == result.cv_best["model_id"]]
             np.testing.assert_array_equal(held["sample_indices"], [12, 13, 14, 15])
             with open_workspace(tmp_path) as workspace:
                 run, = workspace.runs()
@@ -113,7 +108,7 @@ def test_branch_transform_fits_only_declared_training_populations(monkeypatch, t
                         np.testing.assert_array_equal(row["sample_indices"], validation)
     finally:
         result.close()
-    if not with_meta:
+    if not selected:
         def unexpected_fit(*args, **kwargs):
             pytest.fail("A retained mixed join must not refit on replay")
 

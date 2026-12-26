@@ -420,9 +420,7 @@ class TestStackingRoundtrip:
 
         if original_y_pred is not None and new_y_pred is not None:
             # Predictions should be very close (may have floating point diff)
-            np.testing.assert_allclose(
-                original_y_pred, new_y_pred, rtol=1e-5, atol=1e-8
-            )
+            np.testing.assert_allclose(original_y_pred, new_y_pred[best_prediction["sample_indices"]], rtol=1e-5, atol=1e-8)
 
     def test_feature_order_preservation(self, regression_dataset, temp_workspace):
         """Test that feature order is preserved after reload."""

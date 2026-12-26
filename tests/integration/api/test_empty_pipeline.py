@@ -11,5 +11,5 @@ import nirs4all
 def test_an_empty_pipeline_says_that_a_model_is_needed(pipeline):
     x = np.random.default_rng(0).normal(size=(12, 3))
 
-    with pytest.raises(ValueError, match="must contain at least one step"):
+    with pytest.raises(ValueError, match="the pipeline is empty: write at least a model step"):
         nirs4all.run(pipeline, (x, x[:, 0]), verbose=0, save_charts=False)

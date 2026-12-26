@@ -157,7 +157,7 @@ def _check(case: Case, blocks: list[np.ndarray], y: np.ndarray, unseen: list[np.
     assert final["val_score"] == pytest.approx(pooled[winner], abs=TOLERANCE)
     assert ranked and all(np.isfinite(row["rmse"]) for row in ranked)
 
-    replay = nirs4all.predict(final, np.hstack(unseen), workspace_path=tmp_path / "workspace")
+    replay = nirs4all.predict(final, {"X": unseen} if len(unseen) > 1 else unseen[0], workspace_path=tmp_path / "workspace")
     np.testing.assert_allclose(np.ravel(replay.y_pred), _points(*expected[winner], blocks, y, train, unseen, scale_y), rtol=TOLERANCE, atol=TOLERANCE)
 
 

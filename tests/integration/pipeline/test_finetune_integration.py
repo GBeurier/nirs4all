@@ -48,7 +48,7 @@ class TestFinetuneIntegration:
                     "verbose": 0,
                     "approach": "single",
                     "eval_mode": "best",
-                    "sample": "grid",
+                    "sampler": "grid",
                     "model_params": {
                         'n_components': ('int', 1, 6),
                     },
@@ -124,7 +124,7 @@ class TestFinetuneIntegration:
                     "finetune_params": {
                         "n_trials": 2,
                         "verbose": 0,
-                        "sample": sample_strategy,
+                        "sampler": sample_strategy,
                         "model_params": {
                             'n_components': ('int', 1, 5),
                         },

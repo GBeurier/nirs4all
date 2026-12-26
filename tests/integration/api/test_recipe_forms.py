@@ -115,7 +115,6 @@ def test_a_model_keeps_the_parameters_that_it_takes_through_kwargs(tmp_path, pla
     np.testing.assert_allclose(np.ravel(nirs4all.predict(file, x).y_pred), by_hand.fit(x, Y).predict(x), rtol=1e-4)
 
 
-@pytest.mark.parametrize("form", [tuple, lambda steps: np.array([*steps, None], dtype=object)[:-1]], ids=["tuple", "array"])
-def test_a_tuple_or_an_array_of_steps_can_hold_models_in_branches(tmp_path, form):
+def test_a_tuple_of_steps_can_hold_models_in_branches(tmp_path):
     recipe = [KFold(3), {"branch": {"a": [Ridge(5)], "b": [PLSRegression(1)]}}]
-    assert _score(form(recipe), tmp_path) == pytest.approx(min(_rmse(Ridge(5)), _rmse(PLSRegression(1))), rel=1e-4)
+    assert _score(tuple(recipe), tmp_path) == pytest.approx(min(_rmse(Ridge(5)), _rmse(PLSRegression(1))), rel=1e-4)

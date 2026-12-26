@@ -82,7 +82,7 @@ def test_training_identities_do_not_reach_a_scikit_learn_model(model: Any, path:
                    y_true=Y[HELD_OUT], score=_rmse(Y[HELD_OUT], expected))
 
     assert _trial_scores(result) == pytest.approx(dict(zip(values, scores, strict=True)), rel=1e-9)
-    np.testing.assert_allclose(np.ravel(result.filter(fold_id="final")[0]["y_pred"]), expected, rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(result.filter(partition="test", fold_id="final")[0]["y_pred"]), expected, rtol=1e-9)
 
 
 class _IdentityPredictor(_IdentityRidge):

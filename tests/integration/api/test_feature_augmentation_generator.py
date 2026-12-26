@@ -22,5 +22,5 @@ def test_an_unknown_feature_augmentation_action_is_refused_before_training(tmp_p
     monkeypatch.setattr(PLSRegression, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
     x = np.random.default_rng(42).uniform(0.1, 2, (24, 8))
     recipe = [{"feature_augmentation": [MinMaxScaler()], "action": "append"}, KFold(3), {"model": PLSRegression(n_components=2)}]
-    with pytest.raises(ValueError, match=r"invalid feature_augmentation action 'append'; must be one of \['add', 'extend', 'replace'\]"):
+    with pytest.raises(ValueError, match=r"action must be \"extend\", \"add\" or \"replace\""):
         nirs4all.run(recipe, (x, x[:, 0]), workspace_path=tmp_path, save_charts=False, verbose=0)

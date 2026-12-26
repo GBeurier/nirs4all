@@ -40,7 +40,6 @@ def _hand(folds: KFold) -> float:
     [{"split": KFold, "params": PARAMS}, Ridge()],
     [{"_or_": [{"split": PATH, "params": PARAMS}]}, Ridge()],
 ], ids=["class", "path", "split_params", "PipelineConfigs", "choice"])
-@pytest.mark.filterwarnings("error:Keys without effect")
 def test_the_params_of_a_splitter_class_set_its_folds(recipe: Any, tmp_path: Path) -> None:
     with nirs4all.run(recipe, _data(), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         assert result.cv_best_score == pytest.approx(_hand(KFold(3, shuffle=True, random_state=1)), rel=1e-5)
@@ -48,7 +47,6 @@ def test_the_params_of_a_splitter_class_set_its_folds(recipe: Any, tmp_path: Pat
         assert not result.predictions.filter_predictions(fold_id="fold3")
 
 
-def test_an_instance_keeps_its_own_parameters_with_a_warning(tmp_path: Path) -> None:
-    with (pytest.warns(UserWarning, match=r"Keys without effect beside 'split': \['params'\]"),
-          nirs4all.run([{"split": KFold(4), "params": {"n_splits": 3}}, Ridge()], _data(), workspace_path=tmp_path, save_charts=False, verbose=0) as result):
-        assert result.cv_best_score == pytest.approx(_hand(KFold(4)), rel=1e-5)
+def test_an_instance_and_other_parameters_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="n_splits"):
+        nirs4all.run([{"split": KFold(4), "params": {"n_splits": 3}}, Ridge()], _data(), workspace_path=tmp_path, save_charts=False, verbose=0)
