@@ -396,6 +396,19 @@ fn regression() -> Value {
 }
 
 #[test]
+fn a_hidden_target_is_not_a_zero() {
+    let path = "../../../conformance/scenarios/data/ragged_12.poisoned_masked_labels.json";
+    let record: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let spectra = chart(json!({"chart": "spectra", "dataset": record}));
+    let names = &spectra.panels[0].series[0].names;
+    // The first target of s1, s5 and s8 is unknown.
+    assert_eq!(names.len(), 9);
+    assert!(["s1", "s5", "s8"]
+        .iter()
+        .all(|id| !names.contains(&id.to_string())));
+}
+
+#[test]
 fn spectra_keep_units_and_direction_and_follow_the_target() {
     let spectra = chart(json!({"chart": "spectra", "dataset": regression()}));
     let panel = &spectra.panels[0];
