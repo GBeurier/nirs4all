@@ -9,12 +9,14 @@ use dag_ml_core::hpo::{
     HpoDirection, HpoMetric, HpoOptimizerConfig, HpoParameter, HpoPruner, HpoSearchSpace,
 };
 use dag_ml_core::{
-    DagMlError, DslTuningDomain, DslTuningEngine, DslTuningOptions, DslTuningRangeKind,
-    ExecutionPlan, HostHpoCheckpoint, HostHpoProgress, HostHpoProposalSource, HostHpoSearchStatus,
-    MetricObjective, NodeId, RuntimeControllerRegistry, SearchCheckpoint, StructureSearch,
-    StructureSearchOutcome, STRUCTURE_PARAMETER,
+    DagMlError, DslTrainingRecipe, DslTuningDomain, DslTuningEngine, DslTuningOptions,
+    DslTuningRangeKind, ExecutionPlan, HostHpoCheckpoint, HostHpoProgress, HostHpoProposalSource,
+    HostHpoSearchStatus, MetricObjective, NodeId, RuntimeControllerRegistry, SearchCheckpoint,
+    StructureSearch, StructureSearchOutcome, STRUCTURE_PARAMETER,
 };
+use serde::Deserialize;
 use serde_json::json;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 /// Startup trials of the samplers and the pruners, as in the Python SDK.
@@ -49,6 +51,61 @@ type Proposal = BTreeMap<String, Value>;
 
 fn owner(error: impl std::fmt::Display) -> DagMlError {
     DagMlError::RuntimeValidation(format!("Methods optimiser: {error}"))
+}
+
+/// The file of `search_checkpoint`: its path, which a run that finds the file continues, or
+/// `{"storage", "study_name", "resume"}`. `storage` is a folder with one file for each study,
+/// and a search that does not resume starts a new file.
+pub(super) fn trials_file(asked: &Value) -> Result<PathBuf, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Study {
+        storage: String,
+        study_name: Option<String>,
+        #[serde(default)]
+        resume: bool,
+    }
+    if let Some(path) = asked.as_str() {
+        return Ok(path.into());
+    }
+    let study = Study::deserialize(asked).map_err(|e| format!("search_checkpoint: {e}"))?;
+    let folder = match study.storage.split_once("://") {
+        None => study.storage,
+        Some(("file", path)) => decoded(path)?,
+        Some((scheme, _)) => {
+            return Err(format!(
+                "the trials of a search are kept in a folder, and `{scheme}:` is not one: \
+                 write the path of a folder in `storage`"
+            ))
+        }
+    };
+    let name = study.study_name.unwrap_or_else(|| "study".into());
+    if name.is_empty() || name.contains(['/', '\\']) {
+        return Err(format!(
+            "`study_name` is the name of a file, and `{name}` is not one"
+        ));
+    }
+    let failed = |error: std::io::Error| format!("`storage` {folder}: {error}");
+    std::fs::create_dir_all(&folder).map_err(failed)?;
+    let file = Path::new(&folder).join(format!("{name}.json"));
+    if !study.resume && file.exists() {
+        std::fs::remove_file(&file).map_err(failed)?;
+    }
+    Ok(file)
+}
+
+/// The path of a `file:` address, which writes some bytes as `%20`.
+fn decoded(path: &str) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    let mut rest = path.as_bytes();
+    while let Some((first, others)) = rest.split_first() {
+        let code = others.get(..2).filter(|_| *first == b'%');
+        let code = code.and_then(|code| std::str::from_utf8(code).ok());
+        let code = code.and_then(|code| u8::from_str_radix(code, 16).ok());
+        bytes.push(code.unwrap_or(*first));
+        rest = &others[if code.is_some() { 2 } else { 0 }..];
+    }
+    String::from_utf8(bytes).map_err(|_| format!("`{path}` is not the path of a folder"))
 }
 
 /// The finished trials of a search on disk, written again after each trial.
@@ -95,7 +152,7 @@ impl HostHpoProgress for CheckpointFile<'_> {
 /// Search the structures of `request` and return the request of the winner.
 pub(super) fn search(
     request: &TrainingRequest,
-    tuning: &DslTuningOptions,
+    recipe: &DslTrainingRecipe,
     manifest: &N4mManifest,
     provider: &DatasetPackageMethodsProvider,
     library: &Path,
@@ -104,7 +161,7 @@ pub(super) fn search(
     let runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     let run = || {
-        let search = StructureSearch::new(request, tuning)?;
+        let search = StructureSearch::new(request, recipe)?;
         let mut controllers = RuntimeControllerRegistry::new();
         let store = crate::methods::register_host_feature_store(
             &mut controllers,

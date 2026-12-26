@@ -287,7 +287,7 @@ def run_pipeline(
     stack: Mapping[str, Any] | None = None,
     operands: Mapping[str, Any] | None = None,
     folds: Sequence[Mapping[str, Any]] | None = None,
-    search_checkpoint: str | Path | None = None,
+    search_checkpoint: str | Path | Mapping[str, Any] | None = None,
     aggregate: Mapping[str, Any] | None = None,
     source_id: str | None = None,
     methods_library_path: str | Path | None = None,
@@ -309,7 +309,8 @@ def run_pipeline(
     ``train_sample_ids`` and ``validation_sample_ids``. A row may be validated
     several times or never. A row that no fold names is not used, and a warning
     counts these rows.
-    ``search_checkpoint`` names a file that keeps the finished trials of ``tuning``. A
+    ``search_checkpoint`` names a file that keeps the finished trials of ``tuning``, or is
+    a mapping with ``storage``, ``study_name`` and ``resume``. A
     run that finds this file continues its search.
 
     ``aggregate`` adds scores by sample to a recipe in the DAG-ML DSL, for repeated
@@ -370,7 +371,8 @@ def run_pipeline(
     if folds is not None:
         request["folds"] = [dict(fold) for fold in folds]
     if search_checkpoint is not None:
-        request["search_checkpoint"] = str(Path(search_checkpoint).resolve())
+        given = isinstance(search_checkpoint, Mapping)
+        request["search_checkpoint"] = dict(search_checkpoint) if given else str(Path(search_checkpoint).resolve())
     if aggregate is not None:
         request["aggregate"] = dict(aggregate)
     if _retrain_of is not None:

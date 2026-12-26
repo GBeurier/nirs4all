@@ -19,7 +19,6 @@ use super::dsl_repetitions::{applied_step, one_row_per_sample, REPETITIONS};
 use super::dsl_sources::Features;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use crate::methods::host;
 use crate::methods_contracts::{
@@ -54,8 +53,8 @@ struct Input {
     folds: Option<Value>,
     /// `holdout_train`: the final model does not learn from the validation rows of the only fold.
     refit_scope: Option<RefitScope>,
-    /// The file of the finished trials of `tuning`. A run that finds it continues them.
-    search_checkpoint: Option<PathBuf>,
+    /// The file of the finished trials of `tuning`. See `dsl_search::trials_file`.
+    search_checkpoint: Option<Value>,
     /// Scores by sample beside the scores by row.
     aggregate: Option<Aggregate>,
 }
@@ -646,9 +645,11 @@ fn fit_dsl_fields(
         let pipeline = &mut recipe["pipeline"];
         host::bind_references(&mut pipeline["dsl"], &session, &mut hosted)?;
         // The name of a step alone has operators as choices, and a parameter has values.
+        let written = pipeline["dsl"].clone();
+        let steps = dag_ml_core::DslStepNames::of(&written);
         let space = pipeline.pointer_mut("/tuning/space");
         let space = space.and_then(Value::as_object_mut).into_iter().flatten();
-        for (_, choices) in space.filter(|(name, _)| !name.contains('.')) {
+        for (_, choices) in space.filter(|(name, _)| steps.is_step(name)) {
             host::bind_references(choices, &session, &mut hosted)?;
         }
     }
@@ -891,10 +892,18 @@ fn fit_dsl_fields(
     request.validate().map_err(|e| e.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]
     let search = tuning
-        .map(|tuning| {
-            let checkpoint = input.search_checkpoint.as_deref();
-            let manifest = &catalog.manifest;
-            dsl_search::search(&request, tuning, manifest, &provider, library, checkpoint)
+        .map(|_| {
+            let file = input.search_checkpoint.as_ref();
+            let file = file.map(dsl_search::trials_file).transpose()?;
+            let (recipe, manifest) = (&input.pipeline, &catalog.manifest);
+            dsl_search::search(
+                &request,
+                recipe,
+                manifest,
+                &provider,
+                library,
+                file.as_deref(),
+            )
         })
         .transpose()?;
     #[cfg(target_arch = "wasm32")]

@@ -258,6 +258,12 @@ pub(super) fn retrain(
     ) {
         return refit(stored, recipe, &value, &request);
     }
+    let written = DslTrainingRecipe::deserialize(recipe).map_err(untrained)?;
+    let (written, scored) = written.for_other_rows();
+    let recipe = &match scored {
+        0 => recipe.clone(),
+        _ => json!(written),
+    };
     let run = run_pipeline(
         &json!({"dataset": value, "pipeline": recipe}),
         &stored.source_id,
@@ -275,10 +281,14 @@ pub(super) fn retrain(
         request.memory_budget,
     )?;
     let container = with_recipe(container, recipe, request.memory_budget)?;
+    let mut warnings = outcome.warnings.clone();
+    if scored > 0 {
+        warnings.push(format!("the {scored} rows that scored the trials belong to the first data: the search scores on folds of the new rows"));
+    }
     Ok(NativeRetrained {
         container,
         source_id: stored.source_id.clone(),
-        warnings: outcome.warnings.clone(),
+        warnings,
         outcome: Some(outcome),
     })
 }

@@ -431,3 +431,34 @@ fn a_saved_run_predicts_from_the_workspace() {
         assert_eq!(json!(expected[id.as_str().unwrap()]), *row);
     }
 }
+
+/// The rows that scored the trials of a run are not among new rows. The folds of the new
+/// rows score the trials then, and a warning says it.
+#[test]
+fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
+    let folded = data();
+    let mut whole = folded.clone();
+    whole["fold_ids"] = json!(vec![Value::Null; 12]);
+    let scored = whole["dataset"]["sample_ids"].as_array().unwrap()[..4].to_vec();
+    let run = |data: &Value, rows: Value| {
+        let tuning = json!({"sampler": "grid", "space": {"alpha": [0.125, 800.0]},
+            "score_sample_ids": rows});
+        let request = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
+            "dsl": [SCALE, ridge()], "tuning": tuning}});
+        run_pipeline(&request, "spectra", &library(), "dsl-test").unwrap()
+    };
+    let archive = sealed(&run(&whole, json!(scored)));
+    let made = again(&archive, &folded, RetrainMode::Full).unwrap();
+    assert!(
+        made.warnings
+            .iter()
+            .any(|warning| warning.contains("4 rows that scored the trials")),
+        "{:?}",
+        made.warnings
+    );
+    let expected = sealed(&run(&folded, json!([])));
+    assert_eq!(
+        replayed(&made.container, &folded).unwrap().0,
+        replayed(&expected, &folded).unwrap().0
+    );
+}

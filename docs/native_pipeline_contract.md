@@ -186,7 +186,12 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   `searchCheckpoint` of `runPipeline`, names a file that keeps the finished trials of
   `tuning`. A run that finds the file does not fit these trials again and tries the rest of
   `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options
-  are refused.
+  are refused. `{"storage": <folder>, "study_name": <name>, "resume": true}` names the file by
+  its study, and a search without `resume` starts the file again.
+- A parameter of `space` has the name of its step, `ridge__alpha` or `ridge.alpha`, or is a
+  parameter of the model, as `alpha`. The results keep the written name.
+- `score_sample_ids` in `tuning` names the training rows that score the trials. No model
+  learns from them, the final one included, and a notice of the run gives their number.
 - A retrain searches again on the new rows, with the same seed.
 - The browser engine refuses `tuning`. Each pipeline has one model: a stack is refused.
 

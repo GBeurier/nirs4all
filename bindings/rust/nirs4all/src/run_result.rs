@@ -433,6 +433,14 @@ pub(crate) fn run_results(
     if fold_set.is_some_and(|folds| folds.id == dag_ml_core::ALTERNATING_SPLIT_ID) {
         notices.push("the recipe has no splitter; the validation scores come from two folds, which take one training row in two".into());
     }
+    let recipe = metadata.get(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
+    let scored = recipe.and_then(|recipe| recipe["tuning"]["score_sample_ids"].as_array());
+    if let Some(rows) = scored {
+        let rows = rows.len();
+        notices.push(format!(
+            "{rows} rows scored the trials of the search; the final model does not learn from them"
+        ));
+    }
     let models = models(facts.graph, &reports, &random_state["steps"]);
     let metric = score_set.selection_metric.clone();
     let metric = metric.unwrap_or_default();
