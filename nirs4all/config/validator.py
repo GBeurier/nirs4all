@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any, Optional, Union
 from warnings import catch_warnings, simplefilter
 
+import nirs4all_io as nio
 import yaml
 
-from nirs4all.core.logging import get_logger
+from nirs4all.data.reading import describe, referenced_files
 
-logger = get_logger(__name__)
 
 class ConfigValidationError(Exception):
     """Exception raised when configuration validation fails.
@@ -148,120 +148,6 @@ PIPELINE_SCHEMA = {
     "required": ["pipeline"]
 }
 
-# Schema for dataset configuration file
-DATASET_SCHEMA = {
-    "$schema": "http://json-schema.org/draft-07/schema#",
-    "title": "nirs4all Dataset Configuration",
-    "description": "Schema for nirs4all dataset configuration files",
-    "type": "object",
-    "properties": {
-        # Data file paths
-        "train_x": {
-            "oneOf": [
-                {"type": "string", "description": "Path to training features file"},
-                {"type": "array", "items": {"type": "string"}, "description": "Paths to multiple training feature files (multi-source)"}
-            ]
-        },
-        "train_y": {
-            "oneOf": [
-                {"type": "string", "description": "Path to training targets file"},
-                {"type": "array", "items": {"type": "string"}}
-            ]
-        },
-        "test_x": {
-            "oneOf": [
-                {"type": "string", "description": "Path to test/validation features file"},
-                {"type": "array", "items": {"type": "string"}}
-            ]
-        },
-        "test_y": {
-            "oneOf": [
-                {"type": "string", "description": "Path to test/validation targets file"},
-                {"type": "array", "items": {"type": "string"}}
-            ]
-        },
-        "train_group": {
-            "oneOf": [
-                {"type": "string", "description": "Path to training metadata file"},
-                {"type": "array", "items": {"type": "string"}}
-            ]
-        },
-        "test_group": {
-            "oneOf": [
-                {"type": "string", "description": "Path to test/validation metadata file"},
-                {"type": "array", "items": {"type": "string"}}
-            ]
-        },
-
-        # Dataset metadata
-        "name": {
-            "type": "string",
-            "description": "Dataset name"
-        },
-        "task_type": {
-            "type": "string",
-            "enum": ["regression", "binary_classification", "multiclass_classification", "auto"],
-            "description": "Type of ML task"
-        },
-        "signal_type": {
-            "type": "string",
-            "enum": ["absorbance", "reflectance", "reflectance%", "transmittance", "transmittance%", "auto"],
-            "description": "Type of spectral signal"
-        },
-
-        # Aggregation settings
-        "aggregate": {
-            "oneOf": [
-                {"type": "string", "description": "Metadata column name for aggregation"},
-                {"type": "boolean", "description": "True to aggregate by y values"}
-            ]
-        },
-        "aggregate_method": {
-            "type": "string",
-            "enum": ["mean", "median", "vote"],
-            "description": "Method for aggregating predictions"
-        },
-        "aggregate_exclude_outliers": {
-            "type": "boolean",
-            "description": "Whether to exclude outliers before aggregation"
-        },
-
-        # Loading parameters
-        "global_params": {
-            "type": "object",
-            "properties": {
-                "header_unit": {
-                    "type": "string",
-                    "enum": ["cm-1", "nm", "none", "text", "index"],
-                    "description": "Unit of wavelength headers"
-                },
-                "signal_type": {"type": "string"},
-                "delimiter": {"type": "string"},
-                "decimal_separator": {"type": "string"},
-                "has_header": {"type": "boolean"},
-                "na_policy": {"type": "string", "enum": ["auto", "abort", "remove_sample", "remove_feature", "replace", "ignore"]}
-            }
-        },
-        "train_x_params": {"type": "object", "description": "Override parameters for train_x loading"},
-        "train_y_params": {"type": "object", "description": "Override parameters for train_y loading"},
-        "test_x_params": {"type": "object", "description": "Override parameters for test_x loading"},
-        "test_y_params": {"type": "object", "description": "Override parameters for test_y loading"},
-        "train_group_params": {"type": "object", "description": "Override parameters for train_group loading"},
-        "test_group_params": {"type": "object", "description": "Override parameters for test_group loading"},
-
-        # Filters
-        "train_x_filter": {"type": "string", "description": "Filter expression for train_x"},
-        "train_y_filter": {"type": "string", "description": "Filter expression for train_y"},
-        "test_x_filter": {"type": "string", "description": "Filter expression for test_x"},
-        "test_y_filter": {"type": "string", "description": "Filter expression for test_y"},
-    },
-    "anyOf": [
-        {"required": ["train_x"]},
-        {"required": ["test_x"]},
-        {"required": ["folder"]}
-    ]
-}
-
 # =============================================================================
 # Validation Functions
 # =============================================================================
@@ -340,115 +226,12 @@ def _load_config_content(config_path: str) -> tuple[dict[str, Any], str]:
     except OSError as exc:
         raise ValueError(f"Error reading file {config_path}: {exc}") from exc
 
-def _validate_against_schema(
-    config: dict[str, Any],
-    schema: dict[str, Any],
-    config_type: str
-) -> list[str]:
-    """Validate config against JSON schema.
+def _validate_against_schema(config: dict[str, Any], schema: dict[str, Any]) -> list[str]:
+    """Return the messages of a JSON schema for a configuration."""
+    from jsonschema import Draft7Validator
 
-    Args:
-        config: Configuration dictionary.
-        schema: JSON schema to validate against.
-        config_type: Type name for error messages ('pipeline' or 'dataset').
-
-    Returns:
-        List of validation error messages (empty if valid).
-    """
-    errors = []
-
-    try:
-        import jsonschema
-        from jsonschema import Draft7Validator, ValidationError
-
-        validator = Draft7Validator(schema)
-        for error in sorted(validator.iter_errors(config), key=lambda e: str(e.path)):
-            path = ".".join(str(p) for p in error.path) if error.path else "(root)"
-            errors.append(f"At '{path}': {error.message}")
-
-    except ImportError:
-        # jsonschema not installed - do basic validation
-        logger.warning("jsonschema not installed. Using basic validation only.")
-        errors.extend(_basic_validate(config, config_type))
-
-    return errors
-
-def _basic_validate(config: dict[str, Any], config_type: str) -> list[str]:
-    """Basic validation without jsonschema dependency.
-
-    Args:
-        config: Configuration dictionary.
-        config_type: 'pipeline' or 'dataset'.
-
-    Returns:
-        List of validation error messages.
-    """
-    errors = []
-
-    if config_type == 'pipeline':
-        if 'pipeline' not in config:
-            errors.append("Missing required key: 'pipeline'")
-        elif not isinstance(config['pipeline'], list):
-            errors.append("'pipeline' must be a list of steps")
-        elif len(config['pipeline']) == 0:
-            errors.append("'pipeline' list cannot be empty")
-    else:  # dataset
-        has_data = any(key in config for key in ['train_x', 'test_x', 'folder'])
-        if not has_data:
-            errors.append("Missing data source: need 'train_x', 'test_x', or 'folder'")
-
-        # Validate task_type if present
-        if 'task_type' in config:
-            valid_task_types = ['regression', 'binary_classification', 'multiclass_classification', 'classification', 'binary', 'multiclass', 'clf', 'reg', 'auto']
-            if config['task_type'] not in valid_task_types:
-                errors.append(
-                    f"Invalid task_type: '{config['task_type']}'. "
-                    f"Valid values: {valid_task_types}"
-                )
-
-        # Validate signal_type if present
-        if 'signal_type' in config:
-            valid_signal_types = ['absorbance', 'reflectance', 'reflectance%', 'transmittance', 'transmittance%', 'auto']
-            if config['signal_type'] not in valid_signal_types:
-                errors.append(
-                    f"Invalid signal_type: '{config['signal_type']}'. "
-                    f"Valid values: {valid_signal_types}"
-                )
-
-    return errors
-
-def _check_file_paths(config: dict[str, Any], base_path: Path | None = None) -> list[str]:
-    """Check that referenced data files exist.
-
-    Args:
-        config: Dataset configuration dictionary.
-        base_path: Base path for resolving relative paths.
-
-    Returns:
-        List of warning messages for missing files.
-    """
-    warnings = []
-    file_keys = ['train_x', 'train_y', 'test_x', 'test_y', 'train_group', 'test_group']
-
-    for key in file_keys:
-        if key not in config:
-            continue
-
-        value = config[key]
-        paths = value if isinstance(value, list) else [value]
-
-        for file_path in paths:
-            if not isinstance(file_path, str):
-                continue
-
-            path = Path(file_path)
-            if not path.is_absolute() and base_path:
-                path = base_path / path
-
-            if not path.exists():
-                warnings.append(f"File not found for '{key}': {file_path}")
-
-    return warnings
+    errors = sorted(Draft7Validator(schema).iter_errors(config), key=lambda error: str(error.path))
+    return [f"At '{'.'.join(map(str, error.path)) or '(root)'}': {error.message}" for error in errors]
 
 def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
     """Build every component of a step as a run does before its first fit, and describe those that fail.
@@ -541,7 +324,7 @@ def validate_pipeline_config(
         config = {**config, "pipeline": config["steps"]}
 
     # Validate against schema
-    schema_errors = _validate_against_schema(config, PIPELINE_SCHEMA, 'pipeline')
+    schema_errors = _validate_against_schema(config, PIPELINE_SCHEMA)
     errors.extend(schema_errors)
 
     # Additional validations
@@ -566,39 +349,25 @@ def validate_dataset_config(
     config_source: str | dict[str, Any],
     check_files: bool = True
 ) -> tuple[bool, list[str], list[str]]:
-    """Validate a dataset configuration.
+    """Validate a dataset configuration with nirs4all-io, without reading its data.
 
     Args:
-        config_source: Path to config file, or config dictionary.
+        config_source: Path to a configuration file or a folder, or a configuration.
         check_files: If True, check that referenced data files exist.
 
     Returns:
         Tuple of (is_valid, errors, warnings).
     """
-    errors: list[str] = []
-    warnings: list[str] = []
-    base_path: Path | None = None
-
-    # Load config if path
-    if isinstance(config_source, str):
+    with catch_warnings(record=True) as notes:
+        simplefilter("always")
         try:
-            config, _ = _load_config_content(config_source)
-            base_path = Path(config_source).parent
-        except (FileNotFoundError, ValueError) as exc:
+            spec = describe(config_source).spec
+        except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
             return False, [str(exc)], []
-    else:
-        config = config_source
-
-    # Validate against schema
-    schema_errors = _validate_against_schema(config, DATASET_SCHEMA, 'dataset')
-    errors.extend(schema_errors)
-
-    # Check file paths
-    if check_files and len(errors) == 0:
-        file_warnings = _check_file_paths(config, base_path)
-        warnings.extend(file_warnings)
-
-    return len(errors) == 0, errors, warnings
+    warnings = [str(note.message) for note in notes]
+    if check_files:
+        warnings.extend(f"File not found: {path}" for path in referenced_files(spec) if not path.exists())
+    return True, [], warnings
 
 def validate_config_file(
     config_path: str,
@@ -627,23 +396,20 @@ def validate_config_file(
     if config_type is None:
         if 'pipeline' in config or 'steps' in config:
             config_type = 'pipeline'
-        elif any(k in config for k in ['train_x', 'test_x', 'folder']):
+        elif any(nio.canonical_keys(config).values()):
             config_type = 'dataset'
         else:
             return False, [
                 "Cannot determine configuration type.\n"
                 "Pipeline configs should have a 'pipeline' key.\n"
-                "Dataset configs should have 'train_x', 'test_x', or 'folder'."
+                "Dataset configs should have 'train_x', 'test_x', 'sources' or 'folder'."
             ], []
 
     # Validate based on type
     if config_type == 'pipeline':
         return validate_pipeline_config(config, check_class_paths=check_class_paths)
     else:
-        return validate_dataset_config(
-            config,
-            check_files=check_files
-        )
+        return validate_dataset_config(config_path, check_files=check_files)
 
 def get_validation_summary(
     is_valid: bool,

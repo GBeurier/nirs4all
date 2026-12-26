@@ -11,7 +11,6 @@ import pytest
 import yaml
 
 from nirs4all.config.validator import (
-    DATASET_SCHEMA,
     PIPELINE_SCHEMA,
     ConfigValidationError,
     get_validation_summary,
@@ -316,10 +315,11 @@ class TestValidateDatasetConfig:
 
         assert is_valid is True
 
-    def test_valid_folder_config(self):
+    def test_valid_folder_config(self, tmp_path):
         """Test that folder config is valid."""
+        (tmp_path / "Xcal.csv").touch()
         config = {
-            "folder": "path/to/data"
+            "folder": str(tmp_path)
         }
 
         is_valid, errors, warnings = validate_dataset_config(config, check_files=False)

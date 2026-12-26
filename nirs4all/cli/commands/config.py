@@ -47,14 +47,12 @@ def config_validate(args):
         sys.exit(1)
 
 def config_show_schema(args):
-    """Display the JSON schema for a configuration type."""
+    """Display the JSON schema of a pipeline configuration."""
     import json
 
-    from nirs4all.config.validator import DATASET_SCHEMA, PIPELINE_SCHEMA
+    from nirs4all.config.validator import PIPELINE_SCHEMA
 
-    schema = PIPELINE_SCHEMA if args.schema_type == 'pipeline' else DATASET_SCHEMA
-
-    print(json.dumps(schema, indent=2))
+    print(json.dumps(PIPELINE_SCHEMA, indent=2))
 
 def add_config_commands(subparsers):
     """Add config commands to CLI."""
@@ -111,7 +109,7 @@ def add_config_commands(subparsers):
     schema_parser.add_argument(
         'schema_type',
         type=str,
-        choices=['pipeline', 'dataset'],
+        choices=['pipeline'],
         help='Type of schema to display'
     )
     schema_parser.set_defaults(func=config_show_schema)
