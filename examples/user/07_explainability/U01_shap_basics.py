@@ -118,9 +118,10 @@ Run SHAP analysis with nirs4all.explain().
 
 # Simple SHAP configuration
 shap_params = {
-    'n_samples': 100,  # Size of the SHAP background
-    'sample_indices': list(range(8)),  # Rows to explain
+    'n_samples': 10,  # Size of the SHAP background. The time grows with it.
+    'sample_indices': [0, 1],  # Rows to explain
     'explainer_type': 'auto',  # Exact for an affine recipe, else sampled
+    'group_width': 100,  # This recipe has SNV, so it is sampled: one value for 100 columns
     'visualizations': ['spectral', 'waterfall'],
 }
 
@@ -147,24 +148,24 @@ holds whole groups.
 
 # Advanced SHAP configuration with per-visualization settings
 shap_params_advanced = {
-    'n_samples': 200,
-    'sample_indices': list(range(12)),
+    'n_samples': 10,
+    'sample_indices': [0, 1, 2],
     'explainer_type': 'auto',
-    'group_width': 10,  # This recipe has SNV, so it is sampled
+    'group_width': 50,
     'visualizations': ['spectral', 'waterfall', 'beeswarm'],
 
     # Different bin sizes for each visualization
     'bin_size': {
-        'spectral': 10,      # Fine-grained for spectral overview
-        'waterfall': 20,     # Coarser for waterfall (fewer bars)
-        'beeswarm': 20       # Medium for beeswarm
+        'spectral': 100,     # Fine-grained for spectral overview
+        'waterfall': 200,    # Coarser for waterfall (fewer bars)
+        'beeswarm': 200      # Medium for beeswarm
     },
 
     # Stride (overlap) for each visualization
     'bin_stride': {
-        'spectral': 5,       # 50% overlap
-        'waterfall': 20,     # Disjoint bins preserve additivity
-        'beeswarm': 20       # No overlap
+        'spectral': 50,      # 50% overlap
+        'waterfall': 200,    # Disjoint bins preserve additivity
+        'beeswarm': 200      # No overlap
     },
 
     # Aggregation method for each visualization

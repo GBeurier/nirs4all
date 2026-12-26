@@ -53,6 +53,10 @@ wavelengths hold nearly the same information, so with more than 20 columns it hi
 | `output` | the first | A target or a class, by its name or its number |
 | `feature_names` | those of the data | Names of the columns |
 
+A sampled method predicts rows x `n_samples` x groups x 20 times. With the default options, a row of 1000
+columns takes about 17 seconds. For a first look, explain a few rows, with a smaller `n_samples` and wider
+groups.
+
 The background is part of the question. To ask why test rows differ from the training rows, give
 both and name them:
 
