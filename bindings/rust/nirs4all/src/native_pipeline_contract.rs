@@ -21,7 +21,7 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
         "package",
     ];
     if record.as_object().is_none_or(|o| {
-        let more = ["results", "other_refits"];
+        let more = ["results", "other_refits", "charts"];
         let more = more.iter().filter(|key| dsl && o.contains_key(**key));
         o.len() != keys.len() + more.count() || keys.iter().any(|k| !o.contains_key(*k))
     }) || (!stack && !dsl && record["schema"] != "nirs4all.native-pipeline.v1")

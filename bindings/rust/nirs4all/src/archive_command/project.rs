@@ -2,6 +2,8 @@
 //! read or change a workspace. Nothing here fits a model.
 #[path = "workspace_change.rs"]
 mod change;
+#[path = "robustness_page.rs"]
+mod robustness_page;
 use super::*;
 use crate::generation::{count_recipe, expand_recipe_json};
 use crate::native_workspace::{self, CATALOG, SCHEMA};
@@ -13,7 +15,7 @@ use std::collections::BTreeSet;
 type Values = BTreeMap<String, OsString>;
 
 /// The name, the options and the purpose of each command.
-const COMMANDS: [(&str, &[&str], &str); 20] = [
+const COMMANDS: [(&str, &[&str], &str); 22] = [
     ("help", &["output"], "Show this text"),
     (
         "recipe-check",
@@ -24,6 +26,11 @@ const COMMANDS: [(&str, &[&str], &str); 20] = [
         "dataset-check",
         &["input", "output"],
         "Check a dataset file in JSON or YAML, or a folder, and show how it is read",
+    ),
+    (
+        "dataset-diff",
+        &["input", "other", "output"],
+        "Compare how two dataset files, or folders, are read",
     ),
     (
         "workspace-create",
@@ -62,9 +69,11 @@ const COMMANDS: [(&str, &[&str], &str); 20] = [
             "model",
             "partition",
             "fold",
+            "min-score",
+            "max-score",
             "output",
         ],
-        "List the stored predictions with their scores",
+        "List the stored predictions with their scores, or those with a score between two limits",
     ),
     (
         "workspace-statistics",
@@ -80,6 +89,11 @@ const COMMANDS: [(&str, &[&str], &str); 20] = [
         "workspace-record",
         &["workspace", "profile", "record-id", "output"],
         "Show one of these records",
+    ),
+    (
+        "robustness-report",
+        &["input", "workspace", "record-id", "format", "output"],
+        "Write a robustness report as a page: markdown, html, or json for its rows",
     ),
     (
         "workspace-recipes",
@@ -180,6 +194,18 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
         "help" => return emit_bytes(values, help().as_bytes()),
         "recipe-check" => check_recipe(Path::new(required(values, "input")?))?,
         "dataset-check" => check_dataset(Path::new(required(values, "input")?))?,
+        "dataset-diff" => {
+            let read = |name| check_dataset(Path::new(required(values, name)?));
+            let mut differences = Vec::new();
+            differ(
+                String::new(),
+                &read("input")?["dataset"],
+                &read("other")?["dataset"],
+                &mut differences,
+            );
+            json!({"same": differences.is_empty(), "differences": differences})
+        }
+        "robustness-report" => return robustness_report(values),
         "workspace-create" => {
             let root = Path::new(required(values, "workspace")?);
             if root.join(CATALOG).exists() {
@@ -316,6 +342,56 @@ fn check_dataset(path: &Path) -> Result<Value> {
         }
     }
     Ok(json!({"dataset": spec, "missing_files": missing, "unknown_keys": unknown}))
+}
+
+/// Add each place where two JSON documents differ. A missing entry is null.
+fn differ(place: String, old: &Value, new: &Value, found: &mut Vec<Value>) {
+    match (old, new) {
+        _ if old == new => {}
+        (Value::Object(first), Value::Object(second)) => {
+            let added = second.keys().filter(|key| !first.contains_key(*key));
+            for key in first.keys().chain(added) {
+                let dot = if place.is_empty() { "" } else { "." };
+                differ(format!("{place}{dot}{key}"), &old[key], &new[key], found);
+            }
+        }
+        (Value::Array(first), Value::Array(second)) if first.len() == second.len() => {
+            for (index, (old, new)) in first.iter().zip(second).enumerate() {
+                differ(format!("{place}[{index}]"), old, new, found);
+            }
+        }
+        _ => found.push(json!({"key": place, "input": old, "other": new})),
+    }
+}
+
+/// A report of a file, or of a workspace, as a page.
+fn robustness_report(values: &Values) -> Result<()> {
+    let report = match text(values, "record-id")? {
+        Some(id) => {
+            let workspace = Workspace::open(Path::new(required(values, "workspace")?))?;
+            let records = workspace.entries("records");
+            let mut records = records.filter(|record| record["record_id"] == id);
+            // Each language keeps its reports under its own profile.
+            let record = records.find(|record| {
+                let profile = record["profile"].as_str();
+                profile.is_some_and(|profile| profile.contains("robustness"))
+            });
+            let profile = &record.ok_or_else(|| {
+                format!("the workspace has no robustness report {id}: see workspace-records")
+            })?["profile"];
+            let read = json!({"name": "read_record", "profile": profile, "record_id": id});
+            let record = workspace.read(read)?;
+            serde_json::from_str(record["payload_json"].as_str().unwrap_or_default())?
+        }
+        None => document(Path::new(required(values, "input")?))?,
+    };
+    let rows = robustness_page::rows(&report)?;
+    match text(values, "format")?.unwrap_or("markdown") {
+        "markdown" => emit_bytes(values, robustness_page::markdown(&report, &rows).as_bytes()),
+        "html" => emit_bytes(values, robustness_page::html(&report, &rows).as_bytes()),
+        "json" => emit_json(values, &json!({"rows": rows})),
+        other => Err(format!("--format is markdown, html or json, not {other}").into()),
+    }
 }
 
 fn call(root: &Path, revision: Option<i64>, operation: Value) -> Result<Value> {
@@ -514,9 +590,26 @@ impl<'a> Workspace<'a> {
             "model_name": text(values, "model")?, "partition": text(values, "partition")?,
             "fold_id": text(values, "fold")?,
         });
+        let limit = |name: &str| -> Result<Option<f64>> {
+            let limit = text(values, name)?.map(str::parse).transpose();
+            Ok(limit.map_err(|_| format!("--{name} must be a number"))?)
+        };
+        let (low, high) = (limit("min-score")?, limit("max-score")?);
+        // The score of the rows that were predicted, with the metric that selected the model.
+        let kept = |row: &Value| {
+            if low.is_none() && high.is_none() {
+                return true;
+            }
+            let partition = row["partition"].as_str().unwrap_or_default();
+            let score = row[format!("{partition}_score")].as_f64();
+            score.is_some_and(|score| {
+                low.is_none_or(|low| score >= low) && high.is_none_or(|high| score <= high)
+            })
+        };
         let experiments = self.experiments(values, filters)?.into_iter();
         let rows = experiments
-            .flat_map(|(id, _, rows)| rows.into_iter().map(move |row| with_run(&id, row)));
+            .flat_map(|(id, _, rows)| rows.into_iter().map(move |row| with_run(&id, row)))
+            .filter(kept);
         Ok(rows.collect())
     }
 
@@ -640,6 +733,99 @@ mod tests {
     }
 
     #[test]
+    fn two_dataset_files_are_compared() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str| folder.path().join(name);
+        std::fs::write(place("X.csv"), "1100;1200\n1;2\n3;4\n").unwrap();
+        std::fs::write(place("a.yaml"), "train_x: X.csv\nname: a\n").unwrap();
+        let other = "train_x: X.csv\nname: a\ntrain_x_params: {delimiter: ';'}\n";
+        std::fs::write(place("b.yaml"), other).unwrap();
+        let compare = |other: &str| {
+            let given = [("input", &*place("a.yaml")), ("other", &*place(other))];
+            run("dataset-diff", &given).unwrap()
+        };
+        assert_eq!(compare("a.yaml"), json!({"same": true, "differences": []}));
+        let found = compare("b.yaml");
+        assert_eq!(found["same"], false);
+        let differences = found["differences"].as_array().unwrap();
+        assert_eq!(differences.len(), 1, "{found}");
+        let key = differences[0]["key"].as_str().unwrap();
+        assert!(key.starts_with("sources[0].params"), "{found}");
+        assert_eq!(differences[0]["input"], Value::Null);
+    }
+
+    /// Two scenarios with a slice each, two coverages and a name that HTML must escape.
+    fn robustness() -> Value {
+        let part = |rmse: f64, rows: usize| {
+            json!({
+                "metrics": [{"target": "a<b", "n_samples": rows, "metrics": {"rmse": rmse}}],
+                "conformal": {"guarantee": "active", "results": [
+                    {"coverage": 0.8, "unit_coverage": 0.75, "columns": [0],
+                        "row_metrics": {"mean_width": 1.5}},
+                    {"coverage": 0.9, "unit_coverage": 1.0, "columns": [0]},
+                ]},
+            })
+        };
+        let case = |id: Option<&str>, rmse: f64| {
+            let mut case = part(rmse, 4);
+            case["scenario"] = id.map_or(Value::Null, |id| json!({"id": id}));
+            case["slices"] = json!([part(rmse / 2.0, 1)]);
+            case["slices"][0]["slice"] = json!({"site": "north|1"});
+            case["trained_samples"] = 0.into();
+            case
+        };
+        json!({
+            "schema": "nirs4all.robustness.report.v1", "mode": "clean_frozen",
+            "slice_by": ["site"], "reference": case(None, 0.25),
+            "scenarios": [case(Some("spectral_offset:0.5"), 0.123456789)],
+        })
+    }
+
+    #[test]
+    fn a_robustness_report_is_a_page() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str| folder.path().join(name);
+        std::fs::write(place("report.json"), robustness().to_string()).unwrap();
+        let page = |format: &str| {
+            let output = place(format);
+            let mut args = ["robustness-report", "--format", format]
+                .map(OsString::from)
+                .to_vec();
+            args.extend(["--input".into(), place("report.json").into()]);
+            args.extend(["--output".into(), output.clone().into()]);
+            execute_archive_command(args).map_err(|error| error.to_string())?;
+            std::fs::read_to_string(output).map_err(|error| error.to_string())
+        };
+        let rows: Value = serde_json::from_str(&page("json").unwrap()).unwrap();
+        let rows = &rows["rows"];
+        assert_eq!(rows.as_array().unwrap().len(), 8);
+        assert_eq!(
+            rows[6],
+            json!({"scenario": "spectral_offset:0.5", "site": "north|1", "target": "a<b",
+                "n_samples": 1, "rmse": 0.0617283945, "coverage": 0.8,
+                "observed_coverage": 0.75, "mean_width": 1.5, "guarantee": "active"})
+        );
+        assert_eq!(rows[1]["mean_width"], Value::Null);
+        let text = page("markdown").unwrap();
+        let line =
+            "| spectral_offset:0.5 | north\\|1 | a<b | 1 | 0.06173 | 0.8 | 0.75 | 1.5 | active |";
+        assert!(text.contains(line), "{text}");
+        let head =
+            "| scenario | site | target | n_samples | rmse | coverage | observed_coverage | \
+                    mean_width | guarantee |\n| --- | --- | --- | ---: | ---: |";
+        assert!(text.contains(head), "{text}");
+        let html = page("html").unwrap();
+        assert_eq!(html.matches("<tr>").count(), 9);
+        assert!(
+            html.contains("<td>a&lt;b</td><td class=\"number\">1</td>"),
+            "{html}"
+        );
+        assert!(page("pdf").unwrap_err().contains("markdown, html or json"));
+        std::fs::write(place("report.json"), "{}").unwrap();
+        assert!(page("other").unwrap_err().contains("no robustness report"));
+    }
+
+    #[test]
     fn the_commands_read_the_runs_of_a_workspace() {
         if !crate::methods::test_runtime::available() {
             return;
@@ -711,6 +897,26 @@ mod tests {
         assert_eq!(shown.as_array().unwrap().len(), rows.len());
         assert_eq!(shown[0]["scores"], rows[0]["scores"]);
         assert!(shown[0].get("y_pred").is_none());
+
+        let scores = Vec::from_iter(rows.iter().filter_map(|row| row["val_score"].as_f64()));
+        let limit = scores[0];
+        for (option, count) in [
+            (
+                "min-score",
+                scores.iter().filter(|score| **score >= limit).count(),
+            ),
+            (
+                "max-score",
+                scores.iter().filter(|score| **score <= limit).count(),
+            ),
+        ] {
+            let given = [("partition", "val"), (option, &limit.to_string())];
+            let shown = run("workspace-predictions", &given).unwrap();
+            assert_eq!(shown.as_array().unwrap().len(), count);
+            assert!((1..rows.len()).contains(&count), "{option}: {count}");
+        }
+        let error = run("workspace-predictions", &[("min-score", "low")]).unwrap_err();
+        assert!(error.contains("--min-score must be a number"), "{error}");
 
         let records = run("workspace-records", &[("profile", "test.note.v1")]).unwrap();
         assert_eq!(records[0]["record_id"], "one");

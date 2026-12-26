@@ -94,7 +94,11 @@ pub(super) fn in_scope(scope: &str, fold: &str, refit_context: bool) -> Result<b
     Ok(match scope {
         "refit" => fold == "final",
         "average" => fold == "avg",
-        "cv" => !["final", "avg", "w_avg"].contains(&fold) && !refit_context,
+        // `fold0.inner.fold1` is a fold inside the first one, for the inputs of a stack.
+        "cv" => {
+            let outer = !["final", "avg", "w_avg"].contains(&fold) && !fold.contains(".inner.");
+            outer && !refit_context
+        }
         "all" => true,
         _ => return Err(format!("unknown scope `{scope}`")),
     })

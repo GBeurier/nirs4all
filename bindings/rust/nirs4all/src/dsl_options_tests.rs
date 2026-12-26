@@ -29,7 +29,7 @@ fn the_results_name_the_charts_of_a_recipe() {
     }
     for (step, words) in [
         ("fold_farm", "the metadata column `farm`"),
-        ("spectra_dist", "there is no chart of this name"),
+        ("chart_4d", "there is no chart of this name"),
     ] {
         let error = run_with(json!([step, model]), &data, json!({"charts": true})).unwrap_err();
         assert!(error.contains(words), "{error}");

@@ -328,7 +328,7 @@ impl<'a> Classes<'a> {
 
 /// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
 /// of a generator is no branch.
-fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
+pub(crate) fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
     let group = metadata.get("dsl_branch_selector");
     let group = group.and_then(|selector| selector["metadata"].as_object());
     let group = group.filter(|columns| columns.len() == 1);

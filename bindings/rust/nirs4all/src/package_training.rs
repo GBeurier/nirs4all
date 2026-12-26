@@ -62,6 +62,9 @@ pub(crate) fn execute_ranked_training(
     store
         .bind_rows(&provider.run_relations())
         .map_err(|error| error.to_string())?;
+    if let Some(shown) = &provider.shown {
+        store.show(shown);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     controllers
         .register(Box::new(MethodsPlsController::new(runtime.clone())))

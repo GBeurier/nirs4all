@@ -6,7 +6,7 @@ use kuva::plot::legend::{LegendEntry, LegendShape};
 use kuva::plot::{ColorMap, Heatmap};
 use kuva::render::layout::{ComputedLayout, Layout, TickFormat};
 use kuva::render::plots::Plot;
-use kuva::render::render::{render_multiple, Primitive, Scene, TextAnchor};
+use kuva::render::render::{render_multiple, PathData, Primitive, Scene, TextAnchor};
 
 use super::*;
 
@@ -25,8 +25,23 @@ fn scene(chart: &Chart) -> Result<Scene> {
     if chart.schema != CHART_SCHEMA || chart.panels.is_empty() || chart.columns == 0 {
         return Err(format!("expected a {CHART_SCHEMA} chart with panels"));
     }
-    let size = match chart.panels.len() {
-        1 => (820.0, 480.0),
+    let boxes = chart.panels[0]
+        .series
+        .iter()
+        .find_map(|series| match &series.marks {
+            Marks::Boxes { x, y, .. } => Some((x, y)),
+            _ => None,
+        });
+    let size = match (chart.panels.len(), boxes) {
+        (_, Some((x, y))) => {
+            let length = |values: &[f64]| {
+                let ends = range(values.iter().copied()).unwrap_or_default();
+                ends.1 - ends.0 + 1.0
+            };
+            let width = length(x) * BOX.0 + 40.0;
+            (width.max(820.0), length(y) * BOX.1 + 60.0)
+        }
+        (1, None) => (820.0, 480.0),
         _ => (520.0, 380.0),
     };
     let (columns, top) = (chart.columns, 34.0);
@@ -42,12 +57,90 @@ fn scene(chart: &Chart) -> Result<Scene> {
             title: None,
             extra_attrs: None,
         });
-        whole
-            .elements
-            .extend(draw_panel(panel, &chart.legend, size));
+        whole.elements.extend(match boxes {
+            Some(_) => draw_boxes(panel, &chart.legend, size),
+            None => draw_panel(panel, &chart.legend, size),
+        });
         whole.add(Primitive::GroupEnd);
     }
     Ok(whole)
+}
+
+/// The width and the height of a box.
+const BOX: (f64, f64) = (250.0, 58.0);
+
+/// Boxes in lines from the top, their links, and the legend under them.
+fn draw_boxes(panel: &Panel, legend: &[(String, String)], size: (f64, f64)) -> Vec<Primitive> {
+    let mut elements = Vec::new();
+    for series in &panel.series {
+        let Marks::Boxes { x, y, texts, links } = &series.marks else {
+            continue;
+        };
+        let centre = |at: usize| (size.0 / 2.0 + x[at] * BOX.0, 10.0 + (y[at] + 0.5) * BOX.1);
+        for [from, to] in links {
+            let ((x1, y1), (x2, y2)) = (centre(*from), centre(*to));
+            elements.push(Primitive::Line {
+                x1,
+                y1: y1 + BOX.1 / 2.0,
+                x2,
+                y2: y2 - BOX.1 / 2.0,
+                stroke: "#6b7280".into(),
+                stroke_width: 1.5,
+                stroke_dasharray: None,
+            });
+        }
+        for (at, lines) in texts.iter().enumerate() {
+            let (x, y) = centre(at);
+            let kind = match &series.color {
+                Color::Categories(kinds) => kinds.get(at),
+                _ => None,
+            };
+            let known = legend.iter().find(|known| Some(&known.0) == kind);
+            elements.push(Primitive::Rect {
+                x: x - BOX.0 / 2.0,
+                y: y - BOX.1 / 2.0,
+                width: BOX.0,
+                height: BOX.1,
+                fill: known.map_or("#e5e7eb", |known| known.1.as_str()).into(),
+                stroke: Some("#374151".into()),
+                stroke_width: Some(1.0),
+                opacity: None,
+            });
+            let first = y + 4.0 - 8.0 * (lines.len() as f64 - 1.0);
+            for (line, content) in lines.iter().enumerate() {
+                // A letter has about 7 units.
+                let content = match content.char_indices().nth(36) {
+                    Some((end, _)) => format!("{}...", &content[..end]),
+                    None => content.clone(),
+                };
+                let size = if line == 0 { 13 } else { 11 };
+                elements.push(text(
+                    x,
+                    first + 16.0 * line as f64,
+                    &content,
+                    size,
+                    "#111111",
+                ));
+            }
+        }
+    }
+    let width = 110.0;
+    let first = (size.0 - width * (legend.len() as f64 - 1.0)) / 2.0;
+    for (at, (name, color)) in legend.iter().enumerate() {
+        let (x, y) = (first + width * at as f64, size.1 - 14.0);
+        elements.push(Primitive::Rect {
+            x: x - 52.0,
+            y: y - 10.0,
+            width: 12.0,
+            height: 12.0,
+            fill: color.as_str().into(),
+            stroke: None,
+            stroke_width: None,
+            opacity: None,
+        });
+        elements.push(text(x, y, name, 11, "#111111"));
+    }
+    elements
 }
 
 fn text(x: f64, y: f64, content: &str, size: u32, color: &str) -> Primitive {
@@ -87,7 +180,11 @@ fn limits(axis: &Axis, values: Vec<f64>, pad: f64) -> (f64, f64) {
 fn extent(series: &Series) -> (Vec<f64>, Vec<f64>) {
     match &series.marks {
         Marks::Lines { x, y, .. } => (x.clone(), y.iter().flatten().flatten().copied().collect()),
-        Marks::Points { x, y } => (x.clone(), y.clone()),
+        Marks::Points { x, y } | Marks::Boxes { x, y, .. } => (x.clone(), y.clone()),
+        Marks::Band { x, low, high } => {
+            let ends = low.iter().chain(high).flatten().copied();
+            (x.clone(), ends.collect())
+        }
         Marks::Bars {
             x,
             width,
@@ -290,6 +387,32 @@ fn draw_marks(
                 elements.push(rect((left, low), (right, high), &fill(row), opacity));
             }
         }
+        Marks::Band { x: at, low, high } => {
+            let points: Vec<_> = at.iter().zip(low.iter().zip(high)).collect();
+            for run in points.split(|(_, (low, high))| low.is_none() || high.is_none()) {
+                let side = |high: bool| {
+                    run.iter().filter_map(move |(at, (low, top))| {
+                        let value = if high { **top } else { **low };
+                        Some((x(**at), y(value?)))
+                    })
+                };
+                let ends = side(true).chain(side(false).rev());
+                let path = ends
+                    .map(|(x, y)| format!("{x:.2},{y:.2}"))
+                    .collect::<Vec<_>>();
+                if !path.is_empty() {
+                    elements.push(Primitive::Path(Box::new(PathData {
+                        d: format!("M{}Z", path.join("L")),
+                        fill: Some(fill(0).into()),
+                        stroke: "none".into(),
+                        stroke_width: 0.0,
+                        opacity: Some(0.2),
+                        stroke_dasharray: None,
+                    })));
+                }
+            }
+        }
+        Marks::Boxes { .. } => {}
         Marks::Cells { texts } => {
             let cells = texts.iter().enumerate();
             let cells = cells.flat_map(|(row, line)| line.iter().map(move |cell| (row, cell)));

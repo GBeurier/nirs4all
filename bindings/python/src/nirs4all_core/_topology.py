@@ -45,6 +45,7 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "validation_diagnostics",
     "robustness",
     "robustness_report",
+    "robustness_rows",
     "pipeline_robustness",
     "change_spectra",
     "calibrate_predictions",
