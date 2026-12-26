@@ -51,31 +51,17 @@ impl<'a> Features<'a> {
         for source in sources {
             columns.push(SourceColumns {
                 name: name(source),
-                columns: width(source)?,
+                columns: io::source_width(source)?,
                 axis: axis(source),
             });
             schemas.push(io::public_source_schema(&record, &name(source))?);
         }
         Ok(Self {
-            dataset: Cow::Owned(join(&record)?),
+            dataset: Cow::Owned(io::join_sources(&record)?),
             source_id: JOINED.into(),
             columns,
             schemas,
         })
-    }
-}
-
-/// The number of columns of a source with one row of numbers for each sample.
-fn width(source: &Value) -> Result<usize, String> {
-    let shape = source["array"]["shape"].as_array();
-    match shape.map(Vec::as_slice) {
-        Some([_, columns]) if source["source_kind"] != "ragged_series" => {
-            Ok(columns.as_u64().unwrap_or_default() as usize)
-        }
-        _ => Err(format!(
-            "the source {} has no fixed row of numbers for each sample; name the source to read with `source_id`, or use a multimodal pipeline",
-            source["name"]
-        )),
     }
 }
 
@@ -85,56 +71,6 @@ fn axis(source: &Value) -> Option<Arc<(String, Vec<f64>)>> {
     let coordinates = source["axis_coordinates"][axis].as_array()?;
     let coordinates = coordinates.iter().map(Value::as_f64);
     Some(Arc::new((unit.into(), coordinates.collect::<Option<_>>()?)))
-}
-
-/// The columns of every source as they are, for the join of IO.
-pub(crate) fn unchanged_projection(source: &Value) -> Result<Value, String> {
-    let width = width(source)?;
-    let names = match &source["feature_names"] {
-        Value::Null => json!((0..width).map(|i| format!("x{i}")).collect::<Vec<_>>()),
-        names => names.clone(),
-    };
-    Ok(json!({
-        "source_id": source["name"], "sample_ids": source["sample_ids"],
-        "array": source["array"], "feature_names": names, "presence_encoded": false,
-    }))
-}
-
-fn join(record: &Value) -> Result<Value, String> {
-    let raw = &record["dataset"];
-    let sources = raw["sources"]
-        .as_array()
-        .ok_or("the dataset has no source")?;
-    let mut projections = Vec::with_capacity(sources.len());
-    for source in sources {
-        let present = source["presence_mask"]["values"].as_array();
-        let absent = present
-            .into_iter()
-            .flatten()
-            .zip(raw["sample_ids"].as_array().into_iter().flatten());
-        let absent = absent.filter(|(present, _)| **present != true);
-        let absent = absent.filter_map(|(_, id)| id.as_str()).collect::<Vec<_>>();
-        if !absent.is_empty() {
-            let shown = absent
-                .iter()
-                .take(10)
-                .copied()
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(format!(
-                "the source {} has no row for {} sample(s): {shown}; leave these samples or this source out, or use a multimodal pipeline",
-                source["name"],
-                absent.len()
-            ));
-        }
-        let mut projection = unchanged_projection(source)?;
-        let dtype = projection["array"]["dtype"].as_str().unwrap_or_default();
-        if dtype.contains("int") {
-            projection["array"]["dtype"] = json!("float64");
-        }
-        projections.push(projection);
-    }
-    Ok(io::projected_matrix_dataset(record, &projections)?.0)
 }
 
 /// New rows for a stored model.
@@ -169,7 +105,7 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
                     "the model reads the source {name}, and the dataset has none with this name"
                 )
             })?;
-            let (columns, expected) = (width(source)?, &schema["shape"][1]);
+            let (columns, expected) = (io::source_width(source)?, &schema["shape"][1]);
             if json!(columns) != *expected {
                 return Err(format!(
                     "the source {name} has {columns} columns; the model was trained on {expected}"
@@ -205,7 +141,7 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
             }
         }
     }
-    let joined = join(&record)?;
+    let joined = io::join_sources(&record)?;
     let raw = &joined["dataset"];
     let read = |value: &Value| value.clone();
     Ok(NewRows {

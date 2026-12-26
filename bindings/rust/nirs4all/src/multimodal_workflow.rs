@@ -69,7 +69,7 @@ fn projections(
                     "Identity encoder requires a complete dense source and reject policy".into(),
                 );
             }
-            projected.push(crate::pipeline_workflow::dsl_sources::unchanged_projection(
+            projected.push(nirs4all_io_core::public_dataset::unchanged_projection(
                 source,
             )?);
         } else if policy.encoder == "ragged_summary" {
