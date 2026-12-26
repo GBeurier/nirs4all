@@ -179,15 +179,16 @@ mod facet_methods {
             {
                 return Err(FacetRefusal::MissingTrust);
             }
-            &package.effective_plan
+            // The replay checks the controllers of a predictor.
+            None
         } else if let Some(package) = root.refit_package() {
-            &package.outcome.effective_plan
+            Some(&package.outcome.effective_plan)
         } else if let Some(package) = root.initial_refit_package() {
-            &package.effective_plan
+            Some(&package.effective_plan)
         } else {
             return Err(unsupported_payload("native PREDICT root"));
         };
-        for node in plan.node_plans.values() {
+        for node in plan.into_iter().flat_map(|plan| plan.node_plans.values()) {
             if !native.contains(&node.controller_id) {
                 return Err(unsupported_payload(format!(
                     "native controller {}",

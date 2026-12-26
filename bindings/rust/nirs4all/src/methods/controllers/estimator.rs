@@ -1618,7 +1618,15 @@ impl MethodsEstimatorController {
             .map_err(|_| lock_poisoned("hydrated N4ME"))?
             .remove(&handle.handle)
             .ok_or_else(|| missing("N4ME bytes hydrated by this controller registration"))?;
-        method.import(context, &bytes)
+        method.import(context, &bytes).map_err(|error| {
+            let library = &artifact.artifact.plugin_version;
+            match library {
+                Some(library) => DagMlError::RuntimeValidation(format!(
+                    "the model of step `{node_id}`, written with {library}, does not load: {error}"
+                )),
+                None => error,
+            }
+        })
     }
 
     fn result(

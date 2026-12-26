@@ -9,6 +9,9 @@ use crate::methods::host::{
 };
 use dag_ml_core::runtime::NumericMatrix;
 
+#[path = "recipe_archive_tests.rs"]
+mod archive;
+
 const LINE: &str = "toy:lib.Line";
 const CENTER: &str = "toy:lib.Center";
 
@@ -17,6 +20,8 @@ const CENTER: &str = "toy:lib.Center";
 /// mean, `lib.Halves` splits in two, `lib.Broken` refuses.
 struct Toy {
     language: &'static str,
+    /// Version of `toy-lib`; 3 does not read an older state.
+    version: &'static str,
     models: Mutex<BTreeMap<u64, Vec<f64>>>,
     calls: Mutex<Vec<Value>>,
 }
@@ -24,6 +29,7 @@ struct Toy {
 fn toy(language: &'static str) -> Arc<Toy> {
     Arc::new(Toy {
         language,
+        version: "1.4.0",
         models: Mutex::default(),
         calls: Mutex::default(),
     })
@@ -160,8 +166,11 @@ impl Host for Toy {
         let mut answer = HostAnswer::default();
         match call.action {
             HostAction::Describe => {
-                answer.operator = operator(call.operator)
-                    .map(|value| serde_json::from_value::<HostOperator>(value).unwrap());
+                let library = Some(format!("toy-lib {}", self.version));
+                answer.operator = operator(call.operator).map(|value| HostOperator {
+                    library,
+                    ..serde_json::from_value(value).unwrap()
+                });
             }
             HostAction::Fit => return self.fit(call),
             HostAction::Split => {
@@ -176,6 +185,12 @@ impl Host for Toy {
             HostAction::Export => {
                 let model = &self.models.lock().unwrap()[&call.handle.unwrap()];
                 answer.state = model.iter().flat_map(|v| v.to_le_bytes()).collect();
+            }
+            HostAction::Load if self.version.starts_with('3') => {
+                return Err(HostError {
+                    message: "this library cannot read the state".into(),
+                    refused: false,
+                })
             }
             HostAction::Load => {
                 let values = call.state.unwrap().chunks_exact(8);
