@@ -7,6 +7,8 @@ mod dsl_aggregation;
 mod dsl_cut_target;
 #[path = "dsl_fold_file.rs"]
 mod dsl_fold_file;
+#[path = "dsl_groups.rs"]
+mod dsl_groups;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
@@ -16,6 +18,10 @@ pub(crate) mod dsl_repetitions;
 pub(crate) mod dsl_search;
 #[path = "dsl_sources.rs"]
 pub(crate) mod dsl_sources;
+#[path = "dsl_task.rs"]
+mod dsl_task;
+#[path = "dsl_unplaced_rows.rs"]
+pub(crate) mod dsl_unplaced_rows;
 #[path = "dsl_transfer.rs"]
 mod dsl_transfer;
 #[cfg(not(target_arch = "wasm32"))]
@@ -233,8 +239,17 @@ fn split_rows(
     }
     let seed = request.campaign.root_seed.unwrap_or_default();
     if let Some(split) = &mut request.campaign.split_invocation {
-        let method = split.params.get("method_id").and_then(Value::as_str);
-        if method.is_some_and(|id| id.contains(':')) {
+        let hosted = |id: Option<&Value>| {
+            let id = id.and_then(Value::as_str);
+            id.is_some_and(|id| id.contains(':'))
+        };
+        let steps = split.params.get_mut(dag_ml_core::SPLIT_STEPS_PARAM);
+        for step in steps.and_then(Value::as_array_mut).into_iter().flatten() {
+            if hosted(step["params"].get("method_id")) {
+                step["params"][crate::methods::host::HOST_SEED_PARAM] = seed.into();
+            }
+        }
+        if hosted(split.params.get("method_id")) {
             let params = &mut split.params;
             params.insert(crate::methods::host::HOST_SEED_PARAM.into(), seed.into());
         }

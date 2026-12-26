@@ -4,17 +4,19 @@
 use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    compile_training_request_with, joins_models, ControllerId, DagMlError, DslHostNeeds,
+    compile_training_request_with, joins_models, CellText, DagMlError, DslHostNeeds,
     DslOperatorBinding, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
-    DslTuningRangeKind, GraphSpec, NodeKind, PortKind, SampleAugmentation, SampleId,
+    DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask, SampleAugmentation, SampleId,
     SampleRelation, SplitFoldIndices, TrainingDataFacts, TrainingRecipeRefusal,
     TrainingTargetFacts, TrainingTask, DSL_SURVIVORS_METADATA_KEY,
+    DSL_TRAINING_RECIPE_METADATA_KEY, SPLIT_STEPS_PARAM,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use super::dsl_aggregation::Aggregate;
 use super::dsl_cut_target::{cut_targets, CUT};
+use super::dsl_unplaced_rows::{has, unmeasured_rows, unplaced_rows};
 use super::dsl_repetitions::{applied_step, one_row_per_sample, REPETITIONS};
 use super::dsl_sources::Features;
 use std::borrow::Cow;
@@ -34,10 +36,11 @@ const FIT_INPUTS: &str = "fit_inputs";
 const COLUMN_INPUTS: [&str; 3] = ["sample_weight", "groups", "external_parameter"];
 const ALLOW_TRAINING_ROWS: &str = "allow_training_rows_in_artifact";
 /// Parameters of a step that Core writes.
-const RESERVED: [&str; 4] = [
+const RESERVED: [&str; 5] = [
     host::HOST_SEED_PARAM,
     "unsafe_flags",
     "native_target_index",
+    crate::methods::NEAREST_CLASS,
     crate::methods_contracts::METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
 ];
 
@@ -66,39 +69,60 @@ struct Catalog {
     task: TrainingTask,
     /// A classifier learns from the class probabilities of others.
     stacks_classes: bool,
+    /// A regressor predicts one of two classes.
+    nearest_class: bool,
 }
 
 impl Catalog {
-    fn live(
+    /// The methods of Methods and those of the hosts that the recipe names.
+    fn manifest(
         library: &Path,
-        needs: &DslHostNeeds,
-        task: TrainingTask,
         hosted: BTreeMap<String, N4mManifestMethod>,
-    ) -> Result<Self, String> {
+    ) -> Result<N4mManifest, String> {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
             .map_err(|e| e.to_string())?;
         let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
         let mut manifest = N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
+        manifest.methods.extend(hosted.into_values());
+        Ok(manifest)
+    }
+
+    /// The controllers of the methods, which each have the role of the task.
+    fn controllers(
+        manifest: &mut N4mManifest,
+        task: TrainingTask,
+    ) -> Result<Vec<ControllerManifest>, String> {
         // A network learns numbers or classes: the task says which.
         let learns = [N4mRole::Regressor, N4mRole::Classifier];
         let other = learns[usize::from(task == TrainingTask::Regression)];
-        for mut method in hosted.into_values() {
-            if learns.iter().all(|role| method.roles.contains(role)) {
+        for method in &mut manifest.methods {
+            let hosted = method.kind.as_deref() == Some(host::HOST_METHOD_KIND);
+            if hosted && learns.iter().all(|role| method.roles.contains(role)) {
                 method.roles.retain(|role| *role != other);
             }
-            manifest.methods.push(method);
         }
         let mut specs = manifest
             .host_controller_specs()
             .map_err(|e| e.to_string())?;
         specs.extend(manifest.tag_controller_specs());
         specs.extend(manifest.target_controller_spec());
+        let specs = specs.iter().map(|spec| spec.derive());
         let mut controllers = specs
-            .iter()
-            .map(|spec| spec.derive())
             .collect::<dag_ml_core::Result<_>>()
             .map_err(|e| e.to_string())?;
         crate::methods::admit_target_steps(&mut controllers);
+        Ok(controllers)
+    }
+
+    fn live(
+        mut manifest: N4mManifest,
+        needs: &DslHostNeeds,
+        RecipeTask {
+            task,
+            nearest_class,
+        }: RecipeTask,
+    ) -> Result<Self, String> {
+        let mut controllers = Self::controllers(&mut manifest, task)?;
         crate::methods::admit_prediction_join(&mut controllers).map_err(|e| e.to_string())?;
         // A model that learns from the predictions of others: residuals, or a stack.
         let classes = task == TrainingTask::Classification;
@@ -112,6 +136,7 @@ impl Catalog {
             controllers,
             task,
             stacks_classes: needs.stacks && classes,
+            nearest_class,
         })
     }
 
@@ -163,12 +188,17 @@ impl Catalog {
             .find(|role| match kind {
                 NodeKind::Tag => role.as_str() == "sample_filter",
                 NodeKind::YTransform => method.transforms_targets(),
+                NodeKind::Augmentation => method.augments(),
                 kind => role.node_kind().as_ref() == Some(kind),
             })
             .map(|role| role.as_str())
             .ok_or_else(|| match kind {
                 NodeKind::YTransform => format!(
                     "{method_id} cannot be used in `y_processing`: it has no inverse, so predictions could not come back to the original unit of the target"
+                ),
+                NodeKind::Tag | NodeKind::Exclude => format!(
+                    "`{method_id}` does not mark rows, so it cannot be a `{}` step: write a filter, such as `n4m:filters.x_outlier`",
+                    if *kind == NodeKind::Tag { "tag" } else { "exclude" }
                 ),
                 kind => format!("{method_id} cannot be used as a {kind:?} step"),
             })
@@ -181,6 +211,8 @@ struct Operators<'a> {
     target_names: &'a [String],
     /// The one target that the models predict, when the recipe names it.
     predicted: Option<String>,
+    /// The numbers of the two classes that a regressor chooses from.
+    classes: Vec<f64>,
     /// Every operator of every generated pipeline. The recipe type checks
     /// parameters, retained rows, fit inputs and operands.
     seen: NativePipelineRecipe,
@@ -194,6 +226,7 @@ impl<'a> Operators<'a> {
             catalog,
             target_names,
             predicted,
+            classes: Vec::new(),
             seen: NativePipelineRecipe {
                 steps: Vec::new(),
                 candidates: Vec::new(),
@@ -251,12 +284,37 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             Ok::<_, String>(method.inputs.get("x").is_none_or(|need| need != "none"))
         };
+        let before_split = params.remove(SPLIT_STEPS_PARAM);
+        let before_split = match operator.kind == NodeKind::Split && reads_spectra()? {
+            true => before_split,
+            false => None,
+        };
         if operator.split_after_steps && reads_spectra()? {
             return Err(format!(
-                "`{method_id}` chooses the folds from the raw spectra, and steps come before it: \
-                 write `split` first"
+                "`{method_id}` chooses the folds from the spectra, and the steps before it are no \
+                 single chain of transforms: write `split` before the branches, merges and models"
             )
             .into());
+        }
+        for step in before_split
+            .iter()
+            .flat_map(|steps| steps.as_array())
+            .flatten()
+        {
+            let id = step["params"]["method_id"].as_str().unwrap_or_default();
+            if self
+                .catalog
+                .method(id)?
+                .inputs
+                .get("y")
+                .is_some_and(|need| need == "required")
+            {
+                return Err(format!(
+                    "`{method_id}` chooses the folds from the spectra, and `{id}` before it learns \
+                     from the target of all the rows: write `split` before it"
+                )
+                .into());
+            }
         }
         if operator.kind == NodeKind::YTransform {
             if self.catalog.task == TrainingTask::Classification {
@@ -295,7 +353,9 @@ impl<'a> Operators<'a> {
             role: role.into(),
             fit_inputs: take(params, FIT_INPUTS)?.unwrap_or_default(),
             allow_training_rows_in_artifact: take(params, ALLOW_TRAINING_ROWS)?.unwrap_or_default(),
-            augmentation_policy: operator.augmentation_policy.cloned(),
+            augmentation_policy: (operator.augmentation_policy)
+                .filter(|_| role == "augmenter")
+                .cloned(),
             params: std::mem::take(params),
         };
         step.params.remove("method_id");
@@ -311,6 +371,8 @@ impl<'a> Operators<'a> {
         if !searched {
             host::admit_operator(method_id, role, params)?;
         }
+
+        params.extend(before_split.map(|steps| (SPLIT_STEPS_PARAM.into(), steps)));
         if operator.kind == NodeKind::Model && self.target_names.len() > 1 {
             if let Some(name) = &self.predicted {
                 let index = self.target_names.iter().position(|other| other == name);
@@ -318,6 +380,9 @@ impl<'a> Operators<'a> {
                     .entry("native_target_index".into())
                     .or_insert(json!(index));
             }
+        }
+        if role == "regressor" && self.catalog.nearest_class {
+            params.insert(crate::methods::NEAREST_CLASS.into(), json!(self.classes));
         }
         self.seen.steps.push(step);
         Ok(())
@@ -469,9 +534,9 @@ fn check_augmentations(
             }
             Some(column) if column != "y" => {
                 let rows = &facts.relations.records;
-                let text = |row: &SampleRelation| row.metadata.get(column)?.as_str().map(drop);
+                let text = |row: &SampleRelation| row.metadata.get(column)?.cell_text();
                 if rows.iter().any(|row| text(row).is_none()) {
-                    return Err(refused(&format!("`balance: {column}` needs this metadata column, with one text for each row")).into());
+                    return Err(refused(&format!("`balance: {column}` needs this metadata column, with one value for each row")).into());
                 }
             }
             _ => {}
@@ -668,27 +733,59 @@ fn fit_dsl_fields(
     if let Some(transfer) = &transfer {
         warnings.extend(transfer.warnings.clone());
     }
-    let tuning = input.pipeline.tuning.as_ref();
-    let dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
+    let fold_file = super::dsl_fold_file::fold_file(needs.split.as_ref())?;
+    let listed = match &fold_file {
+        Some(folds) => super::dsl_fold_file::named_folds(folds, &given["dataset"], None)?,
+        None => input.folds.clone().unwrap_or_default(),
+    };
+    if let Some(warning) = super::dsl_groups::separated_groups(&given, &listed, &groups) {
+        groups_to_metadata(given.to_mut());
+        warnings.push(warning);
+    }
+    let tuning = input.pipeline.tuning.as_ref();
+    let mut dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
     if cfg!(target_arch = "wasm32") && needs.searches {
         return Err(RunError::unsupported(
             "the browser engine does not search yet; use Node.js, or `tuneBrowser` \
              for one PLS",
         ));
     }
+    let manifest = Catalog::manifest(library, hosted)?;
     if groups.is_empty() {
         let split = needs.split.as_ref();
-        warnings.extend(leave_unread_groups(&mut given, split, &hosted, library)?);
+        warnings.extend(leave_unread_groups(&mut given, split, &manifest)?);
+    }
+    let cut = needs.target.as_ref().filter(|(_, by)| by["class"] == CUT);
+    let mut chosen = RecipeTask {
+        task: TrainingTask::Regression,
+        nearest_class: false,
+    };
+    if super::dsl_task::is_undeclared(&given) {
+        let controllers = Catalog::controllers(&mut manifest.clone(), chosen.task)?;
+        chosen = super::dsl_task::decide(
+            given.to_mut(),
+            &input.pipeline,
+            &manifest,
+            &controllers,
+            cut.is_some(),
+            &mut warnings,
+        )?;
+    }
+    let mut as_written = None;
+    let learns_classes = given["dataset"]["task_type"] == "classification";
+    if learns_classes && cut.is_none() && super::dsl_cut_target::take_units(&mut dsl) {
+        let left = Deserialize::deserialize(&dsl).map_err(|e| e.to_string())?;
+        as_written = Some(std::mem::replace(&mut input.pipeline.dsl, left));
+        warnings.push("`y_processing` changes the unit of a target, and the classes of this target have none: the run leaves the step out".into());
     }
     let mut applied_steps = Vec::new();
-    if let Some((step, operator)) = needs.target.as_ref().filter(|(_, by)| by["class"] == CUT) {
+    if let Some((step, operator)) = cut {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
             .map_err(|e| e.to_string())?;
         cut_targets(given.to_mut(), &operator["params"]["edges"])?;
         applied_steps.push(step.clone());
     }
-    let fold_file = super::dsl_fold_file::fold_file(needs.split.as_ref())?;
     applied_steps.extend(needs.split.iter().filter(|_| fold_file.is_some()).cloned());
     if input.search_checkpoint.is_some() && tuning.is_none() {
         return Err(
@@ -709,6 +806,10 @@ fn fit_dsl_fields(
         None => (&*given, source_id),
     };
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
+    // A fold validates the rows that a splitter puts in it.
+    let splits = has(&dsl, "split") || has(&dsl, "split_invocation");
+    let mut unplaced = unplaced_rows(dataset, &input.pipeline, &dsl);
+    unplaced.training.extend(unmeasured_rows(dataset, splits));
     let features = Features::of(dataset, read)?;
     if !features.columns.is_empty() && needs.reads_target_source {
         return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());
@@ -723,10 +824,11 @@ fn fit_dsl_fields(
     )?;
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
-    let task = match dataset.task_type.as_str() {
+    chosen.task = match dataset.task_type.as_str() {
         "classification" => TrainingTask::Classification,
         _ => TrainingTask::Regression,
     };
+    let task = chosen.task;
     let open = |operands| {
         let provider = DatasetPackageMethodsProvider::for_operation(
             &dataset,
@@ -735,10 +837,11 @@ fn fit_dsl_fields(
             true,
             operands,
         )?;
+        let provider = provider.without_rows(&dataset, &unplaced.training)?;
         let from_file = fold_file.as_ref().map(|folds| {
             let trained = provider.relations().records.iter();
             let trained = trained.map(|row| row.sample_id.as_str()).collect();
-            super::dsl_fold_file::named_folds(folds, &features.dataset["dataset"], &trained)
+            super::dsl_fold_file::named_folds(folds, &features.dataset["dataset"], Some(&trained))
         });
         let from_file = from_file.transpose()?;
         if from_file.is_some() && input.folds.is_some() {
@@ -746,21 +849,24 @@ fn fit_dsl_fields(
         }
         let provider = provider
             .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
-            .with_test_rows()?
+            .with_test_rows(&unplaced.test)?
             .with_sources(&features.columns);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
-    let catalog = Catalog::live(library, &needs, task, hosted)?;
+    let catalog = Catalog::live(manifest, &needs, chosen)?;
     let compile = |operators: &mut Operators<'_>,
                    provider: &DatasetPackageMethodsProvider,
                    facts: &_,
                    targets: &[String]| {
+        if let (true, [target]) = (chosen.nearest_class, targets) {
+            operators.classes = provider.class_numbers(target);
+        }
         let mut data = data_facts(facts, task, targets)?;
         data.joined_sources.clone_from(&joined);
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
-        if let (true, Some(target)) = (catalog.stacks_classes, targets.first()) {
+        if let (true, [target]) = (catalog.stacks_classes, targets) {
             data.sample_classes = provider.classes(target)?;
         }
         compile_training_request_with(
@@ -801,15 +907,33 @@ fn fit_dsl_fields(
             .clone()
             .map_or_else(|| names.clone(), |name| vec![name]);
         (provider, facts) = open(operands)?;
-        let mut operators = Operators::new(&catalog, &names, predicted.clone());
+        operators = Operators::new(&catalog, &names, predicted.clone());
         request = compile(&mut operators, &provider, &facts, &targets)?;
     }
     if keep.is_some() {
         provider = with_learned_rows(provider, &mut facts, Ok(request), library)?;
-        let mut operators = Operators::new(&catalog, &names, predicted);
+        operators = Operators::new(&catalog, &names, predicted);
         request = compile(&mut operators, &provider, &facts, &targets)?;
     }
-    check_terminal_role(&request, task)?;
+    check_terminal_role(&request, chosen)?;
+    let gives_probabilities = |step: &NativePipelineStep| {
+        let method = catalog.method(&step.method_id);
+        step.role == "classifier"
+            && method.is_ok_and(|method| method.capabilities.contains("predict_proba"))
+    };
+    if names.len() > 1
+        && operators.named_target()?.is_none()
+        && operators.seen.steps.iter().any(gives_probabilities)
+    {
+        warnings.push("No class probabilities are kept for a target of several columns, which have no common classes: the results have the classes, and no metric of probabilities".into());
+    }
+    if let Some(as_written) = as_written {
+        // The run keeps the recipe as written, which a new training needs.
+        input.pipeline.dsl = as_written;
+        let recipe = input.pipeline.signed_value().map_err(|e| e.to_string())?;
+        let metadata = &mut request.campaign.metadata;
+        metadata.insert(DSL_TRAINING_RECIPE_METADATA_KEY.into(), recipe);
+    }
     warnings.extend(check_augmentations(&request.graph, &catalog, &facts)?);
     check_probabilities(&request, &catalog)?;
     // A recipe without one of these steps keeps its request and its fingerprint.
@@ -918,7 +1042,11 @@ fn fit_dsl_fields(
         let folds = training.effective_plan.fold_set.as_ref();
         warnings.extend(units.notices(folds, tested.map(|row| &row.sample_id)));
     }
-    if !warnings.is_empty() {
+    if !warnings.is_empty() || !unplaced.test.is_empty() {
+        for (id, reason) in unplaced.test {
+            let id = SampleId::new(id).map_err(|e| e.to_string())?;
+            training.test_rows_without_prediction.insert(id, reason);
+        }
         training.warnings.extend(warnings);
         training.warnings.sort();
         training.outcome_fingerprint = training.compute_fingerprint().map_err(|e| e.to_string())?;
@@ -1003,23 +1131,20 @@ fn groups_to_metadata(record: &mut Value) {
 fn leave_unread_groups(
     record: &mut Cow<'_, Value>,
     split: Option<&Value>,
-    hosted: &BTreeMap<String, N4mManifestMethod>,
-    library: &Path,
+    manifest: &N4mManifest,
 ) -> Result<Option<String>, String> {
     let groups = record["dataset"]["groups"]["values"].as_array();
     let (Some(groups), Some(split)) = (groups, split) else {
         return Ok(None);
     };
     let groups = groups.iter().map(Value::to_string).collect::<BTreeSet<_>>();
-    let _runtime =
-        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    let native = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
-    let native = N4mManifest::from_json(&native).map_err(|e| e.to_string())?;
-    let native = native.methods.iter();
-    let native = native.map(|method| (format!("n4m:{}", method.method_id), method));
-    let hosted = hosted.iter().map(|(name, method)| (name.clone(), method));
+    let methods = manifest.methods.iter().map(|method| {
+        let hosted = method.kind.as_deref() == Some(host::HOST_METHOD_KIND);
+        let owner = if hosted { "" } else { "n4m:" };
+        (format!("{owner}{}", method.method_id), method)
+    });
     let split = split.to_string();
-    let used = native.chain(hosted).filter(|(name, method)| {
+    let used = methods.filter(|(name, method)| {
         method.roles.contains(&N4mRole::Splitter) && split.contains(&json!(name).to_string())
     });
     let used = used.collect::<Vec<_>>();
@@ -1055,12 +1180,11 @@ fn check_probabilities(request: &TrainingRequest, catalog: &Catalog) -> Result<(
 }
 
 /// Every generated pipeline ends in a model of the dataset's task.
-fn check_terminal_role(request: &TrainingRequest, task: TrainingTask) -> Result<(), String> {
-    let expected = ControllerId::new(match task {
-        TrainingTask::Classification => "controller:n4m.classifier",
-        TrainingTask::Regression => "controller:n4m.regressor",
-    })
-    .map_err(|e| e.to_string())?;
+fn check_terminal_role(request: &TrainingRequest, chosen: RecipeTask) -> Result<(), String> {
+    let (expected, other) = match chosen.task {
+        TrainingTask::Classification => ("controller:n4m.classifier", "controller:n4m.regressor"),
+        TrainingTask::Regression => ("controller:n4m.regressor", "controller:n4m.classifier"),
+    };
     // The models that a merge joins end the pipeline together, before it.
     let nodes = request.graph.nodes.iter();
     let joins = nodes.filter(|node| joins_models(node));
@@ -1070,36 +1194,33 @@ fn check_terminal_role(request: &TrainingRequest, task: TrainingTask) -> Result<
         .filter(|edge| !joins.contains(&edge.target.node_id))
         .map(|edge| &edge.source.node_id)
         .collect::<BTreeSet<_>>();
-    let manifest = request
-        .controller_manifests
-        .iter()
-        .find(|manifest| manifest.controller_id == expected)
-        .ok_or("the Methods catalog has no model for this task")?;
     for node in &request.graph.nodes {
-        let declared = |reference: &str| {
-            manifest
-                .operator_selectors
-                .iter()
-                .any(|selector| selector.refs.contains(reference))
+        let reference = node.operator.as_ref().and_then(Value::as_str);
+        let runs = |controller: &str| {
+            let mut manifests = request.controller_manifests.iter();
+            let manifest = manifests.find(|one| one.controller_id.as_str() == controller);
+            let selectors = manifest.map(|manifest| &manifest.operator_selectors);
+            let mut selectors = selectors.into_iter().flatten();
+            reference.is_some_and(|name| selectors.any(|one| one.refs.contains(name)))
         };
         // A residual model ends in the fusion of two regressors.
-        if !read.contains(&node.id)
+        let ends = !read.contains(&node.id)
             && !joins.contains(&node.id)
-            && !node.metadata.contains_key("residual_fusion_for")
-            && !node
-                .operator
-                .as_ref()
-                .and_then(Value::as_str)
-                .is_some_and(declared)
-        {
-            return Err(format!(
-                "`{}` ends a pipeline, but it is not a model for the {} task of the dataset",
-                node.id,
-                match task {
-                    TrainingTask::Classification => "classification",
-                    TrainingTask::Regression => "regression",
-                }
-            ));
+            && !node.metadata.contains_key("residual_fusion_for");
+        let fits = runs(expected) || chosen.nearest_class && runs(other);
+        if ends && !fits {
+            let name = reference.unwrap_or(node.id.as_str());
+            let (learns, task) = match chosen.task {
+                TrainingTask::Classification => ("numbers", "classification"),
+                TrainingTask::Regression => ("classes", "regression"),
+            };
+            return Err(match runs(other) {
+                true => format!(
+                    "`{name}` learns {learns}, and the dataset declares a {task}: change the model, \
+                     or declare no `task_type` and the model decides"
+                ),
+                false => format!("the pipeline ends with `{name}`, which is not a model: write a model step after it"),
+            });
         }
     }
     Ok(())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -17,7 +18,9 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
     A class or an object of the package `n4m` becomes its `n4m:` name with the parameters
     that differ from the defaults. `reference` names each other class, object and function;
     it gets `role="transformer"` for a model that the recipe uses to transform the spectra.
-    A step that is an object of `n4m` with `predict` is a model, also when it can transform.
+    A step that is an operator with `predict` is a model, also when it can transform: the name
+    of a class does not say it. It is a transformer in `preprocessing`, and as a choice beside
+    one that cannot predict.
     An operator with a method `recipe_steps` stands for several steps, and writes them itself.
     """
     if isinstance(value, Mapping):
@@ -32,10 +35,12 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
                 written[key] = write_recipe(item, reference, _steps=_steps and key in _STEP_LISTS, _transforms=key in _TRANSFORMS)
         return written
     if isinstance(value, (list, tuple)):
-        items = []
-        for old in _expanded(value) if _steps else value:
+        items, steps = [], _expanded(value) if _steps else value
+        if _steps:
+            _warn_of_two_models(steps)
+        for old in steps:
             item = write_recipe(old, reference, _steps=_steps, _transforms=_transforms)
-            key = "split" if _is_splitter(old) else "model" if _steps and _is_n4m(old) and hasattr(old, "predict") else None
+            key = "split" if _is_splitter(old) else "model" if _steps and _is_model(old) else None
             items.append({key: item} if key else item)
         return items
     if isinstance(value, str) and value.startswith("n4m."):
@@ -46,6 +51,8 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         return value
     if _is_n4m(value):
         return n4m_reference(value)
+    if hasattr(value, "test_fold") and _is_splitter(value) and not isinstance(value, type):  # `PredefinedSplit` holds its folds.
+        return {"folds": [{"train": train.tolist(), "val": held_out.tolist()} for train, held_out in value.split()]}
     return reference(value, role="transformer") if _transforms and _is_both(value) else reference(value)
 
 
@@ -60,6 +67,22 @@ def _is_both(operator: Any) -> bool:
     return hasattr(operator, "transform") and hasattr(operator, "predict")
 
 
+def _warn_of_two_models(steps: list[Any]) -> None:
+    """Say that `RFE()` or `KMeans()` before a model is a second model, and not a step of the first one."""
+    for index, step in enumerate(steps):
+        last = step.steps[-1][1] if type(step).__name__ == "Pipeline" and hasattr(step, "steps") else step
+        kinds = {base.__name__ for base in type(last).__mro__}
+        later = [other for item in steps[index + 1:] for other in (item["_or_"] if isinstance(item, Mapping) and isinstance(item.get("_or_"), list) else [item])]
+        if _is_model(step) and kinds & {"ClusterMixin", "SelectorMixin"} and any("model" in other if isinstance(other, Mapping) else hasattr(other, "predict") for other in later):
+            name = type(step).__name__
+            warnings.warn(
+                f"{name} has `predict`, so it runs as a model of its own. The next model gets the data without this step. To prepare the "
+                f"data of the next model, write {{'preprocessing': {name}(...)}}. To compare two models, write {{'model': {name}(...)}}.",
+                UserWarning, stacklevel=2,
+            )
+            return
+
+
 def _writer(step: Any) -> Any:
     """The operator of a step that stands for several steps, or None."""
     operator = step.get("model", step.get("residual")) if isinstance(step, Mapping) else step
@@ -72,9 +95,6 @@ def _expanded(value: Any) -> list[Any]:
     for step in value:
         if (operator := _writer(step)) is not None:
             steps = operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
-        elif steps and isinstance(steps[-1], Mapping) and "merge" in steps[-1] and hasattr(step, "fit") and hasattr(step, "predict"):
-            # The name of a class does not say that it is a model, and a merge can ask for one.
-            steps = [*steps, {"model": step}]
         else:
             steps = [*steps, step]
     return steps
@@ -103,7 +123,9 @@ def _search(options: Any) -> Any:
 
 
 def _ranges(values: Any) -> Any:
-    """A tuple of two numbers is a range, and JSON has lists only."""
+    """A tuple of two numbers is a range, and JSON has lists only. A dictionary with other keys than names is one value."""
+    if isinstance(values, Mapping) and not all(isinstance(key, str) for key in values):
+        return {"dict": [[key, item] for key, item in values.items()]}
     if isinstance(values, Mapping):
         return {key: _ranges(item) for key, item in values.items()}
     if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
@@ -113,6 +135,10 @@ def _ranges(values: Any) -> Any:
 
 def _is_n4m(value: Any) -> bool:
     return (value if isinstance(value, type) else type(value)).__module__.startswith("n4m.")
+
+
+def _is_model(operator: Any) -> bool:
+    return hasattr(operator, "predict") and (_is_n4m(operator) or hasattr(operator, "fit"))
 
 
 def _is_splitter(operator: Any) -> bool:

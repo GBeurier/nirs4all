@@ -29,6 +29,9 @@ use dag_ml_data_provider_crate::DagMlDataProvider;
 use nirs4all_io_core::materialize::PayloadBlock;
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
 
+/// How many rows without a prediction a warning names.
+const UNPLACED_ROWS_SHOWN: usize = 5;
+
 /// The training and validation row positions of each fold.
 type FoldPositions = Vec<(Vec<i64>, Vec<i64>)>;
 
@@ -187,6 +190,8 @@ pub struct DatasetPackageMethodsProvider {
     warnings: Vec<String>,
     source_id: String,
     pub(crate) declares_folds: bool,
+    /// The training rows that take no part in the run.
+    left_out: BTreeSet<SampleId>,
     /// The folds that the request lists by sample ID.
     listed_folds: Vec<FoldAssignment>,
     target_masks: Option<BTreeMap<String, Vec<bool>>>,
@@ -514,6 +519,7 @@ impl DatasetPackageMethodsProvider {
             warnings,
             source_id: source_id.to_string(),
             declares_folds: !package.folds.is_empty(),
+            left_out: BTreeSet::new(),
             listed_folds: Vec::new(),
             target_masks,
             other_masks,
@@ -526,8 +532,12 @@ impl DatasetPackageMethodsProvider {
 
     /// Let the models of the folds and the final model predict the `test` rows, for
     /// their scores only: no fit and no selection reads them. A row with a hidden
-    /// target is predicted and takes no part in the score of this target.
-    pub(crate) fn with_test_rows(mut self) -> Result<Self, String> {
+    /// target is predicted and takes no part in the score of this target. The rows of
+    /// `unplaced`, each with its reason, have no prediction.
+    pub(crate) fn with_test_rows(
+        mut self,
+        unplaced: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
         let tagged = |tag: &str| tag == "partition:test";
         let mut rows = self.dataset_rows.clone();
         rows.records
@@ -536,6 +546,22 @@ impl DatasetPackageMethodsProvider {
             let mask = self.other_masks.get(row.sample_id.as_str());
             mask.is_some_and(|mask| mask.contains(&false))
         };
+        let all = rows.records.len();
+        rows.records
+            .retain(|row| !unplaced.contains_key(row.sample_id.as_str()));
+        if !unplaced.is_empty() {
+            let shown = unplaced.iter().take(UNPLACED_ROWS_SHOWN);
+            let mut shown = Vec::from_iter(shown.map(|(id, why)| format!("{id} ({why})")));
+            if unplaced.len() > shown.len() {
+                shown.push(format!("and {} more", unplaced.len() - shown.len()));
+            }
+            self.warnings.push(format!(
+                "{} of {all} test rows have no prediction and are left out of the test scores: {}",
+                unplaced.len(),
+                shown.join(", ")
+            ));
+            self.warnings.sort();
+        }
         if rows.records.is_empty() {
             return Ok(self);
         }
@@ -593,6 +619,79 @@ impl DatasetPackageMethodsProvider {
         self
     }
 
+    /// Leave training rows out of the run, each with its reason. The folds that the dataset
+    /// declares keep their other rows.
+    pub(crate) fn without_rows(
+        mut self,
+        package: &DatasetPackage,
+        reasons: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let reason = |row: &SampleRelation| reasons.get(row.sample_id.as_str());
+        let rows = &mut self.relations.records;
+        let declared = rows.len();
+        let named = rows.iter().map(|row| (&row.observation_id, &row.sample_id));
+        let named = named.collect::<BTreeMap<_, _>>();
+        let mut folds = Vec::new();
+        for (index, fold) in package.fold_provenance.iter().enumerate() {
+            let ids = |rows: &[String]| {
+                let row = |id: &String| named.iter().find(|(row, _)| row.as_str() == id);
+                let found = rows.iter().filter_map(row).map(|(_, sample)| *sample);
+                let kept = found.filter(|sample| !reasons.contains_key(sample.as_str()));
+                kept.cloned().collect::<Vec<_>>()
+            };
+            folds.push(FoldAssignment {
+                fold_id: FoldId::new(format!("fold:declared:{index}"))
+                    .map_err(|e| e.to_string())?,
+                train_sample_ids: ids(&fold.train_observation_ids),
+                validation_sample_ids: ids(&fold.validation_observation_ids),
+                metadata: BTreeMap::new(),
+            });
+        }
+        let mut counts = BTreeMap::<&str, usize>::new();
+        for row in rows.iter() {
+            if let Some(reason) = reason(row) {
+                *counts.entry(reason).or_default() += 1;
+                self.left_out.insert(row.sample_id.clone());
+            }
+        }
+        if self.left_out.is_empty() {
+            return Ok(self);
+        }
+        let counts = counts.iter().map(|(why, count)| format!("{count} {why}"));
+        let counts = counts.collect::<Vec<_>>().join(", ");
+        rows.retain(|row| !self.left_out.contains(&row.sample_id));
+        if let Some(masks) = &mut self.target_masks {
+            masks.retain(|id, _| !reasons.contains_key(id));
+        }
+        if rows.is_empty() {
+            return Err(format!(
+                "no training row can take part in the run: {counts}"
+            ));
+        }
+        self.warnings.push(format!(
+            "{} of {declared} training rows take no part in the run: {counts}",
+            self.left_out.len()
+        ));
+        self.warnings.sort();
+        self.listed_folds = folds;
+        self.relations_changed()?;
+        Ok(self)
+    }
+
+    /// Write the training rows that are left in the identity of the data.
+    fn relations_changed(&mut self) -> Result<(), String> {
+        let fingerprint = self.relations.fingerprint().map_err(|e| e.to_string())?;
+        self.external_envelope.relation_fingerprint = Some(fingerprint);
+        self.external_envelope.coordinator_relations = Some(self.relations.clone());
+        let checked = self.external_envelope.validate();
+        checked.map_err(|e| e.to_string())
+    }
+
+    /// Whether the folds of the dataset are in `listed_folds`, without the rows left out.
+    pub(crate) fn renames_folds(&self) -> bool {
+        !self.left_out.is_empty()
+    }
+
     /// Train on the folds that the request lists, each in the form of a DAG-ML
     /// `FoldAssignment`. A row may be validated several times or never. A row that
     /// no fold names leaves the training cohort.
@@ -609,7 +708,10 @@ impl DatasetPackageMethodsProvider {
             return Err("`folds` lists no folds".into());
         }
         let mut named = BTreeSet::new();
-        for fold in &set.folds {
+        for fold in &mut set.folds {
+            let kept = |id: &SampleId| !self.left_out.contains(id);
+            fold.train_sample_ids.retain(kept);
+            fold.validation_sample_ids.retain(kept);
             named.extend(fold.train_sample_ids.iter().cloned());
             named.extend(fold.validation_sample_ids.iter().cloned());
         }
@@ -657,11 +759,7 @@ impl DatasetPackageMethodsProvider {
     pub(crate) fn keep_rows(&mut self, kept: &BTreeSet<SampleId>) -> Result<(), String> {
         let records = &mut self.relations.records;
         records.retain(|row| kept.contains(&row.sample_id));
-        let fingerprint = self.relations.fingerprint().map_err(|e| e.to_string())?;
-        self.external_envelope.relation_fingerprint = Some(fingerprint);
-        self.external_envelope.coordinator_relations = Some(self.relations.clone());
-        let checked = self.external_envelope.validate();
-        checked.map_err(|e| e.to_string())
+        self.relations_changed()
     }
 
     /// The listed folds as row positions in `order` (relation order by default),
@@ -732,6 +830,12 @@ impl DatasetPackageMethodsProvider {
                 names.iter().take(trained).cloned().collect()
             })
             .collect()
+    }
+
+    /// The numbers of the classes of the training rows.
+    pub(crate) fn class_numbers(&self, target: &str) -> Vec<f64> {
+        let classes = self.operands.classes.get(target);
+        classes.cloned().unwrap_or_default()
     }
 
     /// The class of each training sample, by its name or else by its number.

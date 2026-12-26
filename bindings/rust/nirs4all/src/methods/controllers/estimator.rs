@@ -37,6 +37,8 @@ mod failed_rows;
 mod group_split;
 #[path = "hosted.rs"]
 mod hosted;
+#[path = "nearest_class.rs"]
+mod nearest_class;
 #[path = "projection.rs"]
 mod projection;
 #[path = "row_branch.rs"]
@@ -57,6 +59,8 @@ pub(crate) use balance::interval_between;
 use group_split::GroupRows;
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
 use hosted::{Fitted, HostNode};
+use nearest_class::NearestClass;
+pub(crate) use nearest_class::NEAREST_CLASS;
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
 use row_branch::{RowBranch, RowLabels, RowUse};
@@ -98,9 +102,9 @@ use dag_ml_core::runtime::{
 };
 use dag_ml_core::{
     ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, LineageId,
-    Phase, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
+    OtherOperator, Phase, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionTargetBlock, Result, RunId, SampleAugmentation, SampleId, VariantId,
-    COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM,
+    COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
 };
 
 /// Reserved node parameter carrying explicit, lineage-recorded unsafe opt-ins.
@@ -165,6 +169,19 @@ fn operator_clock<T>(call: impl FnOnce() -> T) -> T {
     let elapsed = dag_ml_core::runtime::duration_ns(started.elapsed());
     OPERATOR_NS.with(|clock| clock.set(clock.get().saturating_add(elapsed)));
     value
+}
+
+/// The name of the record of a task. An identifier holds 128 bytes, so a longer name, as in
+/// the inner folds of inner folds, is its digest.
+fn lineage_id(task: &NodeTask) -> Result<LineageId> {
+    let variant = task.variant_id.as_ref().map_or("base", |id| id.as_str());
+    let fold = task.fold_id.as_ref().map_or("full", |id| id.as_str());
+    let (node, phase) = (&task.node_plan.node_id, task.phase.as_str());
+    let name = format!("lineage:n4m:{node}:{phase}:{variant}:{fold}");
+    if name.len() <= 128 {
+        return LineageId::new(name);
+    }
+    LineageId::new(format!("lineage:n4m:{:x}", Sha256::digest(name)))
 }
 
 fn native_error(operation: &str, error: n4m::Error) -> DagMlError {
@@ -384,6 +401,7 @@ pub fn register_host_feature_store(
         row_labels: OnceLock::new(),
         node_sources: graph.map(NodeSources::of).unwrap_or_default(),
         borrowed_fits: Mutex::default(),
+        left_out: Mutex::default(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
         registry.register(Box::new(MethodsEstimatorController {
@@ -752,6 +770,8 @@ struct SharedState {
     augmentations: Vec<SampleAugmentation>,
     /// Fits of each branch that had no row of their own, for the warnings.
     borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// The fits whose `predict_proba` gives no probabilities, by class of the model.
+    left_out: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
 
 struct MethodsRunLease {
@@ -793,6 +813,7 @@ struct NodeMethod {
     params: Vec<(String, ParamValue)>,
     allow_training_rows: bool,
     target_index: Option<usize>,
+    nearest_class: Option<NearestClass>,
     declared: FitDeclarations,
     /// The other filters of an `exclude` step, and how their marks are joined.
     combined: Vec<NodeMethod>,
@@ -909,6 +930,7 @@ impl NodeMethod {
                 || name == METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM
                 || name == METHODS_ESTIMATOR_FIT_INPUTS_PARAM
                 || name == "native_target_index"
+                || name == NEAREST_CLASS
                 || hosted
             {
                 continue;
@@ -940,6 +962,7 @@ impl NodeMethod {
             params: typed,
             allow_training_rows,
             target_index,
+            nearest_class: NearestClass::of(params)?,
             declared,
             combined,
             combined_mode: combined_mode.unwrap_or_default(),
@@ -994,10 +1017,13 @@ impl NodeMethod {
         context: &Context,
         data: &NumericView,
         layout: &Layout,
-        task: &NodeTask,
+        scope: projection::Scope<'_>,
     ) -> Result<Fitted> {
         let projected = self.target_rows(data)?;
-        let data = projected.as_ref();
+        let numbers = self
+            .nearest_class
+            .map(|classes| classes.numbers(&projected));
+        let data = numbers.as_ref().unwrap_or(&projected);
         if data.y.is_none() && self.supervised() {
             return Err(DagMlError::RuntimeValidation(format!(
                 "native method `{}` requires targets under its parameters, but the fit rows carry none",
@@ -1034,17 +1060,10 @@ impl NodeMethod {
             return host.fit(layout.host_rows(&self.info, &self.declared, data, None)?);
         }
         let mut estimator = self.estimator(context)?;
-        layout.invoke(
-            &self.info,
-            &self.declared,
-            data,
-            task.into(),
-            None,
-            |inputs| {
-                operator_clock(|| estimator.fit(context, inputs))
-                    .map_err(|error| operator_error("fit", error))
-            },
-        )?;
+        layout.invoke(&self.info, &self.declared, data, scope, None, |inputs| {
+            operator_clock(|| estimator.fit(context, inputs))
+                .map_err(|error| operator_error("fit", error))
+        })?;
         Ok(Fitted::Native(estimator))
     }
 
@@ -1176,12 +1195,23 @@ fn positional_value(
     })
 }
 
+/// Whether each row is a distribution over the classes.
+fn is_distribution(classes: &[i64], values: &NumericMatrix) -> bool {
+    let sums_to_one = |row: &[f64]| (row.iter().sum::<f64>() - 1.0).abs() <= 1e-6;
+    values.cols == classes.len()
+        && values
+            .values
+            .iter()
+            .all(|value| (0.0..=1.0 + 1e-6).contains(value))
+        && values.values.chunks(values.cols).all(sums_to_one)
+}
+
 /// Class ids of a single integral target column. Class ids cross the ABI
 /// unchanged, so a fitted N4ME state predicts the dataset's own labels.
 pub(crate) fn class_labels(data: &NumericView, method_id: &str) -> Result<Vec<i64>> {
     let invalid = || {
         DagMlError::RuntimeValidation(format!(
-            "native Methods method `{method_id}` requires one target column of integral class ids"
+            "`{method_id}` learns whole class numbers of one target: with several targets, name the one to learn in `fit_inputs`, as {{\"y\": {{\"target\": \"<name>\"}}}}, or use a classifier of several targets"
         ))
     };
     let y = data
@@ -1324,6 +1354,8 @@ struct StepAugmenter {
     together: bool,
     /// The step of an operator of a host, and its parameters.
     host: Option<(HostTask, BTreeMap<String, serde_json::Value>)>,
+    /// A transformer, whose copies are the transformed rows.
+    transformer: Option<NodeMethod>,
 }
 
 impl StepAugmenter {
@@ -1346,6 +1378,22 @@ impl StepAugmenter {
             .method(method_id)
             .map_err(|error| invalid(format!("names an unknown method: {error}")))?
             .under(params);
+        if info.kind.as_deref() == Some("estimator") && info.roles.contains(&N4mRole::Transformer) {
+            let mut params = params.clone();
+            params.remove(SAMPLE_AUGMENTATION_PARAM);
+            let node = &task.node_plan.node_id;
+            let role = N4mRole::Transformer;
+            let method = NodeMethod::from_params(&params, node, role, catalog, false)?;
+            return Ok(Self {
+                declared: FitDeclarations::parse(&info, &params)?,
+                info,
+                typed: Vec::new(),
+                mixes: false,
+                together: false,
+                host: None,
+                transformer: Some(method),
+            });
+        }
         let kinds = [Some("procedure"), Some(HOST_METHOD_KIND)];
         if !kinds.contains(&info.kind.as_deref()) || !info.roles.contains(&N4mRole::Augmenter) {
             return Err(invalid(format!(
@@ -1363,6 +1411,7 @@ impl StepAugmenter {
                 // Core does not know if it reads the other rows.
                 together: true,
                 host: Some((HostTask::of(task, N4mRole::Augmenter), params)),
+                transformer: None,
             });
         }
         // A target-mixing augmenter (Mixup) mixes `y` too: only appended
@@ -1417,18 +1466,28 @@ impl StepAugmenter {
             mixes,
             together,
             host: None,
+            transformer: None,
         })
     }
 
-    /// The copies that an operator of a host makes of `rows`: it learns from the first
-    /// `originals` rows of the fit.
-    fn run_host(
+    /// The copies that a transformer, or an operator of a host, makes of `rows`: it learns from
+    /// the first `originals` rows of the fit.
+    fn transformed(
         &self,
         seed: u64,
         features: &FeatureSet,
         rows: &NumericView,
         originals: usize,
+        task: &NodeTask,
     ) -> Result<Option<NumericMatrix>> {
+        if let Some(method) = &self.transformer {
+            let context = Context::new().map_err(|error| native_error("context_create", error))?;
+            let every = pick_rows(&features.fit, &(0..originals).collect::<Vec<_>>());
+            let fitted = method.fit(&context, &every, &features.layout, task.into())?;
+            return fitted
+                .transform(&context, &rows.x, &rows.sample_ids)
+                .map(Some);
+        }
         let Some((task, params)) = &self.host else {
             return Ok(None);
         };
@@ -1531,6 +1590,64 @@ impl MethodsEstimatorController {
             )));
         }
         Ok(method)
+    }
+
+    /// The spectra after the steps before the split, which learn from all of its rows. Only the
+    /// splitter reads them: each model learns its steps again on its training rows.
+    fn before_split<'a>(
+        &self,
+        task: &dag_ml_core::SplitControllerTask,
+        context: &Context,
+        rows: &'a NumericView,
+        mut layout: Layout,
+    ) -> Result<(Cow<'a, NumericView>, Layout)> {
+        let mut rows = Cow::Borrowed(rows);
+        let steps = task.params.get(SPLIT_STEPS_PARAM);
+        let steps = steps.map(|steps| serde_json::from_value::<Vec<OtherOperator>>(steps.clone()));
+        for step in steps.transpose()?.into_iter().flatten() {
+            let id = step.params[ESTIMATOR_METHOD_PARAM]
+                .as_str()
+                .unwrap_or_default();
+            let info = self.shared.catalog.method(id)?;
+            let role = match info.roles.contains(&N4mRole::Transformer) {
+                true => N4mRole::Transformer,
+                false => N4mRole::Selector,
+            };
+            let catalog = &self.shared.catalog;
+            let node = dag_ml_core::NodeId::new(task.split_id.clone())?;
+            let mut method = NodeMethod::from_params(&step.params, &node, role, catalog, false)?;
+            let scope = HostTask {
+                node_id: task.split_id.clone(),
+                phase: Phase::Plan.as_str().into(),
+                role: Some(role.as_str()),
+                ..HostTask::default()
+            };
+            method.host = HostNode::new(&method.info, &step.params, scope)?;
+            let scope = projection::Scope {
+                node_id: &task.split_id,
+                phase: Phase::Plan,
+                fold_id: None,
+                params: &step.params,
+            };
+            let fitted = method.fit(context, &rows, &layout, scope)?;
+            let x = fitted.transform(context, &rows.x, &rows.sample_ids)?;
+            layout = match &fitted {
+                Fitted::Native(estimator) => layout.transformed(
+                    &method.info,
+                    method.declared.axis.as_ref(),
+                    estimator,
+                    context,
+                    &rows,
+                    x.cols,
+                )?,
+                Fitted::Host(_) => {
+                    let aligned = method.info.capabilities.contains("column_aligned");
+                    layout.host_output(aligned && x.cols == rows.x.cols)?
+                }
+            };
+            rows = Cow::Owned(with_features(&rows, x));
+        }
+        Ok((rows, layout))
     }
 
     fn terminal_procedures(&self, task: &NodeTask, result: &mut NodeResult) -> Result<()> {
@@ -1787,19 +1904,7 @@ impl MethodsEstimatorController {
             operator_elapsed_ns: None,
             rows_without_prediction: scores.failed,
             lineage: LineageRecord {
-                record_id: LineageId::new(format!(
-                    "lineage:n4m:{}:{}:{}:{}",
-                    task.node_plan.node_id,
-                    task.phase.as_str(),
-                    task.variant_id
-                        .as_ref()
-                        .map(|id| id.as_str())
-                        .unwrap_or("base"),
-                    task.fold_id
-                        .as_ref()
-                        .map(|id| id.as_str())
-                        .unwrap_or("full")
-                ))?,
+                record_id: lineage_id(task)?,
                 run_id: task.run_id.clone(),
                 node_id: task.node_plan.node_id.clone(),
                 phase: task.phase,
@@ -1848,7 +1953,7 @@ impl MethodsEstimatorController {
             Phase::FitCv | Phase::Refit => {
                 let estimator = match self.kept(task).first() {
                     Some(state) => method.import(&context, state)?,
-                    None => method.fit(&context, &features.fit, &features.layout, task)?,
+                    None => method.fit(&context, &features.fit, &features.layout, task.into())?,
                 };
                 let artifact = (task.phase == Phase::Refit)
                     .then(|| self.refit_artifact(task, &context, &estimator, method))
@@ -1964,7 +2069,7 @@ impl MethodsEstimatorController {
             let y = with_y
                 .then(|| features.layout.targets(&method.info, rows))
                 .flatten();
-            estimator.mask(context, rows, y.as_deref())
+            estimator.mask(context, &features.layout, rows, y.as_deref())
         };
         match partial {
             Some(masks) if y_required => {
@@ -2000,7 +2105,8 @@ impl MethodsEstimatorController {
                     Context::new().map_err(|error| native_error("context_create", error))?;
                 // Every filter learns from the rows that enter the step.
                 let kept = |filter: &NodeMethod| {
-                    let estimator = filter.fit(&context, &features.fit, &features.layout, task)?;
+                    let estimator =
+                        filter.fit(&context, &features.fit, &features.layout, task.into())?;
                     self.kept_training_rows(task, filter, features, &context, &estimator)
                 };
                 let mut keep = kept(method)?;
@@ -2166,7 +2272,9 @@ impl MethodsEstimatorController {
                     let mut made = None;
                     for source in &sources {
                         let rows = pick_rows(&source.fit, &run.origins);
-                        let x = match augmenter.run_host(run.seed, source, &rows, originals)? {
+                        let x = match augmenter
+                            .transformed(run.seed, source, &rows, originals, task)?
+                        {
                             Some(x) => x,
                             None => {
                                 let (x, result) =
@@ -2384,9 +2492,9 @@ impl MethodsEstimatorController {
         let fit = learned.as_ref().unwrap_or(fit);
         let (estimator, artifacts, mut surfaces) = match task.phase {
             Phase::FitCv => {
-                let estimator = method.fit(&context, fit, &features.layout, task)?;
-                if self.role == N4mRole::Classifier {
-                    let classes = estimator.classes()?;
+                let estimator = method.fit(&context, fit, &features.layout, task.into())?;
+                let one = self.role == N4mRole::Classifier && fit.target_names.len() == 1;
+                if let Some(classes) = one.then(|| estimator.classes()).transpose()?.flatten() {
                     self.shared
                         .fitted_classes
                         .lock()
@@ -2421,9 +2529,9 @@ impl MethodsEstimatorController {
                 (estimator, Vec::new(), surfaces)
             }
             Phase::Refit => {
-                let estimator = method.fit(&context, fit, &features.layout, task)?;
-                if self.role == N4mRole::Classifier {
-                    let classes = estimator.classes()?;
+                let estimator = method.fit(&context, fit, &features.layout, task.into())?;
+                let one = self.role == N4mRole::Classifier && fit.target_names.len() == 1;
+                if let Some(classes) = one.then(|| estimator.classes()).transpose()?.flatten() {
                     self.shared
                         .fitted_classes
                         .lock()
@@ -2509,14 +2617,16 @@ impl MethodsEstimatorController {
             .clone();
         let predict = |rows: &NumericView| -> Result<Vec<Vec<f64>>> {
             if self.role == N4mRole::Classifier {
-                if rows.target_names.len() != 1 {
+                let labels = estimator.predict_labels(context, rows)?;
+                if labels.len() != rows.sample_ids.len() * names.len() {
                     return Err(DagMlError::RuntimeValidation(format!(
-                        "native Methods classifier `{node_id}` predicts one label column, not {} targets",
-                        rows.target_names.len()
+                        "the classifier `{node_id}` predicted {} classes for {} rows and {} targets",
+                        labels.len(),
+                        rows.sample_ids.len(),
+                        names.len()
                     )));
                 }
-                let labels = estimator.predict_labels(context, rows)?;
-                return Ok(labels.into_iter().map(|label| vec![label]).collect());
+                return Ok(labels.chunks(names.len()).map(<[f64]>::to_vec).collect());
             }
             let predicted = estimator.predict(context, rows)?;
             if predicted.cols != names.len() {
@@ -2526,7 +2636,11 @@ impl MethodsEstimatorController {
                     names.len()
                 )));
             }
-            let predicted = target.original_unit(context, predicted)?;
+            let mut predicted = target.original_unit(context, predicted)?;
+            if let Some(classes) = method.nearest_class {
+                let values = predicted.values.iter_mut();
+                values.for_each(|value| *value = classes.class(*value));
+            }
             Ok(predicted
                 .values
                 .chunks(predicted.cols)
@@ -2561,10 +2675,20 @@ impl MethodsEstimatorController {
         // probabilities from a replay only without labels.
         let several = prediction_ports.len() > 1;
         let scored = !(task.phase == Phase::Predict && targets.is_some());
-        let probabilities = (self.role == N4mRole::Classifier && (scored || several))
+        // The classes of several targets have no common axis of probabilities.
+        let one_target = names.len() == 1;
+        let probabilities = (self.role == N4mRole::Classifier && one_target && (scored || several))
             .then(|| estimator.predict_proba(context, &method.info, &rows))
             .transpose()?;
-        if let Some((classes, probabilities)) = probabilities.flatten() {
+        let given = probabilities.flatten();
+        let probabilities = given.as_ref().and_then(|(classes, values)| {
+            let classes = classes.as_ref()?;
+            is_distribution(classes, values).then_some((classes, values))
+        });
+        if given.is_some() && probabilities.is_none() && task.phase != Phase::Predict {
+            self.shared.note_left_out(task, method)?;
+        }
+        if let Some((classes, probabilities)) = probabilities {
             let names = classes.iter().map(ToString::to_string).collect();
             let block = ClassificationProbabilityBlock {
                 point_is_class_label: true,
@@ -2573,7 +2697,7 @@ impl MethodsEstimatorController {
                 partition: partition.clone(),
                 fold_id: fold_id.clone(),
                 sample_ids: rows.sample_ids.clone(),
-                class_labels: classes.into_iter().map(|class| class as f64).collect(),
+                class_labels: classes.iter().map(|class| *class as f64).collect(),
                 values: probabilities
                     .values
                     .chunks(probabilities.cols)
@@ -2770,16 +2894,18 @@ impl RuntimeController for MethodsEstimatorController {
             role: Some(N4mRole::Splitter.as_str()),
             ..HostTask::default()
         };
+        let context = Context::new().map_err(|e| native_error("context_create", e))?;
+        let layout = self.shared.layout(binding, rows)?;
+        let (rows, layout) = &self.before_split(task, &context, rows, layout)?;
         if let Some(host) = HostNode::new(&method, &task.params, scope)? {
-            let layout = self.shared.layout(binding, rows)?;
             return answer(host.split(layout.host_rows(&method, &declared, rows, groups)?)?);
         }
-        let context = Context::new().map_err(|e| native_error("context_create", e))?;
         let mut params = task.params.clone();
         params.remove(ESTIMATOR_METHOD_PARAM);
+        params.remove(SPLIT_STEPS_PARAM);
         params.remove(METHODS_ESTIMATOR_FIT_INPUTS_PARAM);
         let params = method.procedure_params(&context, &params)?;
-        let folds = self.shared.layout(binding, rows)?.invoke(
+        let folds = layout.invoke(
             &method,
             &declared,
             rows,
@@ -3183,6 +3309,7 @@ mod tests {
             row_labels: OnceLock::new(),
             node_sources: NodeSources::default(),
             borrowed_fits: Mutex::default(),
+            left_out: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
         let second_run = RunId::new("run:second").unwrap();
@@ -5307,7 +5434,10 @@ mod tests {
                 .unwrap()
                 .0
                 .values()
-                .filter(|method| method.roles.contains(&role))
+                .filter(|method| match role {
+                    N4mRole::Augmenter => method.augments(),
+                    role => method.roles.contains(&role),
+                })
                 .map(|method| format!("n4m:{}", method.method_id))
                 .collect::<BTreeSet<_>>();
             assert_eq!(manifest.operator_selectors[0].refs, native);
@@ -6362,7 +6492,10 @@ mod tests {
             )
             .unwrap_err()
             .to_string();
-        assert!(error.contains("integral class ids"), "{error}");
+        assert!(
+            error.contains("whole class numbers of one target"),
+            "{error}"
+        );
     }
 
     /// PREDICT replay of the Python-written CPPLS N4ME (default parameters)

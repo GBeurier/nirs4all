@@ -523,12 +523,12 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
         (
             json!([copies(json!({"balance": "site"})), ridge()]),
             &data,
-            "`balance: site` needs this metadata column, with one text for each row",
+            "`balance: site` needs this metadata column, with one value for each row",
         ),
         (
             site,
             &incomplete,
-            "`balance: site` needs this metadata column, with one text for each row",
+            "`balance: site` needs this metadata column, with one value for each row",
         ),
         (
             branch(
@@ -595,4 +595,23 @@ fn an_augmenter_reads_the_wavelengths_in_nm_when_the_spectra_have_them() {
         let expected = json!(expected.map(|value| [value]));
         close(&found, &expected);
     }
+}
+
+/// The copy of a row by a transformer is the transformed row.
+#[test]
+fn a_transformer_makes_copies() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let step =
+        json!({"sample_augmentation": {"transformers": [SNV], "count": 1, "selection": "all"}});
+    let record = run(json!([step, ridge()]), &data).unwrap();
+    let (copied, models) = made(&record);
+    for (fold, rows) in training(&record) {
+        let origins = copied[&fold].iter().flatten().cloned();
+        assert_eq!(origins.collect::<BTreeSet<_>>(), rows);
+        assert_eq!(models[&fold], 2.0 * rows.len() as f64);
+    }
+    assert_ne!(oof(&record), oof(&run(json!([ridge()]), &data).unwrap()));
 }

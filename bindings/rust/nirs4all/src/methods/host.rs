@@ -258,7 +258,10 @@ impl HostSession {
             return format!("this session has no host of its language, only {hosts}");
         }
         let host = self.host(reference).unwrap_or(&self.hosts[0]);
-        format!("the `{}` host does not have it", host.language())
+        format!(
+            "the `{}` host does not have it: check the names of its module and of its class",
+            host.language()
+        )
     }
 
     /// The hosts of one worker thread of a run.
@@ -407,7 +410,9 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
         METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
         METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
         "native_target_index",
+        crate::methods::NEAREST_CLASS,
         dag_ml_core::COMBINED_FILTERS_PARAM,
+        dag_ml_core::SPLIT_STEPS_PARAM,
     ] {
         params.remove(reserved);
     }

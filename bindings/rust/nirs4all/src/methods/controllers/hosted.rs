@@ -254,6 +254,7 @@ impl Fitted {
     pub(super) fn mask(
         &self,
         context: &Context,
+        layout: &projection::Layout,
         rows: &NumericView,
         y: Option<&NumericMatrix>,
     ) -> Result<Vec<bool>> {
@@ -270,6 +271,7 @@ impl Fitted {
             x: Some(x),
             y,
             sample_ids,
+            metadata: layout.host_metadata(rows),
             ..HostRows::default()
         };
         let answer = state
@@ -332,7 +334,7 @@ impl Fitted {
         context: &Context,
         method: &NativeMethod,
         rows: &NumericView,
-    ) -> Result<Option<(Vec<i64>, NumericMatrix)>> {
+    ) -> Result<Option<(Option<Vec<i64>>, NumericMatrix)>> {
         let values = match self {
             Self::Native(estimator) if method.capabilities.contains("predict_proba") => {
                 let x = matrix(&rows.x)?;
@@ -350,15 +352,14 @@ impl Fitted {
             .transpose()
     }
 
-    pub(super) fn classes(&self) -> Result<Vec<i64>> {
+    /// The classes, when the operator of a host names them.
+    pub(super) fn classes(&self) -> Result<Option<Vec<i64>>> {
         match self {
             Self::Native(estimator) => estimator
                 .classes()
+                .map(Some)
                 .map_err(|error| native_error("classes", error)),
-            Self::Host(state) => {
-                let classes = state.classes.clone();
-                state.node.answered(HostAction::Fit, classes)
-            }
+            Self::Host(state) => Ok(state.classes.clone()),
         }
     }
 

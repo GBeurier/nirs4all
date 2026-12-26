@@ -62,7 +62,7 @@ fn operator(name: &str) -> Option<Value> {
         "lib.Shift" => ("augmenter", json!([]), json!({"y": "optional"})),
         "lib.Root" => ("transformer", json!([]), json!({})),
         "lib.Low" => ("sample_filter", json!([]), json!({})),
-        "lib.LowTarget" => ("sample_filter", json!([]), json!({"y": "optional"})),
+        "lib.LowTarget" => ("sample_filter", json!([]), json!({"y": "required"})),
         "lib.Line" | "lib.Noise" | "lib.Broken" => (
             "regressor",
             json!([]),
@@ -580,6 +580,7 @@ fn a_host_model_takes_every_place_of_a_model() {
         json!([{"_grid_": {"slope": [0.5, 1.0]}, "model": LINE}]),
         json!([{"split": "lib.Halves"}, {"model": LINE}]),
         json!([SNV, {"split": "lib.Halves"}, {"model": LINE}]),
+        json!([CENTER, {"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}}, {"model": LINE}]),
     ] {
         let toy = toy("toy");
         let mut data = data.clone();
@@ -588,7 +589,10 @@ fn a_host_model_takes_every_place_of_a_model() {
         }
         let record = hosted(&toy, steps.clone(), &data, json!({}))
             .unwrap_or_else(|error| panic!("{steps}: {error}"));
-        assert!(!calls(&toy, "fit").is_empty(), "{steps}");
+        let fits = calls(&toy, "fit");
+        assert!(!fits.is_empty(), "{steps}");
+        let seeded = fits.iter().all(|call| call["task"]["seed"].is_u64());
+        assert!(seeded, "{steps}");
         // The model of the refit predicts later in the session, and no other fit runs.
         let before = calls(&toy, "fit").len();
         let value = later(&[&toy], &record).unwrap_or_else(|error| panic!("{steps}: {error}"));

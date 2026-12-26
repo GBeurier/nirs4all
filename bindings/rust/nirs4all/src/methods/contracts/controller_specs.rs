@@ -213,6 +213,17 @@ impl N4mManifestMethod {
             && self.capabilities.contains("inverse_transform")
     }
 
+    /// Whether an augmentation can make copies of rows with it: an augmenter, or a transformer
+    /// that learns from the spectra alone.
+    pub fn augments(&self) -> bool {
+        let needs_y = self
+            .inputs
+            .get("y")
+            .is_some_and(|usage| usage == "required");
+        self.roles.contains(&N4mRole::Augmenter)
+            || (self.roles.contains(&N4mRole::Transformer) && !needs_y)
+    }
+
     /// The `tag` controller of this filter. Only the first one can mark new rows:
     /// from X alone, with a stored state.
     pub fn tag_controller_id(&self) -> &'static str {
@@ -223,8 +234,7 @@ impl N4mManifestMethod {
         let [marks_new_rows, with_y, unstored] = N4M_TAG_CONTROLLERS;
         match needs_y {
             true => with_y,
-            // A host that gives a mask from X alone also keeps the fitted filter.
-            false if self.method_id.contains(':') && self.uses("y") => unstored,
+            // A host keeps the fitted filter, and gives its mask from X alone.
             false if self.capabilities.contains("serializable") || self.method_id.contains(':') => {
                 marks_new_rows
             }
@@ -287,11 +297,16 @@ impl N4mManifestMethod {
         &self,
         values: &BTreeMap<String, serde_json::Value>,
     ) -> Result<BTreeMap<String, serde_json::Value>> {
-        let invalid = |key: &str| {
-            DagMlError::ControllerValidation(format!(
-                "invalid or missing parameter `{key}` of `{}`",
-                self.method_id
-            ))
+        let invalid = |text: String| {
+            DagMlError::ControllerValidation(format!("`{}`: {text}", self.method_id))
+        };
+        let expected = |p: &NativeParam| match p.param_type.as_str() {
+            "bool" => "true or false".to_string(),
+            "enum" => format!("one of {}", p.choices.join(", ")),
+            "int" => "a whole number".to_string(),
+            "double" => "a number".to_string(),
+            "int_array" => "a list of whole numbers".to_string(),
+            _ => "a list of numbers".to_string(),
         };
         if self.kind.as_deref() == Some(crate::methods::host::HOST_METHOD_KIND) {
             // The library of the host checks its own parameters.
@@ -320,16 +335,26 @@ impl N4mManifestMethod {
                         _ => false,
                     };
                     if !valid {
-                        return Err(invalid(&p.name));
+                        let expected = expected(p);
+                        return Err(invalid(format!(
+                            "parameter `{}` must be {expected}",
+                            p.name
+                        )));
                     }
                 }
                 resolved.insert(p.name.clone(), value.clone());
             } else if p.required {
-                return Err(invalid(&p.name));
+                let expected = expected(p);
+                return Err(invalid(format!(
+                    "write the parameter `{}`: {expected}",
+                    p.name
+                )));
             }
         }
         if let Some(name) = values.keys().find(|k| self.param(k).is_none()) {
-            return Err(invalid(name));
+            let known = self.params.iter().map(|p| p.name.as_str());
+            let known = known.collect::<Vec<_>>().join(", ");
+            return Err(invalid(format!("no parameter `{name}`; it has: {known}")));
         }
         Ok(resolved)
     }
@@ -412,7 +437,13 @@ impl N4mManifest {
             else {
                 continue;
             };
-            let method_ids = manifest.method_ids(role).collect::<Vec<_>>();
+            let method_ids = match role {
+                N4mRole::Augmenter => {
+                    let methods = manifest.methods.iter().filter(|method| method.augments());
+                    methods.map(|method| method.method_id.as_str()).collect()
+                }
+                role => manifest.method_ids(role).collect::<Vec<_>>(),
+            };
             if method_ids.is_empty() {
                 continue;
             }

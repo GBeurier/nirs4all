@@ -2,6 +2,7 @@
 //! The archive has the same members for both. A DSL recipe can read its source at several
 //! steps, and its model can hold states that a host wrote.
 use super::io_package_provider::{bind_reference_source, DatasetPackageMethodsProvider};
+use crate::pipeline_workflow::dsl_unplaced_rows::unplaced_rows;
 use super::*;
 use crate::methods_contracts::{NativePipelineStep, METHODS_ESTIMATOR_FIT_INPUTS_PARAM};
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
@@ -158,8 +159,11 @@ impl StoredRecipe {
             Self::Linear(recipe) => {
                 DatasetPackageMethodsProvider::for_recipe(dataset, record, source_id, recipe)
             }
-            Self::Dsl(_) => {
+            Self::Dsl(recipe) => {
                 let steps = self.fit_inputs(graph)?;
+                let dsl = &recipe["dsl"];
+                let recipe = serde_json::from_value(recipe.clone()).map_err(FacetRefusal::from)?;
+                let unplaced = unplaced_rows(record, &recipe, dsl).test;
                 let classes = Some(dataset.task_type == "classification");
                 bind_reference_source(dataset, record, source_id, &steps, None)
                     .and_then(|operands| {
@@ -167,7 +171,7 @@ impl StoredRecipe {
                             dataset, source_id, classes, true, operands,
                         )
                     })
-                    .and_then(|provider| provider.with_test_rows())
+                    .and_then(|provider| provider.with_test_rows(&unplaced))
             }
         };
         let mut provider = provider.map_err(NativeActionError::Record)?;

@@ -258,8 +258,12 @@ fn a_target_step_that_cannot_be_inverted_or_learned_is_refused() {
         json!({"dtype": "int64", "shape": [ROWS], "values": labels.collect::<Vec<_>>()});
     classes["dataset"]["task_type"] = json!("classification");
     let model = json!({"model": {"class": "n4m:models.classification.pls_lda"}});
-    let refused = error(json!([on_target(SCALE), model]), &classes);
-    assert!(refused.contains("regression target"), "{refused}");
+    // The unit of a class means nothing, so the step has no effect.
+    let record = run(json!([on_target(SCALE), model]), &classes).unwrap();
+    let alone = run(json!([model]), &classes).unwrap();
+    assert_eq!(oof(&record), oof(&alone));
+    let warned = record["training_outcome"]["warnings"].to_string();
+    assert!(warned.contains("leaves the step out"), "{warned}");
     // The short form, without the keyword, is still a step on the spectra.
     run(
         json!([on_target(SCALE), {"class": SCALE}, origin_ridge()]),

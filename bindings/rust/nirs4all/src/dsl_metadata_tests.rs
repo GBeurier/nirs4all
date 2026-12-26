@@ -157,12 +157,63 @@ fn a_test_row_goes_to_its_group() {
     };
     assert_eq!(test(&record), test(&plain));
     assert!(!test(&record).is_empty());
+    // No chain learned from the group of this test row: the scores have the other rows.
+    let id = data["dataset"]["sample_ids"][5].clone();
     data["dataset"]["metadata"]["site"][5] = json!("C");
-    let error = run(by_site(json!([snv])), &data).unwrap_err();
-    assert!(
-        error.contains("prediction sample `s04` on metadata key `site`: its value is \"C\""),
-        "{error}"
+    let record = run(by_site(json!([snv])), &data).unwrap();
+    let told = warnings(&record).join(" ");
+    let expected = format!(
+        "1 of 3 test rows have no prediction and are left out of the test scores: {} (of the `site` `C`, which no training row has)",
+        id.as_str().unwrap()
     );
+    assert!(told.contains(&expected), "{told}");
+}
+
+/// The rows without a value, and those of a group without a branch, take no part in the
+/// run, as rows of another partition.
+#[test]
+fn the_training_rows_without_a_branch_are_left_out_and_counted() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = sites(SITES);
+    let mut fewer = data.clone();
+    let parts = (0..12).map(|i| {
+        if [0, 8].contains(&i) {
+            "predict"
+        } else {
+            "train"
+        }
+    });
+    fewer["dataset"]["partitions"] =
+        json!({"dtype": "<U7", "shape": [12], "values": parts.collect::<Vec<_>>()});
+    for i in [0, 8] {
+        fewer["fold_ids"][i] = Value::Null;
+    }
+    let every = json!([{"class": SCALE}]);
+    let expected = run(by_site(every.clone()), &fewer).unwrap();
+    let rows = everything();
+    let asked = |record: &Value| ask(record, &data, &rows, labels(&rows)).unwrap();
+    let named = json!({"A 1": every, "B": every, "Lot é": every});
+    for (cell, steps, why) in [
+        (Value::Null, every.clone(), "2 without a `site`"),
+        (
+            json!("C"),
+            named,
+            "2 of the `site` `C`, which has no branch",
+        ),
+    ] {
+        let mut some = data.clone();
+        for i in [0, 8] {
+            some["dataset"]["metadata"]["site"][i] = cell.clone();
+        }
+        let record = run(by_site(steps), &some).unwrap();
+        assert_eq!(oof(&record), oof(&expected));
+        close(&asked(&record), &asked(&expected));
+        let told = warnings(&record).join(" ");
+        let text = "2 of 12 training rows take no part in the run";
+        assert!(told.contains(&format!("{text}: {why}")), "{told}");
+    }
 }
 
 /// The rows of `C` are the validation rows of one fold. There, its chain learns
@@ -215,12 +266,12 @@ fn a_branch_competes_with_a_linear_recipe_and_feeds_a_residual_model() {
 }
 
 #[test]
-fn a_row_without_a_group_is_refused_in_training_and_in_prediction() {
+fn a_row_of_an_unknown_group_is_refused_in_prediction() {
     if !crate::methods::test_runtime::available() {
         return;
     }
     let steps = by_site(json!([{"class": SCALE}]));
-    let mut data = sites(SITES);
+    let data = sites(SITES);
     let record = run(steps.clone(), &data).unwrap();
     let text = |error: String, text: &str| assert!(error.contains(text), "{error}");
     let rows = [0, 1, 2];
@@ -228,18 +279,13 @@ fn a_row_without_a_group_is_refused_in_training_and_in_prediction() {
         (Value::Null, "a branch by metadata `site` needs this metadata column"),
         (json!({"batch": ["a", "b", "c"]}), "a branch by metadata `site` needs this metadata column"),
         (json!({"site": ["B", null, null]}), "has no group for 2 row(s): `q1` without a value, `q2` without a value. "),
-        (json!({"site": ["C", "B", "D"]}), "has no group for 2 row(s): `q0` of `C`, `q2` of `D`. The groups of the training rows are {\"A 1\", \"B\", \"Lot é\"}"),
+        (json!({"site": ["C", "B", "D"]}), "has no group for 2 row(s): `q0` of `C`, `q2` of `D`. The groups of the training rows are `A 1`, `B`, `Lot é`"),
         (json!({"site": ["B", "B"]}), "one value for each of the 3 samples"),
         (json!({"site": [1, 2.0, true]}), "has no group for 3 row(s): `q0` of `1`, `q1` of `2`, `q2` of `true`. "),
     ] {
         text(ask(&record, &data, &rows, metadata).unwrap_err(), expected);
     }
 
-    data["dataset"]["metadata"]["site"][3] = Value::Null;
-    text(
-        run(steps.clone(), &data).unwrap_err(),
-        "`site`: 1 row(s) have no value",
-    );
     let mut other = data.clone();
     let named = json!({"farm": SITES, "batch": vec![1; 12]});
     other["dataset"]["metadata"] = named;
@@ -452,7 +498,7 @@ fn a_group_without_its_own_model_is_refused() {
     classes["dataset"]["task_type"] = json!("classification");
     text(
         run(models.clone(), &classes).unwrap_err(),
-        "it is not a model for the classification task",
+        "learns numbers, and the dataset declares a classification",
     );
 
     // The filter removes both rows of `B` where they are in training.

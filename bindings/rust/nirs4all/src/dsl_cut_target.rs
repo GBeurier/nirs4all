@@ -4,6 +4,27 @@ use super::*;
 
 pub(super) const CUT: &str = "n4m:preprocessing.resampling.range_discretizer";
 
+/// Take the steps that change the unit of the target out of a recipe that learns classes, which
+/// have no unit. A step that makes classes stays: the compiler says what to write for it.
+pub(super) fn take_units(dsl: &mut Value) -> bool {
+    match dsl {
+        Value::Array(steps) => steps
+            .iter_mut()
+            .fold(false, |any, step| take_units(step) | any),
+        Value::Object(step) => match step.get("y_processing") {
+            Some(operator) if operator.to_string().contains("discretizer") => false,
+            Some(_) => {
+                *dsl = Value::Null;
+                true
+            }
+            None => step
+                .values_mut()
+                .fold(false, |any, inner| take_units(inner) | any),
+        },
+        _ => false,
+    }
+}
+
 /// Replace the targets of a dataset record by the number of their interval.
 pub(super) fn cut_targets(record: &mut Value, edges: &Value) -> Result<(), String> {
     let edges: Vec<f64> = serde_json::from_value(edges.clone()).map_err(|_| {

@@ -14,6 +14,7 @@ import copy
 import hashlib
 import inspect
 import json
+import math
 import pickle
 import random
 import sys
@@ -107,8 +108,13 @@ class SklearnHost:
 
     def _text(self, value: Any) -> Any:
         """A parameter as JSON, which `_read` reads back with the same types, or a TypeError."""
-        if isinstance(value, dict) and not {"class", "tuple"} & value.keys():
-            value = {key: self._text(item) for key, item in value.items()}
+        if isinstance(value, dict) and not {"class", "tuple", "dict", "float"} & value.keys():
+            if not all(isinstance(key, str) for key in value):  # JSON would write the class 0 as "0".
+                value = {"dict": [[self._text(key), self._text(item)] for key, item in value.items()]}
+            else:
+                value = {key: self._text(item) for key, item in value.items()}
+        elif isinstance(value, float) and not math.isfinite(value):  # JSON has no infinity.
+            value = {"float": str(float(value))}
         elif type(value) in (list, tuple):
             items = [self._text(item) for item in value]
             value = {"tuple": items} if isinstance(value, tuple) else items
@@ -159,9 +165,14 @@ class SklearnHost:
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
                 y = y.astype(int) if classifies else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
-                fitted.fit(x, *([] if y is None else [y]), **weight)
+                known = {}
+                if getattr(fitted, "_requires_wavelengths", False) and (nm := _wavelengths(rows["axis"])) is not None:
+                    known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
+                fitted.fit(x, *([] if y is None else [y]), **weight, **known)
             elif action == "mask":
-                block = np.asarray(fitted.get_mask(x, *([] if y is None else [y])), dtype=bool)
+                known = {column: np.asarray(cells) for column, cells in rows["metadata"].items()}
+                known = {"metadata": known} if "metadata" in inspect.signature(fitted.get_mask).parameters else {}
+                block = np.asarray(fitted.get_mask(x, *([] if y is None else [y]), **known), dtype=bool)
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
@@ -173,16 +184,22 @@ class SklearnHost:
         return json.dumps({"shape": block.shape, "seeded": seeded}), block.tobytes()
 
     def _keep(self, fitted: Any, seeded: list[str], classifies: bool) -> tuple[str, None]:
+        import numpy as np
+
         handle = next(self._handles)
         self._fitted[handle] = fitted
-        classes = [int(label) for label in fitted.classes_] if classifies else None
+        # A classifier of several targets has a list of classes for each one.
+        known = getattr(fitted, "classes_", None) if classifies else None
+        several = known is None or any(np.ndim(label) for label in known)
+        classes = None if several else [int(label) for label in known]
         return json.dumps({"handle": handle, "classes": classes, "seeded": seeded}), None
 
     def _find(self, name: str) -> Any:
         """The object or the class of a reference, or None."""
+        name = _bare(name)
         if name in self._objects:
             return self._objects[name]
-        module, _, attribute = (name.partition(".")[2] if name.startswith("as_") else name).rpartition(".")
+        module, _, attribute = name.rpartition(".")
         if not module:
             return None
         try:
@@ -193,8 +210,8 @@ class SklearnHost:
 
     def _describe(self, name: str) -> dict[str, Any] | None:
         # An object of another session is known by its class, which is enough to load its fitted state.
-        gone = name.startswith("object.") and name not in self._objects
-        found = self._find(name.split(".", 2)[2] if gone else name)
+        gone = _bare(name).startswith("object.") and _bare(name) not in self._objects
+        found = self._find(_bare(name).split(".", 2)[2] if gone else name)
         said = next((role for role in _ROLES if f"as_{role}." in name), None)
         role = said or _role(found)
         if found is None or role is None:
@@ -214,18 +231,20 @@ class SklearnHost:
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
-            inputs |= {"y": "required"} if role in ("regressor", "classifier") else {}
+            inputs |= {"y": "required"} if role in ("regressor", "classifier", "model") else {}
+            if role == "sample_filter" and (y := inspect.signature(cls.get_mask).parameters.get("y")):
+                inputs["y"] = "required" if y.default is y.empty else "optional"
         # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
         inside = hasattr(found, "get_params") and not isinstance(found, type)
         params = found.get_params() if inside else _defaults(cls)
         params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in params.items()]
         # The recipe says if a transformer changes the rows or makes copies of them.
-        roles = [role, "augmenter"] if role == "transformer" else [role]
+        roles = {"transformer": [role, "augmenter"], "model": ["regressor", "classifier"]}.get(role, [role])
         return {"roles": roles, "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls), "code": _code_of(found)}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
         """A new unfitted operator. A number keeps its type: ``max_samples=1.0`` is all rows, and 1 is one row."""
-        if name.startswith("object.") and name not in self._objects:
+        if _bare(name).startswith("object.") and _bare(name) not in self._objects:
             raise RuntimeError(f"`{name}` was made in another session and its recipe has no text for it: pass the recipe again to `run_pipeline`")
         found = self._find(name)
         own = _defaults(found) if isinstance(found, type) else _params(found) if hasattr(found, "get_params") else {}
@@ -261,6 +280,10 @@ class SklearnHost:
             return self._make(item["class"].removeprefix("python:"), item.get("params") or {})
         if item.keys() == {"tuple"}:
             return tuple(self._read(item["tuple"]))
+        if item.keys() == {"float"} and isinstance(item["float"], str):
+            return float(item["float"])
+        if item.keys() == {"dict"} and isinstance(item["dict"], list):
+            return {self._read(key): self._read(value) for key, value in item["dict"]}
         return {key: self._read(value) for key, value in item.items()}
 
 
@@ -300,7 +323,13 @@ def _code_of(operator: Any) -> str | None:
     return hashlib.sha256("\n".join(sources).encode()).hexdigest()[:12] if sources else None
 
 
+def _bare(name: str) -> str:
+    """The name without the role that the recipe gives to the operator."""
+    return name.partition(".")[2] if name.startswith("as_") else name
+
+
 def _role(operator: Any) -> str | None:
+    """The role of an operator. A model that does not say whether it learns numbers or classes is a `model`."""
     if hasattr(operator, "split") and hasattr(operator, "get_n_splits"):
         return "splitter"
     if hasattr(operator, "get_mask"):
@@ -309,11 +338,25 @@ def _role(operator: Any) -> str | None:
         return None
     if not hasattr(operator, "predict"):
         return "transformer"
-    from sklearn.base import is_classifier
+    from sklearn.base import is_classifier, is_regressor
 
     cls = operator if isinstance(operator, type) else type(operator)
-    known = any(base.__name__ == "ClassifierMixin" for base in cls.__mro__)
-    return "classifier" if known or (cls is not operator and is_classifier(operator)) else "regressor"
+    for role, declares in (("classifier", is_classifier), ("regressor", is_regressor)):
+        known = any(base.__name__ == f"{role.capitalize()}Mixin" for base in cls.__mro__) or getattr(cls, "_estimator_type", None) == role
+        if known or (cls is not operator and declares(operator)):
+            return role
+    return "model"
+
+
+def _wavelengths(axis: tuple[str, list[float]] | None) -> Any:
+    """The positions of the columns in nm, when the spectra have an axis."""
+    import numpy as np
+
+    if axis is None:
+        return None
+    unit, values = axis
+    positions = np.asarray(values, dtype=float)
+    return {"nm": lambda: positions, "um": lambda: positions * 1e3, "cm-1": lambda: 1e7 / positions}.get(unit, lambda: None)()
 
 
 def _defaults(cls: type) -> dict[str, Any]:
