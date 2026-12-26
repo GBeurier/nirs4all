@@ -822,7 +822,7 @@ class WithoutProbabilities(GaussianNB):
 def test_probabilities_that_are_not_finite_are_left_out_with_a_warning():
     result = run_pipeline(CLASSES, [WithoutProbabilities()], host=SklearnHost())
     assert "classification_probabilities" not in result.predict(X) or not result.predict(X)["classification_probabilities"]
-    assert "probabilities" in " ".join(result.warnings)
+    assert "probabilities" in " ".join(result.outcome["warnings"])
 
 
 class Power(IntEnum):
