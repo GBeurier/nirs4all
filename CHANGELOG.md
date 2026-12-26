@@ -459,6 +459,15 @@ libraries. These parts left it:
   `results` and `tuning`, and `nirs4all.cli.commands`, are removed. `--version`,
   `--test-install` and `--test-integration` stay. The migration page has the new form of each
   command.
+- **Breaking:** `nirs4all.config` has `CacheConfig` only. `validate_pipeline_config`,
+  `validate_dataset_config`, `validate_config_file` and `PIPELINE_SCHEMA` are removed: the
+  commands `recipe-check` and `dataset-check` of Core check the files. `jsonschema` and
+  `referencing` are no longer installed with the package.
+- **Breaking:** `nirs4all.core.logging` has `get_logger`, `configure_logging`,
+  `configure_run_logging` and `reset_logging`. `log_file` is the path of a file. The progress
+  bars, the contexts, the rotation of the files and the formats are removed; a handler of
+  Python can be added to the logger `nirs4all`, and a run now keeps it. nirs4all no longer
+  changes the class of the loggers of other packages.
 - **Breaking:** the generation of synthetic spectra is removed: `nirs4all.generate`,
   `nirs4all.synthesis`, `generate_preflight` and the variable `N4A_GENERATE_PLUGIN`. It has no
   replacement in this version.

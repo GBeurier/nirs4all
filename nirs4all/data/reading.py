@@ -176,15 +176,6 @@ def read(spec: Any, name: str | None = None, *, limits: Any = "unlimited") -> Sp
     return dataset
 
 
-def referenced_files(spec: dict[str, Any]) -> list[Path]:
-    """Return the files that a specification names."""
-    declared = [holder.get("input") for source in spec["sources"] for holder in (source, *(source.get("variations") or ()))]
-    declared += [(spec.get("partitions") or {}).get(key) for key in ("train_file", "test_file", "val_file", "predict_file")]
-    declared.append((spec.get("folds") or {}).get("file"))
-    paths = [path for value in declared for path in (value if isinstance(value, list) else [value])]
-    return [Path(path) for path in dict.fromkeys(path for path in paths if isinstance(path, str))]
-
-
 def _sources(first: dict[str, Any], block: dict[str, Any], first_part: str, part: str) -> list[int]:
     """Pair the sources of a partition with those of the first one, by name if they have the same names."""
     names, given = first["source_ids"], block["source_ids"]

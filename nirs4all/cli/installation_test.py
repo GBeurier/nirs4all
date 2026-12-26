@@ -102,7 +102,7 @@ def test_installation() -> bool:
                 logger.error(f"  {name} {installed} does not satisfy {requirement.specifier}")
                 all_required_ok = False
                 continue
-            if name in imports or name in {"numpy", "pandas", "scipy", "joblib", "jsonschema", "optuna", "polars", "h5py", "packaging", "pls4all"}:
+            if name in imports or name in {"numpy", "pandas", "scipy", "joblib", "optuna", "polars", "h5py", "packaging", "pls4all"}:
                 importlib.import_module(imports.get(name, name))
         except (ImportError, OSError) as exc:
             logger.error(f"  Cannot load {name} ({exc})")

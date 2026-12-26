@@ -126,8 +126,7 @@ class ScoreCalculator:
         Returns:
             Formatted string like "Train: 0.95 | Val: 0.90 | Test: 0.88 (R2)"
         """
-        from nirs4all.core.logging.formatters import get_symbols
-        direction = get_symbols().direction(scores.higher_is_better)
+        direction = "↑" if scores.higher_is_better else "↓"
         parts = []
         for label, value in [("Train", scores.train), ("Val", scores.val), ("Test", scores.test)]:
             if value is not None:

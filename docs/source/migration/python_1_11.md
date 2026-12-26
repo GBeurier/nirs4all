@@ -113,6 +113,20 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `tuning run`, `resume` and `generate` | `tuning-run`, with `--checkpoint-archive` to continue, and `generate` |
 | `artifacts` | Removed. The artifacts of a workspace belong to its runs |
 
+### Messages and checks
+
+{doc}`/user_guide/logging` presents the messages of a run.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `configure_logging(log_file=True, log_dir="logs")` | `configure_logging(log_file="logs/wheat.log")`. The file is kept from one run to the next |
+| `log_format="json"` | `json_output=True` |
+| `max_log_runs`, `max_log_bytes` and the other options of the files | Add a handler of `logging.handlers` to `logging.getLogger("nirs4all")` |
+| `NIRS4ALL_NO_COLOR=1` | `NO_COLOR=1` |
+| `NIRS4ALL_ASCII_ONLY`, `use_unicode`, `NIRS4ALL_LOG_LEVEL=TRACE` | Remove the first two. Use `DEBUG` for the last one |
+| `ProgressBar`, `spinner`, `LogContext` and the other tools of `nirs4all.core.logging` | Removed. Use a package such as `tqdm` for a progress bar |
+| `nirs4all.config.validate_pipeline_config`, `validate_dataset_config`, `validate_config_file` | `nirs4all recipe-check`, `nirs4all dataset-check` |
+
 ### Recipes and data that are now refused
 
 Version 1.10 ran these cases and could give a wrong result. The error of 1.11 says what is wrong.

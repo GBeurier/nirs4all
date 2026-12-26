@@ -158,6 +158,7 @@ tests/integration/api/test_portable_predictor_archive.py::test_reader_rejects_in
 tests/integration/api/test_portable_predictor_archive.py::test_reader_reuses_the_callers_retained_core_proof_instead_of_reopening
 tests/integration/api/test_public_runner_science.py
 tests/integration/api/test_recipe_forms.py
+tests/integration/api/test_refused_recipes.py
 tests/integration/api/test_report.py
 tests/integration/api/test_root_table_options.py
 tests/integration/api/test_sample_names.py
@@ -746,7 +747,6 @@ tests/unit/ci/test_smoke_installed_package.py
 tests/unit/cli/test_audit_installation_test.py
 tests/unit/cli/test_code_page.py
 tests/unit/cli/test_main.py
-tests/unit/config/test_validator.py
 tests/unit/controllers/data/test_branch_separation.py::TestBranchControllerHelpers
 tests/unit/controllers/data/test_branch_separation.py::TestExtractSubstepInfo
 tests/unit/controllers/data/test_branch_separation.py::TestGetOperatorClassName
@@ -939,9 +939,6 @@ tests/unit/optimization/test_stack_params_helper.py
 tests/unit/optimization/test_train_params_sampling.py
 tests/unit/pipeline/analysis/test_audit_topology.py
 tests/unit/pipeline/bundle/test_archived_classes.py
-tests/unit/pipeline/config/test_audit_misc_regressions.py::test_file_formatter_does_not_change_other_handlers_record
-tests/unit/pipeline/config/test_audit_misc_regressions.py::test_log_retention_preserves_current_log
-tests/unit/pipeline/config/test_audit_misc_regressions.py::test_log_size_rotation_finishes_and_retains_written_record
 tests/unit/pipeline/config/test_audit_misc_regressions.py::test_workspace_probe_encodes_special_uri_characters
 tests/unit/pipeline/config/test_component_serialization.py
 tests/unit/pipeline/config/test_context.py

@@ -388,7 +388,7 @@ def run_native_n4a(
     core = _require_core_bridge()
     library_path, library_sha256 = _resolve_methods_library_identity(methods_library_override)
 
-    from nirs4all.core.logging.config import configure_run_logging
+    from nirs4all.core.logging import configure_run_logging
 
     configure_run_logging(verbose)
     produced = core.produce_n4a_native(
@@ -462,7 +462,7 @@ def retrain_canonical_n4a(
         else:
             archive_input = source._archive_bytes
 
-        from nirs4all.core.logging.config import configure_run_logging
+        from nirs4all.core.logging import configure_run_logging
 
         configure_run_logging(verbose)
         produced = core.retrain_n4a_native(
@@ -667,7 +667,7 @@ def predict_canonical_n4a(
     record = _record_bytes(data["record"], "data['record']")
 
     core = _require_core_bridge()
-    from nirs4all.core.logging.config import configure_run_logging
+    from nirs4all.core.logging import configure_run_logging
 
     configure_run_logging(verbose)
     with open_n4a_source(Path(path)) if source is None else nullcontext(source) as opened:

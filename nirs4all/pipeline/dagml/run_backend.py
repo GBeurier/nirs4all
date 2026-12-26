@@ -311,9 +311,8 @@ def _reject_unsupported_run_options(*, refit: Any, project: str | None, session:
             continue
         if key in _PERSISTENCE_REJECT_MESSAGES:
             raise DagMlUnsupported(_PERSISTENCE_REJECT_MESSAGES[key])
-        if key in {"log_file", "log_format", "json_output", "use_unicode", "use_colors"}:
-            call = "log_file=True, log_dir=<folder>" if key == "log_file" else f"{key}=..."
-            raise DagMlUnsupported(f"{key!r} is not an option of run(). Call nirs4all.core.logging.configure_logging({call}) before the run.")
+        if key in {"log_file", "json_output", "use_colors"}:
+            raise DagMlUnsupported(f"{key!r} is not an option of run(). Call nirs4all.core.logging.configure_logging({key}=...) before the run.")
         raise DagMlUnsupported(f"engine='dag-ml' does not yet honor the run() option {key!r}.")
     return quota
 
@@ -457,8 +456,7 @@ def run_via_dagml(
     if parent_run_id is not None and (not isinstance(parent_run_id, str) or not parent_run_id or not effective_runner_kwargs.get("workspace_path")):
         raise ValueError("store_run_id requires an existing run ID and its explicit workspace_path")
     quota = _reject_unsupported_run_options(refit=refit, project=project, session=session, cache=cache, runner_kwargs=effective_runner_kwargs)
-    from nirs4all.core.logging import get_logger
-    from nirs4all.core.logging.config import configure_run_logging
+    from nirs4all.core.logging import configure_run_logging, get_logger
 
     configure_run_logging(verbose)
     logger = get_logger(__name__)

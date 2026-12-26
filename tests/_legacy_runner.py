@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
-from nirs4all.core.logging import configure_logging, get_config
+from nirs4all.core.logging import configure_logging
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
@@ -83,13 +83,6 @@ class PipelineRunner:
         random_state: int | None = None,
         n_jobs: int = 1,
         report_naming: Literal["nirs", "ml"] = "nirs",
-        # Logging configuration
-        log_file: bool = True,
-        log_format: str = "pretty",
-        use_unicode: bool | None = None,
-        use_colors: bool | None = None,
-        show_progress_bar: bool = True,
-        json_output: bool = False,
         should_stop: Callable[[], bool] | None = None,
     ):
         """Initialize pipeline runner.
@@ -117,14 +110,6 @@ class PipelineRunner:
                 is controlled separately via branch-level parallel config.
             report_naming: Naming convention for metrics in reports ("nirs" or "ml").
                 Defaults to "nirs" (chemometrics terminology).
-            log_file: Whether to write logs to workspace/logs/ directory
-            log_format: Output format: "pretty" (default), "minimal", or "json"
-            use_unicode: Use Unicode symbols (auto-detected if None). Set to False
-                for HPC/cluster environments without Unicode support.
-            use_colors: Use ANSI colors (auto-detected if None). Set to False to
-                disable colored output.
-            show_progress_bar: Whether to show TTY-aware progress bars
-            json_output: Also write JSON Lines log file for machine parsing
         """
         if random_state is not None:
             init_global_random_state(random_state)
@@ -151,28 +136,7 @@ class PipelineRunner:
         self.n_jobs = n_jobs
         self.report_naming = report_naming
 
-        # Store logging configuration
-        self.log_file = log_file
-        self.log_format = log_format
-        self.use_unicode = use_unicode
-        self.use_colors = use_colors
-        self.show_progress_bar = show_progress_bar
-        self.json_output = json_output
-
-        # Configure logging system
-        log_dir = self.workspace_path / "logs" if log_file else None
-        configure_logging(
-            verbose=verbose,
-            log_file=log_file,
-            log_dir=log_dir,
-            log_format=log_format,
-            use_unicode=use_unicode,
-            use_colors=use_colors,
-            show_progress=True,
-            show_progress_bar=show_progress_bar,
-            json_output=json_output,
-        )
-        self._logging_file_handler = get_config()._file_handler
+        configure_logging(verbose)
 
         # Create orchestrator
         self.orchestrator = PipelineOrchestrator(
@@ -382,7 +346,7 @@ class PipelineRunner:
         return self.orchestrator.store
 
     def close(self) -> None:
-        """Close workspace resources, including this runner's file logger."""
+        """Close workspace resources."""
         for consumer in (self.predictor, self.retrainer):
             resolved = getattr(consumer, "_resolved", None)
             if resolved is not None:
@@ -391,14 +355,6 @@ class PipelineRunner:
             store = self.orchestrator.store
             if store is not None:
                 store.close()
-        handler = getattr(self, "_logging_file_handler", None)
-        if handler is not None:
-            handler.close()
-            logging.getLogger("nirs4all").removeHandler(handler)
-            config = get_config()
-            if config._file_handler is handler:
-                config._file_handler = None
-            self._logging_file_handler = None
 
     def show_figures(self, *, block: bool = True, close: bool = False) -> bool:
         """Show figures registered during pipeline execution."""

@@ -9,7 +9,6 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
-from nirs4all.config import validate_config_file
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline import PipelineConfigs
 
@@ -19,10 +18,6 @@ def test_simple_pls_yaml_keeps_headerless_rows(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     pipeline_path = "examples/configs/pipelines/simple_pls.yaml"
     dataset_path = "examples/configs/datasets/regression_basic.yaml"
-    for path in (pipeline_path, dataset_path):
-        valid, errors, _ = validate_config_file(path)
-        assert valid, errors
-
     pipeline = PipelineConfigs(pipeline_path, name="simple_pls")
     dataset = DatasetConfigs(dataset_path)
     result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path, verbose=0, save_charts=False)
