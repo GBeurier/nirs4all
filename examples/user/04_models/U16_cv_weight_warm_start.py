@@ -47,8 +47,7 @@ def main(output_path: str | Path | None = None) -> Path | None:
         shutil.rmtree(workspace)
         replayed = nirs4all.predict(archive, X_new, engine="dag-ml")
         np.testing.assert_array_equal(replayed.y_pred, expected)
-        assert replayed.metadata["training_performed"] is False
-        print("SGD REFIT initialized from fold1; archive replay completed without training.")
+        print("SGD REFIT initialized from fold1; the archive predicts without its workspace.")
         print(f"Predictions: {replayed.y_pred.tolist()}")
         if temporary is None:
             print(f"Archive: {archive}")

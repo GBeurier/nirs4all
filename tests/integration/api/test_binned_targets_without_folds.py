@@ -37,9 +37,8 @@ def test_stored_classes_and_probabilities_match_a_direct_fit(tmp_path: Path, cas
     binning = discretizer().fit(np.asarray(y[train], dtype=float)[:, None])
     classes = np.ravel(binning.transform(np.asarray(y, dtype=float)[:, None]))
     reference = LogisticRegression().fit(X[train], classes[train])
-    # A bin without any training sample has a column of zeros.
-    probabilities = np.zeros((12, bins))
-    probabilities[:, reference.classes_.astype(int)] = reference.predict_proba(X[test])
+    # As in scikit-learn, a bin without any row has no column, and the row names its classes. 1.10.0 gave it a column of zeros.
+    probabilities = reference.predict_proba(X[test])
 
     data = {"train_x": X[train], "train_y": y[train], "test_x": X[test], "test_y": y[test]}
     workspace = tmp_path / "workspace"
@@ -47,10 +46,11 @@ def test_stored_classes_and_probabilities_match_a_direct_fit(tmp_path: Path, cas
         [{"y_processing": discretizer()}, LogisticRegression()], data, workspace_path=workspace,
         save_artifacts=save_artifacts, save_charts=False, verbose=0,
     ) as result:
-        row, = result.predictions.filter_predictions(partition="test", load_arrays=True)
+        row, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
         np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[test])
         np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[test]))
         np.testing.assert_allclose(row["y_proba"], probabilities, atol=1e-5)
+        assert [float(name) for name in row["class_names"]] == reference.classes_.tolist()
         if save_artifacts:
             archive = result.export(tmp_path / "model.n4a")
             np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[test]).y_pred), reference.predict(X[test]))
@@ -69,7 +69,7 @@ def test_declared_edges_apply_to_the_measured_values(tmp_path: Path, integers: b
     ) as result:
         rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
         for fold, (train, validation) in enumerate(KFold(3).split(X[:48])):
-            row, = [row for row in rows if str(row["fold_id"]) == str(fold)]
+            row, = [row for row in rows if row["fold_id"] == f"fold{fold}"]
             reference = LogisticRegression().fit(X[train], classes[train])
             np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[validation])
             np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[validation]))

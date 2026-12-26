@@ -237,14 +237,14 @@ def test_the_progress_callback_follows_a_search_and_can_stop_it(tmp_path):
     seen = []
 
     def stop(event):
-        seen.append([trial["score"] for trial in event["checkpoint"]["trials"]])
+        seen.append([trial["evidence"]["score"] for trial in event["checkpoint"]["trials"]])
         return len(seen[-1]) < 2
 
     with pytest.raises(Exception, match="cancelled between trials, after 2 of them"):
         nirs4all.run([Ridge()], data, tuning={**options, "progress_callback": stop}, save_artifacts=False)
     assert [len(trials) for trials in seen][-1] == 2
     seen.clear()
-    result = nirs4all.run([Ridge()], data, tuning={**options, "resume": True, "progress_callback": lambda event: stop(event) and None}, save_artifacts=False)
+    result = nirs4all.run([Ridge()], data, tuning={**options, "resume": True, "progress_callback": lambda event: [stop(event)]}, save_artifacts=False)
     np.testing.assert_allclose(seen[-1], scores, rtol=1e-10)
     assert result.tuning_best_value == pytest.approx(min(scores), rel=1e-10)
     with pytest.raises(TypeError, match="must be a function"):

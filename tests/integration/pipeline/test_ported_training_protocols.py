@@ -51,7 +51,7 @@ def _run(steps: list[Any], x: Any, y: np.ndarray, tmp_path: Path, **options: Any
 
 def _rows(result: Any, **filters: Any) -> dict[tuple[str, str], dict[str, Any]]:
     rows = result.predictions.filter_predictions(load_arrays=True, **filters)
-    scoped = {(row["partition"], str(row["fold_id"])): row for row in rows}
+    scoped = {(row["partition"], row["fold_id"].removeprefix("fold")): row for row in rows}
     assert len(scoped) == len(rows)
     return scoped
 

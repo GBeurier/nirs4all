@@ -67,7 +67,7 @@ def test_native_regressor_matches_sklearn(data, tmp_path):
         np.testing.assert_allclose(native.cv_best_score, host_score, rtol=1e-6)
         np.testing.assert_allclose(native.cv_best_score, rmse, rtol=1e-6)
         for index, (_, validation) in enumerate(folds):
-            row, = native.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            row, = native.predictions.filter_predictions(partition="val", fold_id=f"fold{index}", load_arrays=True)
             np.testing.assert_array_equal(row["sample_indices"], validation)
             np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[validation], rtol=1e-6, atol=1e-8)
         archive = native.export(tmp_path / "pls.n4a")
@@ -91,7 +91,7 @@ def test_roles_run_in_pipelines(data, steps):
     """The node battery runs the other steps on every host."""
     with run([*steps, {"model": roles.CPPLS(n_components=3)}], data) as result:
         assert np.isfinite(result.cv_best_score)
-        rows = [result.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True) for index in range(3)]
+        rows = [result.predictions.filter_predictions(partition="val", fold_id=f"fold{index}", load_arrays=True) for index in range(3)]
         assert all(len(fold) == 1 for fold in rows)
         ids = np.concatenate([fold[0]["sample_indices"] for fold in rows])
         assert len(set(ids)) == len(ids)
@@ -233,8 +233,8 @@ def test_json_recipe_of_role_tokens_runs(data, tmp_path):
     with run(str(path), data) as token_run, run(direct, data) as instance_run:
         np.testing.assert_allclose(token_run.cv_best_score, instance_run.cv_best_score, rtol=1e-12)
         for index in range(3):
-            token_row, = token_run.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
-            instance_row, = instance_run.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            token_row, = token_run.predictions.filter_predictions(partition="val", fold_id=f"fold{index}", load_arrays=True)
+            instance_row, = instance_run.predictions.filter_predictions(partition="val", fold_id=f"fold{index}", load_arrays=True)
             np.testing.assert_array_equal(token_row["sample_indices"], instance_row["sample_indices"])
             np.testing.assert_array_equal(token_row["y_pred"], instance_row["y_pred"])
 
@@ -270,8 +270,8 @@ def test_default_filter_runs_in_by_filter_branch(data, monkeypatch):
         assert result.execution_lane == "mixed"
         assert result.cv_best_score == shared.cv_best_score
         for index in range(3):
-            row, = result.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
-            reference, = shared.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            row, = result.predictions.filter_predictions(partition="val", fold_id=f"fold{index}", load_arrays=True)
+            reference, = shared.predictions.filter_predictions(partition="val", fold_id=f"fold{index}", load_arrays=True)
             np.testing.assert_array_equal(row["sample_indices"], reference["sample_indices"])
             np.testing.assert_array_equal(row["y_pred"], reference["y_pred"])
 
@@ -400,7 +400,7 @@ def test_reference_partition_reaches_every_fit():
     model = roles.method_class("models.transfer.di_pls")
     with run([KFold(3), {"model": model(n_components=2), "fit_inputs": {"target_partition": "new instrument"}}], stored) as result:
         for index, (train, validation) in enumerate(KFold(3).split(x[:30])):
-            row, = result.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            row, = result.predictions.filter_predictions(partition="val", fold_id=f"fold{index}", load_arrays=True)
             expected = model(n_components=2).fit(x[train], targets[train], X_target=x[30:]).predict(x[validation])
             order = np.argsort(row["sample_indices"])
             np.testing.assert_array_equal(np.sort(row["sample_indices"]), validation)
