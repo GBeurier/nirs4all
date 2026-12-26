@@ -180,6 +180,8 @@ class SklearnHost:
                     known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
                 # Core sends the rows that watch a training to an operator with `watched_training`.
                 watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
+                known |= {"groups": _groups(fitted, rows)} if _splits_by_group(fitted) else {}
+                known |= _names(fitted.fit, rows)
                 fitted.fit(x, *([] if y is None else [y]), **weight, **known, **masks, **watch)
             elif action == "mask":
                 known = {column: np.asarray(cells) for column, cells in rows["metadata"].items()}
@@ -188,7 +190,8 @@ class SklearnHost:
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
-                block = getattr(fitted, action)(x, **masks)
+                asked = getattr(fitted, action)
+                block = asked(x, **masks, **_names(asked, rows))
         if action in ("split", "fit"):
             return self._keep(fitted, seeded, classifies) if action == "fit" else (json.dumps({"folds": folds, "seeded": seeded}), None)
         block = np.asarray(block.toarray() if hasattr(block, "toarray") else block, dtype="<f8")
@@ -235,7 +238,7 @@ class SklearnHost:
             return None
         cls = found if isinstance(found, type) else type(found)
         bases = {base.__name__ for base in cls.__mro__}
-        capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
+        capabilities = ["column_aligned"] if bases & {"OneToOneFeatureMixin", "SpectraTransformerMixin"} else []
         capabilities += ["open_params"] if "_BaseComposition" in bases else []
         capabilities += ["open_params", "reads_sources"] if getattr(cls, "reads_sources", False) else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
@@ -254,7 +257,11 @@ class SklearnHost:
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
+            # A fit such as `fit(self, features, labels)` takes the target under another name.
+            after = list(reads.values())[2:3]
+            inputs |= {"y": "optional"} if after and after[0].kind is after[0].POSITIONAL_OR_KEYWORD and after[0].default is after[0].empty else {}
             inputs |= {"y": "required"} if role in ("regressor", "classifier", "model") else {}
+            inputs |= {"groups": "optional"} if _splits_by_group(found) else {}
             if role == "sample_filter" and (y := inspect.signature(cls.get_mask).parameters.get("y")):
                 inputs["y"] = "required" if y.default is y.empty else "optional"
         # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
@@ -402,6 +409,26 @@ def _is_stateless(found: Any) -> bool:
         return not get_tags(found() if isinstance(found, type) else found).requires_fit
     except Exception:  # noqa: BLE001 A class with a required parameter, or without tags, says nothing.
         return False
+
+
+def _splits_by_group(operator: Any) -> bool:
+    """Whether the operator makes folds of its own that keep the groups together, as ``GridSearchCV(cv=GroupKFold(3))``."""
+    return any(base.__name__ == "GroupsConsumerMixin" for base in type(getattr(operator, "cv", None)).__mro__)
+
+
+def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
+    """The group of each training row, for a model that keeps them together."""
+    import numpy as np
+
+    groups = np.asarray(rows.get("groups") or [])
+    if len(np.unique(groups)) == len(groups):
+        raise ValueError(f"the folds inside {type(operator).__name__} keep the groups together, and no group of the training rows has two of them: give the groups to the dataset, or another `cv`")
+    return groups
+
+
+def _names(call: Any, rows: Mapping[str, Any]) -> dict[str, Any]:
+    """The names of the samples, for a ``fit`` or a ``predict`` with the argument ``sample_ids``."""
+    return {"sample_ids": rows["sample_ids"]} if "sample_ids" in inspect.signature(call).parameters else {}
 
 
 def _wavelengths(axis: tuple[str, list[float]] | None) -> Any:
