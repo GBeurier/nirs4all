@@ -76,7 +76,8 @@ signed 64-bit integer and every number is binary64, little-endian. Matrices go r
 The fields of a call are `action`, `operator` (without its language), `params`, `task`
 (`node_id`, `phase`, `fold_id`, `variant_id`, `role`, `seed`), `handle` and `rows`. `rows` has the
 shapes of `x` and `y`, the `sample_ids`, and what the operator asked for: `groups`,
-`sample_weight`, `metadata`, `axis`.
+`sample_weight`, `metadata`, `axis` (the unit and the position of each column; wavelengths and
+wavenumbers are in `nm`).
 
 | `action` | Answer |
 | --- | --- |
