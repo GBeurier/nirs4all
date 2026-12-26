@@ -755,8 +755,36 @@ objects. The new rows of a prediction bring their own words.
 - Another step refuses the source by its name.
 
 A prediction takes `dataset` instead of `sample_ids` and `x`: a record with these sources by
-their names, in any order. Core refuses a source that is absent, or that has another width,
-other column names, units or coordinates.
+their names, in any order. Core refuses a source that is absent.
+
+### Bands of new rows
+
+A dataset of new rows gives the model the columns of its training, in the order of the
+training. This holds for a prediction, an explanation, a calibration, a robustness report and a
+transfer, with a run or a `.n4a` file, for one source and for several.
+
+- Core finds a column by its coordinate, or else by its name. `1000` and `1000.0` are the same
+  band. Another order of the columns changes nothing.
+- Columns that the training does not have are left out, and a warning counts and names them.
+- A band of the training that the new rows lack is refused by its name.
+- With as many columns and other numbers, a band may differ by less than half of the step to its
+  neighbour, as between two files of one instrument. Core refuses a larger difference.
+- Two declared units must agree: Core does not convert cm-1 to nm. When the new rows have the
+  same numbers as the training in another unit, one of the two units is wrong: Core reads them as
+  the same bands and warns.
+- A matrix, or a dataset whose columns have no names, is read by position. It needs the number of
+  columns of the training. When the model knows its bands, a warning says that Core cannot check
+  them.
+
+Example: a model of the bands 1000, 1100 and 1200 gets a file with the columns 1200, 1300, 1100
+and 1000. It reads 1000, 1100 and 1200, and warns that it leaves out 1300. A file with 1000, 1200
+and 1300 is refused, because it lacks 1100.
+
+The command `training-columns --input request.json` gives these columns without a prediction. The
+request holds `given`, the sources of the new rows without their values (`name`, `axes`, `shape`,
+`feature_names`, `axis_units`, `axis_coordinates`), and `model`, the record of a run, or
+`trained`, the sources of a dataset. The answer holds `columns`, one list for each source, and
+`warnings`. In Python: `training_columns(data, trained)`.
 
 ## Repeated measurements
 

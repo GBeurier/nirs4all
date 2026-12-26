@@ -56,7 +56,7 @@ fn a_model_of_one_source_refuses_other_wavelengths() {
     moved["dataset"]["sources"][0]["axis_coordinates"] =
         json!({"wavelength": [1400.0, 1410.0, 1420.0, 1430.0]});
     let error = asked(&record, &moved).unwrap_err();
-    let text = "the coordinates of the source `nir` differ from those of the training";
+    let text = "the source `nir` lacks 4 band(s) of the training data: 1000, 1010, 1020, 1030";
     assert!(error.contains(text), "{error}");
     assert!(replayed(&sealed(&record), &moved).is_err());
 }
@@ -147,7 +147,7 @@ fn an_archive_refuses_other_sources_by_their_name() {
     );
     refused(
         &|sources| sources[1]["axis_units"]["wavelength"] = json!("um"),
-        "the units of the source `nir` differ",
+        "the bands of the source `nir` are in um, and those of the training data in nm",
     );
     refused(
         &|sources| {

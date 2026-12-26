@@ -41,7 +41,7 @@ use io_package_provider::{
 };
 #[path = "stored_recipe.rs"]
 mod stored_recipe;
-use crate::pipeline_workflow::dsl_sources::as_read;
+use crate::pipeline_workflow::dsl_sources::{as_read, with_training_bands};
 pub(crate) use stored_recipe::{StoredRecipe, RECIPE_MEMBER};
 
 const TRAINING_RELATIONS_METADATA: &str = "native_pipeline_training_relations";
@@ -330,15 +330,22 @@ fn compare_schema(normalized: &Value, source: &str, anchor: &Value) -> ActionRes
 }
 
 /// The rows of `value` as the model of `config` reads them, and what a reader has to know.
-/// Several sources come joined.
+/// Several sources come joined. `signed` is the schema of the only source of other models.
 fn rows_as_read<'a>(
     config: &Value,
+    signed: Option<&Value>,
     value: &'a Value,
 ) -> ActionResult<(Cow<'a, Value>, Vec<String>)> {
     let Some(schemas) = config["sources"].as_array() else {
-        return Ok((Cow::Borrowed(value), Vec::new()));
+        let source_id = config["source_id"].as_str().unwrap_or_default();
+        let same = |signed: &&Value| compare_schema(value, source_id, signed).is_ok();
+        let Some(signed) = signed.filter(|signed| !same(signed)) else {
+            return Ok((Cow::Borrowed(value), Vec::new()));
+        };
+        let read = with_training_bands(config, signed, value).map_err(NativeActionError::Schema)?;
+        return Ok((Cow::Owned(read.0), read.1));
     };
-    let read = as_read(config, value).map_err(NativeActionError::Record)?;
+    let read = as_read(config, &Value::Null, value).map_err(NativeActionError::Record)?;
     for schema in schemas {
         let name = schema["name"].as_str().unwrap_or_default();
         compare_schema(&read.record, name, schema)?;
@@ -577,6 +584,16 @@ impl StoredTraining {
             .config(&self.fit.plan().campaign, &self.source_id)
     }
 
+    /// `record` with the bands of the training in each source, and what the user has to know.
+    pub(crate) fn with_training_bands(&self, record: &Value) -> ActionResult<(Value, Vec<String>)> {
+        let signed = self.metadata("raw_source_schema");
+        with_training_bands(&self.config(), signed.unwrap_or(&Value::Null), record).map_err(|e| {
+            NativeActionError::Schema(format!(
+                "the new data does not match the fitted estimator: {e}"
+            ))
+        })
+    }
+
     /// The fitted steps take the variables of their training, in the same order.
     pub(crate) fn check_same_bands(&self, normalized: &Value) -> ActionResult<()> {
         // Methods computes in float64, so the type of the numbers does not matter here.
@@ -597,7 +614,8 @@ impl StoredTraining {
         };
         let config = self.config();
         if let Some(sources) = config["sources"].as_array() {
-            let read = as_read(&config, normalized).map_err(NativeActionError::Record)?;
+            let read = as_read(&config, &Value::Null, normalized);
+            let read = read.map_err(NativeActionError::Record)?;
             return sources.iter().try_for_each(|anchor| {
                 compare(
                     &read.record,
@@ -1002,7 +1020,9 @@ pub(crate) fn prepare_action(
     if let Some(id) = &input_id {
         validate_dataset_descriptor(embedded_record(container, id)?.0, bytes, &raw)?;
     }
-    let (mut value, warnings) = rows_as_read(&config, &raw)?;
+    let metadata_anchor = campaign.metadata.get("raw_source_schema");
+    let new = metadata_anchor.filter(|_| input_id.is_none());
+    let (mut value, warnings) = rows_as_read(&config, new, &raw)?;
     let normalized = normalized_record(&value)?;
     if input_id.is_some() {
         value = recipe.with_learned_target(campaign, value)?;
@@ -1016,7 +1036,6 @@ pub(crate) fn prepare_action(
     {
         return Err(unsupported("single source IO record required"));
     }
-    let metadata_anchor = campaign.metadata.get("raw_source_schema");
     let mut schema_validation = "unavailable";
     if let Some(anchor) = metadata_anchor {
         compare_schema(&normalized, source_id, anchor)?;
@@ -1044,7 +1063,7 @@ pub(crate) fn prepare_action(
         let anchor = match &decoded_anchor {
             Some(anchor) => {
                 validate_dataset_descriptor(artifact, anchor_bytes, anchor)?;
-                rows_as_read(&config, anchor)?.0
+                rows_as_read(&config, None, anchor)?.0
             }
             None => Cow::Borrowed(&*value),
         };

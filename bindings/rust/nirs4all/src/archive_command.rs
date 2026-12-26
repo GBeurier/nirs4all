@@ -88,6 +88,7 @@ fn options(
             | "robustness-predictions"
             | "robustness-datasets"
             | "pipeline-explain"
+            | "training-columns"
             | "transfer-choice"
             | "workflow-run"
             | "workflow-predict"
@@ -199,6 +200,7 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
+        "training-columns" => &["input", "output"],
         "robustness-predictions" | "robustness-datasets" => &["input", "methods-library", "output"],
         "conformal-pipeline" => &[
             "input",
@@ -1100,6 +1102,11 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             text_option(values, "run-id")?,
             memory_budget(values)?,
         )?;
+        return emit_json(values, &result);
+    }
+    if command == "training-columns" {
+        let input = read_json_transport(Path::new(required(values, "input")?))?;
+        let result = crate::pipeline_workflow::dsl_sources::training_columns(&serde_json::from_str(&input)?)?;
         return emit_json(values, &result);
     }
     if command.starts_with("robustness-") {

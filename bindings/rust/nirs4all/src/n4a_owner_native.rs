@@ -583,6 +583,29 @@ pub(crate) fn retrain_stored(
     stored: &StoredTraining,
     request: NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
+    if !matches!(request.mode, RetrainMode::Transfer { .. }) {
+        return retrain_rows(stored, request);
+    }
+    // The kept steps read the bands of their training. The new archive keeps the rows as read.
+    let given = normalized_record(&decode_record(request.record, request.memory_budget)?)?;
+    let (read, warnings) = stored.with_training_bands(&given)?;
+    if read == given {
+        return retrain_rows(stored, request);
+    }
+    let record = serde_json::to_vec(&read).map_err(|e| NativeActionError::Record(e.to_string()))?;
+    let request = NativeRetrainRequest {
+        record: &record,
+        ..request
+    };
+    let mut made = retrain_rows(stored, request)?;
+    made.warnings.extend(warnings);
+    Ok(made)
+}
+
+fn retrain_rows(
+    stored: &StoredTraining,
+    request: NativeRetrainRequest<'_>,
+) -> ActionResult<NativeRetrained> {
     let StoredRecipe::Linear(stored_recipe) = &stored.recipe else {
         return recipe_archive::retrain(stored, request);
     };

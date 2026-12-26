@@ -2,6 +2,14 @@
 
 ## [0.11.0] - Unreleased
 
+- New rows are read by their wavelengths or names, and no longer by the place of their columns.
+  Predictions, explanations, calibrations, robustness reports and transfers accept bands in
+  another order. They leave out the bands that the training does not have, with a warning, and
+  refuse a band that is absent, by its name. Before, some of them refused another order and others
+  read the wrong bands without a word. A matrix has no names: it is read by position, with a
+  warning when the model knows its bands. `training_columns` in Python, or the command
+  `training-columns`, gives the columns that a model reads. The robustness report and the
+  intervals of a dataset have a list `warnings`.
 - A stored model is checked and opened once, and then predicts any number of batches.
   `predict_pipeline`, `explain_pipeline`, the robustness modes and the calibration of a
   model use this one path, so an explanation no longer opens the model for each batch. The
