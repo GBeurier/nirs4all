@@ -68,6 +68,7 @@ fn operator(name: &str) -> Option<Value> {
             json!(["reads_sources"]),
             json!({"y": "required"}),
         ),
+        "lib.Cut" => ("transformer", json!(["discretizer"]), json!({})),
         "lib.Low" => ("sample_filter", json!([]), json!({})),
         "lib.LowTarget" => ("sample_filter", json!([]), json!({"y": "required"})),
         "lib.Site" => (
@@ -126,6 +127,11 @@ impl Toy {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
             "lib.Root" | "lib.Read" | "lib.Site" => vec![],
             "lib.Low" => vec![mean(column(x, 0))],
+            "lib.Cut" => {
+                let point = mean(column(x, 0));
+                answer.result = Some(json!([[point]]));
+                vec![point]
+            }
             "lib.LowTarget" => vec![mean(call.rows.y.unwrap().values.iter().copied())],
             "lib.Center" => (0..x.cols).map(|col| mean(column(x, col))).collect(),
             "lib.Line" => {
@@ -202,6 +208,7 @@ impl Toy {
                 }
             }
             ("lib.Low", _) => (1, column(x, 0).map(low).collect()),
+            ("lib.Cut", _) => (1, column(x, 0).map(|v| 1. - low(v)).collect()),
             ("lib.Site", _) => {
                 let dropped = &call.params["drop"];
                 let kept = |cell: &&Value| f64::from(u8::from(*cell != dropped));
