@@ -32,12 +32,15 @@ pub(crate) struct RunFacts<'a> {
     pub task_type: &'a str,
     /// The graph of every variant; the outcome keeps the selected one.
     pub graph: &'a GraphSpec,
-    /// Every row of the dataset, in its order.
+    /// The names of all the rows of the dataset, in its order. A run can leave rows out, and
+    /// `sample_indices` of the results count them.
+    pub sample_ids: Vec<&'a str>,
+    /// The rows that the run reads, in the order of the dataset.
     pub rows: &'a SampleRelationSet,
     pub feature_count: usize,
     /// The refits of the pipelines ranked second, third and so on.
     pub others: &'a [TrainingOutcome],
-    /// The metadata columns of the dataset, with one value for each row.
+    /// The metadata columns of the dataset, with one value for each of `rows`.
     pub metadata: &'a Value,
     /// Class names by class number, empty when the numbers are the classes.
     pub class_names: &'a [String],
@@ -466,8 +469,8 @@ pub(crate) fn run_results(
     let classes = classification
         .then(|| Classes::of(&reports, &arrays))
         .flatten();
-    let positions = facts.rows.records.iter().zip(0_i64..);
-    let positions: BTreeMap<_, _> = positions.map(|(r, i)| (r.sample_id.as_str(), i)).collect();
+    let positions = facts.sample_ids.iter().copied().zip(0_i64..);
+    let positions = positions.collect::<BTreeMap<_, _>>();
     let metadata = &outcome.effective_plan.campaign.metadata;
     let random_state = metadata.get(RANDOM_STATE).unwrap_or(&Value::Null);
     let seed = &random_state["seed"];
@@ -579,10 +582,24 @@ pub(crate) fn run_results(
     }
     let scores = serde_json::to_value(&score_set).map_err(|e| e.to_string())?;
     let masked = rows.iter().any(|row| row.y_true_mask.is_some());
+    let read = facts.rows.records.iter().enumerate();
+    let read = read.map(|(at, row)| (row.sample_id.as_str(), at));
+    let read = read.collect::<BTreeMap<_, _>>();
+    // The place in `rows` of each row of the dataset.
+    let places = facts.sample_ids.iter().map(|id| read.get(id).copied());
+    let places = places.collect::<Vec<_>>();
     let column = |value: fn(&dag_ml_core::SampleRelation) -> Option<String>| {
-        let values = facts.rows.records.iter().map(value).collect::<Vec<_>>();
+        let values = places.iter().map(|at| value(&facts.rows.records[(*at)?]));
+        let values = values.collect::<Vec<_>>();
         values.iter().any(Option::is_some).then_some(values)
     };
+    let columns = facts.metadata.as_object().map(|columns| {
+        let columns = columns.iter().map(|(name, cells)| {
+            let cells = places.iter().map(|at| at.map(|at| cells[at].clone()));
+            (name, cells.collect::<Vec<_>>())
+        });
+        columns.collect::<BTreeMap<_, _>>()
+    });
     let trained = std::iter::once(outcome).chain(facts.others);
     let warnings = trained.clone().flat_map(|member| &member.warnings);
     let warnings = warnings.filter(|text| !notices.contains(text));
@@ -607,7 +624,7 @@ pub(crate) fn run_results(
                 "group": column(|row| row.group_id.as_ref().map(ToString::to_string)),
                 "repetition": column(|row| row.origin_sample_id.as_ref()
                     .filter(|origin| **origin != row.sample_id).map(ToString::to_string)),
-                "metadata": facts.metadata,
+                "metadata": columns,
             },
         },
     });

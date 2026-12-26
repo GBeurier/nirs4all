@@ -1356,12 +1356,23 @@ fn fit_dsl_fields(
         .map(|output| &output.binding.target_names);
     let class_names = class_names.and_then(|names| provider.categories(names.first()?));
     notices.extend(crate::run_options::checkpoint_notice());
+    let named = written["dataset"]["sample_ids"].as_array();
+    let named = named
+        .filter(|_| repetitions.is_none())
+        .into_iter()
+        .flatten();
+    let mut sample_ids = named.filter_map(Value::as_str).collect::<Vec<_>>();
+    if sample_ids.is_empty() {
+        let rows = provider.dataset_rows().records.iter();
+        sample_ids.extend(rows.map(|row| row.sample_id.as_str()));
+    }
     let mut results = crate::run_result::run_results(
         &training,
         &crate::run_result::RunFacts {
             dataset: &dataset.name,
             task_type: &dataset.task_type,
             graph: &request.graph,
+            sample_ids,
             rows: provider.dataset_rows(),
             metadata: &features.dataset["dataset"]["metadata"],
             feature_count: provider.feature_count(),
