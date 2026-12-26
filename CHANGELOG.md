@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Runs in Core
+
+- `nirs4all.run` gives each recipe to `nirs4all-core` first, and returns its
+  `RunResult`. A recipe that Core does not support yet runs in the Python
+  engine, and the log says so at the debug level. An error in the recipe is
+  raised at once.
+  - The folds, the selection, the final fit and the scores are those of
+    Core. Scores agree with the Python engine for the same seed. Copies of
+    `sample_augmentation` and other random draws differ: Core has its own
+    seed for each fit.
+  - The rows have `dataset`, `variant_id` and `model_id`. They have no
+    `chain_id` and no `branch_name`.
+  - A recipe without a splitter has a validation score, from two folds.
+- `nirs4all.hosts.PythonHost` gives each operator to the Python library that
+  runs it: PyTorch, TensorFlow, JAX, AutoGluon, then scikit-learn. A network is a factory
+  with the decorator `framework`, or an object of its library.
+  - Each fit of a network has its own seed, from the `random_state` of the run.
+    1.10 seeded a run once, so the first weights of a fold and its scores
+    differ. The same weights, rows and order of batches give the same numbers.
+  - `patience` stops the training of a PyTorch or JAX network early. In 1.10 it
+    changed nothing. With `patience` or `validation_split`, a part of the rows
+    of each fit (a fifth, unless `validation_split` says otherwise) watches the
+    training and the best weights come back. These rows are never those that
+    give a score. Without the two, all the rows train the network, as before.
+  - The archive holds the recipe of the network and its weights.
+  - A binary classifier with two outputs trains in Keras without a written loss.
+
 ### Integer targets
 
 - **Recheck every regression on integer targets.** This concerns targets such
