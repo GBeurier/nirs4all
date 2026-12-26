@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
-use crate::run_result::REFIT;
+use crate::run_result::{shown_name, REFIT};
 
 /// The fields of a row whose size grows with its samples.
 pub(crate) const ARRAYS: [&str; 8] = [
@@ -110,10 +110,10 @@ pub struct BySample {
     /// The metadata column that names the sample of each row. Without it, the repetitions
     /// that the dataset declares.
     column: Option<String>,
-    #[serde(default)]
-    method: RowReduction,
-    #[serde(default)]
-    exclude_outliers: bool,
+    /// Without it, the method that the run declares in `aggregate`, or the mean.
+    method: Option<RowReduction>,
+    /// Without it, the choice of the run.
+    exclude_outliers: Option<bool>,
 }
 
 impl BySample {
@@ -137,6 +137,10 @@ impl BySample {
                 }
             ))
         })?;
+        let declared = view.predictions.iter();
+        let declared = declared.filter_map(|row| row.aggregation.as_ref());
+        let mut declared = declared.map(|by| (by.method, by.exclude_outliers));
+        let (method, exclude_outliers) = declared.next().unwrap_or_default();
         let mut view = view.clone();
         view.predictions.retain(|row| row.aggregation.is_none());
         let mut unit_by_sample = BTreeMap::new();
@@ -156,8 +160,8 @@ impl BySample {
         let units = AggregationUnits {
             by: by.into(),
             unit_by_sample,
-            method: self.method,
-            exclude_outliers: self.exclude_outliers,
+            method: self.method.unwrap_or(method),
+            exclude_outliers: self.exclude_outliers.unwrap_or(exclude_outliers),
         };
         view.aggregate(&units).map_err(|error| error.to_string())?;
         Ok(view)
@@ -387,6 +391,18 @@ fn class_values(manifest: &Value, numbers: &[f64]) -> Vec<f64> {
     numbers.iter().filter_map(value).collect()
 }
 
+/// The parameters that a search of the recipe chose for the model of the row, with the names
+/// of the recipe: the search of its fold, or that of the final model.
+fn chosen<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) -> &'a Value {
+    let searches = view.manifest["run"]["searches"].as_array();
+    let fold = (row.source_fold() != REFIT).then_some(row.source_fold());
+    let search = searches.into_iter().flatten().find(|search| {
+        search["fold_id"].as_str().map(shown_name).as_deref() == fold
+            && (search["node_id"].is_null() || search["node_id"].as_str() == node(row))
+    });
+    search.map_or(&Value::Null, |search| &search["params"])
+}
+
 /// One row for a reader: class values instead of class numbers, the group and the
 /// repetition of each sample.
 fn shown(
@@ -405,6 +421,7 @@ fn shown(
     fields.insert("preprocessings".into(), json!(steps));
     fields.insert("steps".into(), made["steps"].clone());
     fields.insert("branch_name".into(), made["branch"].clone());
+    fields.insert("best_params".into(), chosen(view, row).clone());
     let width = &view.manifest["run"]["feature_count"];
     fields.insert("n_features".into(), width.clone());
     fields.insert("n_samples".into(), json!(row.y_pred_shape.first()));
