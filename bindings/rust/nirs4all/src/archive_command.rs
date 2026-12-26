@@ -439,6 +439,7 @@ fn task_lines() -> crate::runs::RunWatcher {
                 let _ = writeln!(std::io::stderr(), "nirs4all-task {event}");
             }
         }),
+        on_trial: std::sync::Arc::new(|_| ()),
         stop: std::sync::Arc::new(|| false),
     }
 }

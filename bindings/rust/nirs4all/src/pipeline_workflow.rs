@@ -2,13 +2,15 @@
 //! Numerics, execution, leakage validation and portable state belong upstream.
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_aggregation.rs"]
-mod dsl_aggregation;
+pub(crate) mod dsl_aggregation;
 #[path = "dsl_cut_target.rs"]
 pub(crate) mod dsl_cut_target;
 #[path = "dsl_fold_file.rs"]
 mod dsl_fold_file;
 #[path = "dsl_groups.rs"]
 mod dsl_groups;
+#[path = "dsl_metadata_filter.rs"]
+mod dsl_metadata_filter;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]

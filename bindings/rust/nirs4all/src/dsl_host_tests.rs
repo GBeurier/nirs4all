@@ -19,7 +19,8 @@ mod jobs;
 const LINE: &str = "toy:lib.Line";
 const CENTER: &str = "toy:lib.Center";
 
-/// `lib.Center` subtracts the column means, `lib.Line` is a line on the first column,
+/// `lib.Center` subtracts the column means, `lib.Line` is a line on the first column, whose
+/// `warm_start` goes half of the way from the slope of the start to its own,
 /// `lib.Shift` adds its seed to each cell of its copies, `lib.Low` keeps the rows whose
 /// first cell is below the mean, `lib.Root` is a square root and `lib.LowTarget` those whose target is,
 /// `lib.Noise` predicts its seed, `lib.Nearest` is a classifier with the nearest class
@@ -67,11 +68,17 @@ fn operator(name: &str) -> Option<Value> {
             json!(["reads_sources"]),
             json!({"y": "required"}),
         ),
+        "lib.Cut" => ("transformer", json!(["discretizer"]), json!({})),
         "lib.Low" => ("sample_filter", json!([]), json!({})),
         "lib.LowTarget" => ("sample_filter", json!([]), json!({"y": "required"})),
+        "lib.Site" => (
+            "sample_filter",
+            json!([]),
+            json!({"x": "none", "y": "none", "metadata": "required"}),
+        ),
         "lib.Line" | "lib.Noise" | "lib.Broken" => (
             "regressor",
-            json!([]),
+            json!(["warm_start"][usize::from(name != "lib.Line")..]),
             json!({"y": "required", "sample_weight": "optional"}),
         ),
         "lib.Nearest" => (
@@ -118,8 +125,13 @@ impl Toy {
         let mut answer = HostAnswer::default();
         let model = match acting(call) {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
-            "lib.Root" | "lib.Read" => vec![],
+            "lib.Root" | "lib.Read" | "lib.Site" => vec![],
             "lib.Low" => vec![mean(column(x, 0))],
+            "lib.Cut" => {
+                let point = mean(column(x, 0));
+                answer.result = Some(json!([[point]]));
+                vec![point]
+            }
             "lib.LowTarget" => vec![mean(call.rows.y.unwrap().values.iter().copied())],
             "lib.Center" => (0..x.cols).map(|col| mean(column(x, col))).collect(),
             "lib.Line" => {
@@ -129,6 +141,9 @@ impl Toy {
                 let slope = products.sum::<f64>()
                     / column(x, 0).map(|x| (x - mx).powi(2)).sum::<f64>()
                     * call.params.get("slope").map_or(1., |v| v.as_f64().unwrap());
+                let start = call.state.map(|state| state[..8].try_into().unwrap());
+                let start = start.map_or(slope, f64::from_le_bytes);
+                let slope = (start + slope) / 2.;
                 vec![slope, my - slope * mx]
             }
             "lib.Noise" => {
@@ -193,6 +208,12 @@ impl Toy {
                 }
             }
             ("lib.Low", _) => (1, column(x, 0).map(low).collect()),
+            ("lib.Cut", _) => (1, column(x, 0).map(|v| 1. - low(v)).collect()),
+            ("lib.Site", _) => {
+                let dropped = &call.params["drop"];
+                let kept = |cell: &&Value| f64::from(u8::from(*cell != dropped));
+                (1, call.rows.metadata["site"].iter().map(kept).collect())
+            }
             ("lib.LowTarget", _) => {
                 let y = call.rows.y.unwrap();
                 (1, y.values.iter().copied().map(low).collect())
@@ -261,6 +282,10 @@ impl Host for Toy {
                     code: Some(self.code.into()),
                     ..serde_json::from_value(value).unwrap()
                 });
+                // The filter of a step says what it reads, and its class does not.
+                if let (None, Some(class)) = (call.task.role, &mut answer.operator) {
+                    class.inputs.remove("metadata");
+                }
             }
             HostAction::Fit => return self.fit(call),
             HostAction::Split => {
@@ -620,6 +645,82 @@ fn a_host_filter_removes_or_marks_rows() {
         {"merge": "features"}, ridge()]);
     let record = hosted(&toy, branches, &data, json!({})).unwrap();
     assert!(later(&[&toy], &record).unwrap().is_finite());
+}
+
+/// A filter that reads the metadata alone gives the run of a dataset without its rows. The
+/// cut of the target learns nothing from them either.
+#[test]
+fn a_metadata_filter_removes_its_rows_before_the_folds() {
+    let mut data = data();
+    let sites = ["A", "B", "A", "C", "A", "C", "B", "A", "C", "A", "A", "C"];
+    data["dataset"]["metadata"] = json!({"site": sites});
+    let parts = |dropped: &[&str]| {
+        let part = |(row, site): (usize, &&str)| match (row % 5, dropped.contains(site)) {
+            (1, _) => "test",
+            (_, true) => "predict",
+            _ => "train",
+        };
+        let values = sites.iter().enumerate().map(part).collect::<Vec<_>>();
+        json!({"dtype": "<U7", "shape": [12], "values": values})
+    };
+    // The rows 1, 6 and 11 are test rows, and two of them are of the site `B`.
+    let folds = |data: &mut Value| {
+        for row in 0..12 {
+            if data["dataset"]["partitions"]["values"][row] != "train" {
+                data["fold_ids"][row] = Value::Null;
+            }
+        }
+    };
+    data["dataset"]["partitions"] = parts(&[]);
+    folds(&mut data);
+    let without = |dropped: &[&str]| {
+        let mut data = data.clone();
+        data["dataset"]["partitions"] = parts(dropped);
+        folds(&mut data);
+        data
+    };
+    let site = |name: &str| json!({"class": "toy:lib.Site", "params": {"drop": name}});
+    let tested = |record: &Value| {
+        let rows = record["results"]["predictions"].as_array().unwrap().iter();
+        let rows = rows.filter(|row| row["partition"] == "test");
+        rows.map(|row| row["y_pred"].clone()).collect::<Vec<_>>()
+    };
+    let bins = json!({"y_processing": {"class": "n4m:preprocessing.resampling.kbins_discretizer",
+        "params": {"n_bins": 2}}});
+    let classes = json!({"model": {"class": "n4m:models.classification.pls_lda",
+        "params": {"n_components": 1}}});
+    for (filters, mode, dropped) in [
+        (json!(site("C")), "any", vec!["C"]),
+        (json!([site("C"), site("B")]), "any", vec!["B", "C"]),
+        // No row is of two sites.
+        (json!([site("C"), site("B")]), "all", vec![]),
+    ] {
+        let exclude = json!({"exclude": filters, "mode": mode});
+        for model in [json!([{"model": ridge()}]), json!([bins, classes])] {
+            let steps = [
+                std::slice::from_ref(&exclude),
+                model.as_array().unwrap().as_slice(),
+            ]
+            .concat();
+            let record = hosted(&toy("toy"), json!(steps), &data, json!({})).unwrap();
+            let expected = run(model, &without(&dropped)).unwrap();
+            assert_eq!(oof(&record), oof(&expected));
+            assert_eq!(tested(&record), tested(&expected));
+            assert_eq!(tested(&record)[0].as_array().unwrap().len(), 3);
+            let told = warnings(&record).join(" ");
+            let text = "of 9 training rows take no part in the run";
+            let reason = "that `exclude` removes by their metadata";
+            assert_eq!(told.contains(text), !dropped.is_empty(), "{told}");
+            assert_eq!(told.contains(reason), !dropped.is_empty(), "{told}");
+            // A new training reads the recipe as written.
+            assert_eq!(record["config"]["pipeline"]["dsl"], json!(steps));
+        }
+    }
+    // Asked for, the rows stay in the validation of each fold.
+    let exclude = json!({"exclude": site("C"), "keep_in_oof": true});
+    let steps = json!([exclude, ridge()]);
+    let record = hosted(&toy("toy"), steps, &data, json!({})).unwrap();
+    assert_eq!(oof(&record)[0].len(), 9);
 }
 
 #[test]
@@ -1061,6 +1162,54 @@ fn a_grid_searches_the_parameters_of_a_host_model() {
     let double = json!([{"model": {"class": "lib.Line", "params": {"slope": 2.0}}}]);
     let double = hosted(&toy("toy"), double, &data, json!({})).unwrap();
     assert_eq!(later(&[&host], &record), later(&[&host], &double));
+}
+
+/// The fold that `warm_start_fold` names gives its fitted model to the final fit, of the same
+/// recipe among several.
+#[test]
+fn the_final_fit_starts_from_the_fitted_model_of_a_fold() {
+    let data = data();
+    let source = &data["dataset"]["sources"][0]["array"]["values"];
+    let y = data["dataset"]["y"]["values"].as_array().unwrap();
+    let line = |rows: Vec<usize>, factor: f64| {
+        let x = |row: &usize| source[*row][0].as_f64().unwrap();
+        let y = |row: &usize| y[*row].as_f64().unwrap();
+        let (mx, my) = (mean(rows.iter().map(x)), mean(rows.iter().map(y)));
+        let up = rows.iter().map(|row| (x(row) - mx) * (y(row) - my));
+        let down = rows.iter().map(|row| (x(row) - mx).powi(2));
+        (up.sum::<f64>() / down.sum::<f64>() * factor, mx, my)
+    };
+    let refit = json!({"slope": 3.0, "warm_start": true, "warm_start_fold": "fold1"});
+    let recipe = json!([{"_grid_": {"slope": [0.1, 1.0]}, "model": LINE, "refit_params": refit}]);
+    let host = toy("toy");
+    let record = hosted(&host, recipe.clone(), &data, json!({})).unwrap();
+    let (start, ..) = line((0..12).filter(|row| row % 3 != 1).collect(), 1.0);
+    let (own, mx, my) = line((0..12).collect(), 3.0);
+    // The new row has 1 in its first column.
+    let expected = my + (start + own) / 2. * (1. - mx);
+    let found = later(&[&host], &record).unwrap();
+    assert!((found - expected).abs() < 1e-10, "{found} {expected}");
+    let started = |call: &Value| call["params"].get("warm_start").is_some();
+    assert!(!calls(&host, "fit").iter().any(started));
+
+    for (from, to, text) in [
+        (
+            "fold1",
+            "last",
+            "there is no fold `last`; the folds are fold0, fold1, fold2",
+        ),
+        (
+            LINE,
+            "toy:lib.Noise",
+            "`toy:lib.Noise` cannot do it. A neural network can",
+        ),
+    ] {
+        let recipe = serde_json::from_str(&recipe.to_string().replace(from, to)).unwrap();
+        let host = toy("toy");
+        let error = hosted(&host, recipe, &data, json!({})).unwrap_err();
+        assert!(error.contains(text), "{error}");
+        assert!(calls(&host, "fit").is_empty());
+    }
 }
 
 /// A host step learns from each source alone, as a step of Methods.

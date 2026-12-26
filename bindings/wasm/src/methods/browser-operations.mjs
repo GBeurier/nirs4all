@@ -163,6 +163,10 @@ export function bindOperations(methods, native, options, inspectState) {
       const { axis, axisUnit } = ownerCoordinates(model.fitResult(), label, width);
       return exactJson(axis ? [axisUnit, axis] : null);
     },
+    fitResult: (model) => {
+      const found = model.fitResult();
+      return found && Object.entries(found).map(([name, value]) => ({ name, value }));
+    },
     indices: (model) => JSON.stringify(model.selectedIndices()),
     id: (model) => model.methodId,
     import: (bytes) => {

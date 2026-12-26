@@ -5,6 +5,10 @@ use super::*;
 use dag_ml_core::{CellText, DslTrainingRecipe};
 use std::collections::BTreeSet;
 
+/// The rows that an `exclude` on the metadata removed, by sample ID with the reason, in the
+/// metadata of the campaign.
+pub(crate) const EXCLUDED_ROWS: &str = "excluded_rows";
+
 /// The reason of each row without a branch, by sample ID.
 #[derive(Default)]
 pub(crate) struct UnplacedRows {

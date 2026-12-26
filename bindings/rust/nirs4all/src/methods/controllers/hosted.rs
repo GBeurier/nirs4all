@@ -169,11 +169,17 @@ impl HostNode {
             handle: self.answered(action, answer.handle)?,
             classes: answer.classes,
             node: Arc::clone(self),
+            unread: false,
         }))
     }
 
-    pub(super) fn fit(self: &Arc<Self>, rows: HostRows<'_>) -> Result<Fitted> {
-        let answer = self.call(HostAction::Fit, None, rows, None)?;
+    /// `start` is the fitted state whose weights the fit starts from.
+    pub(super) fn fit(
+        self: &Arc<Self>,
+        rows: HostRows<'_>,
+        start: Option<&[u8]>,
+    ) -> Result<Fitted> {
+        let answer = self.call(HostAction::Fit, None, rows, start)?;
         self.fitted(HostAction::Fit, answer)
     }
 
@@ -212,6 +218,8 @@ pub(super) struct HostState {
     node: Arc<HostNode>,
     handle: u64,
     classes: Option<Vec<i64>>,
+    /// Nothing reads the stored state, so the host does not have to export it.
+    unread: bool,
 }
 
 impl Drop for HostState {
@@ -225,6 +233,18 @@ impl Drop for HostState {
 }
 
 impl HostState {
+    /// The bytes of the fitted model.
+    fn export(&self) -> Result<Vec<u8>> {
+        if self.unread {
+            return Ok(Vec::new());
+        }
+        let rows = HostRows::default();
+        let answer = self
+            .node
+            .call(HostAction::Export, Some(self.handle), rows, None)?;
+        Ok(answer.state)
+    }
+
     fn block(
         &self,
         action: HostAction,
@@ -274,6 +294,23 @@ impl Fitted {
                 "`{}` cannot do this in the host",
                 state.node.info.method_id
             ))),
+        }
+    }
+
+    /// Say that nothing reads the stored state of this operator.
+    pub(super) fn leave_unread(&mut self) {
+        if let Self::Host(state) = self {
+            state.unread = true;
+        }
+    }
+
+    /// The state that another fit of this operator can start from.
+    pub(super) fn weights(&self) -> Result<Vec<u8>> {
+        match self {
+            Self::Native(_) => Err(DagMlError::RuntimeValidation(
+                "a method of Methods has no `warm_start`".into(),
+            )),
+            Self::Host(state) => state.export(),
         }
     }
 
@@ -424,17 +461,7 @@ impl Fitted {
                 let descriptor = inspect_descriptor(catalog, owner, &bytes)?;
                 (bytes, Some(descriptor))
             }
-            Self::Host(state) => {
-                let rows = HostRows::default();
-                let handle = Some(state.handle);
-                (
-                    state
-                        .node
-                        .call(HostAction::Export, handle, rows, None)?
-                        .state,
-                    None,
-                )
-            }
+            Self::Host(state) => (state.export()?, None),
         };
         let native = descriptor.is_some();
         let (kind, folder, suffix) = match native {

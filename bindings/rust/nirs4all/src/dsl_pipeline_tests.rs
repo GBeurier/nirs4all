@@ -1055,6 +1055,21 @@ fn a_tag_routes_rows_or_only_counts_them() {
         let scale = json!([{"class": SCALE}]);
         run(by_filter(filter, scale.clone(), scale), &data).unwrap_err();
     }
+    // Two filters are two steps, and no filter sees the marks of the other.
+    let target = json!({"class": "n4m:filters.y_outlier"});
+    for tags in [
+        json!([leverage(), target]),
+        json!({"far": leverage(), "odd": target}),
+    ] {
+        let counted = run(json!([{"tag": tags}, {"class": SCALE}, model]), &data).unwrap();
+        assert_eq!(oof(&counted), oof(&plain));
+        assert_eq!(predict(&counted), predict(&plain));
+        let lineage = counted["training_outcome"]["lineage"].as_array().unwrap();
+        let counts = lineage
+            .iter()
+            .map(|node| &node["metrics"]["native_flagged_rows"]);
+        assert_eq!(counts.filter(|count| count.is_number()).count(), 8);
+    }
 }
 
 /// The filter and the chains learn from the training rows of the fold only: one

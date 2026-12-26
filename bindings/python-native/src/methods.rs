@@ -2953,10 +2953,11 @@ fn fill_matrices(
 }
 
 /// Execute the public IO-backed workflow without a CLI. `hosts` run the operators that
-/// Methods does not have, one for each language. `progress` receives each finished task.
+/// Methods does not have, one for each language. `progress` receives each finished task, and
+/// `trials` the finished trials of `tuning` after each new one.
 /// `matrices` are the sources whose `values` are `{"matrix": number}`, as rows of float64.
 #[pyfunction]
-#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None, matrices=Vec::new()))]
+#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None, matrices=Vec::new(), trials=None))]
 #[allow(clippy::too_many_arguments)]
 fn run_pipeline_json(
     py: Python<'_>,
@@ -2967,10 +2968,11 @@ fn run_pipeline_json(
     hosts: Vec<Bound<'_, PyAny>>,
     progress: Option<Py<PyAny>>,
     matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
+    trials: Option<Py<PyAny>>,
 ) -> PyResult<String> {
     let mut record = parse_strict_json(request, "pipeline request")?;
     fill_matrices(py, &mut record, &matrices)?;
-    let output = crate::host::run_watched(py, hosts, progress, || {
+    let output = crate::host::run_watched(py, hosts, progress, trials, || {
         nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
     })?;
     serialize_json(&output)

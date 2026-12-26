@@ -197,6 +197,9 @@ fn an_archive_reads_its_record_as_the_training_did() {
 
     let cut = json!({"y_processing": {"class": "n4m:preprocessing.resampling.range_discretizer", "params": {"edges": [5.5]}}});
     let classes = json!({"model": {"class": "n4m:models.classification.pls_lda", "params": {"n_components": 1}}});
+    let bins = json!({"y_processing": {"class": "n4m:preprocessing.resampling.kbins_discretizer", "params": {"n_bins": 2}}});
+    let halves = json!({"y_processing": "toy:lib.Cut"});
+    let not_b = json!({"exclude": {"class": "toy:lib.Site", "params": {"drop": "B"}}});
     let mut counted = whole.clone();
     let numbers = (0..12)
         .map(|i| cell(json!((i * 7) % 12)))
@@ -205,16 +208,21 @@ fn an_archive_reads_its_record_as_the_training_did() {
     let mut undeclared = counted.clone();
     undeclared["dataset"]["task_type"] = Value::Null;
 
+    let toy = toy("toy");
     for (steps, record, rows) in [
         (by_site, &no_site, &whole),
+        (json!([not_b, model]), &whole, &whole),
+        (json!([bins, classes]), &counted, &counted),
+        (json!([halves, classes]), &counted, &counted),
         (json!([split, model]), &no_target, &whole),
         (json!([cut, classes]), &counted, &counted),
         (json!([SNV, model]), &undeclared, &undeclared),
     ] {
-        let trained = run(steps.clone(), record).unwrap_or_else(|e| panic!("{steps}: {e}"));
-        let archive = sealed(&trained);
-        let made = again(&archive, record, RetrainMode::Full).unwrap();
+        let trained = with_toys(&[&toy], || run(steps.clone(), record));
+        let archive = sealed(&trained.unwrap_or_else(|e| panic!("{steps}: {e}")));
+        let made = with_toys(&[&toy], || again(&archive, record, RetrainMode::Full)).unwrap();
         assert!(made.container.member("io/training.json").is_some());
+        // Without the host: the file has the points that it learned and the rows that it left out.
         let read = |file| {
             let answer = replayed(file, rows);
             answer.unwrap_or_else(|e| panic!("{steps}: {e}")).0
@@ -223,7 +231,8 @@ fn an_archive_reads_its_record_as_the_training_did() {
         assert_eq!(values.len(), 9);
         assert_eq!(values, read(&archive), "{steps}");
         // One fit of the last model on the same rows.
-        let moved = again(&archive, record, RetrainMode::Transfer { new_model: None });
+        let transfer = RetrainMode::Transfer { new_model: None };
+        let moved = with_toys(&[&toy], || again(&archive, record, transfer));
         assert_eq!(read(&moved.unwrap().container), values, "{steps}");
     }
 }

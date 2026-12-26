@@ -1071,7 +1071,7 @@ pub(crate) fn prepare_action(
         let anchor_package = other_package.as_ref().unwrap_or(&dataset);
         let trained = proof.initial_refit_package();
         let trained_on = recipe.data_identities(
-            graph,
+            (graph, campaign),
             &bindings,
             anchor_package,
             anchor,

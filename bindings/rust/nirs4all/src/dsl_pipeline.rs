@@ -15,11 +15,11 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::dsl_aggregation::Aggregate;
-use super::dsl_cut_target::{cut_targets, CUT};
+use super::dsl_cut_target::{cut_targets, Cut, CUT_POINTS};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
 use super::dsl_sources::Features;
-use super::dsl_unplaced_rows::unplaced_rows;
+use super::dsl_unplaced_rows::{unplaced_rows, EXCLUDED_ROWS};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -282,6 +282,11 @@ impl<'a> Operators<'a> {
                 return Err(format!("`{reserved}` is written by Core; use `{FIT_INPUTS}`").into());
             }
         }
+        super::dsl_sources::take_own_lists(
+            self.catalog.method(method_id)?,
+            params,
+            operator.source,
+        )?;
         let role = self.catalog.role(method_id, &operator.kind)?;
         let reads_spectra = || {
             let method = self.catalog.method(method_id)?;
@@ -328,13 +333,25 @@ impl<'a> Operators<'a> {
             }
             self.target_step = true;
         }
+        if operator.warm_start {
+            let method = self.catalog.method(method_id)?;
+            if !method.capabilities.contains("warm_start") {
+                return Err(format!(
+                    "`warm_start` starts the final model from the weights of a fold, and \
+                     `{method_id}` cannot do it. A neural network can, or a scikit-learn model \
+                     that descends a gradient, such as `SGDRegressor` or `MLPRegressor`. For this \
+                     model, remove `warm_start` and `warm_start_fold`"
+                )
+                .into());
+            }
+        }
         if role == "classifier" && self.target_step {
             return Err(format!(
-                "`{method_id}` learns classes, and `y_processing` gives it numbers. Cut the target at \
-                 points that you write: {{\"y_processing\": {{\"class\": \
-                 \"n4m:preprocessing.resampling.range_discretizer\", \"params\": {{\"edges\": [10, 12]}}}}}}. \
-                 Intervals that are learned from the rows differ in each fold, so their classes have no \
-                 common meaning"
+                "`{method_id}` learns classes, and `y_processing` gives it numbers. Cut the target \
+                 into classes, at points that you write: {{\"y_processing\": {{\"class\": \
+                 \"n4m:preprocessing.resampling.range_discretizer\", \"params\": {{\"edges\": [10, 12]}}}}}}, \
+                 or at points learned from the training rows: {{\"y_processing\": {{\"class\": \
+                 \"n4m:preprocessing.resampling.kbins_discretizer\", \"params\": {{\"n_bins\": 3}}}}}}"
             )
             .into());
         }
@@ -372,7 +389,7 @@ impl<'a> Operators<'a> {
         *params = step.bound_params(self.target_names)?;
         // The values of a search are not known yet.
         if !searched {
-            host::admit_operator(method_id, role, params)?;
+            host::describe_step(method_id, role, params)?;
         }
 
         params.extend(before_split.map(|steps| (SPLIT_STEPS_PARAM.into(), steps)));
@@ -821,7 +838,8 @@ fn fit_dsl_fields(
         let split = needs.split.as_ref();
         warnings.extend(leave_unread_groups(&mut given, split, &manifest)?);
     }
-    let cut = needs.target.as_ref().filter(|(_, by)| by["class"] == CUT);
+    let cut = needs.target.as_ref();
+    let cut = cut.and_then(|(step, by)| Some((step, Cut::of(step, by, &manifest)?)));
     let mut chosen = RecipeTask {
         task: TrainingTask::Regression,
         nearest_class: false,
@@ -846,12 +864,6 @@ fn fit_dsl_fields(
         warnings.push("`y_processing` changes the unit of a target, and the classes of this target have none: the run leaves the step out".into());
     }
     let mut applied_steps = Vec::new();
-    if let Some((step, operator)) = cut {
-        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
-            .map_err(|e| e.to_string())?;
-        cut_targets(given.to_mut(), &operator["params"]["edges"])?;
-        applied_steps.push(step.clone());
-    }
     applied_steps.extend(needs.split.iter().filter(|_| fold_file.is_some()).cloned());
     if input.search_checkpoint.is_some() && tuning.is_none() {
         return Err(
@@ -866,13 +878,39 @@ fn fit_dsl_fields(
                 .into(),
         );
     }
-    let repetitions = one_row_per_sample(&given, &dsl, source_id, None)?;
+    let mut repetitions = one_row_per_sample(&given, &dsl, source_id, None)?;
     let (dataset, read) = match &repetitions {
         Some(repetitions) => (&repetitions.record, ""),
         None => (&*given, source_id),
     };
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
-    let unplaced = unplaced_rows(dataset, &input.pipeline, &dsl);
+    let mut unplaced = unplaced_rows(dataset, &input.pipeline, &dsl);
+    let mut excluded = BTreeMap::new();
+    for step in &needs.excludes {
+        if super::dsl_metadata_filter::leave_out(step, dataset, &mut excluded)? {
+            applied_steps.push(step.step.clone());
+        }
+    }
+    let excluded_rows = json!(excluded);
+    for (id, reason) in excluded {
+        unplaced.training.entry(id).or_insert(reason);
+    }
+    let mut notices = Vec::new();
+    let mut cut_points = None;
+    if let Some((step, cut)) = &cut {
+        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        let record = match &mut repetitions {
+            Some(repetitions) => &mut repetitions.record,
+            None => given.to_mut(),
+        };
+        let (points, told) = cut.points(record, &unplaced.training)?;
+        cut_targets(record, &points)?;
+        cut_points = Some(points);
+        notices.extend(told);
+        applied_steps.push((*step).clone());
+    }
+    let dataset = repetitions.as_ref().map_or(&*given, |made| &made.record);
     let features = Features::of(dataset, read, needs.fills_missing_sources)?;
     warnings.extend(features.warnings.clone());
     if !features.columns.is_empty() && needs.reads_target_source {
@@ -897,6 +935,7 @@ fn fit_dsl_fields(
     let identity = super::training_dataset::identity(written, known);
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
+    warnings.extend(units.as_ref().and_then(super::dsl_aggregation::unnamed));
     chosen.task = match dataset.task_type.as_str() {
         "classification" => TrainingTask::Classification,
         _ => TrainingTask::Regression,
@@ -1044,10 +1083,15 @@ fn fit_dsl_fields(
     if undeclared {
         metadata.insert(LEARNED_TASK.into(), json!(task));
     }
+    if let Some(points) = cut_points {
+        metadata.insert(CUT_POINTS.into(), json!(points));
+    }
+    if excluded_rows != json!({}) {
+        metadata.insert(EXCLUDED_ROWS.into(), excluded_rows);
+    }
     let random_state = catalog.random_state(&request, needs.seeded);
     let metadata = &mut request.campaign.metadata;
     metadata.insert(crate::run_result::RANDOM_STATE.into(), random_state);
-    let mut notices = Vec::new();
     if let Some(transfer) = transfer {
         notices.push(format!(
             "`auto_transfer_preproc` chose its steps from the spectra of the training rows and of the {} test rows, without any target",

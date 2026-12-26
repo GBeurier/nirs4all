@@ -10,6 +10,25 @@
 - `pipeline-trained-on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether
   a dataset is the one that trained a model, also for a model read from its file.
   `recipe_makes_folds` leaves.
+- `exclude` with a filter that reads only the metadata removes its rows before the folds, from
+  the validation too, and a warning counts them. The test rows stay. A filter that reads the
+  spectra or the target still removes training rows in each fold only.
+- `kbins_discretizer` in `y_processing` learns its points once, from the training rows of the
+  run, before the folds. The bins then have one meaning in every fold, and a notice gives the
+  points. A host transformer with the capability `discretizer` does the same.
+- `"refit_params": {"warm_start": true, "warm_start_fold": "fold1"}` starts the final model from
+  the weights of this fold. The operator of a host needs the capability `warm_start`; another
+  model is refused before any fit.
+- A list parameter, such as `target_wavelengths` of the resampler, can have one list for each
+  source.
+- `tag` takes a list of filters, or a name for each one. A tag that no branch reads stores no
+  state, so a filter that cannot be stored can tag.
+- `trials` of `run_pipeline` and `run_pipelines` receives the finished trials of `tuning` after
+  each new one, and an error that it raises stops the search. In Rust it is
+  `RunWatcher::on_trial`.
+- A file of folds can be written in YAML.
+- `aggregate` takes a dataset where some rows name no sample: each of them is one sample in the
+  scores, and a warning counts them. It is still refused when no row names one.
 - A stored model is checked and opened once, and then predicts any number of batches.
   `predict_pipeline`, `explain_pipeline`, the robustness modes and the calibration of a
   model use this one path, so an explanation no longer opens the model for each batch. The
