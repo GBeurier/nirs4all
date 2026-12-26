@@ -559,7 +559,8 @@ def _extract_calibration_data(calibration_data: Any, spec: ConformalCalibrationS
     if not isinstance(calibration_data, Mapping):
         raise TypeError("calibration_data must be a mapping, tuple or PredictResult for the replayed-array calibration surface")
 
-    if "dataset" in calibration_data or "spectro_dataset" in calibration_data:
+    # A prediction row names its dataset, and holds its own arrays.
+    if ("dataset" in calibration_data and "fold_id" not in calibration_data) or "spectro_dataset" in calibration_data:
         return _extract_dataset_backed_calibration_data(calibration_data, spec)
 
     return _extract_replayed_array_calibration_data(calibration_data, spec)
@@ -920,9 +921,19 @@ def _samples_known_to_model(
     A run result, a prediction row and a workspace chain record these samples. An archive, an
     estimator and plain arrays do not, so their overlap is not known here.
     """
+    from nirs4all_core import NativePipeline
+
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.dagml.identity import mint_identity
 
+    from .core_model import core_model
+    from .core_run import seen_samples
+
+    if isinstance(run := core_model(predictor_result), NativePipeline):
+        samples = seen_samples(run, spectro)
+        origins = spectro.index_column("origin", selector)
+        rows = [(row, origin) for row, origin in zip(spectro.index_column("sample", selector), origins, strict=True) if include_augmented or row == origin]
+        return [name for (_, origin), name in zip(rows, sample_ids, strict=True) if origin in samples]
     if predictor_result is not None:
         row = _coerce_predictor_result_model(predictor_result)
         chain_id, workspace_path = row.get("chain_id"), workspace_path or row.get("workspace_path")

@@ -22,6 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The rows have `dataset`, `variant_id` and `model_id`. They have no
     `chain_id` and no `branch_name`.
   - A recipe without a splitter has a validation score, from two folds.
+  - `tuning` is the search of Core. `searches` of the result gives its trials,
+    and `tuning_best_params` the chosen values under the names that you wrote.
+    `score_data` is one validation fold, and the final model learns from its
+    rows too. The rows of `winner` are test rows, scored by Core. `storage` is
+    a folder, and `study_name` the file of the trials in it.
+  - `exclude` judges the spectra as the steps before it left them, also after
+    `feature_augmentation`, `concat_transform`, a choice of transforms and in
+    a search. The Python engine judged the original spectra there, with a
+    warning.
+  - `nirs4all.calibrate` warns when the calibration rows trained the model of
+    the result. `nirs4all.explain` does not read this result yet.
+  - `nirs4all.predict` and `nirs4all.retrain` take this result, the row of its
+    final model, or the `.n4a` file of its `export`. A transfer gives a model
+    without scores, which `predict` takes and `export` writes.
 - `nirs4all.hosts.PythonHost` gives each operator to the Python library that
   runs it. scikit-learn is the first one.
 

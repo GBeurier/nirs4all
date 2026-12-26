@@ -152,6 +152,10 @@ def _raw_tree_estimator(captured: Any, target_inverse: Any) -> Any:
 def _load_captured_source(model: Any, session: Any, workspace_path: Any = None, *, trust_host_state: bool = False) -> dict[str, Any]:
     from nirs4all.pipeline.dagml.host_workspace import chain_locator, open_host_refit, workspace_selection
 
+    from .core_model import core_model
+
+    if core_model(model) is not None:
+        raise NotImplementedError("`explain` does not read a model that Core trained yet.")
     locator = chain_locator(model)
     if locator or workspace_selection(model):
         root = workspace_path or model.get("workspace_path") or getattr(session, "workspace_path", None)
