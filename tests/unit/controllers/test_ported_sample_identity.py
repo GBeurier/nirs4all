@@ -66,7 +66,7 @@ def test_excluded_samples_never_reach_a_fit_or_a_score(tmp_path: Path) -> None:
             assert not set(ids) & {0, 17}
             np.testing.assert_array_equal(np.ravel(row["y_true"]), y[ids])
         for fold, (fit, held) in enumerate(KFold(3).split(kept)):
-            (row,) = _rows(result, partition="val", fold_id=str(fold))
+            (row,) = _rows(result, partition="val", fold_id=f"fold{fold}")
             ids = np.asarray(row["sample_indices"])
             np.testing.assert_array_equal(np.sort(ids), kept[held])
             expected = Ridge().fit(x[kept[fit]], y[kept[fit]]).predict(x[ids])
@@ -102,7 +102,7 @@ def test_merged_multi_target_predictions_keep_every_target(tmp_path: Path, n_tar
         np.testing.assert_array_equal(final["y_true"], y[N_TRAIN:])
         np.testing.assert_allclose(final["y_pred"], expected, **TOLERANCE)
         for fold, (_, held) in enumerate(folds):
-            (row,) = _rows(result, partition="val", fold_id=str(fold))
+            (row,) = _rows(result, partition="val", fold_id=f"fold{fold}")
             np.testing.assert_array_equal(np.sort(row["sample_indices"]), held)
             np.testing.assert_array_equal(row["y_true"], y[row["sample_indices"]])
         archive = result.export(tmp_path / "stack.n4a")
@@ -145,11 +145,11 @@ def test_each_branch_fits_its_own_steps_inside_each_fold(tmp_path: Path, definit
             for fold, (fit, held) in enumerate(folds):
                 fitted = _estimator(steps, model).fit(x[fit], y[fit])
                 test_folds.append(fitted.predict(x[N_TRAIN:]))
-                (row,) = _rows(result, partition="val", fold_id=str(fold), branch_id=branch)
+                (row,) = _rows(result, partition="val", fold_id=f"fold{fold}", branch_id=branch)
                 ids = np.asarray(row["sample_indices"])
                 np.testing.assert_array_equal(np.sort(ids), held)
                 np.testing.assert_allclose(np.ravel(row["y_pred"]), fitted.predict(x[ids]), **TOLERANCE)
-                (row,) = _rows(result, partition="test", fold_id=str(fold), branch_id=branch)
+                (row,) = _rows(result, partition="test", fold_id=f"fold{fold}", branch_id=branch)
                 np.testing.assert_allclose(np.ravel(row["y_pred"]), test_folds[-1], **TOLERANCE)
             (average,) = _rows(result, partition="test", fold_id="avg", branch_id=branch)
             np.testing.assert_allclose(np.ravel(average["y_pred"]), np.mean(test_folds, axis=0), **TOLERANCE)
@@ -172,7 +172,7 @@ def test_prediction_does_not_need_the_fold_file_used_for_training(tmp_path: Path
     project = tmp_path / "workspace"
     with _run([{"split": str(fold_file)}, Ridge()], _dataset(x, y), project) as result:
         for fold, rows in enumerate(folds):
-            (row,) = _rows(result, partition="val", fold_id=str(fold))
+            (row,) = _rows(result, partition="val", fold_id=f"fold{fold}")
             ids = np.asarray(row["sample_indices"])
             assert sorted(ids) == rows["val"]
             np.testing.assert_allclose(np.ravel(row["y_pred"]), Ridge().fit(x[rows["train"]], y[rows["train"]]).predict(x[ids]), **TOLERANCE)
