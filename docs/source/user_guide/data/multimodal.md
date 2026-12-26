@@ -126,50 +126,30 @@ must be unique. Different units can use the same repetition name, such as
 `scan.0`. Slicing and JSON round trips preserve these declarations. Omitting
 both lists retains the existing observation-level behavior.
 
-With `engine="dag-ml"`, declaring units selects equal total influence per unit
-and scores at the unit level. DAG-ML computes a row weight of `1 / count` from
-the observations of that unit in the actual fitting scope. For partial targets,
-it uses the observed rows of each target separately. The Python operators pass
-these native weights to every learned encoder and prediction head; they do not
-recount, resample or average training observations. Supported estimators must
-explicitly accept `sample_weight` in `fit`, including each learned step in a
-model-owned sklearn pipeline. With one source, scikit-learn steps written before
-the model join this pipeline.
+Each unit then counts once. In every fit, the n rows of a unit that enter this fit
+weigh `1 / n` each, and every step that learns from the rows gets these weights as its
+`sample_weight`. A step that learns and takes no weights is refused by its name, because
+a unit of seven scans would count seven times. Then choose one of these:
 
-For `by_source` pipelines, place weighted preprocessing and the prediction head
-inside the same sklearn `Pipeline` model owner. The current `_or_` transform
-grammar creates separate fitting nodes, so this combination with independent
-units is refused before FIT; it does not provide weighted model alternatives.
-Native top-k selection of operator variants without experimental-unit weighting
-remains a separate supported profile.
+- a method that takes weights: `StandardScaler`, `Ridge` and many others of
+  scikit-learn, or `roles.WeightedPLS` of nirs4all-methods;
+- one row for each unit, made before the run as the mean of its scans;
+- `rep_to_sources` or `rep_to_pp`, which put the scans of a unit side by side;
+- the units in `groups`, and no `independent_unit_ids`: every scan then counts, and the
+  folds keep the scans of a unit together.
 
-Regression scores use the mean prediction for each unit. Complete mono-target
-classification votes over predicted labels; probability columns remain available
-as prediction features. The target must be consistent among observations of a
-unit. Native validation rejects unit leakage between fitting, validation and
-test scopes, including inner folds. OOF feature buffers and returned prediction
-rows retain observation IDs. The reported statistical key is
-`{"kind": "relation_metadata", "key": "independent_unit_id"}`; it is distinct
-from the split-group identity.
+SNV, derivatives and the other steps that learn nothing from the rows need no weights.
 
-`result.cv_best_score`, `best_score`, `final_score`, `best_rmse`, `best_r2`,
-`best_accuracy` and the scores in `result.models` count each unit once. So do
-`best_val` and `best_test` in `WorkspaceStore.list_pipelines()`. A prediction row
-holds one point for each observation, so its `val_score`, `test_score` and
-`scores` count each observation, and so do the charts and tables made from the
-rows: compare `result.best_score` with `result.best["test_score"]`. With
-`refit=False`, `best_score` describes the average of the fold models on the test
-set. DAG-ML has no unit score for that average, so this number counts each
-observation.
+A regression score takes the mean prediction of each unit, and a classification score
+its majority class. The error of each unit then counts once. This holds for the folds,
+their average, the test rows, the choice of a model and the search. All the rows of a
+unit have one target, and a unit is on one side of each fold and of the test: a splitter
+that separates its rows is refused, so give the units in `groups` too, with `GroupKFold`.
 
-The current profile supports weighted sklearn models, complete-source early
-fusion, and partial-source/per-target late fusion. Declare `task_type` explicitly
-and use unit IDs made of ASCII letters, digits and `_-.:` (at most 128 bytes).
-Named Torch, the Methods backend, standalone fitted transforms outside the model,
-separate target transformations, branch-local tuning and early fusion with missing
-sources are refused for this policy. Classification requires complete labels and
-non-overlapping validation folds. These restrictions do not change runs that
-omit the experimental-unit declaration.
+The predictions keep one point for each scan. The scores of a row, such as `val_score`
+and `test_score`, count each unit once, as `best_score`, `cv_best_score` and
+`final_score` do. `independent_units` in a row gives the predictions and the targets of
+the units.
 
 See the [public execution matrix](../../reference/multimodal_execution_matrix.md)
 for the current code and qualification status of each pipeline combination.
@@ -369,9 +349,8 @@ Core runs these recipes: spectra, images, series of one length and tables with
 words, absent samples, and a search with `tuning`, `_grid_` or
 `finetune_params`. The former Python engine still runs the rest: series with
 different lengths, `target_policy="per_target"` with partial targets,
-`independent_unit_ids` with several rows for a unit, `backend="methods"`, views
-that a provider makes for each fold, a late fusion where a source lacks samples,
-and one search over all the models of a late fusion. For example, use `StandardScaler` for spectra, `TensorPCA` for raw fixed-shape image
+`backend="methods"`, views that a provider makes for each fold, a late fusion where
+a source lacks samples, and one search over all the models of a late fusion. For example, use `StandardScaler` for spectra, `TensorPCA` for raw fixed-shape image
 or series tensors, and `ColumnTransformer` for mixed metadata.
 
 - `fusion="early"` concatenates the resulting numeric encodings.

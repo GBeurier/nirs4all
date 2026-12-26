@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Independent units in Core
+
+- `independent_unit_ids` with several rows for a unit now runs in Core, with one source or
+  several. The n rows of a unit weigh 1/n in each fit, and each score takes the mean
+  prediction of a unit first, as in 1.10.0. SNV and the other steps that learn nothing from the
+  rows are now accepted, and so are `WeightedPLS` and every fold average: 1.10.0 had no
+  score by unit for the average of the fold models on the test rows.
+- `val_score`, `test_score` and `scores` of a prediction row count each unit once, as
+  `best_score` does. In 1.10.0 they counted each row, so a table could rank the models in
+  another order than the run.
+
 ### The rows that validate, decided by Core
 
 - A dataset with folds or a partition `val` runs with several recipes of which only some have a
@@ -82,6 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `encoder__n_components`.
   - `nirs4all.predict` takes a `SpectroDataset` with several sources, or files
     that give one, for a model of Core.
+  - Core reads new files by their wavelengths or names, in every use of a model:
+    `predict`, `explain`, `calibrate`, `robustness`, a transfer, `score_data` and
+    `winner`. Bands in another order are put back in place, more bands are left out
+    with a warning, and a missing band is refused by its name. An array is read by
+    position, with a warning. It must have the columns that the model learned: one
+    that still holds a band removed by `na_policy: remove_feature` is refused.
   - A `MultimodalDataset` with several rows for one of its
     `independent_unit_ids` stays with the Python engine, which counts each unit
     once in the fits and in the scores.

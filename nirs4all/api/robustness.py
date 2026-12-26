@@ -85,6 +85,9 @@ def robustness(
         raise ValueError("structural_refit fits a recipe again: give the result of nirs4all_core.run_pipeline, not a model without its recipe")
     ask = predictor(model, workspace_path)
     cohorts = [labelled_rows(data, selector)] + ([] if cohort is None else [labelled_rows(cohort, unnamed="calibration")])
+    if run is not None:  # A scenario changes the columns in the order of the model.
+        for rows in cohorts:
+            rows.take_bands_of(run)
     unchanged = [ask(rows, rows.X) for rows in cohorts]
     for rows, result in zip(cohorts, unchanged, strict=True):
         if result.y_proba is None and result.class_names is None:
@@ -115,7 +118,7 @@ def _default_unit(options: dict[str, Any], rows: LabelledRows) -> None:
 
 
 def _spectra(record: Mapping[str, Any]) -> np.ndarray:
-    return np.asarray(record["dataset"]["sources"][0]["array"]["values"], dtype=float)
+    return np.concatenate([np.asarray(source["array"]["values"], dtype=float) for source in record["dataset"]["sources"]], axis=1)
 
 
 def _points(result: PredictResult, record: Mapping[str, Any]) -> dict[str, Any]:

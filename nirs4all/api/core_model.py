@@ -10,13 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, load_model, transfer
+from nirs4all_core import FittedModel, NativePipeline, RunResult, load_model, training_columns, transfer
 from nirs4all_io import MultimodalDataset
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 
-from .core_run import materialized, methods_library, read_cells, record_of
+from .core_run import materialized, methods_library, read_cells, record_of, source_bands, take_columns
 from .result import PredictResult
 
 
@@ -47,9 +47,12 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     _refuse(options)
     data = _read(data)
-    if isinstance(data, MultimodalDataset) or (isinstance(data, SpectroDataset) and data.features_sources() > 1):
-        record = record_of(data)  # The sources go to the steps that read them, by their names.
+    if isinstance(data, (MultimodalDataset, SpectroDataset)) or isinstance(data, Mapping) and "schema" in data:
+        # The sources go to the steps that read them, by their names, and their columns by their bands.
+        record = dict(data) if isinstance(data, Mapping) else record_of(data, new_rows=True)
         names = {"sample_ids": record["dataset"]["sample_ids"]}
+        if isinstance(model, FittedModel):  # It reads this partition.
+            record["dataset"] = {**record["dataset"], "partitions": {"dtype": "<U7", "shape": [len(names["sample_ids"])], "values": ["predict"] * len(names["sample_ids"])}}
         answer = model.predict(dataset=record)
     else:
         rows, names = _rows(data)
@@ -70,23 +73,18 @@ def _read(data: Any) -> Any:
     """The dataset that `data` names. Arrays, with or without the names of their rows, stay as they are."""
     from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 
-    arrays = isinstance(data, np.ndarray) or (isinstance(data, Mapping) and "X" in data) or (isinstance(data, tuple) and data and isinstance(data[0], np.ndarray))
+    arrays = isinstance(data, np.ndarray) or (isinstance(data, Mapping) and {"X", "schema"} & data.keys()) or (isinstance(data, tuple) and data and isinstance(data[0], np.ndarray))
     return data if arrays or isinstance(data, MultimodalDataset) else _materialize_dataset(str(data) if isinstance(data, Path) else data)
 
 
 def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
-    """The features of new rows, with the names and the metadata that the user gave."""
+    """The matrix of new rows, with the names and the metadata that the user gave."""
     names = {}
     if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"}:
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
         data = data["X"]
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
-    if not isinstance(data, np.ndarray):
-        dataset = _read(data)
-        if dataset.features_sources() != 1:
-            raise ValueError("Core reads one source of new rows from Python.")
-        data = dataset.x({}, layout="2d", concat_source=True)
     rows = np.asarray(data, dtype=float)
     if "metadata" in names:
         names["metadata"] = {name: read_cells(cells) for name, cells in dict(names["metadata"]).items()}
@@ -100,16 +98,31 @@ def name_of(model: NativePipeline) -> str:
     return str(models[-1]["metadata"].get("dsl_name") or models[-1]["operator"].replace(":", ".").rsplit(".", 1)[-1]) if models else ""
 
 
-def rows_to_explain(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
-    """The rows, and how `NativePipeline.explain` reads them. A dataset keeps its names, wavelengths and metadata."""
+def rows_to_explain(model: NativePipeline | FittedModel, data: Any) -> tuple[np.ndarray, dict[str, Any]]:
+    """The rows, and how `NativePipeline.explain` reads them. A dataset keeps its names, wavelengths and metadata.
+
+    The columns are those of the training, in its order, also for the figures and for the other engines.
+    """
     from nirs4all.data import DatasetConfigs
     from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 
     if isinstance(data, (str, Path, SpectroDataset, DatasetConfigs)) or isinstance(data, Mapping) and "X" not in data:
         dataset = _materialize_dataset(str(data) if isinstance(data, Path) else data)
-        record = record_of(dataset)
+        record = record_of(dataset, new_rows=True)
+        described = source_bands(dataset, new_rows=True)
+        kept = training_columns(described, model) if isinstance(model, NativePipeline) else [np.arange(source["shape"][1]) for source in described]
+        if len(described) == 1 and isinstance(model, NativePipeline):
+            schema = model.to_dict()["package"]["template"]["campaign"]["metadata"].get("raw_source_schema") or {}
+            if not schema.get("axis_coordinates"):  # The training has no axis: the figures show the one of these rows.
+                described = source_bands(dataset)
+        for source, bands, columns in zip(record["dataset"]["sources"], described, kept, strict=True):
+            values = np.asarray(source["array"]["values"], dtype=float)[:, columns]
+            taken = take_columns(bands, columns)
+            source |= {key: taken[key] for key in ("feature_names", "axis_units", "axis_coordinates")}
+            source["array"] = {**source["array"], "shape": list(values.shape), "values": values.tolist()}
         rows = np.asarray(record["dataset"]["sources"][0]["array"]["values"], dtype=float)
         headers = [str(header) for header in dataset.headers(0) or []]
+        headers = [headers[column] for column in kept[0]] if len(headers) == described[0]["shape"][1] else []
         return rows, {"dataset": record, **({"feature_names": headers} if len(headers) == rows.shape[1] else {})}
     rows, names = _rows(data)
     return rows, {"x": rows, **names}
@@ -122,7 +135,7 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     scores, and gives the model.
     """
     _refuse(options)
-    record = record_of(data)
+    record = record_of(data, new_rows=mode == "transfer")  # A full training has its own bands.
     if mode not in ("full", "transfer"):
         raise ValueError(f"mode='{mode}' is not available. Use 'full', or 'transfer' to keep the fitted steps before the model.")
     if mode == "full" and new_model is not None:

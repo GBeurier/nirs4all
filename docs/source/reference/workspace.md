@@ -253,8 +253,10 @@ blocks with explicit unit IDs and target names. Read the full
 `workspace.experiment(run_id).view`. Use the report's producer node,
 producer port, variant, partition, fold and level as its key. Validation
 `avg` and `w_avg` reports can have null variant and prediction IDs. Match
-their native keys, including the nulls. Optional train and test ensembles
-are measured only at sample level.
+their native keys, including the nulls. The averages of the fold models on the
+train and test rows have both levels too. `query_predictions` gives the stored
+rows, whose `val_score` and `test_score` count each sample. The rows of
+`nirs4all.run` and of the results of a workspace show the scores by unit.
 
 A physical row's primary score link names its Sample report. For a row
 with independent-unit points, use the same key with level `group` to
