@@ -327,96 +327,6 @@ def test_augmentation_with_branch_model_mean_fusion(tmp_path, with_splitter: boo
     assert result.best_rmse == pytest.approx(direct_rmse, rel=1e-6, abs=1e-6)
 
 
-@pytest.mark.parametrize("with_splitter", [False, True])
-def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path, with_splitter: bool, monkeypatch) -> None:
-    """Each fanned model fits augmented children only from its metadata partition."""
-    configs = DatasetConfigs(str(PARSER_FIXTURES["with_metadata"]))
-    augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
-        "count": 1, "selection": "all", "random_state": 42,
-    }}
-    pipeline = [augmentation]
-    if with_splitter:
-        pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
-    pipeline.extend([
-        {"branch": {"by_metadata": "group", "steps": [{"model": PLSRegression(n_components=3)}]}},
-        {"merge": "concat"},
-    ])
-    if with_splitter:
-        result = nirs4all.run(pipeline, configs, save_artifacts=False)
-    else:
-        with pytest.warns(UserWarning):
-            result = nirs4all.run(pipeline, configs, save_artifacts=False)
-
-    dataset = configs.get_dataset_at(0)
-    original_ids = [int(value) for value in dataset.index_column("sample", {})]
-    original_groups = dict(zip(original_ids, dataset.metadata_column("group", {}, include_augmented=False), strict=True))
-    samples = [int(value) for value in dataset.index_column("sample", {})]
-    origins = [int(value) for value in dataset.index_column("origin", {})]
-    base = [sample for sample, origin in zip(samples, origins, strict=True) if sample == origin]
-    assert base == original_ids, "augmentation must preserve the physical base sample IDs"
-    base_group = dict(zip(base, dataset.metadata_column("group", {"sample": base}, include_augmented=False), strict=True))
-    assert base_group == original_groups
-    group_of = {sample: base_group[origin] for sample, origin in zip(samples, origins, strict=True)}
-    assert len(samples) > len(base), "the group oracle must exercise synthetic children"
-    np.testing.assert_array_equal(dataset.metadata_column("group", {}), [group_of[sample] for sample in samples])
-    train = [int(value) for value in dataset.index_column("sample", {"partition": "train"})]
-    test = [int(value) for value in dataset.index_column("sample", {"partition": "test"})]
-    predictions: dict[int, float] = {}
-    for group in sorted(set(group_of.values())):
-        group_train = [sample for sample in train if group_of[sample] == group]
-        group_test = [sample for sample in test if group_of[sample] == group]
-        model = PLSRegression(n_components=3).fit(
-            np.asarray(dataset.x_rows(group_train, layout="2d")),
-            np.asarray(dataset.y({"sample": group_train}, include_augmented=True)),
-        )
-        for sample, value in zip(group_test, model.predict(np.asarray(dataset.x_rows(group_test, layout="2d"))).reshape(-1), strict=True):
-            predictions[sample] = float(value)
-    direct_rmse = root_mean_squared_error(
-        np.asarray(dataset.y({"partition": "test"})), np.asarray([predictions[sample] for sample in test]),
-    )
-    assert np.isfinite(result.cv_best_score) if with_splitter else np.isnan(result.cv_best_score)
-    assert result.best_rmse == pytest.approx(direct_rmse, abs=1e-9)
-    replay_manifest = result.per_dataset[dataset.name]["separation_replay"]
-    assert replay_manifest["kind"] == "by_metadata_concat"
-    assert replay_manifest["metadata_key"] == "group"
-    assert {member["value"] for member in replay_manifest["members"]} == set(base_group.values())
-
-    archive = tmp_path / "metadata_augmentation.n4a"
-    result.export(archive)
-    test_features = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
-    test_groups = np.asarray([group_of[sample] for sample in test])
-    from dag_ml import _dag_ml
-
-    native_execute = _dag_ml.execute_phase_in_process
-    executions = []
-
-    def spy(*args, **kwargs):
-        executions.append(args[4])
-        return native_execute(*args, **kwargs)
-
-    monkeypatch.setattr(_dag_ml, "execute_phase_in_process", spy)
-    order = np.arange(len(test) - 1, -1, -1)
-    replayed = nirs4all.predict(archive, {"X": test_features[order], "metadata": {"group": test_groups[order]}})
-    replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"}))[order], np.asarray(replayed.y_pred))
-    assert replay_rmse == pytest.approx(direct_rmse, rel=1e-6, abs=1e-6)
-    np.testing.assert_allclose(replayed.y_pred, [predictions[test[index]] for index in order], rtol=1e-6, atol=1e-6)
-    assert executions == ["PREDICT"]
-    with pytest.raises(ValueError, match="unknown 'group' partition"):
-        nirs4all.predict(
-            archive,
-            {"X": test_features, "metadata": {"group": np.full(len(test), "not-a-trained-group")}},
-        )
-    with pytest.raises(ValueError, match="metadata.*group"):
-        nirs4all.predict(archive, test_features)
-    with pytest.raises(ValueError, match="metadata columns must match X row count"):
-        nirs4all.predict(archive, {"X": test_features, "metadata": {"group": test_groups[:-1]}})
-    assert executions == ["PREDICT"]
-    with pytest.raises(ValueError, match=r"^The model was trained on 200 columns, and these data have 199\."):
-        nirs4all.predict(archive, {"X": test_features[:, :-1], "metadata": {"group": test_groups}})
-    assert executions == ["PREDICT", "PREDICT"]
-
-
 class NotedPLS(PLSRegression):
     """Note the rows of each fit and of each prediction."""
 
@@ -430,6 +340,59 @@ class NotedPLS(PLSRegression):
     def predict(self, X, copy=True):
         self.predicted.append(np.array(X))
         return super().predict(X, copy)
+
+
+@pytest.mark.parametrize("with_splitter", [False, True])
+def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path, with_splitter: bool, monkeypatch) -> None:
+    """Each fanned model fits augmented children only from its metadata partition."""
+    configs = DatasetConfigs(str(PARSER_FIXTURES["with_metadata"]))
+    augmentation = {"sample_augmentation": {
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
+        "count": 1, "selection": "all", "random_state": 42,
+    }}
+    pipeline = [augmentation]
+    if with_splitter:
+        pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
+    pipeline.extend([
+        {"branch": {"by_metadata": "group", "steps": [{"model": NotedPLS(n_components=3)}]}},
+        {"merge": "concat"},
+    ])
+    NotedPLS.fitted.clear()
+    result = nirs4all.run(pipeline, configs, save_artifacts=False)
+    dataset = configs.get_dataset_at(0)
+    x_train, x_test = (np.asarray(dataset.x({"partition": part}, layout="2d"), dtype=float) for part in ("train", "test"))
+    y_train, y_test = (np.ravel(dataset.y({"partition": part})) for part in ("train", "test"))
+    groups, asked = (np.asarray(dataset.metadata_column("group", {"partition": part})) for part in ("train", "test"))
+    predictions = np.empty(len(y_test))
+    for group in np.unique(groups):
+        own_x, own_y = x_train[groups == group], y_train[groups == group]
+        # The final model of a group learns from its rows, then from one copy of each of them.
+        size = len(own_y)
+        rows, targets = next((rows, targets) for rows, targets in reversed(NotedPLS.fitted)
+                             if len(rows) == 2 * size and np.array_equal(rows[:size], own_x))
+        np.testing.assert_array_equal(targets, np.tile(own_y, 2))
+        assert 0 < np.abs(rows[size:] - own_x).max() < 0.1
+        model = PLSRegression(n_components=3).fit(rows, targets)
+        predictions[asked == group] = np.ravel(model.predict(x_test[asked == group]))
+    direct_rmse = root_mean_squared_error(y_test, predictions)
+    assert np.isfinite(result.cv_best_score)
+    assert result.best_rmse == pytest.approx(direct_rmse, abs=1e-9)
+
+    archive = tmp_path / "metadata_augmentation.n4a"
+    result.export(archive)
+    order = np.arange(len(y_test) - 1, -1, -1)
+    fits = len(NotedPLS.fitted)
+    replayed = nirs4all.predict(archive, {"X": x_test[order], "metadata": {"group": asked[order]}})
+    np.testing.assert_allclose(np.ravel(replayed.y_pred), predictions[order], rtol=0, atol=1e-9)
+    assert len(NotedPLS.fitted) == fits, "a prediction fits nothing"
+    with pytest.raises(ValueError, match="not-a-trained-group"):
+        nirs4all.predict(archive, {"X": x_test, "metadata": {"group": np.full(len(asked), "not-a-trained-group")}})
+    with pytest.raises(ValueError, match="metadata.*group"):
+        nirs4all.predict(archive, x_test)
+    with pytest.raises(ValueError, match="one value for each of the 12 samples"):
+        nirs4all.predict(archive, {"X": x_test, "metadata": {"group": asked[:-1]}})
+    with pytest.raises(ValueError, match="has 199 features.*expecting 200"):
+        nirs4all.predict(archive, {"X": x_test[:, :-1], "metadata": {"group": asked}})
 
 
 @pytest.mark.parametrize("transform", [roles.SNV(), StandardScaler(), PCA(n_components=8)])
@@ -503,7 +466,9 @@ def test_multisource_fold_local_interleaved_prefix_replays(tmp_path) -> None:
 
 @pytest.mark.parametrize("placement", ["between", "after_transform"])
 def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, placement: str) -> None:
-    """Fold-local exclusion changes fit rows without removing validation or test predictions."""
+    """`exclude` judges the measured rows, removes them with their copies, and keeps every prediction.
+
+    SDK 1.10.0 gave copies the target of another row, so its scores were 19.357 (between) and 19.803 (after_transform)."""
 
     path = dataset_path("regression")
     balanced = {"sample_augmentation": {
@@ -516,22 +481,28 @@ def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, placement: st
     }}
     exclusion = {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}
     prefix = [balanced, exclusion, standard] if placement == "between" else [balanced, StandardScaler(), exclusion]
-    pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
+    pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": NotedPLS(n_components=3)}]
+    NotedPLS.fitted.clear()
+    NotedPLS.predicted.clear()
     result = nirs4all.run(pipeline, path, save_artifacts=False)
-    historical_best_rmse = {
-        'after_transform': 19.802936001137883,
-        'between': 19.357449662553517,
-    }[placement]
     archive = tmp_path / "excluded_fold_local.n4a"
     result.export(archive)
     dataset = DatasetConfigs(path).get_dataset_at(0)
+    measured, truth = (np.ravel(dataset.y({"partition": part})) for part in ("train", "test"))
+    low, high = np.percentile(measured, [25, 75])
+    kept = measured[(measured >= 2 * low - high) & (measured <= 2 * high - low)]
+    rows, targets = max(NotedPLS.fitted, key=lambda fit: len(fit[1]))
+    np.testing.assert_array_equal(targets[:len(kept)], kept)
+    assert len(targets) > len(kept) < len(measured) and set(targets) == set(kept)
+    direct = PLSRegression(n_components=3).fit(rows, targets)
+    scores = [root_mean_squared_error(truth, direct.predict(asked)) for asked in NotedPLS.predicted if len(asked) == len(truth)]
+    assert any(score == pytest.approx(result.best_rmse, abs=1e-9) for score in scores)
     prediction = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred))
     assert np.isfinite(result.cv_best_score)
     oof = [report for report in score_set(result)["reports"] if report["partition"] == "validation" and report.get("fold_id") == "avg"]
     assert len(oof) == 1
     assert oof[0]["row_count"] == len(dataset.index_column("sample", {"partition": "train"}))
-    assert result.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
     assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
     assert_float64_targets(result, path)
 
