@@ -13,6 +13,9 @@ pub struct MethodsDatasetOperands {
     pub feature_ids: Vec<String>,
     pub axis: Option<FeatureAxis>,
     pub feature_groups: BTreeMap<String, i64>,
+    /// The sources whose columns stand side by side, in their order. Empty for one source.
+    #[serde(skip)]
+    pub sources: Vec<SourceColumns>,
     pub domains: BTreeMap<String, Domain>,
     /// Complete population, including retained evaluation identities.
     #[serde(skip)]
@@ -30,6 +33,20 @@ pub struct MethodsDatasetOperands {
     /// Target -> sorted class labels of the training rows. Empty for a regression.
     #[serde(skip)]
     pub classes: BTreeMap<String, Vec<f64>>,
+}
+
+/// Signed campaign entry: the [`SourceColumns`] of the matrix.
+pub const JOINED_SOURCES: &str = "joined_sources";
+
+/// The columns of one source in a matrix that holds several.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceColumns {
+    pub name: String,
+    pub columns: usize,
+    /// Unit and coordinates of the columns, at a fit.
+    #[serde(skip)]
+    pub axis: Option<std::sync::Arc<(String, Vec<f64>)>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

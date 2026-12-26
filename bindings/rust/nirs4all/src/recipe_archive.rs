@@ -24,6 +24,17 @@ fn facets(record: &Value) -> ActionResult<(TrainingOutcome, ArtifactFacetExport)
             "only the run of a DAG-ML recipe has this archive; n4a-produce writes the one of `steps` with `candidates`",
         ));
     }
+    // A reader must know the sources, or the repetitions, to refuse other rows.
+    for (key, what) in [
+        ("sources", "several sources"),
+        ("repetitions", "repetitions"),
+    ] {
+        if !record["config"][key].is_null() {
+            return Err(unsupported(format!(
+                "the archive of a model that reads {what}"
+            )));
+        }
+    }
     let package: PortablePredictorPackage = validate_pipeline(record).map_err(untrained)?;
     let outcome = TrainingOutcome::deserialize(&record["training_outcome"]).map_err(untrained)?;
     let facets = build_training_artifact_facets(&outcome, &package)?;

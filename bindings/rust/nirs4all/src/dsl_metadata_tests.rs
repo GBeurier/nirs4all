@@ -134,6 +134,37 @@ fn each_chain_learns_from_the_rows_of_its_group() {
     assert_eq!(oof(&retrained), oof(&record));
 }
 
+/// The test rows take the chain of their group too.
+#[test]
+fn a_test_row_goes_to_its_group() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = sites(SITES);
+    let parts = (0..12).map(|i| if i % 5 == 0 { "test" } else { "train" });
+    data["dataset"]["partitions"] =
+        json!({"dtype": "<U5", "shape": [12], "values": parts.collect::<Vec<_>>()});
+    for i in [0, 5, 10] {
+        data["fold_ids"][i] = Value::Null;
+    }
+    let snv = json!({"class": SNV});
+    let record = run(by_site(json!([snv])), &data).unwrap();
+    let plain = run(json!([snv, ridge()]), &data).unwrap();
+    let test = |record: &Value| {
+        let rows = record["results"]["predictions"].as_array().unwrap().iter();
+        let rows = rows.filter(|row| row["partition"] == "test");
+        rows.map(|row| row["y_pred"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(test(&record), test(&plain));
+    assert!(!test(&record).is_empty());
+    data["dataset"]["metadata"]["site"][5] = json!("C");
+    let error = run(by_site(json!([snv])), &data).unwrap_err();
+    assert!(
+        error.contains("prediction sample `s04` on metadata key `site`: its value is \"C\""),
+        "{error}"
+    );
+}
+
 /// The rows of `C` are the validation rows of one fold. There, its chain learns
 /// from all training rows, as the pipeline without a branch.
 #[test]
@@ -199,7 +230,7 @@ fn a_row_without_a_group_is_refused_in_training_and_in_prediction() {
         (json!({"site": ["B", null, null]}), "has no group for 2 row(s): `q1` without a value, `q2` without a value. "),
         (json!({"site": ["C", "B", "D"]}), "has no group for 2 row(s): `q0` of `C`, `q2` of `D`. The groups of the training rows are {\"A 1\", \"B\", \"Lot é\"}"),
         (json!({"site": ["B", "B"]}), "one value for each of the 3 samples"),
-        (json!({"site": [1, 2, 3]}), "accepts text or null"),
+        (json!({"site": [1, 2.0, true]}), "has no group for 3 row(s): `q0` of `1`, `q1` of `2`, `q2` of `true`. "),
     ] {
         text(ask(&record, &data, &rows, metadata).unwrap_err(), expected);
     }
@@ -427,7 +458,7 @@ fn a_group_without_its_own_model_is_refused() {
             &super::metadata::sites(SITES),
         )
         .unwrap_err(),
-        "copies cannot go through a branch; write the step after the merge",
+        "copies cannot go through a branch by filter, tag or metadata; write the step after the merge",
     );
 
     let record = run(models, &super::metadata::sites(SITES)).unwrap();

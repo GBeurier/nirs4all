@@ -1,0 +1,275 @@
+//! Several sources: a step reads each one alone, until a join or the model. The values of the
+//! steps that learn come from an independent reference
+//! (`conformance/tools/derive_source_scenarios.py`). These tests check the rows and columns.
+use super::*;
+
+const NOISE: &str = "n4m:augmentation.noise.multiplicative_noise";
+
+fn ridge() -> Value {
+    json!({"model": {"class": RIDGE, "params": {"alpha": 0.5, "scale_x": false}}})
+}
+
+fn by_source(steps: Value) -> Value {
+    json!({"branch": {"by_source": true, "steps": steps}})
+}
+
+/// A source with these columns of the spectra. Its rows come in the order `rows`.
+fn source(data: &Value, name: &str, columns: std::ops::Range<usize>, rows: &[usize]) -> Value {
+    let mut source = data["dataset"]["sources"][0].clone();
+    let ids = &data["dataset"]["sample_ids"];
+    let row = |i: &usize| values(data, *i)[columns.clone()].to_vec();
+    source["name"] = json!(name);
+    source["sample_ids"] = json!(rows.iter().map(|i| &ids[*i]).collect::<Vec<_>>());
+    source["array"]["values"] = json!(rows.iter().map(row).collect::<Vec<_>>());
+    source["array"]["shape"] = json!([rows.len(), columns.len()]);
+    source["feature_names"] = Value::Null;
+    source
+}
+
+/// Three columns in `swir`, then four in `nir`, with the rows in another order.
+fn two() -> Value {
+    let mut data = data();
+    let turned = (0..12).map(|i| (i * 5 + 2) % 12).collect::<Vec<_>>();
+    let sources = json!([
+        source(&data, "swir", 0..3, &(0..12).collect::<Vec<_>>()),
+        source(&data, "nir", 3..7, &turned),
+    ]);
+    data["dataset"]["sources"] = sources;
+    data
+}
+
+/// The one source of `data`, with SNV on the first three columns and on the last four.
+fn prepared() -> Value {
+    let mut data = data();
+    let rows = data["dataset"]["sources"][0]["array"]["values"].as_array_mut();
+    for row in rows.unwrap() {
+        let mut x = serde_json::from_value::<Vec<f64>>(row.clone()).unwrap();
+        for part in [0..3, 3..7] {
+            let part = &mut x[part];
+            let mean = part.iter().sum::<f64>() / part.len() as f64;
+            let spread = part.iter().map(|v| (v - mean).powi(2)).sum::<f64>();
+            let spread = (spread / part.len() as f64).sqrt();
+            part.iter_mut().for_each(|v| *v = (*v - mean) / spread);
+        }
+        *row = json!(x);
+    }
+    data
+}
+
+fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
+    let record = json!({
+        "dataset": data,
+        "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl},
+    });
+    run_pipeline(&record, "", &library(), "sources-test")
+}
+
+fn ask(record: &Value, data: &Value) -> Result<Value, String> {
+    let stored = crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string());
+    let request = json!({"model": stored?, "dataset": data});
+    let replay = predict_pipeline(&request, &library(), "sources-replay")?;
+    Ok(replay["outputs"][0]["predictions"][0]["values"].clone())
+}
+
+fn same(left: &Value, right: &Value) {
+    for (left, right) in oof(left).iter().zip(oof(right)) {
+        assert_eq!(left.len(), 12);
+        for (id, row) in left {
+            for (a, b) in row.iter().zip(&right[id]) {
+                assert!((a - b).abs() < 1e-9 * (1.0 + b.abs()), "{id}: {a} != {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_step_prepares_each_source_alone() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (data, hand) = (two(), prepared());
+    let snv = json!({"class": SNV});
+    let expected = fit(json!([ridge()]), &hand).unwrap();
+    let record = fit(json!([snv, ridge()]), &data).unwrap();
+    same(&record, &expected);
+    for steps in [json!([snv]), json!({"nir": [snv], "swir": [snv]})] {
+        let written = json!([by_source(steps), {"merge": "features"}, ridge()]);
+        assert_eq!(oof(&fit(written, &data).unwrap()), oof(&record));
+    }
+    // A join before the step gives it whole rows.
+    let whole = json!([{"merge": {"sources": "concat"}}, snv, ridge()]);
+    let whole = fit(whole, &data).unwrap();
+    same(&whole, &fit(json!([snv, ridge()]), &super::data()).unwrap());
+    assert_ne!(oof(&whole), oof(&record));
+
+    // New rows come with their sources, in any order.
+    let mut new = data.clone();
+    new["dataset"]["sources"].as_array_mut().unwrap().reverse();
+    let predicted = ask(&record, &new).unwrap();
+    let expected = ask(&expected, &hand).unwrap();
+    for i in 0..12 {
+        let [a, b] = [&predicted, &expected].map(|values| values[i][0].as_f64().unwrap());
+        assert!((a - b).abs() < 1e-9, "{a} != {b}");
+    }
+    let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+    let again = run_pipeline(&again, "", &library(), "sources-again").unwrap();
+    assert_eq!(oof(&again), oof(&record));
+}
+
+#[test]
+fn new_rows_need_the_sources_of_the_training() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = two();
+    let record = fit(json!([{"class": SNV}, ridge()]), &data).unwrap();
+    let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4, 5, 6, 7]]});
+    let error = predict_pipeline(&request, &library(), "sources-replay").unwrap_err();
+    assert!(
+        error.contains(r#"["swir","nir"]; give `dataset`"#),
+        "{error}"
+    );
+    let refused = |change: &dyn Fn(&mut Value), text: &str| {
+        let mut new = data.clone();
+        change(&mut new["dataset"]["sources"]);
+        let error = ask(&record, &new).unwrap_err();
+        assert!(error.contains(text), "{error}");
+    };
+    refused(
+        &|sources| sources[1]["name"] = json!("mir"),
+        r#"reads the source "nir""#,
+    );
+    let rows = (0..12).collect::<Vec<_>>();
+    let wide = source(&super::data(), "nir", 0..7, &rows);
+    refused(
+        &|sources| sources[1] = wide.clone(),
+        r#"the source "nir" has 7 columns; the model was trained on 4"#,
+    );
+    // A source that the model did not read stays aside.
+    let mut more = data.clone();
+    let other = source(&super::data(), "mir", 0..7, &rows);
+    more["dataset"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, other);
+    assert_eq!(ask(&record, &more).unwrap(), ask(&record, &data).unwrap());
+}
+
+/// One source has the same request with and without its name.
+#[test]
+fn one_source_keeps_its_request() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let steps = json!([{"class": SNV}, ridge()]);
+    let named = run(steps.clone(), &data()).unwrap();
+    let request = |record: &Value| record["training_outcome"]["request_fingerprint"].clone();
+    let record = fit(steps, &data()).unwrap();
+    assert_eq!(request(&record), request(&named));
+    assert_eq!(record["config"], named["config"]);
+    assert!(record["config"].get("sources").is_none());
+}
+
+/// Sources inside branches of rows, views, stacks, candidates and copies.
+#[test]
+fn sources_go_through_the_other_steps() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = two();
+    let site = (0..12).map(|i| ["A", "B"][i % 2]).collect::<Vec<_>>();
+    data["dataset"]["metadata"] = json!({"site": site});
+    let snv = json!({"class": SNV});
+    let expected = fit(json!([ridge()]), &prepared()).unwrap();
+    for steps in [
+        json!([{"branch": {"by_metadata": "site", "steps": [snv]}}, {"merge": "features"}, ridge()]),
+        json!([snv, {"branch": {"by_metadata": "site", "steps": [snv]}}, {"merge": "features"}, ridge()]),
+        json!([{"tag": {"class": "n4m:filters.high_leverage", "params": {"n_components": 2}}}, snv, ridge()]),
+    ] {
+        same(&fit(steps, &data).unwrap(), &expected);
+    }
+    // The same columns twice, with twice the penalty.
+    let twice = json!({"model": {"class": RIDGE, "params": {"alpha": 1.0, "scale_x": false}}});
+    let views = json!([{"branch": [[snv], [snv]]}, {"merge": "features"}, twice]);
+    same(&fit(views, &data).unwrap(), &expected);
+
+    let choice = json!([{"_or_": [snv, {"class": SCALE}]}, ridge()]);
+    let choice = fit(choice, &data).unwrap();
+    assert_eq!(oof(&choice).len(), 2);
+    assert_eq!(
+        oof(&choice)[0],
+        oof(&fit(json!([snv, ridge()]), &data).unwrap())[0]
+    );
+    ask(&choice, &data).unwrap();
+
+    // One model for each source, then their mean.
+    let models = json!([by_source(json!([snv, ridge()])), {"merge": "mean"}]);
+    let models = fit(models, &data).unwrap();
+    let mut alone = Vec::new();
+    for name in ["swir", "nir"] {
+        let record = json!({"dataset": data,
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [snv, ridge()]}});
+        let record = run_pipeline(&record, name, &library(), "sources-alone").unwrap();
+        alone.push(oof(&record).remove(0));
+    }
+    for (id, value) in super::stack::held_out(&models) {
+        let mean = (alone[0][&id][0] + alone[1][&id][0]) / 2.0;
+        assert!((value - mean).abs() < 1e-9, "{id}: {value} != {mean}");
+    }
+    ask(&models, &data).unwrap();
+}
+
+/// Copies before the steps of the sources: every source has the copy of the same row.
+#[test]
+fn copies_change_each_source_alone() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = two();
+    let copies = |params: Value| {
+        json!([{"sample_augmentation": {"transformers": [{"class": NOISE, "params": params}], "count": 2}},
+            {"class": SNV}, ridge()])
+    };
+    let record = fit(copies(json!({})), &data).unwrap();
+    for node in record["training_outcome"]["lineage"].as_array().unwrap() {
+        if let Some(rows) = node["metrics"]["native_fit_rows"].as_f64() {
+            let expected = if node["fold_id"].is_null() {
+                36.0
+            } else {
+                24.0
+            };
+            assert_eq!(rows, expected);
+        }
+    }
+    assert_ne!(
+        oof(&record),
+        oof(&fit(json!([{"class": SNV}, ridge()]), &data).unwrap())
+    );
+    ask(&record, &data).unwrap();
+}
+
+#[test]
+fn a_source_that_cannot_be_joined_is_refused() {
+    let refused = |change: &dyn Fn(&mut Value), text: &str| {
+        let mut data = two();
+        change(&mut data["dataset"]);
+        let error = fit(json!([ridge()]), &data).unwrap_err();
+        assert!(error.contains(text), "{error}");
+    };
+    refused(
+        &|data| data["sources"][0]["name"] = json!("native_features"),
+        "`native_features` is reserved; rename the source",
+    );
+    refused(
+        &|data| {
+            let short = source(&super::data(), "nir", 3..7, &(1..12).collect::<Vec<_>>());
+            data["sources"][1] = short;
+            data["source_alignment"] = json!("left");
+        },
+        r#"the source "nir" has no row for 1 sample(s): s03"#,
+    );
+    let recipe = json!({"steps": [{"method_id": "models.regularized.ridge", "role": "regressor"}], "candidates": [{}]});
+    let error = json!({"dataset": two(), "pipeline": recipe});
+    let error = run_pipeline(&error, "", &library(), "sources").unwrap_err();
+    assert!(error.contains("name it with `source_id`"), "{error}");
+}

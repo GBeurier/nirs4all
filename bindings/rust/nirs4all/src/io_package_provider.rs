@@ -8,6 +8,7 @@
 
 use crate::methods_contracts::{
     Domain, DomainMode, FeatureAxis, FitDeclarations, MethodsDatasetOperands, NativePipelineRecipe,
+    SourceColumns,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -534,6 +535,12 @@ impl DatasetPackageMethodsProvider {
         self.warnings
             .retain(|warning| !warning.ends_with("rows of the `test` partition"));
         Ok(self)
+    }
+
+    /// The sources whose columns stand side by side in the matrix.
+    pub(crate) fn with_sources(mut self, sources: &[SourceColumns]) -> Self {
+        Arc::make_mut(&mut self.operands).sources = sources.to_vec();
+        self
     }
 
     /// Report operands that no step reads. The run ignores them.

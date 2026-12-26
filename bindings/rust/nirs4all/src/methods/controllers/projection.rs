@@ -4,6 +4,7 @@ use super::*;
 use crate::methods::host::HostRows;
 use crate::methods::{
     AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, RowOperand,
+    SourceColumns,
 };
 use dag_ml_core::SampleId;
 use serde_json::Value;
@@ -36,8 +37,11 @@ pub(super) struct Layout {
     pub data: Arc<MethodsDatasetOperands>,
     pub(super) columns: Option<Vec<String>>,
     // Physical coordinates from the fitted owner are distinct from raw feature IDs.
-    derived_axis: Option<Arc<(String, Vec<f64>)>>,
+    pub(super) derived_axis: Option<Arc<(String, Vec<f64>)>>,
     blocks: Option<Vec<i64>>,
+    /// The sources that a step can still read alone: those of the data or of a join of
+    /// sources, or the only one that these columns come from.
+    pub(super) sources: Vec<SourceColumns>,
     parents: BTreeMap<String, String>,
     paired: BTreeMap<String, Arc<BTreeMap<String, Vec<f64>>>>,
 }
@@ -53,10 +57,19 @@ impl Layout {
         if columns.len() != width {
             return Err(invalid("feature identity width mismatch"));
         }
+        let sources = data.sources.clone();
+        let mut blocks = vec![width as i64];
+        if !sources.is_empty() {
+            blocks = sources.iter().map(|source| source.columns as i64).collect();
+            if blocks.iter().sum::<i64>() != width as i64 {
+                return Err(invalid("the columns of the sources differ from the matrix"));
+            }
+        }
         let mut layout = Self {
             data,
             columns: Some(columns),
-            blocks: Some(vec![width as i64]),
+            blocks: Some(blocks),
+            sources,
             ..Self::default()
         };
         for (name, domain) in &layout.data.domains {
@@ -75,13 +88,42 @@ impl Layout {
         Ok(layout)
     }
 
+    /// The layout of one of the sources, which has the columns `range`.
+    pub(super) fn source(&self, position: usize, range: std::ops::Range<usize>) -> Self {
+        let source = self.sources[position].clone();
+        let mut layout = self.clone();
+        let columns = layout
+            .columns
+            .map(|columns| columns[range.clone()].to_vec());
+        layout.columns = columns;
+        layout.blocks = Some(vec![range.len() as i64]);
+        layout.derived_axis = source.axis.clone();
+        layout.sources = vec![source];
+        for table in layout.paired.values_mut() {
+            let rows = table.iter();
+            let rows = rows.map(|(id, row)| (id.clone(), row[range.clone()].to_vec()));
+            *table = Arc::new(rows.collect());
+        }
+        layout
+    }
+
+    /// After a step on several sources, no column belongs to one of them.
+    fn stepped(&self) -> Self {
+        let mut layout = self.clone();
+        layout.sources.truncate(1);
+        if self.sources.len() > 1 {
+            layout.sources.clear();
+        }
+        layout
+    }
+
     pub(super) fn host_output(&self, aligned: bool) -> Result<Self> {
         if !self.paired.is_empty() {
             return Err(invalid(
                 "host transform cannot transport a paired transfer domain",
             ));
         }
-        let mut layout = self.clone();
+        let mut layout = self.stepped();
         if !aligned {
             layout.columns = None;
             layout.blocks = None;
@@ -99,7 +141,7 @@ impl Layout {
         fit: &NumericView,
         out_width: usize,
     ) -> Result<Self> {
-        let mut layout = self.clone();
+        let mut layout = self.stepped();
         if method.capabilities.contains("selected_indices") {
             let mut indices = estimator
                 .selected_indices()
@@ -232,10 +274,18 @@ impl Layout {
                 aligned = false;
             }
         }
+        let sources = source_columns::joined(branches);
+        let derived_axis = match sources.as_slice() {
+            [source] => source.axis.clone(),
+            _ => None,
+        };
         Ok(Self {
             data: first.data.clone(),
             columns: aligned.then_some(columns),
             blocks: Some(branches.iter().map(|b| b.fit.x.cols as i64).collect()),
+            parents: first.parents.clone(),
+            sources,
+            derived_axis,
             ..Self::default()
         })
     }
@@ -248,7 +298,7 @@ impl Layout {
                 "a branch by filter or by tag cannot transport a paired transfer domain",
             ));
         }
-        let mut layout = kept.clone();
+        let mut layout = kept.stepped();
         if kept.columns != flagged.columns || kept.derived_axis != flagged.derived_axis {
             layout.columns = None;
             layout.derived_axis = None;

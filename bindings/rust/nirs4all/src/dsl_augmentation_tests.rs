@@ -387,6 +387,25 @@ fn mixed_copies_keep_two_parents_of_the_fit() {
     assert_eq!(seen, 8);
 }
 
+/// Every branch has the same copies. The same columns twice, with twice the penalty, are the
+/// model of the columns alone.
+#[test]
+fn copies_go_through_branches_that_are_joined() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let ridge = |alpha: f64| json!({"model": {"class": RIDGE, "params": {"alpha": alpha, "scale_x": false}}});
+    let scale = json!({"class": SCALE});
+    let step = copies(json!({"count": 2}));
+    let twice = json!([step, {"branch": [[scale], [scale]]}, {"merge": "features"}, ridge(1.0)]);
+    let twice = run(twice, &data).unwrap();
+    let once = run(json!([step, scale, ridge(0.5)]), &data).unwrap();
+    close_oof(&twice, &once);
+    close(&predict(&twice), &predict(&once));
+    assert_eq!(made(&twice).1, made(&once).1);
+}
+
 #[test]
 fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
     if !crate::methods::test_runtime::available() {
@@ -414,7 +433,7 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
         json!({"sample_augmentation": {"transformers": [MIXUP], "balance": "site"}});
     let branch = |branch: Value, model: Value| json!([copies(json!({})), {"branch": branch}, {"merge": "features"}, model]);
     let mixes = "`augmentation.mixup.mixup` mixes the targets of two rows; use it alone in its step and without `balance`";
-    let through = "copies cannot go through a branch; write the step after the merge";
+    let through = "copies cannot go through a branch by filter, tag or metadata; write the step after the merge";
     let mut incomplete = classes();
     incomplete["dataset"]["metadata"]["site"][5] = Value::Null;
     let site = json!([copies(json!({"balance": "site"})), lda()]);
@@ -424,7 +443,6 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
         (json!([copies(json!({"balance": "y"})), ridge()]), &data, "`balance: y` needs one target column with classes; this task is a regression. Balance by a metadata column, or use `count`"),
         (json!([copies(json!({"balance": "site"})), ridge()]), &data, "`balance: site` needs this metadata column, with one text for each row"),
         (site, &incomplete, "`balance: site` needs this metadata column, with one text for each row"),
-        (branch(json!([[{"class": SNV}], [{"class": SCALE}]]), ridge()), &data, through),
         (branch(json!({"by_metadata": "site", "steps": [{"class": SCALE}]}), lda()), &classes(), through),
     ] {
         assert_eq!(run(dsl, data).unwrap_err(), format!("{text}{detail}"));

@@ -1,0 +1,266 @@
+//! `rep_to_sources` and `rep_to_pp`: the training on scans is the training on a dataset where
+//! the scans of a sample are the sources of its row.
+use super::*;
+
+/// The spectra of `data` measured `scans` times. Row `12 r + i` is the scan `r` of the row `i`,
+/// and the column `leaf` names it.
+fn scanned(scans: usize) -> Value {
+    let mut data = data();
+    let rows = (0..12 * scans).map(|at| (at / 12, at % 12));
+    let ids = rows.clone().map(|(scan, i)| format!("{}#{scan}", row(i)));
+    let ids = json!(ids.collect::<Vec<_>>());
+    let x = rows.clone().map(|(scan, i)| {
+        let bend = |(j, v)| v * (1.0 + 0.1 * scan as f64) + (scan * (i + 2 * j)) as f64 * 0.01;
+        values(&data, i)
+            .into_iter()
+            .enumerate()
+            .map(bend)
+            .collect::<Vec<f64>>()
+    });
+    let x = json!(x.collect::<Vec<_>>());
+    let again = |cells: &Value| -> Value { rows.clone().map(|(_, i)| cells[i].clone()).collect() };
+    let leaves = again(&data["dataset"]["sample_ids"]);
+    let (y, parts) = (
+        again(&data["dataset"]["y"]["values"]),
+        again(&data["dataset"]["partitions"]["values"]),
+    );
+    data["fold_ids"] = again(&data["fold_ids"]);
+    data["origin_ids"] = ids.clone();
+    let raw = &mut data["dataset"];
+    raw["sample_ids"] = ids.clone();
+    raw["metadata"] = json!({"leaf": leaves});
+    for (key, values) in [("y", y), ("partitions", parts)] {
+        raw[key]["shape"][0] = json!(12 * scans);
+        raw[key]["values"] = values;
+    }
+    let source = &mut raw["sources"][0];
+    source["sample_ids"] = ids;
+    source["array"]["shape"][0] = json!(12 * scans);
+    source["array"]["values"] = x;
+    data
+}
+
+/// The same data with one row for each sample and one source for each scan.
+fn by_hand(scans: usize) -> Value {
+    let (data, mut hand) = (scanned(scans), data());
+    let sources = (0..scans).map(|scan| {
+        let mut source = hand["dataset"]["sources"][0].clone();
+        source["name"] = json!(format!("rep_{scan}"));
+        source["array"]["values"] = (0..12)
+            .map(|i| json!(values(&data, 12 * scan + i)))
+            .collect();
+        source
+    });
+    hand["dataset"]["sources"] = sources.collect();
+    hand
+}
+
+fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
+    let record = json!({"dataset": data, "pipeline": recipe});
+    run_pipeline(&record, "", &library(), "repetition-test")
+}
+
+fn ask(record: &Value, data: &Value) -> Result<Value, String> {
+    let stored = crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string());
+    let request = json!({"model": stored?, "dataset": data});
+    predict_pipeline(&request, &library(), "repetition-replay")
+}
+
+fn ridge() -> Value {
+    json!({"model": {"class": RIDGE, "params": {"alpha": 0.5, "scale_x": false}}})
+}
+
+#[test]
+fn the_scans_of_a_sample_give_one_row() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (data, hand) = (scanned(3), by_hand(3));
+    let snv = json!({"class": SNV});
+    for steps in [json!([]), json!([snv])] {
+        let steps = steps.as_array().unwrap();
+        let recipe = |first: Option<Value>| {
+            let steps = first.iter().chain(steps).cloned();
+            Value::from_iter(steps.chain([ridge()]))
+        };
+        let expected = fit(recipe(None), &hand).unwrap();
+        for step in ["rep_to_sources", "rep_to_pp"] {
+            let record = fit(recipe(Some(json!({step: "leaf"}))), &data).unwrap();
+            assert_eq!(oof(&record), oof(&expected), "{step}");
+            assert_eq!(oof(&record)[0].len(), 12);
+            assert_eq!(warnings(&record), Vec::<String>::new());
+            // New scans in another order.
+            let mut new = data.clone();
+            let turn = |cells: &mut Value| cells.as_array_mut().unwrap().rotate_left(5);
+            turn(&mut new["origin_ids"]);
+            turn(&mut new["fold_ids"]);
+            for at in [
+                "/sample_ids",
+                "/metadata/leaf",
+                "/y/values",
+                "/partitions/values",
+                "/sources/0/sample_ids",
+                "/sources/0/array/values",
+            ] {
+                turn(new["dataset"].pointer_mut(at).unwrap());
+            }
+            let answer = |replay: Value| {
+                let block = &replay["outputs"][0]["predictions"][0];
+                let ids =
+                    serde_json::from_value::<Vec<String>>(block["sample_ids"].clone()).unwrap();
+                let values =
+                    serde_json::from_value::<Vec<[f64; 1]>>(block["values"].clone()).unwrap();
+                ids.into_iter().zip(values).collect::<BTreeMap<_, _>>()
+            };
+            // The rotation changes which scan is the first one, for the first five samples.
+            let kept = answer(ask(&record, &data).unwrap());
+            assert_eq!(kept, answer(ask(&expected, &hand).unwrap()));
+            let turned = answer(ask(&record, &new).unwrap());
+            assert_eq!(turned.len(), 12);
+            for i in 5..12 {
+                assert_eq!(turned[&row(i)], kept[&row(i)]);
+            }
+            let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+            let source_id = record["config"]["source_id"].as_str().unwrap();
+            let again = run_pipeline(&again, source_id, &library(), "repetition-again").unwrap();
+            assert_eq!(oof(&again), oof(&record));
+        }
+    }
+    // One scan for each sample.
+    let one = fit(
+        json!([{"rep_to_sources": "leaf"}, snv, ridge()]),
+        &scanned(1),
+    )
+    .unwrap();
+    assert_eq!(
+        oof(&one),
+        oof(&fit(json!([snv, ridge()]), &super::data()).unwrap())
+    );
+    assert!(ask(&one, &scanned(1)).is_ok());
+}
+
+#[test]
+fn the_model_keeps_its_number_of_scans() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = scanned(3);
+    let options = json!({"column": "leaf", "on_unequal": "truncate", "expected_reps": 2});
+    let record = fit(json!([{"rep_to_sources": options}, ridge()]), &data).unwrap();
+    assert_eq!(
+        oof(&record),
+        oof(&fit(json!([ridge()]), &by_hand(2)).unwrap())
+    );
+    let [warning] = warnings(&record).try_into().unwrap();
+    assert!(
+        warning.contains("`truncate` reads the first 2 repetitions; 12 sample(s) have more"),
+        "{warning}"
+    );
+    assert_eq!(record["config"]["repetitions"], json!(2));
+    let replay = ask(&record, &data).unwrap();
+    assert!(replay
+        .to_string()
+        .contains("`truncate` reads the first 2 repetitions"));
+    let error = ask(&record, &scanned(1)).unwrap_err();
+    assert!(
+        error.contains("has 1 repetition(s); the model needs 2"),
+        "{error}"
+    );
+    let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4, 5, 6, 7]]});
+    let error = predict_pipeline(&request, &library(), "repetition-replay").unwrap_err();
+    assert!(
+        error.contains("reads 2 repetition(s) of each sample; give `dataset`"),
+        "{error}"
+    );
+    let mut other = record.clone();
+    other["config"]["repetitions"] = json!(3);
+    let error = ask(&other, &data).unwrap_err();
+    assert!(error.contains("differ from the signed ones"), "{error}");
+
+    let error = fit(
+        json!([{"class": SNV}, {"rep_to_pp": "leaf"}, ridge()]),
+        &data,
+    )
+    .unwrap_err();
+    assert!(error.contains("must be the first step"), "{error}");
+}
+
+/// The scans stay rows, and `aggregate` gives the scores of the samples beside theirs.
+#[test]
+fn the_scores_by_sample_stand_beside_those_by_row() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = scanned(3);
+    // The scans of the last two leaves are test rows.
+    for at in (0..36).filter(|at| at % 12 >= 10) {
+        data["dataset"]["partitions"]["values"][at] = json!("test");
+        data["fold_ids"][at] = Value::Null;
+    }
+    let recipe = json!([{"class": SNV}, ridge()]);
+    let run = |aggregate: Value, data: &Value| {
+        let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": recipe});
+        let record = json!({"dataset": data, "pipeline": recipe, "aggregate": aggregate});
+        run_pipeline(&record, "", &library(), "aggregate-test")
+    };
+    let record = run(json!({"column": "leaf", "method": "median"}), &data).unwrap();
+    let plain = fit(recipe.clone(), &data).unwrap();
+    assert_eq!(oof(&record), oof(&plain));
+    let results = &record["results"];
+    let rows = results["predictions"].as_array().unwrap();
+    let own = plain["results"]["predictions"].as_array().unwrap();
+    assert_eq!(&rows[..own.len()], &own[..]);
+    assert_eq!(rows.len(), 2 * own.len());
+    let numbers = |cells: &Value| serde_json::from_value::<Vec<f64>>(cells.clone()).unwrap();
+    for (row, by_sample) in own.iter().zip(&rows[own.len()..]) {
+        let fold = format!("{}_agg", row["fold_id"].as_str().unwrap());
+        assert_eq!(by_sample["fold_id"], json!(fold));
+        let (y, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
+        let mut leaves = BTreeMap::<&str, Vec<(f64, f64)>>::new();
+        for (i, id) in row["sample_ids"].as_array().unwrap().iter().enumerate() {
+            let leaf = id.as_str().unwrap().split('#').next().unwrap();
+            leaves.entry(leaf).or_default().push((predicted[i], y[i]));
+        }
+        let mut squares = 0.0;
+        for (i, id) in by_sample["sample_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let scans = leaves.get_mut(id.as_str().unwrap()).unwrap();
+            assert_eq!(scans.len(), 3);
+            scans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(numbers(&by_sample["y_pred"])[i], scans[1].0);
+            squares += (scans[1].0 - scans[1].1).powi(2);
+        }
+        let rmse = (squares / leaves.len() as f64).sqrt();
+        let partition = by_sample["partition"].as_str().unwrap();
+        let score = by_sample["scores"][partition]["rmse"].as_f64().unwrap();
+        assert!((score - rmse).abs() < 1e-12, "{score} {rmse}");
+    }
+    let best = |request: Value| crate::read_results(results, &request).unwrap();
+    let top = best(json!({"name": "top"}));
+    assert_eq!((top.len(), &top[0]["fold_id"]), (1, &json!("avg")));
+    let top = best(json!({"name": "top", "aggregated": true, "scope": "refit"}));
+    assert_eq!((top.len(), &top[0]["fold_id"]), (1, &json!("final_agg")));
+    assert_eq!(best(json!({"name": "report"})).len(), 1);
+
+    let refused = |aggregate: Value, text: &str| {
+        let mut data = data.clone();
+        data["dataset"]["metadata"]["note"] = json!(vec![Value::Null; 36]);
+        let error = run(aggregate, &data).unwrap_err();
+        assert!(error.contains(text), "{error}");
+    };
+    refused(
+        json!({"column": "tree"}),
+        "the dataset has no `tree`. Its metadata columns: leaf, note",
+    );
+    refused(
+        json!({"column": "note"}),
+        "36 row(s) have no value in `note`",
+    );
+    refused(json!({}), "the dataset has no `independent_unit_ids`");
+    refused(json!({"method": "max"}), "unknown variant `max`");
+}

@@ -2,7 +2,9 @@
 //! only operators of Methods or of a host, with their states, take part in a prediction.
 use std::collections::BTreeSet;
 
-use crate::methods::{fitted_method_id, is_estimator_artifact};
+use crate::methods::{fitted_method_id, is_estimator_artifact, JOINED_SOURCES};
+use crate::pipeline_workflow::dsl_repetitions::REPETITIONS;
+use crate::pipeline_workflow::dsl_sources::JOINED;
 use dag_ml_core::{
     joins_models, DslTrainingRecipe, NodeId, NodeKind, PortKind, PortablePredictorPackage,
     DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA,
@@ -13,8 +15,14 @@ use serde_json::Value;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    /// Empty when the pipeline reads several sources, or the only one with its repetitions.
     source_id: String,
     pipeline: DslTrainingRecipe,
+    /// The schema of each source, when the pipeline reads several.
+    #[serde(default)]
+    sources: Vec<Value>,
+    /// The number of repetitions of each sample. `sources` then has one schema for each.
+    repetitions: Option<usize>,
 }
 
 pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Result<(), String> {
@@ -29,14 +37,32 @@ pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
     if campaign.metadata.get(DSL_TRAINING_RECIPE_METADATA_KEY) != Some(&recipe) {
         return Err("pipeline choices differ from signed training recipe".into());
     }
+    let count = campaign.metadata.get(REPETITIONS).and_then(Value::as_u64);
+    if count != config.repetitions.map(|count| count as u64) {
+        return Err("the repetitions of the pipeline differ from the signed ones".into());
+    }
+    let one = config.sources.len() == 1;
+    let source_id = match config.sources.as_slice() {
+        [] if count.is_none() => config.source_id.as_str(),
+        [source] if count.is_some() => source["name"].as_str().unwrap_or_default(),
+        [_, _, ..] if count.is_some() || config.source_id.is_empty() => JOINED,
+        _ => return Err("a pipeline of several sources has no `source_id`".into()),
+    };
     if campaign.data_bindings.is_empty()
         || campaign
             .data_bindings
             .values()
             .flatten()
-            .any(|binding| binding.source_ids != [config.source_id.as_str()])
+            .any(|binding| binding.source_ids != [source_id])
     {
         return Err("pipeline source differs from signed IO binding".into());
+    }
+    let signed = campaign.metadata.get(JOINED_SOURCES);
+    let signed = signed.and_then(Value::as_array).into_iter().flatten();
+    let signed = signed.map(|source| (&source["name"], &source["columns"]));
+    let stored = config.sources.iter().filter(|_| !one);
+    if !signed.eq(stored.map(|source| (&source["name"], &source["shape"][1]))) {
+        return Err("the sources of the pipeline differ from the signed ones".into());
     }
     let plans = &package.effective_plan.node_plans;
     let mut methods = std::collections::BTreeMap::new();

@@ -105,6 +105,9 @@ struct Ranking {
     /// Rank the base models of a stack too.
     #[serde(default)]
     stack_inputs: bool,
+    /// Rank the scores by sample, which a run with `aggregate` has.
+    #[serde(default)]
+    aggregated: bool,
     #[serde(default)]
     arrays: bool,
 }
@@ -193,7 +196,9 @@ fn shown(
     for (name, numbers) in [("y_true", &row.y_true), ("y_pred", &row.y_pred)] {
         fields.insert(name.into(), json!(class_values(&view.manifest, numbers)));
     }
-    for name in ["group", "repetition"] {
+    // The first scan of a sample does not say what the others are.
+    let relations = ["group", "repetition"].into_iter();
+    for name in relations.filter(|_| row.aggregation.is_none()) {
         if let Some(values) = view.manifest["run"]["samples"][name].as_array() {
             let rows = row.sample_indices.iter();
             let rows = rows.map(|index| values[*index as usize].clone());
@@ -212,16 +217,22 @@ fn compare(ascending: bool, left: Option<f64>, right: Option<f64>) -> Ordering {
 }
 
 /// The candidates of a scope. A model without a CV average has its only fold there.
-fn candidates(view: &NativeResultsView, scope: RankScope) -> Vec<&NativePredictionRow> {
-    let whole = |row: &NativePredictionRow| ["avg", "macro"].contains(&row.fold_id.as_str());
+fn candidates(
+    view: &NativeResultsView,
+    scope: RankScope,
+    aggregated: bool,
+) -> Vec<&NativePredictionRow> {
+    let fold = |row: &NativePredictionRow| row.fold_id.trim_end_matches("_agg").to_owned();
+    let whole = |row: &NativePredictionRow| ["avg", "macro"].contains(&fold(row).as_str());
     let of = |row: &NativePredictionRow| (row.variant_id.clone(), node(row).map(str::to_owned));
-    let rows = || view.predictions.iter();
+    let level = |row: &&NativePredictionRow| row.aggregation.is_some() == aggregated;
+    let rows = || view.predictions.iter().filter(level);
     let averaged = rows().filter(|row| whole(row) && row.partition == "val");
     let averaged: BTreeSet<_> = averaged.map(of).collect();
-    let tested = rows().filter(|row| row.fold_id == REFIT && row.partition == "test");
+    let tested = rows().filter(|row| fold(row) == REFIT && row.partition == "test");
     let tested: BTreeSet<_> = tested.map(of).collect();
     let single = |row: &NativePredictionRow| {
-        row.partition == "val" && row.fold_id != REFIT && row.fold_id != "w_avg" && !whole(row)
+        row.partition == "val" && ![REFIT, "w_avg"].contains(&fold(row).as_str()) && !whole(row)
     };
     rows()
         .filter(|row| match scope {
@@ -229,7 +240,7 @@ fn candidates(view: &NativeResultsView, scope: RankScope) -> Vec<&NativePredicti
             RankScope::Cv if row.partition != "val" => false,
             RankScope::Cv => whole(row) || (single(row) && !averaged.contains(&of(row))),
             RankScope::Refit => {
-                row.fold_id == REFIT && (row.partition == "test" || !tested.contains(&of(row)))
+                fold(row) == REFIT && (row.partition == "test" || !tested.contains(&of(row)))
             }
         })
         .collect()
@@ -246,7 +257,7 @@ fn top(view: &NativeResultsView, ranking: &Ranking) -> Result<Vec<Value>, String
         .or(direction.map(|objective| objective == MetricObjective::Minimize))
         .ok_or_else(|| format!("the metric `{asked}` has no direction; give `ascending`"))?;
     let score = |row: &NativePredictionRow| row.scores.get(&ranking.partition)?.get(name)?.as_f64();
-    let mut rows = candidates(view, ranking.scope);
+    let mut rows = candidates(view, ranking.scope, ranking.aggregated);
     rows.retain(|row| {
         ranking.filters.matches(row)
             && (ranking.stack_inputs || model(view, row)["feeds_model"] != true)

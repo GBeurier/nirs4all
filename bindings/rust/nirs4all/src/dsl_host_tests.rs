@@ -602,3 +602,41 @@ fn a_grid_searches_the_parameters_of_a_host_model() {
     let double = hosted(&toy("toy"), double, &data, json!({})).unwrap();
     assert_eq!(later(&[&host], &record), later(&[&host], &double));
 }
+
+/// A host step learns from each source alone, as a step of Methods.
+#[test]
+fn a_host_step_reads_each_source_alone() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut two = data();
+    let whole = two["dataset"]["sources"][0].clone();
+    let sources = [("swir", 0..3), ("nir", 3..7)].map(|(name, columns)| {
+        let mut source = whole.clone();
+        source["name"] = json!(name);
+        source["feature_names"] = Value::Null;
+        source["array"]["shape"][1] = json!(columns.len());
+        for row in source["array"]["values"].as_array_mut().unwrap() {
+            *row = json!(row.as_array().unwrap()[columns.clone()]);
+        }
+        source
+    });
+    two["dataset"]["sources"] = json!(sources);
+    let host = toy("toy");
+    let steps = json!([{"class": CENTER}, {"class": SNV}, {"model": ridge()}]);
+    let record =
+        json!({"dataset": two, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
+    let fit = || run_pipeline(&record, "", &library(), "host-sources");
+    let record = with_toys(&[&host], fit).unwrap();
+    let widths = calls(&host, "fit").into_iter();
+    let mut widths = widths
+        .map(|call| call["rows"]["x"][1].clone())
+        .collect::<Vec<_>>();
+    widths.sort_by_key(Value::to_string);
+    assert_eq!(json!(widths), json!([3, 3, 3, 3, 4, 4, 4, 4]));
+    let new = json!({"model": record, "dataset": two});
+    with_toys(&[&host], || {
+        predict_pipeline(&new, &library(), "host-replay")
+    })
+    .unwrap();
+}

@@ -6,11 +6,15 @@ use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     compile_training_request_with, joins_models, ControllerId, DagMlError, DslOperatorBinding,
     DslSearchedParameter, DslTrainingRecipe, DslTuningDomain, DslTuningRangeKind, GraphSpec,
-    NodeKind, NodeSpec, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
+    NodeKind, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
     TrainingDataFacts, TrainingTargetFacts, TrainingTask, DSL_SURVIVORS_METADATA_KEY,
 };
 use serde::Deserialize;
 use serde_json::json;
+
+use super::dsl_aggregation::Aggregate;
+use super::dsl_repetitions::{applied_step, one_row_per_sample, REPETITIONS};
+use super::dsl_sources::Features;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -45,6 +49,8 @@ struct Input {
     folds: Option<Value>,
     /// The file of the finished trials of `tuning`. A run that finds it continues them.
     search_checkpoint: Option<PathBuf>,
+    /// Scores by sample beside the scores by row.
+    aggregate: Option<Aggregate>,
 }
 
 struct Catalog {
@@ -418,10 +424,9 @@ fn check_augmentations(
             let edges = graph.edges.iter().filter(|edge| &edge.source.node_id == id);
             next.extend(edges.map(|edge| &edge.target.node_id));
             let node = graph.nodes.iter().find(|node| &node.id == id);
-            let branch = |node: &NodeSpec| node.metadata.contains_key("dsl_branch_view_plan");
-            if node.is_some_and(|node| node.kind == NodeKind::FeatureJoin || branch(node)) {
+            if node.is_some_and(|node| node.metadata.contains_key("dsl_branch_view_plan")) {
                 return refused(
-                    "copies cannot go through a branch; write the step after the merge",
+                    "copies cannot go through a branch by filter, tag or metadata; write the step after the merge",
                 );
             }
         }
@@ -456,6 +461,8 @@ fn data_facts(
         relations: facts.relations.clone(),
         feature_set_id: facts.feature_set_id.clone(),
         source_ids: vec![facts.source_id.clone()],
+        joined_sources: Vec::new(),
+        repetition_step: None,
         targets: facts
             .target_names
             .iter()
@@ -558,8 +565,26 @@ pub(crate) fn fit_dsl_pipeline(
             "`search_checkpoint` keeps the trials of `tuning`, and this recipe has none".into(),
         );
     }
-    let (dataset, _) =
-        nirs4all_io_core::public_dataset::masked_matrix_dataset_package(&input.dataset, source_id)?;
+    let repetitions = one_row_per_sample(&input.dataset, &dsl, source_id, None)?;
+    let (dataset, read) = match &repetitions {
+        Some(repetitions) => (&repetitions.record, ""),
+        None => (&input.dataset, source_id),
+    };
+    warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
+    let features = Features::of(dataset, read)?;
+    if !features.columns.is_empty() && !written(&dsl, "target_source").is_empty() {
+        return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());
+    }
+    let given_source_id = source_id;
+    let source_id = features.source_id.as_str();
+    let joined = features.columns.iter().map(|source| source.name.clone());
+    let joined = joined.collect::<Vec<_>>();
+    let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
+        &features.dataset,
+        source_id,
+    )?;
+    let units = input.aggregate.map(|by| by.units(&features.dataset));
+    let units = units.transpose()?;
     let task = match dataset.task_type.as_str() {
         "classification" => TrainingTask::Classification,
         _ => TrainingTask::Regression,
@@ -573,7 +598,8 @@ pub(crate) fn fit_dsl_pipeline(
             operands,
         )?
         .with_folds(input.folds.as_ref())?
-        .with_test_rows()?;
+        .with_test_rows()?
+        .with_sources(&features.columns);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
@@ -583,6 +609,8 @@ pub(crate) fn fit_dsl_pipeline(
                    facts: &_,
                    targets: &[String]| {
         let mut data = data_facts(facts, task, targets)?;
+        data.joined_sources.clone_from(&joined);
+        data.repetition_step = applied_step(&dsl);
         if let (true, Some(target)) = (catalog.stacks_classes, targets.first()) {
             data.sample_classes = provider.classes(target)?;
         }
@@ -614,7 +642,7 @@ pub(crate) fn fit_dsl_pipeline(
     }
     let operands = bind_reference_source(
         &dataset,
-        &input.dataset,
+        &features.dataset,
         source_id,
         &operators.seen,
         input.operands,
@@ -662,6 +690,15 @@ pub(crate) fn fit_dsl_pipeline(
         crate::run_result::RANDOM_STATE.into(),
         catalog.random_state(&request, &dsl),
     );
+    if !joined.is_empty() {
+        let columns = json!(features.columns);
+        let metadata = &mut request.campaign.metadata;
+        metadata.insert(crate::methods::JOINED_SOURCES.into(), columns);
+    }
+    if let Some(made) = &repetitions {
+        let metadata = &mut request.campaign.metadata;
+        metadata.insert(REPETITIONS.into(), json!(made.count));
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let automatic = facts.declared_folds.is_empty() && !needs_split(&request);
@@ -744,7 +781,7 @@ pub(crate) fn fit_dsl_pipeline(
         .first()
         .map(|output| &output.binding.target_names);
     let class_names = class_names.and_then(|names| provider.categories(names.first()?));
-    let results = crate::run_result::run_results(
+    let mut results = crate::run_result::run_results(
         &training,
         &crate::run_result::RunFacts {
             dataset: &dataset.name,
@@ -755,10 +792,28 @@ pub(crate) fn fit_dsl_pipeline(
             class_names: class_names.unwrap_or_default(),
         },
     )?;
+    if let Some(units) = &units {
+        results.aggregate(units).map_err(|e| e.to_string())?;
+    }
+    let mut config = json!({"source_id": source_id, "pipeline": input.pipeline});
+    if !joined.is_empty() {
+        config["source_id"] = json!("");
+        config["sources"] = json!(features.schemas);
+    }
+    if let Some(made) = &repetitions {
+        config["source_id"] = json!(given_source_id);
+        config["repetitions"] = json!(made.count);
+        if joined.is_empty() {
+            let record = nirs4all_io_core::public_dataset::normalize_dataset(&made.record)?;
+            let schema =
+                nirs4all_io_core::public_dataset::public_source_schema(&record, source_id)?;
+            config["sources"] = json!([schema]);
+        }
+    }
     Ok(DslFit::Scored(Box::new(json!({
         "schema": DSL_PIPELINE_SCHEMA,
         "schema_version": 1,
-        "config": {"source_id": source_id, "pipeline": input.pipeline},
+        "config": config,
         "training_outcome": training,
         "package": package,
         "results": results,

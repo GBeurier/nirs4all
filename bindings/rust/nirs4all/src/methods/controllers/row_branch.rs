@@ -204,6 +204,11 @@ impl SharedState {
         })
     }
 
+    /// Whether the node is in a chain that takes some of the rows.
+    pub(super) fn takes_rows(&self, task: &NodeTask) -> bool {
+        self.row_branch(task).is_some()
+    }
+
     fn row_branch(&self, task: &NodeTask) -> Option<&RowBranch> {
         self.row_branches.as_ref()?.get(&task.node_plan.node_id)
     }

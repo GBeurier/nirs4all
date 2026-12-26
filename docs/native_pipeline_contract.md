@@ -271,6 +271,7 @@ model learns from all of them:
 ```
 
 The dataset gives one text to each sample: `"metadata": {"site": ["Lot 1", "Lot 2", ...]}`.
+A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
 `steps` can also be an object with one list for each group, `{"Lot 1": [...], "Lot 2":
 [...]}`. Its names must be exactly the groups of the training rows.
 
@@ -479,6 +480,54 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
   parameters made of numbers, text, lists, tuples and other operators. For another object,
   such as `FunctionTransformer(np.tanh)`, pass the recipe again to `run_pipeline`.
 - A filter, an augmentation and `exclude` take Methods operators only.
+
+## Several sources
+
+A recipe in the DAG-ML DSL reads every source of the dataset, in its order. `source_id`
+names one source instead.
+
+- Each step prepares each source alone. A step that learns, such as a scaler or a PCA, has
+  one fit for each source.
+- A merge of features, a merge of sources or the model joins the columns.
+- `{"merge": {"sources": "concat"}}` before a step gives it the whole row.
+- `{"branch": {"by_source": true, "steps": [...]}}` gives the same steps to each source, and
+  `"steps": {"nir": [...], "mir": []}` names those of each one. Every source needs its name.
+- In a branch on all rows, each branch prepares each source. The columns come branch by
+  branch, and source by source inside a branch.
+- Every sample needs a row in every source.
+
+A prediction takes `dataset` instead of `sample_ids` and `x`: a record with these sources by
+their names, in any order. Core refuses a source that is absent, or that has another width,
+other column names, units or coordinates.
+
+## Repeated measurements
+
+`{"rep_to_sources": "specimen"}`, as the first step or just after the split, puts the
+repetitions of a sample side by side: one row for each value of the metadata column
+`specimen`. `rep_to_pp` gives the same matrix, with other names. Without a column
+(`true`), the `independent_unit_ids` of the dataset name the samples. The next steps read each
+repetition alone, as sources.
+
+| Option | Meaning |
+| --- | --- |
+| `column` | The metadata column that names the sample |
+| `on_unequal` | For samples with another number of repetitions: `error` (default), `drop` leaves them out, `truncate` keeps the first repetitions of all, `pad` is accepted when there is nothing to fill |
+| `expected_reps` | The number of repetitions. Without it: the most common one of the training samples, or the smallest one with `truncate` |
+| `source_names`, `pp_names` | A list, or a text with `{i}` |
+| `aggregate_metadata` | `first` (default) keeps the metadata of the first repetition, `validate` refuses columns that differ, `drop` leaves them out |
+
+- The folds, the splitter and the scores see samples only. The repetitions of a sample must
+  agree on partition, fold and group.
+- The target is the one of the first repetition. A warning counts the samples whose
+  repetitions have different targets, and gives the largest distance.
+- A prediction takes `dataset`, with one row for each repetition and the column of the sample.
+
+To train on the rows as they are and read the scores by sample, give `aggregate` beside
+`dataset` and `pipeline`: `{"column": "specimen", "method": "mean", "exclude_outliers": false}`.
+`method` is `mean`, `median` or `vote`. `results` then has a second row for each scored row,
+with one prediction for each sample: its `fold_id` ends in `_agg`, and `aggregation` gives the
+level, the method and the number of rows of each sample. The selection still reads the scores
+by row. Python, Node and the browser have the option `aggregate`, and Octave `'aggregate'`.
 
 ## Folds as a list
 

@@ -30,6 +30,8 @@ mod hosted;
 mod projection;
 #[path = "row_branch.rs"]
 mod row_branch;
+#[path = "source_columns.rs"]
+mod source_columns;
 #[path = "stacked.rs"]
 mod stacked;
 #[path = "target.rs"]
@@ -40,6 +42,7 @@ use hosted::{Fitted, HostNode};
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
 use row_branch::{RowBranch, RowLabels, RowUse};
+use source_columns::NodeSources;
 pub(crate) use target::{admit_target_steps, target_state_index};
 use target::{FittedTarget, TargetSteps};
 
@@ -360,6 +363,7 @@ pub fn register_host_feature_store(
         fitted_classes: Mutex::default(),
         row_branches: graph.map(row_branch::row_branches).transpose()?,
         row_labels: OnceLock::new(),
+        node_sources: graph.map(NodeSources::of).unwrap_or_default(),
         borrowed_fits: Mutex::default(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
@@ -599,7 +603,8 @@ impl SharedState {
                 mixed_targets: false,
                 rows: RowUse::Every,
             });
-            return self.take_rows(task, features);
+            let features = self.take_rows(task, features)?;
+            return self.take_source(task, port, features);
         }
         let node_id = &task.node_plan.node_id;
         let handle = task
@@ -658,7 +663,8 @@ impl SharedState {
                 )));
             }
         }
-        self.take_rows(task, features)
+        let features = self.take_rows(task, features)?;
+        self.take_source(task, port, features)
     }
 }
 
@@ -722,6 +728,7 @@ struct SharedState {
     /// The nodes of the branches that separate rows. None without a signed graph.
     row_branches: Option<BTreeMap<dag_ml_core::NodeId, RowBranch>>,
     row_labels: OnceLock<RowLabels>,
+    node_sources: NodeSources,
     /// The `sample_augmentation` steps of the graph.
     augmentations: Vec<SampleAugmentation>,
     /// Fits of each branch that had no row of their own, for the warnings.
@@ -2059,11 +2066,35 @@ impl MethodsEstimatorController {
                 };
                 let (mut values, mut targets) = (Vec::new(), Vec::new());
                 let mut mixing = mixes.then(Vec::new);
+                // Each source is changed alone, with the same draws. A mix takes whole rows.
+                let sources = self.shared.sources_apart(node_id, features, mixes)?;
                 for run in &runs {
                     let augmenter = &augmenters[run.augmenter];
-                    let rows = pick_rows(fit, &run.origins);
                     let seed = step.as_ref().map(|_| run.seed);
-                    let result = augmenter.run(&context, seed, features, &rows, task, &invalid)?;
+                    if sources.len() > 1 {
+                        let mut parts = Vec::with_capacity(sources.len());
+                        for source in &sources {
+                            let rows = pick_rows(&source.fit, &run.origins);
+                            let result =
+                                augmenter.run(&context, seed, source, &rows, task, &invalid)?;
+                            let x = result.double_matrix("X").map(owned);
+                            let x =
+                                x.map_err(|error| native_error("augmentation_result", error))?;
+                            if x.rows != rows.x.rows || x.cols != rows.x.cols {
+                                return Err(invalid("returned another shape than its rows".into()));
+                            }
+                            parts.push(x);
+                        }
+                        for row in 0..run.origins.len() {
+                            for x in &parts {
+                                values.extend(&x.values[row * x.cols..(row + 1) * x.cols]);
+                            }
+                        }
+                        continue;
+                    }
+                    let rows = pick_rows(&sources[0].fit, &run.origins);
+                    let result =
+                        augmenter.run(&context, seed, &sources[0], &rows, task, &invalid)?;
                     let entry = |name: &str| {
                         result
                             .double_matrix(name)
@@ -3024,6 +3055,7 @@ mod tests {
             row_branches: None,
             augmentations: Vec::new(),
             row_labels: OnceLock::new(),
+            node_sources: NodeSources::default(),
             borrowed_fits: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
@@ -7584,14 +7616,20 @@ fn join_columns(branches: &[Arc<FeatureSet>]) -> Result<FeatureSet> {
         };
     let validation = join_companion(|branch| branch.validation.as_ref())?;
     let test = join_companion(|branch| branch.test.as_ref())?;
+    // After an augmentation, the original rows of every branch.
+    let augmented = branches.iter().any(|branch| branch.fit_scoring.is_some());
+    let fit_scoring = match augmented {
+        true => join_companion(|branch| branch.fit_scoring.as_ref().or(Some(&branch.fit)))?,
+        false => None,
+    };
     Ok(FeatureSet {
         layout: Layout::joined(branches)?,
         fit,
         validation,
         test,
-        fit_scoring: None,
-        mixed_targets: false,
-        rows: RowUse::Every,
+        fit_scoring,
+        mixed_targets: branches.iter().any(|branch| branch.mixed_targets),
+        rows: branches[0].rows.after_transform(),
     })
 }
 
@@ -7693,10 +7731,10 @@ impl RuntimeController for MethodsFeatureJoinController {
         let mut branches = Vec::new();
         for input in &inputs {
             if from_dataset(&input.input) {
-                branches.push(
-                    self.shared
-                        .input_features(task, provider, &input.input, false)?,
-                );
+                let features = self
+                    .shared
+                    .input_features(task, provider, &input.input, false);
+                branches.push(features?);
                 continue;
             }
             let handle = &task.input_handles[&format!("data:{}", input.input)];
@@ -7722,14 +7760,14 @@ impl RuntimeController for MethodsFeatureJoinController {
                     "feature join handle is absent from this run, variant or controller".into(),
                 )
             })?;
-            branches.push(data);
+            drop(store);
+            branches.push(self.shared.take_source(task, &input.input, data)?);
         }
-        if branches.iter().any(|b| b.fit_scoring.is_some()) {
-            return Err(DagMlError::RuntimeValidation(
-                "feature join cannot combine train augmentation with branches".into(),
-            ));
-        }
-        let rows = row_branch::join_rows(&branches)?;
+        // Inside a chain of a branch of rows, a join has the columns of the same rows.
+        let rows = match self.shared.takes_rows(task) {
+            true => None,
+            false => row_branch::join_rows(&branches)?,
+        };
         // One chain is a whole branch only when it holds the rows of one group.
         if rows.is_none() && branches.len() < 2 {
             return Err(DagMlError::RuntimeValidation(

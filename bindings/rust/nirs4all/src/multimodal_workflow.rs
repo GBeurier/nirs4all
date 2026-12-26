@@ -69,22 +69,9 @@ fn projections(
                     "Identity encoder requires a complete dense source and reject policy".into(),
                 );
             }
-            let width = source["array"]["shape"][1]
-                .as_u64()
-                .ok_or("Identity encoder requires rank two numeric matrix")?
-                as usize;
-            if source["array"]["shape"]
-                .as_array()
-                .is_none_or(|shape| shape.len() != 2)
-            {
-                return Err("Identity encoder requires rank two numeric matrix".into());
-            }
-            let names = if source["feature_names"].is_null() {
-                json!((0..width).map(|i| format!("x{i}")).collect::<Vec<_>>())
-            } else {
-                source["feature_names"].clone()
-            };
-            projected.push(json!({"source_id":policy.source_id,"sample_ids":source["sample_ids"],"array":source["array"],"feature_names":names,"presence_encoded":false}));
+            projected.push(crate::pipeline_workflow::dsl_sources::unchanged_projection(
+                source,
+            )?);
         } else if policy.encoder == "ragged_summary" {
             if source["source_kind"] != "ragged_series" {
                 return Err("ragged_summary requires a native ragged_series source".into());

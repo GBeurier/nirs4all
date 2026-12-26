@@ -9,10 +9,14 @@ mod host;
 mod metadata;
 #[path = "dsl_target_tests.rs"]
 mod on_target;
+#[path = "dsl_repetition_tests.rs"]
+mod repetitions;
 #[path = "dsl_residual_tests.rs"]
 mod residual;
 #[path = "dsl_search_tests.rs"]
 mod search;
+#[path = "dsl_sources_tests.rs"]
+mod sources;
 #[path = "dsl_stack_tests.rs"]
 mod stack;
 

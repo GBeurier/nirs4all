@@ -484,10 +484,13 @@ pub(super) fn predict_matrix(
     let run_id = format!("predict:{hash}");
     let signed = &package.template.campaign.metadata;
     let outcome = if signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY) {
-        let metadata = metadata.as_ref();
-        crate::pipeline_workflow::predict_package(
-            package, sample_ids, x, metadata, library, &run_id,
-        )?
+        let rows = crate::pipeline_workflow::dsl_sources::NewRows {
+            sample_ids,
+            x,
+            metadata: metadata.clone().unwrap_or_default(),
+            warnings: Vec::new(),
+        };
+        crate::pipeline_workflow::predict_package(package, rows, library, &run_id)?
     } else {
         if metadata.is_some() {
             return Err("only a DAG-ML recipe reads `metadata`".into());

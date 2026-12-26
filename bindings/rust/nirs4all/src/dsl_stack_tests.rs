@@ -39,7 +39,7 @@ fn truth(data: &Value) -> Named {
 }
 
 /// The held-out predictions of the output of the selected variant.
-fn held_out(record: &Value) -> Named {
+pub(super) fn held_out(record: &Value) -> Named {
     let outcome = &record["training_outcome"];
     let output = &outcome["outputs"][0]["binding"]["node_id"];
     let mut blocks = outcome["oof_averages"].as_array().unwrap().iter();

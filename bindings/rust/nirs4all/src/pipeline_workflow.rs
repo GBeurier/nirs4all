@@ -1,11 +1,17 @@
 //! Product recipes compose the live native Methods catalog into DAG nodes.
 //! Numerics, execution, leakage validation and portable state belong upstream.
 //! DAG assembles the request; this module supplies the native manifests.
+#[path = "dsl_aggregation.rs"]
+mod dsl_aggregation;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
+#[path = "dsl_repetitions.rs"]
+pub(crate) mod dsl_repetitions;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
 pub(crate) mod dsl_search;
+#[path = "dsl_sources.rs"]
+pub(crate) mod dsl_sources;
 #[path = "pipeline_result.rs"]
 mod pipeline_result;
 #[path = "stack_recipe.rs"]
@@ -459,6 +465,8 @@ fn execute_described_training(
 /// data operation. Explicit prediction_names select unscored predictions
 /// when response columns and predicted quantities have different semantics.
 /// The JSON transport is a DAG Package V2, distinct from a Core .n4a archive.
+/// An empty `source_id` is the only source of the dataset; a DSL recipe then reads
+/// every source.
 pub fn run_pipeline(
     record: &Value,
     source_id: &str,
@@ -466,12 +474,23 @@ pub fn run_pipeline(
     run_id: &str,
 ) -> Result<Value, String> {
     if record.get("stack").is_some() {
-        return run_stack(record, source_id, library, run_id);
+        return run_stack(record, &named_source(record, source_id)?, library, run_id);
     }
     if dsl_pipeline::is_dsl_recipe(record) {
         return dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id);
     }
+    let source_id = &named_source(record, source_id)?;
     run_pipeline_with_contract(record, source_id, library, run_id, None)
+}
+
+/// The source of a recipe that reads one.
+fn named_source(record: &Value, source_id: &str) -> Result<String, String> {
+    let sources = record["dataset"]["dataset"]["sources"].as_array();
+    match (source_id, sources.map(Vec::as_slice)) {
+        ("", Some([source])) => Ok(source["name"].as_str().unwrap_or_default().into()),
+        ("", _) => Err("this recipe reads one source; name it with `source_id`".into()),
+        _ => Ok(source_id.into()),
+    }
 }
 
 pub(crate) fn run_pipeline_with_contract(
@@ -631,25 +650,50 @@ pub(crate) fn class_names(
 
 /// Cold, target-free replay is executed entirely by native DAG controllers. A
 /// recipe with a branch by metadata needs its column in `metadata`; the other
-/// columns are not read.
+/// columns are not read. A `dataset` holds the rows with their sources and metadata;
+/// a model of several sources needs it.
 pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    let keys = ["model", "sample_ids", "x"];
+    let from_dataset = record.get("dataset").is_some();
+    let keys = match from_dataset {
+        true => &["model", "dataset"][..],
+        false => &["model", "sample_ids", "x"],
+    };
     let metadata = record.get("metadata");
-    let count = keys.len() + usize::from(metadata.is_some());
+    let count = keys.len() + usize::from(metadata.is_some() && !from_dataset);
     if record
         .as_object()
         .is_none_or(|o| o.len() != count || keys.iter().any(|k| !o.contains_key(*k)))
     {
         return Err(
-            "pipeline-predict requires model, sample_ids and x, and accepts metadata".into(),
+            "pipeline-predict requires model and dataset, or model, sample_ids and x, and then accepts metadata".into(),
         );
     }
     let package = validate_pipeline(&record["model"])?;
-    let sample_ids: Vec<String> =
-        serde_json::from_value(record["sample_ids"].clone()).map_err(|e| e.to_string())?;
-    let x: Vec<Vec<f64>> =
-        serde_json::from_value(record["x"].clone()).map_err(|e| e.to_string())?;
-    let replay = predict_package(&package, sample_ids, x, metadata, library, run_id)?;
+    let config = &record["model"]["config"];
+    let rows = if from_dataset {
+        dsl_sources::new_rows(config, &record["dataset"])?
+    } else {
+        if let Some(count) = config["repetitions"].as_u64() {
+            return Err(format!(
+                "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
+            ));
+        }
+        if let Some(sources) = config["sources"].as_array() {
+            let names = sources.iter().map(|source| &source["name"]);
+            return Err(format!(
+                "this model reads the sources {}; give `dataset`, with each source by its name",
+                serde_json::json!(names.collect::<Vec<_>>())
+            ));
+        }
+        dsl_sources::NewRows {
+            sample_ids: serde_json::from_value(record["sample_ids"].clone())
+                .map_err(|e| e.to_string())?,
+            x: serde_json::from_value(record["x"].clone()).map_err(|e| e.to_string())?,
+            metadata: metadata.cloned().unwrap_or_default(),
+            warnings: Vec::new(),
+        }
+    };
+    let replay = predict_package(&package, rows, library, run_id)?;
     let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
     let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
     let rows = rows.flat_map(|block| &block.sample_ids);
@@ -663,15 +707,29 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
 /// Predict new rows with a stored model: the pipeline of a record or of an archive.
 pub(crate) fn predict_package(
     package: &dag_ml_core::PortablePredictorPackage,
-    sample_ids: Vec<String>,
-    x: Vec<Vec<f64>>,
-    metadata: Option<&Value>,
+    rows: dsl_sources::NewRows,
     library: &Path,
     run_id: &str,
 ) -> Result<dag_ml_core::TrainingReplayOutcome, String> {
-    if let Some(metadata) = metadata {
-        nirs4all_io_core::public_dataset::validate_metadata(metadata, sample_ids.len())?;
+    let dsl_sources::NewRows {
+        sample_ids,
+        x,
+        mut metadata,
+        warnings,
+    } = rows;
+    if !metadata.is_null() {
+        use nirs4all_io_core::public_dataset::{metadata_text, validate_metadata};
+        validate_metadata(&metadata, sample_ids.len())?;
+        // Groups are texts, as in the training.
+        let columns = metadata.as_object_mut().into_iter().flatten();
+        for cell in columns
+            .filter_map(|(_, cells)| cells.as_array_mut())
+            .flatten()
+        {
+            *cell = serde_json::json!(metadata_text(cell));
+        }
     }
+    let metadata = Some(&metadata).filter(|metadata| !metadata.is_null());
     let binding = package
         .output_bindings
         .first()
@@ -687,7 +745,7 @@ pub(crate) fn predict_package(
             request_id: format!("predict:{run_id}"),
             outcome_id: format!("outcome:{run_id}"),
             run_id: dag_ml_core::RunId::new(run_id).map_err(|e| e.to_string())?,
-            warnings: Vec::new(),
+            warnings,
             diagnostics: BTreeMap::new(),
         },
         true,

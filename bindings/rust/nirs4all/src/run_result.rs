@@ -331,6 +331,7 @@ pub(crate) fn run_results(
             scores: Map::new(),
             score_links: None,
             independent_units: None,
+            aggregation: None,
             metric: metric.clone(),
             task_type: facts.task_type.into(),
             target_width: report.target_width as i64,

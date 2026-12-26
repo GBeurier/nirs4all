@@ -9,9 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::methods::{
     methods_native_controller_ids, register_methods, register_methods_for_graph,
-    validate_methods_bundle_controls, MethodsNativeRegressionController, MethodsRuntime,
-    METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER,
-    METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
+    validate_methods_bundle_controls, MethodsDatasetOperands, MethodsNativeRegressionController,
+    MethodsOperandBindings, MethodsRuntime, JOINED_SOURCES, METHODS_BROWSER_CONTROLLER,
+    METHODS_FEATURE_JOIN_CONTROLLER, METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS,
+    N4M_TARGET_CONTROLLER,
 };
 use dag_ml_core::data::{
     data_binding_requirement_key, ExternalDataPlanEnvelope, InMemoryDataProvider,
@@ -118,10 +119,20 @@ pub fn execute_loaded_methods_predictor_replay(
     controllers.register(Box::new(MethodsNativeRegressionController::browser_replay(
         input.runtime.clone(),
     )))?;
+    let metadata = &input.package.template.campaign.metadata;
+    let mut operands = MethodsOperandBindings::new();
+    if let Some(sources) = metadata.get(JOINED_SOURCES) {
+        let data = std::sync::Arc::new(MethodsDatasetOperands {
+            sources: serde_json::from_value(sources.clone())?,
+            ..MethodsDatasetOperands::default()
+        });
+        let keys = input.data_envelopes.keys();
+        operands.extend(keys.map(|key| (key.clone(), data.clone())));
+    }
     let store = register_methods_for_graph(
         &mut controllers,
         input.runtime,
-        BTreeMap::new(),
+        operands,
         Some(&input.package.effective_plan.graph_plan.graph),
     )?;
     // The bindings of one recipe share one source, thus the same relations.

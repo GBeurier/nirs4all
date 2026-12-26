@@ -15,6 +15,27 @@
   from the command line and every binding with `results-read`: `query` with filters, `top`
   (by the validation score unless the request names another partition) and `report`, the
   rows of the report table. In Python, `RunResult` names them.
+- A recipe in the DAG-ML DSL reads every source of the dataset. Each step prepares each source
+  alone, with a fit of its own, until a merge of sources, a merge of features or the model
+  joins them, in the order of the dataset. `{"branch": {"by_source": ...}}` gives each source
+  its own steps, and `{"merge": {"sources": "concat"}}` joins the sources before a step.
+  `source_id` is now optional and names the one source to read. A prediction with several
+  sources takes a `dataset`, and compares names, widths, units and coordinates with those of
+  the training.
+- `rep_to_sources` and `rep_to_pp` put the repetitions of each sample side by side before the
+  folds, so no repetition can be on both sides. The number of repetitions comes from the
+  training rows. A prediction takes a `dataset` with one row for each repetition and
+  answers one row for each sample.
+- `aggregate` adds scores by sample to a run whose rows are repetitions: `column` names the
+  sample, `method` is `mean`, `median` or `vote`, and `exclude_outliers` leaves out the far
+  predictions. `results` has them in rows whose `fold_id` ends in `_agg`, and the ranking
+  `top` reads them with `aggregated`.
+- A metadata column can hold numbers and booleans, which name their group by their text, and
+  can have the name `sample_id`.
+- A branch by metadata runs on a dataset with test rows. It failed with "has no relation for
+  the row".
+- A training augmentation runs on several sources, with the same draws for each, and its
+  copies can go through a branch on all rows.
 - A recipe run records its random state in the signed plan of its model and in `results`:
   the seed, who set it (`user` or `core`) and the seed of each step. When the recipe gives
   none, Core sets one and a notice says so.
