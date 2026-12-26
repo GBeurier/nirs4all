@@ -91,10 +91,6 @@ def run_on_core(
     host = PythonHost()
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [{**_root(pipeline), "pipeline": _named_columns(steps_of(pipeline), datasets)} for pipeline in pipelines]
-    written = [steps_of(pipeline) for pipeline in pipelines]
-    for data in datasets:
-        if isinstance(data, MultimodalDataset):
-            _refuse_sources(data, written)
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit, selection=selection) for pipeline in pipelines]
     if search is not None:
         recipes[0] |= host.recipe({"tuning": search.options})
@@ -315,20 +311,6 @@ def _at(columns: dict[str, Any], rows: np.ndarray) -> dict[str, Any]:
 def _rows_apart(data: SpectroDataset, part: str) -> dict[str, list[float]]:
     x = np.asarray(data.x({"partition": part}, layout="2d", include_augmented=False), dtype=float)
     return {f"{part}:{row}": cells for row, cells in enumerate(x.tolist())}
-
-
-def _refuse_sources(data: MultimodalDataset, recipes: Sequence[Sequence[Any]]) -> None:
-    """Refuse what recipes ask of named sources and Core does not do yet."""
-    observed = data.target_mask
-    if observed is not None and observed.ndim == 2 and np.any(observed.any(axis=1) != observed.all(axis=1)):
-        raise UnsupportedRecipe("Core trains one model on all the targets, and some samples have a part of them only: run each target apart.")
-    for steps in recipes:
-        if data.groups is not None and not _has_splitter(steps):
-            raise UnsupportedRecipe("The samples have groups: give a splitter that keeps each group in one fold, as `GroupKFold`.")
-        for step, after in pairwise(steps):
-            branch = step.get("branch") if isinstance(step, Mapping) else None
-            if isinstance(branch, Mapping) and branch.get("missing_source_policy") == "zero_with_indicator" and isinstance(after, Mapping) and after.get("merge") == "predictions":
-                raise UnsupportedRecipe("Core has no prediction of a model for a sample without its source: join the features of the sources, with one model after them.")
 
 
 def _named_columns(steps: list[Any], datasets: Sequence[Any]) -> list[Any]:
