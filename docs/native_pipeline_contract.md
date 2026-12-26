@@ -49,6 +49,9 @@ Core adds these rules:
   `test_size: 0.25` on 12 batches holds out 3 batches. The rows of a partition without a
   value in the column are one group, and a warning gives their number. `groups` names the
   groups of the dataset.
+- `group_features` beside `group_by` changes the spectrum of a group: `mean`, `median` or
+  `first`, its first row. `group_target` is `mean`, `mode` (the most frequent value) or `first`.
+  Example: `{"split": ..., "group_by": "batch", "group_features": "median"}`.
 - Without `group_by`, a splitter that reads groups receives those of the dataset. One that
   reads none, such as `KFold`, shares out the rows, and a warning says that the groups are not
   used. The scans of one sample still stay in one part.
@@ -149,9 +152,11 @@ Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B 
 - An operator of a host library, such as a scikit-learn transformer, learns from the
   original rows of the fit and then changes a copy of them, once for each number of copy.
 - Refused before any fit: `balance: y` with several targets, a balance column without a text for
-  each row, a mixing augmenter such as Mixup beside another one or with `balance`, a filter
-  after the copies, and a branch, a list of views or a model for each group after the copies.
-  Write the step after the merge.
+  each row, a mixing augmenter such as Mixup beside another one or with `balance`, and `exclude`
+  or a branch by filter, tag or metadata after a mixing augmenter: a mix follows neither of its
+  two rows.
+- After the other augmenters, `exclude`, `tag` and a branch by filter judge the original rows.
+  A copy is removed with its row, and goes to the branch or to the group of its row.
 - In `steps`, an augmenter with an `augmentation_policy` keeps its rule: one copy of each
   row, with one draw for all of them. Several of them can follow each other.
 
@@ -164,7 +169,7 @@ copies in `copy_of`, beside `origin_ids`, with `null` for the measured rows:
 
 A copy is a training row with the target, the origin and the fold of its row. It trains in each fit that
 its row trains, and nothing else reads it: no fold, splitter, filter, score or search. A filter
-that removes a row removes its copies. A branch by filter, tag or metadata refuses copies.
+that removes a row removes its copies. In a branch by filter, tag or metadata, a copy goes with its row.
 
 ### Search pipelines and parameters
 
@@ -222,8 +227,17 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   parameter of the model, as `alpha`. The results keep the written name.
 - `score_sample_ids` in `tuning` names the training rows that score the trials. No model
   learns from them, the final one included, and a notice of the run gives their number.
+- `metric` in `tuning` can be a measure of the prediction intervals: `conformal_mean_width`,
+  `conformal_median_width`, `conformal_mean_interval_score` (also `conformal_interval_score`),
+  `conformal_abs_coverage_gap`, `conformal_missed_rate` or `conformal_observed_coverage`. It needs
+  `score_sample_ids`, and `calibration_sample_ids` with other training rows. Each trial predicts the
+  calibration rows, takes from them the half width for `coverage` (0.9), measures the intervals on
+  the score rows, and drops this calibrator. No model learns from the calibration rows, and they
+  are in no score. The results keep the ordinary metrics. For intervals on new rows, calibrate the
+  final model with `pipeline-calibrate` and other rows.
 - `score_data` beside `pipeline` is a dataset with these rows, when they are not in the first
-  one, and `test_data` is a dataset with test rows. Both have the sources of the first dataset
+  one, `calibration_data` is the same for `calibration_sample_ids`, and `test_data` is a
+  dataset with test rows. They have the sources of the first dataset
   and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
   only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
 - A retrain searches again on the new rows, with the same seed.
@@ -565,7 +579,9 @@ A second model can learn what the first one misses. The step is the last of the 
 The prediction is `base + lam * gate * learner`, with `lam` 1 by default.
 
 - The learner fits the target minus the prediction of the base. Two inner folds give
-  these predictions, so no row is predicted by a base that was fitted on it.
+  these predictions, so no row is predicted by a base that was fitted on it. On few rows, a
+  model of such a fold can have too few of them: `inner_cv` beside the steps makes more folds.
+- After `merge: all`, both models read the features and the predictions of the branches.
 - `gate: auto`, the default, computes the weight of the learner between 0 and 1 from
   out-of-fold corrections. With `gate: false` the weight is 1, and a number is taken
   as it is. `execution_bundle.metadata.residual_gates` lists the automatic weights.
@@ -635,15 +651,25 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 | `{"name": "top", "n": 5}` | The best rows by the validation score |
 | `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
 | `{"name": "report"}` | The table of the models |
+| `{"name": "compare", "rows": [{"branch_name": "snv"}, {"branch_name": "msc"}]}` | For each pair of rows: their scores on the samples that both predict, `difference` (first minus second), `better`, `n_rows` and `n_units`, the number of independent samples |
+| `{"name": "summary", "by": ["branch_name"], "metrics": ["rmse"]}` | For each group of rows: `count`, `mean`, `sd` (population), `min` and `max` of the scores over the single folds, and its `rank` |
 | `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
 | `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
+| `{"name": "classes"}` | `classes` of the final model, names or numbers, in the order of its probabilities. A regression has none |
 | `{"name": "notes"}` | `warnings`, `notices` and `failed`, of the runs and of the request |
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
 also has `branch_name` (for a branch by metadata, the group), `params` (those of its model, as
 written), `best_params` (those that the search of its fold chose), `preprocessings`, `n_samples` and
-`n_features`, and `query` filters by `branch_name`.
+`n_features`, and `query` filters by `branch_name`. `weights` of a `w_avg` row on the train or the
+test rows gives the part of each fold, from its validation score. The other rows have none: on
+the validation rows, one model predicts each row, so `w_avg` is `avg`.
+
+In `compare`, each of `rows` has the filters of `query` and must name one row. Without `fold_id` it
+is the average over the folds, or the final model when `partition` is `test`. `metric` is the
+selection metric by default. A score on all common samples together can differ from the mean of
+the scores of the folds. The answer has no confidence interval.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
 `rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
@@ -795,6 +821,12 @@ names one source instead.
 | --- | --- |
 | `error` | Default. The run stops, and names the source and its samples |
 | `zero_with_indicator` | A step learns from the samples that have the source. A missing row gives zeros after the steps of its source. Each source gets one more column, `presence`, with 1 or 0, which goes to the model with the others |
+
+A model of one source below a stack learns from the samples that have it. Its prediction for the
+others is 0, beside one more column of 1 or 0 that the final model reads: `{"branch": {"by_source":
+true, "missing_source_policy": "zero_with_indicator", "steps": [...]}}`, then `{"merge":
+"predictions"}` and the final model. All the models below such a stack read one source each. A mean
+of the models needs every source.
 
 The setting holds for all the sources of the recipe, also when no training sample lacks one,
 since a later prediction may have a sample without it. A warning counts the samples without
@@ -1036,6 +1068,30 @@ recipe-specific fit inputs as `operands=` in Python or `{ operands }` in
 Node's options. Retraining takes fresh operands when the recipe needs them.
 Both façades refuse requests that supply a stack together with a linear
 pipeline. The Core CLI validates the stack recipe and its fit inputs.
+
+## Rows after the steps of a model
+
+`transform_pipeline` gives new rows after the fitted steps of a stored model. It makes the ordinary
+prediction, in which each step notes the rows that it gives.
+
+```python
+[spectra] = model.transform(X, step="snv")
+```
+
+In JavaScript it is `pipelineTransform(model, X, { step: 'snv' })`, in Octave
+`nirs4all.pipelineTransform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
+or `--archive`, and the rows as `pipeline-predict`, with `step`. Without `step`, the answer has the rows as
+each model of the pipeline reads them.
+
+- `tables` has one table for a plain pipeline, one for each model of a stack, and one for each branch or
+  source that has the step. A table has `node`, `name`, `branch`, `sample_ids` in the order of the request,
+  and `values`.
+- `sources` describes the columns, which stand side by side: `name`, `columns`, `feature_names`, `unit` and
+  `coordinates`. They are null for columns that the steps made, such as the scores of a PCA, and `name` is
+  null for the predictions that the last model of a stack reads.
+- `step` is a name, or the `node` of a step. The request `{"name": "steps"}` of `results-read` lists the
+  steps before the models, with their operators and parameters. A name of steps that follow each other in one
+  chain is refused: give the `node`. A step on the target gives no rows.
 
 ## Explain a model
 

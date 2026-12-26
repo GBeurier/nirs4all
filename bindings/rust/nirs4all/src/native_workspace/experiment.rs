@@ -430,7 +430,7 @@ pub(super) fn query(root: &Path, entry: &Value, arrays: bool, summaries: bool) -
     for row in std::mem::take(&mut native.predictions) {
         let mut row = serde_json::to_value(row)?;
         if let (false, Some(fields)) = (arrays, row.as_object_mut()) {
-            fields.retain(|name, _| !ARRAYS.contains(&name.as_str()));
+            fields.retain(|name, _| name != "weights" && !ARRAYS.contains(&name.as_str()));
         }
         rows.push(row);
     }

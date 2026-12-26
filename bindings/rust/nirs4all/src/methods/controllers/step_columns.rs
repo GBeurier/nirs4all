@@ -1,0 +1,89 @@
+//! The columns that the training of a stored model read. A prediction needs only numbers: the
+//! names and the coordinates of the columns come back when a user asks for the rows of its steps.
+use super::*;
+use crate::methods::{FeatureAxis, MethodsDatasetOperands, READ_SOURCES};
+use crate::pipeline_workflow::dsl_sources::axis;
+use serde_json::Value;
+
+/// The identity of a column in the layouts of the steps: its place in the matrix of the model.
+const COLUMN: &str = "column:";
+
+/// Unit and coordinates.
+type Axis = Arc<(String, Vec<f64>)>;
+
+/// The schemas of the sources that a model read, side by side in its matrix.
+pub(crate) struct ReadColumns {
+    names: Vec<Option<String>>,
+    /// Those of each source.
+    axes: Vec<Option<Axis>>,
+    /// The only source of the model.
+    pub(crate) source: Option<String>,
+    operands: OnceLock<Arc<MethodsDatasetOperands>>,
+}
+
+impl ReadColumns {
+    /// Those that the signed metadata of a pipeline describe.
+    pub(crate) fn signed(metadata: &BTreeMap<String, Value>) -> Self {
+        let several = metadata.get(READ_SOURCES).map(|read| &read["sources"]);
+        let several = several.and_then(Value::as_array).map(Vec::as_slice);
+        let one = metadata.get("raw_source_schema").map(std::slice::from_ref);
+        let schemas = several.or(one).unwrap_or_default();
+        let presence = metadata.get(READ_SOURCES);
+        let presence = presence.is_some_and(|read| read["presence"] == true);
+        let mut names = Vec::new();
+        for schema in schemas {
+            let lengths = schema["shape"].as_array().into_iter().flatten().skip(1);
+            let width = lengths.filter_map(Value::as_u64).product::<u64>() as usize;
+            let own = schema["feature_names"].as_array();
+            let own = own.filter(|own| own.len() == width);
+            let own = |at: usize| own.and_then(|own| own[at].as_str().map(str::to_owned));
+            names.extend((0..width).map(own));
+            names.extend(presence.then(|| Some("presence".into())));
+        }
+        let source = match schemas {
+            [only] => only["name"].as_str().map(str::to_owned),
+            _ => None,
+        };
+        Self {
+            names,
+            axes: schemas.iter().map(axis).collect(),
+            source,
+            operands: OnceLock::new(),
+        }
+    }
+
+    /// `data` with these columns, when the matrix has their number.
+    pub(super) fn given_to(
+        &self,
+        data: Arc<MethodsDatasetOperands>,
+        width: usize,
+    ) -> Arc<MethodsDatasetOperands> {
+        if self.names.len() != width {
+            return data;
+        }
+        let made = self.operands.get_or_init(|| {
+            let mut made = MethodsDatasetOperands::clone(&data);
+            made.feature_ids = (0..width).map(|at| format!("{COLUMN}{at}")).collect();
+            if let ([Some(axis)], []) = (&self.axes[..], &made.sources[..]) {
+                let ids = made.feature_ids.iter().cloned();
+                made.axis = (axis.1.len() == width).then(|| FeatureAxis {
+                    unit: axis.0.clone(),
+                    coordinates: ids.zip(axis.1.iter().copied()).collect(),
+                });
+            }
+            let numbers = made.sources.iter_mut().zip(&self.axes);
+            for (source, axis) in numbers.filter(|(source, _)| source.form.is_none()) {
+                source.axis.clone_from(axis);
+            }
+            Arc::new(made)
+        });
+        Arc::clone(made)
+    }
+
+    /// The names of the columns of a step. `None` for a column that the step made.
+    pub(super) fn names(&self, layout: &Layout) -> Option<Vec<Option<String>>> {
+        let ids = layout.columns.as_ref()?.iter();
+        let place = |id: &String| id.strip_prefix(COLUMN)?.parse::<usize>().ok();
+        ids.map(|id| self.names.get(place(id)?).cloned()).collect()
+    }
+}

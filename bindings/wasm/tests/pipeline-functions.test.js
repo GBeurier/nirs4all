@@ -19,6 +19,16 @@ const close = (found, expected) => {
   assert.equal(a.length, b.length);
   a.forEach((value, i) => assert.ok(Math.abs(value - b[i]) <= 1e-9 * Math.max(1, Math.abs(b[i])), `${value} is not ${b[i]}`));
 };
+// The recipe has one step, which divides by the spread of each column of the training rows.
+const scaled = () => {
+  const partitions = train.dataset.partitions?.values;
+  const rows = train.dataset.sources[0].array.values.filter((_, i) => !partitions || partitions[i] === 'train');
+  const mean = (cells) => cells.reduce((sum, cell) => sum + cell, 0) / cells.length;
+  return X.map((row) => row.map((cell, col) => {
+    const column = rows.map((own) => own[col]), center = mean(column);
+    return (cell - center) / Math.sqrt(mean(column.map((own) => (own - center) ** 2)));
+  }));
+};
 const native = { skip: !process.env.NIRS4ALL_CORE_CLI || !process.env.N4M_LIBRARY_PATH };
 const quiet = (t) => t.mock.method(console, 'warn', () => {}).mock;
 let trained;
@@ -50,6 +60,16 @@ test('the results of several recipes have their failures, parameters and notices
   assert.equal((await core.pipelineModel(all, all.runIds[0])).outcome.selected_variant_id, wanted.best_variant);
 });
 
+test('a run gives the classes of its final model', native, async (t) => {
+  quiet(t);
+  assert.deepEqual(await core.pipelineResults(await runs(), 'classes'), []);
+  const data = JSON.parse(await readFile(new URL('../../../conformance/scenarios/data/native_spectra_text_classes.json', import.meta.url), 'utf8'));
+  const model = { class: 'n4m:models.classification.pls_logistic', params: { n_components: 1 } };
+  const run = await core.pipelineModel(await core.runPipelines([{ dataset: data }], [{ schema: 'dag-ml.pipeline-dsl.v1', dsl: { id: 'classes', pipeline: [{ model }] } }]));
+  const names = [...new Set(data.dataset.y.values)];
+  assert.deepEqual((await core.pipelineResults(run, 'classes')).sort(), names.sort());
+});
+
 test('each final model predicts, and its record and its archive predict the same', native, async (t) => {
   quiet(t);
   const best = await bestModel(), second = await core.pipelineModel(await runs(), (await core.pipelineResults(await runs()))[1]);
@@ -71,6 +91,19 @@ test('each final model predicts, and its record and its archive predict the same
     await core.pipelineSave(best, file('saved'));
     assert.ok((await stat(file('saved/experiment.json'))).isFile());
   });
+});
+
+test('new rows go through the fitted steps', native, async (t) => {
+  quiet(t);
+  const best = await bestModel(), moved = await core.transfer(best, calibration);
+  const [step] = await core.pipelineResults(best, 'steps');
+  assert.deepEqual([step.name, step.kind], ['standard_scale', 'transform']);
+  for (const [model, asked] of [[best], [best, 'standard_scale'], [best, step.node], [moved]]) {
+    const { tables: [table] } = await core.pipelineTransform(model, X, { sampleIds, step: asked });
+    close(table.values, scaled());
+    assert.deepEqual(table.sample_ids, sampleIds);
+  }
+  await assert.rejects(core.pipelineTransform(best, X, { sampleIds, step: 'snv' }), /no step `snv`/);
 });
 
 test('a transfer keeps the fitted steps, and a model of one fit is read from its file', native, async (t) => {
@@ -137,6 +170,8 @@ test('a run keeps its checkpoint and its workspace, whatever the number of worke
 
 test('a recipe gives its variants, and its language its words', native, async () => {
   assert.deepEqual((await core.expandRecipe(cases.expand)).variants.map(({ value }) => value), wanted.expanded);
+  const told = await core.expandRecipe([{ model: 'ridge', alpha: { _or_: [1, 2] } }], { changes: true });
+  assert.deepEqual([told.first, told.variants[1].changes], [['ridge(alpha=1)'], ['step 1 (ridge): alpha 2, was 1']]);
   const words = (await core.recipeKeywords()).map(({ name }) => name);
   for (const word of ['pipeline', '_or_', 'finetune_params']) assert.ok(words.includes(word));
 });
@@ -174,6 +209,8 @@ test('the same functions run on a page, which refuses what needs a folder or a p
   for (const [site, radius] of Object.entries(wanted.calibrate.radii)) close(made.calibrators[0][site].radii[0].value, radius);
   const level = (await core.predictIntervals(archive, fresh, made, page)).results[0];
   close(level.cells.map(([cell]) => cell.lower), wanted.intervals.cells.map(([cell]) => cell.lower));
+  close((await core.pipelineTransform(best, X, { ...page, sampleIds })).tables[0].values, scaled());
+  close((await core.pipelineTransform(archive, X, { ...page, sampleIds, step: 'standard_scale' })).tables[0].values, scaled());
   const { mode, slice_by: sliceBy } = wanted.robustness.options;
   const report = await core.pipelineRobustness(best, fresh, cases.scenarios, { ...page, mode, sliceBy });
   close(report.scenarios.map(rmse), wanted.robustness.scenarios);

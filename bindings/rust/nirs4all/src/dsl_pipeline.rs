@@ -70,6 +70,8 @@ struct Input {
     charts: bool,
     /// The name of the dataset in the results, when it is not its own.
     dataset_name: Option<String>,
+    /// The numbers that the rows have in the results, when the user left rows out of the record.
+    row_numbers: Option<Vec<usize>>,
 }
 
 /// The task of a dataset that declares none, as the models of the recipe decided it.
@@ -84,6 +86,7 @@ struct Catalog {
     task: TrainingTask,
     /// A classifier learns from the class probabilities of others.
     stacks_classes: bool,
+    averages_classes: bool,
     /// A regressor predicts one of two classes.
     nearest_class: bool,
 }
@@ -146,6 +149,7 @@ impl Catalog {
             controllers,
             task,
             stacks_classes: needs.stacks && classes,
+            averages_classes: needs.averages && classes,
             nearest_class,
         })
     }
@@ -561,14 +565,19 @@ fn write_searched(
     Ok(())
 }
 
-/// Refuse, before any fit, copies that the data or the next steps do not allow.
+const COPIES_TRAIN: &str = "A copy trains where its row trains, and no score counts it";
+
+/// Refuse, before any fit, copies that the data or the next steps do not allow, and count the
+/// others for the user.
 fn check_augmentations(
     graph: &GraphSpec,
     catalog: &Catalog,
     facts: &NativeLinearPipelineFacts,
     weigh_units: bool,
+    notices: &mut Vec<String>,
 ) -> Result<Vec<String>, RunError> {
     let mut warnings = Vec::new();
+    let rows = facts.relations.records.len();
     for node in &graph.nodes {
         let step = SampleAugmentation::of(&node.params).map_err(|e| e.to_string())?;
         let Some(step) = step else { continue };
@@ -591,6 +600,15 @@ fn check_augmentations(
         if weigh_units && step.balance.is_some() {
             return Err(refused("`balance` makes copies so that some rows count more, and each independent unit counts once, whatever its copies: use `count`, or leave `independent_unit_ids` out").into());
         }
+        let copies = match (&step.balance, step.count.unwrap_or(1)) {
+            (Some(by), _) => format!("copies that balance `{by}`"),
+            (None, 1) => format!("1 copy of each of the {rows} training rows"),
+            (None, count) => format!("{count} copies of each of the {rows} training rows"),
+        };
+        notices.push(format!(
+            "sample_augmentation, step {}: adds {copies}. {COPIES_TRAIN}",
+            step.step + 1
+        ));
         let regression = catalog.task == TrainingTask::Regression;
         match step.balance.as_deref() {
             Some("y") if facts.target_names.len() != 1 => {
@@ -609,14 +627,18 @@ fn check_augmentations(
             }
             _ => {}
         }
-        let mut next = vec![&node.id];
+        let mixes = catalog.method(node.params["method_id"].as_str().unwrap_or_default())?;
+        let mut next = Vec::from_iter(mixes.makes_targets().then_some(&node.id));
         while let Some(id) = next.pop() {
             let edges = graph.edges.iter().filter(|edge| &edge.source.node_id == id);
             next.extend(edges.map(|edge| &edge.target.node_id));
             let node = graph.nodes.iter().find(|node| &node.id == id);
-            if node.is_some_and(|node| node.metadata.contains_key("dsl_branch_view_plan")) {
+            let separates = |node: &dag_ml_core::NodeSpec| {
+                node.kind == NodeKind::Exclude || node.metadata.contains_key("dsl_branch_view_plan")
+            };
+            if node.is_some_and(separates) {
                 return Err(RunError::unsupported(refused(
-                    "copies cannot go through a branch by filter, tag or metadata; write the step after the merge",
+                    "a mix of two rows follows neither of them in `exclude` or in a branch by filter, tag or metadata; write the augmentation after them",
                 )));
             }
         }
@@ -653,6 +675,7 @@ fn data_facts(
         source_ids: vec![facts.source_id.clone()],
         joined_sources: Vec::new(),
         presence_columns: false,
+        absent_samples: BTreeMap::new(),
         copied_rows: false,
         repetition_step: None,
         targets: facts
@@ -831,7 +854,12 @@ fn fit_dsl_fields(
     purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
     let mut warnings = Vec::new();
-    let joined = super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+    let mut joined = super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+    let unlabelled = &joined.as_ref().unwrap_or(dataset)["dataset"];
+    if let Some((groups, warning)) = nirs4all_io_core::dataset_rows::complete_groups(unlabelled) {
+        warnings.extend(warning);
+        joined.get_or_insert_with(|| dataset.clone())["dataset"]["groups"] = groups;
+    }
     let dataset = joined.as_ref().unwrap_or(dataset);
     let written = dataset;
     let mut manifest = methods_manifest(library)?;
@@ -1114,7 +1142,7 @@ fn fit_dsl_fields(
         let provider = provider
             .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
             .with_test_rows(&unplaced.test)?
-            .with_sources(&features.columns);
+            .with_sources(&features.columns, &features.absent);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
@@ -1133,6 +1161,9 @@ fn fit_dsl_fields(
         }
         data.copied_rows = !provider.operands.copies.is_empty();
         data.presence_columns = features.columns.iter().any(|source| source.presence);
+        if data.presence_columns && !data.joined_sources.is_empty() {
+            data.absent_samples = provider.absent_training_samples();
+        }
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
         // A fit without folds has cut its rows already.
@@ -1141,6 +1172,9 @@ fn fit_dsl_fields(
         }
         if let (true, [target]) = (catalog.stacks_classes, targets) {
             data.sample_classes = provider.classes(target)?;
+        } else if let (true, [target]) = (catalog.averages_classes, targets) {
+            // A mean trains without the rows that have no class.
+            data.sample_classes = provider.classes(target).unwrap_or_default();
         }
         compile_training_request_with_charts(
             &input.pipeline,
@@ -1244,7 +1278,13 @@ fn fit_dsl_fields(
         &catalog,
         &facts,
         operators.weigh_units,
+        &mut notices,
     )?);
+    let copies = provider.operands.copies.len();
+    if copies > 0 {
+        let what = ["copies of training rows", "copy of a training row"][usize::from(copies == 1)];
+        notices.push(format!("the dataset has {copies} {what}. {COPIES_TRAIN}"));
+    }
     check_probabilities(&request, &catalog)?;
     notices.extend(super::dsl_sources::positions_without_unit(
         &request.graph,
@@ -1297,8 +1337,8 @@ fn fit_dsl_fields(
     metadata.insert(crate::run_result::RANDOM_STATE.into(), random_state);
     if let Some(transfer) = transfer {
         notices.push(format!(
-            "`auto_transfer_preproc` chose its steps from the spectra of the training rows and of the {} test rows, without any target",
-            transfer.record["n_test"]
+            "`auto_transfer_preproc` chose {} from the spectra of the training rows and of the {} test rows, without any target",
+            transfer.chosen, transfer.record["n_test"]
         ));
         metadata.insert(crate::run_result::TRANSFER_CHOICE.into(), transfer.record);
     }
@@ -1418,12 +1458,32 @@ fn fit_dsl_fields(
     let class_names = class_names.into_iter().flatten();
     let class_names = class_names.map(|name| provider.categories(name).unwrap_or_default());
     notices.extend(crate::run_options::checkpoint_notice());
+    let named = written["dataset"]["sample_ids"].as_array();
+    let named = named
+        .filter(|_| repetitions.is_none())
+        .into_iter()
+        .flatten();
+    let mut sample_ids = named.filter_map(Value::as_str).collect::<Vec<_>>();
+    if let Some(numbers) = input.row_numbers.filter(|_| !sample_ids.is_empty()) {
+        // The rows of `score_data` and `test_data` follow those of the dataset.
+        let next = numbers.iter().max().map_or(0, |last| last + 1);
+        let more = sample_ids.len().saturating_sub(numbers.len());
+        let named = std::mem::replace(&mut sample_ids, vec![""; next + more]);
+        for (number, name) in numbers.into_iter().chain(next..).zip(named) {
+            sample_ids[number] = name;
+        }
+    }
+    if sample_ids.is_empty() {
+        let rows = provider.dataset_rows().records.iter();
+        sample_ids.extend(rows.map(|row| row.sample_id.as_str()));
+    }
     let mut results = crate::run_result::run_results(
         &training,
         &crate::run_result::RunFacts {
             dataset: &dataset.name,
             task_type: &dataset.task_type,
             graph: &request.graph,
+            sample_ids,
             rows: provider.dataset_rows(),
             metadata: &features.dataset["dataset"]["metadata"],
             feature_count: provider.feature_count(),

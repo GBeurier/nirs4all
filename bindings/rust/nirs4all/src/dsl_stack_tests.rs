@@ -33,7 +33,7 @@ fn names(data: &Value) -> Vec<String> {
     serde_json::from_value(data["dataset"]["sample_ids"].clone()).unwrap()
 }
 
-fn truth(data: &Value) -> Named {
+pub(super) fn truth(data: &Value) -> Named {
     let y: Vec<f64> = serde_json::from_value(data["dataset"]["y"]["values"].clone()).unwrap();
     names(data).into_iter().zip(y).collect()
 }
@@ -92,6 +92,17 @@ fn assert_rows(left: &[f64], right: &[f64]) {
 /// The values of scikit-learn alone. A final model that learns from rows which its
 /// branches trained on gives 0.250483611087, and a refit on two inner folds gives
 /// 1.171262687 for the first test row.
+/// No model of a regression has a metric of classes, the first models of a stack included.
+fn only_quantities(record: &Value) {
+    let reports = record["results"]["score_set"]["reports"].as_array();
+    for report in reports.unwrap() {
+        let names = report["metrics"].as_object().unwrap().keys();
+        let names = names.filter(|name| !name.contains(':'));
+        let names = names.cloned().collect::<BTreeSet<_>>();
+        assert_eq!(names, ["mae", "mse", "r2", "rmse"].map(String::from).into());
+    }
+}
+
 #[test]
 fn a_stack_gives_the_values_of_scikit_learn() {
     if !crate::methods::test_runtime::available() {
@@ -122,6 +133,7 @@ fn a_stack_gives_the_values_of_scikit_learn() {
         let rows = held_out(&record);
         assert_eq!(rows.len(), 36);
         assert_near(error(&rows, &data), score);
+        only_quantities(&record);
         // Export, load, predict.
         assert_rows(&new_rows(&record, &data), &test);
     }
@@ -142,6 +154,48 @@ fn a_stack_gives_the_values_of_scikit_learn() {
     let models = on_target.map(|edge| edge["target"]["node_id"].as_str().unwrap());
     let models = models.collect::<Vec<_>>();
     assert_eq!(models.len(), 2, "{models:?}");
+}
+
+/// A step or a residual model after `merge: all` reads the features and the predictions, as a
+/// model just after it does.
+#[test]
+fn later_steps_read_the_features_and_the_predictions_too() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let mut direct = stack(pls(2));
+    direct[1]["merge"] = json!("all");
+    let direct = run(direct, &data).unwrap();
+    let (rows, new) = (held_out(&direct), new_rows(&direct, &data));
+
+    // A PLS puts its columns on one scale by itself.
+    let mut scaled = stack(json!({"class": SCALE}));
+    scaled[1]["merge"] = json!("all");
+    scaled.as_array_mut().unwrap().push(pls(2));
+    let scaled = run(scaled, &data).unwrap();
+    // The learner has no weight: the base alone predicts.
+    let (base, learner) = (pls(2), ridge(0.5));
+    let residual = json!({"base": base["model"], "learner": learner["model"], "lam": 0, "gate": 1});
+    let mut dsl = stack(json!({"residual": residual}));
+    dsl[1]["merge"] = json!("all");
+    let residual = run(dsl.clone(), &data).unwrap();
+    for (name, record) in [("scaled", &scaled), ("residual", &residual)] {
+        let own = held_out(record);
+        assert_eq!(own.len(), rows.len());
+        for (id, value) in &own {
+            assert!(
+                (value - rows[id]).abs() < 1e-9,
+                "{name} {id}: {value} {}",
+                rows[id]
+            );
+        }
+    }
+    // The final fit of a residual model has inner folds, so its new rows are not those of a stack.
+    assert_rows(&new_rows(&scaled, &data), &new);
+    dsl[2]["residual"]["lam"] = json!(1);
+    let learned = run(dsl, &data).unwrap();
+    assert_ne!(held_out(&learned), rows);
 }
 
 /// SNV and MSC, one PLS after each, and the mean of their predictions.
@@ -200,6 +254,7 @@ fn an_average_competes_with_a_stack_and_a_single_model() {
     let record = run(json!([{"_or_": choices}]), &data).unwrap();
     assert_eq!(selected(&record), 2);
     assert_near(error(&held_out(&record), &data), 0.166235788381);
+    only_quantities(&record);
     let expected = [1.111015177, 0.263438747, 0.433847085, 1.037222684];
     assert_rows(&new_rows(&record, &data), &expected);
 }
@@ -712,6 +767,30 @@ fn classifiers_give_their_mean_and_one_model_for_each_group() {
     }
 }
 
+/// The models of a mean give one probability for each class.
+#[test]
+fn a_mean_names_the_class_that_a_fold_cannot_learn() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    // The validation rows of one fold hold every row of the class.
+    let data = few_low_rows(0);
+    let mut dsl = class_stack(classifier(LOGISTIC, 1), Value::Null);
+    dsl.as_array_mut().unwrap().pop();
+    for merge in ["proba_mean", "mean"] {
+        dsl[1]["merge"] = json!(merge);
+        let error = run(dsl.clone(), &data).unwrap_err();
+        assert!(
+            error.contains("in the training part of every fold, and fold `fold:declared:"),
+            "{error}"
+        );
+        assert!(
+            error.contains("has no training row of class `low`"),
+            "{error}"
+        );
+    }
+}
+
 /// Two ways to write the same fits.
 #[test]
 fn a_short_form_gives_the_values_of_the_long_one() {
@@ -738,6 +817,11 @@ fn a_short_form_gives_the_values_of_the_long_one() {
         (
             json!([scale, {"branch": [[], [snv]]}, merge, ridge(0.5)]),
             json!([{"branch": [[scale], [scale, snv]]}, merge, ridge(0.5)]),
+        ),
+        // The same without a merge: one model for each branch.
+        (
+            json!([scale, {"branch": {"snv": [snv], "raw": []}}, ridge(0.5)]),
+            json!([scale, {"branch": {"snv": [snv, ridge(0.5)], "raw": [ridge(0.5)]}}]),
         ),
         // The parameters of a fit win over those of the model, also in a model that reads others.
         (
@@ -785,26 +869,6 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
     refused(
         weighted,
         "write `mean`, or a model after `merge: predictions`",
-    );
-    let mut step = plain.clone();
-    step.as_array_mut()
-        .unwrap()
-        .insert(2, json!({"class": SCALE}));
-    step[1]["merge"] = json!("all");
-    refused(
-        step,
-        "comes just after the merge; put this step in the branches",
-    );
-    let mut searched = plain.clone();
-    searched[2]["model"]["finetune_params"] = json!({"n_trials": 2,
-        "model_params": {"n_components": [1, 2]}});
-    refused(searched, "finetune_params");
-    let mut residual = plain.clone();
-    residual[2] = json!({"residual": {"base": pls(1)["model"], "learner": pls(1)["model"]}});
-    residual[1]["merge"] = json!("all");
-    refused(
-        residual,
-        "a residual model cannot read the features and the predictions of the branches together",
     );
 
     let mut one_row = data.clone();

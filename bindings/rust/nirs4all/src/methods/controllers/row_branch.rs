@@ -28,6 +28,8 @@ pub(super) enum RowUse {
     Marked(BTreeMap<SampleId, bool>),
     /// The rows of one chain of the branch.
     Part(Part),
+    /// The rows that the source of a model has, with the input of the model.
+    OfSource(Arc<FeatureSet>),
 }
 
 #[derive(Clone)]
@@ -45,7 +47,16 @@ impl RowUse {
     pub(super) fn whole(&self) -> Option<&Arc<FeatureSet>> {
         match self {
             Self::Part(part) => Some(&part.whole),
+            Self::OfSource(whole) => Some(whole),
             _ => None,
+        }
+    }
+
+    /// The rows of `whole` that a source has.
+    pub(super) fn of_source(&self, whole: &Arc<FeatureSet>) -> Self {
+        match self {
+            Self::Part(part) => Self::Part(part.clone()),
+            _ => Self::OfSource(Arc::clone(whole)),
         }
     }
 
@@ -68,13 +79,13 @@ impl FeatureSet {
         ]
     }
 
-    /// These features without the copies of the dataset, when the fit has some.
+    /// These features without the copies of the training rows, when the fit has some.
     pub(super) fn measured(&self) -> Option<Self> {
         let raw = self.fit_scoring.as_ref()?;
         let copies = self.fit.sample_ids.get(raw.sample_ids.len()..)?;
-        let given = |id: &SampleId| self.layout.data.copies.contains_key(id);
-        let given = !copies.is_empty() && copies.iter().all(given);
-        given.then(|| Self {
+        let copied = |id: &SampleId| self.layout.copied_row(id).is_some();
+        let copied = !copies.is_empty() && copies.iter().all(copied);
+        copied.then(|| Self {
             layout: self.layout.clone(),
             fit: raw.clone(),
             validation: self.validation.clone(),
@@ -247,16 +258,18 @@ impl SharedState {
             return Ok(features);
         }
         let raw = features.fit_scoring.as_ref();
-        if raw.is_some_and(|raw| raw.sample_ids != features.fit.sample_ids) {
-            let reason = "cannot follow copies of training rows, which an augmentation made or the dataset has";
-            return Err(branch.key.invalid(reason.into()));
-        }
         let labels = self.row_labels()?;
+        // A copy goes with the row that it comes from.
+        let row = |id: &SampleId| match features.layout.copied_row(id) {
+            Some(row) => SampleId::new(row),
+            None => Ok(id.clone()),
+        };
         let takes = |id: &SampleId| match (&branch.key, &features.rows) {
-            (RowKey::Kept(kept), RowUse::Marked(marks)) => Ok(marks[id] == *kept),
+            (RowKey::Kept(kept), RowUse::Marked(marks)) => Ok(marks[&row(id)?] == *kept),
             (RowKey::Kept(_), _) => Err(invalid("needs the marks of its filter".into())),
             (RowKey::Value { column, values }, _) => {
-                let label = labels.get(column).and_then(|labels| labels.get(id));
+                let row = row(id)?;
+                let label = labels.get(column).and_then(|labels| labels.get(&row));
                 let lost = || invalid_by(column, format!("has no relation for the row `{id}`"));
                 let label = label.ok_or_else(lost)?;
                 Ok(label.as_ref().is_some_and(|label| values.contains(label)))
@@ -296,11 +309,13 @@ impl SharedState {
         }))
     }
 
-    /// Whether the model of `task` is the one of a group. Such a model never fits the
-    /// rows of the other groups.
+    /// Whether the model of `task` is the one of a group, or of a source. Such a model never
+    /// fits the other rows.
     pub(super) fn is_group_model(&self, task: &NodeTask, features: &FeatureSet) -> Result<bool> {
-        let RowUse::Part(part) = &features.rows else {
-            return Ok(false);
+        let part = match &features.rows {
+            RowUse::Part(part) => part,
+            RowUse::OfSource(_) => return Ok(true),
+            _ => return Ok(false),
         };
         if let (true, RowKey::Value { values, .. }) = (part.borrowed, &part.key) {
             let value = values.join("`, `");
@@ -436,10 +451,13 @@ impl MethodsEstimatorController {
         let mut metrics = BTreeMap::new();
         let mut marks = BTreeMap::new();
         let mut scores = Scores::default();
+        // It judges the measured rows. A copy has the mark of its row.
+        let measured = features.measured();
+        let judged = measured.as_ref().unwrap_or(features);
         let estimator = match task.phase {
             Phase::FitCv | Phase::Refit => {
                 let mut estimator =
-                    method.fit(&context, &features.fit, &features.layout, task.into())?;
+                    method.fit(&context, &judged.fit, &judged.layout, task.into())?;
                 if !marks_new_rows {
                     estimator.leave_unread();
                 }
@@ -460,15 +478,15 @@ impl MethodsEstimatorController {
                 estimator.mask(&context, &features.layout, rows, None)
             };
             let fit = match marks_new_rows {
-                true => mark(&features.fit)?,
-                false => self.kept_training_rows(task, method, features, &context, estimator)?,
+                true => mark(&judged.fit)?,
+                false => self.kept_training_rows(task, method, judged, &context, estimator)?,
             };
             if task.phase != Phase::Predict {
                 let flagged = fit.iter().filter(|kept| !**kept).count();
                 metrics.insert("native_flagged_rows".to_string(), flagged as f64);
             }
             if marks_new_rows {
-                marks.extend(features.fit.sample_ids.iter().cloned().zip(fit));
+                marks.extend(judged.fit.sample_ids.iter().cloned().zip(fit));
                 if let Some(rows) = &features.validation {
                     marks.extend(rows.sample_ids.iter().cloned().zip(mark(rows)?));
                 }

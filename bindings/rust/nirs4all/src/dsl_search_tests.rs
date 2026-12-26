@@ -692,6 +692,70 @@ fn a_model_below_other_models_searches_on_the_rows_of_each_fit() {
     }
 }
 
+/// The final model of a stack chooses its parameters in each fold. Each trial fits the complete
+/// stack on the training rows of this fold only: its score is that of a run without a search
+/// where the other rows train nothing.
+#[test]
+fn the_final_model_of_a_stack_searches_on_the_rows_of_each_fold() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let splitter =
+        json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    for i in 0..12 {
+        let y = &mut data["dataset"]["y"]["values"][i];
+        *y = json!(y.as_f64().unwrap() + [-0.5, 0.5, 0.0, 0.5][i % 4]);
+    }
+    let ridge = |alpha: f64| json!({"model": {"class": RIDGE, "params": {"alpha": alpha}}});
+    let alphas = [0.001, 1.0, 10.0];
+    let scale = json!({"class": SCALE});
+    let branch = json!({"branch": [[ridge(0.1)], [scale, ridge(3.0)]]});
+    let merge = json!({"merge": "predictions"});
+    // The final model just after the merge, and after a step that reads the predictions.
+    for before in [vec![], vec![scale.clone()]] {
+        let recipe = |last: Value| {
+            let steps = [splitter.clone(), branch.clone(), merge.clone()];
+            Value::from_iter(steps.into_iter().chain(before.clone()).chain([last]))
+        };
+        let search = json!({"sampler": "grid", "model_params": {"alpha": alphas}});
+        let record = finetuned(recipe(json!({"model": {"class": RIDGE}})), search, &data).unwrap();
+        let mut scopes = folds(&record).into_values().collect::<Vec<_>>();
+        scopes.push(Vec::new());
+        assert_eq!(searches(&record).len(), scopes.len());
+        // The first fold and the final model.
+        for (search, held) in searches(&record).iter().zip(&scopes).step_by(3) {
+            let rows = without(&data, held);
+            let scores = alphas.map(|alpha| {
+                let record = run(recipe(ridge(alpha)), &rows).unwrap();
+                let (known, truth) = (stack::held_out(&record), stack::truth(&rows));
+                let folds = folds(&record).into_values().map(|held| {
+                    let pairs = held.iter().map(|id| (truth[id], known[id]));
+                    rmse(&pairs.collect::<Vec<_>>())
+                });
+                folds.sum::<f64>() / 3.0
+            });
+            let trials = search["trials"].as_array().unwrap();
+            for (trial, score) in trials.iter().zip(scores) {
+                assert!((trial["score"].as_f64().unwrap() - score).abs() < 1e-10);
+            }
+            let best = scores.iter().copied().fold(f64::INFINITY, f64::min);
+            let best = alphas[scores.iter().position(|score| *score == best).unwrap()];
+            assert_eq!(search["params"], json!({"alpha": best}));
+            // The fold and the final model are those of the stack with the winner.
+            let alone = run(recipe(ridge(best)), &data).unwrap();
+            for id in held {
+                let [found, expected] = [&record, &alone].map(|record| stack::held_out(record)[id]);
+                assert_eq!(found, expected);
+            }
+            if held.is_empty() {
+                assert_eq!(predict(&record), predict(&alone));
+            }
+        }
+    }
+}
+
 /// Neither the held-out rows of a fold nor the test rows are in its search.
 #[test]
 fn rows_outside_a_fold_change_none_of_its_trials() {
@@ -1130,6 +1194,74 @@ fn score_rows_choose_the_parameters_of_a_model_that_never_sees_them() {
         error.contains("`score_data` scores the trials of `tuning`"),
         "{error}"
     );
+}
+
+/// Each trial has a temporary calibrator, and its rows are in no fit and in no score.
+#[test]
+fn the_width_of_the_intervals_chooses_the_parameters() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = no_labels(data());
+    let steps = |alpha: f64| json!([{"class": SCALE}, {"model": {"class": RIDGE, "params": {"alpha": alpha}}}]);
+    let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+    let ids = &ids[..of_test(&data)];
+    let (held, train) = ids.split_at(7);
+    let (scored, calibration) = held.split_at(3);
+    let alphas = [0.125, 800.0];
+    let fold = |rows: &[Value]| {
+        json!({"folds": [{"fold_id": "score", "train_sample_ids": train,
+            "validation_sample_ids": rows}], "refit_scope": "holdout_train"})
+    };
+    let fixed = alphas.map(|alpha| run_with(steps(alpha), &data, fold(held)).unwrap());
+    // The half width: the residual of rank ceil((4 + 1) * 0.6) = 3 of the calibration rows.
+    let truth = &data["dataset"]["y"]["values"];
+    let measured = fixed.each_ref().map(|record| {
+        let rows = oof(record).swap_remove(0);
+        let residual = |place: usize| {
+            let id = held[place].as_str().unwrap();
+            (truth[place].as_f64().unwrap() - rows[id][0]).abs()
+        };
+        let mut order = Vec::from_iter((3..7).map(residual));
+        order.sort_by(f64::total_cmp);
+        let radius = order[2];
+        let covered = (0..3).filter(|place| residual(*place) <= radius).count();
+        [2.0 * radius, covered as f64 / 3.0]
+    });
+    let search = |metric: &str, data: &Value, extra: &Value, listed: bool| {
+        let mut tuning = json!({"sampler": "grid", "space": {"alpha": alphas},
+            "metric": metric, "coverage": 0.6});
+        if listed {
+            tuning["score_sample_ids"] = json!(scored);
+            tuning["calibration_sample_ids"] = json!(calibration);
+        }
+        tuned(&steps(1.0), &tuning, data, extra)
+    };
+    for (place, metric) in ["conformal_mean_width", "conformal_observed_coverage"]
+        .into_iter()
+        .enumerate()
+    {
+        let record = search(metric, &data, &json!({}), true).unwrap();
+        for (trial, expected) in trials(&record).iter().zip(&measured) {
+            assert!((trial["score"].as_f64().unwrap() - expected[place]).abs() < 1e-12);
+        }
+        let direction = if place == 0 { "minimize" } else { "maximize" };
+        assert_eq!(summary(&record)["direction"], direction);
+        assert_eq!(summary(&record)["coverage"], 0.6);
+    }
+    let record = search("conformal_mean_width", &data, &json!({}), true).unwrap();
+    let best = usize::from(measured[1][0] < measured[0][0]);
+    // The final model is that of a run which has never seen the calibration rows.
+    let plain = run_with(steps(alphas[best]), &data, fold(scored)).unwrap();
+    assert_eq!(predict(&record), predict(&plain));
+    assert_eq!(oof(&record), oof(&plain));
+    let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+    assert!(
+        notices.contains("4 rows calibrated the intervals of each trial"),
+        "{notices}"
+    );
+    let error = run_with(steps(1.0), &data, json!({"calibration_data": data})).unwrap_err();
+    assert!(error.contains("`calibration_data` calibrates"), "{error}");
 }
 
 /// The place of the first test row.

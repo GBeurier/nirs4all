@@ -61,6 +61,8 @@ mod source_columns;
 mod source_forms;
 #[path = "stacked.rs"]
 mod stacked;
+#[path = "step_columns.rs"]
+mod step_columns;
 #[path = "target.rs"]
 mod target;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
@@ -80,10 +82,12 @@ use projection::Layout;
 pub(crate) use projection::{reads_positions, NativeInputs};
 use row_branch::{RowBranch, RowLabels, RowUse};
 use run_notes::{FewerFits, RunNote};
-pub(crate) use shown_rows::{ModelWidth, ShownSteps};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use shown_rows::{StepCopy, StepRows};
+pub(crate) use shown_rows::StepCopy;
+pub(crate) use shown_rows::StepRows;
+pub(crate) use shown_rows::{ModelWidth, ShownSteps};
 use source_columns::NodeSources;
+pub(crate) use step_columns::ReadColumns;
 pub(crate) use target::{admit_target_steps, target_state_index};
 use target::{FittedTarget, TargetSteps};
 
@@ -120,10 +124,11 @@ use dag_ml_core::runtime::{
     NATIVE_ESTIMATOR_DESCRIPTOR_TYPE_V1,
 };
 use dag_ml_core::{
-    ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, LineageId,
-    OtherOperator, Phase, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
-    RegressionTargetBlock, Result, RunId, SampleAugmentation, SampleId, StateBytes, VariantId,
-    COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
+    ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, GroupValue,
+    GroupValues, LineageId, OtherOperator, Phase, PredictionBlock, PredictionLevel,
+    PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, RunId,
+    SampleAugmentation, SampleId, StateBytes, VariantId, COMBINED_FILTERS_PARAM,
+    ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
 };
 
 /// Reserved node parameter carrying explicit, lineage-recorded unsafe opt-ins.
@@ -424,7 +429,7 @@ pub fn register_host_feature_store(
         components: Mutex::default(),
         starts: Mutex::default(),
         only_fold: OnceLock::new(),
-        shown: OnceLock::new(),
+        shown: ShownSteps::asked(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
         registry.register(Box::new(MethodsEstimatorController {
@@ -586,6 +591,10 @@ impl SharedState {
         let operands = self.operands.read();
         let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
         let data = operands.get(&key).cloned().unwrap_or_default();
+        let data = match self.shown.get() {
+            Some(shown) => shown.with_columns(data, rows.x.cols),
+            None => data,
+        };
         Layout::raw(data, rows)
     }
 
@@ -2235,8 +2244,8 @@ impl MethodsEstimatorController {
             Phase::FitCv | Phase::Refit => {
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
-                // Every filter learns from the rows that enter the step. The copies of the
-                // dataset follow the rows that they copy.
+                // Every filter learns from the measured rows that enter the step. The copies
+                // follow the rows that they come from.
                 let measured = features.measured();
                 let judged = measured.as_ref().unwrap_or(features.as_ref());
                 let kept = |filter: &NodeMethod| {
@@ -2258,10 +2267,11 @@ impl MethodsEstimatorController {
                 if measured.is_some() {
                     let ids = judged.fit.sample_ids.iter().zip(&keep);
                     let removed = ids.filter(|(_, keep)| !**keep).map(|(id, _)| id);
-                    let removed = removed.collect::<BTreeSet<_>>();
+                    let removed = removed.map(SampleId::as_str).collect::<BTreeSet<_>>();
                     let copies = &features.fit.sample_ids[keep.len()..];
-                    let rows = copies.iter().map(|id| &features.layout.data.copies[id]);
-                    keep.extend(rows.map(|row| !removed.contains(row)));
+                    let row = |id| features.layout.copied_row(id);
+                    let stays = |id| row(id).is_none_or(|row| !removed.contains(row));
+                    keep.extend(copies.iter().map(stays));
                 }
                 // The raw scoring view shares ids and order with the fit rows,
                 // so the same keep mask removes the same samples from both.
@@ -2280,14 +2290,11 @@ impl MethodsEstimatorController {
                     .transpose()?;
                 self.shared.note_removed(task, features, &keep);
                 let fit = keep_rows(&features.fit, &keep);
-                let removed_sample_ids = judged
-                    .fit
-                    .sample_ids
-                    .iter()
-                    .zip(&measured_keep)
-                    .filter(|(_, keep)| !**keep)
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>();
+                // The copies of the dataset are not rows of the fit view.
+                let given = &features.layout.data.copies;
+                let rows = features.fit.sample_ids.iter().zip(&keep);
+                let removed = rows.filter(|(id, keep)| !**keep && !given.contains_key(*id));
+                let removed_sample_ids = removed.map(|(id, _)| id.clone()).collect::<Vec<_>>();
                 let node_id = task.node_plan.node_id.clone();
                 self.shared
                     .features
@@ -3063,9 +3070,21 @@ impl RuntimeController for MethodsEstimatorController {
         {
             return refuse("received target-missing samples; declare their fold set instead");
         }
-        let shared_out = groups.filter(|_| !method.uses("groups")).map(|codes| {
+        let one_row = !method.uses("groups");
+        if !one_row && task.params.contains_key(dag_ml_core::GROUP_VALUES_PARAM) {
+            return refuse(
+                "reads the groups and every row itself: remove `group_features` and `group_target`",
+            );
+        }
+        let values = GroupValues::of(&task.params)?;
+        if values.target == Some(GroupValue::Mean) && self.shared.learns_classes()? {
+            return refuse(
+                "cannot read the mean of classes: write `mode` or `first` in `group_target`",
+            );
+        }
+        let shared_out = groups.filter(|_| one_row).map(|codes| {
             let classes = self.shared.learns_classes()?;
-            Ok::<_, DagMlError>(GroupRows::of(rows, codes, classes))
+            Ok::<_, DagMlError>(GroupRows::of(rows, codes, classes, values))
         });
         let shared_out = shared_out.transpose()?;
         let groups = groups.filter(|_| shared_out.is_none());
@@ -3102,6 +3121,7 @@ impl RuntimeController for MethodsEstimatorController {
         let mut params = task.params.clone();
         params.remove(ESTIMATOR_METHOD_PARAM);
         params.remove(SPLIT_STEPS_PARAM);
+        params.remove(dag_ml_core::GROUP_VALUES_PARAM);
         params.remove(METHODS_ESTIMATOR_FIT_INPUTS_PARAM);
         let params = method.procedure_params(&context, &params)?;
         let folds = layout.invoke(
@@ -3256,6 +3276,7 @@ impl RuntimeController for MethodsEstimatorController {
         let result = match self.role {
             N4mRole::Transformer | N4mRole::Selector => self.transform(task, &method, &features),
             N4mRole::Regressor | N4mRole::Classifier => {
+                self.shared.note_input(task, &features);
                 self.model(task, &method, &features, prediction_ports)
             }
             N4mRole::SampleFilter if self.kind == Some(dag_ml_core::NodeKind::Tag) => {
@@ -5356,7 +5377,7 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_after_appended_rows_is_refused_at_plan_time_and_a_second_augmenter_is_not() {
+    fn a_filter_and_a_second_augmenter_can_follow_appended_rows() {
         if !crate::methods::test_runtime::available() {
             return;
         }
@@ -5385,10 +5406,7 @@ mod tests {
             json!({"name": "oof", "kind": "prediction", "representation": null, "cardinality": "one", "description": ""}),
         );
         let append = json!({"sample_scope": "train_only", "feature_scope": "none"});
-        for (second, kind) in [
-            (filter, Some("sample filter")),
-            (noise("augment:second"), None),
-        ] {
+        for second in [filter, noise("augment:second")] {
             let second_id = second["id"].as_str().unwrap().to_string();
             let base = plan(
                 vec![noise(AUGMENTER), second, model.clone()],
@@ -5413,10 +5431,7 @@ mod tests {
                 campaign,
                 &methods_estimator_controller_registry(&runtime()).unwrap(),
             );
-            match (planned, kind) {
-                (Err(error), Some(kind)) => assert!(error.to_string().contains(kind), "{error}"),
-                (planned, kind) => assert!(planned.is_ok() && kind.is_none()),
-            }
+            planned.unwrap();
         }
     }
 

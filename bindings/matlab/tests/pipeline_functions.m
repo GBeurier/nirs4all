@@ -25,6 +25,13 @@ for k = 1:2
     assert(strcmp(rows{k}.variant_id, top{k}.variant_id) && isequal(rows{k}.params, top{k}.params));
     assert(numel(rows{k}.y_pred) == numel(rows{k}.sample_ids));
 end
+assert(isempty(nirs4all.pipelineResults(runs, 'classes')));
+classes = fileread(fullfile(data, '..', 'scenarios', 'data', 'native_spectra_text_classes.json'));
+recipe = ['{"schema":"dag-ml.pipeline-dsl.v1","dsl":{"id":"classes","pipeline":[{"model":' ...
+    '{"class":"n4m:models.classification.pls_logistic","params":{"n_components":1}}}]}}'];
+classified = nirs4all.runPipelines({struct('dataset', classes)}, {recipe});
+found = nirs4all.pipelineResults(classified, 'classes'); names = jsondecode(classes); names = names.dataset.y.values;
+assert(isequal(sort(found(:)), unique(names(:))));
 result = nirs4all.pipelineResults(runs, 'best');
 assert(strcmp(result.final.variant_id, wanted.best_variant));
 picked = nirs4all.pipelineResults(runs, 'query', struct('filters', struct('partition', 'val', 'fold_id', 'avg')));
@@ -53,6 +60,20 @@ assert(exist(fullfile(place, 'saved', 'experiment.json'), 'file') == 2);
 
 % A transfer keeps the fitted steps, and a model of one fit is read from its file.
 moved = nirs4all.transfer(best, text('calibration'));
+
+% New rows after the only step, which scales with the training rows.
+steps = nirs4all.pipelineResults(best, 'steps'); assert(strcmp(steps{1}.name, 'standard_scale'));
+fit = jsondecode(text('train')); rows = fit.dataset.sources(1).array.values;
+if isfield(fit.dataset, 'partitions') && ~isempty(fit.dataset.partitions)
+    rows = rows(strcmp(fit.dataset.partitions.values, 'train'), :);
+end
+scaled = (X - mean(rows, 1)) ./ std(rows, 1, 1);
+for model = {best, file, moved}
+    for step = {'', 'standard_scale', steps{1}.node}
+        tables = nirs4all.pipelineTransform(model{1}, X, step{1}, 'sampleIds', ids);
+        close(tables{1}.values, scaled); assert(isequal(tables{1}.sample_ids(:), ids(:)));
+    end
+end
 close(values(moved.predict([], 'dataset', text('new'))), wanted.transfer);
 other = nirs4all.transfer(file, text('calibration'), cases.new_model);
 stored = nirs4all.loadModel(other.export(fullfile(place, 'fit.n4a')));

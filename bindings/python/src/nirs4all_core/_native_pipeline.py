@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 from . import _states
 from ._dataset import dataset as _dataset
+from ._step_rows import StepRows, step_rows
 from ._workflow import _invoke
 
 
@@ -41,6 +43,11 @@ def _warned(replay: dict[str, Any]) -> dict[str, Any]:
     for text in replay.get("warnings") or []:
         warnings.warn(text, stacklevel=4)
     return replay
+
+
+def _unpickled(state: bytes | None) -> Any:
+    """The object of a state of the host of Python."""
+    return None if state is None else pickle.loads(state)
 
 
 def _hosts(host: Any) -> list[Any]:
@@ -86,14 +93,8 @@ class NativePipeline:
     def classes(self) -> list[Any]:
         """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression,
         and one list for each target when there are several."""
-        package = self._record["package"] or {}
-        for output in package.get("output_bindings", [])[-1:]:
-            named = output["class_labels"]
-            numbers = package["template"]["campaign"]["metadata"].get("class_values", [[] for _ in named])
-            whole = [[int(number) if float(number).is_integer() else number for number in values] for values in numbers]
-            classes = [list(names) or values for names, values in zip(named, whole, strict=True)]
-            return classes[0] if len(classes) == 1 else classes
-        return []
+        request = {"model": self._record, "request": {"name": "classes"}}
+        return list(_invoke(self._cli, "results-read", request)["rows"][0]["classes"])
 
     @property
     def refits(self) -> list[NativePipeline]:
@@ -122,14 +123,50 @@ class NativePipeline:
         `dataset` gives the rows with their sources, names and metadata. A model that reads
         several sources needs it. A matrix of NumPy crosses to the native library as it is.
         """
-        record = self._rows(x, dataset, sample_ids, metadata)
+        return self._ask_rows("predict", x, self._rows(x, dataset, sample_ids, metadata), methods_library_path, cli)
+
+    def transform(
+        self,
+        x: Any = None,
+        *,
+        step: str | None = None,
+        dataset: Any = None,
+        sample_ids: Any = None,
+        metadata: Mapping[str, Sequence[str]] | None = None,
+        methods_library_path: str | Path | None = None,
+        cli: str | Path | None = None,
+    ) -> list[StepRows]:
+        """New rows after the fitted steps of the model, given as for `predict`.
+
+        Without ``step``, the rows as each model of the pipeline reads them: one table, or several for a stack and for
+        the models of a branch. ``step`` is the ``name`` or the ``node`` of one of `steps`: a name that several branches
+        or sources have gives one table for each of them.
+        """
+        record = self._rows(x, dataset, sample_ids, metadata) | ({} if step is None else {"step": step})
+        return step_rows(self._ask_rows("transform", x, record, methods_library_path, cli))
+
+    @property
+    def steps(self) -> list[dict[str, Any]]:
+        """The steps before the models, in the order of the recipe: ``node``, ``kind``, ``name``, ``operator``, ``params``,
+        ``seed``, ``branch`` and ``sources``. A step of the kind ``y_transform`` is on the target."""
+        return list(_invoke(self._cli, "results-read", {"model": self._record, "request": {"name": "steps"}})["rows"])
+
+    def fitted_step(self, node: str) -> Any:
+        """The fitted object of the step ``node`` when a library of Python runs it, else None."""
+        from ._native import host_step_state
+
+        states: list[bytes] = []
+        text = _states.dumps(self._record, states)
+        return _unpickled(host_step_state(text, node, states))
+
+    def _ask_rows(self, what: str, x: Any, record: dict[str, Any], library: str | Path | None, cli: str | Path | None) -> dict[str, Any]:
+        """The answer of Core for new rows. A matrix of NumPy crosses to the native library as it is."""
         if hasattr(x, "__array_interface__") and x.ndim == 2 and self._in_process(cli):
             record["x"] = {"matrix": 0}
-            matrix = x if x.dtype == "float64" else x.astype("float64")
-            return self._ask("predict", record, methods_library_path, cli, [matrix])
+            return self._ask(what, record, library, cli, [x if x.dtype == "float64" else x.astype("float64")])
         if x is not None:
             record["x"] = _cells(x)
-        return self._ask("predict", record, methods_library_path, cli)
+        return self._ask(what, record, library, cli)
 
     def explain(
         self,
@@ -293,7 +330,8 @@ def run_pipelines(
     """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
 
     An item of ``datasets`` has a ``dataset``, and optional ``operands``, ``folds``, ``score_data`` and
-    ``test_data``, as `run_pipeline` takes them. The answer has the runs of the first dataset first.
+    ``test_data``, as `run_pipeline` takes them. ``row_numbers`` gives the numbers of its rows in the
+    ``sample_indices`` of the results, when the record leaves rows of the user out. The answer has the runs of the first dataset first.
     A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
     ``source_id``, ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
@@ -307,7 +345,7 @@ def run_pipelines(
 
     hosts = _hosts(host)
     request = {
-        "datasets": [{name: _record(value) if name in ("dataset", "score_data", "test_data") else value for name, value in item.items()} for item in datasets],
+        "datasets": [{name: _record(value) if name in ("dataset", "score_data", "calibration_data", "test_data") else value for name, value in item.items()} for item in datasets],
         "pipelines": [_recipe(pipeline, hosts) for pipeline in pipelines],
         **_run_options(n_jobs, checkpoint, workspace, results_path),
     }
@@ -358,6 +396,7 @@ def run_pipeline(
     search_checkpoint: str | Path | Mapping[str, Any] | None = None,
     aggregate: Mapping[str, Any] | None = None,
     score_data: Any = None,
+    calibration_data: Any = None,
     test_data: Any = None,
     source_id: str | None = None,
     methods_library_path: str | Path | None = None,
@@ -385,8 +424,10 @@ def run_pipeline(
     run that finds this file continues its search.
 
     ``score_data`` is a dataset with the rows that score the trials of ``tuning``, in place of
-    folds: no model learns from them. ``test_data`` is a dataset with test rows. Both have the
-    sources of ``data``.
+    folds: no model learns from them. ``calibration_data`` is a dataset with the rows that
+    calibrate the intervals of each trial, for a ``metric`` as ``conformal_mean_width``: they
+    train and score nothing. ``test_data`` is a dataset with test rows. All have the sources of
+    ``data``.
 
     ``aggregate`` adds scores by sample to a recipe in the DAG-ML DSL, for repeated
     measurements: ``column`` is the metadata column that names the sample of each row,
@@ -455,7 +496,8 @@ def run_pipeline(
         request["search_checkpoint"] = dict(search_checkpoint) if given else str(Path(search_checkpoint).resolve())
     if aggregate is not None:
         request["aggregate"] = dict(aggregate)
-    request |= {name: _record(rows) for name, rows in (("score_data", score_data), ("test_data", test_data)) if rows is not None}
+    more = {"score_data": score_data, "calibration_data": calibration_data, "test_data": test_data}
+    request |= {name: _record(rows) for name, rows in more.items() if rows is not None}
     if _retrain_of is not None:
         request["retrain_of"] = _retrain_of
     if hosts or progress is not None or trials is not None:

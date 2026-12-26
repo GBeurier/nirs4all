@@ -149,6 +149,8 @@ def _normalize_pipeline_root(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TypeError("Pipeline definition must be a list or mapping with a 'pipeline'/'steps' key.")
 
+    if "dsl" in data:  # The form in which a workspace keeps a recipe.
+        return _normalize_pipeline_root(data["dsl"])
     normalized = deepcopy(data)
     if "pipeline" not in normalized:
         if "steps" not in normalized:

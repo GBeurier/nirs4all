@@ -7,6 +7,30 @@
   `--r-root`, `--no-r` and `--require-r` are gone.
 - `recipe-read` of the command line shows a recipe file in JSON or YAML as JSON. The R SDK reads YAML
   recipes with it.
+- New rows after the fitted steps of a model, up to the model or after one step, with the names and the
+  wavelengths of the columns, for each branch, source and model of a stack: `transform` in Python,
+  `pipelineTransform` in JavaScript and Octave, and the command `pipeline-transform`. The request `steps` of
+  `results-read` describes the steps, and `fitted_step` of Python gives the fitted object of a step that
+  Python runs.
+- `explain` warns when the hidden columns make spectra that no row looks like, as after SNV or a
+  derivative: it gives the range of the predictions there and on the rows. The values are the same.
+- The notice of `auto_transfer_preproc` names the chosen steps, also when the choice is no step.
+- A warning gives each class that only test rows have, with the number of these rows. A notice counts
+  the copies of `sample_augmentation` and of `copy_of`, which train and are not scored.
+- Python: `save_recipe` writes the objects of a recipe in words, as a run does, or names the step
+  that has no words. `{"model": {"_or_": [...]}}` takes operators that stand for several steps.
+- A stack of one model for each source runs when some samples lack a source, with
+  `missing_source_policy: zero_with_indicator`. Each model learns from the samples that have its source.
+- `exclude`, `tag` and a branch by filter, tag or metadata can follow an augmentation: a copy follows the
+  row that it comes from. A mix of two rows, as Mixup makes, is refused there.
+- The request `classes` of `results-read` gives the classes of the final model in the order of its
+  probabilities. Every language reads them there.
+- `group_features` and `group_target` beside `group_by` say what one row for each group is.
+- `sample_indices` count the rows of the dataset when a run leaves rows out. They counted the rows that remain.
+- `row_numbers` of a run gives the numbers of the rows of its record, when the user left rows out before.
+  `sample_indices` count with them. Python sends it for rows of a partition with a name of the user.
+- A record can have rows without a group. Those of one partition are one block, and a warning gives their number.
+- A model that cannot learn from the few rows of an inner fold says to write `inner_cv`.
 - `Resampler` and `SpliceCorrection` run on spectra whose axis has no declared unit: they read the
   positions in the names of the columns, and a notice says that their parameters are in the same
   unit. A method that needs a physical unit, such as `ToATR`, is refused as before.
@@ -291,8 +315,15 @@
   dataset of one name has another name in the results: `corn_2`.
 - `tuning` takes the names that a user writes, as `ridge__alpha`, and its results and the
   workspace keep them. `score_sample_ids` names the training rows that score the trials and
-  that no model learns from. `search_checkpoint` also takes the folder and the name of a
-  study: `{"storage": ..., "study_name": ..., "resume": true}`.
+  that no model learns from. A `conformal_...` metric chooses the parameters by the width or the
+  coverage of the intervals, with `calibration_data`, whose rows train and score nothing.
+- `recipe-variants` lists the variants of a recipe without a run, with what each one changes from the
+  first one in words. `recipe-expand` gives these words with `changes: true`.
+- `results-read` has two more questions: `compare` scores pairs of rows on the samples that both
+  predict, and `summary` gives the mean and the spread of the scores of each branch. `weights` of a
+  `w_avg` row gives the part of each fold.
+- `search_checkpoint` also takes the folder and the name of a study:
+  `{"storage": ..., "study_name": ..., "resume": true}`.
 - `explain_pipeline`, the command `pipeline-explain` and `NativePipeline.explain` in Python,
   Octave and Node.js give the SHAP values of the predictions of any model, native or of a host
   language, or of a `.n4a` file. Methods computes them. A pipeline whose steps are all affine

@@ -109,6 +109,22 @@ fn a_splitter_wins_over_the_folds_and_the_validation_rows_of_the_dataset() {
         [HELD_ROWS, folds].map(String::from).into()
     );
     assert_eq!(learned(&found), names(&TRAIN));
+    // The results number the rows of the dataset, with those that the run leaves out.
+    let mut labelled = given;
+    labelled["dataset"]["metadata"] = json!({"place": (0..12).collect::<Vec<_>>()});
+    let results = &run(split_ridge(), &labelled).unwrap()["results"];
+    for row in results["predictions"].as_array().unwrap() {
+        let rows = row["sample_indices"].as_array().unwrap().iter();
+        let rows = Vec::from_iter(rows.map(|row| row.as_u64().unwrap() as usize));
+        let named = rows.iter().map(|row| json!(name(*row)));
+        assert_eq!(row["sample_ids"], named.collect::<Value>());
+        assert_eq!(row["partition"] == "test", rows == TEST);
+    }
+    let places = &results["manifest"]["run"]["samples"]["metadata"]["place"];
+    for (row, place) in places.as_array().unwrap().iter().enumerate() {
+        let read = !HELD.contains(&row);
+        assert_eq!(*place, json!(read.then_some(row)));
+    }
     // Without test rows, they are the test rows.
     let found = run(split_ridge(), &with_folds(mixed(Some("val"), None))).unwrap();
     let plain = run(split_ridge(), &mixed(Some("test"), None)).unwrap();
@@ -392,5 +408,35 @@ fn the_only_fold_of_a_file_measures_one_model() {
     let choice = run(json!([split, ridge()]), &dataset(&every)).unwrap();
     for rows in [oof(&kept), oof(&choice)].concat() {
         assert_eq!(BTreeSet::from_iter(rows.into_keys()), names(&[8, 9, 10]));
+    }
+}
+
+/// The results count the rows as the user gave them, and rows without a group stay together.
+#[test]
+fn the_rows_left_out_of_a_record_keep_their_numbers_and_empty_groups_make_a_block() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = mixed(None, Some("test"));
+    let count = TRAIN.len() + TEST.len();
+    let mut groups = vec![json!(""); count];
+    for (row, group) in groups.iter_mut().enumerate().skip(2) {
+        *group = json!(format!("g{}", row / 2));
+    }
+    data["dataset"]["groups"] = json!({"dtype": "<U2", "shape": [count], "values": groups});
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": split_ridge()});
+    let numbers = (0..count).map(|row| 2 * row + 1).collect::<Vec<_>>();
+    let record = json!({"dataset": data, "pipeline": recipe, "row_numbers": numbers});
+    let found = run_pipeline(&record, "", &library(), "numbered-test").unwrap();
+    let told = said(&found);
+    let told = told
+        .iter()
+        .filter(|text| text.contains("have no label in 'groups'"));
+    assert_eq!(told.count(), 1);
+    let names = data["dataset"]["sample_ids"].as_array().unwrap();
+    for row in found["results"]["predictions"].as_array().unwrap() {
+        let rows = row["sample_indices"].as_array().unwrap().iter();
+        let named = rows.map(|row| names[(row.as_u64().unwrap() as usize - 1) / 2].clone());
+        assert_eq!(row["sample_ids"], named.collect::<Value>());
     }
 }

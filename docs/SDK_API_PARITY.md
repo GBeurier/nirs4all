@@ -64,6 +64,7 @@ Limits of the shared functions:
 | Read the `.n4a` file of a run or of one fit | `core.load_model` | `nirs4all_load_model` | `loadModel` | `loadModel` |
 | Know whether a run trained on a dataset | `core.NativePipeline.trained_on` | `nirs4all_trained_on` | `trainedOn` | `trainedOn` |
 | Find the columns that hold the bands of the training | `core.training_columns` | `nirs4all_training_columns` | `trainingColumns` | `trainingColumns` |
+| Say what each variant of a recipe changes from the first one | `core.generator.describe_variants` | — | `expandRecipe(..., 'changes', true)` | `expandRecipe(recipe, { changes: true })` |
 | List the recipes that a recipe with generators stands for | `core.generator.expand_spec` | `nirs4all_expand_recipe` | `expandRecipe` | `expandRecipe` |
 | List the words of the recipe language | `core.generator.recipe_keywords` | `nirs4all_get_keyword_registry` | `recipeKeywords` | `recipeKeywords` |
 
@@ -143,6 +144,7 @@ its intervals is marked `invalidated`: the coverage is then a measure, not a pro
 
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
+| New rows after the fitted steps of a pipeline or an archive (command `pipeline-transform`) | `nirs4all.transform`, `core.NativePipeline.transform` | — | `pipelineTransform` | `pipelineTransform` |
 | SHAP values of the predictions of a pipeline or an archive (command `pipeline-explain`) | `nirs4all.explain`, `core.NativePipeline.explain` | `nirs4all_explain` | `pipelineExplain` | `pipelineExplain` in Node.js. A page refuses it. |
 | Linear SHAP values from the coefficients of a model (`diagnostics.explain.linear_shap`) | `nirs4all.explain` | `nirs4all_command("numerical-procedure-run", ...)` | `runNumericalProcedure` | `runBrowserNumericalProcedure` |
 

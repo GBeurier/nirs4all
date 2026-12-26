@@ -71,7 +71,7 @@ export async function runPipeline(value, recipe, options = {}) {
   if (options.checkpoint !== undefined) request.checkpoint = options.checkpoint;
   if (options.workspace !== undefined) request.workspace = options.workspace;
   // A rounded integer would train another recipe; dataset cells are real numbers.
-  const payload = exactJson(request, true).slice(0, -1) + Object.entries({ dataset: value, score_data: options.scoreData, test_data: options.testData })
+  const payload = exactJson(request, true).slice(0, -1) + Object.entries({ dataset: value, score_data: options.scoreData, calibration_data: options.calibrationData, test_data: options.testData })
     .filter(([, given]) => given !== undefined).map(([name, given]) => `,"${name}":${exactJson(recordOf(given))}`).join('') + '}';
   const native = await invoke('pipeline-run', payload, options, {
     source_id: options.sourceId ?? '', methods_library: library(options), run_id: options.runId ?? `run:pipeline:${crypto.randomUUID()}`,
