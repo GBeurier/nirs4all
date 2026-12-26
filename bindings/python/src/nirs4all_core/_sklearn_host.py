@@ -371,9 +371,11 @@ def _role(operator: Any) -> str | None:
     from sklearn.base import is_classifier, is_regressor
 
     cls = operator if isinstance(operator, type) else type(operator)
+    # An object without a base class of scikit-learn has no tags, and scikit-learn stops on it.
+    says = cls is not operator and (hasattr(operator, "__sklearn_tags__") or hasattr(operator, "_estimator_type"))
     for role, declares in (("classifier", is_classifier), ("regressor", is_regressor)):
         known = any(base.__name__ == f"{role.capitalize()}Mixin" for base in cls.__mro__) or getattr(cls, "_estimator_type", None) == role
-        if known or (cls is not operator and declares(operator)):
+        if known or (says and declares(operator)):
             return role
     return "model"
 
