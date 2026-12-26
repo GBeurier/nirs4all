@@ -288,7 +288,7 @@ impl SharedState {
         features: &FeatureSet,
     ) {
         let borrowed = matches!(&features.rows, RowUse::Part(part) if part.borrowed);
-        let learns = !["", "width"].contains(&method.state_format.as_str());
+        let learns = method.learns_rows();
         if let Some(branch) = self.row_branch(task).filter(|_| borrowed && learns) {
             let fit = task.fold_id.as_ref().map_or("refit", |id| id.as_str());
             let source = match &branch.key {

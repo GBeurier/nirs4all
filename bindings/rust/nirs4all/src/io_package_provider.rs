@@ -863,6 +863,30 @@ impl DatasetPackageMethodsProvider {
         classes.collect()
     }
 
+    /// These targets of each training row, a class by its number. `None` for a missing value.
+    pub(crate) fn training_targets(
+        &self,
+        targets: &[String],
+    ) -> Result<BTreeMap<SampleId, Vec<Option<f64>>>, String> {
+        let records = self.relations.records.iter();
+        let ids = records.map(|record| record.sample_id.to_string());
+        let rows = self.training_view("native:targets", &ids.collect::<Vec<_>>(), Phase::Plan)?;
+        let columns = targets.iter().map(|target| {
+            let mut names = rows.target_names.iter();
+            let column = names.position(|name| name == target);
+            column.ok_or_else(|| format!("the dataset has no target `{target}`"))
+        });
+        let columns = columns.collect::<Result<Vec<_>, _>>()?;
+        let y = rows.y.as_ref().ok_or("the training rows have no target")?;
+        let masks = rows.y_validity_masks.as_ref();
+        let cells = rows.sample_ids.iter().enumerate().map(|(row, id)| {
+            let seen = |column: usize| masks.is_none_or(|masks| masks[row][column]);
+            let cell = |column: &usize| seen(*column).then(|| y.values[row * y.cols + column]);
+            (id.clone(), columns.iter().map(cell).collect())
+        });
+        Ok(cells.collect())
+    }
+
     /// One target cell as a number: IO delivers a text class by its name.
     fn target_number(&self, value: &serde_json::Value, column: usize) -> Result<f64, String> {
         let Some(name) = value.as_str() else {

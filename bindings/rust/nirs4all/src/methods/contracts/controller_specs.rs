@@ -200,6 +200,12 @@ impl N4mManifestMethod {
         Arc::new(method)
     }
 
+    /// Whether a fit keeps something of the rows: a step that does not is the same after any fit.
+    pub fn learns_rows(&self) -> bool {
+        !["", "width"].contains(&self.state_format.as_str())
+            && !self.capabilities.contains("stateless")
+    }
+
     /// Whether fitting reads the named input (`y`, `labels`, ...).
     pub fn uses(&self, input: &str) -> bool {
         self.inputs

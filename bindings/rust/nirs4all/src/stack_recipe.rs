@@ -199,7 +199,10 @@ pub fn run_stack(
     )?
     .with_unused_operands(&unused);
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
-    let request = input.stack.request(&facts, library)?;
+    dsl_units::weigh_recipe(library, &provider, &mut input.stack.bases)?;
+    let mut request = input.stack.request(&facts, library)?;
+    dsl_units::count_once(&mut request, &provider)?;
+    request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;
     Ok(
         json!({"schema":"nirs4all.native-stack.v1","schema_version":1,"config":{"stack":input.stack,"source_id":source_id},"training_outcome":training,"package":package}),

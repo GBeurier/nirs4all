@@ -46,15 +46,24 @@ pub(crate) fn target_state_index(artifact: &ArtifactRef) -> Option<usize> {
 
 impl NodeMethod {
     /// Fit a step on the target: its columns are the features of the operator.
-    fn fit_target(&self, context: &Context, y: &NumericMatrix) -> Result<Fitted> {
+    fn fit_target(
+        &self,
+        context: &Context,
+        y: &NumericMatrix,
+        weights: Option<Vec<f64>>,
+    ) -> Result<Fitted> {
         if let Some(host) = &self.host {
             return host.fit(HostRows {
                 x: Some(y),
+                sample_weight: weights,
                 ..HostRows::default()
             });
         }
         let mut estimator = self.estimator(context)?;
-        let inputs = FitInputs::new(matrix(y)?);
+        let mut inputs = FitInputs::new(matrix(y)?);
+        if let Some(weights) = &weights {
+            inputs = inputs.sample_weight(weights);
+        }
         operator_clock(|| estimator.fit(context, &inputs))
             .map_err(|error| operator_error("fit on the target", error))?;
         Ok(Fitted::Native(estimator))
@@ -70,7 +79,7 @@ impl FittedTarget {
     pub(super) fn fit(
         context: &Context,
         steps: &TargetSteps,
-        rows: &NumericView,
+        (rows, layout): (&NumericView, &Layout),
         kept: &[Vec<u8>],
     ) -> Result<(Option<NumericView>, Self)> {
         let mut fitted = Self(Vec::new());
@@ -78,18 +87,20 @@ impl FittedTarget {
             return Ok((None, fitted));
         };
         let mut learned = y.clone();
-        let mut observed = match &rows.y_validity_masks {
-            Some(masks) => {
-                let all = |row: &Vec<bool>| row.iter().all(|cell| *cell);
-                let keep = masks.iter().map(all).collect::<Vec<_>>();
-                keep_rows(rows, &keep).y.expect("the rows have targets")
-            }
-            None => y.clone(),
-        };
+        let complete = rows.y_validity_masks.as_ref().map(|masks| {
+            let all = |row: &Vec<bool>| row.iter().all(|cell| *cell);
+            keep_rows(rows, &masks.iter().map(all).collect::<Vec<_>>())
+        });
+        let complete = complete.as_ref().unwrap_or(rows);
+        let mut observed = complete.y.clone().expect("the rows have targets");
         for (at, step) in steps.iter().enumerate() {
             let estimator = match kept.get(at) {
                 Some(state) => step.import(context, state)?,
-                None => step.fit_target(context, &observed)?,
+                None => {
+                    let weights = step.declared.sample_weight.as_ref();
+                    let weights = weights.map(|spec| layout.numbers(spec, complete, true));
+                    step.fit_target(context, &observed, weights.transpose()?)?
+                }
             };
             for values in [&mut observed, &mut learned] {
                 *values = estimator.transform(context, values, &[])?;

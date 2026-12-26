@@ -212,7 +212,8 @@ pub struct HostOperator {
     /// explanation then reads its coefficients. `watched_training` asks for the rows that watch
     /// a fit: its step takes `validation_split` and `patience`, and the default of the
     /// parameter `validation_split` is the part of a fit without them. `reads_sources`: the
-    /// operator takes each source apart, in the form that it has.
+    /// operator takes each source apart, in the form that it has. `stateless`: a fit learns
+    /// nothing from the rows.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required` or `optional`, for `y`, `sample_weight` and `groups`.

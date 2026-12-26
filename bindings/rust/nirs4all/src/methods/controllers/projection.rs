@@ -389,6 +389,13 @@ impl Layout {
         ids.map(|id| self.get(column, id).ok()?.as_str()).collect()
     }
 
+    /// The independent unit of a row of the dataset, or of the row that a copy comes from.
+    fn unit(&self, key: &str) -> Option<&str> {
+        let units = self.data.metadata.get(dag_ml_core::INDEPENDENT_UNIT_KEY)?;
+        let origin = || units.get(self.data.origins.get(key)?);
+        units.get(key).or_else(origin)?.as_str()
+    }
+
     fn metadata(&self, name: &str) -> Result<&BTreeMap<String, Value>> {
         self.data
             .metadata
@@ -405,6 +412,14 @@ impl Layout {
         if weight && !self.data.influence.is_empty() && !matches!(spec, RowOperand::Influence(true))
         {
             return Err(invalid("explicit weights conflict with fit influence"));
+        }
+        if weight && self.data.influence.is_empty() && matches!(spec, RowOperand::Influence(true)) {
+            // A row without a unit is one by itself.
+            let units = rows.sample_ids.iter().map(|id| {
+                let unit = self.unit(self.key(id));
+                (unit, unit.is_none().then_some(id))
+            });
+            return Ok(dag_ml_core::equal_unit_weights(&Vec::from_iter(units)));
         }
         rows.sample_ids
             .iter()
@@ -457,8 +472,10 @@ impl Layout {
                         .data
                         .groups
                         .get(key)
-                        .or_else(|| self.data.origins.get(key))
-                        .map_or(key, String::as_str);
+                        .map(String::as_str)
+                        .or_else(|| self.unit(key))
+                        .or_else(|| self.data.origins.get(key).map(String::as_str))
+                        .unwrap_or(key);
                     groups.insert(id.clone(), dag_ml_core::GroupId::new(unit)?);
                 }
                 if !matches!(spec, NestedCvSpec::GroupKFold(_))
@@ -540,9 +557,10 @@ impl Layout {
             for (id, number) in ids.iter().zip(&values) {
                 let key = self.key(id);
                 for unit in [
-                    Some((false, key)),
-                    self.data.origins.get(key).map(|s| (false, s.as_str())),
-                    self.data.groups.get(key).map(|s| (true, s.as_str())),
+                    Some(("sample", key)),
+                    self.data.origins.get(key).map(|s| ("sample", s.as_str())),
+                    self.data.groups.get(key).map(|s| ("group", s.as_str())),
+                    self.unit(key).map(|unit| ("unit", unit)),
                 ]
                 .into_iter()
                 .flatten()
@@ -551,7 +569,9 @@ impl Layout {
                         .insert(unit, *number)
                         .is_some_and(|prev| prev != *number)
                     {
-                        return Err(invalid("internal fold splits a physical sample or group"));
+                        return Err(invalid(
+                            "internal fold splits a physical sample, a unit or a group",
+                        ));
                     }
                 }
             }
@@ -816,7 +836,8 @@ impl Layout {
             let origin = origin.map(|origin| ("sample", origin.as_str()));
             let group = group.map(|group| ("group", group.as_str()));
             let own = Some(("sample", key));
-            [own, origin, group].into_iter().flatten().collect()
+            let unit = self.unit(key).map(|unit| ("unit", unit));
+            [own, origin, group, unit].into_iter().flatten().collect()
         });
         let classes = rows.y.as_ref().filter(|_| classifies);
         let classes = classes.map(|y| {
