@@ -36,7 +36,7 @@ impl SharedState {
         let known = |row: &usize| masks.is_none_or(|masks| masks[*row][0]);
         let known = (0..count).filter(known).collect::<Vec<_>>();
         let values = known.iter().map(|row| y.values[*row]).collect::<Vec<_>>();
-        let classes = self.operands.values().any(|own| !own.classes.is_empty());
+        let classes = self.learns_classes()?;
         let labels = if classes || values.is_empty() {
             values.clone()
         } else {

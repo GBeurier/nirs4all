@@ -41,8 +41,8 @@ from nirs4all_core import NativePipeline, SklearnHost
 warnings.filterwarnings("error", message=".*was fitted with")
 path, rows, record = sys.argv[1:]
 model = NativePipeline.load(path, host=SklearnHost())
-x = json.loads(open(rows).read())
-values = lambda model: model.predict(x)["outputs"][0]["predictions"][0]["values"]
+rows = json.loads(open(rows).read())
+values = lambda model: model.predict(**rows)["outputs"][0]["predictions"][0]["values"]
 answer = {"values": values(model)}
 try:
     answer["again"] = values(model.retrain(json.loads(open(record).read())))
@@ -52,8 +52,8 @@ print(json.dumps(answer))
 """
 
 
-def in_a_new_process(tmp_path, path, record=RECORD):
-    (tmp_path / "x.json").write_text(json.dumps(X.tolist()))
+def in_a_new_process(tmp_path, path, record=RECORD, rows=None):
+    (tmp_path / "x.json").write_text(json.dumps(rows or {"x": X.tolist()}))
     (tmp_path / "record.json").write_text(json.dumps(record))
     arguments = [sys.executable, "-c", LATER, path, tmp_path / "x.json", tmp_path / "record.json"]
     done = subprocess.run([str(item) for item in arguments], capture_output=True, text=True, check=False)
@@ -81,6 +81,52 @@ def test_a_new_process_predicts_and_retrains(tmp_path, record, steps, retrains):
         assert later["again"] == expected
     else:
         assert "was made in another session" in later["error"] and "pass the recipe again" in later["error"]
+
+
+def several_sources():
+    """The rows of `RECORD` with a second source, in another order."""
+    record = json.loads(json.dumps(RECORD))
+    spectra = record["dataset"]["sources"][0]
+    values = np.asarray(spectra["array"]["values"])
+    second = {**spectra, "name": "second", "sample_ids": spectra["sample_ids"][::-1]}
+    second["array"] = {**spectra["array"], "values": np.square(values[::-1]).tolist()}
+    record["dataset"]["sources"].append(second)
+    return record
+
+
+def scans():
+    """The rows of `RECORD` two by two: a sample has two scans."""
+    record = json.loads(json.dumps(RECORD))
+    dataset = record["dataset"]
+    names = [f"leaf{index // 2}" for index in range(len(dataset["sample_ids"]))]
+    dataset["metadata"] = {**(dataset.get("metadata") or {}), "leaf": names}
+    record["fold_ids"] = np.repeat(record["fold_ids"][::2], 2).tolist()
+    dataset["y"]["values"] = np.repeat(dataset["y"]["values"][::2], 2, axis=0).tolist()
+    return record
+
+
+@pytest.mark.parametrize("record, steps", [
+    (several_sources(), [StandardScaler(), Ridge(alpha=0.25)]),
+    (several_sources(), [{"branch": {"by_source": True, "steps": {"second": [PCA(2)], "spectra": [SNV]}}}, {"merge": {"sources": "concat"}}, Ridge(alpha=0.25)]),
+    (scans(), [{"rep_to_sources": "leaf"}, SNV, Ridge(alpha=0.25)]),
+    (scans(), [{"rep_to_pp": "leaf"}, StandardScaler(), Ridge(alpha=0.25)]),
+])
+def test_a_new_process_reads_several_sources_and_repetitions(tmp_path, record, steps):
+    result = RunResult(run_pipeline(record, steps, host=SklearnHost(), run_id="run:kept"))
+    path = result.export(tmp_path / "model.n4a")
+    later = in_a_new_process(tmp_path, path, record, {"dataset": record})
+    answer = result.pipeline.predict(dataset=record)["outputs"][0]["predictions"][0]
+    assert later["values"] == answer["values"]
+    np.testing.assert_allclose(later["again"], answer["values"], rtol=1e-12)
+
+    saved = result.save(tmp_path / "experiment")
+    root = tmp_path / "workspace"
+    native_workspace(root, "create", project_id="kept")
+    native_workspace(root, "import_experiment", artifact=saved["path"])
+    with open_workspace(root) as workspace:
+        kept = workspace.session("run:kept", host=SklearnHost()).predict(dataset=record)
+    assert kept["sample_ids"] == answer["sample_ids"]
+    assert kept["y_pred"] == answer["values"]
 
 
 def test_the_archive_names_the_library_and_other_programs_read_it(tmp_path):

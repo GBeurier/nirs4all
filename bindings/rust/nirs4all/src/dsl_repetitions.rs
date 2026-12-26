@@ -5,9 +5,6 @@ use nirs4all_io_core::public_dataset as io;
 use nirs4all_io_core::repetitions::{reshape_repetitions, Repetitions};
 use serde_json::{json, Value};
 
-/// The number of scans of each sample, in the signed metadata of the pipeline.
-pub(crate) const REPETITIONS: &str = "native_repetitions";
-
 /// The step of the recipe `dsl`, as the training facts name it.
 pub(crate) fn applied_step(dsl: &Value) -> Option<Value> {
     repetition_step(dsl).map(|(step, options)| json!({ step: options }))

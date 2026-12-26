@@ -16,9 +16,9 @@ use serde_json::json;
 
 use super::dsl_aggregation::Aggregate;
 use super::dsl_cut_target::{cut_targets, CUT};
-use super::dsl_unplaced_rows::unplaced_rows;
-use super::dsl_repetitions::{applied_step, one_row_per_sample, REPETITIONS};
+use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_sources::Features;
+use super::dsl_unplaced_rows::unplaced_rows;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -62,6 +62,9 @@ struct Input {
     /// Scores by sample beside the scores by row.
     aggregate: Option<Aggregate>,
 }
+
+/// The task of a dataset that declares none, as the models of the recipe decided it.
+pub(crate) const LEARNED_TASK: &str = "learned_task";
 
 struct Catalog {
     manifest: N4mManifest,
@@ -584,6 +587,7 @@ fn data_facts(
         feature_set_id: facts.feature_set_id.clone(),
         source_ids: vec![facts.source_id.clone()],
         joined_sources: Vec::new(),
+        presence_columns: false,
         repetition_step: None,
         targets: facts
             .target_names
@@ -761,7 +765,8 @@ fn fit_dsl_fields(
         task: TrainingTask::Regression,
         nearest_class: false,
     };
-    if super::dsl_task::is_undeclared(&given) {
+    let undeclared = super::dsl_task::is_undeclared(&given);
+    if undeclared {
         let controllers = Catalog::controllers(&mut manifest.clone(), chosen.task)?;
         chosen = super::dsl_task::decide(
             given.to_mut(),
@@ -807,7 +812,8 @@ fn fit_dsl_fields(
     };
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
     let unplaced = unplaced_rows(dataset, &input.pipeline, &dsl);
-    let features = Features::of(dataset, read)?;
+    let features = Features::of(dataset, read, needs.fills_missing_sources)?;
+    warnings.extend(features.warnings.clone());
     if !features.columns.is_empty() && needs.reads_target_source {
         return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());
     }
@@ -860,7 +866,10 @@ fn fit_dsl_fields(
             operators.classes = provider.class_numbers(target);
         }
         let mut data = data_facts(facts, task, targets)?;
-        data.joined_sources.clone_from(&joined);
+        if joined.len() > 1 {
+            data.joined_sources.clone_from(&joined);
+        }
+        data.presence_columns = features.columns.iter().any(|source| source.presence);
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
         if let (true, [target]) = (catalog.stacks_classes, targets) {
@@ -960,6 +969,9 @@ fn fit_dsl_fields(
     let schema = crate::n4a_owner_portable::raw_source_schema(&dataset, source_id)?;
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
+    if undeclared {
+        metadata.insert(LEARNED_TASK.into(), json!(task));
+    }
     let random_state = catalog.random_state(&request, needs.seeded);
     let metadata = &mut request.campaign.metadata;
     metadata.insert(crate::run_result::RANDOM_STATE.into(), random_state);
@@ -971,14 +983,26 @@ fn fit_dsl_fields(
         ));
         metadata.insert(crate::run_result::TRANSFER_CHOICE.into(), transfer.record);
     }
+    // What new rows must have. The model file keeps it beside the recipe.
+    let mut read = json!({"source_id": source_id});
     if !joined.is_empty() {
-        let columns = json!(features.columns);
-        let metadata = &mut request.campaign.metadata;
-        metadata.insert(crate::methods::JOINED_SOURCES.into(), columns);
+        read = json!({"source_id": "", "sources": features.schemas});
+        if needs.fills_missing_sources {
+            read["presence"] = json!(true);
+        }
     }
     if let Some(made) = &repetitions {
+        read["source_id"] = json!(asked_source_id);
+        read["repetitions"] = json!(made.count);
+        if joined.is_empty() {
+            use nirs4all_io_core::public_dataset::{normalize_dataset, public_source_schema};
+            let schema = public_source_schema(&normalize_dataset(&made.record)?, source_id)?;
+            read["sources"] = json!([schema]);
+        }
+    }
+    if read.get("sources").is_some() {
         let metadata = &mut request.campaign.metadata;
-        metadata.insert(REPETITIONS.into(), json!(made.count));
+        metadata.insert(crate::methods::READ_SOURCES.into(), read.clone());
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -1076,21 +1100,8 @@ fn fit_dsl_fields(
     if let Some(units) = &units {
         results.aggregate(units).map_err(|e| e.to_string())?;
     }
-    let mut config = json!({"source_id": source_id, "pipeline": input.pipeline});
-    if !joined.is_empty() {
-        config["source_id"] = json!("");
-        config["sources"] = json!(features.schemas);
-    }
-    if let Some(made) = &repetitions {
-        config["source_id"] = json!(asked_source_id);
-        config["repetitions"] = json!(made.count);
-        if joined.is_empty() {
-            let record = nirs4all_io_core::public_dataset::normalize_dataset(&made.record)?;
-            let schema =
-                nirs4all_io_core::public_dataset::public_source_schema(&record, source_id)?;
-            config["sources"] = json!([schema]);
-        }
-    }
+    let mut config = read;
+    config["pipeline"] = json!(input.pipeline);
     // Each refitted pipeline is a complete record, which predicts and exports by itself.
     let record = |training: &TrainingOutcome, package: String| -> Result<Value, String> {
         let package = (top_k > 0).then(|| predictor_package(training, package));

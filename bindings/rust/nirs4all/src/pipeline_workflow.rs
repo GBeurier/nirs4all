@@ -4,7 +4,7 @@
 #[path = "dsl_aggregation.rs"]
 mod dsl_aggregation;
 #[path = "dsl_cut_target.rs"]
-mod dsl_cut_target;
+pub(crate) mod dsl_cut_target;
 #[path = "dsl_fold_file.rs"]
 mod dsl_fold_file;
 #[path = "dsl_groups.rs"]
@@ -19,11 +19,11 @@ pub(crate) mod dsl_search;
 #[path = "dsl_sources.rs"]
 pub(crate) mod dsl_sources;
 #[path = "dsl_task.rs"]
-mod dsl_task;
-#[path = "dsl_unplaced_rows.rs"]
-pub(crate) mod dsl_unplaced_rows;
+pub(crate) mod dsl_task;
 #[path = "dsl_transfer.rs"]
 mod dsl_transfer;
+#[path = "dsl_unplaced_rows.rs"]
+pub(crate) mod dsl_unplaced_rows;
 #[path = "fitted_pipeline.rs"]
 mod fitted_pipeline;
 #[cfg(not(target_arch = "wasm32"))]
@@ -461,6 +461,8 @@ fn fit_without_folds(
     }
     let (controllers, store) = prepare_operation(&mut request, provider, library, Some(names))?;
     store.keep(kept);
+    let rows = store.bind_rows(&provider.run_relations());
+    rows.map_err(|e| e.to_string())?;
     let fit = || -> dag::Result<dag::InitialFullRefitPackage> {
         let mut registry = dag::ControllerRegistry::new();
         for manifest in &request.controller_manifests {
@@ -854,30 +856,16 @@ fn read_rows(
     }
     let config = &record["model"]["config"];
     if from_dataset {
-        dsl_sources::new_rows(config, &record["dataset"])
+        let campaign = &record["model"]["package"]["template"]["campaign"];
+        let signed = &campaign["metadata"]["raw_source_schema"];
+        dsl_sources::new_rows(config, signed, &record["dataset"])
     } else {
-        if let Some(count) = config["repetitions"].as_u64() {
-            return Err(format!(
-                "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
-            ));
-        }
-        if let Some(sources) = config["sources"].as_array() {
-            let names = sources.iter().map(|source| &source["name"]);
-            return Err(format!(
-                "this model reads the sources {}; give `dataset`, with each source by its name",
-                serde_json::json!(names.collect::<Vec<_>>())
-            ));
-        }
-        Ok(dsl_sources::NewRows {
-            sample_ids: Vec::deserialize(&record["sample_ids"]).map_err(|e| e.to_string())?,
-            x: match x {
-                Some(x) => x,
-                None => dsl_sources::read_matrix(&record["x"])?,
-            },
-            metadata: metadata.cloned().unwrap_or_default(),
-            warnings: Vec::new(),
-            columns: dsl_sources::Columns::default(),
-        })
+        let sample_ids = Vec::deserialize(&record["sample_ids"]).map_err(|e| e.to_string())?;
+        let x = match x {
+            Some(x) => x,
+            None => dsl_sources::read_matrix(&record["x"])?,
+        };
+        dsl_sources::matrix_rows(config, sample_ids, x, metadata.cloned().unwrap_or_default())
     }
 }
 

@@ -22,23 +22,34 @@ pub(crate) struct Features<'a> {
     pub columns: Vec<SourceColumns>,
     /// The schema of each joined source, for the model file.
     pub schemas: Vec<Value>,
+    /// The sources that lack samples.
+    pub warnings: Vec<String>,
 }
 
 impl<'a> Features<'a> {
-    /// The source `name`, or every source for an empty name.
-    pub(crate) fn of(dataset: &'a Value, name: &str) -> Result<Self, String> {
+    /// The source `name`, or every source for an empty name. `presence` adds the column of
+    /// [`SourceColumns::presence`] to each one of several.
+    pub(crate) fn of(dataset: &'a Value, name: &str, presence: bool) -> Result<Self, String> {
         let one = |source_id: String, dataset| Self {
             dataset,
             source_id,
             columns: Vec::new(),
             schemas: Vec::new(),
+            warnings: Vec::new(),
         };
         if !name.is_empty() {
             return Ok(one(name.into(), Cow::Borrowed(dataset)));
         }
         let name = |source: &Value| source["name"].as_str().unwrap_or_default().to_owned();
         if let Some([source]) = dataset["dataset"]["sources"].as_array().map(Vec::as_slice) {
-            return Ok(one(name(source), Cow::Borrowed(dataset)));
+            let count = |ids: &Value| ids.as_array().map_or(0, Vec::len);
+            let rows = count(&dataset["dataset"]["sample_ids"]);
+            let whole = [0, rows].contains(&count(&source["sample_ids"]))
+                && io::absent_samples(source).is_empty();
+            let rank = source["array"]["shape"].as_array().map_or(0, Vec::len);
+            if rank <= 2 && !io::is_table(source) && whole && !presence {
+                return Ok(one(name(source), Cow::Borrowed(dataset)));
+            }
         }
         let record = io::normalize_dataset(dataset)?;
         let sources = record["dataset"]["sources"].as_array();
@@ -51,20 +62,59 @@ impl<'a> Features<'a> {
         let mut columns = Vec::with_capacity(sources.len());
         let mut schemas = Vec::with_capacity(sources.len());
         for source in sources {
+            io::source_width(source)?;
+            let schema = io::public_source_schema(&record, &name(source))?;
+            let read = SourceColumns::of_schema(&schema, presence);
+            let read = read.ok_or("a source has no name or no shape")?;
             columns.push(SourceColumns {
-                name: name(source),
-                columns: io::source_width(source)?,
-                axis: axis(source),
+                axis: axis(source).filter(|_| read.form.is_none()),
+                ..read
             });
-            schemas.push(io::public_source_schema(&record, &name(source))?);
+            schemas.push(schema);
         }
         Ok(Self {
-            dataset: Cow::Owned(io::join_sources(&record)?),
-            source_id: JOINED.into(),
+            dataset: Cow::Owned(join(&record, presence)?),
+            source_id: match sources.as_slice() {
+                [source] => name(source),
+                _ => JOINED.into(),
+            },
             columns,
             schemas,
+            warnings: incomplete(sources),
         })
     }
+}
+
+/// All the sources as one matrix, [`JOINED`]. A source alone keeps its name.
+fn join(record: &Value, presence: bool) -> Result<Value, String> {
+    let mut joined = io::join_sources(record, presence)?;
+    if let Some([source]) = record["dataset"]["sources"].as_array().map(Vec::as_slice) {
+        joined["dataset"]["sources"][0]["name"] = source["name"].clone();
+    }
+    Ok(joined)
+}
+
+/// The sources that lack samples, in words.
+fn incomplete(sources: &[Value]) -> Vec<String> {
+    let words = |source: &Value| {
+        let ids = source["sample_ids"].as_array().map_or(0, Vec::len);
+        let absent = io::absent_samples(source);
+        let shown = absent.iter().take(5).copied().collect::<Vec<_>>();
+        let more = if absent.len() > shown.len() {
+            ", ..."
+        } else {
+            ""
+        };
+        (!absent.is_empty()).then(|| {
+            format!(
+                "the source {} has no row for {} of {ids} samples ({}{more}): their values are 0, and one more column says which samples it has",
+                source["name"],
+                absent.len(),
+                shown.join(", ")
+            )
+        })
+    };
+    sources.iter().filter_map(words).collect()
 }
 
 fn axis(source: &Value) -> Option<Arc<(String, Vec<f64>)>> {
@@ -117,8 +167,26 @@ pub(crate) fn read_matrix(rows: &Value) -> Result<NumericMatrix, String> {
     Ok(x)
 }
 
-/// The rows of `dataset`, with the sources that the model of `config` read, in its order.
-pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, String> {
+/// Whether two JSON values are the same. `1` and `1.0` are one number.
+pub(crate) fn same_content(left: &Value, right: &Value) -> Result<bool, String> {
+    Ok(io::canonical_content_bytes(left)? == io::canonical_content_bytes(right)?)
+}
+
+/// A normalized dataset with the sources that a model read, in its order and not joined, and
+/// one row for each sample when the model read repetitions.
+pub(crate) struct AsRead {
+    pub record: Value,
+    pub warnings: Vec<String>,
+    presence: bool,
+}
+
+impl AsRead {
+    pub(crate) fn joined(&self) -> Result<Value, String> {
+        join(&self.record, self.presence)
+    }
+}
+
+pub(crate) fn as_read(config: &Value, dataset: &Value) -> Result<AsRead, String> {
     let count = config["repetitions"].as_u64().map(|count| count as usize);
     let source_id = config["source_id"].as_str().unwrap_or_default();
     let reshaped = match count {
@@ -126,6 +194,8 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
         None => None,
     };
     let warnings = reshaped.as_ref().map(|new| new.warnings.clone());
+    let mut warnings = warnings.unwrap_or_default();
+    let presence = config["presence"] == true;
     let dataset = reshaped.as_ref().map_or(dataset, |new| &new.record);
     let mut record = io::normalize_dataset(dataset)?;
     let given = record["dataset"]["sources"].take();
@@ -141,10 +211,27 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
                     "the model reads the source {name}, and the dataset has none with this name"
                 )
             })?;
-            let (columns, expected) = (io::source_width(source)?, &schema["shape"][1]);
-            if json!(columns) != *expected {
+            io::source_width(source)?;
+            let shape = |of: &Value| {
+                let lengths = of.as_array().into_iter().flatten().skip(1);
+                lengths.cloned().collect::<Vec<_>>()
+            };
+            let given = shape(&source["array"]["shape"]);
+            let expected = shape(&schema["shape"]);
+            if given != expected {
+                let text = |shape: &[Value]| {
+                    let lengths = shape.iter().map(Value::to_string);
+                    lengths.collect::<Vec<_>>().join(" x ")
+                };
                 return Err(format!(
-                    "the source {name} has {columns} columns; the model was trained on {expected}"
+                    "the source {name} has {} columns; the model was trained on {}",
+                    text(&given),
+                    text(&expected)
+                ));
+            }
+            if io::is_table(source) && !io::is_table(schema) {
+                return Err(format!(
+                    "the source {name} has words or empty cells; the model was trained on numbers"
                 ));
             }
             sources.push(source.clone());
@@ -157,25 +244,79 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
         })?;
         sources.push(source.clone());
     }
+    if presence {
+        warnings.extend(incomplete(&sources));
+    }
     record["dataset"]["sources"] = json!(sources);
     for schema in trained.into_iter().flatten() {
         let name = schema["name"].as_str().unwrap_or_default();
-        let current = io::public_source_schema(&record, name)?;
-        for (key, what) in [
-            ("feature_names", "names of the columns"),
-            ("axis_units", "units"),
-            ("axis_coordinates", "coordinates"),
-        ] {
-            let written = |value: &Value| {
-                !value.is_null() && value.as_object().is_none_or(|fields| !fields.is_empty())
-            };
-            let (new, old) = (&current[key], &schema[key]);
-            if written(new) && written(old) && new != old {
-                return Err(format!(
-                    "the {what} of the source `{name}` differ from those of the training"
-                ));
-            }
+        same_variables(&record, name, schema)?;
+    }
+    Ok(AsRead {
+        record,
+        warnings,
+        presence,
+    })
+}
+
+/// Refuse a source with other columns than those of the training, `schema`.
+fn same_variables(record: &Value, name: &str, schema: &Value) -> Result<(), String> {
+    let current = io::public_source_schema(record, name)?;
+    for (key, what) in [
+        ("feature_names", "names of the columns"),
+        ("axis_units", "units"),
+        ("axis_coordinates", "coordinates"),
+    ] {
+        let written = |value: &Value| {
+            !value.is_null() && value.as_object().is_none_or(|fields| !fields.is_empty())
+        };
+        let (new, old) = (&current[key], &schema[key]);
+        if written(new) && written(old) && !same_content(new, old)? {
+            return Err(format!(
+                "the {what} of the source `{name}` differ from those of the training"
+            ));
         }
+    }
+    Ok(())
+}
+
+/// The rows of one matrix for the model of `config`, when it reads one source.
+pub(crate) fn matrix_rows(
+    config: &Value,
+    sample_ids: Vec<String>,
+    x: NumericMatrix,
+    metadata: Value,
+) -> Result<NewRows, String> {
+    if let Some(count) = config["repetitions"].as_u64() {
+        return Err(format!(
+            "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
+        ));
+    }
+    if let Some(sources) = config["sources"].as_array() {
+        let names = sources.iter().map(|source| &source["name"]);
+        return Err(format!(
+            "this model reads the sources {}; give `dataset`, with each source by its name",
+            json!(names.collect::<Vec<_>>())
+        ));
+    }
+    Ok(NewRows {
+        sample_ids,
+        x,
+        metadata,
+        warnings: Vec::new(),
+        columns: Columns::default(),
+    })
+}
+
+/// The rows of `dataset` for the model of `config`. `signed` is the schema of its only source.
+pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Result<NewRows, String> {
+    let read = as_read(config, dataset)?;
+    let joined = read.joined()?;
+    let sources = read.record["dataset"]["sources"].as_array();
+    let sources = sources.ok_or("the dataset has no source")?;
+    if let (None, [source]) = (config.get("sources"), sources.as_slice()) {
+        let name = source["name"].as_str().unwrap_or_default();
+        same_variables(&read.record, name, signed)?;
     }
     let mut columns = Columns {
         axis: sources
@@ -185,11 +326,10 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
         ..Columns::default()
     };
     let mut start = 0;
-    for source in &sources {
+    for source in sources {
         columns.starts.push(start);
-        start += io::source_width(source)?;
+        start += io::source_width(source)? + usize::from(read.presence);
     }
-    let joined = io::join_sources(&record)?;
     let raw = &joined["dataset"];
     let names = raw["sources"][0]["feature_names"]
         .as_array()
@@ -213,12 +353,12 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
         }
         _ => names.filter_map(Value::as_str).map(own).collect(),
     };
-    let read = |value: &Value| value.clone();
     Ok(NewRows {
-        sample_ids: serde_json::from_value(read(&raw["sample_ids"])).map_err(|e| e.to_string())?,
+        sample_ids: Deserialize::deserialize(&raw["sample_ids"])
+            .map_err(|e: serde_json::Error| e.to_string())?,
         x: read_matrix(&raw["sources"][0]["array"]["values"])?,
-        metadata: read(&raw["metadata"]),
-        warnings: warnings.unwrap_or_default(),
+        metadata: raw["metadata"].clone(),
+        warnings: read.warnings,
         columns,
     })
 }

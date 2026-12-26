@@ -3,12 +3,17 @@
 //! steps, and its model can hold states that a host wrote.
 use super::io_package_provider::{bind_reference_source, DatasetPackageMethodsProvider};
 use super::*;
-use crate::methods_contracts::{NativePipelineStep, METHODS_ESTIMATOR_FIT_INPUTS_PARAM};
+use crate::methods_contracts::{
+    NativePipelineStep, METHODS_ESTIMATOR_FIT_INPUTS_PARAM, READ_SOURCES,
+};
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
+use crate::pipeline_workflow::dsl_cut_target::{cut_targets, CUT};
+use crate::pipeline_workflow::dsl_pipeline::LEARNED_TASK;
+use crate::pipeline_workflow::dsl_task::{is_undeclared, write_task};
 use crate::pipeline_workflow::dsl_unplaced_rows::unplaced_rows;
 use dag_ml_core::{
     BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, GraphSpec,
-    TrainingDataIdentity, DSL_TRAINING_RECIPE_METADATA_KEY,
+    TrainingDataIdentity, TrainingTask, DSL_TRAINING_RECIPE_METADATA_KEY,
 };
 
 /// The DSL recipe in an archive.
@@ -98,6 +103,54 @@ impl StoredRecipe {
         Ok((bindings, source))
     }
 
+    /// The recipe, with what the rows of its model must have: its source, or its sources and
+    /// repetitions.
+    pub(crate) fn config(&self, campaign: &CampaignSpec, source_id: &str) -> Value {
+        let metadata = &campaign.metadata;
+        let read = metadata.get(READ_SOURCES).cloned();
+        let mut config = read.unwrap_or_else(|| json!({"source_id": source_id}));
+        config["pipeline"] = match self {
+            Self::Linear(_) => metadata[LINEAR_RECIPE].clone(),
+            Self::Dsl(recipe) => recipe.clone(),
+        };
+        config
+    }
+
+    /// The training record with the target that the model learned: the task that the recipe
+    /// decided, and the classes that it cut.
+    pub(crate) fn with_learned_target<'a>(
+        &self,
+        campaign: &CampaignSpec,
+        record: Cow<'a, Value>,
+    ) -> ActionResult<Cow<'a, Value>> {
+        let Self::Dsl(recipe) = self else {
+            return Ok(record);
+        };
+        let recipe: DslTrainingRecipe =
+            serde_json::from_value(recipe.clone()).map_err(FacetRefusal::from)?;
+        let cut = recipe.host_needs()?.target;
+        let cut = cut.filter(|(_, operator)| operator["class"] == CUT);
+        let task = campaign.metadata.get(LEARNED_TASK);
+        let task = task.filter(|_| is_undeclared(&record));
+        if cut.is_none() && task.is_none() {
+            return Ok(record);
+        }
+        let mut record = record.into_owned();
+        let refused = NativeActionError::Record;
+        if let Some(task) = task {
+            // The step cuts measured values.
+            let task = match cut {
+                Some(_) => TrainingTask::Regression,
+                None => serde_json::from_value(task.clone()).map_err(FacetRefusal::from)?,
+            };
+            write_task(&mut record, task, &mut Vec::new()).map_err(refused)?;
+        }
+        if let Some((_, operator)) = cut {
+            cut_targets(&mut record, &operator["params"]["edges"]).map_err(refused)?;
+        }
+        Ok(Cow::Owned(record))
+    }
+
     /// The envelope of the run that made this model.
     pub(crate) fn record(
         &self,
@@ -105,16 +158,13 @@ impl StoredRecipe {
         outcome: &TrainingOutcome,
         source_id: &str,
     ) -> Value {
-        let (schema, recipe) = match self {
-            Self::Linear(_) => {
-                let recipe = &package.template.campaign.metadata[LINEAR_RECIPE];
-                ("nirs4all.native-pipeline.v1", recipe)
-            }
-            Self::Dsl(recipe) => (DSL_PIPELINE_SCHEMA, recipe),
+        let schema = match self {
+            Self::Linear(_) => "nirs4all.native-pipeline.v1",
+            Self::Dsl(_) => DSL_PIPELINE_SCHEMA,
         };
         json!({
             "schema": schema, "schema_version": 1,
-            "config": {"source_id": source_id, "pipeline": recipe},
+            "config": self.config(&package.template.campaign, source_id),
             "training_outcome": outcome, "package": package,
         })
     }

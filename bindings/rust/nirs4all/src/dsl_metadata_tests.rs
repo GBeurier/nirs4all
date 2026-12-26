@@ -219,6 +219,48 @@ fn the_training_rows_without_a_branch_are_left_out_and_counted() {
     }
 }
 
+/// A column of whole numbers holds floats when one of its cells is empty. The groups are the same.
+#[test]
+fn a_group_is_the_same_as_a_number_and_as_text() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let numbers = SITES.map(|site| {
+        1 + ["A 1", "B", "Lot é"]
+            .iter()
+            .position(|name| *name == site)
+            .unwrap()
+    });
+    let steps = by_site(json!([{"class": SCALE}]));
+    let trained = |cell: &dyn Fn(usize) -> Value| {
+        let mut data = data();
+        let cells = numbers.map(cell);
+        data["dataset"]["metadata"] = json!({"site": cells});
+        run(steps.clone(), &data).unwrap()
+    };
+    let rows = everything();
+    let texts = trained(&|site| json!(site.to_string()));
+    let expected = ask(
+        &texts,
+        &data(),
+        &rows,
+        json!({"site": numbers.map(|site| site.to_string())}),
+    )
+    .unwrap();
+    for record in [
+        trained(&|site| json!(site as f64)),
+        trained(&|site| json!(site)),
+    ] {
+        assert_eq!(oof(&record), oof(&texts));
+        for cells in [json!(numbers), json!(numbers.map(|site| site as f64))] {
+            assert_eq!(
+                ask(&record, &data(), &rows, json!({"site": cells})).unwrap(),
+                expected
+            );
+        }
+    }
+}
+
 /// The rows of `C` are the validation rows of one fold. There, its chain learns
 /// from all training rows, as the pipeline without a branch.
 #[test]

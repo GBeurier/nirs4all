@@ -9,6 +9,7 @@ use std::path::Path;
 use dag_ml_core::{NumericMatrix, PortablePredictorPackage};
 use n4m::explain::{linear_shap, model_agnostic_shap, ShapBaseline, ShapMethod, ShapOptions};
 use n4m::{Context, Matrix, MatrixRef};
+use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -421,6 +422,13 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let options = record.get("options").cloned().unwrap_or(json!({}));
     let options: Options =
         serde_json::from_value(options).map_err(|error| format!("`options`: {error}"))?;
+    let sources = record["model"]["config"]["sources"].as_array();
+    if let Some(table) = sources.and_then(|all| all.iter().find(|one| io::is_table(one))) {
+        return Err(format!(
+            "an explanation changes numbers, and the source {} has words or empty cells; give the model a table of numbers to explain it",
+            table["name"]
+        ));
+    }
     let pipeline = FittedPipeline::open(&record["model"], library, run_id)?;
     let mut model = Model { pipeline, run_id };
     let rows = read_rows(record, "pipeline-explain", &["options"], None)?;

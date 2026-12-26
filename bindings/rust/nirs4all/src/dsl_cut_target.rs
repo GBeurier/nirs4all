@@ -2,7 +2,7 @@
 //! learn nothing from the data, so the cut comes before the run, which is a classification.
 use super::*;
 
-pub(super) const CUT: &str = "n4m:preprocessing.resampling.range_discretizer";
+pub(crate) const CUT: &str = "n4m:preprocessing.resampling.range_discretizer";
 
 /// Take the steps that change the unit of the target out of a recipe that learns classes, which
 /// have no unit. A step that makes classes stays: the compiler says what to write for it.
@@ -26,7 +26,7 @@ pub(super) fn take_units(dsl: &mut Value) -> bool {
 }
 
 /// Replace the targets of a dataset record by the number of their interval.
-pub(super) fn cut_targets(record: &mut Value, edges: &Value) -> Result<(), String> {
+pub(crate) fn cut_targets(record: &mut Value, edges: &Value) -> Result<(), String> {
     let edges: Vec<f64> = serde_json::from_value(edges.clone()).map_err(|_| {
         "`y_processing`: write the points of the cut in `edges`, a list of numbers".to_string()
     })?;

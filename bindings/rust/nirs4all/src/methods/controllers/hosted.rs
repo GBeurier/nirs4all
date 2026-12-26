@@ -37,10 +37,12 @@ impl HostTask {
 /// One host operator on one node: what each of its calls repeats.
 pub(super) struct HostNode {
     host: Arc<dyn Host>,
-    info: Arc<NativeMethod>,
+    pub(super) info: Arc<NativeMethod>,
     params: BTreeMap<String, serde_json::Value>,
-    task: HostTask,
+    pub(super) task: HostTask,
     seeded: AtomicBool,
+    /// What the columns of its rows are, when they are not one matrix.
+    pub(super) read: OnceLock<Layout>,
 }
 
 impl HostNode {
@@ -72,6 +74,7 @@ impl HostNode {
             params,
             task,
             seeded: AtomicBool::new(false),
+            read: OnceLock::new(),
         })))
     }
 
@@ -81,14 +84,30 @@ impl HostNode {
         self.task.seed.filter(|_| seeded)
     }
 
-    fn call(
-        &self,
+    fn call<'a>(
+        &'a self,
         action: HostAction,
         handle: Option<u64>,
-        rows: HostRows<'_>,
+        mut rows: HostRows<'a>,
         state: Option<&[u8]>,
     ) -> Result<HostAnswer> {
         let id = &self.info.method_id;
+        if rows.x.is_some() {
+            rows.sources = self.sources(rows.sample_ids);
+            // A step before this one can change the number of columns of a source.
+            if let ([source], Some(x)) = (rows.sources.as_mut_slice(), rows.x) {
+                if source.shape.is_none() && source.words.is_none() {
+                    source.columns = x.cols;
+                }
+            }
+            let columns = rows.sources.iter().map(|source| source.columns);
+            if !rows.sources.is_empty() && rows.x.map(|x| x.cols) != Some(columns.sum()) {
+                return Err(DagMlError::RuntimeValidation(format!(
+                    "`{id}` at step `{}` reads its sources apart, and other columns stand beside them: put this step before the merge",
+                    self.task.node_id
+                )));
+            }
+        }
         let call = HostCall {
             action,
             operator: id.split_once(':').map_or(id.as_str(), |(_, name)| name),

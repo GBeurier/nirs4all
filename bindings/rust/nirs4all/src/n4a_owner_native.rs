@@ -165,6 +165,7 @@ fn execute(
         cohort,
         receipt,
         sample_ids,
+        warnings,
     } = prepared;
     let cohort = freeze_methods_facet_cohort(IoSnapshot {
         keys: cohort_keys,
@@ -196,6 +197,7 @@ fn execute(
         runtime,
         format!("outcome:{request_id}"),
         run_id,
+        warnings,
     )?;
     Ok((
         PreparedReplay {

@@ -4,6 +4,7 @@ use super::{
     digest, identifier, insert_entry, is_digest, outside_workspace, parent_directory, publish_file,
     reference, Result,
 };
+use crate::n4a_owner_portable::StoredRecipe;
 use crate::results::{open_experiment_results, regular_file, RESULT_FILES, SCHEMA};
 use crate::results_read::ARRAYS;
 use rusqlite::Connection;
@@ -441,15 +442,20 @@ pub(super) fn query(root: &Path, entry: &Value, arrays: bool, summaries: bool) -
     Ok(view)
 }
 
+/// The new rows of a prediction.
+pub(super) enum Rows {
+    Dataset(Value),
+    /// The features, the sample IDs and the text columns that a branch by metadata reads.
+    Matrix(Vec<Vec<f64>>, Vec<String>, Option<Value>),
+}
+
 /// Pure prediction from one retained native archive. The operation has no
 /// training input, host deserializer or write path into the catalog.
 pub(super) fn predict_matrix(
     root: &Path,
     entry: &Value,
     library: Option<&Path>,
-    x: Vec<Vec<f64>>,
-    sample_ids: Vec<String>,
-    metadata: Option<Value>,
+    rows: Rows,
 ) -> Result<Value> {
     if !super::is_experiment(entry)? {
         return Err("experiment_required".into());
@@ -482,22 +488,28 @@ pub(super) fn predict_matrix(
     let package = archive.predictor_package()?;
     let library = library.ok_or("methods_library_required")?;
     let run_id = format!("predict:{hash}");
-    let signed = &package.template.campaign.metadata;
-    let outcome = if signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY) {
-        let rows = crate::pipeline_workflow::dsl_sources::NewRows {
-            sample_ids,
-            x: crate::native_methods_replay::matrix_from_rows(x, "prediction X")
-                .map_err(|e| e.to_string())?,
-            metadata: metadata.clone().unwrap_or_default(),
-            warnings: Vec::new(),
-            columns: Default::default(),
+    let campaign = &package.template.campaign;
+    let recipe = StoredRecipe::of(campaign)?;
+    let outcome = if matches!(recipe, StoredRecipe::Dsl(_)) {
+        use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows};
+        let config = recipe.config(campaign, recipe.bindings(campaign)?.1);
+        let rows = match rows {
+            Rows::Dataset(dataset) => {
+                let signed = campaign.metadata.get("raw_source_schema");
+                new_rows(&config, signed.unwrap_or(&Value::Null), &dataset)?
+            }
+            Rows::Matrix(x, ids, metadata) => {
+                let x = crate::native_methods_replay::matrix_from_rows(x, "prediction X");
+                let x = x.map_err(|e| e.to_string())?;
+                matrix_rows(&config, ids, x, metadata.unwrap_or_default())?
+            }
         };
         crate::pipeline_workflow::FittedPipeline::of_package(package.clone(), library, &run_id)?
             .replay(rows, &run_id)?
     } else {
-        if metadata.is_some() {
-            return Err("only a DAG-ML recipe reads `metadata`".into());
-        }
+        let Rows::Matrix(x, sample_ids, None) = rows else {
+            return Err("only a DAG-ML recipe reads `metadata` or a `dataset`".into());
+        };
         let request = crate::native_methods_replay::matrix_request(
             &archive,
             sample_ids,

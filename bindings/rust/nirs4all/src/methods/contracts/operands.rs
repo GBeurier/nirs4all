@@ -35,18 +35,81 @@ pub struct MethodsDatasetOperands {
     pub classes: BTreeMap<String, Vec<f64>>,
 }
 
-/// Signed campaign entry: the [`SourceColumns`] of the matrix.
-pub const JOINED_SOURCES: &str = "joined_sources";
+/// Signed campaign entry of a model that reads several sources or repetitions: what its rows
+/// must have. `source_id` is the source that the user named, `sources` has the schema of each
+/// one, `presence` tells that each one ends with the column of [`SourceColumns::presence`], and
+/// `repetitions` is the number of rows of each sample.
+pub const READ_SOURCES: &str = "native_sources";
+
+/// What a source has for each sample, when it is not a row of numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SourceForm {
+    /// The lengths of the axes of an image or of a series. In the row of a sample, the last
+    /// axis changes first.
+    Tensor(Vec<usize>),
+    /// A table. A cell that is not a number is 0, and one metadata column for each column of
+    /// the table, with these names, has its JSON text.
+    Table(Vec<String>),
+}
 
 /// The columns of one source in a matrix that holds several.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SourceColumns {
     pub name: String,
+    /// With the presence.
     pub columns: usize,
     /// Unit and coordinates of the columns, at a fit.
-    #[serde(skip)]
     pub axis: Option<std::sync::Arc<(String, Vec<f64>)>>,
+    /// The last column is 1 for the samples that the source has, and 0 for the others, whose
+    /// cells are 0.
+    pub presence: bool,
+    pub form: Option<SourceForm>,
+}
+
+impl SourceColumns {
+    /// The columns of a source with this schema.
+    pub(crate) fn of_schema(schema: &Value, presence: bool) -> Option<Self> {
+        let name = schema["name"].as_str()?.to_owned();
+        let shape = schema["shape"].as_array()?.iter().skip(1);
+        let shape = shape.map(|length| Some(length.as_u64()? as usize));
+        let shape = shape.collect::<Option<Vec<_>>>()?;
+        let columns = shape.iter().product::<usize>();
+        let form = if nirs4all_io_core::public_dataset::is_table(schema) {
+            let names = schema["feature_names"].as_array();
+            let name = |column: usize| match names {
+                Some(names) => Some(format!("{name}:{}", names.get(column)?.as_str()?)),
+                None => Some(format!("{name}:x{column}")),
+            };
+            Some(SourceForm::Table(
+                (0..columns).map(name).collect::<Option<_>>()?,
+            ))
+        } else {
+            (shape.len() > 1).then_some(SourceForm::Tensor(shape))
+        };
+        Some(Self {
+            name,
+            columns: columns + usize::from(presence),
+            axis: None,
+            presence,
+            form,
+        })
+    }
+
+    /// The joined sources that the metadata of a campaign names. Empty for one row of numbers.
+    pub fn signed(metadata: &BTreeMap<String, Value>) -> Result<Vec<Self>> {
+        let read = metadata.get(READ_SOURCES);
+        let presence = read.is_some_and(|read| read["presence"] == true);
+        let sources = read.and_then(|read| read["sources"].as_array());
+        let columns = sources.into_iter().flatten();
+        let columns = columns.map(|schema| Self::of_schema(schema, presence));
+        let columns = columns.collect::<Option<Vec<_>>>().ok_or_else(|| {
+            DagMlError::RuntimeValidation("a signed source has no name or no columns".into())
+        })?;
+        Ok(match columns.as_slice() {
+            [one] if one.form.is_none() => Vec::new(),
+            _ => columns,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

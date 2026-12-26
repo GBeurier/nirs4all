@@ -41,6 +41,11 @@ class SklearnHost:
     The host of another library is a subclass that describes its operators in ``_describe``
     and makes an unfitted one in ``_make``, with the methods of scikit-learn. Whole numbers
     in ``y`` are classes: an operator with the two roles learns what the task gives.
+
+    A source with an image, a series or words comes to its step in this form, as an array of
+    any rank or a table of objects. An operator with the attribute ``reads_sources`` takes
+    every source: ``X`` is then a dictionary of the blocks by name, and ``source_masks`` says
+    which samples each source has when some lack one.
     """
 
     language = "python"
@@ -153,6 +158,7 @@ class SklearnHost:
         if action == "load":
             return self._keep(pickle.loads(state or b""), [], classifies)
         x = np.frombuffer(x, dtype="=f8").reshape(rows["x"])
+        x, masks = _sources(x, rows.get("sources") or [], getattr(self._find(name) if fitted is None else fitted, "reads_sources", False))
         y = None if y is None else np.frombuffer(y, dtype="=f8").reshape(rows["y"])
         y = y[:, 0] if y is not None and y.shape[1] == 1 else y
         seed, seeded = call["task"]["seed"], []
@@ -168,7 +174,7 @@ class SklearnHost:
                 known = {}
                 if getattr(fitted, "_requires_wavelengths", False) and (nm := _wavelengths(rows["axis"])) is not None:
                     known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
-                fitted.fit(x, *([] if y is None else [y]), **weight, **known)
+                fitted.fit(x, *([] if y is None else [y]), **weight, **known, **masks)
             elif action == "mask":
                 known = {column: np.asarray(cells) for column, cells in rows["metadata"].items()}
                 known = {"metadata": known} if "metadata" in inspect.signature(fitted.get_mask).parameters else {}
@@ -176,7 +182,7 @@ class SklearnHost:
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
-                block = getattr(fitted, action)(x)
+                block = getattr(fitted, action)(x, **masks)
         if action in ("split", "fit"):
             return self._keep(fitted, seeded, classifies) if action == "fit" else (json.dumps({"folds": folds, "seeded": seeded}), None)
         block = np.asarray(block.toarray() if hasattr(block, "toarray") else block, dtype="<f8")
@@ -220,6 +226,7 @@ class SklearnHost:
         bases = {base.__name__ for base in cls.__mro__}
         capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
         capabilities += ["open_params"] if "_BaseComposition" in bases else []
+        capabilities += ["open_params", "reads_sources"] if getattr(cls, "reads_sources", False) else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
@@ -261,7 +268,7 @@ class SklearnHost:
             # `cfg__depth` is a parameter of the object `cfg`, or an entry of this dictionary.
             outer, _, inner = key.partition("__")
             held = made.get_params(deep=False).get(outer) if inner else None
-            if isinstance(held, dict):
+            if isinstance(held, dict) and key not in made.get_params():
                 held = place = copy.deepcopy(held)
                 *path, last = inner.split("__")
                 for part in path:
@@ -285,6 +292,28 @@ class SklearnHost:
         if item.keys() == {"dict"} and isinstance(item["dict"], list):
             return {self._read(key): self._read(value) for key, value in item["dict"]}
         return {key: self._read(value) for key, value in item.items()}
+
+
+def _sources(x: Any, sources: list[dict[str, Any]], apart: bool) -> tuple[Any, dict[str, Any]]:
+    """The rows as their operator reads them, and the samples that each source has when some lack one."""
+    import numpy as np
+
+    blocks, masks, start = {}, {}, 0
+    for source in sources:
+        block = x[:, start : start + source["columns"]]
+        start += source["columns"]
+        if source["presence"]:
+            block, masks[source["name"]] = block[:, :-1], block[:, -1] != 0
+        if source["words"] is not None:
+            block = block.astype(object)
+            for column, cells in enumerate(source["words"]):
+                for row, cell in enumerate(cells):
+                    if cell is not None:
+                        block[row, column] = json.loads(cell)
+        blocks[source["name"]] = block if source["shape"] is None else block.reshape(len(x), *source["shape"])
+    if apart and blocks:
+        return blocks, {"source_masks": masks} if masks else {}
+    return next(iter(blocks.values()), x), {}
 
 
 def _digest(value: Any) -> str:

@@ -24,7 +24,8 @@ const CENTER: &str = "toy:lib.Center";
 /// first cell is below the mean, `lib.Root` is a square root and `lib.LowTarget` those whose target is,
 /// `lib.Noise` predicts its seed, `lib.Nearest` is a classifier with the nearest class
 /// mean, `lib.Net` is one of these two after its role, `lib.Halves` splits in two,
-/// `lib.Broken` refuses.
+/// `lib.Broken` refuses. `lib.Read` makes the sum of an image, or the number and one mark for
+/// "clay" of each row of a table. `lib.Fusion` is a line that takes its sources apart.
 struct Toy {
     language: &'static str,
     /// Version of `toy-lib`; 3 does not read an older state.
@@ -60,7 +61,12 @@ fn operator(name: &str) -> Option<Value> {
             json!({}),
         ),
         "lib.Shift" => ("augmenter", json!([]), json!({"y": "optional"})),
-        "lib.Root" => ("transformer", json!([]), json!({})),
+        "lib.Root" | "lib.Read" => ("transformer", json!([]), json!({})),
+        "lib.Fusion" => (
+            "regressor",
+            json!(["reads_sources"]),
+            json!({"y": "required"}),
+        ),
         "lib.Low" => ("sample_filter", json!([]), json!({})),
         "lib.LowTarget" => ("sample_filter", json!([]), json!({"y": "required"})),
         "lib.Line" | "lib.Noise" | "lib.Broken" => (
@@ -92,7 +98,7 @@ fn operator(name: &str) -> Option<Value> {
 fn acting<'a>(call: &HostCall<'a>) -> &'a str {
     match (call.operator, call.task.role) {
         ("lib.Net", Some("classifier")) => "lib.Nearest",
-        ("lib.Net", Some("regressor")) => "lib.Line",
+        ("lib.Net", Some("regressor")) | ("lib.Fusion", _) => "lib.Line",
         ("lib.Net", role) => panic!("{role:?}"),
         (operator, _) => operator,
     }
@@ -112,7 +118,7 @@ impl Toy {
         let mut answer = HostAnswer::default();
         let model = match acting(call) {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
-            "lib.Root" => vec![],
+            "lib.Root" | "lib.Read" => vec![],
             "lib.Low" => vec![mean(column(x, 0))],
             "lib.LowTarget" => vec![mean(call.rows.y.unwrap().values.iter().copied())],
             "lib.Center" => (0..x.cols).map(|col| mean(column(x, col))).collect(),
@@ -168,6 +174,24 @@ impl Toy {
         let (cols, values) = match (acting(call), call.action) {
             ("lib.Shift", _) => (x.cols, x.values.iter().map(|v| v + model[0]).collect()),
             ("lib.Root", _) => (x.cols, x.values.iter().map(|v| v.sqrt()).collect()),
+            ("lib.Read", _) => {
+                let [source] = call.rows.sources.as_slice() else {
+                    panic!("one source")
+                };
+                let clay = |row: usize| source.words.as_ref()?[1][row];
+                let rows = x.values.chunks(x.cols);
+                match source.shape {
+                    Some(shape) => {
+                        assert_eq!(shape, [2, 2]);
+                        (1, rows.map(|row| row.iter().sum()).collect())
+                    }
+                    None => {
+                        let clay = |row| f64::from(clay(row) == Some(r#""clay""#));
+                        let cells = |(i, row): (usize, &[f64])| [row[0], clay(i)];
+                        (2, rows.enumerate().flat_map(cells).collect())
+                    }
+                }
+            }
             ("lib.Low", _) => (1, column(x, 0).map(low).collect()),
             ("lib.LowTarget", _) => {
                 let y = call.rows.y.unwrap();
