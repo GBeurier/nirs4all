@@ -1666,6 +1666,23 @@ mod bridge;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use bridge::*;
 #[cfg(target_arch = "wasm32")]
+mod commands;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/conformal_rows.rs"]
+mod conformal_rows;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/pipeline_robustness.rs"]
+mod pipeline_robustness;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/pipeline_uncertainty.rs"]
+mod pipeline_uncertainty;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/read_run.rs"]
+mod read_run;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/results_read.rs"]
+mod results_read;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/run_options.rs"]
 mod run_options;
 #[cfg(target_arch = "wasm32")]
@@ -1674,3 +1691,42 @@ mod run_result;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/runs.rs"]
 mod runs;
+
+/// A page has no path to read or write. `commands` gives the content of a file.
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod n4a_file {
+    use super::n4a::{N4aMemoryBudget, OwnedN4a};
+
+    pub(crate) fn open_n4a_file(
+        path: &std::path::Path,
+        _: N4aMemoryBudget,
+    ) -> Result<OwnedN4a, String> {
+        Err(format!("a page cannot open {}", path.display()))
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod conformal {
+    use super::conformal_rows::{ConformalOptions, ConformalRows, PredictionCalibration};
+    use super::n4a::N4aMemoryBudget;
+    use std::path::Path;
+
+    pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
+
+    pub(crate) fn calibrate_n4a_predictions(
+        path: &Path,
+        _: &ConformalRows,
+        _: ConformalOptions,
+        _: &Path,
+        budget: N4aMemoryBudget,
+    ) -> Result<PredictionCalibration, String> {
+        load_n4a_calibration(path, budget)
+    }
+
+    pub(crate) fn load_n4a_calibration(
+        path: &Path,
+        budget: N4aMemoryBudget,
+    ) -> Result<PredictionCalibration, String> {
+        super::n4a_file::open_n4a_file(path, budget)?;
+        Err("a page does not read a calibration from a path".into())
+    }
+}

@@ -22,7 +22,7 @@ export interface NativeStackRecipe extends BrowserStackRecipe {
   bases: (BrowserStackRecipe['bases'][number] & { role: 'regressor' })[];
 }
 export interface NativeStackRequest { stack: NativeStackRecipe; pipeline?: never; steps?: never; candidates?: never; }
-export interface NativePipelineOptions { cli?: string; methodsLibrary?: string; sourceId?: string; runId?: string; io?: unknown; }
+export interface NativePipelineOptions { cli?: string; methodsLibrary?: string; sourceId?: string; runId?: string; io?: unknown; methods?: unknown; }
 /** Without `method`, an affine pipeline is explained by its coefficients and another one by random orders of its columns. */
 export interface ExplainOptions {
   method?: 'auto' | 'linear' | 'permutation' | 'kernel' | 'exact';
@@ -34,11 +34,19 @@ export interface ExplainOptions {
   /** A target or a class, by its index or its name. */
   output?: number | string; feature_names?: string[];
 }
-/** Node CPU host. Portable JSON contains native N4ME states; no .n4a claim. */
+/** Node CPU host. The JSON record and the `.n4a` file contain the fitted states. */
 export class NativePipeline {
   /** Presentation views: JSON.stringify works, and an integer above 2^53 is rounded. `toNativeJSON()` has the exact text. */
   readonly config: Record<string, unknown>;
   readonly outcome: Record<string, unknown>;
+  /** The warnings, the notices, the seeds and the searches of the run. */
+  readonly run: {
+    warnings: string[]; notices: string[];
+    /** The library and the version that ran each step of a language. */
+    operators?: Record<string, { operator: string; library: string; version: string; program?: string }>;
+    [name: string]: unknown;
+  } | undefined;
+  readonly options: NativePipelineOptions;
   toNativeJSON(): string;
   /** `metadata` gives the text columns that a branch by metadata reads. */
   predict(X: ArrayLike<number>[], options?: NativePipelineOptions & {sampleIds?: string[]; metadata?: Record<string, string[]>}): Promise<unknown>;
@@ -46,6 +54,7 @@ export class NativePipeline {
   predict(dataset: object, options?: NativePipelineOptions): Promise<unknown>;
   /** SHAP values of the predictions, from Methods. The rows are given as for `predict`. */
   explain(X: ArrayLike<number>[] | object, options?: NativePipelineOptions & {sampleIds?: string[]; metadata?: Record<string, string[]>; explain?: ExplainOptions}): Promise<Record<string, unknown>>;
+  /** The `.n4a` file, which every language reads, for a recipe in the DAG-ML DSL, or the JSON record under another suffix. */
   export(path: string): Promise<string>;
   retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;

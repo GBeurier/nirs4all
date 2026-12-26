@@ -34,11 +34,27 @@ pub struct ConformalRows {
     pub groups: BTreeMap<String, Vec<Value>>,
 }
 
+fn usual_coverages() -> Vec<f64> {
+    vec![0.9]
+}
+
+fn usual_targets() -> ConformalMultiTargetPolicy {
+    ConformalMultiTargetPolicy::Marginal
+}
+
+fn usual_small_sample() -> ConformalSmallSamplePolicy {
+    ConformalSmallSamplePolicy::Error
+}
+
+/// The options that a request leaves out have the values of the functions of Python.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConformalOptions {
+    #[serde(default = "usual_coverages")]
     pub coverages: Vec<f64>,
+    #[serde(default = "usual_targets")]
     pub multi_target_policy: ConformalMultiTargetPolicy,
+    #[serde(default = "usual_small_sample")]
     pub small_sample_policy: ConformalSmallSamplePolicy,
     /// Name of the independent unit, for example `plot`. The sample by default.
     pub unit: Option<String>,

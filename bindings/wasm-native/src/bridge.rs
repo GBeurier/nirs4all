@@ -24,7 +24,7 @@ pub(crate) mod host;
 #[path = "../../rust/nirs4all/src/matrix_replay.rs"]
 mod matrix_replay;
 #[path = "../../rust/nirs4all/src/n4a_owner_native.rs"]
-mod n4a_owner_native;
+pub(crate) mod n4a_owner_native;
 pub(crate) mod native_methods_replay {
     pub(crate) use super::matrix_replay::*;
     /// The host passes a Methods module that is already loaded, so there is no
@@ -34,6 +34,9 @@ pub(crate) mod native_methods_replay {
         _expected_sha256: &str,
     ) -> dag_ml_core::artifact_facets::FacetResult<super::methods::MethodsRuntime> {
         super::facets::configure_facet_methods_runtime(path)
+    }
+    pub(crate) fn configure_methods_runtime_for_source(_: &std::path::Path) -> Result<(), String> {
+        Ok(())
     }
 }
 #[path = "../../rust/nirs4all/src/methods/controllers/pls.rs"]
@@ -180,7 +183,7 @@ pub fn browser_methods_json(
 ) -> std::result::Result<String, JsError> {
     with_host(host, || execute(op, request, source, run))
 }
-fn with_host<T, E: fmt::Display>(
+pub(crate) fn with_host<T, E: fmt::Display>(
     host: Function,
     action: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, JsError> {
@@ -570,6 +573,34 @@ pub(crate) mod n4m_roles {
     pub(crate) fn name_former_defaults(token: Value, state: &[u8]) -> Transport<Value> {
         let state = Uint8Array::from(state).into();
         decode(call("formerDefaults", &[token.to_string().into(), state])?)
+    }
+
+    /// Method id and parameters of one recipe token.
+    pub(crate) fn recipe_step(_: &Context, token: &Value) -> Transport<(String, roles::Params)> {
+        let class = token.as_str().or_else(|| token["class"].as_str());
+        let id = class.and_then(|class| class.strip_prefix("n4m:"));
+        let id = id.ok_or_else(|| format!("'{token}' is not an n4m:<method id> token"))?;
+        let values = match token.get("params") {
+            None | Some(Value::Null) => BTreeMap::new(),
+            Some(values) => serde_json::from_value(values.clone())
+                .map_err(|_| format!("{id}: params must be a mapping, got {values}"))?,
+        };
+        let method = roles::method_info(id)?;
+        method.resolve(&values).map_err(|e| e.to_string())?;
+        Ok((id.into(), roles::Params(values)))
+    }
+
+    pub(crate) fn uses_axis(method: &crate::methods::N4mManifestMethod) -> bool {
+        method.uses("axis")
+    }
+
+    pub(crate) fn scalars(result: &roles::MethodResult) -> Transport<Vec<(String, f64)>> {
+        let read: Vec<(String, Option<f64>)> =
+            decode(call("scalars", std::slice::from_ref(&result.0))?)?;
+        let read = read.into_iter();
+        Ok(read
+            .map(|(name, value)| (name, value.unwrap_or(f64::NAN)))
+            .collect())
     }
 
     pub struct N4mRolePipeline;

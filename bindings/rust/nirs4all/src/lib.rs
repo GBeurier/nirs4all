@@ -78,6 +78,7 @@ pub use procedure_charts::{
 };
 mod portable_session;
 mod publication;
+pub mod read_run;
 pub mod result_projection;
 pub mod results;
 mod results_read;

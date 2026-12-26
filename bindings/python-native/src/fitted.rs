@@ -2,9 +2,7 @@
 //! their predictions.
 use super::*;
 use dag_ml_core::StateBytes;
-use nirs4all::n4a_owner_native::{
-    host_model, predict_model, retrain_model, ModelFile, ModelSource,
-};
+use nirs4all::n4a_owner_native::{host_model, predict_rows, retrain_model, ModelFile, ModelSource};
 use pyo3::pybacked::PyBackedBytes;
 
 fn refused(detail: impl std::fmt::Display) -> PyErr {
@@ -70,21 +68,22 @@ fn retrain_model_archive<'py>(
     Ok((bytes, made.warnings))
 }
 
-/// Predict the rows of `record` with the model of an archive, as `predict_pipeline_json`.
+/// Predict `rows`, a `dataset` or a matrix `x`, with the model of an archive, as `predict_pipeline_json`.
 #[pyfunction]
-#[pyo3(signature = (archive, record, library, run_id, hosts = Vec::new()))]
+#[pyo3(signature = (archive, rows, library, run_id, hosts = Vec::new()))]
 fn predict_model_json(
     py: Python<'_>,
     archive: &[u8],
-    record: &str,
+    rows: &str,
     library: &str,
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     let archive = open_caller_bytes(archive, memory_budget(None)).map_err(core_error)?;
+    let rows = serde_json::from_str(rows).map_err(refused)?;
     host::attempt(py, hosts, || {
-        let answer = predict_model(&archive, record.as_bytes(), library.as_ref(), run_id);
-        answer.map_err(|error| error.to_string())?.answer_json()
+        let answer = predict_rows(&archive, &rows, library.as_ref(), run_id);
+        answer.map_err(|error| error.to_string())
     })?
     .map(|answer| answer.to_string())
     .map_err(refused)

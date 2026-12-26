@@ -119,9 +119,13 @@ export declare class BrowserNativePipeline {
   /** `sources` holds the schema of each source, when the pipeline reads several. */
   readonly config: { source_id: string; sources?: Record<string, unknown>[] } & ({ pipeline: BrowserNativeRecipe } | { stack: BrowserStackRecipe });
   readonly outcome: Record<string, unknown>;
+  /** The warnings, the notices, the seeds and the searches of the run. */
+  readonly run: { warnings: string[]; notices: string[]; [name: string]: unknown } | undefined;
   /** The record of the run, with its scores. */
   toNativeJSON(): string;
   export(): string;
+  /** The bytes of the `.n4a` file, which every language reads, for a recipe in the DAG-ML DSL. */
+  toBytes(): Promise<Uint8Array>;
   predict(value: BrowserNativeDatasetRecord, options?: BrowserRuntimeOptions): Promise<Record<string, unknown>>;
   retrain(value: BrowserNativeDatasetRecord, options?: BrowserRuntimeOptions): Promise<BrowserNativePipeline>;
   compare(query?: { variantId?: string; partition?: string }): import('./result-view.d.ts').NativeResultReport[];

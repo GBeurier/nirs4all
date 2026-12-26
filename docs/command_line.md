@@ -62,5 +62,15 @@ nirs4all workspace-best --workspace results --metric rmse --partition test --sco
 charts. `workflow-run`, `workflow-predict`, `tuning-run`, `conformal-calibrate`,
 `conformal-predict`, `robustness`, `pipeline-explain` and `transfer-choice` compute with the Methods library that
 `--methods-library` names. `pipeline-trained-on` reads `model` and `dataset` from its input, and
-answers whether this dataset trained the model. `n4a-inspect`, `n4a-read`, `n4a-predict` and `n4a-retrain` work on
+answers whether this dataset trained the model.
+
+`pipeline-model` gives the final model of the `row` of a `model`, which `pipeline-load` or `pipeline-run`
+wrote. `model-file --archive` says whether a `.n4a` file is of a `run`, of one `fit`, or `null` for another
+part of the ecosystem. `model-predict --archive` predicts the `dataset`, or `x` with `sample_ids` and `metadata`,
+of its input. `model-retrain` fits the `model` of its input, or of `--archive`, on `dataset` and writes the
+file `--destination`: `mode` is `full` or `transfer`, which keeps the fitted steps, and `new_model` replaces the
+last one. The request `notes` of `results-read` gives the warnings, the notices and the failed recipes of
+`model`, the answer of `pipeline-run`.
+
+`n4a-inspect`, `n4a-read`, `n4a-predict` and `n4a-retrain` work on
 [`.n4a` files](n4a_native_actions.md).
