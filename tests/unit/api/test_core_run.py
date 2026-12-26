@@ -248,17 +248,15 @@ def test_the_charts_of_a_run_with_branches_are_drawn_twice(tmp_path, name):
     plt.close(figure)
 
 
-def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():
+def test_tuning_keeps_the_metadata_of_the_rows():
     tuning = {
         "engine": "n4m", "sampler": "grid", "n_trials": 2, "metric": "rmse", "space": {"model.alpha": [0.1, 50.0]},
         "score_data": {"X": X[16:24], "y": Y[16:24], "metadata": {"site": ["a"] * 8}},
-        "winner": {"X": X[24:], "y_true": Y[24:], "score": 123.0, "model_name": "Moisture"},
     }
-    with pytest.warns(UserWarning, match="`winner` gives the score 123"):
-        result = nirs4all.run([Ridge()], {"X": X[:16], "y": Y[:16], "metadata": [{"site": "b"}] * 16}, tuning=tuning, save_artifacts=False)
-    assert isinstance(result, core_run.RunResult)
-    assert (result.best["model_name"], list(result.tuning_best_params)) == ("Moisture", ["model.alpha"])
-    assert set(result.pipeline._record["results"]["manifest"]["run"]["samples"]["metadata"]["site"]) == {"a", "b", None}
+    result = nirs4all.run([Ridge()], {"X": X[:16], "y": Y[:16], "metadata": [{"site": "b"}] * 16}, tuning=tuning, save_artifacts=False)
+    assert list(result.tuning_best_params) == ["model.alpha"]
+    samples = result.pipeline._record["results"]["manifest"]["run"]["samples"]
+    assert set(samples["metadata"]["site"]) == {"a", "b"}
 
 
 def test_the_progress_callback_follows_a_search_and_can_stop_it(tmp_path):
@@ -318,15 +316,6 @@ def test_the_group_of_an_io_specification_reaches_core():
     assert core_run.record_of(data)["dataset"]["groups"]["values"] == [f"b{row // 3}" for row in range(30)]
     with pytest.warns(UserWarning, match="KFold reads no groups"):
         nirs4all.run([KFold(3), Ridge()], data, save_artifacts=False)
-
-
-def test_the_sources_of_a_dataset_keep_the_names_of_the_user():
-    data = SpectroDataset("two")
-    data.add_samples([X[:, :4], X[:, 4:]], {"partition": "train"})
-    data.add_targets(Y)
-    assert [source["name"] for source in core_run.record_of(data)["dataset"]["sources"]] == ["source_0", "source_1"]
-    data.source_ids = ["nir", "markers"]
-    assert [source["name"] for source in core_run.record_of(data)["dataset"]["sources"]] == ["nir", "markers"]
 
 
 def test_each_metric_of_a_regression_is_in_the_rows_ranks_and_selects():

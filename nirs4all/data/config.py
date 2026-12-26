@@ -13,8 +13,10 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from nirs4all.data.dataset import SpectroDataset
-from nirs4all.data.reading import DatasetDescription, describe, is_array_input, read
+import nirs4all_io as nio
+
+from nirs4all.data.dataset import Rows, SpectroDataset, task_of
+from nirs4all.data.reading import DatasetDescription, describe, is_array_input, read, view
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
 
 
@@ -64,7 +66,7 @@ class DatasetConfigs:
         datasets = [_describe(item) for item in items]
         self.configs = [(dataset.spec, dataset.name) for dataset in datasets]
         self.max_cache_bytes: int = 2 * 1024 ** 3
-        self.cache: dict[int, SpectroDataset] = {}
+        self.cache: dict[int, Rows] = {}
 
         def chosen(name: str, value: Any, unset: Any = None) -> list[Any]:
             if isinstance(value, (list, tuple)) and len(value) != len(datasets):
@@ -93,7 +95,7 @@ class DatasetConfigs:
             **settings: The settings of the constructor, from `task_type` to `aggregate_exclude_outliers`.
         """
         described = DatasetDescription(inp, name or "array_dataset", {}) if is_array_input(inp) else describe(inp, name=name, conventions=conventions, base_dir=base_dir)
-        configs = cls(read(described.spec, described.name), **settings)
+        configs = cls(view(*read(described.spec, described.name)), **settings)
         configs._settings = [{key: described.settings.get(key) if value in (None, "auto") else value for key, value in configs._settings[0].items()}]
         return configs
 
@@ -110,45 +112,74 @@ class DatasetConfigs:
         return self.get_dataset_at(next(index for index, (own, own_name) in enumerate(self.configs) if own is config and own_name == name))
 
     def get_dataset_at(self, index: int) -> SpectroDataset:
-        """Read one dataset, with its settings."""
-        if index < 0 or index >= len(self.configs):
-            raise IndexError(f"Dataset index {index} out of range. Available datasets: 0 to {len(self.configs) - 1}.")
-        (config, name), settings = self.configs[index], self._settings[index]
-        dataset = self._load(config, name)
+        """Read one dataset, with its settings. The caller can change it."""
+        config, name, settings = self._entry(index)
+        given = config.get("_preloaded_dataset")
+        dataset: SpectroDataset = view(*self._read(config, name)) if given is None else copy.deepcopy(given)
         if settings["task_type"] not in (None, "auto"):
             dataset.set_task_type(settings["task_type"])
         if settings["signal_type"] not in (None, SignalType.AUTO):
             for source in range(dataset.n_sources):
                 dataset.set_signal_type(settings["signal_type"], src=source)
-        repetition, aggregate = settings["repetition"], settings["aggregate"]
+        repetition, aggregate = self._related(index, dataset.repetition, dataset.n_sources)
         if repetition is not None:
             dataset.set_repetition(repetition)
-            aggregate = repetition if aggregate is None else aggregate
         if aggregate is not None:
             dataset.set_aggregate(aggregate)
-            if isinstance(aggregate, str) and aggregate != "y" and dataset.repetition is None:
-                dataset.set_repetition(aggregate)
         if settings["aggregate_method"] is not None:
             dataset.set_aggregate_method(settings["aggregate_method"])
         if settings["aggregate_exclude_outliers"]:
             dataset.set_aggregate_exclude_outliers(True)
-        if isinstance(aggregate, str) and aggregate != "y" and dataset.n_sources > 1 and "_preloaded_dataset" not in config:
-            warnings.warn(
-                f"{aggregate!r} describes the rows of all {dataset.n_sources} sources of dataset {name!r}. The sources are paired by position: "
-                "row i must be the same scan of the same sample in each source. The loader cannot check this.",
-                UserWarning, stacklevel=2,
-            )
         return dataset
 
-    def _load(self, config: Any, name: str) -> SpectroDataset:
-        """Read a dataset once. The caller gets a copy, which it can change."""
-        dataset = config.get("_preloaded_dataset")
-        if dataset is None and (dataset := self.cache.get(id(config))) is None:
-            dataset = read(config, name)
-            if sum(x.nbytes for one in [*self.cache.values(), dataset] for x in one._x) <= self.max_cache_bytes:
-                self.cache[id(config)] = dataset
-        loaded: SpectroDataset = copy.deepcopy(dataset)
-        return loaded
+    def rows_at(self, index: int) -> Rows:
+        """What one dataset declares about its rows, with its settings, and the matrix of each source. Do not change the matrices."""
+        config, name, settings = self._entry(index)
+        if "_preloaded_dataset" in config:
+            return self.get_dataset_at(index).declared()
+        rows, matrices = self._read(config, name)
+        rows = dict(rows)
+        if settings["task_type"] not in (None, "auto"):
+            rows["task_type"] = task_of(settings["task_type"])
+        if settings["signal_type"] not in (None, SignalType.AUTO):
+            rows["sources"] = [{**source, "signal": settings["signal_type"].value} for source in rows["sources"]]
+        repetition, aggregate = self._related(index, rows["repetition"] or nio.specimen_column(nio.place_rows(rows)[0]), len(matrices))
+        if repetition is not None:
+            rows["repetition"] = repetition
+        if aggregate:
+            rows["aggregate"] = {"column": "y" if aggregate is True else aggregate, "method": settings["aggregate_method"], "exclude_outliers": bool(settings["aggregate_exclude_outliers"])}
+        return rows, matrices
+
+    def _entry(self, index: int) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        if index < 0 or index >= len(self.configs):
+            raise IndexError(f"Dataset index {index} out of range. Available datasets: 0 to {len(self.configs) - 1}.")
+        return *self.configs[index], self._settings[index]
+
+    def _related(self, index: int, own: str | None, sources: int) -> tuple[str | None, str | bool | None]:
+        """The repetition and the aggregate of a dataset that has the repetition `own`. Each one is also the other when the user gives only one."""
+        config, name, settings = self._entry(index)
+        repetition, aggregate = settings["repetition"], settings["aggregate"]
+        aggregate = repetition if aggregate is None else aggregate
+        if isinstance(aggregate, str) and aggregate != "y":
+            if repetition is None and own is None:
+                repetition = aggregate
+            if sources > 1 and "_preloaded_dataset" not in config:
+                warnings.warn(
+                    f"{aggregate!r} describes the rows of all {sources} sources of dataset {name!r}. The sources are paired by position: "
+                    "row i must be the same scan of the same sample in each source. The loader cannot check this.",
+                    UserWarning, stacklevel=3,
+                )
+        return repetition, aggregate
+
+    def _read(self, config: dict[str, Any], name: str) -> Rows:
+        """Read files or arrays once. Nobody changes the answer."""
+        read_before = self.cache.get(id(config))
+        if read_before is not None:
+            return read_before
+        rows, matrices = read(config, name)
+        if sum(x.nbytes for one in [*self.cache.values(), (rows, matrices)] for x in one[1]) <= self.max_cache_bytes:
+            self.cache[id(config)] = rows, matrices
+        return rows, matrices
 
     @property
     def repetitions(self) -> list[str | None]:

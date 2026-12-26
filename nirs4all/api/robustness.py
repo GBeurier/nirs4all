@@ -88,8 +88,7 @@ def robustness(
             rows.take_bands_of(run)
     unchanged = [ask(rows, rows.X) for rows in cohorts]
     for rows, result in zip(cohorts, unchanged, strict=True):
-        if result.y_proba is None and result.class_names is None:
-            rows.read_numbers()
+        rows.learn_task(result)
     records = [rows.record() for rows in cohorts]
     if cohort is not None:
         _default_unit(cast(dict[str, Any], options), cohorts[1])

@@ -253,7 +253,7 @@ Without `header_unit`, the unit is unknown: `dataset.header_unit(0)` is `None`. 
 
 The training data sets the bands. The validation and test files, and the new data of a trained model
 in `predict`, `explain`, `calibrate`, `robustness`, `retrain(mode="transfer")` and the `score_data`
-and `winner` of a search, follow one rule. It holds in every language, and for each source:
+of a search, follow one rule. It holds in every language, and for each source:
 
 | Column names of the new rows | Result |
 |--------------------------------|--------|

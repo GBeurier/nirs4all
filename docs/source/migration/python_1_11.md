@@ -105,7 +105,7 @@ of the whole recipe.
 | `MetaModel(finetune_space=...)` | `[..., {"merge": "predictions"}, {"model": Ridge(), "alpha": {"_or_": [0.1, 1, 10]}}]`. A search by trials (`finetune_params`) of a stack is refused |
 | `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
 | `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
-| `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` and `"winner": {"X": ..., "y_true": ...}` in `tuning` |
+| `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` in `tuning`. The rows that score the final model are the test rows of the dataset: `(X, y, {"train": rows, "test": rows})` |
 | `TuningCalibration`, `TuningConformalScoreCalibration`, the metric `conformal_mean_width` | Search with an ordinary metric, then `nirs4all.calibrate`. A search on the width of the intervals has no replacement |
 | `MultimodalTuningStopped` | `nirs4all.api.core_tuning.SearchStopped` |
 | `backend` in `MultimodalRegressor` and `MultimodalClassifier` | Remove it. The model that you give decides the library |

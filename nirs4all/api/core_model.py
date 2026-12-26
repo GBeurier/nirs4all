@@ -10,15 +10,15 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, load_model, training_columns, transfer
-from nirs4all_io import MultimodalDataset
+from nirs4all_core import FittedModel, NativePipeline, RunResult, load_model, transfer
+from nirs4all_io import MultimodalDataset, dataset_item, metadata_cells, metadata_column
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.data.inputs import read_dataset
+from nirs4all.data.inputs import rows_of
 from nirs4all.hosts import PythonHost
 
-from .core_run import materialized, methods_library, read_cells, record_of, source_bands, take_columns
+from .core_run import bands_in, in_text, methods_library, record_of
 from .results import PredictResult
 
 
@@ -48,10 +48,9 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
 def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     _refuse(options)
-    data = _read(data)
-    if isinstance(data, (MultimodalDataset, SpectroDataset)) or isinstance(data, Mapping) and "schema" in data:
+    if not _is_matrix(data):
         # The sources go to the steps that read them, by their names, and their columns by their bands.
-        record = dict(data) if isinstance(data, Mapping) else record_of(data)
+        record = dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)
         names = {"sample_ids": record["dataset"]["sample_ids"]}
         answer = model.predict(dataset=record)
     else:
@@ -74,14 +73,12 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     )
 
 
-def _read(data: Any) -> Any:
-    """The dataset that `data` names. Arrays, with or without the names of their rows, stay as they are."""
-    if isinstance(data, Mapping):  # A list of matrices is one matrix for each source.
+def _is_matrix(data: Any) -> bool:
+    """Whether the data is a matrix, with or without the names and the metadata of its rows. A list of matrices is one matrix for each source."""
+    if isinstance(data, Mapping):
         several = isinstance(data.get("X"), list) and any(np.ndim(source) > 1 for source in data["X"])
-        rows = "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"} and not several
-        return data if rows or "schema" in data else read_dataset(data)
-    arrays = isinstance(data, np.ndarray) or isinstance(data, tuple) and data and isinstance(data[0], np.ndarray)
-    return data if arrays or isinstance(data, MultimodalDataset) else read_dataset(data)
+        return "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"} and not several
+    return isinstance(data, np.ndarray) or isinstance(data, tuple) and bool(data) and isinstance(data[0], np.ndarray)
 
 
 def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
@@ -94,7 +91,7 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
         data = data[0]
     rows = np.asarray(data, dtype=float)
     if "metadata" in names:
-        names["metadata"] = {name: read_cells(cells) for name, cells in dict(names["metadata"]).items()}
+        names["metadata"] = {name: metadata_column(metadata_cells(cells)) for name, cells in dict(names["metadata"]).items()}
     return rows[None, :] if rows.ndim == 1 else rows, names
 
 
@@ -111,19 +108,11 @@ def rows_to_explain(model: NativePipeline | FittedModel, data: Any) -> tuple[np.
     The columns are those of the training, in its order, also for the figures and for the other engines.
     """
     if isinstance(data, (str, Path, SpectroDataset, DatasetConfigs)) or isinstance(data, Mapping) and "X" not in data:
-        dataset = read_dataset(data)
-        record = record_of(dataset)
-        described = source_bands(dataset)
-        kept = training_columns(described, model) if isinstance(model, NativePipeline) else [np.arange(source["shape"][1]) for source in described]
-        for source, bands, columns in zip(record["dataset"]["sources"], described, kept, strict=True):
-            values = np.asarray(source["array"]["values"], dtype=float)[:, columns]
-            taken = take_columns(bands, columns)
-            source |= {key: taken[key] for key in ("feature_names", "axis_units", "axis_coordinates")}
-            source["array"] = {**source["array"], "shape": list(values.shape), "values": values.tolist()}
-        rows = np.asarray(record["dataset"]["sources"][0]["array"]["values"], dtype=float)
-        headers = [str(header) for header in dataset.headers(0) or []]
-        headers = [headers[column] for column in kept[0]] if len(headers) == described[0]["shape"][1] else []
-        return rows, {"dataset": record, **({"feature_names": headers} if len(headers) == rows.shape[1] else {})}
+        rows = rows_of(data)
+        declared, matrices = bands_in(rows, model) if isinstance(model, NativePipeline) else rows
+        record = dataset_item(declared, matrices, targets_read=isinstance(data, SpectroDataset))["dataset"]
+        headers = declared["sources"][0]["headers"]
+        return record["dataset"]["sources"][0]["array"]["values"], {"dataset": in_text(record), **({"feature_names": headers} if headers else {})}
     return _rows(data)
 
 

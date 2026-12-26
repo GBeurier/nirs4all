@@ -1,7 +1,7 @@
 """The rows of a dataset in NumPy: spectra by source, targets, metadata, partitions and folds.
 
 A `SpectroDataset` holds what a dataset record of `nirs4all_io` holds, and nothing that a run computes. A run gives it
-to Core as that record (see `nirs4all.api.core_run.record_of`). The rules that every language needs, as the numbers of
+to Core as that record (see `SpectroDataset.declared`). The rules that every language needs, as the numbers of
 the classes or the unit of the bands, are those of `nirs4all_io`.
 """
 
@@ -22,10 +22,28 @@ from nirs4all.data.signal_type import SignalType, SignalTypeInput, detect_signal
 logger = get_logger(__name__)
 
 Selector = Mapping[str, Any]
+#: What a user declared about the rows of a dataset, as `nirs4all_io.dataset_item` reads it, and the matrix of each source.
+Rows = tuple[dict[str, Any], list[np.ndarray]]
 # The names of a unit that a user can write.
 _UNITS = {"cm-1": "cm-1", "cm1": "cm-1", "cm^-1": "cm-1", "cm⁻¹": "cm-1", "wavenumber": "cm-1", "nm": "nm", "nanometer": "nm", "wavelength": "nm",
           "none": "none", "": "none", "text": "text", "index": "index"}
 _TASKS = {"regression": TaskType.REGRESSION, "binary": TaskType.BINARY_CLASSIFICATION, "multiclass": TaskType.MULTICLASS_CLASSIFICATION}
+
+
+def matrices_of(data: Any) -> list[np.ndarray]:
+    """The matrix of each source, from one matrix or from a list with one for each source."""
+    blocks = [np.asarray(block, dtype=float) for block in (data if isinstance(data, (list, tuple)) else [data])]
+    if not blocks or any(block.ndim != 2 for block in blocks):
+        raise ValueError(f"The samples are a matrix of rows and columns for each source, and not arrays of shape {[block.shape for block in blocks]}")
+    return blocks
+
+
+def task_of(task_type: str | TaskType) -> str:
+    """The name of a declared task for IO: "regression", "binary", "multiclass", or "classification" when the targets say how many classes."""
+    name = TASK_NAMES.get(str(getattr(task_type, "value", task_type)).lower())
+    if name is None:
+        raise ValueError(f"Unknown task_type {task_type!r}. Valid values: {', '.join(sorted(TASK_NAMES))}")
+    return next((short for short, task in _TASKS.items() if name == task), "classification")
 
 
 class SpectroDataset:
@@ -82,9 +100,7 @@ class SpectroDataset:
             headers: The names or the positions of the columns, or a list with those of each source.
             header_unit: The unit of the headers, "nm" or "cm-1", or one for each source. Without it, the unit is unknown.
         """
-        blocks = [np.asarray(block, dtype=float) for block in (data if isinstance(data, (list, tuple)) else [data])]
-        if not blocks or any(block.ndim != 2 for block in blocks):
-            raise ValueError(f"The samples are a matrix of rows and columns for each source, and not arrays of shape {[block.shape for block in blocks]}")
+        blocks = matrices_of(data)
         count = len(blocks[0])
         if any(len(block) != count for block in blocks):
             raise ValueError(f"All feature sources must have the same sample count, got {[len(block) for block in blocks]}")
@@ -362,8 +378,7 @@ class SpectroDataset:
 
     def _read_targets(self, table: np.ndarray, task: TaskType | None) -> None:
         trained = np.flatnonzero((self._rows["partition"] == "train").to_numpy() & ~self._copies())
-        name = next((name for name, one in _TASKS.items() if one == task), None)
-        values, found, warning = nio.read_targets(table, trained=trained[trained < len(table)], task=name, refuse_missing=self._refuse_missing)
+        values, found, warning = nio.read_targets(table, trained=trained[trained < len(table)], task=task and task_of(task), refuse_missing=self._refuse_missing)
         if warning:
             warnings.warn(warning, UserWarning, stacklevel=4)
         self._raw, self._y, self._detected = table, values, _TASKS[found]
@@ -399,12 +414,8 @@ class SpectroDataset:
 
     def set_task_type(self, task_type: str | TaskType, forced: bool = True) -> None:
         """Declare what the targets are: "regression", "binary", "multiclass" or "classification". Without `forced`, new targets decide again."""
-        name = TASK_NAMES.get(str(getattr(task_type, "value", task_type)).lower())
-        if name is None:
-            raise ValueError(f"Unknown task_type {task_type!r}. Valid values: {', '.join(sorted(TASK_NAMES))}")
-        if name == "_any_classification":
-            name = self._detected if self._detected is not None and self._detected.is_classification else TaskType.MULTICLASS_CLASSIFICATION
-        task = TaskType(name)
+        any_classes = self._detected if self._detected is not None and self._detected.is_classification else TaskType.MULTICLASS_CLASSIFICATION
+        task = _TASKS.get(task_of(task_type), any_classes)
         if self._raw is not None:
             self._read_targets(self._raw, task)
         self._detected, self._task = task, task if forced else None
@@ -575,11 +586,11 @@ class SpectroDataset:
     @property
     def specimen_column(self) -> str | None:
         """The declared `sample_id` column when it names specimens, which can have several scans, and not rows."""
-        column = self.sample_name_column
-        if column is None or column == self._identity.get("observation_id"):
+        if (column := self.sample_name_column) is None:
             return None
-        rows = pd.DataFrame({"part": self._rows["partition"], "name": self._metadata[column]}).iloc[: len(self._metadata)]
-        return column if "observation_id" in self._identity or rows.duplicated().any() else None
+        cells = nio.metadata_columns({column: self._metadata[column]})
+        specimen: str | None = nio.specimen_column({"identity": self._identity, "partitions": self._rows["partition"].tolist(), "metadata": cells})
+        return specimen
 
     @property
     def repetition(self) -> str | None:
@@ -624,6 +635,22 @@ class SpectroDataset:
         if value and threshold != 0.95:
             raise ValueError(f"The threshold {threshold} is not supported: the scores per sample always use 0.95")
         self.aggregate_exclude_outliers = value
+
+    # What a run reads
+
+    def declared(self) -> Rows:
+        """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source."""
+        names = self.source_ids if len(self.source_ids) == len(self._x) else [None] * len(self._x)
+        return {
+            "name": self.name,
+            "sources": [nio.source_rows(x, name=name, headers=headers, unit=unit) for x, name, headers, unit in zip(self._x, names, self._headers, self._units, strict=True)],
+            "partitions": self._rows["partition"].tolist(), "sample_ids": nio.metadata_cells(self._rows["sample"].tolist()), "copies": self.copied_rows.tolist(),
+            "targets": [] if self._raw is None else nio.target_columns(self._raw), "metadata": nio.metadata_columns(self._metadata),
+            "folds": [[nio.metadata_cells(list(part)) for part in fold] for fold in self.folds],
+            "task_type": self._task and task_of(self._task), "refuse_missing": self._refuse_missing, "identity": self._identity, "groups": self.groups_column,
+            "independent_unit_ids": self.independent_unit_ids, "repetition": self._repetition,
+            "aggregate": self.aggregate and {"column": self.aggregate, "method": self.aggregate_method, "exclude_outliers": bool(self.aggregate_exclude_outliers)},
+        }, self._x
 
     # Rows that go together
 

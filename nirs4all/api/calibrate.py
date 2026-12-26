@@ -83,7 +83,7 @@ def calibrate(
     if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "biuf":
         raise ValueError("prediction intervals need a regression. For the sets of classes of a classifier, give its probabilities and "
                          "`classes` to nirs4all.calibrate_predictions")
-    rows.read_numbers()
+    rows.learn_task(points)
     unit = unit if unit is not None else rows.unit
     return _calibrated(
         core.calibrate_predictions, rows.y, points.y_pred, rows.sample_ids, coverages=coverages, multi_target_policy=multi_target_policy,

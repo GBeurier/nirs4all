@@ -21,18 +21,18 @@ WHOLE = np.round(PROTEIN).astype(int)
 ROWS = {"train": slice(0, 30), "val": slice(30, 45), "test": slice(45, 60)}
 
 
-def _tune(targets: np.ndarray, model: Any, path: str, grid: list[float], metric: str, direction: str, score: float, workspace: Path) -> Any:
-    def cohort(partition: str) -> dict[str, Any]:
+def _tune(targets: np.ndarray, model: Any, path: str, grid: list[float], metric: str, direction: str, workspace: Path) -> Any:
+    def cohort(*parts: str) -> SpectroDataset:
         dataset = SpectroDataset("cohort")
-        for part, rows in ROWS.items():
-            dataset.add_samples(X[rows], {"partition": part})
-            dataset.add_targets(targets[rows])
-        return {"dataset": dataset, "selector": {"partition": partition}}
+        for part in parts:
+            dataset.add_samples(X[ROWS[part]], {"partition": part})
+            dataset.add_targets(targets[ROWS[part]])
+        return dataset
 
     return nirs4all.run(
-        [StandardScaler(), {"model": model}], cohort("train"), workspace_path=workspace, verbose=0,
+        [StandardScaler(), {"model": model}], cohort("train", "test"), workspace_path=workspace, verbose=0,
         tuning={"engine": "optuna", "sampler": "grid", "n_trials": len(grid), "space": {path: grid}, "metric": metric, "direction": direction,
-                "score_data": cohort("val"), "winner": {**cohort("test"), "score": score}},
+                "score_data": {"dataset": cohort(*ROWS), "selector": {"partition": "val"}}},
     )
 
 
@@ -47,7 +47,7 @@ def test_regression_is_tuned_on_the_measured_values(given: np.ndarray, measured:
         return float(np.sqrt(np.mean((models[alpha].predict(X[rows]) - measured[rows]) ** 2)))
 
     best = min(grid, key=lambda alpha: rmse(alpha, "val"))
-    result = _tune(given, Ridge(), "model.alpha", grid, "rmse", "minimize", rmse(best, "test"), tmp_path)
+    result = _tune(given, Ridge(), "model.alpha", grid, "rmse", "minimize", tmp_path)
 
     assert result.tuning_best_params == {"model.alpha": best}
     for trial in result.searches[0]["trials"]:
@@ -71,17 +71,18 @@ def test_arrays_with_numbers_as_text_are_tuned_on_the_numbers(mapping: bool, dty
     result = nirs4all.run(
         [StandardScaler(), Ridge()], pair[0], workspace_path=tmp_path, verbose=0,
         tuning={"engine": "optuna", "sampler": "grid", "n_trials": 3, "space": {"model.alpha": grid}, "metric": "rmse", "direction": "minimize",
-                "score_data": pair[1], "winner": {"X": X[test], "y_true": text[test], "score": expected[best][1]}},
+                "score_data": pair[1]},
     )
     assert result.tuning_best_params == {"model.alpha": best}
     assert {trial["params"]["model.alpha"]: trial["score"] for trial in result.searches[0]["trials"]} == pytest.approx({alpha: scores[0] for alpha, scores in expected.items()}, rel=1e-5)
-    assert result.best_score == pytest.approx(expected[best][1], rel=1e-5)
+    predicted = np.ravel(nirs4all.predict(result, X[test]).y_pred)
+    assert np.sqrt(np.mean((predicted - PROTEIN[test]) ** 2)) == pytest.approx(expected[best][1], rel=1e-5)
 
 
 def test_classifier_keeps_its_classes(tmp_path: Path) -> None:
     classes = np.where(PROTEIN > 30, 9, 5)
     model = make_pipeline(StandardScaler(), LogisticRegression()).fit(X[ROWS["train"]], classes[ROWS["train"]])
     accuracy = {part: float(np.mean(model.predict(X[rows]) == classes[rows])) for part, rows in ROWS.items()}
-    result = _tune(classes, LogisticRegression(), "model.C", [1.0], "accuracy", "maximize", accuracy["test"], tmp_path)
+    result = _tune(classes, LogisticRegression(), "model.C", [1.0], "accuracy", "maximize", tmp_path)
     assert result.tuning_best_value == pytest.approx(accuracy["val"])
     assert result.best_score == pytest.approx(accuracy["test"])

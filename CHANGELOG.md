@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### One way for a dataset
+
+- nirs4all-io reads every form of a dataset and writes its record for Core, with the rules on names,
+  targets, groups, folds and copies. `predict`, `explain`, `calibrate`, `robustness` and the search use the same way.
+- `winner` of `tuning` is gone. Give the rows that score the final model as the test rows of the dataset:
+  `(X, y, {"train": rows, "test": rows})`. `tuning` with `score_data` accepts any form of dataset for the training.
+- The numbers of a metadata column stay whole when another partition does not have this column: the name of
+  a sample is `7`, as it is when each partition has the column. It was `7.0`.
+- `sample_indices` count the rows that you gave, also when a partition with your own name stands before the others.
+
 ### Metrics and forms of 1.10
 
 - Each row of a result has every metric of 1.10, and `top`, `report`, the charts and the new option

@@ -29,10 +29,10 @@ recipe that Core does not run raises `UnsupportedRecipe`, and nothing else tries
 
 | Module | Content |
 | --- | --- |
-| `nirs4all/api/` | `run`, `predict`, `explain`, `retrain`, `session`, `calibrate` and `robustness`. `core_run.py` writes the recipe and the dataset for Core. |
+| `nirs4all/api/` | `run`, `predict`, `explain`, `retrain`, `session`, `calibrate` and `robustness`. `core_run.py` writes the recipe for Core. |
 | `nirs4all/hosts/` | One host for each library. A host fits, transforms, predicts and saves one operator when Core asks. |
 | `nirs4all/operators/` | Models, transforms, filters and splitters that only Python has. |
-| `nirs4all/data/` | `SpectroDataset` and `DatasetConfigs`. Reading goes through nirs4all-io. |
+| `nirs4all/data/` | `inputs.py` says what the user gave, and nirs4all-io reads it and writes the record for Core. `SpectroDataset` is a view that a user can fill and read, and `DatasetConfigs` holds the settings. |
 | `nirs4all/visualization/` | `chart`, which shows the charts of Core with matplotlib, and the figures of explanations and transfer. |
 | `nirs4all/workspace/` | The Python functions over the workspaces of Core. |
 | `nirs4all/sklearn/` | A trained model as a scikit-learn estimator. |

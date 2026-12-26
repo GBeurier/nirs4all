@@ -745,7 +745,6 @@ def _explicit_tuning(pipeline: list[Any], data: tuple[Any, ...], x: np.ndarray, 
         tuning={
             "engine": "n4m", "sampler": "random", "seed": 1, "n_trials": 6, "metric": "rmse", "direction": "minimize",
             "space": {"model.alpha": [0.01, 1.0, 100.0]}, "score_data": {"X": x[14:20], "y": y[14:20], "sample_ids": _names("score", 6)},
-            "winner": {"X": x[20:], "y_true": y[20:], "score": 0.0, "sample_ids": _names("new", len(x) - 20)},
         },
     )
 
@@ -758,7 +757,8 @@ def _arrays() -> tuple[np.ndarray, np.ndarray]:
 
 def test_tuning_on_explicit_arrays_scores_the_declared_cohort(tmp_path: Path) -> None:
     x, y = _arrays()
-    result = _explicit_tuning([StandardScaler(), Ridge()], (x[:14], y[:14]), x, y, tmp_path)
+    kept = np.r_[0:14, 20:26]  # The training rows, then the test rows.
+    result = _explicit_tuning([StandardScaler(), Ridge()], (x[kept], y[kept], {"train": 14}), x, y, tmp_path)
     scaler = StandardScaler().fit(x[:14])
 
     def predict(alpha: float, rows: slice) -> np.ndarray:

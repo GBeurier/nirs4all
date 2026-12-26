@@ -112,25 +112,6 @@ def test_a_wrong_configuration_is_refused_by_name(config, message):
         DatasetConfigs(config).get_dataset_at(0)
 
 
-def test_text_among_the_spectra_is_refused_unless_a_policy_reads_it(files):
-    table = pd.read_csv(files["train_x"], sep=";")
-    table.insert(0, "Sample", [f"S{row}" for row in range(24)])
-    table.to_csv(files["train_x"], sep=";", index=False)
-    with pytest.raises(ValueError, match="text among the spectra: column 'Sample', row 1: 'S0'.*'train_group'"):
-        DatasetConfigs(files).get_dataset_at(0)
-    assert DatasetConfigs({**files, "na_policy": "remove_feature"}).get_dataset_at(0).headers(0) == BANDS
-
-
-def test_the_policy_abort_refuses_a_text_among_the_targets(files):
-    table = pd.read_csv(files["train_y"], sep=";").astype(object)
-    table.loc[3, "y"] = "<LOD"
-    table.to_csv(files["train_y"], sep=";", index=False)
-    with pytest.warns(UserWarning, match="<LOD"):
-        assert np.isnan(DatasetConfigs(files, task_type="regression").get_dataset_at(0).y()[3, 0])
-    with pytest.raises(ValueError, match="<LOD"):
-        DatasetConfigs({**files, "train_y_params": {"na_policy": "abort"}}, task_type="regression").get_dataset_at(0)
-
-
 # Settings
 
 
