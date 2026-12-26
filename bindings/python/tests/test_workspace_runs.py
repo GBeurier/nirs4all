@@ -1,6 +1,10 @@
 """The runs, the recipes and the models that a workspace keeps, from Python."""
 
+import copy
+import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +53,31 @@ class WorkspaceRunsTest(unittest.TestCase):
             copy = workspace.backup(self.folder / "copy")
         files = [len(list((root_ / "objects").iterdir())) for root_ in (root, copy)]
         self.assertLess(files[1], files[0])
+
+    def test_several_processes_train_in_one_workspace_at_once(self):
+        root = self.folder / "project"
+        create_workspace(root).close()
+        program = (
+            "import json, sys\nfrom nirs4all_core import run_pipeline\n"
+            "root, number, data, recipe = sys.argv[1:]\n"
+            "for run in range(3):\n"
+            "    run_pipeline(json.loads(data), json.loads(recipe), run_id=f'run:{number}.{run}', workspace=root)\n"
+        )
+        texts = [json.dumps(data()), json.dumps(recipe("shared", 0.1))]
+        environment = os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)}
+        started = [subprocess.Popen([sys.executable, "-c", program, str(root), str(number), *texts], stderr=subprocess.PIPE, text=True, env=environment) for number in range(4)]
+        errors = [process.communicate(timeout=300)[1] for process in started]
+        self.assertEqual([process.returncode for process in started], [0] * 4, errors)
+        with open_workspace(root) as workspace:
+            runs = workspace.find_runs()
+            self.assertEqual({run["run_id"] for run in runs}, {f"run:{number}.{run}" for number in range(4) for run in range(3)})
+            self.assertEqual({run["status"] for run in runs}, {"finished"})
+            self.assertEqual(len({row["rank_score"] for row in workspace.predictions().top(20)}), 1)
+
+    def test_a_copy_of_the_results_answers_as_the_original(self):
+        predictions = RunResult(run_pipeline(data(), recipe("one", 0.1), run_id="run:one")).predictions
+        self.assertEqual(copy.deepcopy(predictions).report(), predictions.report())
+        self.assertEqual(copy.deepcopy(predictions).report(), predictions.report())
 
     def test_a_recipe_goes_from_a_run_to_another_workspace(self):
         root = self.folder / "project"

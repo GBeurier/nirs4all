@@ -71,6 +71,10 @@ class Predictions:
 
         return ResultsReader(json.dumps(self._results))
 
+    def __getstate__(self) -> dict[str, Any]:
+        """A copy makes its own reader."""
+        return {name: value for name, value in self.__dict__.items() if name != "_reader"}
+
     def _answers(self, name: str, **request: Any) -> list[Any]:
         request = {"name": name, **request}
         if self._cli is None:
