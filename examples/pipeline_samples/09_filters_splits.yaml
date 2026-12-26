@@ -36,7 +36,6 @@ pipeline:
   # Step 3: Highlight exclusions from the full training fit used for refitting.
   - chart_2d:
       include_excluded: true
-      highlight_excluded: true
 
   # Step 4: Target processing
   - y_processing:

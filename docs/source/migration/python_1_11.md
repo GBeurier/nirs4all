@@ -57,6 +57,76 @@ and compare the scores. Six points need care:
 `nirs4all.generate` and `nirs4all.synthesis` are removed, without a replacement in 1.11. To keep a generated dataset,
 write it to files with 1.10. The code stays in the tag `1.10.0` of the repository.
 
+### Reports
+
+Core computes the report table, for all languages.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `result.top(1)[0].summary()` | `result.report()`: one dictionary for each model. `pandas.DataFrame(result.report())` prints it as a table |
+| `nirs4all.visualization.reports.TabReportManager` | `result.report()`, or `Predictions.from_workspace(path).report()` |
+| `nirs4all.visualization.naming` | `names` in each row of `result.report()` |
+| `report_naming="auto"` | `report_naming="nirs"`. It gave the same names |
+| The line `DAG-ML completed: RMSECV=2.14` of a run | `DAG-ML completed: cross-validation rmse=2.14` |
+
+### Charts
+
+Core computes and draws the charts, for all languages. {doc}`/user_guide/visualization/prediction_charts` has the options.
+Import `chart` from `nirs4all.visualization`.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `analyzer.plot_top_k(k=5, rank_metric="rmse")` | `chart("top_models", result, k=5, metric="rmse")` |
+| `analyzer.plot_confusion_matrix(k=4)` | `chart("confusion_matrix", result, k=4)` |
+| `analyzer.plot_histogram(display_metric="r2")` | `chart("score_distribution", result, metric="r2")` |
+| `analyzer.plot_heatmap("model_name", "preprocessings")` | `chart("score_heatmap", result, x="model", y="steps")` |
+| `analyzer.plot_branch_heatmap(y_var="fold_id")` | `chart("score_heatmap", result, x="steps", y="fold", scope="cv")` |
+| `aggregate="sample_id"` | `by_repetition="sample_id"` |
+| `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
+| The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
+| `highlight_excluded` of `chart_2d`, `chart_3d` and `y_chart` | The step `exclusion_chart`. `include_excluded` stays |
+| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout |
+
+A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
+normalised scores. The charts are matplotlib figures only when you ask for them, or when the run has `plots_visible=True`.
+
+### Command line
+
+The commands are those of Core. They have named options and print JSON. {doc}`/reference/cli` presents them.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `config validate pipeline.yaml`, `dataset validate data.yaml` | `recipe-check --input pipeline.yaml`, `dataset-check --input data.yaml`. Only the run checks the classes and their parameters |
+| `dataset inspect`, `dataset export` | `dataset-check`. `nirs4all_io.infer("data.csv")` finds the delimiter of a file |
+| `dataset diff a.yaml b.yaml` | Compare the output of `dataset-check` for each file |
+| `config schema`, `keyword-registry` | `recipe-keywords` |
+| `workspace init trial`, `inspect`, `list-runs` | `workspace-create --workspace trial`, `workspace-inspect`, `workspace-runs` |
+| `workspace query-best --evaluation-metric rmse -n 5` | `workspace-best --metric rmse --count 5`. The rank is given for each dataset |
+| `workspace filter`, `workspace stats` | `workspace-predictions`, `workspace-statistics`. There is no filter on the scores |
+| `workspace tuning`, `conformal` or `robustness` with `list` or `show` | `workspace-records`, `workspace-record` |
+| `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness_from_workspace_prediction` |
+| `robustness-report --format html` | `RobustnessReport.load_json(path).save_html(path)`, and the other `save_` methods |
+| `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | `nirs4all.robustness_summary_schema_json()`, `tuning_summary_schema_json()`, `inspect_tuning_space()` |
+| `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load` |
+| `workflow retrain`, `workflow export` | `n4a-retrain`, or `retrain` and `export` of `nirs4all_core` |
+| `results inspect`, `compare`, `predictions` and `export` | `experiment-open`, `results-read` |
+| `tuning run`, `resume` and `generate` | `tuning-run`, with `--checkpoint-archive` to continue, and `generate` |
+| `artifacts` | Removed. The artifacts of a workspace belong to its runs |
+
+### Messages and checks
+
+{doc}`/user_guide/logging` presents the messages of a run.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `configure_logging(log_file=True, log_dir="logs")` | `configure_logging(log_file="logs/wheat.log")`. The file is kept from one run to the next |
+| `log_format="json"` | `json_output=True` |
+| `max_log_runs`, `max_log_bytes` and the other options of the files | Add a handler of `logging.handlers` to `logging.getLogger("nirs4all")` |
+| `NIRS4ALL_NO_COLOR=1` | `NO_COLOR=1` |
+| `NIRS4ALL_ASCII_ONLY`, `use_unicode`, `NIRS4ALL_LOG_LEVEL=TRACE` | Remove the first two. Use `DEBUG` for the last one |
+| `ProgressBar`, `spinner`, `LogContext` and the other tools of `nirs4all.core.logging` | Removed. Use a package such as `tqdm` for a progress bar |
+| `nirs4all.config.validate_pipeline_config`, `validate_dataset_config`, `validate_config_file` | `nirs4all recipe-check`, `nirs4all dataset-check` |
+
 ### Recipes and data that are now refused
 
 Version 1.10 ran these cases and could give a wrong result. The error of 1.11 says what is wrong.

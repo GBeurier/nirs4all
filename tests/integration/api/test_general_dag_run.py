@@ -100,10 +100,9 @@ def test_general_memory_only_request_does_not_open_workspace(monkeypatch):
 
 
 @pytest.mark.parametrize("verbose", [0, 1, 2, 3])
-@pytest.mark.parametrize("naming,label", [("nirs", "RMSECV"), ("ml", "CV_Score")])
-def test_general_logging_honors_verbosity_and_metric_naming(verbose, naming, label, capsys):
+def test_general_logging_honors_verbosity(verbose, capsys):
     X = np.random.default_rng(8).normal(size=(18, 6))
-    with nirs4all.run([KFold(3), PLSRegression(2)], (X, X[:, 0]), verbose=verbose, report_naming=naming, save_artifacts=False) as result:
+    with nirs4all.run([KFold(3), PLSRegression(2)], (X, X[:, 0]), verbose=verbose, save_artifacts=False) as result:
         assert np.isfinite(result.cv_best_score)
     output = capsys.readouterr().out
-    assert (f"DAG-ML completed: {label}=" in output) == (verbose > 0)
+    assert (f"DAG-ML completed: cross-validation rmse={result.cv_best_score}" in output) == (verbose > 0)

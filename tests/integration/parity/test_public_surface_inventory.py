@@ -25,7 +25,7 @@ def test_inventory_includes_routes_missing_from_the_case_keyword_registry() -> N
     surface = discover_public_surface()
     assert {"merge", "merge_sources", "merge_predictions"} <= set(surface["controller_routes"]["MergeController"]["keywords"])
     assert {"augment_chart", "augmentation_chart"} <= set(surface["controller_routes"]["AugmentationChartController"]["keywords"])
-    assert "fold_" in surface["controller_routes"]["FoldChartController"]["prefixes"]
+    assert "fold_" in surface["controller_routes"]["DataChartController"]["prefixes"]
 
 
 def test_surface_drift_detects_new_parser_keyword(monkeypatch) -> None:

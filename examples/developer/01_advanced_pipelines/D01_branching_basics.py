@@ -45,7 +45,7 @@ from sklearn.preprocessing import StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D01 Branching Basics Example')
@@ -302,7 +302,8 @@ PredictionAnalyzer provides methods for comparing branch performance:
 - branch_summary(): Statistics table
 - plot_branch_comparison(): Bar chart with CI
 - plot_branch_boxplot(): Score distributions
-- plot_branch_heatmap(): Branch × Fold performance
+
+A heatmap compares the branches fold by fold: chart("score_heatmap", result, x="steps", y="fold")
 """)
 
 # Create analyzer for the last run's predictions
@@ -338,11 +339,10 @@ if args.plots or args.show:
     print("Created branch boxplot")
 
     # Heatmap of branch performance across folds
-    fig_heatmap = analyzer.plot_branch_heatmap(
-        y_var='fold_id',
-        display_metric='rmse',
-        display_partition='test'
-    )
+    heatmap = chart("score_heatmap", result_in_branch, x="steps", y="fold", scope="cv", partition="test")
+    heatmap.save("charts/branch_heatmap.svg")
+    if args.show:
+        heatmap.figure()
     print("Created branch × fold heatmap")
 
 # =============================================================================

@@ -186,21 +186,19 @@ pipeline = [
 ]
 ```
 
-### Visualization with PredictionAnalyzer
+### Visualization
 
 ```python
-from nirs4all.visualization.predictions import PredictionAnalyzer
-
-analyzer = PredictionAnalyzer(result.predictions)
+from nirs4all.visualization import PredictionAnalyzer, chart
 
 # Compare top K models
-analyzer.plot_top_k(k=3, rank_metric='rmse')
+chart("top_models", result, k=3).save("top_models.svg")
 
 # Heatmap: models vs preprocessing
-analyzer.plot_heatmap(x_var="model_name", y_var="preprocessings")
+chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
 
 # Performance distribution
-analyzer.plot_candlestick(variable="model_name")
+PredictionAnalyzer(result.predictions).plot_candlestick(variable="model_name")
 ```
 
 ---
@@ -255,12 +253,7 @@ pipeline = [
 
 ```python
 # Plot confusion matrices for top 4 classifiers
-analyzer.plot_confusion_matrix(
-    k=4,
-    rank_metric='accuracy',
-    rank_partition='val',
-    display_partition='test'
-)
+chart("confusion_matrix", result, k=4, metric="accuracy", partition="test").save("confusion.svg")
 ```
 
 ---
@@ -273,21 +266,21 @@ analyzer.plot_confusion_matrix(
 
 ### What You'll Learn
 
-- All PredictionAnalyzer methods and options
-- Heatmaps, candlestick charts, histograms
-- Top-k comparison plots
-- Ranking vs display partition configuration
+- The charts of a run and their options
+- Heatmaps, candlestick charts, score distributions
+- Comparison of the best models
+- The partition that ranks and the partition that is shown
 
 ### Available Visualizations
 
-#### Top-K Comparison
+#### Best Models
 
 ```python
-# Basic top-k plot
-analyzer.plot_top_k(k=3, rank_metric='rmse')
+# The three best models by the metric of the run
+chart("top_models", result, k=3)
 
-# Rank by test partition, display R²
-analyzer.plot_top_k(k=3, rank_metric='r2', rank_partition='test')
+# The three best models by R²
+chart("top_models", result, k=3, metric="r2")
 ```
 
 #### Heatmaps
@@ -296,13 +289,13 @@ Create 2D comparisons between any two variables:
 
 ```python
 # Model vs preprocessing
-analyzer.plot_heatmap(x_var="model_name", y_var="preprocessings")
+chart("score_heatmap", result, x="model", y="steps")
 
 # Model vs dataset
-analyzer.plot_heatmap(x_var="model_name", y_var="dataset_name", display_metric="r2")
+chart("score_heatmap", result, x="model", y="dataset", metric="r2")
 
-# Model vs fold with counts
-analyzer.plot_heatmap(x_var="model_name", y_var="fold_id", show_counts=True)
+# Model vs fold
+chart("score_heatmap", result, x="model", y="fold", scope="cv")
 ```
 
 #### Candlestick Charts
@@ -314,41 +307,26 @@ analyzer.plot_candlestick(variable="model_name", display_metric='rmse')
 analyzer.plot_candlestick(variable="dataset_name", display_metric='r2')
 ```
 
-#### Histograms
+#### Score Distributions
 
 ```python
-analyzer.plot_histogram(display_metric='rmse')
-analyzer.plot_histogram(display_metric='r2')
+chart("score_distribution", result, scope="cv")
+chart("score_distribution", result, metric="r2", scope="cv")
 ```
 
-### Ranking vs Display: A Key Concept
+### Which Rows Are Ranked and Shown
 
-You can **separate ranking from display**:
-
-| Parameter | Purpose |
+| Option | Purpose |
 |-----------|---------|
-| `rank_metric` + `rank_partition` | Determines which models are "best" |
-| `display_metric` + `display_partition` | What values to show |
+| `rank_partition` | The partition that decides which models are "best": `"val"` by default |
+| `partition` | The partition to show |
+| `scope` | `"refit"`, `"cv"`, `"average"` or `"all"` |
+| `aggregate` | How a cell of a heatmap joins its scores: `"mean"`, `"median"`, `"best"` or `"worst"` |
 
 ```python
-# Rank by validation RMSE, but display test R²
-analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="preprocessings",
-    rank_metric='rmse',
-    rank_partition='val',
-    display_metric='r2',
-    display_partition='test'
-)
+# The best models on validation, drawn with their test rows
+chart("top_models", result, k=3, partition="test")
 ```
-
-### Aggregation Options
-
-| Option | Description |
-|--------|-------------|
-| `'best'` | Show best score for each cell |
-| `'mean'` | Show mean score |
-| `'median'` | Show median score |
 
 ---
 

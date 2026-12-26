@@ -466,6 +466,35 @@ libraries. These parts left it:
   the run or 0, and says so. `get_keyword_registry()` returns the words of a recipe with
   their place, status and text. Its schema and JSON functions, `validate_spec`,
   `_depends_on_` and the Run entities of `nirs4all.pipeline.run` are removed.
+- **Breaking:** Core computes the report table. `result.report()`, also on `Predictions`,
+  gives one row for each model of each dataset: the cross-validation score, the mean of the
+  folds, the test scores, every metric and the statistics of the true values of each
+  partition. `PredictionResult.summary()`, `nirs4all.visualization.reports` and
+  `nirs4all.visualization.naming` are removed, and so is `report_naming="auto"`, which was
+  `"nirs"`. The last line of a run names the metric: `cross-validation rmse=2.14`.
+- **Breaking:** Core computes and draws the charts of predictions, scores, spectra, folds and
+  targets. `nirs4all.visualization.chart(name, result, dataset, **options)` gives a chart to
+  save as SVG or PNG, with its numbers and a matplotlib figure for those who ask.
+  `PredictionAnalyzer.plot_top_k`, `plot_confusion_matrix`, `plot_histogram`, `plot_heatmap`
+  and `plot_branch_heatmap` are removed, and so are the chart classes behind them and
+  `nirs4all.visualization.chart_utils`. The steps `chart_2d`, `fold_chart` and `y_chart` keep
+  the picture of Core. Their only option is `include_excluded`; an unknown one is refused, as
+  are `highlight_excluded` and `layout`. A step gives one picture for all sources.
+- **Breaking:** `nirs4all` starts the commands of Core: `recipe-check`, `dataset-check`,
+  `workspace-runs`, `workspace-best` and the others that `nirs4all help` lists. They have named
+  options and print JSON. The groups `workspace`, `config`, `dataset`, `artifacts`, `workflow`,
+  `results` and `tuning`, and `nirs4all.cli.commands`, are removed. `--version`,
+  `--test-install` and `--test-integration` stay. The migration page has the new form of each
+  command.
+- **Breaking:** `nirs4all.config` has `CacheConfig` only. `validate_pipeline_config`,
+  `validate_dataset_config`, `validate_config_file` and `PIPELINE_SCHEMA` are removed: the
+  commands `recipe-check` and `dataset-check` of Core check the files. `jsonschema` and
+  `referencing` are no longer installed with the package.
+- **Breaking:** `nirs4all.core.logging` has `get_logger`, `configure_logging`,
+  `configure_run_logging` and `reset_logging`. `log_file` is the path of a file. The progress
+  bars, the contexts, the rotation of the files and the formats are removed; a handler of
+  Python can be added to the logger `nirs4all`, and a run now keeps it. nirs4all no longer
+  changes the class of the loggers of other packages.
 - **Breaking:** the generation of synthetic spectra is removed: `nirs4all.generate`,
   `nirs4all.synthesis`, `generate_preflight` and the variable `N4A_GENERATE_PLUGIN`. It has no
   replacement in this version.

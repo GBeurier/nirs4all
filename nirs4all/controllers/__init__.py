@@ -9,12 +9,10 @@ the operator-controller pattern.
 # Import base controller class
 from .base import BaseController
 from .charts.augmentation import AugmentationChartController
-from .charts.folds import FoldChartController
+from .charts.data import DataChartController
 
 # Import chart controllers
-from .charts.spectra import SpectraChartController
 from .charts.spectral_distribution import SpectralDistributionController
-from .charts.targets import YChartController
 
 # Import core controller infrastructure
 from .controller import OperatorController
@@ -64,9 +62,7 @@ __all__ = [
     'AutoTransferPreprocessingController',
     'BranchController',
     'CrossValidatorController',
-    'SpectraChartController',
-    'FoldChartController',
-    'YChartController',
+    'DataChartController',
     'AugmentationChartController',
     'SpectralDistributionController',
     'SklearnModelController',

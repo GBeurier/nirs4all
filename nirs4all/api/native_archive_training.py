@@ -446,8 +446,7 @@ def run_native_methods_archive(
         }
     }
     request = dag_ml.sign_training_request(prepared.request)
-    from nirs4all.core.logging import get_logger
-    from nirs4all.core.logging.config import configure_run_logging
+    from nirs4all.core.logging import configure_run_logging, get_logger
 
     configure_run_logging(verbose)
     logger = get_logger(__name__)

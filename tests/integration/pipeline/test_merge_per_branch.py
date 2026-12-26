@@ -63,7 +63,7 @@ class TestModelSelectionStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_select_all"),
             dataset
@@ -98,7 +98,7 @@ class TestModelSelectionStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_select_best"),
             dataset
@@ -129,7 +129,7 @@ class TestModelSelectionStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_select_top_k"),
             dataset
@@ -159,7 +159,7 @@ class TestModelSelectionStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_select_top_k_exceeds"),
             dataset
@@ -196,7 +196,7 @@ class TestAggregationStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_aggregate_separate"),
             dataset
@@ -228,7 +228,7 @@ class TestAggregationStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_aggregate_mean"),
             dataset
@@ -260,7 +260,7 @@ class TestAggregationStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_aggregate_weighted_mean"),
             dataset
@@ -301,7 +301,7 @@ class TestMixedStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_mixed_strategies"),
             dataset
@@ -334,7 +334,7 @@ class TestMixedStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_top_k_mean"),
             dataset
@@ -367,7 +367,7 @@ class TestModelRankingMetrics:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_rank_rmse"),
             dataset
@@ -397,7 +397,7 @@ class TestModelRankingMetrics:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_rank_mae"),
             dataset
@@ -427,7 +427,7 @@ class TestModelRankingMetrics:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_rank_r2"),
             dataset
@@ -459,7 +459,7 @@ class TestEdgeCases:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_single_model"),
             dataset
@@ -489,7 +489,7 @@ class TestEdgeCases:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_many_folds"),
             dataset
@@ -515,7 +515,7 @@ class TestEdgeCases:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False, log_file=False)
+        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
         predictions, per_dataset = runner.run(
             PipelineConfigs(pipeline, "test_legacy_syntax"),
             dataset

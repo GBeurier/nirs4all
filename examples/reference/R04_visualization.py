@@ -3,17 +3,18 @@ R04 - Prediction Analysis & Visualization Reference
 ===================================================
 
 Reference for inspecting predictions and producing result charts with the
-public ``Predictions`` object and ``PredictionAnalyzer`` API.
+public ``Predictions`` object, the ``chart`` function and ``PredictionAnalyzer``.
 
 This reference covers:
 
 * Accessing predictions from a ``RunResult`` (``result.predictions``)
-* The ``PredictionAnalyzer`` chart methods:
-  ``plot_top_k``, ``plot_heatmap``, ``plot_candlestick``, ``plot_histogram``
-* Ranking options (``rank_metric``, ``rank_partition``)
+* The charts of Core: ``top_models``, ``observed_predicted``, ``residuals``,
+  ``score_heatmap`` and ``score_distribution``
+* Their options (``metric``, ``rank_partition``, ``scope``) and their two renderers
+* The score spread of each model with ``PredictionAnalyzer.plot_candlestick``
 
 This example uses the sample files of ``sample_data/regression`` and runs
-plot-free by default (pass ``--plots`` to render figures).
+without files by default (pass ``--plots`` to save the charts).
 
 Prerequisites
 -------------
@@ -26,10 +27,10 @@ Difficulty: **
 import argparse
 
 import nirs4all
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import PredictionAnalyzer, chart
 
 parser = argparse.ArgumentParser(description="R04 Prediction Analysis & Visualization Reference")
-parser.add_argument("--plots", action="store_true", help="Render figures")
+parser.add_argument("--plots", action="store_true", help="Save the charts")
 parser.add_argument("--show", action="store_true", help="Display figures interactively")
 args = parser.parse_args()
 
@@ -72,33 +73,35 @@ print(f"\nresult.num_predictions = {result.num_predictions}")
 print(f"best model = {result.best['model_name']}  (RMSE={result.best_rmse:.4f})")
 
 # -----------------------------------------------------------------------------
-# 3. PredictionAnalyzer chart reference
+# 3. Charts of the run. Core computes the numbers of each one
+# -----------------------------------------------------------------------------
+charts = {
+    # Predicted against observed values, and residuals, of the best models on validation
+    "top_models": chart("top_models", result, k=3),
+    # The same, ranked by R2 and with the test rows only
+    "top_models_r2_test": chart("top_models", result, k=3, metric="r2", partition="test"),
+    # One cell for each model and preprocessing
+    "score_heatmap": chart("score_heatmap", result, x="model", y="steps"),
+    # The scores of all folds
+    "score_distribution": chart("score_distribution", result, scope="cv"),
+}
+for name, drawn in charts.items():
+    print(f"{name:20} {drawn.description['title']}")
+    if args.plots:
+        drawn.save(f"workspace/figures/R04_{name}.svg")  # Core draws SVG and PNG
+    if args.show:
+        drawn.figure()  # The same numbers in a matplotlib window
+
+# -----------------------------------------------------------------------------
+# 4. PredictionAnalyzer: the spread of the scores of each model
 # -----------------------------------------------------------------------------
 analyzer = PredictionAnalyzer(predictions, save=args.plots or args.show)
-
-# Top-K predicted-vs-actual, ranked by validation RMSE
-analyzer.plot_top_k(k=3, rank_metric="rmse")
-print("\nplot_top_k(k=3, rank_metric='rmse')              - top 3 models, pred vs actual")
-
-# Rank instead by R2 on the test partition
-analyzer.plot_top_k(k=3, rank_metric="r2", rank_partition="test")
-print("plot_top_k(k=3, rank_metric='r2', rank_partition='test')")
-
-# Heatmap of model vs preprocessing
-analyzer.plot_heatmap(x_var="model_name", y_var="preprocessings", rank_metric="rmse", display_metric="rmse")
-print("plot_heatmap(x_var='model_name', y_var='preprocessings')")
-
-# Candlestick: score distribution per model
-analyzer.plot_candlestick(variable="model_name", rank_metric="rmse")
-print("plot_candlestick(variable='model_name')          - score spread per model")
-
-# Histogram of scores
-analyzer.plot_histogram(rank_metric="rmse")
-print("plot_histogram(rank_metric='rmse')               - score distribution")
+analyzer.plot_candlestick(variable="model_name", display_metric="rmse")
+print("plot_candlestick(variable='model_name')")
 
 if args.show:
     import matplotlib.pyplot as plt
 
     plt.show()
 
-print("\nDone. (pass --plots to render figures, --show to display them)")
+print("\nDone. (pass --plots to save the charts, --show to display them)")

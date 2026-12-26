@@ -10,6 +10,8 @@ from typing import Any
 
 # Public name -> submodule that defines it.
 _LAZY_EXPORTS = {
+    "Chart": "nirs4all.visualization.core_charts",
+    "chart": "nirs4all.visualization.core_charts",
     "PredictionAnalyzer": "nirs4all.visualization.predictions",
     "show_figures": "nirs4all.visualization.display",
     "PipelineDiagram": "nirs4all.visualization.pipeline_diagram",

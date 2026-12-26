@@ -13,7 +13,6 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.result import _scores_to_run_result
 from nirs4all.pipeline.dagml.run_paths import _attach_repetition_prediction_context
-from nirs4all.visualization.reports import TabReportManager
 
 
 @pytest.fixture
@@ -103,22 +102,6 @@ def projected_predictions(project_predictions):
     return project_predictions()
 
 
-def test_oof_auc_reads_the_projected_vocabulary_with_an_unobserved_class():
-    # A third probability column remains part of the estimator vocabulary
-    # even when the fold contains only the first two labels.
-    row = {
-        "y_true": np.array([3, 3, 7, 7]),
-        "y_pred": np.array([3, 3, 7, 3]),
-        "y_proba": np.array([[0.8, 0.1, 0.1], [0.7, 0.2, 0.1], [0.1, 0.8, 0.1], [0.48, 0.42, 0.1]]),
-        "sample_indices": [0, 1, 2, 3],
-        "result_metadata": {"class_labels": [3, 7, 10]},
-        "val_score": 0.8,
-    }
-    pooled, fold_mean = TabReportManager._validation_report({("0", "val"): row}, "roc_auc", "multiclass_classification")
-    assert pooled == pytest.approx(1.0)
-    assert fold_mean == pytest.approx(0.8)
-
-
 def _test_row(predictions, fold_id="final"):
     (row,) = [row for row in predictions.iter_entries(fold_id=fold_id) if row["partition"] == "test"]
     return row
@@ -126,11 +109,6 @@ def _test_row(predictions, fold_id="final"):
 
 def _display_scores(predictions):
     return predictions.top(1, rank_partition="test", display_partition="test", display_metrics=["accuracy", "roc_auc"])[0]
-
-
-def _csv_scores(row):
-    _, contents = TabReportManager.generate_best_score_tab_report({"test": row})
-    return next(csv.DictReader(StringIO(contents)))
 
 
 def test_native_classification_projection_supplies_probabilities_to_public_display(projected_predictions):
@@ -141,14 +119,6 @@ def test_native_classification_projection_supplies_probabilities_to_public_displ
     displayed = _display_scores(projected_predictions)
     assert displayed["accuracy"] == pytest.approx(0.75)
     assert displayed["roc_auc"] == pytest.approx(1.0)
-
-
-def test_partition_csv_scores_auc_from_probabilities_and_accuracy_from_labels(projected_predictions):
-    row = _test_row(projected_predictions)
-    scores = _csv_scores(row)
-
-    assert float(scores["Accuracy"]) == pytest.approx(0.75)
-    assert float(scores["AUC"]) == pytest.approx(1.0)
 
 
 def test_repetition_display_aggregation_restores_noncontiguous_class_ids(projected_predictions):
@@ -209,15 +179,11 @@ def test_ensemble_projection_keeps_the_native_subset_in_dataset_order(project_pr
     assert row["metadata"]["physical_sample_id"] == ["heldout-b", "heldout-d"]
 
 
-@pytest.mark.parametrize("consumer", ["display", "csv"])
-def test_unscored_auc_is_unavailable_without_probabilities(projected_predictions, consumer):
+def test_unscored_auc_is_unavailable_without_probabilities(projected_predictions):
     row = _test_row(projected_predictions)
     row["y_proba"] = None
 
-    if consumer == "display":
-        assert _display_scores(projected_predictions).get("roc_auc") is None
-    else:
-        assert _csv_scores(row).get("AUC") in (None, "")
+    assert _display_scores(projected_predictions).get("roc_auc") is None
 
 
 def test_persisted_auc_still_displays_without_probability_arrays(projected_predictions):
@@ -226,7 +192,6 @@ def test_persisted_auc_still_displays_without_probability_arrays(projected_predi
     row["scores"]["test"]["roc_auc"] = 0.875
 
     assert _display_scores(projected_predictions)["roc_auc"] == pytest.approx(0.875)
-    assert float(_csv_scores(row)["AUC"]) == pytest.approx(0.875)
 
 
 def test_public_prediction_result_uses_real_probabilities_in_all_views(projected_predictions):

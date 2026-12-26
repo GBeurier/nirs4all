@@ -470,11 +470,10 @@ for pred in result.top(5, display_metrics=['rmse', 'r2']):
     print(f"  {pred.get('model_name')}: RMSE={pred.get('rmse'):.4f}")
 
 # Visualize results
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import chart
 
-analyzer = PredictionAnalyzer(result.predictions)
-analyzer.plot_top_k(k=10, rank_metric='rmse')
-analyzer.plot_heatmap(x_var="model_name", y_var="preprocessings", rank_metric='rmse')
+chart("top_models", result, k=10).save("top_models.svg")
+chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
 ```
 
 ## Native engine (`n4m`) — portable, cross-language finetuning

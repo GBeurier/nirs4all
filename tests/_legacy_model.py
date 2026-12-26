@@ -1079,9 +1079,8 @@ class LegacyBaseModelController(BaseModelController):
         val_score = prediction_data['val_score']
         test_score = prediction_data['test_score']
         metric = prediction_data['metric']
-        from nirs4all.core.logging.formatters import get_symbols
         from nirs4all.core.metrics import is_higher_better
-        direction = get_symbols().direction(is_higher_better(metric))
+        direction = "↑" if is_higher_better(metric) else "↓"
 
         parts = [f"{model_name} {metric} {direction}"]
         if test_score is not None:

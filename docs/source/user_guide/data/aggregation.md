@@ -22,7 +22,7 @@ Setting `repetition` automatically enables both behaviors. You only need a singl
 ```python
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
@@ -40,11 +40,8 @@ result = nirs4all.run(pipeline=[
     {"model": PLSRegression(n_components=10)}
 ], dataset=dataset, name="PLS", verbose=1)
 
-# Create analyzer with same aggregate setting
-analyzer = PredictionAnalyzer(result.predictions, default_aggregate="sample_id")
-
-# All plots now use aggregation by default
-fig = analyzer.plot_top_k(k=5)  # Automatically aggregated by sample_id
+# One point for each physical sample
+chart("top_models", result, k=5, by_repetition=True).save("top_models.svg")
 ```
 
 ## Setting Repetition
@@ -115,46 +112,27 @@ validation score is the mean of the folds, per spectrum.
 
 ## Visualization with Aggregation
 
-### Automatic Aggregation via `default_aggregate`
-
-When you set `default_aggregate` on the analyzer, all visualization methods use it automatically:
+`by_repetition` of `chart` joins the predictions of the scans of a sample, as `Predictions.top` does:
 
 ```python
-# Get aggregate setting from last run
+from nirs4all.visualization import chart
+
+chart("top_models", result, k=5)                            # One point for each spectrum
+chart("top_models", result, k=5, by_repetition=True)        # The repetition column of the dataset
+chart("top_models", result, k=5, by_repetition="batch_id")  # Another metadata column
+chart("score_heatmap", result, x="model", y="steps", by_repetition="sample_id")
+```
+
+The candlestick and branch charts of `PredictionAnalyzer` take the column as `aggregate`, or once for all of them as
+`default_aggregate`:
+
+```python
+from nirs4all.visualization import PredictionAnalyzer
+
 analyzer = PredictionAnalyzer(result.predictions, default_aggregate="sample_id")
-
-# All these plots use aggregation automatically
-fig1 = analyzer.plot_top_k(k=5)
-fig2 = analyzer.plot_histogram()
-fig3 = analyzer.plot_heatmap('model_name', 'preprocessings')
-fig4 = analyzer.plot_candlestick('model_name')
-```
-
-### Overriding the Default
-
-You can override the default for specific plots:
-
-```python
-# Use default aggregation
-fig1 = analyzer.plot_top_k(k=5)
-
-# Override: disable aggregation for this plot
-fig2 = analyzer.plot_top_k(k=5, aggregate='')
-
-# Override: use different aggregation column
-fig3 = analyzer.plot_top_k(k=5, aggregate='batch_id')
-```
-
-### Manual Aggregation per Plot
-
-Without setting a default, specify aggregation per method call:
-
-```python
-analyzer = PredictionAnalyzer(predictions)
-
-# Explicit aggregation
-fig = analyzer.plot_top_k(k=5, aggregate='sample_id')
-fig = analyzer.plot_heatmap('model_name', 'preprocessings', aggregate='sample_id')
+analyzer.plot_candlestick('model_name')
+analyzer.plot_candlestick('model_name', aggregate='')          # Without aggregation
+analyzer.plot_candlestick('model_name', aggregate='batch_id')  # Another column
 ```
 
 ## Multi-Dataset Configuration
@@ -236,11 +214,10 @@ Each soil sample has 4 spectral scans to reduce measurement noise.
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.visualization import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
-import matplotlib.pyplot as plt
 
 # Dataset config with aggregation
 dataset = DatasetConfigs(
@@ -269,13 +246,8 @@ for n in [5, 10, 15, 20]:
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, name="SoilPLS", verbose=1)
 
 # Analyze with aggregation
-analyzer = PredictionAnalyzer(result.predictions, default_aggregate="sample_id")
-
-# All visualizations use aggregated metrics
-fig1 = analyzer.plot_top_k(k=3, rank_metric='rmse')
-fig2 = analyzer.plot_heatmap('model_name', 'preprocessings')
-
-plt.show()
+chart("top_models", result, k=3, by_repetition=True).save("top_models.svg")
+chart("score_heatmap", result, x="model", y="steps", by_repetition=True).save("heatmap.svg")
 ```
 
 ## Repetition Details

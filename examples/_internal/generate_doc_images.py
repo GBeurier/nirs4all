@@ -7,7 +7,7 @@ Unavailable sections are reported after all requested sections have been attempt
 
 Generated images:
 1. In-Pipeline Charts: chart_2d, chart_3d, spectral_distribution, fold_chart, y_chart, augment_chart, exclusion_chart
-2. PredictionAnalyzer: plot_top_k, plot_confusion_matrix, plot_histogram, plot_heatmap, plot_candlestick
+2. Charts of a run: top_models, confusion_matrix, score_distribution, score_heatmap
 3. ShapAnalyzer: plot_spectral_importance, plot_beeswarm_binned, plot_waterfall_binned
 4. PipelineDiagram: pipeline structure visualization with branching
 
@@ -38,8 +38,8 @@ from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from nirs4all.visualization import chart
 from nirs4all.visualization.pipeline_diagram import PipelineDiagram, capture_dag_trace
-from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Paths
 SCRIPT_DIR = Path(__file__).parent
@@ -58,6 +58,10 @@ def save_figure(fig, name: str, dpi: int = 150):
     fig.savefig(output_path, dpi=dpi, bbox_inches='tight', facecolor='white')
     plt.close(fig)
     print(f"  ✓ Saved: {output_path.name}")
+
+def save_chart(drawn, name: str):
+    """Save the picture of Core to assets directory."""
+    print(f"  ✓ Saved: {drawn.save(ASSETS_DIR / f'{name}.png').name}")
 
 def run_pipeline(pipeline, name, workspace, dataset=None, *, save_charts=False):
     """Run the declared pipeline and retain its captured REFIT results."""
@@ -240,7 +244,7 @@ def generate_pipeline_diagram():
     save_figure(diagram.render(title=title, figsize=(12, 9)), "pipeline_diagram", dpi=200)
 
 # =============================================================================
-# SECTION 6: PredictionAnalyzer Charts
+# SECTION 6: Charts of a Run
 # =============================================================================
 def generate_prediction_analyzer_charts():
     """Generate PredictionAnalyzer chart samples."""
@@ -253,19 +257,17 @@ def generate_prediction_analyzer_charts():
         roles.SNV(),
         FirstDerivative(),
         ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
-        {"model": PLSRegression(n_components=10)},
+        *({"model": PLSRegression(n_components=n), "name": f"PLS-{n}"} for n in (2, 5, 10)),
     ]
 
     result = run_pipeline(pipeline, "PredAnalyzer", "pred_analyzer")
-    predictions = result.predictions
-    analyzer = PredictionAnalyzer(predictions)
+    save_chart(chart("top_models", result, k=2), "top_models")
+    save_chart(chart("score_distribution", result, scope="cv"), "score_distribution")
+    save_chart(chart("score_heatmap", result, x="model", y="fold", scope="cv"), "score_heatmap")
 
-    save_figure(analyzer.plot_top_k(k=3, rank_metric="rmse", rank_partition="val"), "plot_top_k")
-    save_figure(analyzer.plot_histogram(display_metric="rmse", display_partition="test"), "plot_histogram")
+    print("  (candlestick.png already exists in assets)")
 
-    print("  (heatmap.png and candlestick.png already exist in assets)")
-
-    return predictions
+    return result.predictions
 
 def generate_classification_charts():
     """Generate classification-specific charts."""
@@ -281,8 +283,7 @@ def generate_classification_charts():
 
     dataset = DatasetConfigs(str(SAMPLE_DATA / "classification"))
     result = run_pipeline(pipeline, "ClassificationCharts", "classification", dataset)
-    analyzer = PredictionAnalyzer(result.predictions)
-    save_figure(analyzer.plot_confusion_matrix(k=1, rank_partition="val"), "plot_confusion_matrix")
+    save_chart(chart("confusion_matrix", result, k=1), "confusion_matrix")
 
 # =============================================================================
 # SECTION 7: SHAP Charts

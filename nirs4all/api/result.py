@@ -1731,6 +1731,7 @@ class RunResult:
 
     Key Operations:
         top(n): Get top N predictions by ranking.
+        report(): Get the report table, one row for each model.
         export(path): Export best model to .n4a bundle.
         filter(**kwargs): Filter predictions by criteria.
         get_datasets(): Get list of unique dataset names.
@@ -2340,6 +2341,10 @@ class RunResult:
             ...     print(f"{dataset}/{model}: {r['test_score']:.4f}")
         """
         return self.predictions.top(n=n, **kwargs)
+
+    def report(self, naming: str | None = None) -> list[dict[str, Any]]:
+        """The report table, one row for each model. See :meth:`Predictions.report`."""
+        return self.predictions.report(naming)
 
     def filter(self, **kwargs) -> list[dict[str, Any]]:
         """Filter predictions by criteria.

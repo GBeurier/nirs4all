@@ -226,6 +226,8 @@ class Predictions:
         self._dataset_aggregate: str | None = None
         self._dataset_aggregate_method: str | None = None
         self._dataset_aggregate_exclude_outliers: bool = False
+        # The words of the report, from ``run(report_naming=...)``.
+        self._report_naming = "nirs"
 
         if db_path is not None:
             self._open_from_path(Path(db_path), dataset_name=dataset_name, load_arrays=load_arrays)
@@ -847,6 +849,29 @@ class Predictions:
             return grouped_out
 
         return PredictionResultsList(enriched_results)
+
+    def report(self, naming: str | None = None) -> list[dict[str, Any]]:
+        """The report table: one row for each model of each dataset, the best cross-validation score first.
+
+        A row has the cross-validation score (``cv_score``), the mean of the scores of the folds
+        (``cv_fold_mean``), the score of the final model on the test set (``test_score``), those of the
+        averaged fold models, and in ``partitions`` every metric and the statistics of the true values.
+        ``names`` gives the title of each score. Core computes the table.
+
+        Args:
+            naming: ``"nirs"`` for RMSECV and RMSEP, or ``"ml"`` for the words of machine learning.
+                By default the ``report_naming`` of the run.
+
+        Examples:
+            >>> import pandas as pd
+            >>> pd.DataFrame(result.predictions.report())[["model_name", "cv_score", "test_score"]]
+        """
+        from nirs4all_core import Predictions as CorePredictions
+
+        from ._predictions.core_results import core_results
+
+        tables = (CorePredictions(core_results(self.filter_predictions(dataset_name=name))) for name in self.get_datasets())
+        return [row for table in tables for row in table.report(naming or self._report_naming)]
 
     def _resolve_repetition_options(
         self,
@@ -1631,6 +1656,8 @@ class Predictions:
             self._dataset_aggregate_method = other._dataset_aggregate_method
         if not self._dataset_aggregate_exclude_outliers and other._dataset_aggregate_exclude_outliers:
             self._dataset_aggregate_exclude_outliers = other._dataset_aggregate_exclude_outliers
+        if self._report_naming == "nirs":
+            self._report_naming = other._report_naming
 
     # =========================================================================
     # WORKSPACE MAINTENANCE

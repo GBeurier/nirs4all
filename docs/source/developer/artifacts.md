@@ -44,7 +44,7 @@ trust_host_state=True)` predicts without an export.
 | `nirs4all.workspace._retired` | Calls of 1.10.0 that no longer exist, and the message that names what replaces each |
 | `nirs4all.pipeline.storage.library` | `PipelineLibrary`, the recipe templates below |
 | `nirs4all.pipeline.storage.array_store` | `ArrayStore`, prediction arrays in Parquet files |
-| `nirs4all.pipeline.storage.artifacts` | Files of fitted steps with their hash and type, used by the Python controllers and by `nirs4all artifacts` |
+| `nirs4all.pipeline.storage.artifacts` | Files of fitted steps with their hash and type, used by the Python controllers |
 
 A controller returns its fitted objects in `StepOutput.artifacts`. See
 {doc}`outputs_vs_artifacts`.

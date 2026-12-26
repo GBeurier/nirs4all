@@ -256,8 +256,8 @@ pipeline_visual = [
     {"exclusion_chart": {"color_by": "y"}},        # Color by target value
 
     # Regular charts with excluded samples shown
-    {"chart_y": {"include_excluded": True, "highlight_excluded": True}},
-    {"chart_2d": {"include_excluded": True, "highlight_excluded": True}},
+    {"chart_y": {"include_excluded": True}},
+    {"chart_2d": {"include_excluded": True}},
 
     roles.SNV(),
     KFold(n_splits=3),
@@ -352,7 +352,7 @@ Sample Exclusion Options:
 
   VISUALIZATION:
     {"exclusion_chart": {"color_by": "status"}}
-    {"chart_y": {"include_excluded": True, "highlight_excluded": True}}
+    {"chart_y": {"include_excluded": True}}
 
 Best Practices:
   1. Start with conservative thresholds

@@ -485,8 +485,6 @@ class SklearnModelController(BaseModelController):
             best_metric, higher_is_better = ModelUtils.get_best_score_metric(task_type)
             best_score = train_scores.get(best_metric)
             if best_score is not None:
-                from nirs4all.core.logging.formatters import get_symbols
-                direction = get_symbols().direction(higher_is_better)
                 all_scores_str = ModelUtils.format_scores(train_scores)
                 # Commented out - using logger instead when needed
 
@@ -502,8 +500,6 @@ class SklearnModelController(BaseModelController):
                 best_metric, higher_is_better = ModelUtils.get_best_score_metric(task_type)
                 best_score = val_scores.get(best_metric)
                 if best_score is not None:
-                    from nirs4all.core.logging.formatters import get_symbols
-                    direction = get_symbols().direction(higher_is_better)
                     all_scores_str = ModelUtils.format_scores(val_scores)
                     # Commented out - using logger instead when needed
 

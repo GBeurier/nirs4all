@@ -113,8 +113,8 @@ nirs4all --test-install
 The recommended first workflow is config-first:
 
 ```bash
-nirs4all dataset validate dataset.yaml
-nirs4all config validate pipeline.yaml --type pipeline
+nirs4all dataset-check --input dataset.yaml
+nirs4all recipe-check --input pipeline.yaml
 ```
 
 ```python

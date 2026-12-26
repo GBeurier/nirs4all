@@ -172,16 +172,11 @@ for dataset_name in result.per_dataset:
 ### Cross-Dataset Visualization
 
 ```python
-analyzer = PredictionAnalyzer(result.predictions)
-
 # Compare models across datasets
-analyzer.plot_heatmap(
-    x_var="model_name",
-    y_var="dataset_name",
-    display_metric='rmse'
-)
+chart("score_heatmap", result, x="model", y="dataset").save("datasets.svg")
 
 # Dataset difficulty comparison
+analyzer = PredictionAnalyzer(result.predictions)
 analyzer.plot_candlestick(
     variable="dataset_name",
     display_metric='rmse'

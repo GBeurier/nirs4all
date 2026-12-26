@@ -29,21 +29,6 @@ def test_audit_local_minor_non_generator_and_branch_bypass_contracts_remain(step
     assert not config.has_configurations
 
 
-@pytest.mark.parametrize("shape", ["list", "steps", "pipeline"])
-def test_validator_accepts_loader_pipeline_forms(tmp_path, shape):
-    import json
-
-    from nirs4all.config.validator import validate_config_file, validate_pipeline_config
-
-    steps = [{"class": "sklearn.linear_model.Ridge"}]
-    config = steps if shape == "list" else {shape: steps}
-    path = tmp_path / "pipeline.json"
-    path.write_text(json.dumps(config))
-    assert validate_pipeline_config(config)[0]
-    assert validate_config_file(str(path))[0]
-    assert validate_config_file(str(path), config_type="pipeline")[0]
-
-
 def test_augmentation_count_does_not_trigger_generator_expansion():
     step = {"sample_augmentation": {"count": 2, "transformers": []}}
     assert not PipelineConfigs._has_gen_keys([step])

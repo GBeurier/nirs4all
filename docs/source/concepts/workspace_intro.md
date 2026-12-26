@@ -15,9 +15,9 @@ workspace set by `nirs4all.workspace.set_active_workspace()`, then
 Initialize and inspect a project with:
 
 ```bash
-nirs4all workspace init trial
-nirs4all workspace inspect trial
-nirs4all workspace list-runs --workspace trial
+nirs4all workspace-create --workspace trial
+nirs4all workspace-inspect --workspace trial
+nirs4all workspace-runs --workspace trial
 ```
 
 The Core project stores its catalog in `catalog.sqlite` and immutable,
@@ -65,12 +65,11 @@ Filter to a single compatible dataset, validation cohort and metric when
 comparing runs. See the [storage reference](../reference/storage.md) for
 prediction lookup and typed label access.
 
-After publishing a run, the CLI can show the same ranked chains and list
-descriptive prediction rows:
+After a run, the command line ranks the models and lists the predictions:
 
 ```bash
-nirs4all workspace query-best --workspace trial --evaluation-metric rmse -n 10
-nirs4all workspace filter --workspace trial
+nirs4all workspace-best --workspace trial --metric rmse --count 10
+nirs4all workspace-predictions --workspace trial
 ```
 
 ## Retain, export and replay
