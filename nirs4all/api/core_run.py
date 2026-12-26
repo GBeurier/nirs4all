@@ -42,6 +42,7 @@ RESERVED = {
 }
 #: The name of a row that the user gave no name.
 GENERATED = "s{}"
+NUMBERED = re.compile(GENERATED.format(r"\d+"))
 #: The runs of this process that somebody still holds, by the `run_id` of their rows.
 RUNS: WeakValueDictionary[str, NativePipeline] = WeakValueDictionary()
 #: The content of the dataset that trained each of these runs.

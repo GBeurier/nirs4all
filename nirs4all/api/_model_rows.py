@@ -7,19 +7,18 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-import nirs4all_core as core
 import numpy as np
-from nirs4all_core import NativePipeline
 
-from nirs4all.api import core_run
-from nirs4all.api.core_model import TransferredModel, core_model
 from nirs4all.api.result import PredictResult, RunResult, _matching_sample_ids, _prediction_row_ids
 from nirs4all.data.bands import matrix_bands
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.dagml.target_capture import with_measured_targets
+
+if TYPE_CHECKING:
+    from nirs4all_core import NativePipeline
 
 
 @dataclass
@@ -105,6 +104,10 @@ def _is_record(data: Any) -> bool:
 
 def core_run_of(model: Any) -> NativePipeline | None:
     """The run of Core that made this model, which knows its training samples. A result, its rows and its file name it."""
+    from nirs4all_core import NativePipeline
+
+    from nirs4all.api.core_model import core_model
+
     run = model if isinstance(model, NativePipeline) else core_model(model)
     return run if isinstance(run, NativePipeline) else None
 
@@ -116,9 +119,11 @@ def named_rows(run: NativePipeline, data: Any, selector: Mapping[str, Any] | Non
     """
     if _is_record(data):
         return cast(Mapping[str, Any], data)
+    from nirs4all.api import core_run
+
     rows, trained = labelled_rows(data, selector), core_run.training_samples(run)
     if rows.spectro is None:
-        return rows if rows.named and not all(_NUMBERED.fullmatch(name) for name in trained) else None
+        return rows if rows.named and not all(core_run.NUMBERED.fullmatch(name) for name in trained) else None
     spectro = rows.spectro
     known = core_run.names_in(run, spectro)
     if known is None:
@@ -156,7 +161,11 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
 
     The matrix can differ from the spectra of its rows: these give the names and the wavelengths.
     """
-    if isinstance(model, NativePipeline):
+    import nirs4all_core as core
+
+    from nirs4all.api.core_model import TransferredModel
+
+    if isinstance(model, core.NativePipeline):
         model = core.RunResult(model)
     if hasattr(model, "predict") and not isinstance(model, (RunResult, core.RunResult, TransferredModel)):
         from nirs4all.pipeline.dagml.pipeline_objective import _predict_with_optional_identity
@@ -180,8 +189,6 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
     return replay
 
 
-#: The names that a run of Core gives to rows without a name.
-_NUMBERED = re.compile(core_run.GENERATED.format(r"\d+"))
 _GENERATED = re.compile(r"(?:n4a\.)?[0-9a-f]{64}(?=\.s\d+$)")
 
 
