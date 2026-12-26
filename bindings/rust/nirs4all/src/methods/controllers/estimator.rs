@@ -99,6 +99,7 @@ use crate::methods::{
     MethodsPlsController, MethodsRuntime, METHODS_ABI_MAJOR, METHODS_N4ME_MIN_ABI_MINOR,
     NATIVE_ESTIMATOR_ARTIFACT_KIND, NATIVE_ESTIMATOR_FORMAT_N4ME,
 };
+use dag_ml_core::class_vocabulary::valid_probability_row;
 use dag_ml_core::controller_adapter::HostControllerSpec;
 use dag_ml_core::runtime::{
     is_generated_sample_id, refit_artifact_input_key, ArtifactBackend,
@@ -575,6 +576,20 @@ impl SharedState {
         Layout::raw(data, rows)
     }
 
+    /// The copies that the dataset has, each with the row that it copies.
+    fn dataset_copies(
+        &self,
+        binding: &dag_ml_core::DataBinding,
+    ) -> Result<BTreeMap<SampleId, SampleId>> {
+        let key = dag_ml_core::data_binding_requirement_key(&binding.node_id, &binding.input_name);
+        let operands = self.operands.read();
+        let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
+        Ok(operands
+            .get(&key)
+            .map(|own| own.copies.clone())
+            .unwrap_or_default())
+    }
+
     /// Whether the target of the run has classes.
     fn learns_classes(&self) -> Result<bool> {
         let operands = self.operands.read();
@@ -601,7 +616,8 @@ impl SharedState {
                 request.prediction_view = task.data_views.get(&view_name("test")).cloned();
             }
             let mut parents = Vec::new();
-            if !self.children.is_empty()
+            let copies = self.dataset_copies(&request.binding)?;
+            if !(self.children.is_empty() && copies.is_empty())
                 && request.fit_view.include_augmented
                 && matches!(task.phase, Phase::FitCv | Phase::Refit)
             {
@@ -615,7 +631,8 @@ impl SharedState {
                     .get("augmented_cv_train_prediction_ids")
                     .map(|v| serde_json::from_value::<BTreeSet<dag_ml_core::SampleId>>(v.clone()))
                     .transpose()?;
-                for (id, parent) in &self.children {
+                let children = self.children.iter().map(|(id, parent)| (id, parent));
+                for (id, parent) in children.chain(&copies) {
                     if physical.contains(parent)
                         && selected.as_ref().is_none_or(|allowed| allowed.contains(id))
                     {
@@ -1245,13 +1262,8 @@ fn positional_value(
 
 /// Whether each row is a distribution over the classes.
 fn is_distribution(classes: &[i64], values: &NumericMatrix) -> bool {
-    let sums_to_one = |row: &[f64]| (row.iter().sum::<f64>() - 1.0).abs() <= 1e-6;
-    values.cols == classes.len()
-        && values
-            .values
-            .iter()
-            .all(|value| (0.0..=1.0 + 1e-6).contains(value))
-        && values.values.chunks(values.cols).all(sums_to_one)
+    let is_row = |row: &[f64]| valid_probability_row(row, classes.len());
+    values.cols == classes.len() && values.values.chunks(values.cols).all(is_row)
 }
 
 /// Class ids of a single integral target column. Class ids cross the ABI
@@ -2180,11 +2192,14 @@ impl MethodsEstimatorController {
             Phase::FitCv | Phase::Refit => {
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
-                // Every filter learns from the rows that enter the step.
+                // Every filter learns from the rows that enter the step. The copies of the
+                // dataset follow the rows that they copy.
+                let measured = features.measured();
+                let judged = measured.as_ref().unwrap_or(features.as_ref());
                 let kept = |filter: &NodeMethod| {
                     let estimator =
-                        filter.fit(&context, &features.fit, &features.layout, task.into())?;
-                    self.kept_training_rows(task, filter, features, &context, &estimator)
+                        filter.fit(&context, &judged.fit, &judged.layout, task.into())?;
+                    self.kept_training_rows(task, filter, judged, &context, &estimator)
                 };
                 let mut keep = kept(method)?;
                 for other in &method.combined {
@@ -2196,27 +2211,36 @@ impl MethodsEstimatorController {
                         task.node_plan.node_id
                     )));
                 }
+                let measured_keep = keep.clone();
+                if measured.is_some() {
+                    let ids = judged.fit.sample_ids.iter().zip(&keep);
+                    let removed = ids.filter(|(_, keep)| !**keep).map(|(id, _)| id);
+                    let removed = removed.collect::<BTreeSet<_>>();
+                    let copies = &features.fit.sample_ids[keep.len()..];
+                    let rows = copies.iter().map(|id| &features.layout.data.copies[id]);
+                    keep.extend(rows.map(|row| !removed.contains(row)));
+                }
                 // The raw scoring view shares ids and order with the fit rows,
                 // so the same keep mask removes the same samples from both.
                 let fit_scoring = features
                     .fit_scoring
                     .as_ref()
                     .map(|raw| {
-                        if raw.sample_ids != features.fit.sample_ids {
+                        if raw.sample_ids != judged.fit.sample_ids {
                             return Err(DagMlError::RuntimeValidation(format!(
                                 "native Methods sample filter `{}` raw scoring rows disagree with its fit rows",
                                 task.node_plan.node_id
                             )));
                         }
-                        Ok(keep_rows(raw, &keep))
+                        Ok(keep_rows(raw, &measured_keep))
                     })
                     .transpose()?;
                 let fit = keep_rows(&features.fit, &keep);
-                let removed_sample_ids = features
+                let removed_sample_ids = judged
                     .fit
                     .sample_ids
                     .iter()
-                    .zip(&keep)
+                    .zip(&measured_keep)
                     .filter(|(_, keep)| !**keep)
                     .map(|(id, _)| id.clone())
                     .collect::<Vec<_>>();
@@ -2309,13 +2333,12 @@ impl MethodsEstimatorController {
         let output = match task.phase {
             Phase::FitCv | Phase::Refit => {
                 let fit = &features.fit;
-                if append
-                    && task
-                        .data_views
-                        .get("data:x")
-                        .and_then(|view| view.sample_ids.as_ref())
-                        != Some(&fit.sample_ids)
-                {
+                let copied = &features.layout.data.copies;
+                let view = task.data_views.get("data:x");
+                let view = view.and_then(|view| view.sample_ids.as_ref());
+                let rows = fit.sample_ids.iter();
+                let rows = rows.filter(|id| !copied.contains_key(*id));
+                if append && !view.is_some_and(|ids| rows.eq(ids)) {
                     return Err(invalid(
                         "appends rows only over its complete ordered fit view".into(),
                     ));
@@ -2323,7 +2346,8 @@ impl MethodsEstimatorController {
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
                 // The copies of an earlier step come after the originals. They are not copied.
-                let own = |id: &&SampleId| !append || !is_generated_sample_id(id);
+                let copy = |id: &SampleId| copied.contains_key(id) || is_generated_sample_id(id);
+                let own = |id: &&SampleId| !append || !copy(id);
                 let originals = fit.sample_ids.iter().take_while(own).count();
                 let runs = match &step {
                     Some(step) => {

@@ -2,10 +2,22 @@
 
 ## [0.11.0] - Unreleased
 
+- A dataset record can have rows that are copies of other rows, named in `copy_of`. A recipe of the
+  DSL trains with them where their row trains, in the folds and in the final model, and no fold,
+  score, filter or splitter reads them. See "Copies of training rows" in the
+  [contract](docs/native_pipeline_contract.md).
 - The features can have missing values, as `null` or NaN. Host operators receive NaN. A method of
   Methods that does not take them is refused, with its name, its source and the number of cells.
   `"na_policy": "replace"` beside a step fills them with `fill_value`. See "Missing values in the
   features" in the [contract](docs/native_pipeline_contract.md).
+- The scikit-learn host gives the target to a transformer whatever name its `fit` has for it, the
+  names of the samples to a `fit` or a `predict` with the argument `sample_ids`, and the groups to
+  a model with grouped folds of its own, such as `GridSearchCV(cv=GroupKFold(3))`. Probabilities
+  computed in single precision are kept: their sum misses one by a rounding.
+- A model is explained on rows with missing values: a missing cell moves as the others do and
+  reaches the model as missing. Only the baseline `background` takes them.
+- `force_layout: 2d` beside a network is an option of its host, which then gives the rows as a
+  table. Every other operator receives a table without it.
 - `balance` accepts a transformer as its augmenter. A method that reads the target does not mix it.
 - The numbers of a fold file count every row of the dataset, not the training rows. Up to one row in
   ten that the dataset does not have is left out with a warning; more are refused.

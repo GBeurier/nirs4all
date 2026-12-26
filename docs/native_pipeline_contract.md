@@ -129,6 +129,7 @@ This recipe adds two copies of each row, each from one of the two augmenters:
 | `balance` | `y`, for classes or for intervals of a numeric target, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
 | `target_size`, `max_factor`, `ref_percentage` | One of them, with `balance`: the rows of each group, the largest growth of a group, or a part of the largest group |
 | `bins`, `binning_strategy` | With `balance: y` and a numeric target: the number of intervals, 10 by default, of `equal_width` or by `quantile`. Methods computes them from the training rows of each fit |
+| `variation_scope` | For each augmenter that does not write it: `sample` draws for each row, `batch` once for all the rows of a copy |
 | `bin_balancing` | `sample`, the default, shares the copies of an interval between its rows. `value` shares them between its distinct targets first |
 
 Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B with
@@ -150,6 +151,17 @@ Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B 
   Write the step after the merge.
 - In `steps`, an augmenter with an `augmentation_policy` keeps its rule: one copy of each
   row, with one draw for all of them. Several of them can follow each other.
+
+A dataset can have copies itself, made before the run. The record names the row that each row
+copies in `copy_of`, beside `origin_ids`, with `null` for the measured rows:
+
+```json
+{"origin_ids": ["a", "b", "a"], "fold_ids": [null, null, null], "copy_of": [null, null, "a"]}
+```
+
+A copy is a training row with the target, the origin and the fold of its row. It trains in each fit that
+its row trains, and nothing else reads it: no fold, splitter, filter, score or search. A filter
+that removes a row removes its copies. A branch by filter, tag or metadata refuses copies.
 
 ### Search pipelines and parameters
 
@@ -875,6 +887,7 @@ the folds and the copies of a row keep it. An infinite value is refused.
 - `"na_policy": "replace"` beside a step puts `fill_value` (default 0) in the place of each missing
   value that this step reads, in the fits and in the predictions.
 - `exclude` removes training rows only, so rows that validate still need an imputer.
+- An explanation moves a missing cell as it moves the others, with the baseline `background` only.
 
 ## Folds as a list
 

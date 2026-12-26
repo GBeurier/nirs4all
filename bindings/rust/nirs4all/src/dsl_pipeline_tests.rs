@@ -3,6 +3,8 @@ use crate::test_fixture::dense_training_record;
 
 #[path = "dsl_augmentation_tests.rs"]
 mod augmentation;
+#[path = "dsl_copied_rows_tests.rs"]
+mod copied_rows;
 #[path = "dsl_host_tests.rs"]
 mod host;
 #[path = "dsl_metadata_tests.rs"]

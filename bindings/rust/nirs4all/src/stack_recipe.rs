@@ -197,6 +197,7 @@ pub fn run_stack(
         true,
         input.operands,
     )?
+    .refuse_copies()?
     .with_unused_operands(&unused);
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
     dsl_units::weigh_recipe(library, &provider, &mut input.stack.bases)?;

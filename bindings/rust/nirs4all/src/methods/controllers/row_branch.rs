@@ -67,6 +67,23 @@ impl FeatureSet {
             self.test.as_ref(),
         ]
     }
+
+    /// These features without the copies of the dataset, when the fit has some.
+    pub(super) fn measured(&self) -> Option<Self> {
+        let raw = self.fit_scoring.as_ref()?;
+        let copies = self.fit.sample_ids.get(raw.sample_ids.len()..)?;
+        let given = |id: &SampleId| self.layout.data.copies.contains_key(id);
+        let given = !copies.is_empty() && copies.iter().all(given);
+        given.then(|| Self {
+            layout: self.layout.clone(),
+            fit: raw.clone(),
+            validation: self.validation.clone(),
+            test: self.test.clone(),
+            fit_scoring: None,
+            mixed_targets: self.mixed_targets,
+            rows: RowUse::Every,
+        })
+    }
 }
 
 /// The rows that one chain takes.
@@ -227,7 +244,7 @@ impl SharedState {
             return Ok(features);
         }
         if features.fit_scoring.is_some() {
-            let reason = "cannot follow a training augmentation";
+            let reason = "cannot follow copies of training rows, which an augmentation made or the dataset has";
             return Err(branch.key.invalid(reason.into()));
         }
         let labels = self.row_labels()?;

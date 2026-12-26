@@ -372,6 +372,10 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             write_searched(operator.searched, method, params)?;
         }
+        // Every operator but some networks receives a table without the option.
+        if (self.catalog.method(method_id)?.param("force_layout")).is_none() {
+            params.remove("force_layout");
+        }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
             role: role.into(),
@@ -617,6 +621,7 @@ fn data_facts(
         source_ids: vec![facts.source_id.clone()],
         joined_sources: Vec::new(),
         presence_columns: false,
+        copied_rows: false,
         repetition_step: None,
         targets: facts
             .target_names
@@ -993,6 +998,7 @@ fn fit_dsl_fields(
         if joined.len() > 1 {
             data.joined_sources.clone_from(&joined);
         }
+        data.copied_rows = !provider.operands.copies.is_empty();
         data.presence_columns = features.columns.iter().any(|source| source.presence);
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);

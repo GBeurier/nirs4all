@@ -747,6 +747,7 @@ fn execute_native(
         true,
         supplied,
     )?
+    .refuse_copies()?
     .with_unused_operands(&unused)
     .with_folds(record.get("folds"))?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
