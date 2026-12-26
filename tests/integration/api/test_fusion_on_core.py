@@ -129,7 +129,7 @@ def _run(model: Any, data: Any, path: Path, **options: Any) -> Any:
 
 
 def _held(result: Any) -> np.ndarray:
-    (entry,) = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    (entry,) = result.predictions.filter_predictions(partition="test", fold_id="final")
     return np.ravel(entry["y_pred"])
 
 
@@ -258,7 +258,7 @@ def test_a_stack_does_not_learn_the_targets_that_judge_it(tmp_path: Path) -> Non
     predicted = []
     for name, targets in (("as they are", Y), ("changed", y)):
         result = _run(steps, _changed(y=targets), tmp_path / name)
-        rows = [row for row in result.predictions.filter_predictions(partition="val", load_arrays=True) if set(row["sample_indices"]) == set(judged)]
+        rows = [row for row in result.predictions.filter_predictions(partition="val") if set(row["sample_indices"]) == set(judged)]
         assert rows
         predicted.append([np.ravel(row["y_pred"]) for row in rows])
     np.testing.assert_array_equal(*predicted)

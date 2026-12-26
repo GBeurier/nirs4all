@@ -87,15 +87,13 @@ def test_a_run_and_its_file_on_a_dataset_with_repeated_scans(data, tmp_path):
         errors = np.abs(np.ravel(nirs4all.predict(result, X[30:60]).y_pred) - y[30:60])
         selector = {"partition": "test"}
         from_run = nirs4all.calibrate(result, dataset, selector=selector, coverages=0.8)
-        with pytest.warns(UserWarning, match="nobody could check whether the calibration samples trained this model") as caught:
-            from_file = nirs4all.calibrate(path, dataset, selector=selector, coverages=0.8, archive=tmp_path / "calibrated.n4a")
-        assert caught[0].filename == __file__
+        from_file = nirs4all.calibrate(path, dataset, selector=selector, coverages=0.8, archive=tmp_path / "calibrated.n4a")
         new = nirs4all.predict(tmp_path / "calibrated.n4a", {"X": X[60:], "sample_ids": NEW})
         points = np.ravel(new.y_pred)
     # One score for each berry, the larger error of its two scans.
     half = radius(errors.reshape(-1, 2).max(axis=1), 0.8)
     assert from_run["options"]["unit"] == "berry" and len(from_run["calibrators"][0]["[]"]["scores"]) == 15
-    assert (from_run["training_overlap"], from_file["training_overlap"]) == ("none", "not checked")
+    assert (from_run["training_overlap"], from_file["training_overlap"]) == ("none", "none")
     units = [f"new berry{at}" for at in range(20)]
     for calibration in (from_run, from_file, tmp_path / "calibrated.n4a"):
         prediction = nirs4all.predict_calibrated(calibration, new, unit_ids=units)

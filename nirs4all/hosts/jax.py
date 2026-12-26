@@ -40,8 +40,13 @@ class JaxNetwork(Network):
             raise ValueError(f"A JAX network trains with Adam. Remove `optimizer: {self.options['optimizer']!r}`, and write its learning rate as `lr`.")
         options["lr"] = options.pop("learning_rate", options.get("lr", 0.001))
         loss = loss_of(options.pop("loss", None), hasattr(self, "classes_"))
-        variables = train(network, column_targets(rows), None if watch is None else column_targets(watch), loss=loss, seed=self.seed or 0, **options)
+        start = None if self.start is None else self.start._weights()
+        variables = train(network, column_targets(rows), None if watch is None else column_targets(watch), loss=loss, seed=self.seed or 0, start=start, **options)
         return SimpleNamespace(network=network, variables=variables)
+
+    def _continued(self, network: Any, start: Network) -> Any:
+        super()._continued(network, start)  # It compares the classes. The training receives the weights.
+        return network
 
     def _values(self, x: np.ndarray) -> np.ndarray:
         found = np.asarray(self.model.network.apply(self.model.variables, x, train=False))
@@ -77,7 +82,7 @@ Block = tuple[np.ndarray, np.ndarray]
 
 def train(
     network: Any, rows: Block, watched: Block | None, *, loss: Callable[[Any, Any], Any], seed: int, lr: float, epochs: int = 100, batch_size: int = 32,
-    patience: int = 10, verbose: int = 0,
+    patience: int = 10, verbose: int = 0, start: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Train a network with Adam, and stop when the loss of the watched rows has not improved for `patience` epochs.
 
@@ -92,6 +97,7 @@ def train(
         batch_size: Rows of one step.
         patience: Epochs without a better loss before the training stops.
         verbose: 1 reports an early stop, 2 the losses.
+        start: Variables of a trained network, which replace the first weights.
 
     Returns:
         The variables of the trained network: its `params`, and its `batch_stats` when it has some.
@@ -103,8 +109,8 @@ def train(
     if verbose > 0 and not is_gpu_available("jax"):
         logger.warning("No GPU detected. Training a JAX network on the processor may be slow.")
     x, y = (jnp.array(part) for part in rows)
-    key, start = jax.random.split(jax.random.PRNGKey(seed))
-    first = network.init(start, jnp.ones((1, *x.shape[1:])))
+    key, draw = jax.random.split(jax.random.PRNGKey(seed))
+    first = start or network.init(draw, jnp.ones((1, *x.shape[1:])))
     params, statistics = first["params"], {name: first[name] for name in ("batch_stats",) if name in first}
     adam = optax.adam(lr)
     state = adam.init(params)

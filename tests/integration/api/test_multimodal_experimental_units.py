@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import os
 import shutil
-import subprocess
-import textwrap
 from collections import Counter
 from copy import deepcopy
 from functools import wraps
@@ -15,18 +11,20 @@ from typing import Any
 
 import numpy as np
 import pytest
+from dag_ml._dag_ml import DagMlRuntimeError
 from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import GroupKFold, KFold
-from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, LabelEncoder, StandardScaler
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
-from tests._core_reads import score_set
 
 
-def _cohort(*, conflicting_truth: bool = False, grouped: bool = True, names: list[str] | None = None) -> MultimodalDataset:
+def _cohort(*, partial: bool = False, conflicting_truth: bool = False,
+            target_mask_profile: str = "partial", grouped: bool = True,
+            names: list[str] | None = None) -> MultimodalDataset:
     rng = np.random.default_rng(817)
     repeats = [1, 2, 3, 4] * 4
     units = np.repeat(np.arange(16), repeats)
@@ -36,14 +34,25 @@ def _cohort(*, conflicting_truth: bool = False, grouped: bool = True, names: lis
     nir = latent[units] + rng.normal(scale=.7, size=(len(units), 3))
     metadata = latent[units, :2] + rng.normal(scale=.5, size=(len(units), 2))
     y = latent[units] @ [2., -1.5, .7]
+    if partial:
+        y = np.column_stack([y, latent[units] @ [-.5, 2., 1.]])
     if conflicting_truth:
         y[2] += 10.  # The two observations of unit.01 now contradict.
     sources = {
-        "nir": TensorSource(nir, ids, representation_id="signal_1d"),
-        "metadata": TensorSource(metadata, ids, representation_id="tabular_numeric"),
+        "nir": TensorSource(nir, ids, representation_id="signal_1d", presence_mask=scan != 2 if partial else None),
+        "metadata": TensorSource(metadata, ids, representation_id="tabular_numeric", presence_mask=scan != 1 if partial else None),
     }
+    target_mask = np.column_stack([scan != 1, scan != 2]) if partial else None
+    if partial and target_mask_profile == "complete":
+        target_mask = np.ones((len(units), 2), dtype=bool)
+    elif partial and target_mask_profile == "all_masked":
+        assert target_mask is not None
+        target_mask[scan == 3] = False
+    elif target_mask_profile != "partial":
+        raise ValueError("unknown experimental-unit test target mask profile")
     return MultimodalDataset(
-        sources, sample_ids=ids, y=y, task_type="regression", target_names=["a"],
+        sources, sample_ids=ids, y=y, task_type="regression", target_names=["a", "b"] if partial else ["a"],
+        target_mask=target_mask,
         partitions=["train" if unit < 12 else "test" for unit in units],
         groups=[names[unit] for unit in units] if names else [f"split_batch.{unit // 2:02d}" for unit in units] if grouped else None,
         independent_unit_ids=[names[unit] if names else f"unit.{unit:02d}" for unit in units], repetition_ids=[f"scan.{index}" for index in scan],
@@ -51,18 +60,96 @@ def _cohort(*, conflicting_truth: bool = False, grouped: bool = True, names: lis
     )
 
 
-def _pipeline(*, split: bool = True) -> list[Any]:
+def _pipeline(*, split: bool = True, partial: bool = False) -> list[Any]:
     prefix: list[Any] = [GroupKFold(3)] if split else []
+    if partial:
+        return [*prefix, {"branch": {"by_source": True, "steps": {
+            "nir": [StandardScaler(), Ridge(alpha=.2)],
+            "metadata": [StandardScaler(), Ridge(alpha=.3)],
+        }, "missing_source_policy": "zero_with_indicator", "target_policy": "per_target"}},
+            {"merge": "predictions"}, Ridge(alpha=.4)]
     return [*prefix, {"model": MultimodalRegressor(
         {"nir": StandardScaler(), "metadata": StandardScaler()}, Ridge(alpha=.4))}]
 
 
-def _weight_oracle(cohort: Any, ids: list[str]) -> np.ndarray:
-    """One divided by the number of rows of the unit."""
+def _weight_oracle(cohort: Any, ids: list[str], target: int | None = None) -> np.ndarray:
+    """Test-only counting, independent of the native influence implementation."""
     positions = {sample: row for row, sample in enumerate(cohort.sample_ids)}
     units = [cohort.independent_unit_ids[positions[sample]] for sample in ids]
-    counts = Counter(units)
-    return np.asarray([1. / counts[unit] for unit in units])
+    active = np.ones(len(ids), dtype=bool) if target is None else cohort.target_mask[[positions[sample] for sample in ids], target]
+    counts = Counter(unit for unit, observed in zip(units, active, strict=True) if observed)
+    return np.asarray([1. / counts[unit] if observed else 0. for unit, observed in zip(units, active, strict=True)])
+
+
+def _reports(result: Any, partition: str, level: str = "group") -> list[dict[str, Any]]:
+    """The reports of the final model for a partition."""
+    reports = result.pipeline.to_dict()["results"]["score_set"]["reports"]
+    return [report for report in reports if (report["partition"], report.get("fold_id"), report["level"]) == (partition, None, level)]
+
+
+def _weighted_features(cohort: MultimodalDataset) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The scaled sources, the training rows and their weights, computed with scikit-learn."""
+    rows = np.flatnonzero(np.asarray(cohort.partitions) == "train")
+    weights = _weight_oracle(cohort, [cohort.sample_ids[row] for row in rows])
+    blocks = cohort.source_values(source_names=list(cohort.sources))
+    return np.hstack([StandardScaler().fit(block[rows], sample_weight=weights).transform(block) for block in blocks]), rows, weights
+
+
+def test_public_weighted_encoders_refit_native_group_scores_and_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cohort = _cohort()
+    truth = np.asarray(cohort.y)
+    features, rows, weights = _weighted_features(cohort)
+    expected = Ridge(alpha=.4).fit(features[rows], truth[rows], sample_weight=weights).predict(features)
+    result = nirs4all.run(_pipeline(), cohort, save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path / "training")
+    report, = _reports(result, "test")
+    assert report["grouping_key"] == {"kind": "relation_metadata", "key": "independent_unit_id"}
+    assert report["row_count"] == 4
+    units = np.asarray(cohort.independent_unit_ids)
+    test_units = np.unique(units[np.asarray(cohort.partitions) == "test"])
+    errors = [expected[units == unit].mean() - truth[units == unit][0] for unit in test_units]
+    np.testing.assert_allclose(report["metrics"]["rmse"], np.sqrt(np.mean(np.square(errors))), rtol=1e-10, atol=1e-10)
+    archive = result.export(tmp_path / "weighted.n4a")
+    result.close()
+    prediction = MultimodalDataset(cohort.sources, sample_ids=cohort.sample_ids, partitions=["predict"] * len(cohort),
+                                  task_type="regression", target_names=["a"],
+                                  independent_unit_ids=cohort.independent_unit_ids, repetition_ids=cohort.repetition_ids)
+    # The file predicts after the training workspace is gone.
+    shutil.rmtree(tmp_path / "training")
+
+    def forbidden(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("a prediction attempted a fit")
+
+    monkeypatch.setattr(Ridge, "fit", forbidden)
+    monkeypatch.setattr(StandardScaler, "fit", forbidden)
+    replay = nirs4all.predict(archive, prediction, verbose=0)
+    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-10, atol=1e-10)
+
+
+def test_classifier_weighted_refit_preserves_full_vocabulary_and_native_unit_vote(tmp_path: Path) -> None:
+    original = _cohort()
+    labels = np.asarray(["healthy", "mild", "severe"])
+    units = np.asarray(original.independent_unit_ids)
+    y = labels[[int(unit.rsplit(".", 1)[1]) % 3 for unit in units]]
+    cohort = MultimodalDataset(original.sources, sample_ids=original.sample_ids, y=y, task_type="classification",
+        target_names=["diagnosis"], partitions=original.partitions, groups=original.groups,
+        independent_unit_ids=original.independent_unit_ids, repetition_ids=original.repetition_ids)
+    features, rows, weights = _weighted_features(cohort)
+    codes = LabelEncoder().fit(y[rows]).transform(y)
+    oracle = LogisticRegression(C=.4, max_iter=500).fit(features[rows], codes[rows], sample_weight=weights)
+    model = MultimodalClassifier({"nir": StandardScaler(), "metadata": StandardScaler()}, LogisticRegression(C=.4, max_iter=500))
+    with nirs4all.run([GroupKFold(3), {"model": model}], cohort, save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path) as result:
+        report, = _reports(result, "test")
+        final = result.final
+    test = np.flatnonzero(np.asarray(cohort.partitions) == "test")
+    assert final is not None and final["sample_ids"] == [cohort.sample_ids[row] for row in test]
+    np.testing.assert_allclose(final["y_proba"], oracle.predict_proba(features[test]), rtol=1e-10, atol=1e-10)
+    expected, correct = oracle.predict(features), []
+    for unit in np.unique(units[test]):
+        votes = Counter(expected[units == unit])
+        winner = min(votes, key=lambda label: (-votes[label], label))
+        correct.append(winner == codes[units == unit][0])
+    assert report["row_count"] == len(correct) == 4
+    assert report["metrics"]["accuracy"] == np.mean(correct)
 
 
 def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
@@ -75,9 +162,10 @@ def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
     result = nirs4all.run([KFold(5), *_pipeline(split=False)], cohort, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path)
     try:
-        rows = result.predictions.filter_predictions(partition="val")
-        held_out = [set(units[np.asarray(row["sample_indices"], dtype=int)]) for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
-        observations = [int(sample) for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit() for sample in row["sample_indices"]]
+        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] not in ("avg", "w_avg")]
+        position = {sample: row for row, sample in enumerate(cohort.sample_ids)}
+        held_out = [set(units[[position[sample] for sample in row["sample_ids"]]]) for row in rows]
+        observations = [position[sample] for row in rows for sample in row["sample_ids"]]
     finally:
         result.close()
     assert len(held_out) == 5 and sorted(observations) == sorted(train)
@@ -94,12 +182,13 @@ def test_group_folds_follow_the_names_of_the_units(tmp_path: Path) -> None:
     result = nirs4all.run([GroupKFold(3), *_pipeline(split=False)], cohort, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path)
     try:
-        rows = result.predictions.filter_predictions(partition="val")
-        folds = {int(row["fold_id"].removeprefix("fold")): sorted(map(int, row["sample_indices"])) for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()}
+        rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] not in ("avg", "w_avg")]
+        position = {sample: row for row, sample in enumerate(cohort.sample_ids)}
+        folds = [sorted(position[sample] for sample in row["sample_ids"]) for row in rows]
     finally:
         result.close()
     expected = [sorted(train[held_out].tolist()) for _, held_out in GroupKFold(3).split(train, groups=units[train])]
-    assert [folds[index] for index in range(3)] == expected
+    assert folds == expected
 
 
 @pytest.mark.parametrize("metric", ["rmse", "mae"])
@@ -125,7 +214,8 @@ def test_tuning_scores_each_candidate_on_the_units(metric: str, tmp_path: Path) 
         "engine": "n4m", "sampler": "random", "seed": 3, "n_trials": 8, "metric": metric, "space": {"model__alpha": values},
     })
     try:
-        trials = {next(iter(trial["params"].values())): trial["score"] for trial in result.searches[0]["trials"]}
+        search, = result.searches
+        trials = {next(iter(trial["params"].values())): trial["score"] for trial in search["trials"]}
         best = result.tuning_best_params
     finally:
         result.close()
@@ -151,7 +241,18 @@ def test_unit_contract_refusals_precede_all_numerical_fit(case: str, tmp_path: P
             return _original(self, *args, **kwargs)
 
         monkeypatch.setattr(model, "fit", observed)
-    with pytest.raises((ValueError, RuntimeError), match="sample_weight|independent unit|contradict|PCA"):
+    with pytest.raises((ValueError, RuntimeError, DagMlRuntimeError), match="sample_weight|experimental|independent.unit|unit|truth"):
         nirs4all.run(pipeline, cohort, save_artifacts=False,
                      save_charts=False, verbose=0, workspace_path=tmp_path / case)
     assert fitted == []
+
+
+def test_copies_give_a_unit_no_more_weight(tmp_path: Path) -> None:
+    """The copies of a scan share the weight of its unit, so exact copies change no score."""
+    copies = {"sample_augmentation": {"transformers": [FunctionTransformer()], "count": 2}}
+    scores = []
+    for number, steps in enumerate(([], [copies])):
+        with nirs4all.run([GroupKFold(3), *steps, *_pipeline(split=False)], _cohort(), save_charts=False, verbose=0,
+                          workspace_path=tmp_path / str(number)) as result:
+            scores.append([result.cv_best_score, result.best_score])
+    np.testing.assert_allclose(scores[1], scores[0], rtol=1e-10)

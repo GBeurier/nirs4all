@@ -249,15 +249,25 @@ dataset = DatasetConfigs({
 ### Bands of Several Files
 
 The training data sets the bands. The names of the columns are compared for the
-train, validation and test files, for each source, and for the new data of `predict`,
-`explain`, `calibrate` and `retrain(mode="transfer")`:
+train, validation and test files, and for each source:
 
-| Column names of the other file | Result |
+| Column names of the test or validation file | Result |
 |--------------------------------|--------|
 | The training bands, in any order or among other bands. `1000` and `1000.0` are one name | The training bands are read by name |
 | Plain numbers in the same `header_unit`, half a band step or more from the training band | Refused: these are other bands |
 | Other names: rounded numbers, `X1000`, `1000 nm`, `V1, V2, V3`, or another `header_unit` | Read by column position, with a warning. Check the columns yourself |
 | No names on one side | Read by column position |
+
+The new data of a trained model follow the same rule in `predict`, `explain`, `calibrate`,
+`robustness`, `retrain(mode="transfer")` and the `score_data` and `winner` of a search. Core
+applies it, in every language, and it differs in four points:
+
+- A warning counts and names the columns that the training data does not have. They are left out.
+- The numbers alone are compared, and not the `header_unit`, because a training file that declares
+  none is read as cm⁻¹. A file in nm lacks the bands of a model in cm⁻¹, and is refused.
+- Text names that differ, such as `a, b` and `c, d`, are refused.
+- An array has no names: it is read by position and needs the number of columns of the training,
+  without the bands that `"remove_feature"` removed. A warning says that the bands cannot be checked.
 
 nm and cm⁻¹ are not converted. If a file has no row of band names, declare
 `has_header: false`: otherwise its first sample is read as names.

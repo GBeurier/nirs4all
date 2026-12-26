@@ -4,8 +4,6 @@ The target is a known sum of band values, and the expected values come from scik
 selected by band name. ``tests/unit/data/test_band_alignment.py`` holds the cases of the rule itself.
 """
 
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -20,8 +18,8 @@ BANDS = ["1000", "1100", "1200", "1300", "1400"]
 COEFFICIENTS = np.array([100.0, 400.0, -250.0, 0.0, 150.0])
 KEPT = ["1000", "1100", "1200", "1400"]
 REMOVE = {"na_policy": "remove_feature"}
-REFUSED = "new data of source 0 lacks bands of the training data.*: 1100"
-OTHER = "new data of source 0 holds other bands than the training data: column 3 is 1250 and not 1200"
+REFUSED = r"lacks 1 band\(s\) of the training data: 1100"
+OTHER = r"lacks 1 band\(s\) of the training data: 1200; the nearest band to 1200 is 1250"
 
 pytestmark = pytest.mark.filterwarnings("ignore:remove_feature policy removed")
 
@@ -63,36 +61,29 @@ def trained(tmp_path_factory):
     result.close()
 
 
-def _model(trained, source):
-    result, archive = trained
-    return {
-        "archive": {"model": archive}, "row": {"model": result.best},
-    }[source]
-
-
 @pytest.mark.parametrize("source", ["archive", "row"])
 def test_predict(trained, tmp_path, source):
-    model = _model(trained, source)
+    model = trained[1] if source == "archive" else trained[0].best
     held = SpectroDataset("held")
     held.add_samples(NEW[BANDS[::-1]].to_numpy(), {"partition": "test"}, headers=BANDS[::-1], header_unit="nm")
     files = [(NEW, "1300"), (NEW, None), (NEW[BANDS[::-1]], "1300"), (NEW[KEPT], None), (NEW.add_prefix("X"), "X1300")]
-    for data in (*(_data(tmp_path, "test", frame, gap=gap) for frame, gap in files), held, NEW.to_numpy()):
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(data=data, **model).y_pred), _expected(), atol=1e-3)
+    for data in (*(_data(tmp_path, "test", frame, gap=gap) for frame, gap in files), held):
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(model, data).y_pred), _expected(), atol=1e-3)
     assert held.headers(0) == BANDS[::-1]
+    with pytest.warns(UserWarning, match=r"1 column\(s\) of the source `spectra` are left out.*: 1300"):
+        nirs4all.predict(model, _data(tmp_path, "test", NEW))
     with pytest.warns(UserWarning, match="cannot check the bands"):
-        predicted = nirs4all.predict(data=NEW[KEPT].to_numpy(), **model)
+        predicted = nirs4all.predict(model, NEW[KEPT].to_numpy())
     np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected(), atol=1e-3)
     for frame, gap, refusal in ((NEW, "1100", REFUSED), (RENAMED, None, OTHER)):
         with pytest.raises(ValueError, match=refusal):
-            nirs4all.predict(data=_data(tmp_path, "test", frame, gap=gap), **model)
+            nirs4all.predict(model, _data(tmp_path, "test", frame, gap=gap))
+    # A matrix does not say that the band 1300 is still in it.
+    with pytest.raises(ValueError, match="4"):
+        nirs4all.predict(model, NEW.to_numpy())
 
 
-def test_session_and_explain(trained, tmp_path):
-    with nirs4all.session(pipeline=[KFold(3), {"model": LinearRegression()}], name="bands", workspace_path=tmp_path / "workspace", verbose=0) as session:
-        session.run(_data(tmp_path, "train", TRAIN, TRAIN_Y, "1300"))
-        np.testing.assert_allclose(np.ravel(session.predict(_data(tmp_path, "test", NEW[BANDS[::-1]])).y_pred), _expected(), atol=1e-3)
-        with pytest.raises(ValueError, match=REFUSED):
-            session.predict(_data(tmp_path, "test", NEW, gap="1100"))
+def test_explain(trained, tmp_path):
     # The attributions of a linear model are coefficient times centred value, band by band.
     explained = nirs4all.explain(trained[1], _data(tmp_path, "test", NEW[BANDS[::-1]]), n_samples=8, verbose=0)
     assert list(explained.feature_names) == KEPT
@@ -113,8 +104,16 @@ def test_calibration(trained, tmp_path, source):
         calibrate(NEW, "1100")
 
 
-def test_transfer_reads_the_bands_of_the_frozen_preprocessing(trained, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+@pytest.mark.parametrize("source", ["archive", "result"])
+def test_robustness_changes_the_columns_in_the_order_of_the_model(trained, tmp_path, source):
+    """A slope from -0.15 to 0.15 over the four bands adds 0.15 * (-100 - 400/3 - 250/3 + 150) to each prediction."""
+    data = _data(tmp_path, "train", NEW[BANDS[::-1]], NEW_Y)
+    report = nirs4all.robustness(trained[source == "archive"], data, scenarios=[{"kind": "spectral_slope", "severity": 0.3}])
+    assert report["reference"]["metrics"][0]["metrics"]["rmse"] == pytest.approx(0.0, abs=1e-2)
+    assert report["scenarios"][0]["metrics"][0]["metrics"]["rmse"] == pytest.approx(25.0, abs=1e-2)
+
+
+def test_transfer_reads_the_bands_of_the_frozen_preprocessing(trained, tmp_path):
     scaler = StandardScaler().fit(TRAIN[KEPT].to_numpy())
     expected = LinearRegression().fit(scaler.transform(NEW[KEPT].to_numpy()), NEW_Y).predict(scaler.transform(TRAIN[KEPT].to_numpy()))
     for frame in (NEW, NEW[BANDS[::-1]]):
@@ -125,47 +124,41 @@ def test_transfer_reads_the_bands_of_the_frozen_preprocessing(trained, tmp_path,
     with pytest.raises(ValueError, match=REFUSED):
         nirs4all.retrain(trained[1], other, mode="transfer")
     # A full retraining fits every step again, so it may use other bands.
-    nirs4all.retrain(trained[1], other, mode="full").close()
+    nirs4all.retrain(trained[1], other, mode="full")
 
 
 def test_tuning_score_data(tmp_path):
-    pytest.importorskip("optuna")
-
     def tune(name, frame, gap=None):
         (tmp_path / name).mkdir()
         fit, score = ({"dataset": _data(tmp_path / name, *cohort), "selector": {"partition": cohort[0]}} for cohort in (("train", TRAIN, TRAIN_Y, "1300"), ("test", frame, NEW_Y, gap)))
         return nirs4all.run([{"model": Ridge()}], fit, verbose=0, tuning={
-            "engine": "optuna", "space": {"alpha": [1e-6, 1.0]}, "sampler": "grid", "n_trials": 2, "metric": "rmse", "direction": "minimize", "score_data": score,
-        }).tuning_best_value
+            "space": {"alpha": [1e-6, 1.0]}, "sampler": "grid", "n_trials": 2, "metric": "rmse", "direction": "minimize", "score_data": score,
+        })
 
-    assert tune("reversed", NEW[BANDS[::-1]]) == pytest.approx(np.sqrt(np.mean((_expected(Ridge(alpha=1e-6)) - NEW_Y) ** 2)), abs=1e-3)
+    tuned = tune("reversed", NEW[BANDS[::-1]])
+    assert tuned.tuning_best_value == pytest.approx(np.sqrt(np.mean((_expected(Ridge(alpha=1e-6)) - NEW_Y) ** 2)), abs=1e-3)
+    # The model knows its bands: it reads new files by them.
+    new = nirs4all.predict(tuned, _data(tmp_path, "test", NEW[BANDS[::-1]]))
+    np.testing.assert_allclose(np.ravel(new.y_pred), _expected(Ridge(alpha=1e-6)), atol=1e-3)
     with pytest.raises(ValueError, match=REFUSED):
         tune("other", NEW, "1100")
 
 
-def test_a_model_of_one_source_checks_that_source_only(tmp_path):
-    """D1. 1.10.0 read its own source right, alone or beside a source with another gap."""
+def test_each_source_has_its_bands(tmp_path):
     names = ["2000", "2100", "2200", "2300", "2400"]
     second, second_new = _cohort(24, 5, names)[0], _cohort(8, 6, names)[0]
     dataset = {**_data(tmp_path, "train", TRAIN, TRAIN_Y), "train_x": [_file(tmp_path / "a.csv", TRAIN), _file(tmp_path / "b.csv", second, "2300")]}
-    pipeline = [KFold(3), {"branch": {"by_source": True, "steps": {"source_0": [{"model": LinearRegression()}], "source_1": [{"model": Ridge(1e-3)}]}}}, {"merge": "auto"}]
-    with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.filter_predictions() if row["fold_id"] == "final"]
-        archives = [str(result.export(tmp_path / f"{source}.n4a", source=next(row for row in rows if row["branch_name"] == f"source_{source}"))) for source in (0, 1)]
     kept = [band for band in names if band != "2300"]
-    expected = [LinearRegression().fit(TRAIN, TRAIN_Y).predict(NEW), Ridge(1e-3).fit(second[kept], TRAIN_Y).predict(second_new[kept])]
+    expected = Ridge(1e-3).fit(np.hstack([TRAIN, second[kept]]), TRAIN_Y).predict(np.hstack([NEW, second_new[kept]]))
+    with nirs4all.run([KFold(3), {"model": Ridge(1e-3)}], dataset, save_charts=False, verbose=0) as result:
+        archive = str(result.export(tmp_path / "two.n4a"))
 
-    def predict(source, *files):
-        paths = [_file(tmp_path / f"new_{index}.csv", *item) for index, item in enumerate(files)]
-        predicted = nirs4all.predict(archives[source], {"test_x": paths if len(paths) > 1 else paths[0], "global_params": REMOVE})
-        np.testing.assert_allclose(np.ravel(predicted.y_pred), expected[source], atol=1e-3)
+        def predict(model, *files):
+            paths = [_file(tmp_path / f"new_{index}.csv", *item) for index, item in enumerate(files)]
+            return np.ravel(nirs4all.predict(model, {"test_x": paths, "global_params": REMOVE}).y_pred)
 
-    joined, turned = pd.concat([NEW, second_new], axis=1), pd.concat([second_new[kept], NEW], axis=1)
-    for source, own in enumerate(((NEW,), (second_new, "2300"))):
-        for files in ((own,), ((NEW,), (second_new, "2300")), ((NEW[BANDS[::-1]],), (second_new[names[::-1]],)), ((joined, "2300"),), ((joined,),), ((turned,),)):
-            predict(source, *files)
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(archives[source], (NEW if source == 0 else second_new[kept]).to_numpy()).y_pred), expected[source], atol=1e-3)
-    for files in (((NEW,), (second_new, "2100")), ((joined, "2100"),)):
-        predict(0, *files)
-        with pytest.raises(ValueError, match="new data of source 1 lacks bands of the training data.*: 2100"):
-            predict(1, *files)
+        for model in (result, archive):
+            for files in (((NEW,), (second_new, "2300")), ((NEW[BANDS[::-1]],), (second_new[names[::-1]],))):
+                np.testing.assert_allclose(predict(model, *files), expected, atol=1e-3)
+            with pytest.raises(ValueError, match=r"`source_1` lacks 1 band\(s\) of the training data: 2100"):
+                predict(model, (NEW,), (second_new, "2100"))

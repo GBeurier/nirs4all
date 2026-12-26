@@ -57,6 +57,10 @@ class SampleFilter(TransformerMixin, BaseEstimator, ABC):
         ...         return z_scores <= self.threshold  # True = keep
     """
 
+    # A filter that reads neither X nor y but the metadata alone is a rule of the user on the rows
+    # of the run: an `exclude` step removes its rows before the folds.
+    reads_metadata_only = False
+
     def __init__(self, reason: str | None = None, tag_name: str | None = None):
         """
         Initialize the sample filter.
@@ -351,6 +355,14 @@ class CompositeFilter(SampleFilter):
         from .metadata import MetadataFilter
 
         return any(isinstance(f, MetadataFilter) or (isinstance(f, CompositeFilter) and f.reads_metadata) for f in self.filters)
+
+    @property
+    def reads_metadata_only(self) -> bool:  # type: ignore[override]
+        """Whether every filter reads the metadata alone."""
+        from .native import as_sample_filter
+
+        members = as_sample_filter(self).filters
+        return bool(members) and all(getattr(member, "reads_metadata_only", False) for member in members)
 
     def get_mask(self, X: np.ndarray, y: np.ndarray | None = None, metadata: Any = None) -> np.ndarray:
         """

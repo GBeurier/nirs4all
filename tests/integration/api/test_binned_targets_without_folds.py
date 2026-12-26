@@ -37,9 +37,8 @@ def test_stored_classes_and_probabilities_match_a_direct_fit(tmp_path: Path, cas
     binning = discretizer().fit(np.asarray(y[train], dtype=float)[:, None])
     classes = np.ravel(binning.transform(np.asarray(y, dtype=float)[:, None]))
     reference = LogisticRegression().fit(X[train], classes[train])
-    # A bin without any training sample has a column of zeros.
-    probabilities = np.zeros((12, bins))
-    probabilities[:, reference.classes_.astype(int)] = reference.predict_proba(X[test])
+    # As in scikit-learn, a bin without any row has no column, and the row names its classes. 1.10.0 gave it a column of zeros.
+    probabilities = reference.predict_proba(X[test])
 
     data = {"train_x": X[train], "train_y": y[train], "test_x": X[test], "test_y": y[test]}
     workspace = tmp_path / "workspace"
@@ -51,6 +50,7 @@ def test_stored_classes_and_probabilities_match_a_direct_fit(tmp_path: Path, cas
         np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[test])
         np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[test]))
         np.testing.assert_allclose(row["y_proba"], probabilities, atol=1e-5)
+        assert [float(name) for name in row["class_names"]] == reference.classes_.tolist()
         if save_artifacts:
             archive = result.export(tmp_path / "model.n4a")
             np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[test]).y_pred), reference.predict(X[test]))
@@ -75,7 +75,7 @@ def test_declared_edges_apply_to_the_measured_values(tmp_path: Path, integers: b
             np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[validation]))
 
 
-def test_bins_learned_in_each_fold_train_and_store_the_final_model(tmp_path: Path) -> None:
+def test_a_run_with_folds_stores_the_final_model_of_the_learned_bins(tmp_path: Path) -> None:
     def discretizer() -> Any:
         return KBinsDiscretizer(n_bins=3, encode="ordinal", strategy="uniform")
 

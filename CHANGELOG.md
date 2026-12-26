@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Independent units in Core
+
+- `independent_unit_ids` with several rows for a unit now runs in Core, with one source or
+  several. The n rows of a unit weigh 1/n in each fit, and each score takes the mean
+  prediction of a unit first, as in 1.10.0. SNV and the other steps that learn nothing from the
+  rows are now accepted, and so are `WeightedPLS` and every fold average: 1.10.0 had no
+  score by unit for the average of the fold models on the test rows.
+- `val_score`, `test_score` and `scores` of a prediction row count each unit once, as
+  `best_score` does. In 1.10.0 they counted each row, so a table could rank the models in
+  another order than the run.
+
+### The rows that validate, decided by Core
+
+- A dataset with folds or a partition `val` runs with several recipes of which only some have a
+  splitter. It was refused. Each recipe is read apart, by the same rules as before.
+- A splitter with a partition `val` and no test rows runs: the validation rows are the test rows, as
+  the guide says. It was refused.
+- A full retrain on a dataset with a partition `val` keeps these rows for the validation, as `run`
+  does. It trained on them.
+- `nirs4all.calibrate` recognises the training dataset of a model read from its `.n4a` file, when
+  the samples have no names. It said that nobody could check.
+
+### More recipes in Core
+
+- `{"exclude": MetadataFilter(...)}` removes its rows before the folds, from the validation
+  too, and a warning counts them. The test rows stay.
+- `KBinsDiscretizer` in `y_processing` learns its points once, from all the training rows of the
+  run and never from the test rows. It learned them again in each fold.
+- `warm_start` in `refit_params` works for networks and for every scikit-learn model that descends
+  a gradient by samples, after other steps too. It was for `SGDRegressor` alone.
+- `progress_callback` of `tuning` receives the finished trials after each new one. The search
+  stops when it returns False.
+- The text `nan` in the column that names the samples or the groups is a missing name.
+
 ### Explanations and instrument transfer in Core
 
 - `nirs4all.explain` computes its values in Core with nirs4all-methods, for the complete
@@ -57,6 +91,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `encoder__n_components`.
   - `nirs4all.predict` takes a `SpectroDataset` with several sources, or files
     that give one, for a model of Core.
+  - Core reads new files by their wavelengths or names, in every use of a model:
+    `predict`, `explain`, `calibrate`, `robustness`, a transfer, `score_data` and
+    `winner`. Bands in another order are put back in place, more bands are left out
+    with a warning, and a missing band is refused by its name. An array is read by
+    position, with a warning. It must have the columns that the model learned: one
+    that still holds a band removed by `na_policy: remove_feature` is refused.
   - A `MultimodalDataset` with several rows for one of its
     `independent_unit_ids` is refused: Core counts each row once.
   - `val` rows without a splitter choose the model, and `cv_best_score` is

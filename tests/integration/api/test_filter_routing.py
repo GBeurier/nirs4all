@@ -52,8 +52,7 @@ def _pipeline(predicate: SampleFilter, by_tag: bool, values: dict[str, bool] | N
 
 
 @pytest.mark.parametrize("by_tag", [False, True])
-def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool) -> None:
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, by_tag: bool) -> None:
     X = np.random.default_rng(42).normal(size=(30, 5))
     with pytest.raises(ValueError, match="_UsesResponse` failed.*needs responses"):
         nirs4all.run(_pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
@@ -127,7 +126,6 @@ def test_a_branch_without_training_rows_learns_from_all_of_them(tmp_path: Path) 
 @pytest.mark.parametrize("native", [False, True])
 def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool, values: dict[str, bool] | None, native: bool) -> None:
     """Each scaler learns from the training rows of its branch, in every fold."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     rng = np.random.default_rng(42)
     X = rng.normal(size=(30, 5)).astype("f")
     y = (X @ np.arange(1, 6) + rng.normal(size=30)).astype("f")

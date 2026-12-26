@@ -178,6 +178,9 @@ MetadataFilter(column="temperature", condition=lambda x: 20 <= x <= 30)
 :::
 ::::
 
+In an `exclude` step, the rows of this filter leave the run before the folds, validation
+rows included. The test rows stay. See {doc}`/reference/nodes/exclude`.
+
 ---
 
 ## CompositeFilter

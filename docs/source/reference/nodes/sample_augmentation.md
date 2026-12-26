@@ -116,7 +116,7 @@ The validation rows are never among the synthetic training rows.
 | `count` | Requested copies per origin in ordinary mode |
 | `selection: random` | Randomly choose among the candidates |
 | `selection: all` | Cycle candidates to satisfy the requested count |
-| `random_state` | Reproduce selection and derive the seeds of unseeded augmenters: the first uses `random_state`, the second `random_state + 1`, and so on |
+| `random_state` | Seed of the step: it draws the selection, and seeds each augmenter that has no seed of its own. Without it, the step uses the random state of the run |
 | `balance: y` | Balance target classes, or concentration bins for regression |
 | `balance: metadata_column` | Balance a declared metadata cohort |
 | `target_size` | Target count per cohort |
@@ -130,7 +130,11 @@ Choose one balancing size strategy. Ordinary `count` mode and balanced mode answ
 
 For `roles.GaussianNoise(sigma=0.01)` in sample mode, noise standard deviation is **0.01 times each spectrum's standard deviation**, not an absolute absorbance 0.01. The `smoothing_kernel_width` can correlate neighboring noise. Explicit operator seeds take priority over the step seed.
 
-In `sample` mode every row gets its own draw. Row `i` of an augmenter uses the augmenter seed plus `i`. Without any seed, each `n4m` augmenter starts from 0. `result.per_dataset[<dataset>]["augmentation_seeds"]` lists the seed of each augmenter, step by step. A Python augmenter without a seed reports `None`: its draws cannot be repeated.
+Every copy has its own draw. Its seed derives from the seed of the augmenter, the place of the augmenter in the step, the sample and the number of the copy. It does not depend on the order of the rows or on the fold, and two augmenters without a seed never draw the same numbers. `result.random_state` holds the seed of the run and the seed of each step: the same `random_state` in `nirs4all.run` gives the same rows.
+
+In `batch` mode the rows of one copy share a draw, and each copy has its own.
+
+With `variation_scope: batch`, `n4m:augmentation.splines.spline_y_perturbations` scales its perturbation by the range of all rows that it receives. The run therefore augments inside each training fold. This needs a Python model; a run with a Methods model is refused.
 
 **Expected result:** more training rows with the same feature width and declared target relationship. Validation/test rows and future prediction counts do not increase. Check physical plausibility in an {doc}`charts` comparison.
 

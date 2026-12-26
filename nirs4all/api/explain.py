@@ -118,9 +118,9 @@ def explain(
     for key in ("sample_indices", "background_indices"):
         if options.get(key) is not None:
             options[key] = np.asarray(options[key]).tolist()
-    x, given = rows_to_explain(data)
+    x, given = rows_to_explain(fitted, data)
     if engine == "n4m":
-        record = fitted.explain(**(given | options), method=explainer_type)
+        record = fitted.explain(None if "dataset" in given else x, **(given | options), method=explainer_type)
     else:
         from .explain_packages import explain_with
 

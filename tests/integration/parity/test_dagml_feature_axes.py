@@ -72,8 +72,8 @@ def test_resampler_keeps_distinct_source_axes(tmp_path):
     assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-6)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
     archive = native.export(tmp_path / "source_resampler.n4a")
-    replay = nirs4all.predict(archive, np.hstack([first[14:], second[14:]]))
-    assert np.asarray(replay.y_pred).shape == (4,)
+    (final,) = native.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).y_pred)[-4:], np.ravel(final["y_pred"]), rtol=1e-9)
 
 
 def test_chained_resamplers_match_legacy(tmp_path):

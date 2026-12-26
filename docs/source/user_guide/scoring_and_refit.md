@@ -274,6 +274,10 @@ pipeline = [
 `refit_params` merges on top of `train_params`: unspecified keys inherit from
 `train_params`, specified keys override.
 
+With `"warm_start": True` and `"warm_start_fold": "fold1"`, the final fit of a
+network, or of a scikit-learn model that descends a gradient, starts from the weights
+of this fold. Name the fold: `fold0`, `fold1`… Other models refuse it.
+
 ---
 
 ## Report of the Models

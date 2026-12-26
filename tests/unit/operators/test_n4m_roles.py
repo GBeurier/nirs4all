@@ -31,7 +31,7 @@ def data():
     return X, y
 
 
-def run(pipeline, data):
+def run(pipeline, data, **options):
     return nirs4all.run(
         pipeline=pipeline,
         dataset=data,
@@ -179,6 +179,44 @@ def test_model_that_keeps_training_rows_needs_consent(data, method, params, tmp_
     np.testing.assert_allclose(np.ravel(nirs4all.predict(str(archive), X[:5]).y_pred), np.ravel(expected), rtol=1e-6)
 
 
+def test_unseeded_drift_differs_between_rows(data, monkeypatch):
+    """Each copy has its own offset and its own slope for each channel, within the limits of the method."""
+    X, _ = data
+    fits = []
+    fit = Ridge.fit
+    monkeypatch.setattr(Ridge, "fit", lambda model, X, y, **options: (fits.append(np.array(X)), fit(model, X, y, **options))[1])
+    with run([{"sample_augmentation": {"transformers": [roles.LinearDrift()], "count": 1}}, {"model": Ridge()}], data):
+        pass
+    axis = np.arange(X.shape[1]) - (X.shape[1] - 1) / 2
+    drift = max(fits, key=len)[len(X):] - X
+    slope, offset = np.polyfit(axis, drift.T, 1)
+    np.testing.assert_allclose(drift, offset[:, None] + slope[:, None] * axis, rtol=0, atol=1e-6)
+    assert np.abs(offset).max() <= 0.05 and np.abs(slope).max() <= 0.01
+    assert len(np.unique(slope.round(6))) == len(np.unique(offset.round(6))) == len(X)
+
+
+def test_the_random_state_of_the_run_seeds_every_augmenter(data, monkeypatch):
+    """Two augmenters without a seed never draw the same numbers, and the same random state gives the same rows."""
+    X, _ = data
+    fits = []
+    fit = Ridge.fit
+    monkeypatch.setattr(Ridge, "fit", lambda model, X, y, **options: (fits.append(np.array(X)), fit(model, X, y, **options))[1])
+    step = {"transformers": [roles.PathLength(), roles.PathLength()], "selection": "all", "count": 2}
+
+    def added(random_state):
+        fits.clear()
+        with run([{"sample_augmentation": step}, KFold(3), {"model": Ridge()}], data, random_state=random_state):
+            pass
+        rows = max(fits, key=len)
+        assert len(rows) == 3 * len(X)
+        return rows[len(X):]
+
+    rows = added(5)
+    assert len(np.unique(rows, axis=0)) == 2 * len(X)
+    np.testing.assert_array_equal(rows, added(5))
+    assert not np.array_equal(rows, added(6))
+
+
 def test_consent_is_refused_for_a_model_that_keeps_no_rows(data):
     with pytest.raises(Exception, match="allow_training_rows_in_artifact"):
         run([KFold(3), {"model": Ridge(), "allow_training_rows_in_artifact": True}], data)
@@ -208,19 +246,3 @@ def test_reference_partition_reaches_every_fit():
             np.testing.assert_allclose(np.ravel(row["y_pred"])[order], np.ravel(expected), rtol=1e-12)
     with pytest.raises(Exception, match="separate target reference partition"):
         run([KFold(3), {"model": model(n_components=2), "fit_inputs": {"target_partition": "test"}}], stored)
-
-
-def test_unseeded_drift_differs_between_rows(data, monkeypatch):
-    """Each copy has its own offset and its own slope for each channel, within the limits of the method."""
-    X, _ = data
-    fits = []
-    fit = Ridge.fit
-    monkeypatch.setattr(Ridge, "fit", lambda model, X, y, **options: (fits.append(np.array(X)), fit(model, X, y, **options))[1])
-    with run([{"sample_augmentation": {"transformers": [roles.LinearDrift()], "count": 1}}, {"model": Ridge()}], data):
-        pass
-    axis = np.arange(X.shape[1]) - (X.shape[1] - 1) / 2
-    drift = max(fits, key=len)[len(X):] - X
-    slope, offset = np.polyfit(axis, drift.T, 1)
-    np.testing.assert_allclose(drift, offset[:, None] + slope[:, None] * axis, rtol=0, atol=1e-6)
-    assert np.abs(offset).max() <= 0.05 and np.abs(slope).max() <= 0.01
-    assert len(np.unique(slope.round(6))) == len(np.unique(offset.round(6))) == len(X)

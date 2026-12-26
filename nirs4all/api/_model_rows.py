@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 import nirs4all_core as core
@@ -19,7 +19,7 @@ from nirs4all.data.inputs import read_dataset
 
 from .core_model import core_model
 from .core_model import predict as predict_on_core
-from .core_run import names_in, sample_names, training_samples
+from .core_run import bands_of, names_in, sample_names, source_bands, take_columns, training_samples
 from .results import PredictResult
 
 
@@ -39,6 +39,19 @@ class LabelledRows:
     """The samples of ``spectro`` that trained a run of Core, or None when some of them are not in this dataset."""
     named: bool = True
     """False when the names are only row numbers, which say nothing about the samples of another set."""
+    bands: list[dict[str, Any]] | None = None
+    """The sources of ``spectro`` in the columns of ``X``, without their values (see ``core_run.source_bands``)."""
+
+    def _blocks(self, described: list[dict[str, Any]]) -> list[np.ndarray]:
+        """The columns of each source."""
+        return np.split(self.X, np.cumsum([source["shape"][1] for source in described])[:-1], axis=1)
+
+    def take_bands_of(self, run: core.NativePipeline) -> None:
+        """Keep the columns that hold the bands of a run of Core, in its order."""
+        if self.bands is not None:
+            columns = core.training_columns(self.bands, run)
+            self.X = np.concatenate([block[:, kept] for block, kept in zip(self._blocks(self.bands), columns, strict=True)], axis=1)
+            self.bands = [take_columns(source, kept) for source, kept in zip(self.bands, columns, strict=True)]
 
     def read_numbers(self) -> None:
         """For a regression: the numbers of text targets. A cell that is not a number has no measured value."""
@@ -50,7 +63,9 @@ class LabelledRows:
         rows = self.sample_ids
         if len(set(rows)) < len(rows):
             rows = [f"row{at}" for at in range(len(rows))]
-        made = dataset({"spectra": self.X}, sample_ids=rows, origin_ids=self.sample_ids, y=self.y, metadata=self.metadata or None)
+        sources = {"spectra": self.X} if self.bands is None else {source["name"]: block for source, block in zip(self.bands, self._blocks(self.bands), strict=True)}
+        made = dataset(sources, sample_ids=rows, origin_ids=self.sample_ids, y=self.y, metadata=self.metadata or None,
+                       representations=dict.fromkeys(sources, "tabular_numeric"), **bands_of(self.bands or []))
         return cast(dict[str, Any], made.to_dict())
 
 
@@ -83,7 +98,8 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     names, named = sample_names(data)
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(X, _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, chosen, data.repetition or data.specimen_column, named=named)
+    return LabelledRows(X, _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, chosen, data.repetition or data.specimen_column, named=named,
+                        bands=source_bands(data, new_rows=True))
 
 
 def _samples(data: SpectroDataset, selector: dict[str, Any]) -> list[int]:
@@ -142,7 +158,7 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
     """
     fitted = model if isinstance(model, core.NativePipeline) else core_model(model)
     if isinstance(fitted, (core.NativePipeline, core.FittedModel)):
-        return lambda rows, X: predict_on_core(fitted, X, {})
+        return lambda rows, X: predict_on_core(fitted, X if rows.bands is None else replace(rows, X=X).record(), {})
     if not hasattr(model, "predict"):
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, or the `.n4a` file of result.export")
     named = set(inspect.signature(model.predict).parameters) & {"sample_ids", "metadata"}

@@ -123,6 +123,17 @@ In other recipes, to judge the transformed spectra with several filters, write o
 
 `exclude` after the last model is refused, because that model has already learned from every row. Place it before the model.
 
+## A filter on the metadata
+
+A `MetadataFilter`, or a `CompositeFilter` of such filters only, is a rule of yours that
+reads neither the spectra nor the target. Its rows leave the run before the folds: no
+model trains on them, and no validation score counts them. The rows of the test partition
+stay, and all of them are predicted. A warning gives the number of removed rows.
+
+A filter that reads the spectra or the target learns in each fold from the training rows
+of that fold and removes training rows only. The validation rows are all predicted and
+scored, because a rule that removed its worst rows would make the score too good.
+
 ## Exclusion changes the fitting population
 
 

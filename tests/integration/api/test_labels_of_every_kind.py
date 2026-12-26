@@ -107,16 +107,19 @@ def test_two_group_columns_with_missing_cells_keep_the_unnamed_rows_together(tmp
 
 
 def test_scores_per_sample_with_a_missing_name(tmp_path: Path) -> None:
+    """Nothing says that two rows without a name are one sample: each is a sample of its own."""
     samples = SAMPLE.astype(float)
     samples[SAMPLE == 3] = np.nan
-    with pytest.raises(ValueError, match="row.s. have no value in `sample`"):
-        _run([KFold(3), Ridge()], _table({"sample": samples}, repetition="sample"), tmp_path)
-    with _run([KFold(3), Ridge()], _table({"sample": SAMPLE.astype(float)}, repetition="sample"), tmp_path) as result:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = _run([KFold(3), Ridge()], _table({"sample": samples}, repetition="sample"), tmp_path)
+    with result:
         plain = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="val")}
-        rows = [row for row in result.top(10, by_repetition="sample", score_scope="folds") if str(row["fold_id"]).removeprefix("fold").isdigit()]
+        rows = list(result.top(10, by_repetition="sample", score_scope="folds"))
         assert len(rows) == 3
         for row in rows:
-            held_out = np.asarray(plain[row["fold_id"]]["sample_indices"], dtype=int)
+            held_out = np.asarray(plain[row["fold_id"].removesuffix("_agg")]["sample_indices"], dtype=int)
             fit = np.setdiff1d(np.arange(N), held_out)
-            table = pd.DataFrame({"sample": SAMPLE[held_out], "y": Y[held_out], "p": Ridge().fit(X[fit], Y[fit]).predict(X[held_out])}).groupby("sample").mean()
+            names = np.where(SAMPLE == 3, -1 - np.arange(N), SAMPLE)
+            table = pd.DataFrame({"sample": names[held_out], "y": Y[held_out], "p": Ridge().fit(X[fit], Y[fit]).predict(X[held_out])}).groupby("sample").mean()
             assert row["val_score"] == pytest.approx(float(np.sqrt(((table["y"] - table["p"]) ** 2).mean())), rel=1e-4)

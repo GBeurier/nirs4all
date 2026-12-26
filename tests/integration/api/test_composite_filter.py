@@ -47,6 +47,31 @@ def test_a_composite_of_one_filter_equals_the_filter(tmp_path, name):
     assert composite == pytest.approx(_score({"exclude": FILTERS[name]()}, tmp_path / "b"), rel=1e-7)
 
 
+@pytest.mark.parametrize("composite", [False, True])
+def test_a_rule_on_the_metadata_removes_its_rows_before_the_folds(composite):
+    """The run is the one of the dataset without these rows. The test rows stay."""
+    sites = np.array(["b" if row % 7 == 0 else "a" for row in range(50)])
+
+    def run(steps, train):
+        dataset = SpectroDataset("filters")
+        for partition, rows in (("train", train), ("test", np.arange(40, 50))):
+            dataset.add_samples(X[rows], {"partition": partition})
+            dataset.add_targets(y[rows])
+            dataset.add_metadata(sites[rows, None].astype(object), headers=["site"])
+        result = nirs4all.run([*steps, KFold(3), PLSRegression(3)], dataset, verbose=0, random_state=1, save_artifacts=False)
+        return result, [result.filter(partition=part, fold_id=fold)[0] for part, fold in (("val", "avg"), ("test", "final"))]
+
+    rule = FILTERS["metadata"]()
+    kept = np.flatnonzero(sites[:40] == "a")
+    result, rows = run([{"exclude": CompositeFilter([rule, rule]) if composite else rule}], np.arange(40))
+    _, expected = run([], kept)
+    assert [len(row["y_pred"]) for row in rows] == [len(kept), 10]
+    for row, other in zip(rows, expected, strict=True):
+        np.testing.assert_allclose(row["y_pred"], other["y_pred"], rtol=1e-10)
+        np.testing.assert_array_equal(row["y_true"], other["y_true"])
+    assert any("6 of 40 training rows take no part in the run" in text and "`exclude` removes by their metadata" in text for text in result.warnings)
+
+
 def test_tag_and_dictionary_members(tmp_path):
     members = [FILTERS["spectra"](), FILTERS["metadata"]()]
     plain = _score({"tag": FILTERS["target"]()}, tmp_path / "a")
