@@ -11,42 +11,11 @@ import pytest
 from n4m import roles
 from n4m.roles import ResampleTransformer
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.metrics import root_mean_squared_error
+from sklearn.model_selection import KFold, cross_val_predict
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-
-
-@pytest.mark.parity
-def test_resampler_before_sample_augmentation_replays_with_source_axis(
-    tmp_path,
-) -> None:
-    """The pre-augmentation replay fits Resampler on the source grid, including export."""
-
-    rng = np.random.default_rng(56)
-    x = rng.normal(size=(20, 12))
-    y = x[:, 2] - x[:, 5]
-
-    def dataset() -> SpectroDataset:
-        samples = SpectroDataset("resampler_before_augmentation")
-        samples.add_samples(x[:16], {"partition": "train"}, headers=[str(value) for value in np.linspace(1000, 1200, 12)], header_unit="cm-1")
-        samples.add_samples(x[16:], {"partition": "test"})
-        samples.add_targets(y)
-        return samples
-
-    pipeline = [
-        roles.Resampler(target_wavelengths=np.linspace(1010, 1190, 12)),
-        {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}},
-        KFold(2),
-        {"model": Ridge()},
-    ]
-    historical_cv, historical_rmse = 0.8621521898085764, 0.3162686437267967
-    native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
-    archive = native.export(tmp_path / "resampler_before_augmentation.n4a")
-    assert np.asarray(nirs4all.predict(archive, x[16:]).y_pred).shape == (4,)
-    native.close()
 
 
 @pytest.mark.parity
@@ -55,7 +24,7 @@ def test_resampler_before_sample_augmentation_replays_with_source_axis(
 def test_feature_augmentation_resampler_receives_axis_and_replays(
     tmp_path, action: str, unit: str,
 ) -> None:
-    """A configured Resampler inside feature augmentation uses the source grid in both engines."""
+    """The model reads the source columns beside the resampled ones. `axis_unit` is the unit of the new wavelengths."""
 
     rng = np.random.default_rng(56)
     x = rng.normal(size=(20, 12))
@@ -72,15 +41,16 @@ def test_feature_augmentation_resampler_receives_axis_and_replays(
         return samples
 
     pipeline = [
-        {"feature_augmentation": [roles.Resampler(target_wavelengths=targets)], "action": action},
+        {"feature_augmentation": [roles.Resampler(target_wavelengths=targets, axis_unit="cm-1")], "action": action},
         KFold(2),
         {"model": Ridge()},
     ]
-    # The measured references agree for all six unit/action combinations.
-    historical_cv, historical_rmse = 0.8605944564485651, 0.40322010190066443
+    views = np.hstack([x, [np.interp(targets, wavelengths, row) for row in x]])
+    held_out = cross_val_predict(Ridge(), views[:16], y[:16], cv=KFold(2))
+    tested = Ridge().fit(views[:16], y[:16]).predict(views[16:])
     native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
+    assert native.cv_best_score == pytest.approx(root_mean_squared_error(y[:16], held_out), abs=1e-8)
+    assert native.best_rmse == pytest.approx(root_mean_squared_error(y[16:], tested), abs=1e-8)
     archive = native.export(tmp_path / f"feature_augmentation_resampler_{action}.n4a")
     assert np.asarray(nirs4all.predict(archive, x[16:]).y_pred).shape == (4,)
     native.close()

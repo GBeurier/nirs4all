@@ -302,7 +302,7 @@ def test_cross_validation_rows_and_scores_follow_the_declared_folds(name: str) -
     case = _case(name)
     data = _data(case).get_dataset_at(0)
     train = {"partition": "train"}
-    x, y = np.asarray(data.x(train, layout="2d")), data.y(train).ravel()
+    x, y = np.asarray(data.x(train, layout="2d")), data.y({**train, "y": "raw"}).ravel()  # The rows of a result keep the names of the classes.
     assert x.dtype == np.float64
     samples = np.asarray(data.index_column("sample", train), dtype=int)
     repetition = case.dataset_kwargs.get("repetition")
