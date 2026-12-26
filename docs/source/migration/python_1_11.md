@@ -46,7 +46,6 @@ to change. No other engine tries it.
 | `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()` and `str(dataset)`. `content_hash` has no replacement |
 | `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
 | `HeaderUnit`, `FeatureLayout`, `FeatureSource` | The texts `"nm"` and `"cm-1"`. The other two have no replacement |
-| A `by_source` branch with one model for each source and no merge | `{"merge": "mean"}` after it, or one run for each source |
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
 | `sample` in `finetune_params` | `sampler` |
@@ -67,7 +66,9 @@ to change. No other engine tries it.
 | `reason` in `MetadataFilter`, `CompositeFilter` and `SampleFilter`, and `exclusion_reason` | Remove it. `tag_name` names the flag of a `tag` step, and the warning of a run counts the rows that `exclude` removes |
 | `get_excluded_indices`, `get_kept_indices`, `get_filter_stats` and `transform` of a filter | `mask = rule.fit(X, y).get_mask(X, y)`: `np.flatnonzero(~mask)`, `np.flatnonzero(mask)`, `mask.mean()` |
 
-A final model is made for the best variant only. `refit={"top_k": 3}` makes three.
+Each model that you write has a final model: models one after the other, and the model of each source of a `by_source`
+branch. Of the variants of one model (a sweep, a choice), only the best has one. `refit={"top_k": 3}` adds the three best
+of the whole recipe.
 
 ## What stops at once
 
@@ -339,6 +340,9 @@ it. Classifiers do not change.
 
 Version 1.10 chose the best model on the test rows, so its test score was too good. Core makes two folds of the
 training rows, chooses on them, and says so in `result.notices`. Write a splitter to choose the folds yourself.
+
+With `refit=False`, version 1.10 trained once on all the training rows. The run now keeps the scores of the two folds and
+makes no final model, as with a splitter. Remove `refit=False` to have a model of all the rows.
 
 ### The first row of `result.top()`
 

@@ -19,7 +19,7 @@ print(prediction.values)
 | `model` | Which model predicts |
 | --- | --- |
 | The result of `nirs4all.run` | The final model of the best variant |
-| A row such as `result.best` | The final model of this row. The result must still be open |
+| A row such as `result.best` | The final model of this row: the best variant of each model has one. The result must still be open |
 | `"model.n4a"` | The model of the file, see {doc}`exporting_models` |
 | What `nirs4all.retrain` returned | The new model |
 
