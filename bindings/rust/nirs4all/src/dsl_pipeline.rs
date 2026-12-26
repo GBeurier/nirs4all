@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::dsl_aggregation::Aggregate;
-use super::dsl_cut_target::{cut_targets, Cut, CUT_POINTS};
+use super::dsl_cut_target::{Cut, CUT_POINTS};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
 use super::dsl_sources::Features;
@@ -938,7 +938,7 @@ fn fit_dsl_fields(
         task: TrainingTask::Regression,
         nearest_class: false,
     };
-    let undeclared = super::dsl_task::is_undeclared(&given);
+    let undeclared = nirs4all_io_core::training_record::is_task_undeclared(&given);
     if undeclared {
         let controllers = Catalog::controllers(&mut manifest.clone(), chosen.task)?;
         chosen = super::dsl_task::decide(
@@ -1010,7 +1010,7 @@ fn fit_dsl_fields(
             None => given.to_mut(),
         };
         let (points, told) = cut.points(record, &unplaced.training, input.aggregate.is_none())?;
-        cut_targets(record, &points)?;
+        nirs4all_io_core::training_record::cut_targets(record, &points)?;
         cut_points = Some(points);
         notices.extend(told);
         applied_steps.push((*step).clone());

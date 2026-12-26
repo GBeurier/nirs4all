@@ -53,6 +53,7 @@ impl<'a> Cut<'a> {
         left_out: &BTreeMap<String, String>,
         units_once: bool,
     ) -> Result<(Vec<Vec<f64>>, Option<String>), String> {
+        refuse_classes(record)?;
         let Some(method) = self.learns else {
             let edges = self.params.get("edges").cloned().unwrap_or_default();
             let edges = serde_json::from_value(edges).ok();
@@ -62,7 +63,6 @@ impl<'a> Cut<'a> {
             )?;
             return Ok((vec![edges], None));
         };
-        refuse_classes(record)?;
         let data = &record["dataset"];
         let ids = data["sample_ids"].as_array().into_iter().flatten();
         let ids = ids.map(|id| id.as_str().unwrap_or_default());
@@ -187,37 +187,4 @@ pub(super) fn take_units(dsl: &mut Value) -> bool {
         },
         _ => false,
     }
-}
-
-/// Replace the targets of a dataset record by the number of their interval between the points of
-/// [`Cut::points`].
-pub(crate) fn cut_targets(record: &mut Value, points: &[Vec<f64>]) -> Result<(), String> {
-    refuse_classes(record)?;
-    let data = &mut record["dataset"];
-    let mut columns = Vec::<Vec<&mut Value>>::new();
-    for row in data["y"]["values"].as_array_mut().into_iter().flatten() {
-        let cells = match row {
-            Value::Array(cells) => cells.as_mut_slice(),
-            cell => std::slice::from_mut(cell),
-        };
-        columns.resize_with(columns.len().max(cells.len()), Vec::new);
-        for (column, cell) in columns.iter_mut().zip(cells) {
-            column.extend(cell.is_number().then_some(cell));
-        }
-    }
-    for (index, cells) in columns.into_iter().enumerate() {
-        let edges = points.get(index).or(points.first());
-        let edges = edges.ok_or("`y_processing` has no point of its cut")?;
-        let values = cells.iter().filter_map(|cell| cell.as_f64());
-        let values = values.collect::<Vec<_>>();
-        if values.is_empty() {
-            continue;
-        }
-        for (cell, value) in cells.into_iter().zip(values) {
-            *cell = edges.partition_point(|point| *point <= value).into();
-        }
-    }
-    data["y"]["dtype"] = "int64".into();
-    data["task_type"] = "classification".into();
-    Ok(())
 }

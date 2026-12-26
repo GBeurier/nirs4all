@@ -1,10 +1,11 @@
 //! The rows that a dataset keeps for the validation (partition `val`) and the folds that it
-//! declares, as the recipe reads them. DAG-ML decides; this module writes the record.
+//! declares, as the recipe reads them. DAG-ML decides, and IO writes the record.
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{DeclaredValidation, DslHostNeeds, ValidationRows};
+use nirs4all_io_core::training_record::{leave_out_partition, partitions, rename_partition};
 use serde_json::{json, Value};
 
 /// The dataset that the recipe trains on. `folds` and `refit_scope` are those of the request.
@@ -18,7 +19,7 @@ pub(super) fn read<'a>(
     if refit_scope.is_some() && folds.is_none() {
         return Err("`refit_scope` belongs beside `folds`".into());
     }
-    let count = |part: &str| parts(record).filter(|value| *value == part).count();
+    let count = |part: &str| partitions(record).filter(|value| *value == part).count();
     let labels = record["fold_ids"].as_array().into_iter().flatten();
     let labels = labels.filter_map(Value::as_str).collect::<BTreeSet<_>>();
     let listed = folds.as_ref().and_then(Value::as_array).map(Vec::len);
@@ -46,7 +47,7 @@ pub(super) fn read<'a>(
         ValidationRows::Holdout => {
             let of = |part| -> Vec<&Value> {
                 let ids = record["dataset"]["sample_ids"].as_array();
-                let rows = ids.into_iter().flatten().zip(parts(record));
+                let rows = ids.into_iter().flatten().zip(partitions(record));
                 // A copy trains with its row, and no fold lists it.
                 let copies = record["copy_of"].as_array();
                 let copied = |row: usize| copies.is_some_and(|copies| !copies[row].is_null());
@@ -62,91 +63,10 @@ pub(super) fn read<'a>(
                 "validation_sample_ids": of("val"),
             }]));
             *refit_scope = Some(RefitScope::HoldoutTrain);
-            rename(given.to_mut(), "train");
+            rename_partition(given.to_mut(), "val", "train");
         }
-        ValidationRows::Test => rename(given.to_mut(), "test"),
-        ValidationRows::Unused => leave_out(given.to_mut()),
+        ValidationRows::Test => rename_partition(given.to_mut(), "val", "test"),
+        ValidationRows::Unused => leave_out_partition(given.to_mut(), "val"),
     }
     Ok(given)
-}
-
-fn parts(record: &Value) -> impl Iterator<Item = &Value> {
-    let parts = record["dataset"]["partitions"]["values"].as_array();
-    parts.into_iter().flatten()
-}
-
-/// The validation rows become rows of the partition `part`.
-fn rename(record: &mut Value, part: &str) {
-    let parts = record["dataset"]["partitions"]["values"].as_array_mut();
-    for value in parts.into_iter().flatten().filter(|value| *value == "val") {
-        *value = json!(part);
-    }
-}
-
-/// Take the validation rows out of the record.
-pub(super) fn leave_out(record: &mut Value) {
-    let kept = parts(record).map(|part| part != "val").collect::<Vec<_>>();
-    let ids = record["dataset"]["sample_ids"].as_array();
-    let left = ids.into_iter().flatten().zip(&kept);
-    let left = left.filter(|(_, kept)| !**kept).map(|(id, _)| id.clone());
-    let left = left.collect::<Vec<_>>();
-    for key in ["origin_ids", "fold_ids", "copy_of"] {
-        keep(record.get_mut(key), &kept);
-    }
-    let raw = &mut record["dataset"];
-    for key in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
-        keep(raw.get_mut(key), &kept);
-    }
-    for key in ["y", "target_mask", "groups", "partitions"] {
-        keep_array(raw.get_mut(key), &kept);
-    }
-    let columns = raw.get_mut("metadata").and_then(Value::as_object_mut);
-    for column in columns.into_iter().flat_map(|columns| columns.values_mut()) {
-        keep(Some(column), &kept);
-    }
-    for source in raw["sources"].as_array_mut().into_iter().flatten() {
-        // A source can have fewer samples than the dataset, in another order.
-        let ids = source["sample_ids"].as_array().into_iter().flatten();
-        let kept = ids.map(|id| !left.contains(id)).collect::<Vec<_>>();
-        keep(source.get_mut("sample_ids"), &kept);
-        keep_array(source.get_mut("presence_mask"), &kept);
-        let offsets = source["offsets"]["values"].as_array();
-        let offsets = offsets.into_iter().flatten().filter_map(Value::as_u64);
-        let offsets = offsets.collect::<Vec<_>>();
-        if offsets.is_empty() {
-            keep_array(source.get_mut("array"), &kept);
-            continue;
-        }
-        // Series of different lengths, one after the other.
-        let lengths = offsets.windows(2).map(|ends| ends[1] - ends[0]);
-        let lengths = lengths.zip(&kept).collect::<Vec<_>>();
-        let points = lengths
-            .iter()
-            .flat_map(|(length, kept)| (0..*length).map(|_| **kept));
-        let points = points.collect::<Vec<_>>();
-        for key in ["array", "time_coordinates", "value_validity"] {
-            keep_array(source.get_mut(key), &points);
-        }
-        let mut ends = vec![0];
-        for (length, _) in lengths.iter().filter(|(_, kept)| **kept) {
-            ends.push(ends[ends.len() - 1] + length);
-        }
-        source["offsets"]["shape"] = json!([ends.len()]);
-        source["offsets"]["values"] = json!(ends);
-    }
-}
-
-/// Keep some of the values of a list. An absent field stays absent.
-fn keep(values: Option<&mut Value>, kept: &[bool]) {
-    if let Some(values) = values.and_then(Value::as_array_mut) {
-        let mut kept = kept.iter();
-        values.retain(|_| kept.next().is_none_or(|kept| *kept));
-    }
-}
-
-fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
-    if let Some(array) = array.filter(|array| array.is_object()) {
-        keep(array.get_mut("values"), kept);
-        array["shape"][0] = json!(array["values"].as_array().map_or(0, Vec::len));
-    }
 }

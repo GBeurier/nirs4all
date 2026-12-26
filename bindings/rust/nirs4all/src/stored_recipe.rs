@@ -7,15 +7,16 @@ use crate::methods_contracts::{
     NativePipelineStep, METHODS_ESTIMATOR_FIT_INPUTS_PARAM, READ_SOURCES,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
-use crate::pipeline_workflow::dsl_cut_target::{cut_targets, CUT_POINTS};
+use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use crate::pipeline_workflow::dsl_pipeline::LEARNED_TASK;
-use crate::pipeline_workflow::dsl_task::{is_undeclared, write_task};
+use crate::pipeline_workflow::dsl_task::write_task;
 use crate::pipeline_workflow::dsl_unplaced_rows::{unplaced_rows, EXCLUDED_ROWS};
 use crate::run_states::trained_record;
 use dag_ml_core::{
     BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, GraphSpec,
     TrainingDataIdentity, TrainingTask, DSL_TRAINING_RECIPE_METADATA_KEY,
 };
+use nirs4all_io_core::training_record::{cut_targets, is_task_undeclared};
 
 /// The DSL recipe in an archive.
 pub(crate) const RECIPE_MEMBER: &str = "recipe.json";
@@ -126,7 +127,7 @@ impl StoredRecipe {
     ) -> ActionResult<Cow<'a, Value>> {
         let cut = campaign.metadata.get(CUT_POINTS);
         let task = campaign.metadata.get(LEARNED_TASK);
-        let task = task.filter(|_| is_undeclared(&record));
+        let task = task.filter(|_| is_task_undeclared(&record));
         if cut.is_none() && task.is_none() {
             return Ok(record);
         }

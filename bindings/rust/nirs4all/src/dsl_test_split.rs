@@ -2,18 +2,14 @@
 //! those that the first of two splitters holds out, or those of the only fold of a file. They
 //! reach no fit and no choice.
 use dag_ml_core::FoldSet;
+use nirs4all_io_core::training_record::{leave_out_partition, partitions};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 pub(super) const UNUSED: &str = "The first of the two splitters is not used: it chooses the test rows, and the dataset has its own. All its training rows go to the second splitter.";
 
-fn parts(record: &Value) -> impl Iterator<Item = &Value> {
-    let parts = record["dataset"]["partitions"]["values"].as_array();
-    parts.into_iter().flatten()
-}
-
 pub(super) fn has_test_rows(record: &Value) -> bool {
-    parts(record).any(|part| part == "test")
+    partitions(record).any(|part| part == "test")
 }
 
 /// The held-out rows of the first splitter become test rows.
@@ -65,17 +61,16 @@ fn change(
     let ids = record["dataset"]["sample_ids"].as_array();
     let ids = ids.into_iter().flatten().filter_map(Value::as_str);
     let ids = ids.map(String::from).collect::<Vec<_>>();
-    if let Some(id) = test.iter().find(|id| !ids.contains(id)) {
+    let rows = ids.iter().collect::<BTreeSet<_>>();
+    if let Some(id) = test.iter().find(|id| !rows.contains(id)) {
         return Err(format!(
             "{who} chooses the test row `{id}`, which a step makes from several rows of the dataset: give the test rows in the dataset, and keep one splitter"
         ));
     }
     let mut left = 0;
-    let given = parts(record)
-        .map(Value::as_str)
-        .chain(std::iter::repeat(None));
+    let given = partitions(record).chain(std::iter::repeat("train"));
     let values = ids.iter().zip(given).map(|(id, part)| {
-        match part.unwrap_or("train") {
+        match part {
             "train" if test.contains(id) => "test",
             "train" if known.contains(id) && !train.contains(id) => {
                 left += 1;
@@ -94,7 +89,7 @@ fn change(
         train.len() + test.len() + left
     )];
     if left > 0 {
-        super::dsl_validation_rows::leave_out(record);
+        leave_out_partition(record, "val");
         told.push(format!(
             "{left} training rows are not used: {who} has them in neither part"
         ));
