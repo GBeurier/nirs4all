@@ -264,7 +264,7 @@ nirs4all_run_multimodal <- function(dataset, pipeline, source_policies)
   # One model for each target.
   parts <- lapply(answer$target_results, function(result) .nirs4all_prediction(result$replay))
   found <- parts[[1L]]
-  if (length(parts) > 1L) found$y_pred <- vapply(parts, `[[`, numeric(length(found$sample_ids)), "y_pred")
+  if (length(parts) > 1L) found$y_pred <- do.call(cbind, lapply(parts, `[[`, "y_pred"))
   found$target_names <- vapply(answer$target_results, `[[`, "", "target_name")
   structure(found, native_json = attr(answer, "native_json"))
 }
