@@ -429,14 +429,18 @@ full pipelines.
 
 `MultimodalRegressor(transformers, model)` and `MultimodalClassifier(transformers, model)`
 give one transform for each named source, then one model on their columns side by
-side. In a recipe they stand for a source branch, a merge and a model, so each
-transform learns from the training rows of its fold.
+side. Each transform learns from the training rows of its fold.
 
 | Argument | Meaning |
 |---|---|
 | `transformers` | The transform of each source by its name; `None` reads the source as it is |
 | `model` | The model |
-| `name` | The name of the model in the results |
+| `fusion` | `"early"` (default) puts the columns side by side. `"intermediate"` gives the model one block for each source, as `MBPLS` of `n4m.roles` reads |
+| `source_weights` | What multiplies the columns of a source, by its name: 1 by default |
+| `missing_source_policy` | `"error"` (default), or `"zero_with_indicator"` for samples that lack a source: they have zeros there, and one more column for each source says which samples have it |
+
+A search reaches the parameters inside, for example `transformers__nir__n_components`,
+`source_weights__nir` or `model__alpha`.
 
 `TensorPCA(n_components=None, whiten=False, random_state=None)` is a PCA of images
 or series of one shape. It refuses arrays of another shape at the prediction.

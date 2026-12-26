@@ -289,11 +289,11 @@ dataset = DatasetConfigs("spectra.csv", signal_type="reflectance")
 
 ## Task Type
 
-The dataset decides the task of a run. By default, it is a classification when the
-targets are text, whole numbers with 2 to 100 distinct values, or a few distinct
-decimals between 0 and 1. It is a regression otherwise. For whole numbers that are quantities, such as a
-moisture of 28, 29 or 31 %, declare the regression: a regressor is refused on classes. Declare it also for a multimodal dataset whose test rows hold a
-value that no training row has.
+The model decides the task of a run. A classifier reads the targets as classes, text or
+numbers, and a regressor reads them as quantities, such as a moisture of 28, 29 or 31 %.
+A classifier is refused on measured values, such as 12.7. A regressor on text learns the
+numbers of the classes, and a warning says so. When you declare the task, a model for the
+other task is refused.
 
 A regression also reads numbers written as text, such as `"28.5"`. A cell that is
 no number, such as `<LOD`, `n.d.` or `1,234.5`, is then a

@@ -26,16 +26,18 @@ to change. No other engine tries it.
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
 | `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
 | The pipeline diagram, the candlestick chart, the summary of branches | No replacement |
-| `MultimodalRegressor(source_weights=..., missing_source_policy=..., target_policy=...)` | No replacement: `MultimodalRegressor(transformers, model)` |
+| `MultimodalRegressor(target_policy=..., backend=...)` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay |
 | `repetition_spec`, `relations` and representations of several sources in a configuration | `nirs4all_io.MultimodalDataset`, which joins the sources by sample |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
 | `value_mapping` and `min_samples` of a `by_metadata` branch | No replacement: write a metadata column with the wanted groups |
 | A list of filters, or a named filter without its branch, in `tag` | One `{"tag": {"name": filter}}` just before each `by_tag` branch |
 | `{"merge": {"sources": "stack"}}`, `"dict"`, and weights or a choice of sources | `{"merge": {"sources": "concat"}}` |
+| A `by_source` branch with one model for each source and no merge | `{"merge": "mean"}` after it, or one run for each source |
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
-| `sample`, `approach` in `finetune_params` | `sampler`, and no `approach` |
+| `sample` in `finetune_params` | `sampler` |
+| `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
 | `row["id"]`, `row["branch_id"]`, `row["metadata"]` | `row["variant_id"]`, `row["branch_name"]`, and `sample_ids` to join your own columns |
 | `fold_id` `"0"`, `"1"` | `"fold0"`, `"fold1"` |
 
@@ -286,12 +288,11 @@ for model in (Ridge(), RandomForestRegressor(20, random_state=0)):
 ### Regression on whole numbers
 
 This concerns percent, days or grades, with 2 to 100 distinct values. Version 1.10 replaced them by their rank: 20, 25,
-30, 35 became 0, 1, 2, 3. The model and its error were in ranks. Version 1.11 reads such targets as classes and
-refuses a regressor on them. Declare the regression with `task_type`, and the model learns the values.
+30, 35 became 0, 1, 2, 3. The model and its error were in ranks. In version 1.11 a regressor learns the values.
 
 ```python
 grade = 5 * np.round(y / 5).astype(int)
-whole = {**data, "train_y": grade[:90], "test_y": grade[90:], "task_type": "regression"}
+whole = {**data, "train_y": grade[:90], "test_y": grade[90:]}
 print(nirs4all.run([KFold(3), PLSRegression(4)], whole, **quiet).cv_best_score)  # 1.10: 0.457   1.11: 2.287
 ```
 

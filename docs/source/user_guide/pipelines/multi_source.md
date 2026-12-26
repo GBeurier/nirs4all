@@ -41,10 +41,6 @@ each source in the specification, and a saved model finds its sources by their `
 any order. An `id` such as `source_1` still means the second source, so choose other names.
 Without an `id`, give the sources in the order of the training.
 
-Core does not write the model file of several sources yet. Give
-`save_artifacts=False` to `run`: the scores and the predictions of the run stay
-complete, and the final model predicts while the result is open.
-
 (sources-aligned-by-sample)=
 ### From arrays aligned by sample
 
@@ -76,14 +72,14 @@ model = MultimodalRegressor(
     {"nir": make_pipeline(StandardScaler(), PCA(5)), "markers": StandardScaler()},
     Ridge(),
 )
-result = nirs4all.run([KFold(3), {"model": model}], data, save_artifacts=False)
+result = nirs4all.run([KFold(3), {"model": model}], data)
 print(result.cv_best_score)
 ```
 
 `MultimodalRegressor` gives one transform for each source, then one model on their
-columns side by side. `MultimodalClassifier` does the same for classes. They stand
-for the source branch, the merge and the model of the next section. `TensorPCA` of
-`nirs4all.operators.models` prepares images and series.
+columns side by side. `MultimodalClassifier` does the same for classes. `TensorPCA` of
+`nirs4all.operators.models` prepares images and series. The arguments that weight a
+source, or accept samples that lack one, are in {doc}`/reference/models`.
 
 ## Source Branches
 
@@ -164,10 +160,9 @@ pipeline = [
 ]
 ```
 
-Without the last model, the run gives one model per source. Remove the merge, or
-write `{"merge": {"sources": "concat"}}`. A source can then hold choices, such as
-`{"_or_": [roles.SNV(), StandardScaler()]}`. Each source keeps the choice with the
-best validation score of its own model.
+Without the last model, write `{"merge": "mean"}`: the run then gives the mean of the
+models of the sources. For one separate model on each source, train each source as its own
+dataset.
 
 ## Complete Example
 
@@ -202,7 +197,6 @@ def pipeline(model):
 result = nirs4all.run(
     [pipeline(PLSRegression(n_components=5)), pipeline(RandomForestRegressor(n_estimators=100, random_state=0))],
     {"X": [spectra, markers], "y": y},
-    save_artifacts=False,
 )
 for row in result.top(2, fold_id="avg"):
     print(row["model_name"], round(row["val_score"], 3))

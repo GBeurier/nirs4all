@@ -211,9 +211,9 @@ Any scikit-learn compatible model:
 
 ### How do I know if my task is regression or classification?
 
-The targets decide. Text and whole numbers with 2 to 100 distinct values are classes,
-other numbers are a regression. A model for the other task is refused. Declare the
-task when the whole numbers are quantities:
+The model decides: a classifier reads the targets as classes, and a regressor as
+quantities. A classifier is refused on measured values, such as 12.7. When you declare
+the task of the dataset, a model for the other task is refused:
 ```python
 dataset = DatasetConfigs("data/", task_type="regression")
 ```

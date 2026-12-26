@@ -81,8 +81,7 @@ residual = [
     {"merge": {"sources": "concat"}},
     {"model": ResidualModel(base=PLSRegression(n_components=3), learner=Ridge(alpha=1.0), gate=False)},
 ]
-# Core does not write the file of a model on several sources yet: predict while the result is open.
-result = nirs4all.run(residual, two_sources, name="residual", save_artifacts=False, verbose=0)
+result = nirs4all.run(residual, two_sources, name="residual", verbose=0)
 new_samples = SpectroDataset("new_samples")
 new_samples.add_samples([spectra[40:], markers[40:]], {"partition": "test"})
 prediction = nirs4all.predict(result, new_samples)

@@ -79,7 +79,7 @@ def make_dataset() -> SpectroDataset:
 
 def run(title: str, pipeline: list) -> None:
     """Run a pipeline and print its scores."""
-    result = nirs4all.run(pipeline, make_dataset(), save_artifacts=False, verbose=0, plots_visible=args.show)
+    result = nirs4all.run(pipeline, make_dataset(), verbose=0, plots_visible=args.show)
     test_rows = len(result.best["y_pred"])
     print(f"{title}: validation RMSE = {result.best_score:.3f}, {test_rows} predictions in the best entry")
 

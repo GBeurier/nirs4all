@@ -57,6 +57,7 @@ print(f"Best score: {result.best_score:.4f}")
     "finetune_params": {
         "n_trials": 20,              # Number of optimization trials
         "sampler": "tpe",            # Search method
+        "approach": "grouped",       # "grouped" (default) or "single"
         "verbose": 1,                # Logging verbosity (0, 1, or 2)
         "eval_mode": "mean",         # For grouped: "mean" (default), "best", "robust_best"
         "seed": 42,                  # Reproducible optimization
@@ -409,6 +410,10 @@ training fold. The folds of the search lie inside each training fold: with
 refuses a larger value, and the run stops with its error.
 When you declare the folds yourself, the inner folds are the other declared
 folds. See {doc}`/reference/nodes/split`.
+
+**Approach.** Each outer fold has its own search on its training rows, and the final
+model has one more on all of them. `"grouped"` scores a trial on inner folds of these
+rows. `"single"` holds out 20 % of them once: one fit for each trial, and a less certain choice.
 
 **Samplers.** `random`, `sobol` (low-discrepancy, bit-exact to
 `scipy.stats.qmc.Sobol`), `lhs`, `ternary` (unimodal integers, e.g. PLS

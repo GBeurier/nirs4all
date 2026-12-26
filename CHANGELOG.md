@@ -57,8 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `nirs4all.predict` takes a `SpectroDataset` with several sources, or files
     that give one, for a model of Core.
   - A `MultimodalDataset` with several rows for one of its
-    `independent_unit_ids` stays with the Python engine, which counts each unit
-    once in the fits and in the scores.
+    `independent_unit_ids` is refused: Core counts each row once.
   - `val` rows without a splitter choose the model, and `cv_best_score` is
     their score, also for one model. The final model does not learn them.
   - A class that does not exist, or that refuses its parameters, stops the
@@ -72,10 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     a folder, and `study_name` the file of the trials in it.
   - `exclude` judges the spectra as the steps before it left them, also after
     `feature_augmentation`, `concat_transform`, a choice of transforms and in
-    a search. The Python engine judged the original spectra there, with a
+    a search. SDK 1.10.0 judged the original spectra there, with a
     warning.
   - `nirs4all.calibrate` warns when the calibration rows trained the model of
-    the result. `nirs4all.explain` does not read this result yet.
+    the result.
   - `nirs4all.predict` and `nirs4all.retrain` take this result, the row of its
     final model, or the `.n4a` file of its `export`. A transfer gives a model
     without scores, which `predict` takes and `export` writes. Core trains it,
@@ -91,7 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     each processor. The scores do not depend on it. `checkpoint` names a file
     that keeps the finished folds, and the same call goes on from there after
     a stop. `progress` receives each finished task, and an error that it
-    raises stops the run. The Python engine does not take these options.
+    raises stops the run.
 - `nirs4all.hosts.PythonHost` gives each operator to the Python library that
   runs it: PyTorch, TensorFlow, JAX, AutoGluon, then scikit-learn. A network is a factory
   with the decorator `framework`, or an object of its library.
@@ -1022,15 +1021,7 @@ libraries. These parts left it:
   one result per branch. Its scores do not change.
 - `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
   now reports the class probabilities.
-- **Recheck `by_source` runs with one model per source and choices such as
-  `_or_` in a source after the first.** Each source now keeps the choice with
-  the best validation score of its own model. SDK 1.10.0 compared the scores of
-  the first source only, so the order of the options decided for the others. In
-  one example, `[StandardScaler(), Normalizer()]` kept `Normalizer` for the second
-  source, with a validation RMSE of 3.34 instead of 3.08. The reverse order
-  kept `StandardScaler`. With `refit={"top_k": 2}`, each source is also refitted
-  with its own second choice. Such a run can take one more pass of
-  cross-validation. Choices in the first source only do not change.
+
 - A key that a step does not read now gives a warning, with the accepted
   keys. The recipe still runs as if the key were absent, as in SDK 1.10.0,
   which gave no message. **Recheck the recipes that warn.** Frequent cases:
@@ -1394,8 +1385,6 @@ SDK 1.10.0 refused these recipes before the first fit.
   `model`.
 - `_or_` before a PyTorch network with `train_params`. The network keeps its
   layers and its initial weights for each choice.
-- `by_source` with one model per source: no merge, one list of steps for every
-  source, and `_cartesian_`, `_chain_` or model parameters in a source.
 - A model after branches, without a merge, is trained once per branch. Each of
   these models can be exported: `result.export(path, source=row)`.
 - Several models after a merge. Each one is trained and scored on the same
@@ -1991,8 +1980,6 @@ refused now get a message that says what to write instead.
   call and its replacement.
 - `project=` of `nirs4all.run` is a text label. A `Path` object is refused before the run: use
   `workspace_path`.
-- A stored run with several final models, for example one per source, needs
-  `output="output:source_0"` or the chain ID of one model to predict.
 - `plot_top_k` draws the models of the same name of each branch. The residual
   axis says predicted - true.
 - On Windows, `export` and `session.save` can replace an `.n4a` file that a loaded

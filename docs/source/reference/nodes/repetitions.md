@@ -145,7 +145,7 @@ pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"model": PLSRegression(n_components=3)},
 ]
-result = nirs4all.run(pipeline, dataset, save_artifacts=False)
+result = nirs4all.run(pipeline, dataset)
 print("CV validation score:", result.cv_best_score)
 print("Selected model test RMSE:", result.best_rmse)
 ```
@@ -158,9 +158,6 @@ print("Selected model test RMSE:", result.best_rmse)
 are joined into 124 columns before the model. No merge step is needed. CV now splits the 24 training materials, not the
 96 scans. The six held-out materials receive six predictions.
 `rep_0` means the first stored scan of each material; it does not mean instrument 0.
-
-Core does not write the model file of repetitions side by side yet. Give
-`save_artifacts=False`: the scores and the predictions of the run stay complete.
 
 ## Keep scans on a view axis instead
 

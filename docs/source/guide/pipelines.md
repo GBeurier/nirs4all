@@ -704,7 +704,7 @@ pipeline = [
     )},
 ]
 
-with nirs4all.run(pipeline, dataset, save_artifacts=False) as result:
+with nirs4all.run(pipeline, dataset) as result:
     print(result.best_rmse)
     # New rows: a dataset with the same sources.
     new = SpectroDataset("new_rows")
@@ -738,7 +738,7 @@ This example requires the nirs4all Python library. For R, Octave, or JavaScript,
 
 ::::
 
-**Expected result:** the final model keeps the preparation of the sources, the PLS base and the Ridge correction together, and gives eight predictions. Core does not write the `.n4a` file of a model on several sources yet, so predict while the result is open. The two sources must describe the same observations; real files should be joined by sample IDs before loading.
+**Expected result:** the final model keeps the preparation of the sources, the PLS base and the Ridge correction together, and gives eight predictions. The two sources must describe the same observations; real files should be joined by sample IDs before loading.
 
 The examples demonstrate the data flow. They are not evidence that a more complex model improves a real spectroscopy problem. Follow {doc}`evaluation` to choose the test that answers your deployment question.
 

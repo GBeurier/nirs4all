@@ -252,7 +252,7 @@ Combines outputs from preceding branches.
 
 For duplication branches, `"auto"`, `True`, and `{"branch": "auto"}` select feature merging; `"concat"` also collects features in this context. A feature merge needs a downstream model. The indexed `{"features": [0, 1]}` form uses only those branch outputs, in the listed order. `"all"` combines branch features and branch-model predictions for a downstream model.
 
-For `by_source` branches with one model per source, `"auto"`, `True`, and `{"branch": "auto"}` select source concatenation. When there is no downstream model, the scores and the rows of each source stay separate.
+A `by_source` branch needs a merge just after it: `"concat"` before one model for all sources, `"mean"` when each source ends with its own model, or `"predictions"` before a model that learns from the models of the sources.
 
 ---
 
@@ -358,7 +358,7 @@ Converts repetition groups (multiple spectra per physical sample) into a multi-s
 {"rep_to_sources": "Sample_ID"}
 ```
 
-**Behavior:** Groups spectra by the specified metadata column (e.g., `"Sample_ID"`). Each repetition becomes a separate source in the multi-source dataset. Run it with `save_artifacts=False`: Core does not write the model file of several sources yet.
+**Behavior:** Groups spectra by the specified metadata column (e.g., `"Sample_ID"`). Each repetition becomes a separate source in the multi-source dataset.
 
 ---
 
@@ -371,7 +371,7 @@ Converts repetition groups into separate preprocessing pipelines.
 {"rep_to_pp": "Sample_ID"}
 ```
 
-**Behavior:** Groups spectra by the specified metadata column. Each repetition becomes a separate preprocessing view, enabling per-repetition processing. Run it with `save_artifacts=False` too.
+**Behavior:** Groups spectra by the specified metadata column. Each repetition becomes a separate preprocessing view, enabling per-repetition processing.
 
 ---
 

@@ -72,7 +72,7 @@ def train(name, *steps):
         dataset="sample_data/multi.yaml",
         name=name,
         verbose=0,
-        save_artifacts=False,  # Core does not write the file of a model on several sources yet
+        save_artifacts=False,  # This example reads the scores and the predictions of the open result only
         save_charts=args.plots or args.show,
         plots_visible=args.show,
     )

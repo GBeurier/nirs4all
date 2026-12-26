@@ -140,7 +140,7 @@ complex_pipeline = [
 result = nirs4all.run(
     pipeline=complex_pipeline, dataset=dataset, name="R03_All_Keywords_Test",
     refit=True, verbose=args.verbose, random_state=42,
-    save_artifacts=False,  # Core does not write the file of a model on several sources yet
+    save_artifacts=False,  # This example reads the scores and the predictions of the open result only
     save_charts=args.plots or args.show, plots_visible=args.show,
 )
 assert np.isfinite(result.cv_best_score)
