@@ -2924,8 +2924,9 @@ fn fill_matrices(
         .flatten();
     let records = datasets.filter_map(serde_json::Value::as_object_mut);
     let records = records.flat_map(|item| item.iter_mut());
-    let records =
-        records.filter(|(name, _)| ["dataset", "score_data", "test_data"].contains(&name.as_str()));
+    let records = records.filter(|(name, _)| {
+        ["dataset", "score_data", "calibration_data", "test_data"].contains(&name.as_str())
+    });
     let sources =
         records.filter_map(|(_, record)| record.pointer_mut("/dataset/sources")?.as_array_mut());
     for source in sources.flatten() {

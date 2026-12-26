@@ -227,8 +227,17 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   parameter of the model, as `alpha`. The results keep the written name.
 - `score_sample_ids` in `tuning` names the training rows that score the trials. No model
   learns from them, the final one included, and a notice of the run gives their number.
+- `metric` in `tuning` can be a measure of the prediction intervals: `conformal_mean_width`,
+  `conformal_median_width`, `conformal_mean_interval_score` (also `conformal_interval_score`),
+  `conformal_abs_coverage_gap`, `conformal_missed_rate` or `conformal_observed_coverage`. It needs
+  `score_sample_ids`, and `calibration_sample_ids` with other training rows. Each trial predicts the
+  calibration rows, takes from them the half width for `coverage` (0.9), measures the intervals on
+  the score rows, and drops this calibrator. No model learns from the calibration rows, and they
+  are in no score. The results keep the ordinary metrics. For intervals on new rows, calibrate the
+  final model with `pipeline-calibrate` and other rows.
 - `score_data` beside `pipeline` is a dataset with these rows, when they are not in the first
-  one, and `test_data` is a dataset with test rows. Both have the sources of the first dataset
+  one, `calibration_data` is the same for `calibration_sample_ids`, and `test_data` is a
+  dataset with test rows. They have the sources of the first dataset
   and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
   only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
 - A retrain searches again on the new rows, with the same seed.

@@ -300,7 +300,9 @@
   dataset of one name has another name in the results: `corn_2`.
 - `tuning` takes the names that a user writes, as `ridge__alpha`, and its results and the
   workspace keep them. `score_sample_ids` names the training rows that score the trials and
-  that no model learns from. `search_checkpoint` also takes the folder and the name of a
+  that no model learns from. A `conformal_...` metric chooses the parameters by the width or the
+  coverage of the intervals, with `calibration_data`, whose rows train and score nothing.
+  `search_checkpoint` also takes the folder and the name of a
   study: `{"storage": ..., "study_name": ..., "resume": true}`.
 - `explain_pipeline`, the command `pipeline-explain` and `NativePipeline.explain` in Python,
   Octave and Node.js give the SHAP values of the predictions of any model, native or of a host

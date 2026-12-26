@@ -516,12 +516,20 @@ pub(crate) fn run_results(
     }
     notices.extend(facts.notices.iter().cloned());
     let recipe = metadata.get(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
-    let scored = recipe.and_then(|recipe| recipe["tuning"]["score_sample_ids"].as_array());
-    if let Some(rows) = scored {
-        let rows = rows.len();
-        notices.push(format!(
-            "{rows} rows scored the trials of the search; the final model does not learn from them"
-        ));
+    for (listed, did) in [
+        ("score_sample_ids", "scored the trials of the search"),
+        (
+            "calibration_sample_ids",
+            "calibrated the intervals of each trial",
+        ),
+    ] {
+        let rows = recipe.and_then(|recipe| recipe["tuning"][listed].as_array());
+        if let Some(rows) = rows {
+            let rows = rows.len();
+            notices.push(format!(
+                "{rows} rows {did}; the final model does not learn from them"
+            ));
+        }
     }
     let models = models(facts.graph, &reports, &random_state["steps"]);
     let metric = score_set.selection_metric.clone();

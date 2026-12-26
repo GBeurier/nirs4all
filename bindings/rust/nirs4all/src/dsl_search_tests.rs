@@ -1132,6 +1132,74 @@ fn score_rows_choose_the_parameters_of_a_model_that_never_sees_them() {
     );
 }
 
+/// Each trial has a temporary calibrator, and its rows are in no fit and in no score.
+#[test]
+fn the_width_of_the_intervals_chooses_the_parameters() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = no_labels(data());
+    let steps = |alpha: f64| json!([{"class": SCALE}, {"model": {"class": RIDGE, "params": {"alpha": alpha}}}]);
+    let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+    let ids = &ids[..of_test(&data)];
+    let (held, train) = ids.split_at(7);
+    let (scored, calibration) = held.split_at(3);
+    let alphas = [0.125, 800.0];
+    let fold = |rows: &[Value]| {
+        json!({"folds": [{"fold_id": "score", "train_sample_ids": train,
+            "validation_sample_ids": rows}], "refit_scope": "holdout_train"})
+    };
+    let fixed = alphas.map(|alpha| run_with(steps(alpha), &data, fold(held)).unwrap());
+    // The half width: the residual of rank ceil((4 + 1) * 0.6) = 3 of the calibration rows.
+    let truth = &data["dataset"]["y"]["values"];
+    let measured = fixed.each_ref().map(|record| {
+        let rows = oof(record).swap_remove(0);
+        let residual = |place: usize| {
+            let id = held[place].as_str().unwrap();
+            (truth[place].as_f64().unwrap() - rows[id][0]).abs()
+        };
+        let mut order = Vec::from_iter((3..7).map(residual));
+        order.sort_by(f64::total_cmp);
+        let radius = order[2];
+        let covered = (0..3).filter(|place| residual(*place) <= radius).count();
+        [2.0 * radius, covered as f64 / 3.0]
+    });
+    let search = |metric: &str, data: &Value, extra: &Value, listed: bool| {
+        let mut tuning = json!({"sampler": "grid", "space": {"alpha": alphas},
+            "metric": metric, "coverage": 0.6});
+        if listed {
+            tuning["score_sample_ids"] = json!(scored);
+            tuning["calibration_sample_ids"] = json!(calibration);
+        }
+        tuned(&steps(1.0), &tuning, data, extra)
+    };
+    for (place, metric) in ["conformal_mean_width", "conformal_observed_coverage"]
+        .into_iter()
+        .enumerate()
+    {
+        let record = search(metric, &data, &json!({}), true).unwrap();
+        for (trial, expected) in trials(&record).iter().zip(&measured) {
+            assert!((trial["score"].as_f64().unwrap() - expected[place]).abs() < 1e-12);
+        }
+        let direction = if place == 0 { "minimize" } else { "maximize" };
+        assert_eq!(summary(&record)["direction"], direction);
+        assert_eq!(summary(&record)["coverage"], 0.6);
+    }
+    let record = search("conformal_mean_width", &data, &json!({}), true).unwrap();
+    let best = usize::from(measured[1][0] < measured[0][0]);
+    // The final model is that of a run which has never seen the calibration rows.
+    let plain = run_with(steps(alphas[best]), &data, fold(scored)).unwrap();
+    assert_eq!(predict(&record), predict(&plain));
+    assert_eq!(oof(&record), oof(&plain));
+    let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+    assert!(
+        notices.contains("4 rows calibrated the intervals of each trial"),
+        "{notices}"
+    );
+    let error = run_with(steps(1.0), &data, json!({"calibration_data": data})).unwrap_err();
+    assert!(error.contains("`calibration_data` calibrates"), "{error}");
+}
+
 /// The place of the first test row.
 fn of_test(data: &Value) -> usize {
     let parts = data["dataset"]["partitions"]["values"].as_array().unwrap();
