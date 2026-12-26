@@ -60,7 +60,7 @@ class Tuning:
 
     def _record(self, given: dict[str, Any]) -> dict[str, Any]:
         """The rows of all the parts as one dataset. The rows of `score_data` are training rows that no model learns from."""
-        from .core_run import _metadata, finite, target_values
+        from .core_run import _metadata, target_values
 
         first = _dataset(given["train"])
         parts = [_rows(part, rows, first) for part, rows in given.items()]
@@ -69,7 +69,7 @@ class Tuning:
         targets = [np.asarray(part["y"]).reshape(len(part["y"]), -1) for part in parts]
         tables = [pd.DataFrame(part["metadata"], index=range(count)) for part, count in zip(parts, counts, strict=True)]
         record = io_dataset(
-            {"spectra": finite(np.concatenate([np.asarray(part["X"], dtype=float) for part in parts]))},
+            {"spectra": np.concatenate([np.asarray(part["X"], dtype=float) for part in parts])},
             sample_ids=[name for part in names for name in part], name="dataset",
             partitions=np.repeat(["test" if name == "test" else "train" for name in given], counts).tolist(),
             groups=None if any(part["groups"] is None for part in parts) else [str(group) for part in parts for group in part["groups"]],
