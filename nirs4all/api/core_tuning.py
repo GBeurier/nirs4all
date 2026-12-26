@@ -1,7 +1,7 @@
 """The option `tuning` of `nirs4all.run`: a search of Core over the parameters and the choices of the steps.
 
-DAG-ML reads the names of `space` and the rows of `score_data`, and Core keeps the file of the trials. This module
-gives them the steps, the arrays and the options of the user.
+DAG-ML reads the names of `space`, and Core joins the rows of `score_data` and keeps the file of the trials. This
+module gives them the steps, the arrays and the options of the user.
 """
 
 from __future__ import annotations
@@ -53,36 +53,10 @@ class Tuning:
         self._winner_score = winner.pop("score", None)
         parts = {"train": data, "score": given.get("score_data"), "test": {key: value for key, value in winner.items() if key not in WINNER}}
         parts = {part: rows for part, rows in parts.items() if part == "train" or rows}
-        self.rows = self._record(parts) if len(parts) > 1 or _is_rows(data) else None
+        self.rows = _records(parts) if len(parts) > 1 or _is_rows(data) else None
         if given.get("resume") and "storage" not in given:
             raise ValueError("`resume` needs `storage`, the folder of the trials to continue.")
         self.checkpoint = {"search_checkpoint": {key: given[key] for key in STUDY if key in given}} if "storage" in given else {}
-
-    def _record(self, given: dict[str, Any]) -> dict[str, Any]:
-        """The rows of all the parts as one dataset. The rows of `score_data` are training rows that no model learns from."""
-        from .core_run import _metadata, bands_of, source_bands, target_values
-
-        first = _dataset(given["train"])
-        parts = [_rows(part, rows, first) for part, rows in given.items()]
-        counts = [len(part["X"]) for part in parts]
-        names = [part["sample_ids"] or [f"{name}:{row}" for row in range(count)] for name, part, count in zip(given, parts, counts, strict=True)]
-        targets = [np.asarray(part["y"]).reshape(len(part["y"]), -1) for part in parts]
-        bands = [] if first is None else source_bands(first)  # The trained model checks the bands of new rows.
-        tables = [pd.DataFrame(part["metadata"], index=range(count), dtype=object) for part, count in zip(parts, counts, strict=True)]
-        groups = None  # A row without a group is a group of its own: `score_data` seldom has some.
-        if any(part["groups"] is not None for part in parts):
-            groups = [str(group) for part, own in zip(parts, names, strict=True) for group in (part["groups"] or [f"sample {name}" for name in own])]
-        record = io_dataset(
-            {"spectra": np.concatenate([np.asarray(part["X"], dtype=float) for part in parts])},
-            sample_ids=[name for part in names for name in part], name="dataset",
-            partitions=np.repeat(["test" if name == "test" else "train" for name in given], counts).tolist(),
-            groups=groups,
-            **target_values(np.concatenate(targets), None),  # The models decide the task.
-            metadata=_metadata(pd.concat(tables, ignore_index=True)) or None, representations={"spectra": "tabular_numeric"}, **bands_of(bands if len(bands) == 1 else []),
-        )
-        if "score" in given:
-            self.options["score_sample_ids"] = names[list(given).index("score")]
-        return {"dataset": dict(record.to_dict())}
 
     @property
     def follow(self) -> Callable[[dict[str, Any]], None] | None:
@@ -166,6 +140,29 @@ def _rows(part: str, data: Any, first: Any) -> dict[str, Any]:
         raise UnsupportedRecipe(f"`{place}` needs its features `X` and its target `{'y_true' if part == 'test' else 'y'}`: Core computes the scores itself.")
     names, groups = data.get("sample_ids"), data.get("groups")
     return {**dict.fromkeys(ROWS), **data, "sample_ids": None if names is None else [str(name) for name in names], "groups": None if groups is None else _sequence(groups)}
+
+
+def _records(given: dict[str, Any]) -> dict[str, Any]:
+    """The dataset of each part, as an item of Core. The rows of a dataset keep its bands, which the trained model checks."""
+    from .core_run import _metadata, bands_of, source_bands, target_values
+
+    first = _dataset(given["train"])
+    bands = [] if first is None else source_bands(first)
+    records = {}
+    for part, field in (("train", "dataset"), ("score", "score_data"), ("test", "test_data")):
+        if part not in given:
+            continue
+        rows = _rows(part, given[part], first)
+        count, y = len(rows["X"]), np.asarray(rows["y"])
+        table = pd.DataFrame(rows["metadata"], index=range(count), dtype=object)
+        record = io_dataset(
+            {"spectra": np.asarray(rows["X"], dtype=float)}, sample_ids=rows["sample_ids"] or [f"{part}:{row}" for row in range(count)], name="dataset",
+            partitions=["train"] * count, groups=rows["groups"] and [str(group) for group in rows["groups"]],
+            **target_values(y.reshape(len(y), -1), None),  # The models decide the task.
+            metadata=_metadata(table) or None, representations={"spectra": "tabular_numeric"}, **bands_of(bands if len(bands) == 1 else []),
+        )
+        records[field] = dict(record.to_dict())
+    return records
 
 
 def _sequence(values: Any) -> Any:
