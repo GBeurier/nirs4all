@@ -127,6 +127,8 @@ pub struct FeatureAxis {
 #[serde(deny_unknown_fields)]
 pub struct Domain {
     pub mode: DomainMode,
+    /// Absent: the columns of the training rows.
+    #[serde(default)]
     pub feature_ids: Vec<String>,
     pub rows: BTreeMap<String, Vec<f64>>,
     #[serde(default)]
@@ -138,6 +140,9 @@ pub struct Domain {
 pub enum DomainMode {
     Paired,
     Independent,
+    /// The raw rows of a partition of the dataset that has no fold and no score. They pass
+    /// through the fitted steps before the one that reads them.
+    Partition,
 }
 
 impl MethodsDatasetOperands {
@@ -196,6 +201,9 @@ impl MethodsDatasetOperands {
             ));
         }
         for (name, domain) in &mut self.domains {
+            if domain.feature_ids.is_empty() {
+                domain.feature_ids.clone_from(&self.feature_ids);
+            }
             if domain.rows.is_empty()
                 || domain.feature_ids.is_empty()
                 || !unique(&domain.feature_ids)
@@ -204,7 +212,7 @@ impl MethodsDatasetOperands {
                         || row.len() != domain.feature_ids.len()
                         || row.iter().any(|x| !x.is_finite())
                 })
-                || (domain.mode == DomainMode::Independent
+                || (domain.mode != DomainMode::Paired
                     && domain
                         .rows
                         .keys()
@@ -304,6 +312,8 @@ pub struct FitDeclarations {
     pub axis: Option<AxisRef>,
     #[serde(alias = "X_target")]
     pub target_domain: Option<String>,
+    /// The domain that has the rows of this partition of the dataset.
+    pub target_partition: Option<String>,
     /// Position of the record's other source, measured on the same samples.
     /// It is a fit input: neither the model nor a new prediction receives it.
     pub target_source: Option<usize>,
@@ -328,10 +338,9 @@ impl FitDeclarations {
             .filter(|o| !o.is_empty())
             .ok_or_else(|| invalid("nonempty object required".into()))?;
         for (key, value) in map {
-            let name = if key == "X_target" || key == "target_source" {
-                "target_domain"
-            } else {
-                key
+            let name = match key.as_str() {
+                "X_target" | "target_source" | "target_partition" => "target_domain",
+                key => key,
             };
             if value.is_null() || !method.uses(name) {
                 return Err(invalid(format!(
@@ -340,6 +349,20 @@ impl FitDeclarations {
             }
         }
         let mut declared = Self::deserialize(value).map_err(|e| invalid(e.to_string()))?;
+        if let Some(partition) = declared.target_partition.take() {
+            if ["train", "val", "validation", "test", "predict", "all"].contains(&&*partition) {
+                return Err(invalid(format!(
+                    "`target_partition` takes a separate target reference partition, whose rows \
+                     are in no fold and in no score, and not `{partition}`"
+                )));
+            }
+            if declared.target_domain.is_some() || declared.target_source.is_some() {
+                return Err(invalid(
+                    "write one of `target_partition`, `target_source` and `target_domain`".into(),
+                ));
+            }
+            declared.target_domain = Some(partition);
+        }
         if let Some(source) = declared.target_source {
             if declared.target_domain.is_some() {
                 return Err(invalid(

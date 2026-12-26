@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import NativePipeline, RunResult, SklearnHost, run_pipeline, write_recipe
+from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, run_pipeline, write_recipe
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
@@ -372,7 +372,7 @@ def with_a_missing_value(X):
     ("change", "step", "model"),
     [
         (without_the_last_row, r"Mapped` returned 7 rows for 8 in Transform", r"MappedModel` returned 3 rows for 4 in Predict"),
-        (with_a_missing_value, r"output of `python:.*Mapped` at step `transform:compat.0`.* non-finite value", r"`model:compat.0` emitted non-finite prediction values"),
+        (with_a_missing_value, r"Ridge` failed in Fit at step `model:compat.1`.*Input X contains NaN", r"`model:compat.0` emitted non-finite prediction values"),
     ],
 )
 def test_an_operator_that_loses_rows_or_values_is_refused_by_its_name(change, step, model):
@@ -758,6 +758,28 @@ def test_a_model_with_folds_of_its_own_keeps_the_groups_together():
         run_pipeline({**RECORD, "dataset": {**RECORD["dataset"], "groups": None}}, [model], host=SklearnHost())
 
 
+@pytest.mark.parametrize("declared", [False, True], ids=["group_by", "groups"])
+def test_the_groups_that_share_a_sample_are_joined(declared):
+    """Sample 1 was scanned at sites a and b, and sample 4 at b and c. Sites a, b and c are one group, d and e stay."""
+    site = np.array(list("aabbccddeeee"))
+    sample = [0, 1, 1, 4, 4, 5, 6, 7, 8, 9, 10, 11]
+    joined = np.where(np.isin(site, list("abc")), "a", site)
+    record = without_folds(site=site.tolist())
+    record["origin_ids"] = [f"leaf{number}" for number in [*sample, 12, 13]]
+    if declared:
+        record["dataset"]["groups"] = {"values": [*site.tolist(), "e", "e"], "shape": [14], "dtype": "<U1"}
+    split = GroupKFold(3) if declared else {"split": GroupKFold(3), "group_by": "site"}
+    result = run_pipeline(record, [split, Ridge()], host=SklearnHost())
+    expected = [(list(train), list(held)) for train, held in GroupKFold(3).split(X, Y, joined)]
+    assert [(sorted(train), sorted(held)) for train, held in folds_of(result)] == expected
+    told = [warning for warning in result.outcome["warnings"] if "share samples" in warning]
+    name = "groups" if declared else "site"
+    assert told == [
+        f"3 of 5 groups of '{name}' share samples with another one, so they are joined into 1: "
+        "the scans of one sample stay on one side of each fold. 3 groups remain"
+    ]
+
+
 class SelectorOfFeatures(TransformerMixin, BaseEstimator):
     """A transformer that learns from the target and does not call it ``y``."""
 
@@ -788,6 +810,51 @@ def test_probabilities_of_single_precision_are_kept_as_they_are():
     y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]
     block = result.predict(X)["classification_probabilities"][0]
     np.testing.assert_allclose(block["values"], SinglePrecision().fit(X, y).predict_proba(X), rtol=0, atol=1e-12)
+
+
+class WithoutProbabilities(GaussianNB):
+    """Its probabilities of the rows that it did not learn are not numbers."""
+
+    def predict_proba(self, x):
+        return np.full((len(x), 2), np.nan)
+
+
+def test_probabilities_that_are_not_finite_are_left_out_with_a_warning():
+    result = run_pipeline(CLASSES, [WithoutProbabilities()], host=SklearnHost())
+    assert "classification_probabilities" not in result.predict(X) or not result.predict(X)["classification_probabilities"]
+    assert "probabilities" in " ".join(result.outcome["warnings"])
+
+
+class Exponent(IntEnum):
+    ONE = 1
+    THREE = 3
+
+
+class PowerRidge(RegressorMixin, BaseEstimator):
+    """A ridge on a power of the features, which only a member of `Exponent` names."""
+
+    def __init__(self, power=Exponent.ONE):
+        self.power = power
+
+    def fit(self, x, y):
+        if not isinstance(self.power, Exponent):
+            raise TypeError(f"{self.power!r} is no member of Exponent")
+        self.model_ = Ridge().fit(x ** int(self.power), y)
+        return self
+
+    def predict(self, x):
+        return self.model_.predict(x ** int(self.power))
+
+
+def test_a_choice_between_the_members_of_an_enum_gives_them_to_the_model():
+    recipe = [{"model": {"class": PowerRidge, "params": {"power": {"_or_": [Exponent.ONE, Exponent.THREE]}}}}]
+    text = json.dumps(write_recipe(recipe, SklearnHost().reference))
+    assert "Exponent.THREE" in text
+    result = run_pipeline(RECORD, recipe, host=SklearnHost())
+    rmse = {power: np.sqrt(np.mean((by_hand(lambda power=power: PowerRidge(power)) - Y[:12].ravel()) ** 2)) for power in Exponent}
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: PowerRidge(min(rmse, key=rmse.get))), rtol=0, atol=1e-12)
+
+
 def test_the_model_learns_from_the_fit_transform_of_the_training_rows():
     """`TargetEncoder` gives the training rows other values than `transform`: those of its own folds."""
     record = json.loads(json.dumps(RECORD))
@@ -867,3 +934,10 @@ class TwiceItsArgument:
 def test_an_attribute_that_is_not_the_argument_is_kept():
     result = run_pipeline(RECORD, [TwiceItsArgument()], host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(lambda: Ridge(2.0)), rtol=1e-9)
+
+
+def test_a_calibration_reads_the_model_with_its_host():
+    result = run_pipeline(RECORD, [Ridge()], host=SklearnHost())
+    with pytest.warns(UserWarning, match="calibration samples were used to train or select this model"):
+        calibration = calibrate_pipeline(result, RECORD, coverages=0.5)
+    assert calibration["guarantee"] == "invalidated"

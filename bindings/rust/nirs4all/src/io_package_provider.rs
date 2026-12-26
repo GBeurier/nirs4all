@@ -334,7 +334,7 @@ impl DatasetPackageMethodsProvider {
         if model_classification.is_some()
             && (provider.target_names().is_empty() || provider.target_ids().is_empty())
         {
-            return Err("Core Methods package training requires numeric targets".to_string());
+            return Err("the dataset has no target that is a number. Give the targets with the data, or name their column of the file in `target_column`".to_string());
         }
         let mut relations = convert_relations(
             provider

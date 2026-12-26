@@ -72,7 +72,7 @@ fn execute(
             let archive = archive.ok_or("pipeline-load reads the bytes of a file")?;
             recipe_record(&archive).map_err(text)?
         }
-        "pipeline-archive" => {
+        "pipeline-export" => {
             let made = recipe_archive(&input, budget).map_err(text)?;
             return Ok(("{}".into(), Some(made.into_archive_bytes())));
         }

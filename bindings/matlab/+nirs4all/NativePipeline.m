@@ -123,10 +123,10 @@ classdef NativePipeline
             [result, nativeJson] = self.ask('explain', X, varargin{:});
         end
         function path = export(self, path)
-            %EXPORT Write the .n4a file, which every language reads, for a recipe in the DAG-ML
-            %   DSL, or the JSON record under another suffix.
-            operation = 'pipeline-export'; if isArchive(path), operation = 'pipeline-archive'; end
-            nirs4all.workflowCli(self.coreCli, operation, self.nativeJson, struct('destination', path));
+            %EXPORT Write the model as a .n4a file, or as its JSON record in a .json file.
+            %   PATH is the written file: a name without a suffix gets '.n4a'.
+            result = nirs4all.workflowCli(self.coreCli, 'pipeline-export', self.nativeJson, struct('destination', path));
+            path = result.path;
         end
         function bytes = exportAffine(self)
             %EXPORTAFFINE Export eligible scalar stacks as native N4MM bytes.

@@ -102,7 +102,7 @@ export class BrowserNativePipeline {
   }
   /** The bytes of the `.n4a` file, which every language reads, for a recipe in the DAG-ML DSL. */
   async toBytes() {
-    return (await browserCommand('pipeline-archive', this.export(), {})).archive;
+    return (await browserCommand('pipeline-export', this.export(), {})).archive;
   }
   predict(value, options = {}) {
     return predictBrowserPipeline(this, value, options);

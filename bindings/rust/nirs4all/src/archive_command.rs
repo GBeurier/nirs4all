@@ -82,7 +82,6 @@ fn options(
             | "pipeline-export"
             | "pipeline-load"
             | "pipeline-save"
-            | "pipeline-archive"
             | "results-read"
             | "pipeline-predict"
             | "conformal-pipeline"
@@ -169,7 +168,7 @@ fn options(
         "workspace" => &["workspace", "input", "output", "methods-library"],
         "chart" => &["input", "output", "format", "methods-library"],
         "experiment-open" => &["input", "output"],
-        "pipeline-save" | "pipeline-archive" => &["input", "destination", "output"],
+        "pipeline-save" => &["input", "destination", "output"],
         "pipeline-load" => &["input", "archive", "output"],
         "results-read" => &["input", "output"],
         "experiment-save" => &["input", "destination", "archive", "output"],
@@ -479,6 +478,29 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         return Err(error.into());
     }
     Ok(())
+}
+
+fn is_json(path: &Path) -> bool {
+    path.extension().is_some_and(|suffix| suffix == "json")
+}
+
+/// The file of an exported model: `model_v1.2` is `model_v1.2.n4a`. The suffix of another
+/// format is refused, as the file would not hold what its name says.
+fn model_file(path: &Path) -> Result<PathBuf> {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let name = name.ok_or("the destination of an export must name a file")?;
+    if name.ends_with(".n4a") {
+        return Ok(path.to_owned());
+    }
+    for suffix in [".n4a.py", ".pkl", ".pickle", ".joblib", ".onnx"] {
+        if let Some(stem) = name.strip_suffix(suffix) {
+            return Err(format!(
+                "an exported model is a `.n4a` file, and not a `{suffix}` file: write '{stem}.n4a'"
+            )
+            .into());
+        }
+    }
+    Ok(path.with_file_name(format!("{name}.n4a")))
 }
 
 fn new_destination(path: &Path) -> Result<PathBuf> {
@@ -1305,11 +1327,11 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 let saved = crate::results::save_run(&record, destination)?;
                 json!({"path": saved.path, "run_id": saved.run_id})
             }
-            "pipeline-archive" => {
+            "pipeline-export" if !is_json(Path::new(required(values, "destination")?)) => {
+                let path = model_file(Path::new(required(values, "destination")?))?;
                 let budget = N4aMemoryBudget::host_allocator();
                 let archive = crate::n4a_owner_native::recipe_archive(&record, budget)?;
-                let path = Path::new(required(values, "destination")?);
-                crate::results::publish_archive(&archive, path)?;
+                crate::results::publish_archive(&archive, &path)?;
                 json!({"path": path, "archive_sha256": archive.receipt().container_sha256})
             }
             "pipeline-load" => {
@@ -2623,10 +2645,12 @@ fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
 /// Execute the shared archive command transport from a CLI or host binding.
 /// The arguments exclude the executable name and use the same strict parser.
 pub fn execute_archive_command(args: impl IntoIterator<Item = OsString>) -> Result<()> {
-    // Each language is a program that the environment names.
-    crate::methods::host::with_hosts(Vec::new(), || {
-        options(args).and_then(|(command, values)| execute(&command, &values))
-    })
+    let run = || options(args).and_then(|(command, values)| execute(&command, &values));
+    match crate::methods::host::host_session() {
+        Some(_) => run(), // The caller gave its hosts.
+        // Each language is a program that the environment names.
+        None => crate::methods::host::with_hosts(Vec::new(), run),
+    }
 }
 
 #[cfg(test)]

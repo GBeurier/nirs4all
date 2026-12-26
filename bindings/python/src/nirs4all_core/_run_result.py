@@ -236,6 +236,8 @@ class RunResult:
     @property
     def pipeline(self) -> NativePipeline:
         """The run of `best`."""
+        if not self.pipelines:
+            raise ValueError("This result is closed: it has no model and no prediction any more. Predict or export before `close()`, and inside the `with` block.")
         return self.pipelines[0] if len(self.pipelines) == 1 else self._runs[self.best["run_id"]]
 
     @property
@@ -416,14 +418,16 @@ class RunResult:
         return RunResult(self.pipeline.retrain(data, **options))
 
     def model_of(self, row: Mapping[str, Any]) -> NativePipeline:
-        """The final model of the pipeline that `row` names."""
+        """The final model of the pipeline that `row` names. The model of a group comes with those of the other groups."""
         for run in self.pipelines:
-            if run._record["results"]["manifest"]["run_id"] != row["run_id"]:
+            manifest = run._record["results"]["manifest"]
+            if manifest["run_id"] != row["run_id"]:
                 continue
+            wanted = manifest["run"]["models"].get(row["model_id"], {}).get("group_of", row["model_id"])
             for model in run.refits:
                 outcome = model._record["training_outcome"]
                 output = outcome["outputs"][0]["binding"]["node_id"]
-                if (outcome["selected_variant_id"], output) == (row["variant_id"], row["model_id"]):
+                if (outcome["selected_variant_id"], output) == (row["variant_id"], wanted):
                     return model
         raise ValueError(
             f"`{row['model_name']}` of this row has no final model of its own. A run refits its best pipeline, "

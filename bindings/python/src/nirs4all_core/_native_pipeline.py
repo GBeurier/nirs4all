@@ -83,6 +83,17 @@ class NativePipeline:
         return deepcopy(self._record["config"])
 
     @property
+    def classes(self) -> list[Any]:
+        """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression."""
+        package = self._record["package"] or {}
+        for output in package.get("output_bindings", [])[-1:]:
+            if output["class_labels"][-1]:
+                return list(output["class_labels"][-1])
+            numbers = package["template"]["campaign"]["metadata"].get("class_values", [[]])[-1]
+            return [int(number) if float(number).is_integer() else number for number in numbers]
+        return []
+
+    @property
     def refits(self) -> list[NativePipeline]:
         """The refitted pipelines, the best one in cross-validation first."""
         first = {key: value for key, value in self._record.items() if key != "other_refits"}
@@ -213,16 +224,17 @@ class NativePipeline:
         )
 
     def export(self, path: str | Path) -> Path:
-        """Write the model as ``.n4a``, or as the JSON package under another suffix.
+        """Write the model as a ``.n4a`` file, or as its JSON package in a ``.json`` file.
+
+        The answer is the written file: ``model_v1.2`` gives ``model_v1.2.n4a``.
 
         The fitted objects of a host are members of the archive, with their library and its
         version. Another language reads its scores, recipe and inventory, and predicts only
         with the operators of Methods.
         """
         path = Path(path)
-        command = "pipeline-archive" if path.suffix == ".n4a" else "pipeline-export"
-        _invoke(self._cli, command, self._record, destination=path.resolve())
-        return path
+        written = _invoke(self._cli, "pipeline-export", self._record, destination=path.resolve())
+        return path.with_name(Path(written["path"]).name)
 
     @classmethod
     def load(
@@ -312,10 +324,6 @@ def run_pipelines(
     runs = PipelineRuns(NativePipeline._of(run, library, hosts) for run in record["runs"])
     runs.failed, runs.warnings = record["failed"], record["warnings"]
     return runs
-
-
-def _hosts(host: Any) -> list[Any]:
-    return list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
 
 
 def _run_options(n_jobs: int | None, checkpoint: str | Path | None, workspace: str | Path | None, results_path: str | Path | None = None) -> dict[str, Any]:

@@ -185,6 +185,7 @@ pub(super) fn decide(
     controllers: &[ControllerManifest],
     cut: bool,
     warnings: &mut Vec<String>,
+    notices: &mut Vec<String>,
 ) -> Result<RecipeTask, crate::runs::RunError> {
     let task_of = |reference: &str| {
         let id = reference.strip_prefix("n4m:").unwrap_or(reference);
@@ -196,13 +197,36 @@ pub(super) fn decide(
             _ => None,
         }
     };
+    let target = Target::read(record)?;
+    let reading = target.reading();
     let chosen = match cut {
         true => RecipeTask {
             task: TrainingTask::Regression,
             nearest_class: false,
         },
-        false => recipe.task(controllers, &task_of, Target::read(record)?.reading())?,
+        false => recipe.task(controllers, &task_of, reading)?,
     };
+    let mut cells = target.columns.iter().flatten();
+    let numbers = cells.all(|(_, text)| text.is_none());
+    let learns_numbers = chosen.task == TrainingTask::Regression && numbers;
+    if !cut
+        && reading.task == TrainingTask::Classification
+        && (learns_numbers || chosen.nearest_class)
+    {
+        let models = recipe.model_references(controllers)?;
+        let models = models.iter();
+        let models = models.filter(|model| task_of(model) == Some(TrainingTask::Regression));
+        let models =
+            models.map(|model| format!("`{}`", model.rsplit(['.', ':']).next().unwrap_or(model)));
+        let models = models.collect::<BTreeSet<_>>();
+        if !models.is_empty() {
+            let models = Vec::from_iter(models).join(", ");
+            notices.push(match chosen.nearest_class {
+                true => format!("{models}: a regressor among classifiers. It learns the numbers 0 and 1 of the two classes, and its prediction is the class of the nearest number. Its scores are those of a classification, and it has no probabilities"),
+                false => format!("{models}: a regressor, and the target has a few whole numbers that can be classes. It learns them as quantities, and the scores are errors on these numbers. For a classification, use a classifier: for PLS-DA, PLSDA of n4m.roles"),
+            });
+        }
+    }
     write_task(record, chosen.task, warnings)?;
     Ok(chosen)
 }
@@ -265,7 +289,13 @@ mod tests {
     }
 
     fn learned(y: Value, dtype: &str, model: &str) -> (Value, Vec<String>) {
+        let (data, warnings, _) = told(y, dtype, json!(model));
+        (data, warnings)
+    }
+
+    fn told(y: Value, dtype: &str, model: Value) -> (Value, Vec<String>, Vec<String>) {
         let (mut record, mut warnings) = (record(y, dtype), Vec::new());
+        let mut notices = Vec::new();
         let manifest = json!({"abi": "2.32", "methods": [
             {"method_id": "models.a", "roles": ["regressor"], "node_kinds": ["model"]},
             {"method_id": "models.b", "roles": ["classifier"], "node_kinds": ["model"]},
@@ -275,8 +305,24 @@ mod tests {
             "schema": "dag-ml.pipeline-dsl.v1", "dsl": {"pipeline": [{"model": model}]}
         });
         let recipe = DslTrainingRecipe::from_json(&recipe.to_string()).unwrap();
-        decide(&mut record, &recipe, &manifest, &[], false, &mut warnings).unwrap();
-        (record["dataset"].take(), warnings)
+        let told = (&mut warnings, &mut notices);
+        decide(&mut record, &recipe, &manifest, &[], false, told.0, told.1).unwrap();
+        (record["dataset"].take(), warnings, notices)
+    }
+
+    #[test]
+    fn a_regressor_on_the_numbers_of_classes_says_what_its_scores_are() {
+        let notices = |y: Value, model: Value| told(y, "float64", model).2;
+        let classes = json!([0, 1, 0, 1]);
+        let [alone] = notices(classes.clone(), json!("n4m:models.a"))
+            .try_into()
+            .unwrap();
+        assert!(alone.starts_with("`a`: a regressor") && alone.contains("errors on these numbers"));
+        let both = json!({"_or_": ["n4m:models.a", "n4m:models.b"]});
+        let [among] = notices(classes.clone(), both).try_into().unwrap();
+        assert!(among.contains("the class of the nearest number"), "{among}");
+        assert!(notices(classes, json!("n4m:models.b")).is_empty());
+        assert!(notices(json!([0.5, 1.25, 3.5, 2.75]), json!("n4m:models.a")).is_empty());
     }
 
     #[test]

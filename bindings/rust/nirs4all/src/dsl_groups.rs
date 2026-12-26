@@ -1,6 +1,7 @@
 //! Folds of the user that separate the groups of the dataset.
 use super::*;
 use dag_ml_core::SampleRelationSet;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The warning when the listed folds separate the groups of the dataset. The user wrote both,
@@ -45,6 +46,60 @@ pub(super) fn separated_groups(
             folds.len(),
         )
     })
+}
+
+/// A sample that was measured in two groups joins them: apart, they would put its scans on both
+/// sides of a fold. The joined groups take the label of the first one. Returns the warning.
+pub(super) fn join_groups_of_a_sample(
+    record: &mut Cow<'_, Value>,
+    columns: &[String],
+) -> Option<String> {
+    let labels = record["dataset"]["groups"]["values"].as_array()?;
+    let origins = record["origin_ids"].as_array()?;
+    let mut names = Vec::<&Value>::new();
+    let mut place = BTreeMap::new();
+    let rows = labels.iter().map(|label| {
+        *place.entry(label.to_string()).or_insert_with(|| {
+            names.push(label);
+            names.len() - 1
+        })
+    });
+    let rows = rows.collect::<Vec<_>>();
+    let mut head = (0..names.len()).collect::<Vec<_>>();
+    let mut first = BTreeMap::new();
+    for (group, sample) in rows
+        .iter()
+        .zip(origins)
+        .filter(|(_, sample)| !sample.is_null())
+    {
+        let other = *first.entry(sample.to_string()).or_insert(*group);
+        let (kept, joined) = (head[*group].min(head[other]), head[*group].max(head[other]));
+        head.iter_mut()
+            .filter(|head| **head == joined)
+            .for_each(|head| *head = kept);
+    }
+    let sizes = head.iter().fold(BTreeMap::new(), |mut sizes, head| {
+        *sizes.entry(*head).or_insert(0) += 1;
+        sizes
+    });
+    let joined: usize = sizes.values().filter(|size| **size > 1).sum();
+    if joined == 0 {
+        return None;
+    }
+    let made = sizes.values().filter(|size| **size > 1).count();
+    let column = match columns {
+        [] => "groups".to_string(),
+        columns => columns.join(", "),
+    };
+    let told = format!(
+        "{joined} of {} groups of '{column}' share samples with another one, so they are joined into {made}: the scans of one sample stay on one side of each fold. {} groups remain",
+        names.len(),
+        sizes.len(),
+    );
+    let values = rows.iter().map(|group| names[head[*group]].clone());
+    let values = values.collect::<Value>();
+    record.to_mut()["dataset"]["groups"]["values"] = values;
+    Some(told)
 }
 
 /// What to add when groups that no fold reads have rows in the training and in the test part.

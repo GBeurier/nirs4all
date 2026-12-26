@@ -26,6 +26,24 @@
 - A model of the user in Octave or in a JavaScript module gives a warning when its code changed since
   the training, as a Python one. An operator of R is in a package, whose version is recorded.
 - `run_pipelines` of Python reads the only source of a dataset without its name, as `run_pipeline`.
+- The reader of results gives every metric of nirs4all 1.10, computed from the stored predictions, and
+  ranks and selects with each of them. A metric that needs probabilities is absent without them.
+- A run that has recipes with folds and recipes without ranks those with folds first. `rank_notice` says
+  why: the scores come from different rows.
+- `group_by` joins the groups that share a sample, and a warning counts them. A row of a sample never
+  validates a model that learned from another row of it.
+- `fit_inputs: {"target_partition": "<name>"}` gives the rows of a partition with a name of the user to a
+  transfer method. They are in no fold and in no score.
+- A transfer on a file of several sources predicts. It stopped with `facet mismatch`.
+- A classifier whose probabilities are not finite in one partition keeps none, with a warning.
+- A merge of sources can stack them: a host operator reads an array of sources x columns.
+- A regressor on the numbers of classes says in a notice what its scores are.
+- `pipeline-export` writes `.n4a`, or the JSON record in a `.json` file. A name without a suffix gets
+  `.n4a`, and `.pkl`, `.joblib`, `.onnx` and `.n4a.py` are refused. The command `pipeline-archive` is
+  removed. The MATLAB and JavaScript `export` give the written path.
+- `NativePipeline.classes` has the classes of a trained or loaded model, names or numbers.
+- A member of an `Enum` is written by its name in a recipe, so a search tries it.
+- `allow_training_rows_in_artifact` beside a model that does not read it is refused.
 - A recipe can name operators of several languages, as `python:sklearn.linear_model.Ridge` and
   `r:mixOmics::pls`, whatever the language that starts the run. Core starts the program that
   `NIRS4ALL_HOST_PYTHON`, `NIRS4ALL_HOST_R`, `NIRS4ALL_HOST_OCTAVE` or `NIRS4ALL_HOST_JAVASCRIPT`
@@ -93,6 +111,8 @@
   in a recipe. A parameter whose default is infinite no longer stops the run.
 - An object of the host without `get_params`, whose attribute is not its argument, as
   `self.alpha = 2 * alpha`, is kept whole. Before, its copy received the attribute as the argument.
+- A model of the host whose `fit` or `predict` names `sample_ids` or `groups` receives those of
+  its rows, and a search of scikit-learn whose `cv` reads groups receives them too.
 - A warning gives the number of samples or groups that have rows on the two sides of the inner
   folds of an operator, such as `StackingRegressor(cv=5)`. Another one counts the groups that
   have rows in the training part and in the test part.
