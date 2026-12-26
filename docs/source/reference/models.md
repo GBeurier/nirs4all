@@ -245,7 +245,7 @@ Available featurizers for `FCKPLS`: `FractionalConvFeaturizer`.
 |-------|---------------|-------------|
 | `MetaModel` | `model`, `source_models="all"`, `use_proba=False`, `stacking_config=None` | Meta-model for stacking branch predictions; configurable via `StackingConfig` |
 
-Configuration classes: `StackingConfig`, `CoverageStrategy`, `TestAggregation`, `BranchScope`, `StackingLevel`.
+Configuration classes: `StackingConfig`, `TestAggregation`, `BranchScope`.
 
 Source model selectors: `SourceModelSelector`, `AllPreviousModelsSelector`, `ExplicitModelSelector`, `TopKByMetricSelector`, `DiversitySelector`, `SelectorFactory`.
 

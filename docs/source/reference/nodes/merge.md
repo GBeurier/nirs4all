@@ -407,6 +407,7 @@ The merge joins every source of the branch. To leave a source out, leave it out 
 | `sources` | `concat`: the columns of all sources side by side | `concat` |
 | `concat` | Reassemble separated rows when true | `merge: concat` shorthand |
 | `include_original` | Retain inputs from before branching | False unless needed |
+| `test_aggregation` | For new rows, a stack reads the models of the folds: `mean`, `weighted_mean`, `best_fold` | The models fitted on all the training rows |
 | `on_missing` | `error`, `warn`, `skip` for a branch of features. A missing prediction is always an error | `error` |
 
 For predictions, write

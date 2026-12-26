@@ -29,6 +29,7 @@ to change. No other engine tries it.
 | `MultimodalRegressor(target_policy=..., backend=...)` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay |
 | `repetition_spec`, `relations` and representations of several sources in a configuration | `nirs4all_io.MultimodalDataset`, which joins the sources by sample |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
+| `StackingConfig(test_aggregation=TestAggregation.MEAN)`, which read new rows with the final base models | Leave `test_aggregation` out. `MEAN` is now the mean of the models of the folds |
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
 | `value_mapping` and `min_samples` of a `by_metadata` branch | No replacement: write a metadata column with the wanted groups |
 | A list of filters, or a named filter without its branch, in `tag` | One `{"tag": {"name": filter}}` just before each `by_tag` branch |
