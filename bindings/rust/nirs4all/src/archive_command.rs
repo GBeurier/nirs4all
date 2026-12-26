@@ -25,6 +25,9 @@ use crate::n4a_owner_native::{
     NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy, RetrainMode,
 };
 use crate::n4a_owner_portable::n4a_container_view;
+use crate::pipeline_robustness::{
+    robustness_datasets, robustness_pipeline, robustness_predictions,
+};
 use crate::{
     preflight_methods_archive_v2_library, replay_methods_archive_v2_loaded_json,
     replay_methods_archive_v3_loaded_json, run_dense_regression_workflow,
@@ -80,6 +83,10 @@ fn options(
             | "pipeline-archive"
             | "results-read"
             | "pipeline-predict"
+            | "conformal-pipeline"
+            | "robustness-pipeline"
+            | "robustness-predictions"
+            | "robustness-datasets"
             | "workflow-run"
             | "workflow-predict"
             | "workflow-load"
@@ -182,6 +189,24 @@ fn options(
         "recipe-keywords" => &["output"],
         "robustness" => &["input", "archive", "methods-library", "run-id", "output"],
         "conformal-load" | "tuning-load" => &["archive", "output"],
+        "robustness-pipeline" => &[
+            "input",
+            "archive",
+            "methods-library",
+            "run-id",
+            "output",
+            "memory-budget-bytes",
+        ],
+        "robustness-predictions" | "robustness-datasets" => &["input", "methods-library", "output"],
+        "conformal-pipeline" => &[
+            "input",
+            "archive",
+            "destination",
+            "methods-library",
+            "run-id",
+            "output",
+            "memory-budget-bytes",
+        ],
         "conformal-predictions" => &[
             "input",
             "archive",
@@ -1034,6 +1059,37 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         };
         return emit_json(values, &result);
     }
+    if command == "conformal-pipeline" {
+        let result = crate::pipeline_uncertainty::conformal_pipeline(
+            &read_json_transport(Path::new(required(values, "input")?))?,
+            values.get("archive").map(Path::new),
+            values.get("destination").map(Path::new),
+            Path::new(required(values, "methods-library")?),
+            text_option(values, "run-id")?,
+            memory_budget(values)?,
+        )?;
+        return emit_json(values, &result);
+    }
+    if command.starts_with("robustness-") {
+        let input = read_json_transport(Path::new(required(values, "input")?))?;
+        let library = Path::new(required(values, "methods-library")?);
+        let result = match command {
+            "robustness-predictions" => robustness_predictions(&input, library)?,
+            "robustness-datasets" => robustness_datasets(&input, library)?,
+            _ => {
+                let archive = values.get("archive").map(Path::new);
+                let budget = memory_budget(values)?;
+                robustness_pipeline(
+                    &input,
+                    archive,
+                    library,
+                    text_option(values, "run-id")?,
+                    budget,
+                )?
+            }
+        };
+        return emit_json(values, &result);
+    }
     if command == "conformal-metrics" {
         let input: Value =
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
@@ -1136,26 +1192,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 let library = Path::new(required(values, "methods-library")?);
                 let run_id = text_option(values, "run-id")?;
                 if command == "pipeline-retrain" {
-                    crate::pipeline_workflow::validate_pipeline(model)?;
-                    let key = if model["config"].get("stack").is_some() {
-                        "stack"
-                    } else {
-                        "pipeline"
-                    };
-                    let mut retrain =
-                        json!({"dataset":record["dataset"], (key):model["config"][key]});
-                    if let Some(operands) = record.get("operands") {
-                        retrain["operands"] = operands.clone();
-                    }
-                    // Release 1.10 wrote this schema. A stack takes no method with a changed default.
-                    if model["schema"] == "nirs4all.native-pipeline.v1" {
-                        retrain["retrain_of"] = model["training_outcome"].clone();
-                    }
-                    crate::pipeline_workflow::run_pipeline(
-                        &retrain,
-                        model["config"]["source_id"]
-                            .as_str()
-                            .ok_or("Invalid native source ID")?,
+                    crate::pipeline_workflow::retrain_pipeline(
+                        model,
+                        &record["dataset"],
+                        record.get("operands"),
                         library,
                         run_id,
                     )?

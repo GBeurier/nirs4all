@@ -129,6 +129,37 @@ fn each_group_has_its_own_rank() {
 }
 
 #[test]
+fn a_unit_in_two_groups_has_a_score_in_each() {
+    // Samples a, b and c are measured on both instruments. Rank 2 of 3 on each one:
+    // the errors 1 2 3 give 2, and 10 20 30 give 20.
+    let rows = json!({"sample_ids": ["a", "b", "c", "a", "b", "c"],
+        "predictions": vec![[0.0]; 6], "truth": [[1], [2], [3], [10], [20], [30]],
+        "groups": {"instrument": ["x", "x", "x", "y", "y", "y"]}});
+    let by_instrument = with(options(json!([0.5])), json!({"group_by": ["instrument"]}));
+    let calibration = calibrate(&rows, &by_instrument).unwrap();
+    let radii = |group: &str| calibration["calibrators"][0][group]["radii"][0].clone();
+    assert_eq!(radii(r#"["x"]"#), finite(2.0));
+    assert_eq!(radii(r#"["y"]"#), finite(20.0));
+    let warning = calibration["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.starts_with("3 units have rows in several groups: a, b, c."),
+        "{warning}"
+    );
+
+    // Sample d is covered on x and not on y, sample e is measured on y only and covered.
+    let new = json!({"sample_ids": ["d", "d", "e"], "predictions": vec![[0.0]; 3],
+        "truth": [[1], [25], [5]], "groups": {"instrument": ["x", "y", "y"]}});
+    let result = apply(&calibration, new).unwrap()["results"][0].clone();
+    assert_eq!(
+        result["groups"],
+        json!({r#"["x"]"#: {"n_covered_units": 1, "n_units": 1, "unit_coverage": 1.0},
+            r#"["y"]"#: {"n_covered_units": 1, "n_units": 2, "unit_coverage": 0.5}})
+    );
+    assert_eq!(result["n_covered_units"], 2);
+    assert_eq!(result["n_units"], 3);
+}
+
+#[test]
 fn several_targets_have_one_radius_each_or_one_together() {
     // Errors: 1 6, 2 5, 3 4. Each target: rank 2 gives 2 and 5. Together: 6 5 4 gives 5.
     let rows = json!({"sample_ids": ["a", "b", "c"], "predictions": [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
@@ -252,7 +283,11 @@ fn a_stored_calibration_is_complete() {
     assert_eq!(json!(read), calibration);
     let mut other = calibration.clone();
     other["calibrators"][0]["[]"]["radii"] = json!([]);
-    assert!(PredictionCalibration::from_value(other).is_err());
+    assert!(PredictionCalibration::from_value(other.clone()).is_err());
+    // The scores 2 4 5 give 4.
+    other["calibrators"][0]["[]"]["radii"] = json!([finite(1.0)]);
+    let error = PredictionCalibration::from_value(other).unwrap_err();
+    assert!(error.contains("not those of its scores"), "{error}");
     assert!(
         PredictionCalibration::from_value(with(calibration, json!({"calibrators": []}))).is_err()
     );
@@ -310,6 +345,131 @@ fn calibration_by_sample_keeps_its_promise_and_calibration_by_scan_does_not() {
     // The standard error of the 400 repetitions is 0.004.
     assert!((by_sample - 0.9).abs() < 0.015, "by sample: {by_sample}");
     assert!(by_scan < 0.8, "by scan: {by_scan}");
+}
+
+#[test]
+fn a_unit_in_two_groups_keeps_the_promise_in_each_group() {
+    // Each sample is measured on x, and 70 % of them on y too, three times larger. The two
+    // errors of a sample share a part, so its two scores are not independent.
+    let mut normal = Normal(20261227);
+    let mut rows = |prefix: &str, samples: usize| {
+        let (mut ids, mut truth, mut groups) = (Vec::new(), Vec::new(), Vec::new());
+        for sample in 0..samples {
+            let shared = normal.next();
+            for (group, scale) in [("x", 1.0), ("y", 3.0)] {
+                let error = scale * (shared + 0.5 * normal.next());
+                if group == "x" || sample * 10 < samples * 7 {
+                    ids.push(format!("{prefix}{sample}"));
+                    truth.push([error]);
+                    groups.push(group);
+                }
+            }
+        }
+        json!({"sample_ids": ids, "predictions": vec![[0.0]; ids.len()], "truth": truth,
+            "groups": {"instrument": groups}})
+    };
+    // x has 30 samples: rank 28 of 31. y has 21: rank 20 of 22.
+    let by_instrument = with(options(json!([0.9])), json!({"group_by": ["instrument"]}));
+    let mut sums = [0.0; 2];
+    for _ in 0..600 {
+        let calibration = calibrate(&rows("c", 30), &by_instrument).unwrap();
+        let result = apply(&calibration, rows("n", 20)).unwrap()["results"][0]["groups"].clone();
+        for (sum, group) in sums.iter_mut().zip([r#"["x"]"#, r#"["y"]"#]) {
+            *sum += result[group]["unit_coverage"].as_f64().unwrap() / 600.0;
+        }
+    }
+    // The standard error of the 600 repetitions is 0.004.
+    assert!((sums[0] - 28.0 / 31.0).abs() < 0.015, "x: {}", sums[0]);
+    assert!((sums[1] - 20.0 / 22.0).abs() < 0.015, "y: {}", sums[1]);
+}
+
+/// The mean coverage of the new units of `rows`, over 400 calibrations.
+fn mean_coverage(options: &Value, mut rows: impl FnMut(&str) -> Value) -> Vec<f64> {
+    let mut sums = Vec::new();
+    for _ in 0..400 {
+        let calibration = calibrate(&rows("c"), options).unwrap();
+        let answer = apply(&calibration, rows("n")).unwrap();
+        let results = answer["results"].as_array().unwrap();
+        sums.resize(results.len(), 0.0);
+        for (sum, result) in sums.iter_mut().zip(results) {
+            *sum += result["unit_coverage"].as_f64().unwrap() / 400.0;
+        }
+    }
+    sums
+}
+
+#[test]
+fn a_named_unit_keeps_its_promise() {
+    // 30 plots of 3 samples. A part of the error belongs to the plot.
+    let mut normal = Normal(20261228);
+    let coverage = mean_coverage(
+        &with(options(json!([0.8])), json!({"unit": "plot"})),
+        |prefix| {
+            let plot = |at: usize| format!("{prefix}{}", at / 3);
+            let mut own = 0.0;
+            let mut error = |at: usize| {
+                if at.is_multiple_of(3) {
+                    own = normal.next();
+                }
+                [own + normal.next()]
+            };
+            json!({"sample_ids": (0..90).map(|at| format!("{}.{at}", plot(at))).collect::<Vec<_>>(),
+            "unit_ids": (0..90).map(plot).collect::<Vec<_>>(),
+            "predictions": vec![[0.0]; 90], "truth": (0..90).map(&mut error).collect::<Vec<_>>()})
+        },
+    );
+    // Rank 25 of 31.
+    assert!((coverage[0] - 25.0 / 31.0).abs() < 0.015, "{coverage:?}");
+}
+
+#[test]
+fn two_targets_keep_their_promise_alone_or_together() {
+    let mut normal = Normal(20261229);
+    let mut rows = |prefix: &str| {
+        let mut row = |_| {
+            let first = normal.next();
+            [first, 5.0 * (0.5 * first + normal.next())]
+        };
+        json!({"sample_ids": (0..30).map(|at| format!("{prefix}{at}")).collect::<Vec<_>>(),
+            "predictions": vec![[0.0, 0.0]; 30], "truth": (0..30).map(&mut row).collect::<Vec<_>>()})
+    };
+    for policy in ["marginal", "joint_max"] {
+        let options = with(
+            options(json!([0.8])),
+            json!({"multi_target_policy": policy}),
+        );
+        let coverage = mean_coverage(&options, &mut rows);
+        assert_eq!(coverage.len(), if policy == "marginal" { 2 } else { 1 });
+        for one in &coverage {
+            assert!((one - 25.0 / 31.0).abs() < 0.015, "{policy}: {coverage:?}");
+        }
+    }
+}
+
+#[test]
+fn class_sets_keep_their_promise_with_a_model_that_is_too_sure() {
+    // The classes follow the shares `p`, and the model announces their squares.
+    let mut normal = Normal(20261230);
+    let changes = json!({"classes": ["a", "b", "c"]});
+    let coverage = mean_coverage(&with(options(json!([0.8])), changes), |prefix| {
+        let (mut shares, mut truth) = (Vec::new(), Vec::new());
+        for _ in 0..30 {
+            let share = [(); 3].map(|()| normal.next().exp());
+            let total = share.iter().sum::<f64>();
+            let draw = normal.uniform() * total;
+            let class = usize::from(draw > share[0]) + usize::from(draw > share[0] + share[1]);
+            truth.push([["a", "b", "c"][class]]);
+            let squares = share.map(|one| one * one);
+            shares.push(squares.map(|one| one / squares.iter().sum::<f64>()));
+        }
+        json!({"sample_ids": (0..30).map(|at| format!("{prefix}{at}")).collect::<Vec<_>>(),
+            "predictions": shares, "truth": truth})
+    });
+    // Rows whose first class is right all have the score 0, so the coverage can be above the rank.
+    assert!(
+        coverage[0] > 25.0 / 31.0 - 0.015 && coverage[0] < 0.9,
+        "{coverage:?}"
+    );
 }
 
 #[test]

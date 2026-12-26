@@ -13,6 +13,8 @@ from typing import Any
 from uuid import uuid4
 
 from ._dataset import dataset
+from ._native_pipeline import NativePipeline, _hosts
+from ._run_result import RunResult
 from ._workflow import Workflow, _invoke
 
 
@@ -107,7 +109,7 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
     """
     options = {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
                "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
-               "unit": unit, "group_by": list(group_by), "classes": _column(classes),
+               "unit": unit, "group_by": [group_by] if isinstance(group_by, str) else list(group_by), "classes": _column(classes),
                "training_ids": _column(training_ids), "training_unit_ids": _column(training_unit_ids)}
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups,
                  origin_ids=origin_ids, augmented=augmented)
@@ -129,6 +131,62 @@ def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sam
     if isinstance(calibration, (str, Path)):
         return _invoke(cli, "conformal-predictions", {"rows": rows}, archive=calibration)
     return _invoke(cli, "conformal-predictions", {"rows": rows, "calibration": calibration})
+
+
+def _on_dataset(model: Any, data: Any, partition: str | None, host: Any, cli: Any, library: Any,
+                archive: Any = None, command: str = "conformal-pipeline", **request: Any) -> dict[str, Any]:
+    pipeline = model.pipeline if isinstance(model, RunResult) else model
+    request |= {"dataset": dataset(data).to_dict(), "partition": partition}
+    if isinstance(pipeline, NativePipeline):
+        if archive is not None:
+            raise ValueError("export the model to a .n4a file, and give this file with `archive`")
+        request["model"], source = pipeline.to_dict(), None
+        host, cli, library = host or pipeline._hosts, cli or pipeline._cli, library or pipeline._methods_library_path
+    else:
+        source = Path(pipeline).resolve()
+    return _invoke(cli, command, request, hosts=_hosts(host), archive=source, destination=archive,
+                   methods_library=_library(library), run_id=f"run:{command}:" + uuid4().hex)
+
+
+def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (), multi_target_policy: str = "marginal",
+             small_sample_policy: str = "error", training_unit_ids: Any = None) -> dict[str, Any]:
+    return {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
+            "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
+            "unit": unit, "group_by": [group_by] if isinstance(group_by, str) else list(group_by),
+            "training_unit_ids": _column(training_unit_ids)}
+
+
+def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any, *, coverages: Any = (0.9,),
+                       multi_target_policy: str = "marginal", small_sample_policy: str = "error",
+                       unit: str | None = None, group_by: Any = (), partition: str | None = None,
+                       training_unit_ids: Any = None, archive: str | Path | None = None, host: Any = None,
+                       methods_library_path: str | Path | None = None,
+                       cli: str | Path | None = None) -> dict[str, Any]:
+    """Calibrate the model of a recipe run on a labelled dataset that it never saw.
+
+    ``unit`` and ``group_by`` name metadata columns, with the meaning of
+    ``calibrate_predictions``. ``partition`` keeps the rows of one partition, such as
+    ``"test"``. The samples that fitted or selected the model invalidate the guarantee when
+    they are calibration rows too. When ``model`` is a ``.n4a`` file, ``archive`` names the
+    new file that holds the model and its calibration.
+    """
+    options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids)
+    calibration = _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options)
+    for message in calibration["warnings"]:
+        warnings.warn(message, UserWarning, stacklevel=2)
+    return calibration
+
+
+def predict_intervals(model: NativePipeline | RunResult | str | Path, data: Any, calibration: dict[str, Any] | None = None, *,
+                      partition: str | None = None, host: Any = None, methods_library_path: str | Path | None = None,
+                      cli: str | Path | None = None) -> dict[str, Any]:
+    """Intervals or class sets of a dataset, and their coverage when it has targets.
+
+    ``calibration`` is the one of ``calibrate_pipeline``. A ``.n4a`` file that holds its
+    calibration does not need it.
+    """
+    request = {} if calibration is None else {"calibration": calibration}
+    return _on_dataset(model, data, partition, host, cli, methods_library_path, **request)
 
 
 def predict_calibrated(model: CalibratedWorkflow | str | Path, x: Any, *, sample_ids: Any = None,

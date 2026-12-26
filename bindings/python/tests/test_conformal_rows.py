@@ -31,7 +31,7 @@ def test_arrays_of_repeated_scans():
 def test_groups_and_named_units():
     calibration = core.calibrate_predictions(
         MEASURED, PREDICTED, SCANS, coverages=[0.5], unit="plot", unit_ids=["p", "p", "q", "q", "r", "r"],
-        group_by=["year"], groups={"year": np.array([1, 1, 1, 1, 1, 1])}, training_ids=[], training_unit_ids=[])
+        group_by="year", groups={"year": np.array([1, 1, 1, 1, 1, 1])}, training_ids=[], training_unit_ids=[])
     result = core.apply_calibration(calibration, [0.0], ["d"], unit_ids=["s"], groups={"year": [1.0]})
     assert result["results"][0]["cells"][0][0]["upper"] == 4.0
 
@@ -69,9 +69,8 @@ def test_another_process_applies_the_calibration_of_a_file(tmp_path):
     data = json.loads((Path(__file__).parents[3] / "conformance/scenarios/data/workflow_dense_12x7.json").read_text())
     model, calibrated = tmp_path / "model.n4a", tmp_path / "calibrated.n4a"
     core.run(data, archive=model)
-    calibration = core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5], model=model, archive=calibrated)
-    # The file knows its training samples.
-    assert calibration["training_overlap"] == "none"
+    with pytest.warns(UserWarning, match="nobody could check"):  # The training rows are s0, s1: numbers, not names.
+        calibration = core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5], model=model, archive=calibrated)
     script = "import json, sys, nirs4all_core as core; print(json.dumps(core.apply_calibration(sys.argv[1], [0.0], ['d'])))"
     result = subprocess.run([sys.executable, "-c", script, str(calibrated)], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout) == core.apply_calibration(calibration, [0.0], ["d"])
