@@ -250,7 +250,7 @@ def _absent() -> MultimodalDataset:
     (_words, [{"branch": {"by_source": True, "steps": {"other": [_encoder()]}}}, CONCAT], "the names of the branch must be the sources of the dataset"),
     (_absent, [], '"only" has no row for 1 sample'),
     (_absent, [_lane(StandardScaler()), CONCAT], '"only" has no row for 1 sample'),
-    (lambda: _cohort("signal_1d"), [roles.Resampler(target_wavelengths=[1010.0, 1200.0])], "needs the wavelengths of the spectra"),
+    (lambda: _cohort("signal_1d"), [roles.Resampler(target_wavelengths=[1010.0, 1200.0])], "needs the wavelengths of the spectra with their unit"),
 ])
 def test_what_has_no_right_score_is_refused(dataset: Any, steps: list[Any], message: str, tmp_path: Path) -> None:
     with pytest.raises(Exception, match=message):

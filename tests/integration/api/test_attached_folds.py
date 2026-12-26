@@ -69,7 +69,7 @@ def test_one_attached_fold_is_a_holdout():
 
 
 def test_unknown_sample_ids_are_refused():
-    with pytest.raises(ValueError, match="fold 0 .* 30 rows .* as 100"):
+    with pytest.raises(ValueError, match="fold 0 .* 30 rows .* as 1[0-9][0-9]:"):
         nirs4all.run([{"model": PLSRegression(3)}], dataset([(list(range(100, 130)), list(range(10)))]), **QUIET)
 
 

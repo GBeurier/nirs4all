@@ -116,10 +116,8 @@ def run_on_core(
     for notice in result.notices:
         logger.info(notice)
     result.artifacts_path = workspace
-    failed = {(entry["dataset"], entry["pipeline"]) for entry in runs.failed}
-    places = [place for place in product(range(len(records)), range(len(recipes))) if place not in failed]
-    for (position, _), run in zip(places, runs, strict=True):
-        _draw(run, records[position]["dataset"], workspace, visible)
+    for run in runs:
+        _draw(run, workspace, visible)
     return result
 
 
@@ -128,20 +126,13 @@ def _folder(run: NativePipeline) -> str:
     return str(run._record["results"]["manifest"]["run_id"]).replace(":", "-")
 
 
-def _draw(run: NativePipeline, record: dict[str, Any], workspace: Path | None, visible: bool) -> None:
+def _draw(run: NativePipeline, workspace: Path | None, visible: bool) -> None:
     """Draw the chart steps of a recipe in `charts/<run>/` of the workspace, and in windows when they are visible."""
-    from nirs4all_core import chart
-
     from nirs4all.visualization.core_charts import Chart
     from nirs4all.visualization.display import keep_or_close_figures
 
-    for number, step in enumerate(run._record["results"]["manifest"]["run"].get("charts", []), start=1):
-        keyword, column = step["keyword"], step["column"]
-        shown = in_text(record)
-        if column is not None:  # This metadata column gives the colours.
-            inner = shown["dataset"]
-            shown = {**record, "dataset": {**inner, "y": _array([[str(value)] for value in inner["metadata"][column]]), "target_names": [column], "task_type": "classification", "target_mask": None}}
-        picture = Chart(chart(step["chart"], run, shown))
+    for number, step in enumerate(run._record.get("charts", []), start=1):
+        keyword, picture = step["keyword"], Chart(step["description"])
         file = None if workspace is None else Path(workspace) / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
         if visible or "3d" in keyword:  # Core has no drawing in three dimensions.
             figure = picture.figure(projection="3d" if "3d" in keyword else None)

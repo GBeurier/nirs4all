@@ -38,6 +38,7 @@ PAGES = [
     "user_guide/predictions/exporting_models.md",
     "user_guide/predictions/making_predictions.md",
     "user_guide/predictions/understanding_predictions.md",
+    "user_guide/visualization/in_pipeline_charts.md",
     "user_guide/deployment/index.md",
     "user_guide/deployment/retrain_transfer.md",
     "user_guide/models/hyperparameter_tuning.md",

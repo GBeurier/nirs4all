@@ -155,7 +155,7 @@ pipeline = [
 
 ```python
 pipeline = [
-    "chart_2d"  # The spectra of the dataset
+    "chart_2d"  # The spectra that the next step receives
 ]
 ```
 
@@ -926,7 +926,7 @@ pipeline:
 | **Instance (default values)** | `MinMaxScaler(feature_range=(0,1))` | Explicit defaults |
 | **Instance (custom)** | `MinMaxScaler(feature_range=(0,2))` | Non-default params |
 | **String (module)** | `"sklearn.preprocessing.StandardScaler"` | Portable reference |
-| **String (chart)** | `"chart_2d"` | Chart of the dataset |
+| **String (chart)** | `"chart_2d"` | Chart of the rows at this place |
 | **Dict (explicit, defaults)** | `{"class": "sklearn.preprocessing.StandardScaler"}` | Full control |
 | **Dict (explicit, params)** | `{"class": "...", "params": {...}}` | Full control |
 | **Dict (operator)** | `{"y_processing": MinMaxScaler}` | Special operator |
