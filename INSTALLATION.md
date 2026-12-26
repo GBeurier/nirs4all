@@ -333,7 +333,7 @@ nvcc --version  # Should show CUDA version
 
 ### Installation Test Failures
 
-If `nirs4all -test_install` fails:
+If `nirs4all --test-install` fails:
 
 1. **Missing dependencies:**
    ```bash
@@ -356,7 +356,7 @@ If `nirs4all -test_install` fails:
 
 If you encounter issues not covered here:
 
-1. **Check the test output:** Run `nirs4all -test_install` for detailed diagnostics
+1. **Check the test output:** Run `nirs4all --test-install` for detailed diagnostics
 2. **GitHub Issues:** Report bugs at [https://github.com/gbeurier/nirs4all/issues](https://github.com/gbeurier/nirs4all/issues)
 3. **Documentation:** Visit [https://nirs4all.readthedocs.io/](https://nirs4all.readthedocs.io/) (coming soon)
 

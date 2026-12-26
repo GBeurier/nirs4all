@@ -219,8 +219,8 @@ nirs4all v0.8 moved prediction arrays from DuckDB to Parquet sidecar files for b
 
 ### Access historical storage
 
-Use `nirs4all workspace inspect PATH` to identify a workspace format without
-opening it for writing. The current SDK refuses historical DuckDB stores and
+Use `nirs4all workspace-inspect --workspace PATH` to know if this version reads a
+workspace. The command only reads. The current SDK refuses historical DuckDB stores and
 SQLite stores with embedded prediction arrays. Workspace migration is
 unavailable.
 
@@ -350,15 +350,10 @@ test_y: data/Y_test.csv
 ### Validation Commands
 
 ```bash
-# Validate configuration
-nirs4all dataset validate path/to/config.yaml
-
-# Inspect configuration details
-nirs4all dataset inspect new_config.yaml --detect
-
-# Compare configurations
-nirs4all dataset diff old_config.yaml new_config.yaml
+nirs4all dataset-check --input path/to/config.yaml
 ```
+
+To compare two configurations, compare the output of the command for each.
 
 ---
 

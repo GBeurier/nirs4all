@@ -29,7 +29,7 @@ for decision in decisions:
 The words that a recipe can hold are listed without a dataset:
 
 ```console
-nirs4all keyword-registry
+nirs4all recipe-keywords
 ```
 
 The list gives the status of each word. Dynamic constraints are checked at the `run()` boundary before the affected scientific operation.

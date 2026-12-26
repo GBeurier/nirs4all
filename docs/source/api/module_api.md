@@ -596,29 +596,25 @@ robustness_id = nirs4all.save_workspace_robustness_report(
 same_report = nirs4all.load_workspace_robustness_report("workspace/", "external-audit")
 ```
 
-The same verified JSON artifact can be republished from the CLI without
-re-running the audit:
+A verified report can be published again without re-running the audit:
 
-```bash
-nirs4all robustness-report robustness-report.json --format markdown --output robustness-report.md
-nirs4all robustness-report robustness-report.json --format summary --output robustness-summary.json
-nirs4all robustness-report robustness-report.json --format html --output robustness-report.html
-nirs4all robustness-report robustness-report.json --format parquet --output robustness-report.parquet
-nirs4all robustness-report robustness-report.json --format artifacts --output robustness-artifacts/
-nirs4all robustness-report robustness-artifacts/ --format markdown --output reviewed-report.md
-nirs4all workspace robustness list --workspace workspace --json
-nirs4all workspace robustness show external-audit --workspace workspace --json
-nirs4all workspace robustness from-prediction --workspace workspace --prediction-id pred-001 --y-true "1.0,2.0,3.0" --scenarios-json '[{"kind":"spectral_offset","severity":0.01}]' --save-to-workspace --workspace-robustness-id pred-001-spectral-audit --format summary --output robustness-summary.json
-nirs4all workspace robustness export external-audit --workspace workspace --format summary --output robustness-summary.json
-nirs4all workspace robustness export external-audit --workspace workspace --format artifacts --output robustness-artifacts/
-nirs4all workspace robustness export external-audit --workspace workspace --format html --output robustness-report.html
+```python
+report = nirs4all.RobustnessReport.load_json("robustness-report.json")
+report.save_markdown("robustness-report.md")
+report.save_summary("robustness-summary.json")
+report.save_html("robustness-report.html")
+report.save_parquet("robustness-report.parquet")
+report.save_artifacts("robustness-artifacts/")
+
+nirs4all.RobustnessReport.load_artifacts("robustness-artifacts/").save_markdown("reviewed-report.md")
+nirs4all.load_workspace_robustness_report("workspace/", "external-audit").save_html("external-audit.html")
 ```
 
-`workspace robustness from-prediction` is the CLI equivalent of
-`nirs4all.robustness_from_workspace_prediction(...)`: it requires observed
-targets through `--y-true` or `--y-true-json`, accepts scenarios through
-`--scenarios-json`, can slice with `--metadata-json` + `--slice-by`, and can
-persist the generated report with `--save-to-workspace`.
+`nirs4all workspace-records --workspace workspace --profile nirs4all.python.robustness-result.v1`
+lists the reports of a workspace.
+
+`nirs4all.robustness_from_workspace_prediction(...)` audits a stored prediction with its
+observed targets, and can save the report in the workspace.
 
 **Current scope:** frozen prediction audits, deterministic post-prediction
 stress cells, optional spectral-noise replay with an explicit predictor, point
@@ -669,8 +665,7 @@ print(next(word["text"] for word in words if word["name"] == "_grid_"))
 The command line writes the same list:
 
 ```bash
-nirs4all keyword-registry --output keyword-registry.json
-nirs4all robustness-summary-schema --output robustness-summary.schema.json
+nirs4all recipe-keywords --output keyword-registry.json
 ```
 
 The HTML documentation publishes it as `_static/keyword-registry.json`, beside

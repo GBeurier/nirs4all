@@ -453,6 +453,12 @@ libraries. These parts left it:
   `nirs4all.visualization.chart_utils`. The steps `chart_2d`, `fold_chart` and `y_chart` keep
   the picture of Core. Their only option is `include_excluded`; an unknown one is refused, as
   are `highlight_excluded` and `layout`. A step gives one picture for all sources.
+- **Breaking:** `nirs4all` starts the commands of Core: `recipe-check`, `dataset-check`,
+  `workspace-runs`, `workspace-best` and the others that `nirs4all help` lists. They have named
+  options and print JSON. The groups `workspace`, `config`, `dataset`, `artifacts`, `workflow`,
+  `results` and `tuning`, and `nirs4all.cli.commands`, are removed. `--version`,
+  `--test-install` and `--test-integration` stay. The migration page has the new form of each
+  command.
 - **Breaking:** the generation of synthetic spectra is removed: `nirs4all.generate`,
   `nirs4all.synthesis`, `generate_preflight` and the variable `N4A_GENERATE_PLUGIN`. It has no
   replacement in this version.

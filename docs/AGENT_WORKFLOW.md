@@ -23,10 +23,7 @@ mypy .                            # Type check
 nirs4all --version
 nirs4all --test-install           # Verify dependencies
 nirs4all --test-integration       # Run integration smoke tests
-nirs4all workspace ...            # Workspace inspection / migration
-nirs4all dataset ...              # Dataset commands
-nirs4all artifacts ...            # Artifact inspection
-nirs4all config ...               # Config validation
+nirs4all help                     # Commands of nirs4all-core: recipe-check, dataset-check, workspace-*, ...
 
 # Pre-publish validation (mirrors CI locally, runs all steps with -j nproc parallelism)
 ./scripts/pre-publish.sh                    # Full: ruff, mypy, tests, docs, examples, build

@@ -9,7 +9,7 @@ dataset.yaml or dataset.json
 pipeline.yaml or pipeline.json
 ```
 
-The public Python API runs the supported pipeline/dataset contracts. The CLI provides `workflow run/predict/retrain/export/load`, `results` and `tuning` in addition to dataset/config/workspace/artifact management; it has no general top-level `nirs4all run`. Start with the {doc}`common interface matrix </guide/interfaces>` and {doc}`task guide </guide/tasks>` to select the correct product and profile.
+The public Python API runs the supported pipeline/dataset contracts. The command line starts the commands of Nirs4all Core; it does not start `nirs4all.run`. Start with the {doc}`common interface matrix </guide/interfaces>` and {doc}`task guide </guide/tasks>` to select the correct product and profile.
 
 ## Python API
 
@@ -702,51 +702,8 @@ See {doc}`native_capability_preflight` for the limitation-to-preflight matrix.
 
 ## CLI Commands
 
-Use `nirs4all <group> <command> --help` for exact options.
-
-| Group | Command | Purpose |
-| --- | --- | --- |
-| root | `--test-install` | Print dependency/install diagnostics. |
-| root | `--test-integration` | Run the packaged integration smoke test. |
-| root | `--version` | Print installed package version. |
-| root | `keyword-registry [--output file]` | Write the words that a recipe can hold as JSON. |
-| root | `robustness-summary-schema [--output file]` | Export the JSON Schema for `RobustnessReport.summary_artifact()` and bundle `summary.json` artifacts. |
-| root | `tuning-summary-schema [--output file]` | Export the JSON Schema for `TuningResult.summary_artifact()` and `tuning-summary.json` artifacts. |
-| root | `robustness-report <report.json-or-artifacts> [--format json\|summary\|markdown\|html\|parquet\|artifacts] [--output path]` | Republish a verified `RobustnessReport` JSON artifact or artifact directory as CI/release summary JSON, Markdown, HTML, JSON, Parquet-directory, or complete artifact-directory output. |
-| workspace | `workspace robustness from-prediction --prediction-id ID --y-true CSV_OR --y-true-json JSON [--scenarios-json JSON] [--save-to-workspace]` | Compute a `RobustnessReport` from one persisted prediction row through `nirs4all.robustness_from_workspace_prediction(...)`; output formats match `workspace robustness export`. |
-| `config` | `validate <file>` | Validate a pipeline or dataset config. |
-| `config` | `schema pipeline|dataset` | Print the JSON schema. |
-| `dataset` | `validate <file>` | Validate a dataset config/folder. |
-| `dataset` | `inspect <file>` | Show sources, task type, aggregation, and optional detected file parameters. |
-| `dataset` | `export <file>` | Normalize a dataset config to YAML or JSON. |
-| `dataset` | `diff <a> <b>` | Compare two dataset configs. |
-| `workspace` | `init <path>` | Create workspace directories and store. |
-| `workspace` | `list-runs` | List recorded runs. |
-| `workspace` | `tuning export <id> [--format json\|summary] [--output path]` | Republish a verified persisted `TuningResult` as full JSON or lightweight HPO summary JSON. |
-| `workspace` | `query-best` | Query top predictions by metric. |
-| `workspace` | `filter` | Filter prediction rows by dataset and scores. |
-| `workspace` | `stats` | Show workspace score statistics. |
-| `workspace` | `list-library` | List saved templates/library items. |
-| `workspace` | `robustness list/show/export` | Inspect or export persisted robustness reports by id or fingerprint. |
-| `artifacts` | `list-orphaned` | List artifacts not referenced by manifests. |
-| `artifacts` | `cleanup` | Dry-run or delete orphaned artifacts. |
-| `artifacts` | `stats` | Show artifact storage statistics. |
-| `artifacts` | `purge` | Delete all artifacts for a dataset when forced. |
-
-Example:
-
-```bash
-nirs4all dataset validate dataset.yaml
-nirs4all dataset inspect dataset.yaml --detect
-nirs4all config validate pipeline.yaml --type pipeline
-nirs4all workspace init workspace
-nirs4all workspace query-best --workspace workspace --metric test_score -n 5
-```
-
-`config validate` checks the step keywords of a pipeline with the rules of
-`run`, imports each class and creates it with its parameters. It reads no data
-and trains nothing, so a value that a model refuses during its fit is not
-found. `--no-check-imports` checks the keywords only.
+The {doc}`command line <cli>` checks recipes and datasets, reads workspaces and starts the other
+commands of Nirs4all Core. `nirs4all help` lists them.
 
 ## Result Objects
 
@@ -814,16 +771,12 @@ paths = report.save_artifacts("artifacts/robustness/run-001")
 | Parquet directory | Data analysis | Tabular report rows when Parquet support is installed. |
 
 `summary.json` is intentionally smaller than the full report. Its schema is
-available from both Python and CLI:
+available from Python:
 
 ```python
 summary = report.summary_artifact()
 schema = nirs4all.get_robustness_summary_schema()
 schema_json = nirs4all.robustness_summary_schema_json()
-```
-
-```bash
-nirs4all robustness-summary-schema --output robustness-summary.schema.json
 ```
 
 The summary payload has:

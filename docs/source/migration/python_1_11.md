@@ -90,6 +90,29 @@ Import `chart` from `nirs4all.visualization`.
 A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
 normalised scores. The charts are matplotlib figures only when you ask for them, or when the run has `plots_visible=True`.
 
+### Command line
+
+The commands are those of Core. They have named options and print JSON. {doc}`/reference/cli` presents them.
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `config validate pipeline.yaml`, `dataset validate data.yaml` | `recipe-check --input pipeline.yaml`, `dataset-check --input data.yaml`. Only the run checks the classes and their parameters |
+| `dataset inspect`, `dataset export` | `dataset-check`. `nirs4all_io.infer("data.csv")` finds the delimiter of a file |
+| `dataset diff a.yaml b.yaml` | Compare the output of `dataset-check` for each file |
+| `config schema`, `keyword-registry` | `recipe-keywords` |
+| `workspace init trial`, `inspect`, `list-runs` | `workspace-create --workspace trial`, `workspace-inspect`, `workspace-runs` |
+| `workspace query-best --evaluation-metric rmse -n 5` | `workspace-best --metric rmse --count 5`. The rank is given for each dataset |
+| `workspace filter`, `workspace stats` | `workspace-predictions`, `workspace-statistics`. There is no filter on the scores |
+| `workspace tuning`, `conformal` or `robustness` with `list` or `show` | `workspace-records`, `workspace-record` |
+| `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness_from_workspace_prediction` |
+| `robustness-report --format html` | `RobustnessReport.load_json(path).save_html(path)`, and the other `save_` methods |
+| `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | `nirs4all.robustness_summary_schema_json()`, `tuning_summary_schema_json()`, `inspect_tuning_space()` |
+| `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load` |
+| `workflow retrain`, `workflow export` | `n4a-retrain`, or `retrain` and `export` of `nirs4all_core` |
+| `results inspect`, `compare`, `predictions` and `export` | `experiment-open`, `results-read` |
+| `tuning run`, `resume` and `generate` | `tuning-run`, with `--checkpoint-archive` to continue, and `generate` |
+| `artifacts` | Removed. The artifacts of a workspace belong to its runs |
+
 ### Recipes and data that are now refused
 
 Version 1.10 ran these cases and could give a wrong result. The error of 1.11 says what is wrong.

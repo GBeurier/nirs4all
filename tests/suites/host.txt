@@ -218,8 +218,6 @@ tests/integration/augmentation/test_augmentation_end_to_end.py::TestEdgeCases::t
 tests/integration/augmentation/test_augmentation_end_to_end.py::TestMetadataPreservation
 tests/integration/augmentation/test_augmentation_end_to_end.py::TestMultiRoundAugmentation
 tests/integration/augmentation/test_dataset_augmentation.py
-tests/integration/cli/test_native_workspace_commands.py
-tests/integration/cli/test_native_workspace_history.py
 tests/integration/data/test_dataset_with_context.py
 tests/integration/data/test_exclude_integration.py
 tests/integration/examples/test_documentation_pages.py
@@ -400,6 +398,7 @@ tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_run_r
 tests/integration/test_published_archives.py
 tests/integration/test_resolver_determinism.py
 tests/integration/test_saved_files.py
+tests/integration/test_workspace_commands.py
 tests/regression/test_bundle_contract.py
 tests/regression/test_lazy_imports.py
 tests/regression/test_native_run_detail.py
@@ -744,13 +743,9 @@ tests/unit/ci/test_prepare_u15_capture.py
 tests/unit/ci/test_publish_recovery_workflow.py
 tests/unit/ci/test_run_full_dagml_pytest.py
 tests/unit/ci/test_smoke_installed_package.py
-tests/unit/cli/commands/test_audit_workspace_dataset.py
-tests/unit/cli/commands/test_workflow_publication.py
 tests/unit/cli/test_audit_installation_test.py
 tests/unit/cli/test_code_page.py
 tests/unit/cli/test_main.py
-tests/unit/cli/test_ported_workspace_queries.py
-tests/unit/cli/test_workspace_spectral_evidence.py
 tests/unit/config/test_validator.py
 tests/unit/controllers/data/test_branch_separation.py::TestBranchControllerHelpers
 tests/unit/controllers/data/test_branch_separation.py::TestExtractSubstepInfo

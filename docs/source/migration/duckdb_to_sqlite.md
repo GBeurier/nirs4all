@@ -6,14 +6,13 @@ workspace that stores prediction arrays in the historical
 `store.sqlite` workspace, including those of version 1.10. Legacy filesystem
 workspaces are unsupported too.
 
-Use the SDK's read-only format inspection command when identifying a
-workspace directory:
+This command says if this version reads a workspace. It only reads:
 
 ```bash
-nirs4all workspace inspect /data/workspace
+nirs4all workspace-inspect --workspace /data/workspace
 ```
 
-The command names the format and says whether it is supported. Keep the original workspace intact and use the software version
+Keep the original workspace intact and use the software version
 that wrote it to access its history. Workspace migration is unavailable.
 
 For a new experiment, choose a separate directory. See the [workspace

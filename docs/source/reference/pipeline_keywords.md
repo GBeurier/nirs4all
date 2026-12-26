@@ -308,8 +308,7 @@ fingerprint so the score tape records the exact ordered parameter contract.
 `nirs4all.tuning.ordered_search_space` artifact before execution for CLIs,
 bindings, Studio previews and documentation examples. Its static JSON Schema is
 available through `get_tuning_space_schema()` and
-`tuning_space_schema_json()`, and the CLI can publish the same schema with
-`nirs4all tuning-space --schema`.
+`tuning_space_schema_json()`.
 Direct construction of `SearchSpaceParameter`, `ParameterPatch`,
 `OrderedSearchSpaceSpec`, `DagMLTuningSpec`, `TrialResult` and `TuningResult`
 is fail-closed: paths are canonicalized, values must stay TCV1 JSON-native,
@@ -785,22 +784,14 @@ calibration of the projected winner, workspace reload of both artifacts, and
 Workspace artifacts can be inspected from the command line:
 
 ```bash
-nirs4all workspace tuning list --workspace workspace/ --json
-nirs4all workspace tuning show u09-native-tuning --workspace workspace/ --json
-nirs4all workspace conformal list --workspace workspace/ --json
-nirs4all workspace conformal show u09-conformal --workspace workspace/ --json
-nirs4all workspace conformal predict u09-conformal \
-  --workspace workspace/ \
-  --y-pred "13.0,14.0" \
-  --sample-ids "pred-003,pred-004" \
-  --json
+nirs4all workspace-records --workspace workspace/
+nirs4all workspace-record --workspace workspace/ --profile nirs4all.python.tuning-result.v1 --record-id u09-native-tuning
+nirs4all workspace-record --workspace workspace/ --profile nirs4all.python.conformal-result.v1 --record-id u09-conformal
 ```
 
-The `show` commands reload and verify the stored `TuningResult` or
-`CalibratedRunResult` before emitting JSON, so they are suitable for CI checks
-and release audits. `conformal predict` is read-only: it applies the stored
-calibrator to already computed point predictions and emits prediction intervals
-without modifying the workspace.
+In Python, `load_workspace_tuning_result()` and `load_workspace_calibrated_result()` verify
+the stored result, and `predict_calibrated()` applies the stored calibrator to new point
+predictions without modifying the workspace.
 
 The internal DAG-ML native client is the first implementation seam for this
 surface. It reports native training/replay capability and forwards already-built
@@ -1934,8 +1925,7 @@ words = nirs4all.get_keyword_registry()
 ```
 
 ```bash
-nirs4all keyword-registry --output keyword-registry.json
-nirs4all robustness-summary-schema --output robustness-summary.schema.json
+nirs4all recipe-keywords --output keyword-registry.json
 ```
 
 Every HTML documentation build also publishes `_static/keyword-registry.json` and
@@ -2007,23 +1997,22 @@ Optional robustness workspace link ids, including `run_id`, `pipeline_id`,
 `chain_id`, source `conformal_id` and source `prediction_id`, use the same
 strict identifier boundary when supplied.
 
-For CI/release jobs that already have the verified JSON artifact, the CLI can
-republish the same report without re-running the robustness audit:
+A verified report can be published again without re-running the robustness audit:
 
-```bash
-nirs4all robustness-report robustness-report.json --format markdown --output robustness-report.md
-nirs4all robustness-report robustness-report.json --format summary --output robustness-summary.json
-nirs4all robustness-report robustness-report.json --format html --output robustness-report.html
-nirs4all robustness-report robustness-report.json --format parquet --output robustness-report.parquet
-nirs4all robustness-report robustness-report.json --format artifacts --output robustness-artifacts/
-nirs4all robustness-report robustness-artifacts/ --format markdown --output reviewed-report.md
-nirs4all workspace robustness list --workspace workspace --json
-nirs4all workspace robustness show external-audit --workspace workspace --json
-nirs4all workspace robustness from-prediction --workspace workspace --prediction-id pred-001 --y-true "1.0,2.0,3.0" --scenarios-json '[{"kind":"spectral_offset","severity":0.01}]' --save-to-workspace --workspace-robustness-id pred-001-spectral-audit --format summary --output robustness-summary.json
-nirs4all workspace robustness export external-audit --workspace workspace --format summary --output robustness-summary.json
-nirs4all workspace robustness export external-audit --workspace workspace --format artifacts --output robustness-artifacts/
-nirs4all workspace robustness export external-audit --workspace workspace --format html --output robustness-report.html
+```python
+report = nirs4all.RobustnessReport.load_json("robustness-report.json")
+report.save_markdown("robustness-report.md")
+report.save_summary("robustness-summary.json")
+report.save_html("robustness-report.html")
+report.save_parquet("robustness-report.parquet")
+report.save_artifacts("robustness-artifacts/")
+
+nirs4all.RobustnessReport.load_artifacts("robustness-artifacts/").save_markdown("reviewed-report.md")
+nirs4all.load_workspace_robustness_report("workspace/", "external-audit").save_html("external-audit.html")
 ```
+
+`nirs4all workspace-records --workspace workspace --profile nirs4all.python.robustness-result.v1`
+lists the reports of a workspace.
 
 The current executable scope is intentionally narrow:
 
@@ -2158,17 +2147,13 @@ The current executable scope is intentionally narrow:
   source, bundle path and sample-id forwarding status without parsing the full
   report.
   The same payload is available through `summary_artifact()`,
-  `to_summary_json()`, `save_summary(...)`, and CLI `--format summary`; its
+  `to_summary_json()` and `save_summary(...)`; its
   validation schema is exposed by `get_robustness_summary_schema()` and
   `robustness_summary_schema_json()`, and docs builds publish the same contract
-  as `_static/robustness-summary.schema.json`. CLI publication accepts the full
-  bundle target through `--format artifacts --output <directory>` on both
-  `robustness-report` and `workspace robustness export`.
+  as `_static/robustness-summary.schema.json`.
   `RobustnessReport.load_artifacts(...)` reloads and verifies the
   bundle manifest, fingerprint, deterministic summary JSON, Markdown/HTML
-  renderings, and Parquet table manifest when present. The `robustness-report`
-  command accepts either a JSON file or a verified artifact directory as input
-  before republishing to any supported output format.
+  renderings, and Parquet table manifest when present.
 - optional workspace persistence for Studio/CI inventory, using
   `save_workspace_robustness_report()` and
   `load_workspace_robustness_report()`.

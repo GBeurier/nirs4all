@@ -19,14 +19,3 @@ PredictionResultsList([PredictionResult(row)]).save(".", "saved.csv")
     done = _python(code, tmp_path, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
     assert done.returncode == 0, done.stderr
     assert "PLS β" in (tmp_path / "saved.csv").read_text(encoding="utf-8")
-
-
-def test_commands_print_their_messages_in_any_code_page(tmp_path):
-    run = "import sys; from nirs4all.cli.main import main; sys.argv = ['nirs4all', 'workspace', {!a}, *{!a}]; main()"
-    init = _python(run.format("init", ["\u03b2"]), tmp_path, PYTHONIOENCODING="cp1252")
-    assert init.returncode == 0, init.stderr
-    assert rb"Workspace initialized at: \u03b2" in init.stdout and not init.stderr
-    listed = _python(run.format("list-runs", ["--workspace", "\u03b2"]), tmp_path, PYTHONIOENCODING="cp1252")
-    assert b"No runs found in workspace." in listed.stdout
-    missing = _python(run.format("list-runs", ["--workspace", "absent"]), tmp_path)
-    assert missing.returncode == 1 and b"does not exist" in missing.stderr and not missing.stdout
