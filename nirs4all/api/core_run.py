@@ -236,8 +236,11 @@ def chart_steps(steps: Sequence[Any]) -> list[tuple[str, str, str | None]]:
     for step in steps:
         if not _is_chart(step):
             if not _has_splitter(step):
-                on_rows = isinstance(step, Mapping) and not {"preprocessing", "model", "transform"} & set(step)
-                changed |= {"spectra", "folds", "targets"} if on_rows else {"spectra"}
+                keys = set(step) if isinstance(step, Mapping) else set()
+                if keys & {"exclude", "sample_augmentation", "rep_to_sources", "rep_to_pp"}:
+                    changed |= {"spectra", "folds", "targets"}
+                elif "tag" not in keys:
+                    changed.add("targets" if "y_processing" in keys else "spectra")
             continue
         keyword = step if isinstance(step, str) else next(key for key in step if CHART.match(key))
         column = keyword.removeprefix("fold_") if keyword.startswith("fold_") and keyword not in CHARTS else None

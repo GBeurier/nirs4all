@@ -106,8 +106,8 @@ def _runtime() -> dict[str, Any]:
 def predict(model: NativePipeline | TransferredModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     _refuse(options)
-    rows, names = _rows(data)
-    answer = model.predict(rows, **names)
+    rows = _rows(data)
+    answer = model.predict(**rows)
     (block,) = answer["outputs"][0]["predictions"]
     values = np.asarray(answer.get("labels") or block["values"])
     scores = (answer.get("classification_probabilities") or [None])[0]
@@ -115,15 +115,15 @@ def predict(model: NativePipeline | TransferredModel, data: Any, options: Mappin
         y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
         metadata={"target_names": block.get("target_names")},
         model_name=name_of(model) if isinstance(model, NativePipeline) else "",
-        sample_ids=names.get("sample_ids"),
+        sample_ids=rows.get("sample_ids"),
         y_proba=np.asarray(scores["values"]) if scores else None,
         # Core gives the names of text classes. The others are numbers.
         class_names=(answer.get("class_labels") or [json.loads(str(label)) for label in scores["class_labels"]]) if scores else None,
     )
 
 
-def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
-    """The features of new rows, with the names and the metadata that the user gave."""
+def _rows(data: Any) -> dict[str, Any]:
+    """The features `x` of new rows, with the names and the metadata that the user gave. Several sources are a `dataset`."""
     names = {}
     if isinstance(data, Mapping) and "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"}:
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
@@ -133,10 +133,10 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     if not isinstance(data, np.ndarray):
         dataset = read_dataset(data)
         if dataset.features_sources() != 1:
-            raise ValueError("Core reads one source of new rows from Python.")
+            return {"dataset": record_of(dataset, "")}
         data = dataset.x({}, layout="2d", concat_source=True)
     rows = np.asarray(data, dtype=float)
-    return rows[None, :] if rows.ndim == 1 else rows, names
+    return {"x": rows[None, :] if rows.ndim == 1 else rows, **names}
 
 
 def name_of(model: NativePipeline) -> str:
@@ -154,8 +154,8 @@ def rows_to_explain(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
         rows = np.asarray(record["dataset"]["sources"][0]["array"]["values"], dtype=float)
         headers = [str(header) for header in dataset.headers(0) or []]
         return rows, {"dataset": record, **({"feature_names": headers} if len(headers) == rows.shape[1] else {})}
-    rows, names = _rows(data)
-    return rows, {"x": rows, **names}
+    given = _rows(data)
+    return given["x"], given
 
 
 def retrain(model: NativePipeline | TransferredModel, data: Any, options: Mapping[str, Any], *, mode: str, new_model: Any = None) -> RunResult | TransferredModel:

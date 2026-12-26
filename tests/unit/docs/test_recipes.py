@@ -21,8 +21,6 @@ PAGES = [ROOT / "README.md", *(page for folder in ("getting_started", "user_guid
 SAMPLES = sorted(path for path in (ROOT / "examples" / "pipeline_samples").rglob("*") if path.suffix in {".json", ".yaml"})
 SCRIPTS = sorted(path for folder in ("user", "developer", "reference") for path in (ROOT / "examples" / folder).rglob("*.py"))
 BLOCK = re.compile(r"^(?P<indent>[ \t]*)```(?P<language>python|json|yaml)\b[^\n]*\n(?P<body>.*?)^(?P=indent)```", re.S | re.M)
-# This page shows the removed classes beside their replacement.
-OLD_IMPORTS = {"user_guide/troubleshooting/migration.md"}
 
 
 def _blocks(page: Path, *languages: str) -> Iterator[tuple[int, str, str]]:
@@ -36,8 +34,6 @@ def test_imports_of_the_pages() -> None:
     """A name that a page imports from nirs4all or n4m exists."""
     names = set()
     for page in PAGES:
-        if page.is_relative_to(DOCS) and page.relative_to(DOCS).as_posix() in OLD_IMPORTS:
-            continue
         for _, _, body in _blocks(page, "python"):
             try:
                 tree = ast.parse(body)

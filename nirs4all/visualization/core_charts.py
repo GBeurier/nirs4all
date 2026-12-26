@@ -145,7 +145,8 @@ def chart(
 
     Args:
         name: The name of the chart.
-        result: A result of ``nirs4all.run``, its ``predictions``, or a result or experiment of Core.
+        result: A result of ``nirs4all.run``, or an experiment of a workspace. Of a run on several datasets, give one of
+            ``result.per_dataset``.
         dataset: A ``SpectroDataset`` or a dataset of Core. With a ``result``, the name of the dataset to show.
         by_repetition: Join the predictions of the scans of a specimen, as ``Predictions.top`` does.
         repetition_method: ``"mean"``, ``"median"`` or ``"vote"``.

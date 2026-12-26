@@ -115,6 +115,9 @@ def explain(
         raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")
     if n_samples is not None:
         options["n_background"] = n_samples
+    for key in ("sample_indices", "background_indices"):
+        if options.get(key) is not None:
+            options[key] = np.asarray(options[key]).tolist()
     x, given = rows_to_explain(data)
     if engine == "n4m":
         record = fitted.explain(**(given | options), method=explainer_type)

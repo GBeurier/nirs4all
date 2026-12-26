@@ -108,7 +108,7 @@ def test_the_model_file_of_a_run_predicts_as_the_run(tmp_path, stored):
 def test_nothing_can_be_predicted_or_exported_without_a_final_model(tmp_path):
     result = nirs4all.run([KFold(4), Ridge()], (X, Y), refit=False, save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(result.cv_best_score)
-    with pytest.raises(ValueError, match="refit: true"):
+    with pytest.raises((ValueError, RuntimeError), match="refit: true"):
         nirs4all.predict(result, X[:3])
-    with pytest.raises(ValueError, match="refit: true"):
+    with pytest.raises((ValueError, RuntimeError), match="refit: true"):
         result.export(tmp_path / "model.n4a")

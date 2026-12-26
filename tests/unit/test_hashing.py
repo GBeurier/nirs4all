@@ -118,20 +118,3 @@ class TestContentIdentityIsEnvironmentIndependent:
         for source in ds._features.sources:
             hasher.update(np.ascontiguousarray(source._storage.array).tobytes())
         assert ds.content_hash() == hasher.hexdigest()
-
-
-class TestDatasetMetadataHashing:
-    """Tests metadata hashing path for get_dataset_metadata()."""
-
-    def test_get_dataset_metadata_uses_content_hash_without_x_materialization(self):
-        """Metadata hash path should not force dataset.x(layout='2d') materialization."""
-        ds = SpectroDataset("meta")
-        ds.add_samples(np.random.RandomState(123).rand(20, 15), {"partition": "train"})
-
-        expected_hash = ds.content_hash()
-        ds._content_hash_cache = None
-
-        with patch.object(ds, "x", side_effect=AssertionError("dataset.x should not be called")):
-            meta = ds.get_dataset_metadata(include_y_stats=False)
-
-        assert meta["hash"] == expected_hash

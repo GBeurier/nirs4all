@@ -125,45 +125,11 @@ def downstream() -> Any:
     return methods_node(model["method_id"], model["parameters"])
 
 
-def draws_per_row(case: dict[str, Any]) -> bool:
-    """Whether the SDK gives such an augmenter one row at a time.
-
-    Methods varies the draw between rows itself when the node has a
-    ``variation_scope``. Otherwise the SDK calls it once per row: row ``i``
-    with seed ``i``. The step value ``"batch"`` asks for one call instead.
-    Mixing methods (input ``y``) combine rows, so they need them together.
-    """
-    parameters = {p["name"] for p in nodes()[case["node"]]["parameters"]}
-    return "variation_scope" not in parameters and "y" not in case["inputs"] and case.get("scope") != "batch"
-
-
-def draws_in_folds(case: dict[str, Any]) -> bool:
-    """Whether the children come from the training rows of each fold: in one call this node uses the range of all its rows."""
-    return case["node"] == "augmentation.splines.spline_y_perturbations" and case.get("scope") == "batch"
-
-
-def augmented_rows(case: dict[str, Any], data: Fixture, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """One augmented child for each of ``rows``."""
-    x, y, operands = data.x[rows], data.y[rows], fit_inputs(case, data, rows)
-    if draws_per_row(case):
-        children = np.vstack([methods_node(case["node"], {**case["parameters"], "seed": i}).augment(x[i : i + 1], **operands) for i in range(len(x))])
-    elif "y" in case["inputs"]:
-        children, y = methods_node(case["node"], case["parameters"]).augment(x, y, **operands)
-    else:
-        children = methods_node(case["node"], case["parameters"]).augment(x, **operands)
-    return children, y
-
-
 def direct_predict(case: dict[str, Any], data: Fixture, fit: np.ndarray, query: np.ndarray, *, output: str = "predict", node: Any = None) -> np.ndarray:
     """Fit on ``fit`` rows only with direct calls, then predict ``query`` rows."""
     x, y = data.x, data.y
     if case["role"] == "splitter":
         return downstream().fit(x[fit], y[fit]).predict(x[query])
-    if case["role"] == "augmenter":
-        drawn = fit if draws_in_folds(case) else data.train  # drawn once before the folds, except draws_in_folds
-        new_x, new_y = augmented_rows(case, data, drawn)
-        children = np.searchsorted(drawn, fit)
-        return downstream().fit(np.vstack([x[fit], new_x[children]]), np.concatenate([y[fit], new_y[children]])).predict(x[query])
     node = methods_node(case["node"], case["parameters"]) if node is None else node
     given = y[fit] if {"y", "labels"} & set(case["inputs"]) else None
     node.fit(x[fit], given, **fit_inputs(case, data, fit))
@@ -265,10 +231,7 @@ def pipeline(case: dict[str, Any], data: Fixture, *, sources: bool = True) -> li
     if role == "filter":
         return [{"exclude": token}, declared, final]
     if role == "augmenter":
-        step: dict[str, Any] = {"transformers": [token], "count": 1}
-        if "scope" in case:
-            step["variation_scope"] = case["scope"]
-        return [{"sample_augmentation": step}, declared, final]
+        return [{"sample_augmentation": {"transformers": [token], "count": 1}}, declared, final]
     if "transform" in case["compare"]:
         return [{"preprocessing": token, **extra}, declared, final]
     if "retains_training_rows" in nodes()[case["node"]]["capabilities"]:
@@ -295,10 +258,11 @@ def pipeline_outcome(result: Any, data: Fixture, output: str = "predict") -> Out
         if output == "predict_proba":
             return by_id(data, rows, row["y_proba"])
         if "labels" in data.raw:
-            # Stored predictions are class positions in sorted label order.
-            classes = np.unique(data.y)
-            np.testing.assert_array_equal(classes[np.asarray(row["y_true"], dtype=int)], data.y[rows])
-            return by_id(data, rows, classes[np.asarray(row["y_pred"], dtype=int)])
+            # A row holds whole-number labels as they are, and the positions of text labels in `class_names`.
+            text = data.y.dtype.kind not in "iu"
+            y_true, y_pred = (np.asarray(row["class_names"])[np.asarray(row[key], dtype=int)] if text else np.asarray(row[key]) for key in ("y_true", "y_pred"))
+            np.testing.assert_array_equal(y_true, data.y[rows])
+            return by_id(data, rows, y_pred)
         return by_id(data, rows, row["y_pred"])
 
     folds = {int(row["fold_id"].removeprefix("fold")): values(row) for row in rows if row["partition"] == "val"}

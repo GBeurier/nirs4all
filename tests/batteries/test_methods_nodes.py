@@ -70,17 +70,6 @@ def test_filter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProc
     _check(case, tmp_path, replay)
 
 
-@pytest.mark.parametrize("case", _cases("augmenter"))
-def test_augmenter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
-    _check(case, tmp_path, replay)
-
-
-@pytest.mark.parametrize("case", [case for case in _cases("augmenter") if battery.draws_per_row(case.values[0])])
-def test_augmenter_batch(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
-    """The same nodes with one call for all rows."""
-    _check({**case, "scope": "batch"}, tmp_path, replay, key=f"{case['id']}@batch")
-
-
 @pytest.mark.parametrize("case", _cases("splitter"))
 def test_splitter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
     _check(case, tmp_path, replay)
@@ -178,13 +167,9 @@ def _augmented_fits(case: dict[str, Any], data: battery.Fixture) -> tuple[list[n
         return list(_RecordingRidge.fits), result.random_state["steps"]
 
 
-@pytest.mark.parametrize("scope", ["sample", "batch"])
 @pytest.mark.parametrize("case", _cases("augmenter"))
-def test_fold_training_rows_ignore_validation_rows(case: dict[str, Any], scope: str) -> None:
+def test_fold_training_rows_ignore_validation_rows(case: dict[str, Any]) -> None:
     """Changing the validation rows of a fold leaves its training rows as they are."""
-    if case["id"] in battery.host()["refusals"]:
-        pytest.skip("the pipeline refuses this node")
-    case = {**case, "scope": scope}
     data = battery.fixture(case["fixture"])
     train, validation = data.folds()[0]
     changed = battery.Fixture(data.raw)

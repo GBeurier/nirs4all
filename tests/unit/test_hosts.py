@@ -29,7 +29,7 @@ class Networks:
 
 
 def call(name):
-    return json.dumps({"action": "describe", "operator": name, "rows": {}, "handle": None})
+    return json.dumps({"action": "describe", "operator": name, "rows": {}, "handle": None, "task": {"role": None, "seed": None}})
 
 
 def test_each_operator_goes_to_the_member_of_its_library():
