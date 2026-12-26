@@ -311,16 +311,15 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
 
 ### One model for each group
 
-A model at the end of the steps gives one model to each group. The merge then ends the
-recipe, and joins the predictions:
+A model at the end of the steps gives one model to each group, and the branch ends the
+recipe. The predictions are joined; `{"merge": "concat"}` after the branch says the same:
 
 ```json
 [
   {"branch": {"by_metadata": "site", "steps": [
     {"class": "n4m:preprocessing.scaling.standard_scale"},
     {"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1.0}}}
-  ]}},
-  {"merge": "concat"}
+  ]}}
 ]
 ```
 
@@ -334,9 +333,45 @@ recipe, and joins the predictions:
 - A fold without a training row of a group is refused before any fit, with the names of
   the group and of the fold: no model could predict these rows. Use folds that keep each
   group in training, or put one model after the merge.
-- Refused: a classification target, `steps` as an object, several models in the branch, a
-  choice or a search of parameters in it, another model before it, and a training
-  augmentation before it.
+- For classes, a group whose training rows miss a class gives it the probability zero.
+- `steps` can be an object with one list for each group, each with its own model.
+- Refused: several models for one group, a choice or a search of parameters in the branch,
+  another model before it, and a training augmentation before it.
+
+### Stacks and final models
+
+A merge of predictions gives a model the predictions of earlier models. For each training row
+they come from models that did not see the row:
+
+```json
+[
+  {"branch": {
+    "snv": [{"class": "n4m:preprocessing.scatter.snv"},
+            {"model": "n4m:models.pls.pls_regression", "name": "PLS"},
+            {"model": "n4m:models.regularized.ridge", "name": "Ridge"}],
+    "msc": [{"class": "n4m:preprocessing.scatter.msc"}, {"model": "n4m:models.pls.pls_regression"}]
+  }},
+  {"merge": {"predictions": [{"branch": "snv", "select": "best"}, {"branch": "msc"}]}},
+  {"model": "n4m:models.regularized.ridge"}
+]
+```
+
+| Merge | What the next model reads |
+| --- | --- |
+| `"predictions"` | Every model of the branches, or every model before the merge without a branch |
+| `{"predictions": [...]}` | The entries, in their order. `select` is `all`, `best`, `{"top_k": 2}` or a list of names; `aggregate: mean` gives one column. An entry without `branch` names models of the whole recipe |
+| `"all"` | The features of the branches, then the predictions |
+| `"predictions"` with `include_original: true` | The features that enter the branch, then the predictions |
+| `"mean"`, as the last step | No model: the result is the mean, or the class with the highest mean probability |
+
+- `best` and `top_k` rank the models on the inner folds of each fit, by RMSE or balanced
+  accuracy, or by the `metric` of the entry. No validation or test row takes part.
+- Classifiers always give their probabilities, never class numbers, which have no order.
+- A model that no later step reads is a final model. `[PLS, Ridge]` has two, and each one has
+  its own scores and rank. The best one is refitted, and is the model of the run.
+- A model of the branch that the merge does not read is not trained, and a notice names it.
+- Refused: a step between the merge and the model, a mean weighted over all branches, a stack
+  that reads a residual model, and `finetune_params` with several final models.
 
 ### Classes given by name
 

@@ -165,6 +165,17 @@
   final model learns from the held-out predictions of the folds. Refused before any fit: a
   branch by filter, tag or metadata in the same recipe, and a step between the merge and the
   model.
+- `merge: {"predictions": [...]}` chooses the models that a stack reads: by branch, by name,
+  the best ones on the inner folds, or their mean. `merge: all` and `include_original: true`
+  give the final model the features beside the predictions. See
+  [Stacks and final models](docs/native_pipeline_contract.md#stacks-and-final-models).
+- Several models in one recipe are several final models. Each one has its scores and its rank,
+  and the best one is refitted.
+- A branch `by_metadata` that ends in models needs no merge after it. It accepts
+  classifiers, and one list of steps for each group.
+- `merge: features` accepts a branch with one list.
+- In Python, `MetaModel` and `ResidualModel` of `nirs4all` write their steps in the recipe, and
+  run in Core with the models of scikit-learn.
 - A stack in the DAG-ML DSL accepts classifiers, in every language. The final model learns
   from the class probabilities of the models in the branches, never from class numbers: the
   probability of the second class for two classes, those of all the classes for more. Every
@@ -174,8 +185,9 @@
   that trains without a class.
 - A stack in the DAG-ML DSL can be a model in a branch of another stack.
 - A recipe in the DAG-ML DSL accepts `merge: mean` as its last step, after a `branch` with
-  one regressor in each branch: the prediction is the mean of the models. A mean of
-  classes, `weighted_mean` and `proba_mean` are refused before any fit.
+  one model in each branch: the prediction is the mean of the models, and for classifiers the
+  class with the highest mean probability (`proba_mean` is the same). `weighted_mean` is
+  refused before any fit.
 - A recipe in the DAG-ML DSL accepts `y_processing`, in every language: the model learns the
   transformed target, and every prediction is in the original unit before it is scored.
   Example: with `n4m:preprocessing.scaling.standard_scale`, a PLS with `scale_y: false` and
