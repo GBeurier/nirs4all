@@ -6,6 +6,7 @@
 //! `n4a_owner_portable`, into `wasm-native`; each crate uses a subset of it.
 #![allow(dead_code)]
 
+use crate::methods::ShownSteps;
 use crate::methods_contracts::{
     Domain, DomainMode, FeatureAxis, FitDeclarations, MethodsDatasetOperands, NativePipelineRecipe,
     SourceColumns,
@@ -201,6 +202,8 @@ pub struct DatasetPackageMethodsProvider {
     categories: Vec<Vec<String>>,
     /// Test rows that a step of this run cannot compute, for all its providers.
     handles: Mutex<ProviderHandles>,
+    /// What the charts of the recipe show.
+    pub(crate) shown: Option<Arc<ShownSteps>>,
     #[cfg(test)]
     pub(crate) training_views: Mutex<Vec<(Phase, DataProviderViewSpec)>>,
 }
@@ -544,6 +547,7 @@ impl DatasetPackageMethodsProvider {
             other_masks,
             categories,
             handles: Mutex::new(ProviderHandles::default()),
+            shown: None,
             #[cfg(test)]
             training_views: Mutex::new(Vec::new()),
         })

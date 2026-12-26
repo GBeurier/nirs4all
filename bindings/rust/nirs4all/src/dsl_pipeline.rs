@@ -4,7 +4,7 @@
 use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    compile_training_request_with, joins_models, CellText, DagMlError, DslHostNeeds,
+    compile_training_request_with_charts, joins_models, CellText, DagMlError, DslHostNeeds,
     DslOperatorBinding, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
     DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask, SampleAugmentation, SampleId,
     SampleRelation, SplitFoldIndices, TrainingDataFacts, TrainingRecipeRefusal,
@@ -21,9 +21,10 @@ use super::dsl_roles::place_operators;
 use super::dsl_sources::Features;
 use super::dsl_unplaced_rows::{unplaced_rows, EXCLUDED_ROWS};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use crate::methods::host;
+use crate::methods::{host, ShownSteps};
 use crate::methods_contracts::{
     N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts, NativeParam,
 };
@@ -811,6 +812,7 @@ fn fit_dsl_fields(
         .into());
     }
     input.pipeline = input.pipeline.without_charts();
+    input.pipeline.charts = charts;
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     let mut warnings = Vec::new();
     let mut given = super::dsl_validation_rows::read(
@@ -915,9 +917,15 @@ fn fit_dsl_fields(
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
     let mut unplaced = unplaced_rows(dataset, &input.pipeline, &dsl);
     let mut excluded = BTreeMap::new();
+    let mut excluded_by_step = Vec::new();
     for step in &needs.excludes {
-        if super::dsl_metadata_filter::leave_out(step, dataset, &mut excluded)? {
+        let mut own = BTreeMap::new();
+        if super::dsl_metadata_filter::leave_out(step, dataset, &mut own)? {
             applied_steps.push(step.step.clone());
+            excluded_by_step.push((step.step.clone(), own.keys().cloned().collect::<Vec<_>>()));
+        }
+        for (id, reason) in own {
+            excluded.entry(id).or_insert(reason);
         }
     }
     let excluded_rows = json!(excluded);
@@ -925,6 +933,13 @@ fn fit_dsl_fields(
         unplaced.training.entry(id).or_insert(reason);
     }
     let mut notices = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut drawn_rows = (!input.pipeline.charts.is_empty())
+        .then(|| crate::charts::Rows::new(&given, repetitions.as_ref().map(|made| &made.record)));
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(rows) = &mut drawn_rows {
+        rows.excluded = excluded_by_step;
+    }
     let mut cut_points = None;
     if let Some((step, cut)) = &cut {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
@@ -1015,7 +1030,7 @@ fn fit_dsl_fields(
         if let (true, [target]) = (catalog.stacks_classes, targets) {
             data.sample_classes = provider.classes(target)?;
         }
-        compile_training_request_with(
+        compile_training_request_with_charts(
             &input.pipeline,
             &catalog.controllers,
             &data,
@@ -1031,7 +1046,7 @@ fn fit_dsl_fields(
     let names = facts.target_names.clone();
     let (mut predicted, mut targets) = (None, Vec::from_iter(names.first().cloned()));
     let mut operators = Operators::new(&catalog, &names, None);
-    let mut request = compile(&mut operators, &provider, &facts, &targets)?;
+    let (mut request, mut places) = compile(&mut operators, &provider, &facts, &targets)?;
     if let Some(supplied) = &input.operands {
         let unused = operators.seen.unused_operands(supplied)?;
         if !unused.is_empty() {
@@ -1054,12 +1069,12 @@ fn fit_dsl_fields(
             .map_or_else(|| names.clone(), |name| vec![name]);
         (provider, facts) = open(operands)?;
         operators = Operators::new(&catalog, &names, predicted.clone());
-        request = compile(&mut operators, &provider, &facts, &targets)?;
+        (request, places) = compile(&mut operators, &provider, &facts, &targets)?;
     }
     if keep.is_some() {
         provider = with_learned_rows(provider, &mut facts, Ok(request), library)?;
         operators = Operators::new(&catalog, &names, predicted);
-        request = compile(&mut operators, &provider, &facts, &targets)?;
+        (request, places) = compile(&mut operators, &provider, &facts, &targets)?;
     }
     check_terminal_role(&request, chosen)?;
     warnings.extend(super::dsl_groups::inner_folds_warning(
@@ -1186,6 +1201,13 @@ fn fit_dsl_fields(
         let recipe = Box::new(input.pipeline);
         return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
     }
+    let charts = std::mem::take(&mut input.pipeline.charts);
+    let nodes = places
+        .iter()
+        .flatten()
+        .flat_map(|place| place.shown.iter().cloned());
+    let shown = Arc::new(ShownSteps::of(nodes.collect()));
+    provider.shown = Some(Arc::clone(&shown));
     split_rows(&mut request, &provider, library)?;
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
@@ -1262,8 +1284,51 @@ fn fit_dsl_fields(
         // The seed of a fit derives from the seed of the run, its step, variant and fold.
         results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
     }
+    // The rows and the columns that each step gave in the final fit.
+    let shapes = [Some(&training.selected_variant_id), None];
+    let shapes = shapes
+        .map(|variant| shown.shapes(variant))
+        .into_iter()
+        .flatten();
+    results.manifest["run"]["shapes"] = json!(shapes.collect::<BTreeMap<_, _>>());
     if !charts.is_empty() {
         results.manifest["run"]["charts"] = json!(charts);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut pictures = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(rows) = &drawn_rows {
+        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        // The pipeline of a choice that won has its number in the names of its nodes.
+        let graph = &training.effective_plan.graph_plan.graph;
+        let labels = graph.nodes.iter();
+        let mut labels = labels.filter_map(|node| node.metadata.get("dsl_generator_labels"));
+        let survivor = labels.find_map(|labels| labels[0].as_str()?.strip_prefix("survivor"));
+        let survivor = survivor.and_then(|number| number.parse::<usize>().ok());
+        let places = places.get(survivor.unwrap_or_default());
+        let steps = ["pipeline", "steps"]
+            .iter()
+            .find_map(|key| dsl[*key].as_array());
+        let own = crate::charts::StepCharts {
+            rows,
+            steps: steps.or(dsl.as_array()).map_or(&[], Vec::as_slice),
+            outcome: &training,
+            shown: &shown,
+        };
+        for (chart, place) in charts.iter().zip(places.into_iter().flatten()) {
+            match own.describe(chart, place) {
+                Ok(picture) => pictures.push(json!({
+                    "keyword": chart.keyword, "description": picture,
+                })),
+                // The run is complete without this picture.
+                Err(reason) => {
+                    let notices = &mut results.manifest["run"]["notices"];
+                    let notice = format!("`{}` is not drawn: {reason}", chart.keyword);
+                    notices.as_array_mut().expect("a list").push(json!(notice));
+                }
+            }
+        }
     }
     if let Some(units) = &units {
         results.aggregate(units).map_err(|e| e.to_string())?;
@@ -1284,6 +1349,11 @@ fn fit_dsl_fields(
     };
     let mut run = record(&training, format!("package:{run_id}"))?;
     run["results"] = json!(results);
+    #[cfg(not(target_arch = "wasm32"))]
+    if drawn_rows.is_some() {
+        // For the caller only: a workspace keeps the results, not the spectra.
+        run["charts"] = json!(pictures);
+    }
     if !others.is_empty() {
         let others = (2..).zip(&others);
         let others =
