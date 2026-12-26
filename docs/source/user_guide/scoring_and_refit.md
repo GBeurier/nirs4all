@@ -148,9 +148,21 @@ once in the pooled validation rows (`avg` and `w_avg`). For a model that gives
 only class labels, the classes vote. Inspect the individual
 fold rows for each occurrence and its probabilities, when available.
 
-The scores of a classification run are `balanced_accuracy`, `accuracy` and `f1`.
-`nirs4all_core.classification_diagnostics` computes the others from the
-predictions, as `roc_auc` and `cohen_kappa`: see {doc}`/reference/metrics`.
+Each row has the other metrics too, as `accuracy`, `f1` and `cohen_kappa`, and `roc_auc` and
+`log_loss` for a model that gives probabilities: see {doc}`/reference/metrics`.
+
+## Another Metric
+
+`result.top(rank_metric="rpd")` ranks the rows by a metric, and
+`nirs4all.run(..., selection={"metric": "r2"})` chooses the model that gets the refit with it.
+Every metric of {doc}`/reference/metrics` is accepted, but `bias` cannot select: it has no best
+direction.
+
+## Recipes With and Without Folds
+
+A recipe without a splitter has one validation score, on the rows of the partition `val`. A
+recipe with folds validates on every training row. These scores come from different rows and do
+not compare, so a run that has both ranks the recipes with folds first, and a notice says so.
 
 ---
 
@@ -326,6 +338,9 @@ result.top(5)
 
 # Top N results (CV-only scope)
 result.top(5, score_scope="folds")
+
+# Top N results by another metric
+result.top(5, rank_metric="r2")
 
 # CV-only best
 result.cv_best

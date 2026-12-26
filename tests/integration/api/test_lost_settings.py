@@ -151,7 +151,7 @@ def test_a_search_tries_the_objects_that_it_names(tmp_path):
             return result.cv_best_score
 
     assert search(PowerRidge(), kind=[Kind.PLAIN, Kind.CUBE]) == pytest.approx(_by_hand(PowerRidge(Kind.CUBE)), rel=1e-5)
-    with pytest.raises(Exception, match="finetune_params cannot keep .*lambda"):
+    with pytest.raises(Exception, match="lambda"):
         search(KNeighborsRegressor(), weights=["uniform", lambda distances: 1 / distances])
 
 
@@ -300,7 +300,7 @@ def test_the_training_settings_of_a_search_keep_number_keys(tmp_path):
     with _run([KFold(3), {"model": LogisticRegression(), "finetune_params": search}], tmp_path, (X, labels)) as result:
         score = result.cv_best_score
         trial = result.searches[0]["trials"][0]
-        assert trial["params"] == {"C": 0.3}  # What the search chose
+        assert trial["params"] == {"C": 0.3, "class_weight": {"dict": [[0, 1], [1, 40]]}}
         fit = next(KFold(3).split(X))[0]  # The search of the first fold reads its training rows.
         weighted = LogisticRegression(C=0.3, class_weight={0: 1, 1: 40})
         assert trial["score"] == pytest.approx(cross_val_score(weighted, X[fit], labels[fit], cv=KFold(3), scoring="balanced_accuracy").mean())

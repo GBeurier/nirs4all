@@ -7,7 +7,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-from nirs4all_core.methods import UnsupportedRecipe
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import BaggingRegressor, StackingRegressor
