@@ -101,9 +101,8 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
         nirs4all.predict(archive, {"X": X[reverse], "metadata": {"site": ["unknown", *sites[reverse[1:]]]}})
 
 
-@pytest.mark.parametrize("after", [False, True])
-def test_split_design_uses_metadata_chain_only_before_split(tmp_path: Path, after: bool) -> None:
-    """Only the distance calculation may see a calibration-wide scaler."""
+def test_split_design_comes_before_a_metadata_branch(tmp_path: Path) -> None:
+    """SPXY reads the spectra as they are. 1.10 also read them after the chains of the branch, which Core refuses."""
     from n4m.roles import SPXY
 
     from .test_workspace_split_placement import _spxy_reference
@@ -126,19 +125,15 @@ def test_split_design_uses_metadata_chain_only_before_split(tmp_path: Path, afte
             scaled[rows] = scaler.fit(block[ids[sites[ids] == site]]).transform(block[rows])
         return scaled
 
-    before_geometry = X[:24].astype(float)
-    after_geometry = design(np.arange(24))
-    raw = _spxy_reference(before_geometry, y[:24].astype(float))
-    routed = _spxy_reference(after_geometry, y[:24].astype(float))
-    assert set(raw[1]) != set(routed[1])
-    train, val = routed if after else raw
+    train, val = _spxy_reference(X[:24].astype(float), y[:24].astype(float))
     fold = design(train)
     expected = Ridge().fit(fold[train], y[train]).predict(fold[val])
-    assert not np.allclose(expected, Ridge().fit(after_geometry[train], y[train]).predict(after_geometry[val]))
     steps = {"east": [StandardScaler()], "west": [StandardScaler(with_mean=False)]}
-    pipeline = [{"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}]
-    pipeline.insert(2 if after else 0, SPXY(test_size=0.3))
-    result = nirs4all.run([*pipeline, {"model": Ridge()}], data, workspace_path=tmp_path, verbose=0, refit=False)
+    branch = [{"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}]
+    split, model = SPXY(test_size=0.3), {"model": Ridge()}
+    with pytest.raises(ValueError, match="write `split` before the branches"):
+        nirs4all.run([*branch, split, model], data, workspace_path=tmp_path / "after", verbose=0, refit=False)
+    result = nirs4all.run([split, *branch, model], data, workspace_path=tmp_path / "before", verbose=0, refit=False)
     assert isinstance(result, nirs4all.RunResult)
     with result:
         row, = result.predictions.filter_predictions(fold_id="fold0", partition="val")

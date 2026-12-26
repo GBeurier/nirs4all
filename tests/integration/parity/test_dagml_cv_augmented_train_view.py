@@ -1,4 +1,7 @@
-"""Public oracle for synthetic observations in CV in-sample predictions."""
+"""The training rows of a fold are the rows that the filter keeps, without their copies.
+
+`test_copies_of_training_rows.py` calculates the scores of these recipes.
+"""
 
 from __future__ import annotations
 
@@ -9,56 +12,27 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
+from nirs4all.data.config import DatasetConfigs
 
 from ._datasets import dataset_path
-from ._float32_targets import assert_float64_targets
 
 
 @pytest.mark.parity
-def test_cv_train_predictions_include_only_fitted_augmentation_children(cv_training_reference):
-    """Train is the fitted augmented cohort; validation and train_pool remain base-grain."""
-
+def test_the_training_rows_of_a_fold_are_the_kept_rows_without_copies() -> None:
     pipeline = [
-        {"sample_augmentation": {
-            "transformers": [roles.GaussianNoise(sigma=0.01)],
-            "count": 1, "selection": "all", "random_state": 42,
-        }},
+        {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}},
         {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=3)},
     ]
-    path = dataset_path("regression")
-    reference = cv_training_reference["augmentation"]
-    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-8)
-    assert native.best_rmse == pytest.approx(reference["best_rmse"], abs=1e-8)
-
-    native_rows = native.predictions.filter_predictions()
-    base_pool_count = sum(len(next(row for row in native_rows if row["partition"] == "val"
-                                   and row["fold_id"] == f"fold{fold_id}")["y_pred"])
-                          for fold_id in range(3))
-    from nirs4all.data.config import DatasetConfigs
-
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    X = dataset.x({"partition": "train"}, layout="2d")
-    y = dataset.y({"partition": "train"}).ravel()
-    assert base_pool_count == len(y)
-    for fold_id, (train, validation) in enumerate(KFold(3, shuffle=True, random_state=42).split(X)):
-        native_train = next(row for row in native_rows if row["partition"] == "train"
-                            and row["fold_id"] == f"fold{fold_id}")
-        reference_train = reference["train"][str(fold_id)]
-        native_val = next(row for row in native_rows if row["partition"] == "val"
-                          and row["fold_id"] == f"fold{fold_id}")
-        assert len(native_train["y_pred"]) == len(reference_train["y_pred"])
-        assert len(native_val["y_pred"]) == len(validation)
-        filt = roles.YOutlierFilter(method="iqr", threshold=1.0).fit(X[train], y[train])
-        assert len(native_train["y_pred"]) == 2 * np.count_nonzero(filt.get_mask(X[train], y[train]))
-        np.testing.assert_allclose(np.asarray(native_train["y_true"]).ravel(),
-                                   np.asarray(reference_train["y_true"]).ravel())
-        np.testing.assert_allclose(np.asarray(native_train["y_pred"]).ravel(),
-                                   np.asarray(reference_train["y_pred"]).ravel(), atol=1e-8)
-        pool = next((row for row in native_rows if row["partition"] == "train_pool"
-                     and row["fold_id"] == f"fold{fold_id}"), None)
-        if pool is not None:
-            assert len(pool["y_pred"]) == base_pool_count
-    assert_float64_targets(native, path)
+    result = nirs4all.run(pipeline, dataset_path("regression"), save_artifacts=False, verbose=0)
+    dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
+    x, y = dataset.x({"partition": "train"}, layout="2d"), dataset.y({"partition": "train"}).ravel()
+    rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions()}
+    for fold, (train, validation) in enumerate(KFold(3, shuffle=True, random_state=42).split(x)):
+        kept = y[train][roles.YOutlierFilter(method="iqr", threshold=1.0).fit(x[train], y[train]).get_mask(x[train], y[train])]
+        assert len(kept) < len(train)
+        np.testing.assert_allclose(np.sort(np.ravel(rows[f"fold{fold}", "train"]["y_true"])), np.sort(kept))
+        assert len(rows[f"fold{fold}", "train"]["y_pred"]) == len(kept)
+        # The validation rows are all scored: a filter leaves rows out of the training only.
+        np.testing.assert_allclose(np.sort(np.ravel(rows[f"fold{fold}", "val"]["y_true"])), np.sort(y[validation]))

@@ -55,7 +55,11 @@ to change. No other engine tries it.
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
 | `row["id"]`, `row["branch_id"]`, `row["metadata"]` | `row["variant_id"]`, `row["branch_name"]`, and `sample_ids` to join your own columns |
 | `fold_id` `"0"`, `"1"` | `"fold0"`, `"fold1"` |
-| `GroupedSplitterWrapper(KFold(5))` | `{"split": KFold(5), "group_by": "batch"}`. A group is the mean of its rows. The aggregations `"median"` and `"first"` have no replacement |
+| `GroupedSplitterWrapper(KFold(5))` | `{"split": KFold(5), "group_by": "batch"}`. A group is the mean of its rows. `aggregation="median"` becomes `"group_features": "median"`, and `y_aggregation="mode"` becomes `"group_target": "mode"` |
+| `"target_policy": "per_target"` in a `by_source` branch | One run for each target. A model learns from the samples that have a value in each target |
+| Two splitters with a model after each, in one recipe | One recipe for each splitter: `nirs4all.run([[split_1, model_1], [split_2, model_2]], data)` |
+| A splitter that reads the spectra, as `SPXY`, after a `by_metadata` branch | The splitter before the branch. It then reads the spectra without the steps of the branch |
+| A residual model after a stack or a `gate` on few rows, which got more inner folds by itself | The number of inner folds beside the steps: `{"steps": [...], "inner_cv": {"kind": "kfold", "n_splits": 5}}` |
 | `VGG`, `Inception`, `ResNetv2` and `SEResNet` from `nirs4all.operators.models.tensorflow.legacy` | The same classes from `tensorflow.vgg`, `tensorflow.inception`, `tensorflow.resnet_v2` and `tensorflow.se_resnet` in `nirs4all.operators.models` |
 | `FCKPLS(n)`, `FractionalConvFeaturizer` | `StandardScaler()`, `roles.FCKStaticTransformer(kernel_size=15, alphas=[0, 0.5, 1, 1.5, 2], sigmas=[1], sigma=2, mode="constant")`, then `PLSRegression(n)`. Same predictions |
 | `FCKPLS(kernel_type="grunwald")` | No replacement. Its filters of the orders 0.5 and 1.5 had wrong signs |
@@ -450,6 +454,10 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `dataset.x({"sample": [id of a copy]})` after `augment_samples` | the spectrum of the origin | the spectrum of the copy | The copy was read as its origin |
 | An empty text among classes | a class | a missing target | |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
+| `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
+| `exclude` after `sample_augmentation` with `balance` | 19.36 | 20.42 | The same targets. The filter now judges your rows, and the copies follow them |
+| Synthetic rows that you add to a dataset | in the training score | no prediction | They train, but a training score is that of your own rows |
+| `feature_augmentation` of SNV, a derivative and a detrend with `"action": "replace"` | 12.51 | 12.63 | The raw spectra stayed beside the three views, and the three actions gave one result. `replace` now drops the earlier views, as its page said. Write `"add"` for the old result |
 | An `n4m` augmenter such as `LinearDrift`, without a seed | 1 random change | 1 for each row | All rows got the same change |
 | `{"exclude": [filter]}` after SNV | 4.51 | 4.81 | The filter judged the spectra before SNV. Place it before SNV for the old result |
 | Branches with a model, `{"merge": "features"}`, then a second model | 0.700 | 0.489 | The second model saw one branch at a time |

@@ -32,11 +32,12 @@ def _dataset() -> tuple[SpectroDataset, np.ndarray]:
 def test_new_splitter_uses_independent_native_fold_sets_and_refits(
     tmp_path, second_seed: int,
 ) -> None:
-    """Both checkpoints retain CV outputs; native REFIT is a real full-train fit."""
-    pipeline = [
-        KFold(2, shuffle=True, random_state=1), {"model": PLSRegression(n_components=2)},
-        KFold(2, shuffle=True, random_state=second_seed), {"model": Ridge(alpha=0.3)},
-    ]
+    """One recipe for each splitter gives the CV outputs of 1.10; native REFIT is a real full-train fit."""
+    first = [KFold(2, shuffle=True, random_state=1), {"model": PLSRegression(n_components=2)}]
+    second = [KFold(2, shuffle=True, random_state=second_seed), {"model": Ridge(alpha=0.3)}]
+    with pytest.raises(ValueError, match="give one recipe for each splitter"):
+        nirs4all.run([*first, *second], _dataset()[0], workspace_path=tmp_path / "one", save_charts=False, verbose=0)
+    pipeline = [first, second]
     historical = _SPLITTER_REFERENCES[str(second_seed)]
     native_data, x_test = _dataset()
     native = nirs4all.run(pipeline, native_data,
@@ -52,7 +53,7 @@ def test_new_splitter_uses_independent_native_fold_sets_and_refits(
                 native_row = next(row for row in native_rows if row["model_name"] == model
                                   and row["partition"] == partition and row["fold_id"] == fold_id)
                 legacy_row = next(row for row in legacy_rows if row["model_name"] == model
-                                  and row["partition"] == partition and row["fold_id"] == fold_id)
+                                  and row["partition"] == partition and row["fold_id"] == fold_id.removeprefix("fold"))
                 assert list(native_row["sample_indices"]) == list(legacy_row["sample_indices"])
                 np.testing.assert_allclose(np.asarray(native_row["y_pred"]).ravel(),
                                            np.asarray(legacy_row["y_pred"]).ravel(), atol=1e-5)
@@ -64,7 +65,7 @@ def test_new_splitter_uses_independent_native_fold_sets_and_refits(
         legacy_aliases = [row for row in legacy_rows if row["model_name"] == "Ridge"
                           and row["partition"] == "test" and row["fold_id"] == "final"]
         assert len(legacy_aliases) == 4
-        for alias, fold_id in zip(legacy_aliases, ("fold0", "fold1", "avg", "w_avg"), strict=True):
+        for alias, fold_id in zip(legacy_aliases, ("0", "1", "avg", "w_avg"), strict=True):
             source = next(row for row in legacy_rows if row["model_name"] == "Ridge"
                           and row["partition"] == "test" and row["fold_id"] == fold_id)
             np.testing.assert_array_equal(alias["y_pred"], source["y_pred"])
