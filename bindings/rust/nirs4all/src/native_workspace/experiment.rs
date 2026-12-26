@@ -5,6 +5,7 @@ use super::{
     reference, Result,
 };
 use crate::results::{open_experiment_results, regular_file, RESULT_FILES, SCHEMA};
+use crate::results_read::ARRAYS;
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -16,17 +17,6 @@ pub(super) const PROFILE: &str = SCHEMA;
 const INDEX: &str = "experiment.json";
 const MODEL: &str = "model.n4a";
 const HOST_STATE: &str = "host_state";
-/// The fields of a row whose size grows with its samples.
-const ARRAYS: [&str; 8] = [
-    "sample_indices",
-    "sample_ids",
-    "y_true",
-    "y_true_mask",
-    "y_pred",
-    "y_proba",
-    "weights",
-    "independent_units",
-];
 const VARIANT: &str = "experiment_variant";
 
 pub(super) fn variant_key(run_id: &str) -> String {

@@ -71,6 +71,7 @@ from ._pipeline import (
 )
 from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
 from ._robustness import robustness
+from ._run_result import Predictions, RunResult
 from ._runtime_provider import (
     bind_training_runtimes,
     prepare_python_runtime,
@@ -133,6 +134,8 @@ __all__ = [
     "NativePipeline",
     "PipelineDefinition",
     "PortableDataset",
+    "Predictions",
+    "RunResult",
     "TuningResult",
     "Upstream",
     "Workflow",

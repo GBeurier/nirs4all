@@ -261,6 +261,21 @@ pub fn write_training_results(
     read_native_results(directory).map_err(|error| error.to_string())
 }
 
+/// Save the result of a recipe run as an experiment, which a workspace imports. The
+/// model stays in the record: a `.n4a` file does not admit its estimators yet.
+pub fn save_run(
+    record: &Value,
+    destination: impl AsRef<Path>,
+) -> Result<ExperimentResults, String> {
+    let results = record.get("results").ok_or("the record has no results")?;
+    let view = crate::results_read::results_view(results)?;
+    let native = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let files = native.path();
+    dag_ml_results::write_native_results(files, view.manifest, view.score_set, view.predictions)
+        .map_err(|error| error.to_string())?;
+    save_experiment_results(files, destination, None)
+}
+
 /// Atomically save a native result and optional selected Core Archive V2.
 /// Native run and winner identity are read from the result manifest.
 pub fn save_experiment_results(

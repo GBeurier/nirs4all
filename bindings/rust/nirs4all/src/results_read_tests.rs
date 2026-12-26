@@ -1,0 +1,290 @@
+//! Numbers by hand: every score is computed again here from the rows beside it.
+use super::*;
+use crate::run_result::tests::{data, numbers, ridges, rmse, run, stored, SCALE, TEST};
+
+fn ask(results: &Value, request: Value) -> Result<Vec<Value>, String> {
+    read_results(results, &request)
+}
+
+fn rows(results: &Value, filters: Value) -> Vec<Value> {
+    ask(
+        results,
+        json!({"name": "query", "filters": filters, "arrays": true}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let results = run(ridges(), &data())["results"].clone();
+    let selected = &results["manifest"]["selected_variant_id"];
+    let top = |request: Value| {
+        let mut request = request;
+        request["name"] = json!("top");
+        ask(&results, request)
+    };
+    let best = top(json!({})).unwrap();
+    assert_eq!(best.len(), 2);
+    assert_eq!(&best[0]["variant_id"], selected);
+    assert!(best[0]["rank_score"].as_f64() < best[1]["rank_score"].as_f64());
+    assert!(best
+        .iter()
+        .all(|row| row["fold_id"] == "avg" && row["rank_partition"] == "val"));
+    // R2 goes the other way, and an alias names the same metric.
+    let by_r2 = top(json!({"metric": "r2_score", "n": 1})).unwrap();
+    assert_eq!((by_r2.len(), &by_r2[0]["variant_id"]), (1, selected));
+    let reversed = top(json!({"ascending": false, "n": 1})).unwrap();
+    assert_ne!(&reversed[0]["variant_id"], selected);
+    // Other rows: the folds of both variants, or the one refitted model.
+    assert_eq!(top(json!({"scope": "folds"})).unwrap().len(), 6);
+    let grouped = top(json!({"scope": "folds", "group_by": ["fold_id"], "n": 1})).unwrap();
+    let folds = grouped.iter().map(|row| row["fold_id"].as_str().unwrap());
+    assert_eq!(
+        folds.collect::<BTreeSet<_>>(),
+        BTreeSet::from(["f0", "f1", "f2"])
+    );
+    let refit = top(json!({"scope": "refit", "partition": "test"})).unwrap();
+    assert_eq!((refit.len(), &refit[0]["partition"]), (1, &json!("test")));
+    assert_eq!(refit[0]["rank_score"], refit[0]["test_score"]);
+    for (request, expected) in [
+        (json!({"metric": "accuracy"}), "no row has the metric"),
+        (json!({"metric": "bias"}), "has no direction"),
+        (json!({"group_by": ["colour"]}), "no field `colour`"),
+        (json!({"score": 1}), "unknown field"),
+    ] {
+        let error = top(request).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+
+    // Extreme test targets change the test scores, not the order.
+    let mut other = data();
+    for row in TEST {
+        other["dataset"]["y"]["values"][row] = json!(1e6);
+    }
+    let other = run(ridges(), &other)["results"].clone();
+    let order = |results: &Value, partition: &str| {
+        let request = json!({"name": "top", "partition": partition});
+        let rows = ask(results, request).unwrap();
+        rows.iter()
+            .map(|row| (row["variant_id"].clone(), row["rank_score"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(&results, "val"), order(&other, "val"));
+    assert_ne!(order(&results, "test"), order(&other, "test"));
+}
+
+#[test]
+fn a_model_without_a_score_comes_last_and_equal_scores_keep_their_order() {
+    let row = |model: &str, score: Option<f64>| {
+        json!({
+            "dataset": "d", "config_name": model, "variant_id": model, "model_name": model,
+            "partition": "val", "fold_id": "avg", "refit_context": "", "sample_ids": null,
+            "y_true_shape": [2, 1], "y_pred_shape": [2, 1], "y_proba_shape": [],
+            "arrays_present": true, "val_score": score, "test_score": null, "train_score": null,
+            "scores": {"val": score.map_or(json!({}), |score| json!({"rmse": score}))},
+            "metric": "rmse", "task_type": "regression", "target_width": 1, "target_names": ["y"]
+        })
+    };
+    let models = [
+        ("a", None),
+        ("b", Some(0.5)),
+        ("c", Some(0.25)),
+        ("d", Some(0.5)),
+    ];
+    let predictions = models.map(|(model, score)| row(model, score));
+    let results = json!({
+        "manifest": {"run": {"metric": "rmse"}}, "score_set": {}, "predictions": predictions,
+    });
+    let best = ask(&results, json!({"name": "top"})).unwrap();
+    let order = best.iter().map(|row| row["model_name"].as_str().unwrap());
+    assert_eq!(order.collect::<Vec<_>>(), ["c", "b", "d", "a"]);
+    let rows = ask(
+        &results,
+        json!({"name": "query", "filters": {"model_name": "b"}}),
+    )
+    .unwrap();
+    assert_eq!((rows.len(), &rows[0]["y_pred_shape"]), (1, &json!([2, 1])));
+}
+
+/// Two classes in training and a third one in the test rows only.
+fn classes(labels: [Value; 3]) -> Value {
+    let mut data = data();
+    let y = numbers(&data["dataset"]["y"]["values"]);
+    let middle = 1.0;
+    let label = |(row, y): (usize, &f64)| match row {
+        11 => labels[2].clone(),
+        _ => labels[usize::from(*y > middle)].clone(),
+    };
+    let values = y.iter().enumerate().map(label).collect::<Vec<_>>();
+    let text = labels[0].is_string();
+    data["dataset"]["y"]["dtype"] = json!(if text { "<U9" } else { "int64" });
+    data["dataset"]["y"]["values"] = json!(values);
+    data["dataset"]["task_type"] = json!("classification");
+    data
+}
+
+#[test]
+fn a_classifier_shows_its_classes_and_probabilities() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = json!([{"class": SCALE}, {"model":
+        {"class": "n4m:models.classification.pls_logistic", "params": {"n_components": 1}}}]);
+    for (labels, values, names) in [
+        (
+            [json!(3), json!(7), json!(9)],
+            [3.0, 7.0, 9.0],
+            ["3", "7", "9"],
+        ),
+        (
+            [json!("dry"), json!("wet"), json!("frozen")],
+            [0.0, 1.0, 2.0],
+            ["dry", "wet", "frozen"],
+        ),
+    ] {
+        let results = stored(&run(model.clone(), &classes(labels))["results"]);
+        for row in rows(&results, json!({})) {
+            let partition = row["partition"].as_str().unwrap();
+            let (truth, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
+            let right = truth.iter().zip(&predicted).filter(|(t, p)| t == p).count();
+            let accuracy = right as f64 / truth.len() as f64;
+            assert!(
+                (row["scores"][partition]["accuracy"].as_f64().unwrap() - accuracy).abs() < 1e-12
+            );
+            assert!(truth.iter().all(|label| values.contains(label)));
+            // The model knows the two trained classes; the third is in a test row.
+            assert_eq!(truth.contains(&values[2]), partition == "test");
+            assert_eq!(row["class_names"], json!(names));
+            assert_eq!(row["y_proba_shape"], json!([truth.len(), 2]));
+            for (row, label) in numbers(&row["y_proba"]).chunks(2).zip(&predicted) {
+                assert!((row[0] + row[1] - 1.0).abs() < 1e-9);
+                assert_eq!(*label, values[usize::from(row[1] > row[0])]);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_report_table_has_the_statistics_of_the_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let y = numbers(&data["dataset"]["y"]["values"]);
+    let results = run(ridges(), &data)["results"].clone();
+    let table = ask(&results, json!({"name": "report"})).unwrap();
+    assert_eq!(table.len(), 2);
+    let best = &table[0];
+    assert_eq!(
+        (&best["refit"], &table[1]["refit"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(
+        (&best["feature_count"], &table[1]["test_score"]),
+        (&json!(7), &Value::Null)
+    );
+    let selected = json!(best["variant_id"]);
+    let score = |fold: &str, partition: &str| {
+        let filters = json!({"variant_id": selected, "fold_id": fold, "partition": partition});
+        rmse(&rows(&results, filters)[0])
+    };
+    let mean = (score("f0", "val") + score("f1", "val") + score("f2", "val")) / 3.0;
+    for (field, expected) in [
+        ("cv_score", score("avg", "val")),
+        ("cv_fold_mean", mean),
+        ("test_score", score("final", "test")),
+        ("test_average", score("avg", "test")),
+        ("test_weighted_average", score("w_avg", "test")),
+    ] {
+        assert!(
+            (best[field].as_f64().unwrap() - expected).abs() < 1e-12,
+            "{field}"
+        );
+    }
+    let partitions = best["partitions"].as_array().unwrap();
+    assert_eq!(partitions.len(), 3);
+    let test = partitions
+        .iter()
+        .find(|row| row["partition"] == "test")
+        .unwrap();
+    let [low, middle, high] = {
+        let mut values = TEST.map(|row| y[row]);
+        values.sort_by(f64::total_cmp);
+        values
+    };
+    let mean = (low + middle + high) / 3.0;
+    let sd =
+        (((low - mean).powi(2) + (middle - mean).powi(2) + (high - mean).powi(2)) / 3.0).sqrt();
+    for (field, expected) in [
+        ("sample_count", 3.0),
+        ("mean", mean),
+        ("median", middle),
+        ("min", low),
+        ("max", high),
+        ("sd", sd),
+        ("cv", sd / mean),
+    ] {
+        let value = test["statistics"][field].as_f64().unwrap();
+        assert!((value - expected).abs() < 1e-12, "{field}");
+    }
+}
+
+#[test]
+fn a_saved_run_is_listed_queried_and_removed() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let record = run(ridges(), &data());
+    let folder = tempfile::tempdir().unwrap();
+    let artifact = folder.path().join("experiment");
+    crate::results::save_run(&record, &artifact).unwrap();
+    let root = folder.path().join("workspace");
+    let call = |operation: Value| {
+        let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
+        crate::native_workspace::execute(&root, &request.to_string(), None)
+            .map(|receipt| receipt["result"].clone())
+            .map_err(|error| error.to_string())
+    };
+    let run_id = "run:result-test";
+    let created = json!({"schema": "nirs4all.native-workspace.v1",
+        "operation": {"name": "create", "project_id": "runs"}});
+    let created = crate::native_workspace::execute(&root, &created.to_string(), None).unwrap();
+    call(json!({"name": "import_experiment", "artifact": artifact})).unwrap();
+    assert_eq!(
+        call(json!({"name": "list"})).unwrap()["runs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // A view without arrays ranks as the run does.
+    let view = call(json!({"name": "query", "run_id": run_id, "arrays": false})).unwrap();
+    let top = |results: &Value| ask(results, json!({"name": "top"})).unwrap();
+    assert_eq!(top(&view), top(&record["results"]));
+    let page = call(
+        json!({"name": "query_predictions", "run_ids": [run_id], "limit": 9,
+        "filters": {"partition": "test", "fold_id": "final"}}),
+    )
+    .unwrap();
+    let block = &page["rows"][0]["prediction"];
+    assert_eq!(page["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        block["y_pred"],
+        rows(
+            &record["results"],
+            json!({"partition": "test", "fold_id": "final"})
+        )[0]["y_pred"]
+    );
+    let workspace = &created["workspace_id"];
+    let revision = created["revision"].as_i64().unwrap() + 1;
+    let remove = json!({"schema": "nirs4all.native-workspace.v1", "expected_revision": revision,
+        "operation": {"name": "remove_run", "run_id": run_id, "workspace_id": workspace}});
+    crate::native_workspace::execute(&root, &remove.to_string(), None).unwrap();
+    assert!(call(json!({"name": "list"})).unwrap()["runs"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}

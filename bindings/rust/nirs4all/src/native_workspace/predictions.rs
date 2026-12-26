@@ -1,6 +1,7 @@
 //! Page entire native rows. Physical row numbers locate blocks within one
 //! immutable result file, never samples or targets across runs.
 use super::{digest, experiment, identifier, is_experiment, lookup, Result};
+use crate::results_read::Filters;
 use dag_ml_results::{NativePredictionRow, NativeResultsView};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -16,18 +17,6 @@ pub(super) struct Query {
     filters: Filters,
     limit: usize,
     cursor: Option<Cursor>,
-}
-
-#[derive(Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Filters {
-    variant_id: Option<String>,
-    model_name: Option<String>,
-    partition: Option<String>,
-    fold_id: Option<String>,
-    refit_context: Option<String>,
-    sample_id: Option<String>,
-    target_name: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -55,6 +44,10 @@ struct Block<'a> {
 }
 
 fn check_block(view: &NativeResultsView, row: &NativePredictionRow) -> Result<()> {
+    // A score can be stored without the rows that it comes from.
+    if !row.arrays_present {
+        return Ok(());
+    }
     // DAG already validates ID uniqueness, shape products and target width.
     // A one-dimensional block has a single target; preserve its original rank.
     let ids = row
@@ -84,32 +77,6 @@ fn check_block(view: &NativeResultsView, row: &NativePredictionRow) -> Result<()
         return Err("unsupported_prediction_shape".into());
     }
     Ok(())
-}
-
-impl Filters {
-    fn matches(&self, row: &NativePredictionRow) -> bool {
-        self.variant_id
-            .as_ref()
-            .is_none_or(|v| v == &row.variant_id)
-            && self
-                .model_name
-                .as_ref()
-                .is_none_or(|v| v == &row.model_name)
-            && self.partition.as_ref().is_none_or(|v| v == &row.partition)
-            && self.fold_id.as_ref().is_none_or(|v| v == &row.fold_id)
-            && self
-                .refit_context
-                .as_ref()
-                .is_none_or(|v| v == &row.refit_context)
-            && self
-                .sample_id
-                .as_ref()
-                .is_none_or(|v| row.sample_ids.as_ref().is_some_and(|ids| ids.contains(v)))
-            && self
-                .target_name
-                .as_ref()
-                .is_none_or(|v| row.target_names.contains(v))
-    }
 }
 
 impl Query {

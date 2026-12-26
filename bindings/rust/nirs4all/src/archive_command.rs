@@ -69,6 +69,8 @@ fn options(
             | "pipeline-run"
             | "pipeline-export"
             | "pipeline-load"
+            | "pipeline-save"
+            | "results-read"
             | "pipeline-predict"
             | "workflow-run"
             | "workflow-predict"
@@ -144,6 +146,8 @@ fn options(
         "workspace" => &["workspace", "input", "output", "methods-library"],
         "chart" => &["input", "output", "format", "methods-library"],
         "experiment-open" => &["input", "output"],
+        "pipeline-save" => &["input", "destination", "output"],
+        "results-read" => &["input", "output"],
         "experiment-save" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
         "workflow-load" | "training-result-view" => &["archive", "output"],
@@ -1056,6 +1060,12 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 .map_err(|error| format!("experiment validation refused: {error}"))?;
         return emit_json(values, &serde_json::to_value(experiment.native)?);
     }
+    if command == "results-read" {
+        let input = read_json_transport(Path::new(required(values, "input")?))?;
+        let input: Value = serde_json::from_str(&input)?;
+        let rows = crate::results_read::read_results(&input["results"], &input["request"])?;
+        return emit_json(values, &json!({"rows": rows}));
+    }
     if command.starts_with("pipeline-") || command.starts_with("native-multimodal-") {
         let record: Value =
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
@@ -1144,6 +1154,11 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 Path::new(required(values, "methods-library")?),
                 text_option(values, "run-id")?,
             )?,
+            "pipeline-save" => {
+                let destination = Path::new(required(values, "destination")?);
+                let saved = crate::results::save_run(&record, destination)?;
+                json!({"path": saved.path, "run_id": saved.run_id})
+            }
             "pipeline-load" => {
                 crate::pipeline_workflow::validate_pipeline(&record)?;
                 record

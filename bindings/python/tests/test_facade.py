@@ -22,6 +22,8 @@ class FacadeImportSurfaceTests(unittest.TestCase):
     def test_aggregate_public_surface_is_explicit(self) -> None:
         expected_exports = [
             "NativePipeline",
+            "Predictions",
+            "RunResult",
             "NativeMultimodal",
             "run_multimodal",
             "run_pipeline",

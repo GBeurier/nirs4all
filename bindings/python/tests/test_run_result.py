@@ -1,0 +1,99 @@
+"""The names of `RunResult`, with numbers computed again from its rows."""
+
+import math
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from nirs4all_core import Predictions, RunResult, native_workspace, open_experiment, run_pipeline
+
+RIDGE = "n4m:models.regularized.ridge"
+
+
+def data():
+    x = np.random.default_rng(4).normal(size=(24, 5))
+    y = x[:, 0] - 0.5 * x[:, 2] + 3.0
+    partition = ["test" if row % 6 == 5 else "train" for row in range(24)]
+    folds = [None if name == "test" else f"f{row % 3}" for row, name in enumerate(partition)]
+    ids = [f"s{row}" for row in range(24)]
+    axes = {"axes": ["sample", "feature"], "representation_id": "tabular_numeric"}
+    array = {"dtype": "float64", "shape": [24, 5], "values": x.tolist()}
+    source = {"name": "spectra", "sample_ids": ids, "feature_names": None, "axis_units": {}, "axis_coordinates": {}}
+    return {
+        "schema": "nirs4all.dataset.v1",
+        "schema_version": 1,
+        "origin_ids": ids,
+        "fold_ids": folds,
+        "dataset": {
+            "schema": "nirs4all.multimodal-dataset",
+            "schema_version": 1,
+            "name": "wheat",
+            "sample_ids": ids,
+            "sources": [source | axes | {"array": array}],
+            "y": {"dtype": "float64", "shape": [24], "values": y.tolist()},
+            "groups": None,
+            "partitions": {"dtype": "<U5", "shape": [24], "values": partition},
+            "target_names": ["protein"],
+            "task_type": "regression",
+        },
+    }
+
+
+def rmse(row):
+    return float(np.sqrt(np.mean((row["y_true"] - row["y_pred"]) ** 2)))
+
+
+@unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "real native runtime required")
+class RunResultTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        dsl = [{"model": {"class": RIDGE, "params": {"alpha": {"_or_": [100.0, 0.1]}}}}]
+        recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"root_seed": 5, "pipeline": dsl}}
+        cls.result = RunResult(run_pipeline(data(), recipe, run_id="run:names"))
+
+    def test_the_best_model_and_its_scores(self):
+        result = self.result
+        test = result.filter_predictions(partition="test", fold_id="final")
+        self.assertEqual(len(test), 1)
+        self.assertAlmostEqual(result.best_score, rmse(test[0]), places=12)
+        self.assertEqual(result.best_rmse, result.best_score)
+        self.assertEqual(result.final_score, result.best_score)
+        self.assertTrue(math.isnan(result.best_accuracy))
+        self.assertEqual(result.best["steps"], [])
+        variants = {row["variant_id"]: rmse(row) for row in result.top(None)}
+        self.assertEqual(len(variants), 2)
+        self.assertAlmostEqual(result.cv_best_score, min(variants.values()), places=12)
+        self.assertEqual(result.best["variant_id"], min(variants, key=variants.get))
+        entry = result.models["ridge"]
+        self.assertEqual((entry["cv_score"], entry["final_score"]), (result.cv_best_score, result.best_score))
+        self.assertEqual(test[0]["y_true"].shape, (4, 1))
+        self.assertEqual(test[0]["sample_indices"].tolist(), [5, 11, 17, 23])
+        self.assertNotIn("y_pred", result.filter_predictions(partition="test", load_arrays=False)[0])
+        self.assertEqual((result.predictions.get_datasets(), result.predictions.get_models()), (["wheat"], ["ridge"]))
+        self.assertEqual(len(result.report()), 2)
+        self.assertEqual((result.random_state["seed"], result.random_state["set_by"]), (5, "user"))
+        self.assertEqual((result.warnings, result.notices), ([], []))
+
+    def test_predict_retrain_and_a_workspace(self):
+        x = np.asarray(data()["dataset"]["sources"][0]["array"]["values"])[[5, 11, 17, 23]]
+        test = self.result.filter_predictions(partition="test", fold_id="final")[0]
+        block = self.result.predict(x)["outputs"][0]["predictions"][0]
+        np.testing.assert_allclose(block["values"], test["y_pred"], rtol=1e-12)
+        again = self.result.retrain(data())
+        self.assertAlmostEqual(again.best_score, self.result.best_score, places=12)
+        with tempfile.TemporaryDirectory() as directory:
+            saved = self.result.save(Path(directory) / "experiment")
+            stored = Predictions(open_experiment(saved["path"]).view)
+            best = stored.top(1, load_arrays=False)[0]
+            self.assertEqual(best["rank_score"], self.result.cv_best_score)
+            root = Path(directory) / "workspace"
+            native_workspace(root, "create", project_id="names")
+            native_workspace(root, "import_experiment", artifact=saved["path"])
+            view = native_workspace(root, "query", run_id="run:names", read_only=True)["result"]
+            self.assertEqual(Predictions(view).num_predictions, self.result.num_predictions)
+
+
+if __name__ == "__main__":
+    unittest.main()

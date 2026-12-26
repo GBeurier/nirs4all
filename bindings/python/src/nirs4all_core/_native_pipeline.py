@@ -146,8 +146,9 @@ def run_pipeline(
     counts these rows.
 
     Default folds and splitters see the training rows in the order of the dataset.
-    Rows of the ``test`` and ``predict`` partitions are not used: pass them to
-    ``predict``. The outcome's ``warnings`` count these rows and name the
+    A ``dag-ml.pipeline-dsl.v1`` recipe predicts and scores the rows of the ``test``
+    partition: see ``RunResult``. Other rows outside training are not used: pass
+    them to ``predict``. The outcome's ``warnings`` count these rows and name the
     operands that no step reads.
     """
     if (pipeline is None) == (stack is None):
