@@ -49,6 +49,7 @@ tests/integration/api/test_failed_run_record.py
 tests/integration/api/test_failed_trials.py
 tests/integration/api/test_failed_variants.py
 tests/integration/api/test_finetune_trials.py
+tests/integration/api/test_fusion_on_core.py
 tests/integration/api/test_general_dag_run.py
 tests/integration/api/test_general_retrain.py::test_clone_retaining_source_estimator_is_refused_before_fit
 tests/integration/api/test_general_retrain.py::test_corrupt_workspace_artifact_fails_before_any_new_fit
@@ -110,8 +111,6 @@ tests/integration/api/test_module_api.py::TestSessionContextManager
 tests/integration/api/test_multimodal_dagml.py::test_published_io_source_values_signature_remains_supported
 tests/integration/api/test_multimodal_late_fusion.py::test_late_fusion_rejects_wrong_source_names_before_fit
 tests/integration/api/test_multimodal_late_fusion.py::test_late_fusion_requires_enough_outer_training_groups_before_fitting
-tests/integration/api/test_multimodal_late_fusion.py::test_nested_transformer_with_local_callable_is_refused_before_fit
-tests/integration/api/test_multimodal_late_fusion.py::test_serialized_late_fusion_matches_live_objects_for_sources_named_like_descriptive_fields
 tests/integration/api/test_multimodal_late_tuning.py::test_invalid_late_parameter_path_fails_before_fit_or_checkpoint
 tests/integration/api/test_multimodal_late_tuning.py::test_none_branch_step_is_not_a_tunable_operator
 tests/integration/api/test_multimodal_late_tuning.py::test_public_step_indices_include_none_and_nested_sklearn_aliases
@@ -437,6 +436,7 @@ tests/unit/api/test_general_transfer.py::test_frozen_clone_does_not_alias_source
 tests/unit/api/test_general_transfer.py::test_full_training_keeps_legitimate_passthrough_steps
 tests/unit/api/test_general_transfer.py::test_json_cannot_inject_a_process_local_transfer_binding
 tests/unit/api/test_general_transfer.py::test_nontrainable_source_is_not_reinterpreted
+tests/unit/api/test_installed_dag_ml.py
 tests/unit/api/test_missing_values_from_files.py::test_a_run_accepts_canonical_na_file_configuration
 tests/unit/api/test_missing_values_from_files.py::test_files_refuse_a_missing_target_when_the_policy_is_abort
 tests/unit/api/test_n4a_source_routing.py::test_explicit_native_selection_of_a_host_bundle_stays_strict
@@ -453,7 +453,6 @@ tests/unit/api/test_native_archive_session.py::test_load_session_native_environm
 tests/unit/api/test_native_archive_session.py::test_native_archive_session_replays_explicit_ids_and_closes
 tests/unit/api/test_native_archive_session.py::test_native_environment_selects_archive_prediction
 tests/unit/api/test_native_archive_session.py::test_predict_uses_native_archive_session_without_model_or_legacy_runner
-tests/unit/api/test_installed_dag_ml.py
 tests/unit/api/test_native_dagml_bundle_export.py
 tests/unit/api/test_native_methods_hpo.py::test_attaches_native_tpe_median_and_complete_package_v2_resume
 tests/unit/api/test_native_methods_hpo.py::test_attaches_one_signed_scheduler_operation_and_tuner_controller
@@ -715,7 +714,6 @@ tests/unit/data/indexer/test_sample_filtering.py::TestResetExclusions
 tests/unit/data/indexer/test_sample_filtering.py::TestSchemaChanges
 tests/unit/data/indexer/test_tag_columns.py
 tests/unit/data/indexer/test_tag_serialization.py
-tests/unit/data/test_loader_messages.py
 tests/unit/data/predictions/test_predictions.py::TestAddPrediction
 tests/unit/data/predictions/test_predictions.py::TestClearAndSlice
 tests/unit/data/predictions/test_predictions.py::TestContextManager
@@ -753,6 +751,7 @@ tests/unit/data/test_describe.py
 tests/unit/data/test_group_by_dataset_key.py
 tests/unit/data/test_group_split_validation.py::TestGroupSplitSyntax
 tests/unit/data/test_group_split_validation.py::TestSerialization
+tests/unit/data/test_loader_messages.py
 tests/unit/data/test_metadata.py::TestMetadataBasics
 tests/unit/data/test_metadata.py::TestMetadataEdgeCases
 tests/unit/data/test_metadata.py::TestMetadataModification

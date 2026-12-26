@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import shutil
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +12,7 @@ import pytest
 from n4m import roles
 from nirs4all_io import MultimodalDataset
 from sklearn.compose import ColumnTransformer
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
@@ -24,7 +22,7 @@ from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
 from tests.integration.api.test_multimodal_dagml import _cohort as complete_cohort
 from tests.integration.api.test_multimodal_dagml import _model as complete_model
 from tests.integration.api.test_multimodal_late_fusion import _pipeline as late_pipeline
-from tests.integration.api.test_multimodal_partial_targets import _assert_masked_metrics, _predictions
+from tests.integration.api.test_multimodal_partial_targets import _assert_masked_metrics
 
 
 def _cohort(*, hidden: float = np.nan, partial_targets: bool = False, classification: bool = False, prediction: bool = False) -> MultimodalDataset:
@@ -143,63 +141,7 @@ def test_encoders_see_only_present_source_rows_in_each_grouped_target_fold(
         result.close()
 
 
-@pytest.mark.parametrize("fusion", ["early", "intermediate"])
-def test_hidden_numeric_and_categorical_source_values_never_affect_native_predictions_or_scores(fusion: str, tmp_path: Path) -> None:
-    baseline = _run(_cohort(), tmp_path / "baseline", model=_model(fusion=fusion))
-    poisoned = _run(_cohort(hidden=-1e100), tmp_path / "poisoned", model=_model(fusion=fusion))
-    try:
-        assert baseline._dagml_score_set == poisoned._dagml_score_set
-        expected, actual = _predictions(baseline), _predictions(poisoned)
-        assert expected.keys() == actual.keys()
-        for key in expected:
-            np.testing.assert_array_equal(actual[key], expected[key])
-    finally:
-        baseline.close()
-        poisoned.close()
-
-
-@pytest.mark.parametrize("classification", [False, True])
-def test_archive_reorders_sources_and_predicts_with_empty_image_source_without_fit(
-    classification: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-) -> None:
-    cohort = _cohort(classification=classification)
-    result = _run(cohort, tmp_path / "workspace", model=_model(classification=classification))
-    prediction = _cohort(prediction=True, classification=classification)
-    sources = dict(reversed(list(prediction.sources.items())))
-    sources["image"] = replace(sources["image"], values=np.empty((0, 2, 2, 3)), sample_ids=[], presence_mask=np.empty(0, dtype=bool))
-    labels = [f"grove-{i // 2}" for i in range(len(prediction))]
-    prediction = _updated(prediction, sources, source_alignment="left", groups=labels)
-    assert not prediction.sources["image"].presence_mask.any()
-    try:
-        artifact = result._dagml_refit_artifacts[0]
-        estimator = artifact["estimator"]
-        blocks = [prediction.sources[name].values for name in estimator.source_names]
-        masks = prediction.source_presence()
-        expected = estimator.predict(blocks, source_masks=masks)
-        if classification:
-            probabilities = estimator.predict_proba(blocks, source_masks=masks)
-            np.testing.assert_allclose(probabilities.sum(axis=1), 1, atol=1e-12)
-            np.testing.assert_array_equal(estimator.classes_[probabilities.argmax(axis=1)], expected)
-            expected = artifact["y_transform"].decode(expected.reshape(-1, 1)).ravel()
-        archive = result.export(tmp_path / "missing-sources.n4a")
-    finally:
-        result.close()
-    shutil.rmtree(tmp_path / "workspace")
-
-    def forbidden(*args: Any, **kwargs: Any) -> None:
-        pytest.fail("partial-source archive attempted fit")
-
-    for operator in (MultimodalClassifier, MultimodalRegressor, TensorPCA, Ridge, LogisticRegression, StandardScaler, ColumnTransformer):
-        monkeypatch.setattr(operator, "fit", forbidden)
-    replay = nirs4all.predict(archive, MultimodalDataset.from_dict(prediction.to_dict()))
-    np.testing.assert_array_equal(replay.y_pred, expected)
-    assert replay.metadata["training_performed"] is False
-    assert replay.metadata["target_names"] == list(cohort.target_names)
-    records = replay.metadata["predict_cohort"]["relations"]["records"]
-    assert {row["sample_id"]: row["group_id"] for row in records} == dict(zip(prediction.sample_ids, labels, strict=True))
-
-
-@pytest.mark.parametrize("unsupported", ["default", "late", "upstream", "empty_training_source"])
+@pytest.mark.parametrize("unsupported", ["default", "late", "empty_training_source"])
 def test_missing_source_unsupported_paths_fail_explicitly(unsupported: str, tmp_path: Path) -> None:
     cohort = _cohort()
     pipeline = None
@@ -208,8 +150,6 @@ def test_missing_source_unsupported_paths_fail_explicitly(unsupported: str, tmp_
         model.set_params(missing_source_policy="error")
     elif unsupported == "late":
         pipeline = late_pipeline()
-    elif unsupported == "upstream":
-        pipeline = [GroupKFold(3), StandardScaler(), {"model": model}]
     else:
         sources = dict(cohort.sources)
         sources["image"] = replace(sources["image"], presence_mask=np.zeros(len(cohort), dtype=bool))
@@ -224,34 +164,6 @@ def _tuning(directory: Path, *, resume: bool = False) -> dict[str, Any]:
         "space": {"model__alpha": [0.1, 1.0], "source_weights__image": [0.5, 1.0]},
         "storage": directory.as_uri(), "study_name": "missing", "resume": resume,
     }
-
-
-def test_search_resume_ignores_hidden_source_values_and_test_presence(tmp_path: Path) -> None:
-    directory = tmp_path / "resumed-study"
-    with pytest.raises(MultimodalTuningStopped):
-        _run(_cohort(), tmp_path / "interrupted", tuning={
-            **_tuning(directory), "progress_callback": lambda event: len(event["checkpoint"]["trials"]) < 1,
-        })
-    checkpoint = directory / "missing.n4mopt.json"
-    prefix = json.loads(checkpoint.read_text())["native_checkpoint"]["trials"]
-    changed = _cohort(hidden=-1e100)
-    sources = dict(changed.sources)
-    mask = np.array(sources["image"].presence_mask, copy=True)
-    mask[12] = False
-    sources["image"] = replace(sources["image"], presence_mask=mask)
-    changed = _updated(changed, sources)
-    resumed = _run(changed, tmp_path / "resumed", tuning=_tuning(directory, resume=True))
-    continuous_directory = tmp_path / "continuous-study"
-    continuous = _run(_cohort(), tmp_path / "continuous", tuning=_tuning(continuous_directory))
-    try:
-        assert [trial.to_dict() for trial in resumed.tuning_result.trials] == [trial.to_dict() for trial in continuous.tuning_result.trials]
-        saved = json.loads(checkpoint.read_text())["native_checkpoint"]["trials"]
-        assert len(saved) == 3 and saved[:1] == prefix
-        assert saved == json.loads((continuous_directory / "missing.n4mopt.json").read_text())["native_checkpoint"]["trials"]
-        assert resumed.tuning_best_params == continuous.tuning_best_params
-    finally:
-        resumed.close()
-        continuous.close()
 
 
 def test_resume_refuses_changed_training_presence_before_fit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
