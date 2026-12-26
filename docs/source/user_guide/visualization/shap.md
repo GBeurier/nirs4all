@@ -53,6 +53,10 @@ wavelengths hold nearly the same information, so with more than 20 columns it hi
 | `output` | the first | A target or a class, by its name or its number |
 | `feature_names` | those of the data | Names of the columns |
 
+After SNV or a derivative, a hidden region makes a step in the spectrum. The explanation then takes longer, and
+neighbouring regions can have large values of opposite signs: read them together. `baseline="interpolate"` is much
+faster there.
+
 A sampled method predicts rows x `n_samples` x groups x 20 times. With the default options, a row of 1000
 columns takes about 17 seconds. For a first look, explain a few rows, with a smaller `n_samples` and wider
 groups.

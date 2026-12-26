@@ -30,18 +30,17 @@
 
 ## Which nirs4all do you need?
 
-nirs4all comes in two flavors — pick the one that fits your workflow:
+nirs4all comes in two forms. Pick the one that fits your work:
 
 | | **nirs4all Studio** (Desktop App) | **nirs4all** (Python Library) |
 |---|---|---|
 | **Best for** | Researchers, technicians, and anyone who prefers a visual interface | Developers, data scientists, and anyone who writes Python scripts |
-| **What it is** | A Rust-owned desktop control plane with drag-and-drop pipelines, interactive charts, and bounded native training; CPython is embedded over stdio only for explicit libraries/plugins | A `pip install` Python package with a declarative API for building NIRS pipelines in code |
+| **What it is** | A desktop application with drag-and-drop pipelines and interactive charts | A `pip install` Python package with a declarative API for building NIRS pipelines in code |
 | **Install** | [Download the installer](https://github.com/GBeurier/nirs4all-studio/releases/latest) | `pip install nirs4all` |
 | **Repository** | [GBeurier/nirs4all-studio](https://github.com/GBeurier/nirs4all-studio) | **You are here** |
 
 > **Not sure?** If you've never written Python code, start with **nirs4all Studio**.
-> Studio exposes a deliberately bounded product surface; it does not mirror every
-> Python-library capability or run a Python HTTP control plane.
+> Studio does not have every function of the Python library.
 
 ---
 
@@ -55,16 +54,16 @@ NIRS4ALL bridges the gap between spectroscopic data and machine learning by prov
 
 ### Key Features
 
-- **NIRS-Specific Preprocessing** — SNV, MSC, Savitzky-Golay, Norris-Williams, wavelet denoise, OSC/EPO, and 30+ spectral transforms
-- **Advanced PLS Models** — AOM-PLS, POP-PLS, OPLS, DiPLS, MBPLS, and 15+ PLS variants with automatic operator selection
-- **Multi-Backend ML** — Seamless integration with scikit-learn, TensorFlow, PyTorch, and JAX
-- **Declarative Pipelines** — Define complex workflows with simple, readable syntax
-- **Parallel Execution** — Several cores for the scikit-learn models that accept `n_jobs`
-- **Hyperparameter Tuning** — A search inside each training fold, with the same trials in every language
-- **Rich Visualizations** — Performance heatmaps, candlestick plots, SHAP explanations
-- **Model Deployment** — Export trained pipelines as portable `.n4a` bundles
-- **sklearn Compatible** — `NIRSPipeline` gives a trained model to the tools that call `predict` and `score`
-- **Several languages** — A model of the package `n4m` predicts in Python, R, JavaScript, Octave and Rust with the same file
+- **NIRS-Specific Preprocessing**: SNV, MSC, Savitzky-Golay, Norris-Williams, wavelet denoise, OSC/EPO, and 30+ spectral transforms
+- **Advanced PLS Models**: AOM-PLS, POP-PLS, OPLS, DiPLS, MBPLS, and 15+ PLS variants with automatic operator selection
+- **Multi-Backend ML**: Seamless integration with scikit-learn, TensorFlow, PyTorch, and JAX
+- **Declarative Pipelines**: Define complex workflows with simple, readable syntax
+- **Parallel Execution**: Several folds at the same time, with `n_jobs` in `nirs4all.run`
+- **Hyperparameter Tuning**: A search inside each training fold, with the same trials in every language
+- **Rich Visualizations**: Performance heatmaps, distributions, SHAP explanations
+- **Model Deployment**: Export trained pipelines as portable `.n4a` bundles
+- **sklearn Compatible**: `NIRSPipeline` gives a trained model to the tools that call `predict` and `score`
+- **Several languages**: A model of the package `n4m` predicts in Python, R, JavaScript, Octave and Rust with the same file
 
 <div align="center">
 <img src="docs/source/assets/score_heatmap.png" width="400" alt="Performance Heatmap">
@@ -383,7 +382,7 @@ cd examples
 | [**Concepts**](docs/source/concepts/) | How pipelines, folds and results work |
 
 Common user and developer guide: [documentation](https://GBeurier.github.io/nirs4all/).
-The previous Python guides and detailed references are under [Legacy — Python](https://GBeurier.github.io/nirs4all/legacy/index.html).
+The previous Python guides and detailed references are under [Legacy: Python](https://GBeurier.github.io/nirs4all/legacy/index.html).
 
 ---
 
@@ -423,7 +422,7 @@ We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guid
 
 ## License
 
-`nirs4all` is dual-licensed open-source — **`CeCILL-2.1 OR AGPL-3.0-or-later`** (your choice) —
+`nirs4all` is dual-licensed open source, **`CeCILL-2.1 OR AGPL-3.0-or-later`** (your choice),
 with an optional **commercial license** for closed-source / SaaS use. For any commercial use,
 contact <nirs4all-admin@cirad.fr>. See [`LICENSING.md`](LICENSING.md), the full texts bundled
 under [`LICENSES/`](LICENSES/), and third-party attributions in
