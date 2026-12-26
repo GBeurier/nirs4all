@@ -97,7 +97,7 @@ of the whole recipe.
 | `NIRSPipeline.preprocessing_chain`, `model_step_index` | `result.best["preprocessings"]` and `result.best["steps"]` |
 | `NIRSPipeline.get_transformers()` | The same name. It gives one dictionary for each step, not a pair: `name`, `operator`, `params`, and in `fitted` the fitted object when Python runs the step, else `None` |
 | `NIRSPipeline.transform(X)` | The same name. `nirs4all.transform(model, data, "snv")` also gives the rows after one step, with the names and the wavelengths of the columns, and one table for each branch or each model of a stack |
-| `NIRSPipeline.fold_weights`, `n_folds` | The rows `fold0`, `fold1`... of `result.filter(partition="val")`, with their `val_score`. The weights have no replacement |
+| `NIRSPipeline.fold_weights`, `n_folds` | The rows `fold0`, `fold1`... of `result.filter(partition="val")`, with their `val_score`. `row["weights"]` of the row `w_avg` gives the weight of each fold |
 
 ### Classes and functions that left
 
@@ -115,11 +115,13 @@ of the whole recipe.
 | `nirs4all.utils.memory`, such as `get_process_rss_mb()` | `psutil.Process().memory_info().rss / 2**20`, with the package `psutil` |
 | `CacheConfig` | Remove it |
 | `TransferPreprocessingSelector` | The step `{"auto_transfer_preproc": {"preprocessing_spec": [roles.SNV(), roles.MSC()]}}`: see {doc}`/reference/nodes/auto_transfer_preproc` |
-| `BranchAnalyzer(...).branch_summary()`, `plot_branch_comparison`, `plot_branch_boxplot` | `chart("branch_summary", result)`, `chart("candlestick", result, x="branch", scope="cv")` |
-| `BranchAnalyzer(...).compare(...)`, `pairwise_comparison()` | `scipy.stats.wilcoxon` on the `val_score` of the rows `fold0`, `fold1`... of two branches |
+| `BranchAnalyzer(...).branch_summary()`, `summary()`, `rank_branches()` | `result.score_summary(by="branch_name")`: count, mean, spread, lowest and highest score of each branch |
+| `plot_branch_comparison`, `plot_branch_boxplot` | `chart("branch_summary", result)`, `chart("candlestick", result, x="branch", scope="cv")` |
+| `BranchAnalyzer(...).compare(...)`, `pairwise_comparison()` | `result.compare({"branch_name": "a"}, {"branch_name": "b"})`: the difference of the scores on the samples that both rows predict. It gives no confidence interval yet |
 | `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X, y).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
 | `serialize_component`, `deserialize_component` | Keep the recipe in a JSON or YAML file, or in a workspace with `save_recipe`: see {doc}`/reference/storage` |
-| `is_generator_node`, `sample_with_seed`, `batch_iter`, `diff_configs`, `summarize_configs`, `to_dataframe`, `print_expansion_tree` of `config.generator` | Removed. `expand_spec(recipe, seed=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
+| `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `expand_spec(recipe, seed=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
+| `diff_configs`, `print_expansion_tree` of `config.generator` | `describe_variants(recipe)` of `nirs4all_core.generator`, or `nirs4all recipe-variants --input pipeline.yaml` |
 | `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `resolve_presets(recipe, {"name": value})`, with your presets in a dictionary |
 | `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
 | `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning` |

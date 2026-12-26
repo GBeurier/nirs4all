@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source. `get_transformers()` describes the steps.
 - `tuning` chooses the parameters by the width or the coverage of the intervals: a `metric` such as
   `conformal_mean_width`, `coverage`, and the rows of `calibration_data` and `score_data`.
+- `result.score_summary()` gives the count, mean and spread of the scores of each branch, and
+  `result.compare({"branch_name": "a"}, {"branch_name": "b"})` the difference of two rows on the samples that both
+  predict.
+- `row["weights"]` gives the weight of each fold in the average `w_avg`.
+- `describe_variants(recipe)` of `nirs4all_core.generator`, and `nirs4all recipe-variants`, say what each variant
+  of a recipe changes from the first one, without a run.
 
 ### Metrics and forms of 1.10
 
