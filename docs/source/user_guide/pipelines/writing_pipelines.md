@@ -650,7 +650,7 @@ pipeline = [
 **Finetuning parameters**:
 - `n_trials`: Number of optimization trials
 - `verbose`: 0=silent, 1=basic, 2=detailed
-- `approach`: "single", "grouped", or "individual"
+- `approach`: "single" or "grouped"
 - `eval_mode`: how the fold scores rank a trial: "mean" (default) or "best", the best single fold
 - `sample`: Optimizer strategy ("tpe", "random", "grid", "cmaes", "binary" or "auto")
 - `model_params`: Dict of parameters to optimize

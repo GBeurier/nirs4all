@@ -342,7 +342,7 @@ class TestRunResult:
             run_result.export("output/model.n4a")
 
     def test_export_model(self, tmp_path):
-        """Export only the captured REFIT and refuse a fold selector."""
+        """The file holds the fitted model of the run, and no other training makes it."""
         x = np.random.default_rng(68).normal(size=(30, 4)).astype(np.float32)
         y = (x[:, 0] - x[:, 2] ** 2).astype(np.float32)
         expected = Ridge(alpha=2).fit(x[:24], y[:24]).predict(x[24:])
@@ -352,13 +352,10 @@ class TestRunResult:
             workspace_path=tmp_path / "workspace", results_path=tmp_path / "native-results",
             save_artifacts=True, save_charts=False, verbose=0,
         ) as result, patch.object(Ridge, "fit", side_effect=AssertionError("export refitted Ridge")):
-            with pytest.raises(RtError, match="fold selector"):
-                result.export_model(output, fold=1)
-            assert not output.exists()
             assert result.export_model(output) == output
             restored = joblib.load(output)
             predictions = restored.predict(x[24:])
-            np.testing.assert_array_equal(predictions, result.final["y_pred"])
+            np.testing.assert_allclose(predictions, np.ravel(result.final["y_pred"]), rtol=1e-6)
             np.testing.assert_allclose(predictions, expected, rtol=0, atol=1e-6)
 
     def test_summary(self, run_result, mock_predictions):

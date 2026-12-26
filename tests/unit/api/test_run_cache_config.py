@@ -1375,7 +1375,7 @@ def test_run_tuning_dataset_and_score_data_config_paths_transport_identities(tmp
 def test_run_tuning_score_data_spectro_dataset_requires_selector() -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    with pytest.raises(ValueError, match=r"score_data.*explicit selector"):
+    with pytest.raises(ValueError, match="`tuning.score_data` takes.*selector"):
         run_module.run(
             pipeline=[{"model": _RunTuningIdentityAwareEstimator()}],
             dataset=(np.asarray([[1.0], [2.0]]), np.asarray([1.0, 2.0])),
@@ -1422,7 +1422,7 @@ def test_run_tuning_score_data_spectro_dataset_rejects_mixed_arrays() -> None:
 def test_run_tuning_score_data_tuple_or_list_rejects_ambiguous_extra_fields() -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    with pytest.raises(ValueError, match="score_data tuple/list supports at most"):
+    with pytest.raises(ValueError, match="`tuning.score_data` takes arrays"):
         run_module.run(
             pipeline=[{"model": _RunTuningIdentityAwareEstimator()}],
             dataset=(np.asarray([[1.0], [2.0]]), np.asarray([1.0, 2.0])),
@@ -1630,7 +1630,7 @@ def test_run_tuning_spectro_dataset_mapping_transports_selected_fit_identities(m
 def test_run_tuning_rejects_bare_spectro_dataset() -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    with pytest.raises(ValueError, match="must use an explicit mapping"):
+    with pytest.raises(ValueError, match="`dataset` takes arrays.*selector"):
         run_module.run(
             pipeline=[{"model": _RunTuningFitIdentityAwareEstimator()}],
             dataset=_make_run_tuning_spectro_dataset(),
@@ -1651,7 +1651,7 @@ def test_run_tuning_rejects_bare_spectro_dataset() -> None:
 def test_run_tuning_spectro_dataset_mapping_requires_selector() -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    with pytest.raises(ValueError, match="requires an explicit selector"):
+    with pytest.raises(ValueError, match="`dataset` takes.*selector"):
         run_module.run(
             pipeline=[{"model": _RunTuningFitIdentityAwareEstimator()}],
             dataset={"dataset": _make_run_tuning_spectro_dataset()},
@@ -1672,7 +1672,7 @@ def test_run_tuning_spectro_dataset_mapping_requires_selector() -> None:
 def test_run_tuning_dataset_tuple_rejects_misaligned_identities() -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    with pytest.raises(ValueError, match="dataset sample_ids contains 1 rows"):
+    with pytest.raises(ValueError, match="4 rows but 3 sample IDs"):
         run_module.run(
             pipeline=[{"model": _RunTuningFitIdentityAwareEstimator()}],
             dataset=(
@@ -1697,7 +1697,7 @@ def test_run_tuning_dataset_tuple_rejects_misaligned_identities() -> None:
 def test_run_tuning_dataset_tuple_or_list_rejects_ambiguous_extra_fields() -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    with pytest.raises(ValueError, match="tuple/list supports at most"):
+    with pytest.raises(ValueError, match="`dataset` takes arrays"):
         run_module.run(
             pipeline=[{"model": _RunTuningFitIdentityAwareEstimator()}],
             dataset=(
@@ -1975,7 +1975,7 @@ def test_run_tuning_winner_config_path_projects_selected_cohort(tmp_path, monkey
 def test_run_tuning_winner_spectro_dataset_requires_selector() -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    with pytest.raises(ValueError, match=r"winner.*explicit selector"):
+    with pytest.raises(ValueError, match="`tuning.winner` takes.*selector"):
         run_module.run(
             pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
             dataset=(np.asarray([[1.0], [2.0]]), np.asarray([1.0, 2.0])),

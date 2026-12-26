@@ -119,11 +119,13 @@ def named_rows(run: NativePipeline, data: Any, selector: Mapping[str, Any] | Non
     """
     if _is_record(data):
         return cast(Mapping[str, Any], data)
+    from nirs4all_io import is_row_number
+
     from nirs4all.api import core_run
 
     rows, trained = labelled_rows(data, selector), core_run.training_samples(run)
     if rows.spectro is None:
-        return rows if rows.named and not all(core_run.NUMBERED.fullmatch(name) for name in trained) else None
+        return rows if rows.named and not all(is_row_number(name) for name in trained) else None
     spectro = rows.spectro
     known = core_run.names_in(run, spectro)
     if known is None:
@@ -163,11 +165,9 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
     """
     import nirs4all_core as core
 
-    from nirs4all.api.core_model import TransferredModel
-
     if isinstance(model, core.NativePipeline):
         model = core.RunResult(model)
-    if hasattr(model, "predict") and not isinstance(model, (RunResult, core.RunResult, TransferredModel)):
+    if hasattr(model, "predict") and not isinstance(model, (RunResult, core.RunResult, core.FittedModel)):
         from nirs4all.pipeline.dagml.pipeline_objective import _predict_with_optional_identity
 
         def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:

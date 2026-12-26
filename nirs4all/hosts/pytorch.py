@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from .networks import Network, NetworkHost, has_base
+from .networks import Network, NetworkHost, Rows, has_base
 
 
 class TorchNetwork(Network):
@@ -48,7 +48,7 @@ class TorchNetwork(Network):
         channels = self.template is None or any(isinstance(layer, torch.nn.Conv1d) for layer in network.modules())
         return super()._layout(network, x) if channels else x.astype(np.float32)
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray, task: Any) -> Any:
+    def _train(self, network: Any, rows: Rows, watch: Rows | None, task: Any) -> Any:
         import torch
 
         from nirs4all.controllers.models.torch.data_prep import PyTorchDataPreparation
@@ -58,8 +58,7 @@ class TorchNetwork(Network):
             raise TypeError(f"The factory `{self.name}` gives a {type(network).__name__}, and not a torch.nn.Module.")
         options = {key: value for key, value in self.options.items() if key != "validation_split"}
         options["lr"] = options.pop("learning_rate", options.get("lr", 0.001))
-        train, watch = self._watched(y)
-        blocks = [PyTorchDataPreparation.prepare_data(x[rows], y[rows]) for rows in (train, watch) if rows is not None]
+        blocks = [PyTorchDataPreparation.prepare_data(*part) for part in (rows, watch) if part is not None]
         classes = len(self.classes_) if hasattr(self, "classes_") else None
         return PyTorchModelController()._train_model(network, *(part for block in blocks for part in block), **options, task_type=task, num_classes=classes)
 

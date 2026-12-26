@@ -378,10 +378,8 @@ def run(
             winning pipeline variant(s), retrain on the full training set.
             - ``True`` refits the winner selected using the validation score.
             - ``False`` or ``None`` disables refit.
-            - A dictionary or a one-element list can request an explicit
-              quota, e.g. ``{"top_k": 2, "ranking": "rmsecv"}`` on supported
-              sweeps. This uses the pooled out-of-fold score. Custom metrics,
-              multiple criteria and mean-fold ranking are unsupported.
+            - ``{"top_k": 2}`` refits the best two variants. The pooled score of
+              the held-out rows ranks them.
 
         cache: Leave unset. DAG-ML refuses historical StepCache configurations.
 
@@ -479,10 +477,6 @@ def run(
         Use ``result.top(n=5)`` to get top N predictions, or
         ``result.export("path.n4a")`` to export the best model. Results
         trained from generated views cannot yet export a replayable model.
-        When ``run(tuning=..., calibration=...)`` or nested
-        ``tuning["calibration"]`` is supplied, returns a
-        ``TunedSingleEstimatorConformalResult`` containing both the tuned
-        ``run`` result and the calibrated conformal ``calibrated`` result.
 
     Raises:
         ValueError: If pipeline or dataset format is invalid.

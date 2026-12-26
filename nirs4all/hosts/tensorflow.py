@@ -7,11 +7,11 @@ from typing import Any
 
 import numpy as np
 
-from .networks import NO_WATCH, Network, NetworkHost, has_base
+from .networks import Network, NetworkHost, Rows, has_base
 
 
 class TensorFlowNetwork(Network):
-    """A `keras.Model`. Keras keeps the last fifth of the rows of each fit to watch the training, unless `validation_split` says otherwise."""
+    """A `keras.Model`. A fifth of the rows of each fit watches the training, unless `validation_split` says otherwise."""
 
     framework = "tensorflow"
     framework_module = "tensorflow"
@@ -29,14 +29,15 @@ class TensorFlowNetwork(Network):
     def is_trained(model: Any) -> bool:
         return int(getattr(getattr(model, "optimizer", None), "iterations", 0)) > 0
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray, task: Any) -> Any:
+    def _train(self, network: Any, rows: Rows, watch: Rows | None, task: Any) -> Any:
         from nirs4all.controllers.models.tensorflow_model import TensorFlowModelController
 
         options: dict[str, Any] = {"verbose": 0, **self.options}
-        if options.get("validation_split", options.get("fit", {}).get("validation_split", 0.2)):
+        if "validation_split" in options.get("fit", {}):
+            raise ValueError("`validation_split` is an option of the step: write it beside `fit`, and not inside it.")
+        options["validation_split"] = 0.0  # Core drew the rows that watch, and Keras draws no others.
+        if watch is not None:
             options.setdefault("patience", 10)
-        elif "patience" in options:
-            raise ValueError(NO_WATCH)
         if "early_stopping" in options:
             options["early_stopping"] = dict(options["early_stopping"])  # The training writes in it.
         if getattr(network, "compiled", False):
@@ -48,7 +49,7 @@ class TensorFlowNetwork(Network):
                 named = {**options.get("compile", {}), **options}
                 options |= {key: value for key, value in {"loss": "sparse_categorical_crossentropy", "metrics": ["accuracy"]}.items() if key not in named}
         controller = TensorFlowModelController()
-        prepared: tuple[Any, Any] = controller._prepare_data(x, y, {})
+        prepared = [array for part in (rows, watch) if part is not None for array in controller._prepare_data(*part, {})]
         model = controller._train_model(network, *prepared, **options, task_type=task)
         self.logits = bool(getattr(model.loss, "from_logits", False))
         return model
@@ -106,3 +107,4 @@ class TensorFlowHost(NetworkHost):
     """Runs the Keras networks of a recipe."""
 
     network = TensorFlowNetwork
+    watched = 0.2

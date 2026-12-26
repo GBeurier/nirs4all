@@ -8,7 +8,7 @@ This tutorial covers:
 
 * finetune_params for automated tuning
 * Search methods: grid, random, tpe, auto
-* Tuning approaches: single, grouped, individual
+* Tuning approaches: single, grouped
 * Combining tuning with preprocessing search
 
 Prerequisites
@@ -67,9 +67,8 @@ nirs4all uses Optuna for efficient hyperparameter optimization:
      auto      - Automatic selection based on search space
 
   📈 TUNING APPROACHES
-     single    - One global search across all variants
-     grouped   - Search per preprocessing group
-     individual - Search per fold (most thorough)
+     single    - Scores the trials on 20 % of the training rows
+     grouped   - Scores the trials on inner folds of the training rows
 
   📉 PARAMETER TYPES (Tuple Format)
      ('int', min, max)        - Integer uniform sampling
@@ -331,11 +330,10 @@ print("Section 6: Tuning Approaches")
 print("-" * 60)
 
 print("""
-Different approaches for multi-preprocessing scenarios:
+Each outer fold has its own search with both approaches. They score the trials on:
 
-  single     - One global search (fastest)
-  grouped    - Search per preprocessing (balanced)
-  individual - Search per fold (most thorough)
+  single     - 20 % of the training rows, held out once (fastest)
+  grouped    - Inner folds of the training rows (the default)
 """)
 
 # Generate preprocessing variants
@@ -501,9 +499,8 @@ Search Methods:
   auto      - Automatic selection based on search space
 
 Tuning Approaches:
-  single     - Global search (fastest)
-  grouped    - Per preprocessing group (balanced)
-  individual - Per fold (most thorough)
+  single     - One holdout of the training rows (fastest)
+  grouped    - Inner folds of the training rows (the default)
 
 Parameter Types (Tuple Format):
   ('int', min, max)        - Integer uniform sampling

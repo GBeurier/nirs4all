@@ -305,7 +305,7 @@ Native finetuning = the Optuna DSL + one key:
       "n_trials": 30,
       "sampler": "tpe",                # random|sobol|lhs|ternary|ga|pso|cmaes|tpe|gp_ei
       "pruner": "median",              # none|median|successive_halving|hyperband|racing
-      "approach": "grouped",           # single|grouped|individual
+      "approach": "grouped",           # single|grouped
       "metric": "rmse",                # direction auto-inferred
       "seed": 42,                      # same seed -> same trials in every binding
       "model_params": {
