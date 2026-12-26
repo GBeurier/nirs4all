@@ -120,6 +120,7 @@ result_pls = nirs4all.run(
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
         MinMaxScaler(),
+        {'y_processing': MinMaxScaler()},
         PLSRegression(n_components=10),
     ],
     dataset="sample_data/regression.yaml",
@@ -148,9 +149,10 @@ if is_available("tensorflow"):
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
             MinMaxScaler(),
+            {'y_processing': MinMaxScaler()},
             {
                 'model': nicon_tf,
-                'train_params': {'epochs': 15, 'verbose': 0}
+                'train_params': {'epochs': 100, 'verbose': 0}
             },
         ],
         dataset="sample_data/regression.yaml",
@@ -181,9 +183,10 @@ if is_available("torch"):
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
             MinMaxScaler(),
+            {'y_processing': MinMaxScaler()},
             {
                 'model': nicon_pt,
-                'train_params': {'epochs': 15, 'verbose': 0}
+                'train_params': {'epochs': 100, 'verbose': 0}
             },
         ],
         dataset="sample_data/regression.yaml",
@@ -214,9 +217,10 @@ if is_available("jax"):
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
             MinMaxScaler(),
+            {'y_processing': MinMaxScaler()},
             {
                 'model': nicon_jax,
-                'train_params': {'epochs': 15, 'verbose': 0}
+                'train_params': {'epochs': 100, 'verbose': 0}
             },
         ],
         dataset="sample_data/regression.yaml",
@@ -237,7 +241,7 @@ print("\n" + "-" * 60)
 print("Example 5: Results Comparison")
 print("-" * 60)
 
-print("\n📊 Performance Summary (lower score = better MSE):")
+print("\n📊 Performance Summary (validation RMSE, the lower the better):")
 print("-" * 40)
 print(f"{'Framework':<15} {'Score':<10} {'Time (s)':<10}")
 print("-" * 40)
