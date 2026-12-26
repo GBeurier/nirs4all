@@ -105,7 +105,7 @@ def run_on_core(
         records = [item_of(one) for data in datasets for one in _each(data)]
     records = [{**record, "charts": charts, **(search.checkpoint if search is not None else {})} for record in records]
     try:
-        runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=search and search.follow, **computing)
+        runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:
         if "could not convert string to float" in str(error) and (words := _words(datasets)):
             raise ValueError(f"{error}\n{words}") from error

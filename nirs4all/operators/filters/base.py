@@ -361,8 +361,8 @@ class CompositeFilter(SampleFilter):
         """Whether every filter reads the metadata alone."""
         from .native import as_sample_filter
 
-        members = as_sample_filter(self).filters
-        return bool(members) and all(getattr(member, "reads_metadata_only", False) for member in members)
+        own = as_sample_filter(self)
+        return own is not None and bool(own.filters) and all(getattr(member, "reads_metadata_only", False) for member in own.filters)
 
     def get_mask(self, X: np.ndarray, y: np.ndarray | None = None, metadata: Any = None) -> np.ndarray:
         """
