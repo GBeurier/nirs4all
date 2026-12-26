@@ -62,10 +62,11 @@ def test_a_search_scores_the_rows_of_score_data_and_keeps_the_names_of_the_user(
     alphas = [0.01, 1.0, 100.0]
     tuning = {
         "space": {"ridge__alpha": alphas}, "sampler": "grid", "metric": "rmse", "score_data": (X[20:30], Y[20:30]),
-        "winner": {"X": X[30:], "y_true": Y[30:]}, "storage": str(tmp_path / "trials"), "study_name": "ridge",
+        "storage": str(tmp_path / "trials"), "study_name": "ridge",
     }
     pipeline = make_pipeline(StandardScaler(), Ridge())
-    result = nirs4all.run(pipeline, (X[:20], Y[:20]), tuning=tuning, save_artifacts=False)
+    kept = np.r_[0:20, 30:40]
+    result = nirs4all.run(pipeline, (X[kept], Y[kept], {"train": 20}), tuning=tuning, save_artifacts=False)
     assert isinstance(result, RunResult)
 
     def score(alpha, seen, held):

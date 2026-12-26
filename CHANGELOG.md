@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### One way for a dataset
+
+- nirs4all-io reads every form of a dataset and writes its record for Core, with the rules on names,
+  targets, groups, folds and copies. `predict`, `explain`, `calibrate`, `robustness` and the search use the same way.
+- `winner` of `tuning` is gone. Give the rows that score the final model as the test rows of the dataset:
+  `(X, y, {"train": rows, "test": rows})`. `tuning` with `score_data` accepts any form of dataset for the training.
+- The numbers of a metadata column stay whole when another partition does not have this column: the name of
+  a sample is `7`, as it is when each partition has the column. It was `7.0`.
+- `sample_indices` count the rows that you gave, also when a partition with your own name stands before the others.
+### Functions of 1.10 that come back
+
+- `NIRSPipeline.transform(X)` gives the rows that the model reads. The new `nirs4all.transform(model, data, "snv")`
+  gives them after one step too, with the names and the wavelengths of the columns, for each branch and
+  source. `get_transformers()` describes the steps.
+- `tuning` chooses the parameters by the width or the coverage of the intervals: a `metric` such as
+  `conformal_mean_width`, `coverage`, and the rows of `calibration_data` and `score_data`.
+- `result.score_summary()` gives the count, mean and spread of the scores of each branch, and
+  `result.compare({"branch_name": "a"}, {"branch_name": "b"})` the difference of two rows on the samples that both
+  predict.
+- `row["weights"]` gives the weight of each fold in the average `w_avg`.
+- `describe_variants(recipe)` of `nirs4all_core.generator`, and `nirs4all recipe-variants`, say what each variant
+  of a recipe changes from the first one, without a run.
 ### Recipes and messages
 
 - `finetune_params` on a `MetaModel` searches the parameters of its model in each fold.

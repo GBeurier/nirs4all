@@ -1,11 +1,10 @@
 """Read dataset configurations with nirs4all-io.
 
-IO reads the files, finds their roles and aligns their rows. This module gives its result to the
-``SpectroDataset`` of the SDK. It is the only place that does so.
+IO reads the files, finds their roles and aligns their rows. This module reads the settings of the SDK, and
+fills a ``SpectroDataset`` with the rows of IO.
 """
 
 import json
-import re
 import warnings
 from collections.abc import Mapping
 from pathlib import Path
@@ -16,7 +15,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.dataset import Rows, SpectroDataset
 
 _SETTINGS = ("task_type", "aggregate", "aggregate_method", "aggregate_exclude_outliers", "repetition")
 # Notes for the reader of a configuration.
@@ -128,8 +127,16 @@ def _name(config: Any, keys: dict[str, Any], spec: dict[str, Any]) -> str:
     return "array_dataset"
 
 
-def read(spec: Any, name: str | None = None, *, limits: Any = "unlimited") -> SpectroDataset:
-    """Load a specification, or another input of ``nirs4all_io.load``, as a ``SpectroDataset``.
+def view(rows: dict[str, Any], matrices: list[np.ndarray]) -> SpectroDataset:
+    """These rows as a ``SpectroDataset``, partition by partition."""
+    rows, order = nio.place_rows(rows)
+    dataset: SpectroDataset = nio.fill(SpectroDataset(rows["name"]), rows, matrices if order is None else [matrix[order] for matrix in matrices])
+    dataset._groups_column = rows["groups"]
+    return dataset
+
+
+def read(spec: Any, name: str | None = None, *, limits: Any = "unlimited") -> Rows:
+    """Load a specification, or another input of ``nirs4all_io.load``: what it declares about the rows, and the matrices.
 
     Validation and test spectra take the bands of the training spectra, by the rule that IO has for new rows.
     ``limits`` are the ``LoadLimits`` of IO; ``None`` gives its defaults.
@@ -137,20 +144,8 @@ def read(spec: Any, name: str | None = None, *, limits: Any = "unlimited") -> Sp
     Raises:
         ValueError: If the files do not give one dataset with aligned rows and bands.
     """
-    package = nio.load(spec, target="dataset_package", name=name, limits=limits)
-    for source in _sources_with(spec, "features"):
-        text = package.findings.get(source["id"], {}).get("text_in_features")
-        if text and _policy(spec, source) in {"auto", "abort"}:
-            raise ValueError(
-                f"{source['input']} has text among the spectra: column {text['column']!r}, row {text['row'] + 1}: {text['text']!r}. "
-                "Remove this column, name it in 'train_group' or as a target, or declare an na_policy that reads text as a missing value."
-            )
-    dataset: SpectroDataset = nio.load(package, target="spectrodataset")
-    if all(re.fullmatch(r"(train|val|test)_x(_\d+)?", source) for source in dataset.source_ids):
-        dataset.source_ids = []  # IO made these names from the keys of the configuration.
-    if any(_policy(spec, source) == "abort" for source in _sources_with(spec, "targets")):
-        dataset.refuse_missing_targets()
-    return dataset
+    rows: Rows = nio.load_rows(spec, name=name, limits=limits)
+    return rows
 
 
 def _refuse_incomplete_validation(spec: dict[str, Any]) -> None:
@@ -169,12 +164,6 @@ def _sources_with(spec: Any, role: str) -> list[dict[str, Any]]:
 
     sources = spec.get("sources", []) if isinstance(spec, Mapping) else []
     return [source for source in sources if role in held(source)]
-
-
-def _policy(spec: dict[str, Any], source: dict[str, Any]) -> str:
-    """Return the policy for missing values of one source."""
-    own, shared = (str(((block.get("params") or {}).get("na") or {}).get("policy", "auto")) for block in (source, spec))
-    return shared if own == "auto" else own
 
 
 def is_array_input(config: Any) -> bool:

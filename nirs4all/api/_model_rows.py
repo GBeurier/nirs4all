@@ -5,21 +5,20 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, cast
+from typing import Any
 
 import nirs4all_core as core
 import numpy as np
 import pandas as pd
-from nirs4all_io import is_row_number
-from nirs4all_io.public_dataset import dataset
+from nirs4all_io import dataset_item, is_row_number, metadata_columns, target_columns
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.data.dataset import SpectroDataset
-from nirs4all.data.inputs import read_dataset
+from nirs4all.data.dataset import Rows, SpectroDataset
+from nirs4all.data.inputs import array_rows, read_dataset
 
 from .core_model import core_model
 from .core_model import predict as predict_on_core
-from .core_run import bands_of, names_in, sample_names, source_bands, take_columns, training_samples
+from .core_run import bands_in, in_text, names_in, sample_names, training_samples
 from .results import PredictResult
 
 
@@ -27,7 +26,8 @@ from .results import PredictResult
 class LabelledRows:
     """Spectra with their targets, the name of the sample of each row, and metadata columns."""
 
-    X: np.ndarray
+    rows: Rows
+    """The matrix of each source, with the names and the unit of its columns."""
     y: np.ndarray
     sample_ids: list[str]
     metadata: dict[str, list[Any]] = field(default_factory=dict)
@@ -39,34 +39,39 @@ class LabelledRows:
     """The samples of ``spectro`` that trained a run of Core, or None when some of them are not in this dataset."""
     named: bool = True
     """False when the names are only row numbers, which say nothing about the samples of another set."""
-    bands: list[dict[str, Any]] | None = None
-    """The sources of ``spectro`` in the columns of ``X``, without their values (see ``core_run.source_bands``)."""
+    task: str | None = None
+    """What the targets are, once a prediction of the model showed it."""
 
-    def _blocks(self, described: list[dict[str, Any]]) -> list[np.ndarray]:
-        """The columns of each source."""
-        return np.split(self.X, np.cumsum([source["shape"][1] for source in described])[:-1], axis=1)
+    @property
+    def X(self) -> np.ndarray:
+        """The columns of all the sources, side by side."""
+        matrices = self.rows[1]
+        return matrices[0] if len(matrices) == 1 else np.concatenate(matrices, axis=1)
+
+    def with_X(self, X: np.ndarray) -> LabelledRows:
+        """The same rows with other spectra."""
+        declared, matrices = self.rows
+        return replace(self, rows=(declared, np.split(X, np.cumsum([matrix.shape[1] for matrix in matrices])[:-1], axis=1)))
 
     def take_bands_of(self, run: core.NativePipeline) -> None:
         """Keep the columns that hold the bands of a run of Core, in its order."""
-        if self.bands is not None:
-            columns = core.training_columns(self.bands, run)
-            self.X = np.concatenate([block[:, kept] for block, kept in zip(self._blocks(self.bands), columns, strict=True)], axis=1)
-            self.bands = [take_columns(source, kept) for source, kept in zip(self.bands, columns, strict=True)]
+        if self.spectro is not None:
+            self.rows = bands_in(self.rows, run)
 
-    def read_numbers(self) -> None:
-        """For a regression: the numbers of text targets. A cell that is not a number has no measured value."""
-        if self.y.dtype.kind in "OUS":
+    def learn_task(self, result: PredictResult) -> None:
+        """Read the targets as the predictions are: labels of classes, or numbers. A cell that is not a number has no measured value."""
+        self.task = "regression" if result.y_proba is None and result.class_names is None else "classification"
+        if self.task == "regression" and self.y.dtype.kind in "OUS":
             self.y = pd.to_numeric(pd.Series(self.y.ravel()), errors="coerce").to_numpy(dtype=float).reshape(self.y.shape)
 
     def record(self) -> dict[str, Any]:
         """The same rows as a public dataset record, which Core reads."""
-        rows = self.sample_ids
-        if len(set(rows)) < len(rows):
-            rows = [f"row{at}" for at in range(len(rows))]
-        sources = {"spectra": self.X} if self.bands is None else {source["name"]: block for source, block in zip(self.bands, self._blocks(self.bands), strict=True)}
-        made = dataset(sources, sample_ids=rows, origin_ids=self.sample_ids, y=self.y, metadata=self.metadata or None,
-                       representations=dict.fromkeys(sources, "tabular_numeric"), **bands_of(self.bands or []))
-        return cast(dict[str, Any], made.to_dict())
+        names = self.sample_ids
+        if len(set(names)) < len(names):
+            names = [f"row{at}" for at in range(len(names))]
+        declared, matrices = self.rows
+        rows = {**declared, "sample_ids": names, "targets": target_columns(self.y), "metadata": metadata_columns(self.metadata), "task_type": self.task}
+        return {**in_text(dataset_item(rows, matrices, targets_read=True)["dataset"]), "origin_ids": self.sample_ids}
 
 
 def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed: str = "sample") -> LabelledRows:
@@ -81,11 +86,10 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
             raise ValueError(f"labelled rows accept X, y, sample_ids and metadata, not {', '.join(map(str, unknown))}")
         if data.get("y") is None:
             raise ValueError("labelled rows need their measured targets in y")
-        X, y = np.asarray(data["X"], dtype=float), np.asarray(data["y"])
-        names = data.get("sample_ids")
-        ids = [f"{unnamed}{at}" for at in range(len(X))] if names is None else [str(name) for name in names]
+        rows, y, names = array_rows(np.asarray(data["X"], dtype=float)), np.asarray(data["y"]), data.get("sample_ids")
+        ids = [f"{unnamed}{at}" for at in range(len(rows[1][0]))] if names is None else [str(name) for name in names]
         metadata = {str(name): np.asarray(cells).tolist() for name, cells in dict(data.get("metadata") or {}).items()}
-        return LabelledRows(X, _column_of(y), ids, metadata, named=names is not None)
+        return LabelledRows(rows, _column_of(y), ids, metadata, named=names is not None)
     if isinstance(data, DatasetConfigs) and len(data.configs) != 1:
         raise ValueError("give exactly one dataset")
     data, chosen = read_dataset(data), dict(selector or {})
@@ -94,12 +98,14 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     if y.shape[0] == 0:
         partitions = sorted(map(str, set(data.index_column("partition", {}))))
         raise ValueError(f"No sample matches the selector {chosen}. The partitions of this dataset are: {', '.join(partitions)}.")
-    X = np.asarray(data.x(chosen, layout="2d", concat_source=True, include_augmented=False), dtype=float)
+    blocks = data.x(chosen, concat_source=False, include_augmented=False)
+    matrices = blocks if isinstance(blocks, list) else [blocks]
+    sources = [{**source, "shape": matrix.shape} for source, matrix in zip(data.declared()[0]["sources"], matrices, strict=True)]
     names, named = sample_names(data)
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(X, _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, chosen, data.repetition or data.specimen_column, named=named,
-                        bands=source_bands(data))
+    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, chosen,
+                        data.repetition or data.specimen_column, named=named)
 
 
 def _samples(data: SpectroDataset, selector: dict[str, Any]) -> list[Any]:
@@ -158,7 +164,7 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
     """
     fitted = model if isinstance(model, core.NativePipeline) else core_model(model)
     if isinstance(fitted, (core.NativePipeline, core.FittedModel)):
-        return lambda rows, X: predict_on_core(fitted, X if rows.bands is None else replace(rows, X=X).record(), {})
+        return lambda rows, X: predict_on_core(fitted, X if rows.spectro is None else rows.with_X(X).record(), {})
     if not hasattr(model, "predict"):
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, or the `.n4a` file of result.export")
     last = model

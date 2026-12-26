@@ -1,4 +1,7 @@
-"""Read what a user gives as a dataset: files, a configuration, arrays or a dataset of nirs4all."""
+"""Read what a user gives as a dataset: files, a configuration, arrays or a dataset of nirs4all.
+
+This module only says what the user gave: the rows of `nirs4all_io.dataset_item`, and one matrix for each source.
+"""
 
 from __future__ import annotations
 
@@ -12,29 +15,90 @@ import numpy as np
 import pandas as pd
 
 from .config import DatasetConfigs
-from .dataset import SpectroDataset
+from .dataset import Rows, SpectroDataset, matrices_of
+from .reading import view
 
 
-def read_dataset(data: Any) -> SpectroDataset:
-    """Read one dataset.
+def rows_of(data: Any) -> Rows:
+    """What a user declared about the rows of one dataset, and the matrix of each source.
 
     Args:
         data: A `SpectroDataset`, a `DatasetConfigs`, a folder or a configuration file, a configuration, or arrays: `X`, `(X, y)`,
             `(X, y, {"train": rows, "test": rows, "groups": labels})`, or `{"X": X, "y": y, "groups": labels, "sample_ids": names, "metadata": columns}`.
     """
-    if isinstance(data, DatasetConfigs):
-        data = data.get_dataset_at(0)
     if isinstance(data, SpectroDataset):
-        data.check_row_counts()
-        return data
+        return data.declared()
     if isinstance(data, (np.ndarray, tuple)):
         return _of_arrays(data)
     if isinstance(data, Mapping) and "X" in data:
         return _of_mapping(data)
-    return DatasetConfigs(str(data) if isinstance(data, Path) else data).get_dataset_at(0)
+    return _configs(data).rows_at(0)
 
 
-def _of_mapping(data: Mapping[str, Any]) -> SpectroDataset:
+def read_dataset(data: Any) -> SpectroDataset:
+    """The dataset that `data` names, as in `rows_of`, for reading its rows."""
+    if isinstance(data, (np.ndarray, tuple)) or isinstance(data, Mapping) and "X" in data:
+        dataset: SpectroDataset = view(*rows_of(data))
+    else:
+        dataset = data if isinstance(data, SpectroDataset) else _configs(data).get_dataset_at(0)
+    dataset.check_row_counts()
+    return dataset
+
+
+def _configs(data: Any) -> DatasetConfigs:
+    return data if isinstance(data, DatasetConfigs) else DatasetConfigs(str(data) if isinstance(data, Path) else data)
+
+
+def array_rows(
+    x: Any, y: Any = None, partitions: Mapping[str, Any] | None = None, *, groups: Any = None, metadata: Mapping[Any, Any] | None = None, sample_ids: Any = None,
+    name: str = "array_dataset",
+) -> Rows:
+    """Rows from arrays. `x` can be a list with one matrix for each source. Without partitions, all the rows train."""
+    matrices = matrices_of(x)
+    count = len(matrices[0])
+    columns = {} if metadata is None else nio.metadata_columns(metadata)
+    if groups is not None:
+        if np.shape(groups) != (count,):
+            raise ValueError(f"'groups' must hold one label for each of the {count} rows of X, got shape {np.shape(groups)}")
+        columns |= nio.metadata_columns({"groups": groups})
+    return {
+        "name": name, "sources": [nio.source_rows(matrix) for matrix in matrices], "partitions": {part: _positions(part, rows, count) for part, rows in (partitions or {}).items()},
+        "targets": [] if y is None else nio.target_columns(y), "metadata": columns, "groups": None if groups is None else "groups",
+        "sample_ids": None if sample_ids is None else [str(one) for one in sample_ids],
+    }, matrices
+
+
+def _positions(name: str, rows: Any, count: int) -> int | list[int]:
+    """The rows of a partition: a number of first rows, or the positions that a slice, a mask or a list gives."""
+    if isinstance(rows, (int, np.integer)) and not isinstance(rows, bool):
+        return int(rows)
+    if not isinstance(rows, (slice, list, np.ndarray)):
+        raise ValueError(f"Invalid partition spec for '{name}': {rows}")
+    chosen = np.arange(count)[rows]
+    if chosen.ndim != 1:
+        raise ValueError(f"Expected a one-dimensional selector for partition '{name}'")
+    return list(chosen.tolist())
+
+
+def _of_arrays(data: np.ndarray | tuple[Any, ...]) -> Rows:
+    """An array gives test rows. A tuple gives training rows, unless its third element names the rows of each partition.
+
+    In a tuple, `X` can be a list with one array for each source. The key `groups` of the third element holds one label for each row, which
+    becomes the metadata column `groups`.
+    """
+    if isinstance(data, np.ndarray):
+        return array_rows(data, partitions={"test": slice(None)})
+    x, y, parts = (*data, None, None)[:3]
+    sources = x if isinstance(x, list) else [x]
+    if not sources or not all(isinstance(source, np.ndarray) and source.ndim for source in sources):
+        raise TypeError("X must be an array, or a list with one array per source")
+    if len(data) > 3 or not isinstance(parts, (dict, type(None))):
+        raise TypeError("A dataset tuple is (X, y), (X, y, {'groups': labels}) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")
+    parts = dict(parts or {})
+    return array_rows(x, y, groups=parts.pop("groups", None), partitions=parts)
+
+
+def _of_mapping(data: Mapping[str, Any]) -> Rows:
     """Arrays by name. The other keys are those of a dataset configuration, whose loader keeps the columns aligned with `X` when it removes rows."""
     config = {name: value for name, value in data.items() if name not in ("X", "y", "groups")}
     if "train_x" in config or ("y" in data and "train_y" in config):
@@ -63,76 +127,8 @@ def _of_mapping(data: Mapping[str, Any]) -> SpectroDataset:
         warnings.warn(
             f"The dataset key(s) {', '.join(map(repr, unused))} are not used. Next to 'X' and 'y', a run reads 'groups', 'sample_ids' and 'metadata' "
             "(one value per row) and the settings of a dataset configuration, for example 'repetition' and 'task_type'.",
-            UserWarning, stacklevel=2,
+            UserWarning, stacklevel=3,
         )
-    dataset = DatasetConfigs({key: value for key, value in config.items() if key not in unused}).get_dataset_at(0)
-    dataset._groups_column = None if groups is None else "groups"
-    if names is not None:
-        dataset.set_identity_columns(sample_id="sample_ids")
-    return dataset
-
-
-def _of_arrays(data: np.ndarray | tuple[Any, ...]) -> SpectroDataset:
-    """An array gives test rows. A tuple gives training rows, unless its third element names the rows of each partition.
-
-    In a tuple, `X` can be a list with one array for each source. The key `groups` of the third element holds one label for each row, which
-    becomes the metadata column `groups`.
-    """
-    dataset = SpectroDataset(name="array_dataset")
-    if isinstance(data, np.ndarray):
-        dataset.add_samples(data, indexes={"partition": "test"})
-        return dataset
-    x, y, parts = (*data, None, None)[:3]
-    sources = x if isinstance(x, list) else [x]
-    if not sources or not all(isinstance(source, np.ndarray) and source.ndim for source in sources):
-        raise TypeError("X must be an array, or a list with one array per source")
-    count = len(sources[0])
-    if any(len(source) != count for source in sources):
-        raise ValueError(f"All sources of X must have the same number of rows, got {[len(source) for source in sources]}")
-    if y is not None:
-        y = np.asarray(y)  # X and y are paired by position. A pandas object would be selected by its index.
-        if not y.ndim or len(y) != count:
-            raise ValueError("X and y must have the same number of rows")
-    if len(data) > 3 or not isinstance(parts, (dict, type(None))):
-        raise TypeError("A dataset tuple is (X, y), (X, y, {'groups': labels}) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")
-    parts = dict(parts or {})
-    groups = parts.pop("groups", None)
-    if groups is not None and np.shape(groups) != (count,):
-        raise ValueError(f"'groups' must hold one label for each of the {count} rows of X, got shape {np.shape(groups)}")
-    chosen = _partitions(parts, count, y is not None) if parts else {"train": np.arange(count)}
-    for part, rows in chosen.items():
-        if len(rows):
-            dataset.add_samples([source[rows] for source in sources], indexes={"partition": part})
-            if y is not None:
-                dataset.add_targets(y[rows])
-    if groups is not None:
-        dataset.add_metadata(pd.DataFrame({"groups": np.asarray(groups)[np.concatenate(list(chosen.values()))]}))
-        dataset._groups_column = "groups"
-    return dataset
-
-
-def _partitions(given: Mapping[str, Any], count: int, targets: bool) -> dict[str, np.ndarray]:
-    """The rows of each partition, from a number of first rows, a slice, a mask or positions.
-
-    A `train` alone leaves the rows after its last one for `test`.
-    """
-    rows, chosen = np.arange(count), {}
-    for name, given_rows in given.items():
-        if isinstance(given_rows, (int, np.integer)) and not isinstance(given_rows, bool):
-            if not 0 <= given_rows <= count:
-                raise ValueError(f"Invalid partition size for '{name}': {given_rows}")
-            given_rows = slice(int(given_rows))
-        if not isinstance(given_rows, (slice, list, np.ndarray)):
-            raise ValueError(f"Invalid partition spec for '{name}': {given_rows}")
-        chosen[name] = rows[given_rows]
-        if chosen[name].ndim != 1:
-            raise ValueError(f"Expected a one-dimensional selector for partition '{name}'")
-    if "val" in chosen:
-        if not len(chosen.get("train", ())) or not len(chosen["val"]) or not targets:
-            raise ValueError("A declared validation partition requires nonempty training and validation rows with targets")
-    elif "train" in chosen and "test" not in chosen:
-        chosen["test"] = rows[int(chosen["train"].max(initial=-1)) + 1:]
-    if np.any(np.bincount(np.concatenate(list(chosen.values()))) > 1):
-        raise ValueError("A source row occurs more than once in the partition selectors. "
-                         "Use unique, disjoint rows for train and test, and for any declared validation partition.")
-    return chosen
+    rows, matrices = DatasetConfigs({key: value for key, value in config.items() if key not in unused}).rows_at(0)
+    identity = rows["identity"] if names is None else {"sample_id": "sample_ids"}
+    return {**rows, "groups": None if groups is None else "groups", "identity": identity}, matrices

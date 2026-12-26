@@ -5,7 +5,8 @@
 Start with [Contributing](CONTRIBUTING.md) and the [architecture](docs/source/developer/architecture.md).
 Preserve existing edits and work on a topic branch from the requested base.
 [run.py](nirs4all/api/run.py) receives the recipe and the dataset, and
-[core_run.py](nirs4all/api/core_run.py) writes them for Core. Core runs the folds, the
+[core_run.py](nirs4all/api/core_run.py) writes the recipe for Core. nirs4all-io reads the dataset and writes
+its record: a rule about rows, names, targets or groups belongs there. Core runs the folds, the
 search and the selection, and calls [the hosts](nirs4all/hosts) to fit the operators of
 Python libraries. A change of a fold, a score or a file belongs to its owner, and not
 to this repository.

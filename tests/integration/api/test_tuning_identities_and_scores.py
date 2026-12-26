@@ -43,13 +43,11 @@ class _IdentityRidge(RegressorMixin, BaseEstimator):
         return self.ridge_.predict(X)
 
 
-def _tune(model: Any, path: str, values: list[float], workspace: Path, data: Any, **winner: Any) -> Any:
+def _tune(model: Any, path: str, values: list[float], workspace: Path, data: Any) -> Any:
     tuning: dict[str, Any] = {
         "engine": "optuna", "sampler": "grid", "n_trials": len(values), "space": {path: values},
         "metric": "rmse", "direction": "minimize", "score_data": {"X": X[SCORE], "y": Y[SCORE]},
     }
-    if winner:
-        tuning["winner"] = {"X": X[HELD_OUT], **winner}
     return nirs4all.run(model, data, workspace_path=workspace, tuning=tuning, verbose=0)
 
 
@@ -78,11 +76,10 @@ def test_training_identities_do_not_reach_a_scikit_learn_model(model: Any, path:
     scores = [_rmse(Y[SCORE], estimator.predict(X[SCORE])) for estimator in fitted]
     expected = fitted[int(np.argmin(scores))].predict(X[HELD_OUT])
 
-    result = _tune([{"model": model}], path, values, tmp_path, (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None),
-                   y_true=Y[HELD_OUT], score=_rmse(Y[HELD_OUT], expected))
+    result = _tune([{"model": model}], path, values, tmp_path, (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None))
 
     assert _trial_scores(result) == pytest.approx(dict(zip(values, scores, strict=True)), rel=1e-9)
-    np.testing.assert_allclose(np.ravel(result.filter(partition="test", fold_id="final")[0]["y_pred"]), expected, rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[HELD_OUT]).y_pred), expected, rtol=1e-9)
 
 
 class _IdentityPredictor(_IdentityRidge):
@@ -147,26 +144,6 @@ def test_training_identities_reach_a_model_that_names_them(tmp_path: Path) -> No
     result = _tune([StandardScaler(), {"model": _IdentityRidge()}], "model.alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None))
     assert [trial["status"] for trial in result.searches[0]["trials"]] == ["scored"]
     assert _IdentityRidge.received and all(list(received) == SAMPLES for received in _IdentityRidge.received)
-
-
-def _held_out_predictions(alpha: float) -> np.ndarray:
-    return Ridge(alpha=alpha).fit(X[TRAIN], Y[TRAIN]).predict(X[HELD_OUT])
-
-
-def test_winner_score_is_the_metric_of_the_winner_predictions(tmp_path: Path) -> None:
-    computed = _rmse(Y[HELD_OUT], _held_out_predictions(0.5))
-    assert abs(computed - 0.3) > 0.05
-    with pytest.warns(UserWarning, match="`winner` gives the score 0.3"):
-        result = _tune([{"model": Ridge()}], "alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN]), y_true=Y[HELD_OUT], score=0.3)
-    [row] = result.filter(fold_id="final", partition="test")
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), _held_out_predictions(0.5), rtol=1e-9)
-    assert result.best_score == pytest.approx(computed, rel=1e-9)
-    assert row["scores"]["test"]["rmse"] == pytest.approx(computed, rel=1e-9)
-
-
-def test_a_winner_score_without_true_values_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="needs its features `X` and its target `y_true`"):
-        _tune([{"model": Ridge()}], "alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN]), score=0.3)
 
 
 def test_search_without_a_completed_trial_says_so(tmp_path: Path) -> None:

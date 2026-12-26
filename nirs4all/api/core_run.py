@@ -10,18 +10,15 @@ from __future__ import annotations
 import os
 import warnings
 from collections.abc import Collection, Mapping, Sequence
-from datetime import date
-from itertools import pairwise, product
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import n4m
 import numpy as np
-import pandas as pd
-from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines
+from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines, training_columns
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import DataProvider, MultimodalDataset, band_positions, is_row_number, metadata_cells, name_samples
+from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, is_row_number, name_samples, row_names, source_bands
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -29,8 +26,8 @@ from sklearn.pipeline import Pipeline
 
 from nirs4all.core.logging import get_logger
 from nirs4all.data import DatasetConfigs
-from nirs4all.data.dataset import SpectroDataset
-from nirs4all.data.inputs import read_dataset
+from nirs4all.data.dataset import Rows, SpectroDataset
+from nirs4all.data.inputs import rows_of
 from nirs4all.hosts import PythonHost
 
 logger = get_logger(__name__)
@@ -99,7 +96,7 @@ def run_on_core(
     if search is not None and search.rows is not None:
         records = [search.rows]
     else:
-        records = [item_of(one) for data in datasets for one in _each(data)]
+        records = [item for data in datasets for item in items_of(data)]
     records = [{**record, "charts": charts, **(search.checkpoint if search is not None else {})} for record in records]
     try:
         runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
@@ -108,8 +105,6 @@ def run_on_core(
             raise ValueError(f"{error}\n{words}") from error
         raise
     result = RunResult(runs)
-    if search is not None:
-        search.check(result.best_score)
     for warning in result.warnings:
         warnings.warn(warning, UserWarning, stacklevel=3)
     for notice in result.notices:
@@ -141,13 +136,6 @@ def _draw(run: NativePipeline, workspace: Path | None, visible: bool) -> None:
             keep_or_close_figures(figure, visible=visible, figure_refs=[])
         elif file is not None:
             picture.save(file)
-
-
-def _each(data: Any) -> list[Any]:
-    """The datasets of a configuration, which can name several."""
-    if isinstance(data, DatasetConfigs) and len(data.configs) > 1:
-        return [data.get_dataset_at(position) for position in range(len(data.configs))]
-    return [data]
 
 
 def read_recipe(pipeline: Any) -> Any:
@@ -230,7 +218,7 @@ def names_in(run: NativePipeline, data: SpectroDataset) -> dict[Any, str] | None
 
 def sample_names(data: SpectroDataset) -> tuple[dict[Any, str], bool]:
     """The name that a run gives to each sample id of `data`, and whether the user gave these names. The others are numbers of rows."""
-    names, _ = _named(data, _metadata(data.metadata(include_augmented=False)))
+    names = row_names(data.declared()[0])
     return dict(zip(data.index_column("sample"), names, strict=False)), not all(map(is_row_number, names))
 
 
@@ -259,72 +247,30 @@ def cells(x: Any) -> list[Any]:
     return list(x.tolist())
 
 
+def items_of(data: Any) -> list[dict[str, Any]]:
+    """Write the datasets that a user gives in one place for a run: a configuration can name several."""
+    if not isinstance(data, DatasetConfigs):
+        return [item_of(data)]
+    return [_item(data.rows_at(place), "_preloaded_dataset" in config) for place, (config, _) in enumerate(data.configs)]
+
+
 def item_of(data: Any) -> dict[str, Any]:
     """Write a dataset for a run: its record, and the folds and the aggregation that it declares."""
     if isinstance(data, MultimodalDataset):
         return {"dataset": _multimodal(data)}
-    data = materialized(data)
-    copied = data.copied_rows
-    rows = data.num_samples - len(copied)
-    partitions = data.index_column("partition")[:rows]
-    columns = _metadata(data.metadata(include_augmented=False))
-    ids, metadata = _named(data, columns)
-    options: dict[str, Any] = {"partitions": partitions, **_targets(data, rows)}
-    blocks = ["train" if part == "val" else part for part in partitions]  # A sample can have rows in both.
-    if (repetition := data.repetition) is not None:
-        options["origin_ids"] = [f"{row} without {repetition}" if name is None else str(name) for name, row in zip(_column(columns, repetition), ids, strict=True)]
-    elif (names := data.sample_name_column) is not None:
-        _warn_about_shared_names(names, columns[names], partitions)
-    if data.groups_column is not None:
-        options["groups"] = _labels(columns, data.groups_column, blocks)
-    if data.independent_unit_ids is not None:
-        options["independent_unit_ids"] = _labels(columns, data.independent_unit_ids, blocks, alone=ids)
-    # A transfer method names the rows of another partition with `target_partition`. No fold and no score has them.
-    apart = sorted(set(partitions) - {"train", "val", "test", "predict"})
-    kept = np.flatnonzero(~np.isin(partitions, apart))
-    if apart:
-        ids = [ids[row] for row in kept]
-        metadata, options = _at(metadata, kept), _at(options, kept)
-        copied = np.searchsorted(kept, copied)
-    if len(copied):
-        ids = _add_copies(copied, ids, metadata, options)
-    if data.independent_unit_ids is not None:
-        options["repetition_ids"] = ids
-    described = source_bands(data)
-    kept = np.concatenate([kept, np.arange(rows, data.num_samples)])
-    spectra = data.x(concat_source=False)
-    spectra = [block[kept] if apart else block for block in (spectra if isinstance(spectra, list) else [spectra])]
-    sources = dict(zip((bands["name"] for bands in described), spectra, strict=True))
-    built = io_dataset(sources, sample_ids=ids, name=data.name, metadata=metadata or None, representations=dict.fromkeys(sources, "tabular_numeric"), **bands_of(described), **options)
-    item: dict[str, Any] = {"dataset": dict(built.to_dict())}
-    for source in item["dataset"]["dataset"]["sources"]:  # A matrix goes to Core as it is, and not as text.
-        source["array"]["values"] = sources[source["name"]]
-    if apart:
-        item["operands"] = {"domains": {part: {"mode": "partition", "rows": _rows_apart(data, part)} for part in apart}}
-    if repetition is not None:
-        item["repetition"] = repetition
-    if data.aggregate:
-        item["aggregate"] = _aggregate(data)
-    if folds := [fold for fold in data.folds if len(fold[1])]:
-        names = dict(zip(np.asarray(data.index_column("sample"))[kept].tolist(), ids, strict=True))
-        if unknown := next(((number, lost) for number, fold in enumerate(folds) if (lost := {row for part in fold for row in part} - names.keys())), None):
-            raise ValueError(f"The fold {unknown[0]} attached to the dataset has {len(unknown[1])} rows that the dataset does not have, as {next(iter(unknown[1]))}: `set_folds` takes the sample numbers of the dataset.")
-        item["folds"] = [
-            {"fold_id": f"fold{number}", "train_sample_ids": [names[row] for row in train], "validation_sample_ids": [names[row] for row in validation]}
-            for number, (train, validation) in enumerate(folds)
-        ]
+    if isinstance(data, DatasetConfigs):
+        return items_of(data)[0]
+    if not isinstance(data, (SpectroDataset, str, Path, Mapping, tuple, np.ndarray)):
+        raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
+    return _item(rows_of(data), isinstance(data, SpectroDataset))
+
+
+def _item(rows: Rows, targets_read: bool) -> dict[str, Any]:
+    declared, matrices = rows
+    if (declared.get("aggregate") or {}).get("column") == "y":
+        raise UnsupportedRecipe("Core joins the predictions of a sample by a metadata column, and not by the target: give the name of the column.")
+    item: dict[str, Any] = dataset_item(declared, matrices, targets_read=targets_read)
     return item
-
-
-def _at(columns: dict[str, Any], rows: np.ndarray) -> dict[str, Any]:
-    """These rows of the columns of a record. The names of the targets and the task are no columns."""
-    return {name: column[rows] if isinstance(column, np.ndarray) else [column[row] for row in rows] if isinstance(column, list) and name != "target_names" else column
-            for name, column in columns.items()}
-
-
-def _rows_apart(data: SpectroDataset, part: str) -> dict[str, list[float]]:
-    x = np.asarray(data.x({"partition": part}, layout="2d", include_augmented=False), dtype=float)
-    return {f"{part}:{row}": cells for row, cells in enumerate(x.tolist())}
 
 
 def _named_columns(steps: list[Any], datasets: Sequence[Any]) -> list[Any]:
@@ -378,165 +324,24 @@ def _words(datasets: Sequence[Any]) -> str:
 
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
-
     for name, source in data.sources.items():
         if isinstance(source, RaggedSeriesSource):
             raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths. "
                                     "Give their summary as the source: `TensorSource(RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).fit_transform(source.values), "
                                     "source.sample_ids, representation_id=\"tabular_numeric\")`. It summarizes each series alone, so no fold learns from another.")
     record = dict(io_dataset(data).to_dict())
-    if record["dataset"]["task_type"] == "classification" and data.y is not None and data.y.dtype.kind == "f":
-        record["dataset"]["y"] = _array(target_values(data.y, True)["y"].reshape(data.y.shape))
+    inner = record["dataset"]
+    if inner["y"] is not None:
+        inner["y"] = class_labels({key: inner.get(key) for key in ("task_type", "y", "target_mask")})
     return record
 
 
-def _array(values: Any) -> dict[str, Any]:
-    """Whole numbers or texts as an array of the record."""
-    array = np.asarray(values)
-    return {"dtype": "int64" if array.dtype.kind in "iu" else array.dtype.str, "shape": list(array.shape), "values": array.tolist()}
-
-
-def materialized(data: Any) -> SpectroDataset:
-    """Read a dataset of the user."""
-    if not isinstance(data, (SpectroDataset, str, Path, Mapping, tuple, np.ndarray, DatasetConfigs)):
-        raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
-    return read_dataset(data)
-
-
-def _aggregate(data: SpectroDataset) -> dict[str, Any]:
-    if data.aggregate == "y":
-        raise UnsupportedRecipe("Core joins the predictions of a sample by a metadata column, and not by the target: give the name of the column.")
-    method = data.aggregate_method or ("vote" if data.is_classification else "mean")
-    return {"column": data.aggregate, "method": method, "exclude_outliers": bool(data.aggregate_exclude_outliers)}
-
-
-def source_bands(data: SpectroDataset) -> list[dict[str, Any]]:
-    """The sources of a dataset without their values: the positions of their columns in a declared unit, or their names."""
-    described, count = [], data.n_sources
-    names = ["spectra"] if count == 1 else data.source_ids if len(data.source_ids) == count else [f"source_{number}" for number in range(count)]
-    for number, name in enumerate(names):
-        headers, unit = data.headers(number), data.header_unit(number)
-        positions = band_positions(headers or []) if unit in ("nm", "cm-1") else None
-        named = headers if positions is None and headers and all(headers) and len(set(headers)) == len(headers) else None
-        described.append({
-            "name": name, "axes": ["sample", "feature"], "shape": [None, int(np.atleast_1d(data.num_features)[number])], "feature_names": named,
-            "axis_units": {"feature": unit} if positions else {}, "axis_coordinates": {"feature": positions} if positions else {},
-        })
-    return described
-
-
-def bands_of(described: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The options that give the bands of these sources to a dataset of IO."""
-    return {key: {source["name"]: source[key] for source in described if source[key]} for key in ("feature_names", "axis_units", "axis_coordinates")}
-
-
-def take_columns(source: Mapping[str, Any], columns: np.ndarray) -> dict[str, Any]:
-    """The bands of a source that keeps these columns."""
-    names, positions = source["feature_names"], source["axis_coordinates"].get("feature")
-    return {
-        **source, "shape": [None, len(columns)], "feature_names": names and [names[column] for column in columns],
-        "axis_coordinates": {"feature": [positions[column] for column in columns]} if positions else source["axis_coordinates"],
-    }
-
-
-def _add_copies(copied: np.ndarray, ids: list[str], metadata: dict[str, list[Any]], options: dict[str, Any]) -> list[str]:
-    """The names of the rows with those of the copies after them. A copy has the target, the metadata and the group of its row."""
-    columns: dict[str, Any]
-    for columns in (metadata, options):
-        for name, column in columns.items():
-            if isinstance(column, np.ndarray):
-                columns[name] = np.concatenate([column, column[copied]])
-            elif isinstance(column, list) and name != "target_names":
-                columns[name] = column + [column[row] for row in copied]
-    options["copy_of"] = [None] * len(ids) + [ids[row] for row in copied]
-    made = [f"{ids[row]}:copy{number}" for number, row in enumerate(copied)]
-    if both := set(made) & set(ids):
-        raise ValueError(f"The sample name {min(both)!r} is the one that a copy of a row gets: write another one.")
-    return ids + made
-
-
-def _targets(data: SpectroDataset, rows: int) -> dict[str, Any]:
-    """The targets, and the task that the user declared: without one, the models of the recipe decide. The last rows can have no target."""
-    classes = data.is_classification if data.task_type_declared else None
-    task = {} if classes is None else {"task_type": "classification" if classes else "regression"}
-    y = data.y({"y": "numeric" if classes is False else "raw"}, include_augmented=False)
-    if not len(y):
-        return task
-    if len(y) < rows:
-        y = np.concatenate([y.astype(object), np.full((rows - len(y), y.shape[1]), None)])
-    return task | target_values(y, classes)
-
-
-def target_values(y: np.ndarray, classification: bool | None) -> dict[str, Any]:
-    """The targets as numbers or text, with the mask of the measured ones. Declared class labels are whole numbers or text, and None declares nothing."""
-    y = y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y
-    if y.dtype.kind == "M" or y.dtype == object and any(isinstance(cell, date) for cell in y.flat):  # Classes that are dates have a text.
-        y = np.array(metadata_cells(list(y.flat)), dtype=object).reshape(y.shape)
-    missing = pd.isna(y)
-    if missing.any():
-        y = np.where(missing, y[~missing][0] if not missing.all() else 0, y)
-    y = np.asarray(y.tolist())
-    names = {"target_names": ["y"] if y.ndim == 1 else [f"y{column}" for column in range(y.shape[1])]}
-    mask = {"target_mask": ~missing} if missing.any() else {}
-    numbers = y.dtype.kind in "biuf"
-    whole = y.dtype.kind in "iu" or classification and numbers and bool((y == np.round(y)).all())
-    if classification is not False and whole and y.size and np.abs(y.astype(float)).max() > 2**53:
-        raise ValueError("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text, and measured values as float.")
-    if classification is False or classification is None and numbers:
-        return {"y": y.astype(float), **names, **mask}
-    return {"y": y.astype(int) if whole else np.asarray(y.tolist(), dtype=str), **names, **mask}
-
-
-def _column(columns: dict[str, list[Any]], name: str) -> list[Any]:
-    if name not in columns:
-        raise ValueError(f"The dataset has no metadata column `{name}`. Its columns: {', '.join(columns) or 'none'}.")
-    return columns[name]
-
-
-def _unknown(name: str, partition: str) -> str:
-    """The group of the rows of a partition that have no label."""
-    return f"{partition} rows without {name}"
-
-
-def _warn_about_shared_names(column: str, names: list[Any], partitions: list[str]) -> None:
-    """Each row is a sample of its own when no partition has a name twice, and the same name can still be in two of them."""
-    parts = {side: {name for name, part in zip(names, partitions, strict=True) if name is not None and (part == "train") == side} for side in (True, False)}
-    if shared := parts[True] & parts[False]:
-        warnings.warn(
-            f"{len(shared)} name(s) of {column!r} are in the training data and in the test or validation data. If they are the same samples, "
-            "the scores are too good. If the numbers restart in each file, the scores are right.",
-            UserWarning, stacklevel=3,
-        )
-
-
-def _labels(columns: dict[str, list[Any]], name: str, partitions: list[str], alone: Sequence[str] | None = None) -> list[str]:
-    """The sample or the group of each row. The rows of a partition without a label are one group, or the samples that `alone` names, and a warning says so."""
-    cells = list(zip(_column(columns, name), partitions, strict=True))
-    training = [value is None for value, part in cells if part == "train"]
-    if any(training):
-        warnings.warn(
-            f"{sum(training)} of {len(training)} training rows have no label in {name!r}, so their sample or group is unknown. The folds keep them "
-            "together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows.",
-            UserWarning, stacklevel=3,
-        )
-    if alone is not None:
-        return [f"{row} without {name}" if value is None else str(value) for (value, _), row in zip(cells, alone, strict=True)]
-    return [_unknown(name, part) if value is None else str(value) for value, part in cells]
-
-
-def read_cells(cells: Any) -> list[Any]:
-    """The cells of a metadata column, or class names: a number, a truth value, a text or None. NumPy writes a missing text as "nan"."""
-    return [None if cell in ("nan", "NaN") else cell for cell in metadata_cells(cells)]
-
-
-def _metadata(table: pd.DataFrame) -> dict[str, list[Any]]:
-    """The metadata columns of a record."""
-    return {str(name): read_cells(cells.tolist()) for name, cells in table.items()}
-
-
-def _named(data: SpectroDataset, columns: dict[str, list[Any]]) -> tuple[list[str], dict[str, list[Any]]]:
-    """The names of the rows without the copies, and the metadata columns of the record. IO gives both, unless the user gave sample ids."""
-    own = data.index_column("sample")[: data.num_samples - len(data.copied_rows)]
-    identity = [data.identity_columns.get("observation_id"), data.identity_columns.get("sample_id"), "sample_id"]
-    names, metadata = name_samples(columns, [name for name in identity if name], len(own))
-    return names if own == list(range(len(own))) else [str(name) for name in own], metadata
+def bands_in(rows: Rows, run: NativePipeline) -> Rows:
+    """These rows with the columns that hold the bands of a run of Core, in its order."""
+    declared, matrices = rows
+    kept = training_columns(source_bands(declared), run)
+    sources = [
+        {**source, "shape": [source["shape"][0], len(columns)], "headers": source["headers"] and [source["headers"][column] for column in columns]}
+        for source, columns in zip(declared["sources"], kept, strict=True)
+    ]
+    return {**declared, "sources": sources}, [matrix[:, columns] for matrix, columns in zip(matrices, kept, strict=True)]
