@@ -577,7 +577,7 @@ fn the_guards_of_the_other_routes_hold() {
         json!({}),
         "parmas",
     );
-    // Beside the model instead of in `params`, the named target would be lost.
+    // Beside the model, as in `params`, the named target must exist.
     refused(
         json!([{"model": {"class": RIDGE}, "fit_inputs": {"y": {"target": "response"}}}]),
         &data(),
