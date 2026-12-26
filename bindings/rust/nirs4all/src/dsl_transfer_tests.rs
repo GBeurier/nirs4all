@@ -46,7 +46,7 @@ fn the_steps_that_align_the_instruments_take_the_place_of_the_search() {
         return;
     }
     let data = two_instruments();
-    let record = run(listed(json!({})), &data).unwrap();
+    let record = run(listed(json!({"top_k": 1})), &data).unwrap();
     let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
     let written = run(json!([{"class": SNV}, ridge]), &data).unwrap();
     assert_eq!(oof(&record), oof(&written));
@@ -103,6 +103,8 @@ fn the_folds_choose_between_the_best_chains_or_the_model_reads_them_together() {
     let data = two_instruments();
     let several = run(listed(json!({"top_k": 2})), &data).unwrap();
     assert_eq!(oof(&several).len(), 2);
+    let default = run(listed(json!({})), &data).unwrap();
+    assert_eq!(oof(&default).len(), 3);
     let merged = run(listed(json!({"top_k": 2, "merge": true})), &data).unwrap();
     let chosen = choice(&merged)["chosen"].clone();
     let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});

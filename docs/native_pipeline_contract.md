@@ -333,7 +333,7 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
 ### Steps for the spectra of another instrument
 
 The training rows come from one instrument and the test rows from another one.
-`auto_transfer_preproc` compares candidate steps, and the best one takes its place:
+`auto_transfer_preproc` compares candidate steps, and the best ones take its place:
 
 ```yaml
 pipeline:
@@ -341,7 +341,7 @@ pipeline:
       preprocessing_spec:
         - {class: "n4m:preprocessing.scatter.snv"}
         - [{class: "n4m:preprocessing.scatter.msc"}, {class: "n4m:preprocessing.scaling.standard_scale"}]
-      top_k: 1
+      top_k: 3
   - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 5}}}
 ```
 
@@ -349,7 +349,7 @@ pipeline:
 | --- | --- | --- |
 | `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator |
 | `depth`, `keep` | 1, 5 | `depth: 2` also compares chains of two of the `keep` best candidates |
-| `top_k` | 1 | The number of chains that go to the recipe. With 2 or more, its folds compare them |
+| `top_k` | 3 | The number of chains that go to the recipe, whose folds compare them. The folds see the errors of the model, and the measures of the spectra do not. With 1, the best chain runs alone |
 | `merge` | `false` | Give these `top_k` chains side by side to one model, in place of comparing them |
 | `n_components` | 10 | The principal components of the measures |
 | `weights` | `centroid` 0.4, `covariance` 0.3, `spread` 0.2, `evr` 0.1 | The part of each measure in the rank |

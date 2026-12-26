@@ -59,7 +59,8 @@
   gets exact values for each column, and another one gets sampled values for groups of columns.
 - A recipe accepts `auto_transfer_preproc`: it compares steps by how close they bring the
   spectra of the test rows, from another instrument, to those of the training rows, and the
-  best one takes its place. The choice is made once and reads no target. The command
+  folds of the recipe compare the three best (`top_k`). The ranking is made once and reads no
+  target. The command
   `transfer-choice` makes the same comparison without a run.
 - The models of a recipe decide its task when the dataset declares none: a regressor learns
   whole numbers as measured values and a classifier learns them as classes. A declared
