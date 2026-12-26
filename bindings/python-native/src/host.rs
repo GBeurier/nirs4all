@@ -81,6 +81,18 @@ pub(crate) fn run_with<T: Send>(
     hosts: Vec<Bound<'_, PyAny>>,
     workflow: impl FnOnce() -> Result<T, RunError> + Send,
 ) -> PyResult<T> {
+    attempt(py, hosts, workflow)?.map_err(|error| match error.unsupported {
+        true => UnsupportedRecipe::new_err(error.message),
+        false => pyo3::exceptions::PyValueError::new_err(error.message),
+    })
+}
+
+/// As `run_with`, with the failure for the caller.
+pub(crate) fn attempt<T: Send, E: Send>(
+    py: Python<'_>,
+    hosts: Vec<Bound<'_, PyAny>>,
+    workflow: impl FnOnce() -> Result<T, E> + Send,
+) -> PyResult<Result<T, E>> {
     let hosts = hosts
         .into_iter()
         .map(|object| {
@@ -90,9 +102,5 @@ pub(crate) fn run_with<T: Send>(
             }) as Arc<dyn Host>)
         })
         .collect::<PyResult<Vec<_>>>()?;
-    py.detach(|| with_hosts(hosts, workflow))
-        .map_err(|error| match error.unsupported {
-            true => UnsupportedRecipe::new_err(error.message),
-            false => pyo3::exceptions::PyValueError::new_err(error.message),
-        })
+    Ok(py.detach(|| with_hosts(hosts, workflow)))
 }

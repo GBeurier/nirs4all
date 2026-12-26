@@ -13,13 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dag_ml_core::runtime::NumericMatrix;
-use dag_ml_core::{NodeKind, SampleId, SplitFoldIndices};
+use dag_ml_core::{DagMlError, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 
-/// Kind of the artifacts that hold the bytes of a host model. `plugin` names its operator.
+/// Kind of the artifacts that hold the bytes of a host model. `plugin` names its operator, and
+/// `plugin_version` the library that wrote it.
 pub const HOST_ESTIMATOR_ARTIFACT_KIND: &str = "host_estimator";
 /// `kind` of a host operator beside the methods of Methods.
 pub(crate) const HOST_METHOD_KIND: &str = "host";
@@ -54,6 +55,15 @@ pub enum HostAction {
     Load,
     /// Core does not use this handle any more.
     Release,
+    /// Start an optimiser of the host: answers its `handle`. `params` holds the search.
+    OpenStudy,
+    /// Answers `result`: the structure and the parameters of a trial, or nothing when the
+    /// study is complete.
+    AskTrial,
+    /// The score of one fold of a trial. Answers `result`: true stops the trial.
+    ReportTrial,
+    /// How a trial ended, with its score.
+    TellTrial,
 }
 
 /// Where a call comes from.
@@ -113,6 +123,8 @@ pub struct HostAnswer {
     pub handle: Option<u64>,
     pub classes: Option<Vec<i64>>,
     pub folds: Vec<SplitFoldIndices>,
+    /// The answer of an optimiser.
+    pub result: Option<Value>,
     /// What received `task.seed`: parameters, or a global generator of the library.
     pub seeded: Vec<String>,
     /// Rows and columns of the block, when it holds numbers.
@@ -165,6 +177,8 @@ pub struct HostOperator {
     /// Every parameter. The type `any` leaves the value to the host.
     #[serde(default)]
     pub params: Vec<NativeParam>,
+    /// Name and version of the library of the operator, as in `scikit-learn 1.7.2`.
+    pub library: Option<String>,
 }
 
 #[derive(Debug)]
@@ -345,8 +359,50 @@ pub(crate) fn host_method(
             params: described.params,
             kind: Some(HOST_METHOD_KIND.into()),
             inputs: described.inputs,
+            library: described.library,
         }
     }))
+}
+
+/// Before a prediction: refuse a fitted state whose operator this session does not have, and
+/// warn of a library that has another major version than the one that wrote the state.
+pub(crate) fn admit_host_states<'a>(
+    records: impl IntoIterator<Item = &'a RefitArtifactRecord>,
+) -> dag_ml_core::Result<BTreeSet<String>> {
+    let session = host_session();
+    let mut warnings = BTreeSet::new();
+    for record in records {
+        let artifact = &record.artifact;
+        if artifact.kind != HOST_ESTIMATOR_ARTIFACT_KIND {
+            continue;
+        }
+        let id = artifact.plugin.as_deref().unwrap_or_default();
+        let language = language(id).unwrap_or_default();
+        let written = artifact.plugin_version.as_deref();
+        let method = session.as_ref().map(|session| host_method(session, id));
+        let method = method.transpose().map_err(DagMlError::RuntimeValidation)?;
+        let Some(method) = method.flatten() else {
+            let library = written.map(|library| format!(" of {library}"));
+            return Err(DagMlError::RuntimeValidation(format!(
+                "`{id}`{} at step `{}` needs a `{language}` host that has it: predict and retrain from {language}, with this library installed. The scores, the recipe and the inventory need no host",
+                library.unwrap_or_default(),
+                record.node_id,
+            )));
+        };
+        let major = |library: &str| {
+            let (name, version) = library.rsplit_once(' ')?;
+            let major = version.split('.').next()?;
+            Some((name.to_owned(), major.to_owned()))
+        };
+        if let Some((written, now)) = written.zip(method.library.as_deref()) {
+            if major(written) != major(now) {
+                warnings.insert(format!(
+                    "`{id}` was fitted with {written} and runs here with {now}: another major version can give other predictions. Compare them on known rows, or retrain"
+                ));
+            }
+        }
+    }
+    Ok(warnings)
 }
 
 /// Write the language before each reference of a recipe (`sklearn.svm.SVR` becomes

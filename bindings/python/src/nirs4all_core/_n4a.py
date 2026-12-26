@@ -35,6 +35,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, BinaryIO, Protocol
 
 from ._archive import NativeArchiveUnavailableError
+from ._native_pipeline import _hosts
 
 _VIEW_KEYS = frozenset({"manifest", "receipt", "training"})
 _PREDICTION_KEYS = frozenset({"replay", "receipt", "sample_ids", "class_labels"})
@@ -129,12 +130,22 @@ def retrain_n4a_native(
     container_id: str,
     embed_training_record: bool = True,
     memory_budget_bytes: int | None = None,
+    host: Any = None,
+    mode: str = "full",
+    new_model: Any = None,
 ) -> dict[str, Any]:
     """Fit a stored model on new data and return ``{"archive_bytes", "view"}``.
 
     Core reads the recipe and source id from the validated archive, so neither
     is an argument. ``record`` is the exact IO record bytes. The result is a new
-    archive from one fit; ``archive_bytes`` stays unchanged.
+    archive from one fit; ``archive_bytes`` stays unchanged. ``host`` runs the
+    operators that Methods does not have: see ``run_pipeline``.
+
+    ``mode="transfer"`` keeps the fitted transformers and selectors of the
+    selected pipeline, and its steps on the target. The filters and augmenters
+    learn from the new rows, and the model, or ``new_model``, is fitted once on
+    all of them, without folds and scores. ``new_model`` is a step in the
+    language of the stored recipe, such as ``{"model": ...}``.
 
     ``archive_bytes`` accepts bytes or a real open Core ``N4aFile``. File reads
     verify the materialized bytes and reuse validated metadata; the handle stays
@@ -142,6 +153,9 @@ def retrain_n4a_native(
     for the whole call. Closed or changed files raise ``ValueError``; other
     archive argument types raise ``TypeError``.
     """
+    hosts = _hosts(host)
+    if new_model is not None:
+        new_model = json.dumps(hosts[0].recipe(new_model) if hosts else new_model)
     archive, view = _native("retrain_n4a_native_with_view")(
         archive_bytes,
         record=record,
@@ -151,6 +165,9 @@ def retrain_n4a_native(
         container_id=container_id,
         embed_training_record=embed_training_record,
         memory_budget_bytes=_budget(memory_budget_bytes),
+        hosts=hosts,
+        mode=mode,
+        new_model=new_model,
     )
     if not isinstance(archive, bytes):
         raise RuntimeError("native n4a retraining returned non-bytes archive content")
@@ -191,8 +208,12 @@ def predict_n4a_native(
     methods_library_sha256: str,
     require_training_schema: bool = True,
     memory_budget_bytes: int | None = None,
+    host: Any = None,
 ) -> dict[str, Any]:
     """Replay an n4a entrypoint: ``{"replay", "receipt", "sample_ids", "class_labels"}``.
+
+    ``host`` loads and runs the fitted objects of its language, and loading a Python
+    object runs code: open no file from a source that you do not trust. ``replay["warnings"]`` names a library with another major version.
 
     ``sample_ids`` lists the selected partition's sample IDs in the IO record's
     physical order. The signed ``replay`` keeps the owner's own order and is
@@ -222,6 +243,7 @@ def predict_n4a_native(
         methods_library_sha256=methods_library_sha256,
         require_training_schema=require_training_schema,
         memory_budget_bytes=_budget(memory_budget_bytes),
+        hosts=_hosts(host),
     )
     prediction = _decode(result, "prediction", _PREDICTION_KEYS)
     sample_ids = prediction["sample_ids"]

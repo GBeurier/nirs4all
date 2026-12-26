@@ -70,6 +70,7 @@ fn options(
             | "pipeline-export"
             | "pipeline-load"
             | "pipeline-save"
+            | "pipeline-archive"
             | "results-read"
             | "pipeline-predict"
             | "workflow-run"
@@ -148,7 +149,8 @@ fn options(
         "workspace" => &["workspace", "input", "output", "methods-library"],
         "chart" => &["input", "output", "format", "methods-library"],
         "experiment-open" => &["input", "output"],
-        "pipeline-save" => &["input", "destination", "output"],
+        "pipeline-save" | "pipeline-archive" => &["input", "destination", "output"],
+        "pipeline-load" => &["input", "archive", "output"],
         "results-read" => &["input", "output"],
         "experiment-save" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
@@ -214,7 +216,7 @@ fn options(
             &["input", "output", "definition-yaml"]
         }
         "portable-pipeline-run" => &["input", "output", "methods-library", "definition-yaml"],
-        "pipeline-run" | "pipeline-load" | "pipeline-predict" | "pipeline-retrain" => {
+        "pipeline-run" | "pipeline-predict" | "pipeline-retrain" => {
             &["input", "output", "source-id", "methods-library", "run-id"]
         }
         "workflow-run" => &[
@@ -1078,6 +1080,14 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         let rows = crate::results_read::read_results(&input["results"], &input["request"])?;
         return emit_json(values, &json!({"rows": rows}));
     }
+    if let ("pipeline-load", Some(path)) = (command, values.get("archive")) {
+        if values.contains_key("input") {
+            return Err("pipeline-load reads --input or --archive, not both".into());
+        }
+        let budget = N4aMemoryBudget::host_allocator();
+        let archive = crate::n4a_file::open_n4a_file(Path::new(path), budget)?;
+        return emit_json(values, &crate::n4a_owner_native::recipe_record(&archive)?);
+    }
     if command.starts_with("pipeline-") || command.starts_with("native-multimodal-") {
         let record: Value =
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
@@ -1170,6 +1180,13 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 let destination = Path::new(required(values, "destination")?);
                 let saved = crate::results::save_run(&record, destination)?;
                 json!({"path": saved.path, "run_id": saved.run_id})
+            }
+            "pipeline-archive" => {
+                let budget = N4aMemoryBudget::host_allocator();
+                let archive = crate::n4a_owner_native::recipe_archive(&record, budget)?;
+                let path = Path::new(required(values, "destination")?);
+                crate::results::publish_archive(&archive, path)?;
+                json!({"path": path, "archive_sha256": archive.receipt().container_sha256})
             }
             "pipeline-load" => {
                 crate::pipeline_workflow::validate_pipeline(&record)?;

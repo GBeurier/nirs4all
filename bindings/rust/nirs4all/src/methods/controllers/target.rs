@@ -65,12 +65,13 @@ impl NodeMethod {
 pub(super) struct FittedTarget(Vec<Fitted>);
 
 impl FittedTarget {
-    /// Fit the operators on the observed targets. The rows hold the targets that the
-    /// model learns.
+    /// Fit the operators on the observed targets, or load those of a transfer. The rows
+    /// hold the targets that the model learns.
     pub(super) fn fit(
         context: &Context,
         steps: &TargetSteps,
         rows: &NumericView,
+        kept: &[Vec<u8>],
     ) -> Result<(Option<NumericView>, Self)> {
         let mut fitted = Self(Vec::new());
         let Some(y) = rows.y.as_ref().filter(|_| !steps.is_empty()) else {
@@ -85,8 +86,11 @@ impl FittedTarget {
             }
             None => y.clone(),
         };
-        for step in steps {
-            let estimator = step.fit_target(context, &observed)?;
+        for (at, step) in steps.iter().enumerate() {
+            let estimator = match kept.get(at) {
+                Some(state) => step.import(context, state)?,
+                None => step.fit_target(context, &observed)?,
+            };
             for values in [&mut observed, &mut learned] {
                 *values = estimator.transform(context, values, &[])?;
             }

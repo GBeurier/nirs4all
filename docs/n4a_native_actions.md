@@ -225,7 +225,8 @@ or feature is added; a manifest `retrain` operation still refuses. Native policy
 applies unchanged, so `native_target_index`, raw PLS/Ridge and classification
 recipes retrain natively. Python exposes `retrain_n4a_native(archive_bytes, *,
 record, methods_library_path, methods_library_sha256, run_id, container_id,
-embed_training_record=True)`, which returns `{"archive_bytes", "view"}`.
+embed_training_record=True, host=None, mode="full", new_model=None)`, which returns
+`{"archive_bytes", "view"}`.
 
 **Transfer.** `NativeRetrainRequest.mode` is `RetrainMode::Full` or
 `RetrainMode::Transfer { new_model }`. The other hosts write it `mode: full|transfer`
@@ -240,6 +241,11 @@ training rows of the new record:
 - `new_model` is one regressor or classifier step with fixed parameters,
   `{"method_id", "role", "params"}`. It replaces the model of the stored recipe. A `full`
   retrain refuses it.
+- For a recipe in the DAG-ML DSL, `new_model` is a step `{"model": ...}`, also of a host. The
+  transfer takes the pipeline of the winner, and keeps its steps on the target too. The
+  parameters of the model must be fixed: a recipe with `finetune_params` or `tuning` needs
+  `new_model`, or mode `full`. A recipe with several models, such as a stack, needs mode
+  `full`: its last model learns from out-of-fold predictions.
 - The new rows need the bands of the first training. Other bands are refused with
   "the new data does not match the fitted estimator". The type `float32` or `float64`
   may differ.

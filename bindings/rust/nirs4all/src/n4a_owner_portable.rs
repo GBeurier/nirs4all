@@ -17,9 +17,9 @@ use crate::methods_contracts::{NativeLinearPipelineFacts, NativePipelineRecipe};
 use dag_ml_core::artifact_facets::*;
 use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ControllerManifest,
-    ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NodeId, NumericMatrix,
-    NumericView, Phase, PortablePredictorPackage, PredictCohortConstructionRequest,
-    PredictCohortRole, SampleId, SampleRelationSet, TrainingOutcome, TrainingReplayRequest,
+    ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NumericMatrix, NumericView,
+    Phase, PortablePredictorPackage, PredictCohortConstructionRequest, PredictCohortRole,
+    RefitArtifactRecord, SampleId, SampleRelationSet, TrainingOutcome, TrainingReplayRequest,
     TrainingRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
 use nirs4all_io_core::{canonical_json::parse_json_value, public_dataset as io};
@@ -39,6 +39,9 @@ pub mod io_package_provider;
 use io_package_provider::{
     convert_relations, validate_disjoint_calibration_relations, DatasetPackageMethodsProvider,
 };
+#[path = "stored_recipe.rs"]
+mod stored_recipe;
+pub(crate) use stored_recipe::{StoredRecipe, RECIPE_MEMBER};
 
 const TRAINING_RELATIONS_METADATA: &str = "native_pipeline_training_relations";
 /// Outputs of a model whose response columns are not what it predicts.
@@ -332,7 +335,8 @@ pub(crate) struct Prepared {
     pub(crate) binding_id: String,
     pub(crate) package: DatasetPackage,
     pub(crate) relations: SampleRelationSet,
-    pub(crate) cohort_key: String,
+    /// One key for each step that reads the source.
+    pub(crate) cohort_keys: Vec<String>,
     pub(crate) cohort: NumericView,
     pub(crate) receipt: NativeActionReceipt,
     pub(crate) sample_ids: Vec<String>,
@@ -431,15 +435,11 @@ fn declared_evidence_ids<'a>(graph: &'a ArtifactFacetGraph, root_id: &str) -> BT
 fn validate_closed_native_profile(
     package: &dag_ml_core::PortablePredictorPackage,
     outcome: &dag_ml_core::TrainingOutcome,
-    recipe_value: &Value,
+    recipe: &StoredRecipe,
     source_id: &str,
 ) -> ActionResult<()> {
-    validate_pipeline(&json!({
-        "schema":"nirs4all.native-pipeline.v1", "schema_version":1,
-        "config":{"source_id":source_id,"pipeline":recipe_value},
-        "training_outcome":outcome,"package":package,
-    }))
-    .map_err(|detail| mismatch(format!("canonical recipe contract: {detail}")))?;
+    validate_pipeline(&recipe.record(package, outcome, source_id))
+        .map_err(|detail| mismatch(format!("canonical recipe contract: {detail}")))?;
     if package
         .artifact_bindings
         .iter()
@@ -447,7 +447,11 @@ fn validate_closed_native_profile(
     {
         return Err(FacetRefusal::MissingTrust.into());
     }
-    // Controller family checks are static and precede MethodsRuntime loading.
+    // The replay names the controllers of a DSL recipe. Controller family checks are static
+    // and precede MethodsRuntime loading.
+    if matches!(recipe, StoredRecipe::Dsl(_)) {
+        return Ok(());
+    }
     let native = crate::methods_contracts::methods_native_controller_ids();
     if package
         .effective_plan
@@ -517,7 +521,7 @@ pub fn read_n4a_training_view<C: N4aMemberBytes>(container: &C) -> ActionResult<
 pub(crate) struct StoredTraining {
     pub(crate) fit: StoredFit,
     pub(crate) source_id: String,
-    pub(crate) recipe: NativePipelineRecipe,
+    pub(crate) recipe: StoredRecipe,
 }
 
 /// A saved model fitted again without folds. A transfer names its model and keeps the
@@ -525,7 +529,7 @@ pub(crate) struct StoredTraining {
 #[derive(Default)]
 pub(crate) struct UnscoredRetrain {
     pub(crate) transfer_of: Option<String>,
-    pub(crate) kept: BTreeMap<NodeId, Vec<u8>>,
+    pub(crate) kept: crate::methods::KeptStates,
 }
 
 impl StoredTraining {
@@ -566,15 +570,13 @@ impl StoredTraining {
 
     /// Every fitted step before the model.
     pub(crate) fn transfer(&self) -> UnscoredRetrain {
-        let fingerprint = match &self.fit {
-            StoredFit::Scored(outcome) => &outcome.outcome_fingerprint,
-            StoredFit::Unscored(package) => &package.package_fingerprint,
-        };
         let steps = self.fit.states().into_iter();
-        let steps = steps.filter(|(node, _)| node.as_str().starts_with("transform:"));
+        let steps = steps.filter(|(record, _)| record.node_id.as_str().starts_with("transform:"));
         UnscoredRetrain {
-            transfer_of: Some(fingerprint.clone()),
-            kept: steps.map(|(n, state)| (n.clone(), state.clone())).collect(),
+            transfer_of: Some(self.fit.fingerprint().to_owned()),
+            kept: steps
+                .map(|(record, state)| (record.node_id.clone(), vec![state.clone()]))
+                .collect(),
         }
     }
 }
@@ -594,7 +596,7 @@ impl StoredFit {
     }
 
     /// The state of every fitted step.
-    pub(crate) fn states(&self) -> Vec<(&NodeId, &Vec<u8>)> {
+    pub(crate) fn states(&self) -> Vec<(&RefitArtifactRecord, &Vec<u8>)> {
         let (records, states): (Vec<_>, _) = match self {
             Self::Scored(outcome) => {
                 let bundle = &outcome.execution_bundle;
@@ -608,8 +610,15 @@ impl StoredFit {
         };
         let states = records
             .into_iter()
-            .map(|record| (&record.node_id, &states[&record.artifact.id]));
+            .map(|record| (record, &states[&record.artifact.id]));
         states.collect()
+    }
+
+    pub(crate) fn fingerprint(&self) -> &str {
+        match self {
+            Self::Scored(outcome) => &outcome.outcome_fingerprint,
+            Self::Unscored(package) => &package.package_fingerprint,
+        }
     }
 
     /// The parameters that the selection gave to the model.
@@ -637,7 +646,11 @@ pub(crate) fn read_stored_training<C: N4aMemberBytes>(
     resolve_local_owner_references(&mut snapshot)?;
     // Includes unrelated/foreign Models; never select a smaller proof map.
     snapshot.validate()?;
-    stored_training_from_owner_context(&snapshot.graph, &snapshot.context, &opaque_links)
+    let mut stored =
+        stored_training_from_owner_context(&snapshot.graph, &snapshot.context, &opaque_links)?;
+    let recipe = snapshot.members.get(RECIPE_MEMBER).map(Vec::as_slice);
+    stored.recipe = stored.recipe.with_written(recipe)?;
+    Ok(stored)
 }
 
 /// Shared extraction after complete owner member/proof/link validation.
@@ -665,13 +678,13 @@ fn stored_training_from_owner_context(
         match (proof.predictor_package(), proof.initial_refit_package()) {
             (Some(package), _) => {
                 package.validate()?;
-                let requirements = package.execution_bundle.data_requirements.len();
+                let requirements = package.execution_bundle.data_requirements.clone();
                 let outputs = package.output_bindings.len();
                 (&package.template.campaign, requirements, outputs)
             }
             (_, Some(package)) => {
                 let (campaign, _, requirements, outputs) = unscored_model_facts(package)?;
-                (campaign, requirements.len(), outputs.len())
+                (campaign, requirements, outputs.len())
             }
             _ => {
                 return Err(unsupported(
@@ -679,31 +692,20 @@ fn stored_training_from_owner_context(
                 ))
             }
         };
-    if requirements != 1 {
-        return Err(unsupported("exactly one native data requirement"));
-    }
+    let recipe = StoredRecipe::of(campaign)?;
+    recipe.requirement(&requirements)?;
     if outputs != 1 {
         return Err(unsupported("exactly one validated output binding"));
     }
-    let bindings: Vec<_> = campaign.data_bindings.values().flatten().collect();
-    let [source_binding] = bindings.as_slice() else {
-        return Err(unsupported("single source native pipeline"));
-    };
-    let [source_id] = source_binding.source_ids.as_slice() else {
-        return Err(unsupported("single source native pipeline"));
-    };
-    let recipe_value = campaign
-        .metadata
-        .get("native_pipeline_recipe")
-        .ok_or_else(|| unsupported("canonical linear pipeline recipe required"))?;
-    let recipe: NativePipelineRecipe =
-        serde_json::from_value(recipe_value.clone()).map_err(FacetRefusal::from)?;
+    let (_, source_id) = recipe.bindings(campaign)?;
     let Some(package) = proof.predictor_package() else {
         let package = proof.initial_refit_package().expect("matched above");
-        if !recipe.has_model()
-            || recipe.graph_steps().len() != package.effective_plan.node_plans.len()
-        {
-            return Err(mismatch("the recipe differs from the fitted steps"));
+        if let StoredRecipe::Linear(linear) = &recipe {
+            if !linear.has_model()
+                || linear.graph_steps().len() != package.effective_plan.node_plans.len()
+            {
+                return Err(mismatch("the recipe differs from the fitted steps"));
+            }
         }
         return Ok(StoredTraining {
             fit: StoredFit::Unscored(Box::new(package.clone())),
@@ -725,7 +727,7 @@ fn stored_training_from_owner_context(
         .get(evidence)
         .and_then(|proof| proof.training_outcome())
         .ok_or_else(|| mismatch("canonical training evidence is unresolved"))?;
-    validate_closed_native_profile(package, outcome, recipe_value, source_id)?;
+    validate_closed_native_profile(package, outcome, &recipe, source_id)?;
     Ok(StoredTraining {
         fit: StoredFit::Scored(Box::new(outcome.clone())),
         source_id: source_id.clone(),
@@ -877,25 +879,20 @@ pub(crate) fn prepare_action(
                 ))
             }
         };
-    let [requirement] = requirements.as_slice() else {
-        return Err(unsupported("exactly one native data requirement"));
-    };
+    let recipe = StoredRecipe::of(campaign)?;
+    let requirement = recipe.requirement(&requirements)?;
     let [(binding_id, target_names)] = outputs.as_slice() else {
         return Err(unsupported("exactly one validated output binding"));
     };
-    let bindings: Vec<_> = campaign.data_bindings.values().flatten().collect();
-    let [source_binding] = bindings.as_slice() else {
-        return Err(unsupported("single source native pipeline"));
-    };
-    if source_binding.source_ids.as_slice() != [request.source_id.to_string()] {
+    let (bindings, source_id) = recipe.bindings(campaign)?;
+    if source_id != request.source_id {
         return Err(mismatch("selected source differs from owner binding"));
     }
-    let recipe_value = campaign
-        .metadata
-        .get("native_pipeline_recipe")
-        .ok_or_else(|| unsupported("canonical linear pipeline recipe required"))?;
-    let recipe: NativePipelineRecipe =
-        serde_json::from_value(recipe_value.clone()).map_err(FacetRefusal::from)?;
+    let graph = match (proof.predictor_package(), proof.initial_refit_package()) {
+        (Some(package), _) => &package.template.graph,
+        (_, Some(package)) => &package.effective_plan.graph_plan.graph,
+        _ => unreachable!("matched above"),
+    };
     // Reuse the existing complete recipe/parameter/graph/owner-state contract.
     // Select the outcome by its declared evidence role, never by scanning bodies
     // for a convenient training record or accepting a caller-provided witness.
@@ -920,7 +917,7 @@ pub(crate) fn prepare_action(
             .get(evidence)
             .and_then(|proof| proof.training_outcome())
             .ok_or_else(|| mismatch("canonical training evidence is unresolved"))?;
-        validate_closed_native_profile(package, outcome, recipe_value, request.source_id)?;
+        validate_closed_native_profile(package, outcome, &recipe, request.source_id)?;
     }
     let calibrated = outcome_id.as_ref().zip(proof.predictor_package());
     let training_relations = if let Some((outcome_id, package)) = calibrated {
@@ -958,11 +955,7 @@ pub(crate) fn prepare_action(
     let normalized = normalized_record(&value)?;
     // The stored training record keeps the source that the fit read as its
     // reference. New rows come without it.
-    let reference = input_id.is_some()
-        && recipe
-            .target_source()
-            .map_err(NativeActionError::Record)?
-            .is_some();
+    let reference = input_id.is_some() && recipe.reads_reference(graph)?;
     if normalized["dataset"]["sources"]
         .as_array()
         .is_none_or(|sources| sources.len() != 1 + usize::from(reference))
@@ -1013,18 +1006,10 @@ pub(crate) fn prepare_action(
             None
         };
         let anchor_package = other_package.as_ref().unwrap_or(&dataset);
-        let anchor_provider = DatasetPackageMethodsProvider::for_recipe(
-            anchor_package,
-            anchor,
-            request.source_id,
-            &recipe,
-        )
-        .map_err(NativeActionError::Record)?;
-        let anchor_identity = dag_ml_core::TrainingDataIdentity::from_binding_envelope(
-            source_binding,
-            anchor_provider.external_envelope(),
-        )?;
-        if data_identities.as_slice() != [anchor_identity] {
+        let trained_on =
+            recipe.data_identities(graph, &bindings, anchor_package, anchor, request.source_id)?;
+        // The steps of the variants that lost have no part in the model.
+        if data_identities.is_empty() || data_identities.iter().any(|id| !trained_on.contains(id)) {
             return Err(mismatch(
                 "embedded training IO identity differs from saved owner training evidence",
             ));
@@ -1192,7 +1177,7 @@ pub(crate) fn prepare_action(
     // IO physical order for the selected partition, kept before the dataset
     // below consumes the IDs.
     let sample_ids = physical.sample_ids.clone();
-    let cohort_key = requirement.key();
+    let cohort_keys = requirements.iter().map(|r| r.key()).collect();
     let cohort = NumericView {
         sample_ids: physical
             .sample_ids
@@ -1230,7 +1215,7 @@ pub(crate) fn prepare_action(
         binding_id,
         package: dataset,
         relations,
-        cohort_key,
+        cohort_keys,
         cohort,
         receipt,
         sample_ids,
@@ -1243,12 +1228,14 @@ pub(crate) fn predict_replay_request(
     binding_id: &str,
     request_id: &str,
 ) -> ActionResult<TrainingReplayRequest> {
+    let requirements = predictor.execution_bundle.data_requirements.iter();
+    let envelope_keys = requirements.map(|r| r.key()).collect::<BTreeSet<_>>();
     let mut replay_request = TrainingReplayRequest {
         schema_version: TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
         request_id: request_id.into(),
         source_outcome_fingerprint: predictor.training_outcome.outcome_fingerprint.clone(),
         phase: Phase::Predict,
-        data_envelope_keys: vec![predictor.execution_bundle.data_requirements[0].key()],
+        data_envelope_keys: envelope_keys.into_iter().collect(),
         output_binding_ids: vec![binding_id.to_string()],
         request_fingerprint: String::new(),
     };
@@ -2329,7 +2316,7 @@ pub fn prepare_predict_portable(
         snapshot,
         root_id,
         binding_id,
-        cohort_key,
+        cohort_keys,
         cohort,
         receipt,
         sample_ids,
@@ -2361,19 +2348,13 @@ pub fn prepare_predict_portable(
     let package = proof
         .predictor_package()
         .ok_or_else(|| unsupported("predictor required"))?;
-    let recipe = package
-        .template
-        .campaign
-        .metadata
-        .get("native_pipeline_recipe")
-        .ok_or_else(|| unsupported("canonical linear pipeline recipe required"))?;
-    refuse_outside_portable_recipe(
-        &serde_json::from_value(recipe.clone()).map_err(FacetRefusal::from)?,
-    )?;
+    refuse_outside_portable_recipe(StoredRecipe::of(&package.template.campaign)?.linear()?)?;
     refuse_outside_portable_states(package)?;
     let replay_request = predict_replay_request(package, &binding_id, request.request_id)?;
     let request_json = serde_json::to_string(&replay_request).map_err(FacetRefusal::from)?;
-    let envelopes = BTreeMap::from([(cohort_key, receipt.envelope.clone())]);
+    let envelopes = cohort_keys.into_iter();
+    let envelopes = envelopes.map(|key| (key, receipt.envelope.clone()));
+    let envelopes = envelopes.collect::<BTreeMap<_, _>>();
     let envelopes_json = serde_json::to_string(&envelopes).map_err(FacetRefusal::from)?;
     admit_facet_predict(
         &snapshot.graph,
@@ -2489,13 +2470,8 @@ impl PortableTrainPlan {
         check_training_retention(&self.request, &outcome, &package)
             .map_err(NativeActionError::Producer)?;
         refuse_outside_portable_states(&package)?;
-        let recipe = package
-            .template
-            .campaign
-            .metadata
-            .get("native_pipeline_recipe")
-            .ok_or_else(|| unsupported("canonical linear pipeline recipe required"))?;
-        validate_closed_native_profile(&package, &outcome, recipe, &self.source_id)?;
+        let recipe = StoredRecipe::of(&package.template.campaign)?;
+        validate_closed_native_profile(&package, &outcome, &recipe, &self.source_id)?;
         let facets = build_training_artifact_facets_from_bytes(
             outcome_json.as_bytes(),
             package_json.as_bytes(),
@@ -2648,7 +2624,7 @@ pub fn read_retrain_facts(
     }
     Ok(PortableRetrainFacts {
         source_id: stored.source_id,
-        recipe: stored.recipe,
+        recipe: stored.recipe.linear()?.clone(),
     })
 }
 

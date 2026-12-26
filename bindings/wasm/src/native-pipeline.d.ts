@@ -35,4 +35,5 @@ export class NativePipeline {
   retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;
 }
-export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | DslTrainingRecipe | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands; folds?: PipelineFold[] }): Promise<NativePipeline>;
+/** `searchCheckpoint` names a file that keeps the finished trials of `tuning`. A run that finds this file continues its search. */
+export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | DslTrainingRecipe | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands; folds?: PipelineFold[]; searchCheckpoint?: string }): Promise<NativePipeline>;

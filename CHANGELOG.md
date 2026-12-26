@@ -38,7 +38,21 @@
 - A recipe run records its random state in the signed plan of its model and in `results`:
   the seed, who set it (`user` or `core`) and the seed of each step. When the recipe gives
   none, Core sets one and a notice says so.
-- `pipeline-save` stores a recipe run as an experiment, which a workspace imports.
+- `pipeline-save` stores a recipe run and its model as an experiment, which a workspace
+  imports. `predict_matrix` predicts with this model, and takes `metadata`.
+- The model of a recipe run is a `.n4a` file: `pipeline-archive` writes it, `pipeline-load
+  --archive` reads it back, and `n4a-inspect`, `n4a-predict` and `n4a-retrain` take it. The
+  fitted objects of a host, such as scikit-learn, are members with their digest, language,
+  library and version. They predict and retrain with a host of this language; without it,
+  the refusal names the operator and its library. Another major version of the library gives
+  a warning. In Python: `export("model.n4a")` of a run, `NativePipeline.load(path, host=...)`,
+  and `host=` in `predict_n4a_native`, `retrain_n4a_native` and `Workspace.session`.
+- `retrain_n4a_native` of Python has `mode` and `new_model`. A transfer also takes the model
+  of a recipe run, with the operators of a host: it keeps the transformers and the steps on
+  the target of the winner. In Rust, `RetrainMode::Transfer` holds `new_model` as JSON, a
+  step in the language of the stored recipe.
+- `SklearnHost` writes tuples and nested operators in the recipe, so a new session retrains
+  `make_pipeline(PCA(2), Ridge())`.
 
 - A classification target may hold text: `"y": {"dtype": "<U6", "values": ["low", "high"]}`.
   The class numbers follow the names of the training rows in code point order. The model
@@ -88,8 +102,14 @@
   with the trials and the winner that the Python SDK gives. The outcome holds each
   trial with its score. See
   [Search pipelines and parameters](docs/native_pipeline_contract.md#search-pipelines-and-parameters).
-- A model step of a recipe in the DAG-ML DSL accepts `finetune_params` with
-  `engine: n4m`: a search of its parameters inside each fold, on the training rows of this
+- A search without `engine` uses the optimiser of Methods, in every language. A search
+  takes `sampler: grid`, the operators of the host language, and `engine: optuna` when a
+  Python host runs: Optuna proposes, and Core fits and scores each trial. `tuning` also
+  searches the steps that have a `name` and their parameters. `results.manifest.run.searches`
+  gives the engine, the seed, the best parameters and every trial of each search, and
+  `RunResult.searches` reads it in Python. `search_checkpoint` beside `pipeline` names a file
+  of the finished trials of `tuning`, with which a run that stopped continues.
+- A model step of a recipe in the DAG-ML DSL accepts `finetune_params`: a search of its parameters inside each fold, on the training rows of this
   fold only, and one for the final model. The outcome holds each search in
   `fold_searches`. See
   [Search the parameters inside each fold](docs/native_pipeline_contract.md#search-the-parameters-inside-each-fold).

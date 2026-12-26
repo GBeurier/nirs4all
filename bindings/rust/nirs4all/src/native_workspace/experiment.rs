@@ -449,6 +449,7 @@ pub(super) fn predict_matrix(
     library: Option<&Path>,
     x: Vec<Vec<f64>>,
     sample_ids: Vec<String>,
+    metadata: Option<Value>,
 ) -> Result<Value> {
     if !super::is_experiment(entry)? {
         return Err("experiment_required".into());
@@ -479,16 +480,29 @@ pub(super) fn predict_matrix(
         return Err("object_integrity".into());
     }
     let package = archive.predictor_package()?;
-    let request = crate::native_methods_replay::matrix_request(
-        &archive,
-        sample_ids,
-        x,
-        library.ok_or("methods_library_required")?,
-        None,
-        &format!("predict:{hash}"),
-        Default::default(),
-    )?;
-    let outcome = crate::native_methods_replay::replay_matrix(&archive, request)?;
+    let library = library.ok_or("methods_library_required")?;
+    let run_id = format!("predict:{hash}");
+    let signed = &package.template.campaign.metadata;
+    let outcome = if signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY) {
+        let metadata = metadata.as_ref();
+        crate::pipeline_workflow::predict_package(
+            package, sample_ids, x, metadata, library, &run_id,
+        )?
+    } else {
+        if metadata.is_some() {
+            return Err("only a DAG-ML recipe reads `metadata`".into());
+        }
+        let request = crate::native_methods_replay::matrix_request(
+            &archive,
+            sample_ids,
+            x,
+            library,
+            None,
+            &run_id,
+            Default::default(),
+        )?;
+        crate::native_methods_replay::replay_matrix(&archive, request)?
+    };
     // The closed replay checks exactly one block, its partition, row order
     // and target order against the input and the model's output binding.
     let point = &outcome.outputs[0].predictions[0];
@@ -515,6 +529,7 @@ pub(super) fn predict_matrix(
             "archive_sha256": hash, "sample_ids": point.sample_ids,
             "target_names": point.target_names,
             "replay_outcome_fingerprint": outcome.outcome_fingerprint,
+            "warnings": outcome.warnings,
         }
     }))
 }

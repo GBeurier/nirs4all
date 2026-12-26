@@ -5,14 +5,15 @@ use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     compile_training_request_with, joins_models, ControllerId, DagMlError, DslOperatorBinding,
-    DslTrainingRecipe, DslTuningOptions, DslTuningRangeKind, DslTuningValues, GraphSpec, NodeKind,
-    NodeSpec, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
+    DslSearchedParameter, DslTrainingRecipe, DslTuningDomain, DslTuningRangeKind, GraphSpec,
+    NodeKind, NodeSpec, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
     TrainingDataFacts, TrainingRecipeRefusal, TrainingTargetFacts, TrainingTask,
     DSL_SURVIVORS_METADATA_KEY,
 };
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use crate::methods::host;
 use crate::methods_contracts::{
@@ -45,6 +46,8 @@ struct Input<'a> {
     pipeline: DslTrainingRecipe,
     operands: Option<crate::methods::MethodsDatasetOperands>,
     folds: Option<Value>,
+    /// The file of the finished trials of `tuning`. A run that finds it continues them.
+    search_checkpoint: Option<PathBuf>,
 }
 
 fn no_dataset() -> &'static Value {
@@ -267,8 +270,9 @@ impl<'a> Operators<'a> {
                 return Err(format!("`{FIT_INPUTS}` has no use in `y_processing`: the step learns from the target alone").into());
             }
         }
-        if let Some(search) = operator.search {
-            write_searched(search, self.catalog.method(method_id)?, params)?;
+        if !operator.searched.is_empty() {
+            let method = self.catalog.method(method_id)?;
+            write_searched(operator.searched, method, params)?;
         }
         let mut fit_inputs = take(params, FIT_INPUTS)?.unwrap_or_default();
         if self.catalog.method(method_id)?.inputs.get("axis") == Some(&"required".to_string()) {
@@ -328,46 +332,78 @@ impl<'a> Operators<'a> {
     }
 }
 
-/// Write the Methods default of each searched parameter that the model has. The
-/// request then names each parameter that the trials replace.
+/// Write the default of each searched parameter that the operator has, and the searched
+/// values in its type. The request then names each parameter that the trials or the final
+/// model replace.
 fn write_searched(
-    tuning: &DslTuningOptions,
+    searched: Vec<(&str, DslSearchedParameter<'_>)>,
     method: &N4mManifestMethod,
     params: &mut BTreeMap<String, Value>,
 ) -> Result<(), String> {
-    for (path, values) in &tuning.space {
-        let name = path.strip_prefix("model.").unwrap_or(path);
+    for (name, values) in searched {
         if RESERVED.contains(&name) {
             return Err(format!(
                 "`{name}` is written by Core; a search cannot change it"
             ));
         }
-        let Some(param) = method.param(name) else {
+        // `<outer>__<inner>` is in the value of the parameter `<outer>`.
+        let outer = name.split_once("__").map(|(outer, _)| outer);
+        let own = method.param(name);
+        let Some(param) = own.or_else(|| method.param(outer?)) else {
             continue;
         };
-        let whole = match values {
-            DslTuningValues::Range(range) => range.kind == DslTuningRangeKind::Int,
-            DslTuningValues::Choices(choices) => choices
-                .iter()
-                .all(|value| value.as_f64().is_some_and(|value| value.fract() == 0.0)),
-        };
-        match param.param_type.as_str() {
-            "double" | "any" => {}
-            "int" if whole => {}
-            kind => {
-                return Err(format!(
-                    "`{name}` has the type `{kind}`, and the search has other values; \
-                     write each value as a model of `_or_`"
-                ))
+        let fits = |value: &Value| {
+            let number = value.as_f64();
+            match param.param_type.as_str() {
+                "any" => true,
+                "double" => number.is_some(),
+                "int" => number.is_some_and(|number| number.fract() == 0.0),
+                "bool" => value.is_boolean(),
+                "enum" => param.choices.iter().any(|choice| value == choice),
+                "double_array" | "int_array" => value.is_array(),
+                _ => false,
             }
+        };
+        let refused = |value: &dyn std::fmt::Display| {
+            let kind = &param.param_type;
+            Err(format!(
+                "`{name}` has the type `{kind}`, and the search has {value}"
+            ))
+        };
+        let write = |value: &mut Value| {
+            if !fits(value) {
+                return refused(value);
+            }
+            let typed = BTreeMap::from([(name.to_string(), value.take())]);
+            *value = method.typed_params(&typed).remove(name).unwrap_or_default();
+            Ok(())
+        };
+        match values {
+            DslSearchedParameter::Value(value) => write(value)?,
+            DslSearchedParameter::Values(values) => match &mut values.domain {
+                DslTuningDomain::Choices { values, .. } => {
+                    values.iter_mut().try_for_each(write)?;
+                }
+                DslTuningDomain::Range(range) => {
+                    let whole = range.kind == DslTuningRangeKind::Int;
+                    let kind = param.param_type.as_str();
+                    if !matches!((kind, whole), ("any" | "double", _) | ("int", true)) {
+                        return refused(&"a range of numbers");
+                    }
+                }
+                DslTuningDomain::SortedTuple { .. } if !fits(&json!([])) => {
+                    return refused(&"lists of numbers")
+                }
+                DslTuningDomain::SortedTuple { .. } => {}
+            },
         }
-        if !params.contains_key(name) {
+        if !params.contains_key(&param.name) {
             // The default of a host parameter can be nothing, as `max_depth` in scikit-learn.
             let nothing = (param.param_type == "any").then_some(Value::Null);
             let default = param.default.clone().or(nothing).ok_or_else(|| {
                 format!("`{name}` has no default; write a value, which the search replaces")
             })?;
-            params.insert(name.into(), default);
+            params.insert(param.name.clone(), default);
         }
     }
     Ok(())
@@ -495,27 +531,80 @@ pub(super) fn run_dsl_pipeline(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
+    let (dataset, fields) = split_record(record)?;
+    run_dsl_fields(dataset, fields, source_id, library, run_id)
+}
+
+/// The dataset of a record, and the other fields. The numbers are read where they are: a
+/// copy can take longer than a fit.
+fn split_record(record: &Value) -> Result<(&Value, Value), String> {
     let dataset = record
         .get("dataset")
         .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
     let fields = record.as_object().into_iter().flatten();
     let fields = fields.filter(|(name, _)| *name != "dataset");
     let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
-    run_dsl_fields(dataset, fields.collect(), source_id, library, run_id)
+    Ok((dataset, fields.collect()))
 }
 
-/// The same, with the other fields of the record beside the dataset. The numbers are read
-/// where they are: a copy can take longer than a fit.
+/// Run the recipe of these fields on this dataset.
 pub(crate) fn run_dsl_fields(
+    dataset: &Value,
+    recipe: Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, RunError> {
+    match fit_dsl_fields(dataset, recipe, source_id, library, run_id, None)? {
+        DslFit::Scored(run) => Ok(*run),
+        DslFit::Unscored(..) => unreachable!("only a retrain fits without folds"),
+    }
+}
+
+pub(crate) enum DslFit {
+    /// The record of a run.
+    Scored(Box<Value>),
+    /// One fit on every training row, its recipe, and what it did not use.
+    Unscored(
+        Box<dag_ml_core::InitialFullRefitPackage>,
+        Box<DslTrainingRecipe>,
+        Vec<String>,
+    ),
+}
+
+/// The states that a fit without folds loads, for the graph of its recipe.
+pub(crate) type KeepSteps<'a> = &'a dyn Fn(&GraphSpec) -> Result<UnscoredRetrain, String>;
+
+/// Run a recipe, or fit it once without folds when `keep` is there.
+pub(crate) fn fit_dsl_pipeline(
+    record: &Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+    keep: Option<KeepSteps<'_>>,
+) -> Result<DslFit, RunError> {
+    let (dataset, fields) = split_record(record)?;
+    fit_dsl_fields(dataset, fields, source_id, library, run_id, keep)
+}
+
+fn fit_dsl_fields(
     dataset: &Value,
     mut recipe: Value,
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, RunError> {
+    keep: Option<KeepSteps<'_>>,
+) -> Result<DslFit, RunError> {
     let mut hosted = BTreeMap::new();
     if let Some(session) = host::host_session() {
-        host::bind_references(&mut recipe["pipeline"]["dsl"], &session, &mut hosted)?;
+        let pipeline = &mut recipe["pipeline"];
+        host::bind_references(&mut pipeline["dsl"], &session, &mut hosted)?;
+        // The name of a step alone has operators as choices, and a parameter has values.
+        let space = pipeline.pointer_mut("/tuning/space");
+        let space = space.and_then(Value::as_object_mut).into_iter().flatten();
+        for (_, choices) in space.filter(|(name, _)| !name.contains('.')) {
+            host::bind_references(choices, &session, &mut hosted)?;
+        }
     }
     let mut input: Input<'_> = Deserialize::deserialize(recipe)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
@@ -534,6 +623,11 @@ pub(crate) fn run_dsl_fields(
             "the browser engine does not search yet; use Node.js, or `tuneBrowser` \
              for one PLS",
         ));
+    }
+    if input.search_checkpoint.is_some() && tuning.is_none() {
+        return Err(
+            "`search_checkpoint` keeps the trials of `tuning`, and this recipe has none".into(),
+        );
     }
     let (dataset, _) =
         nirs4all_io_core::public_dataset::masked_matrix_dataset_package(input.dataset, source_id)?;
@@ -630,6 +724,10 @@ pub(crate) fn run_dsl_fields(
         .campaign
         .metadata
         .insert("native_pipeline_target_names".into(), json!(names));
+    // New rows must have the variables of the training data: a `.n4a` file checks them.
+    let schema = crate::n4a_owner_portable::raw_source_schema(&dataset, source_id)?;
+    let metadata = &mut request.campaign.metadata;
+    metadata.insert("raw_source_schema".into(), schema);
     request.campaign.metadata.insert(
         crate::run_result::RANDOM_STATE.into(),
         catalog.random_state(&request, &dsl),
@@ -645,6 +743,15 @@ pub(crate) fn run_dsl_fields(
             .iter()
             .any(|seed| !seed.is_null());
         let _ = session.run_seed.set((seed, given));
+    }
+    if let Some(keep) = keep {
+        request.campaign.split_invocation = None;
+        let names = request.options.outputs[0].target_names.clone();
+        let retrain = keep(&request.graph)?;
+        let package = fit_without_folds(request, &provider, names, retrain, library, run_id)?;
+        warnings.extend(provider.unused_input_warnings());
+        let recipe = Box::new(input.pipeline);
+        return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
     }
     if needs_split(&request) {
         if let Some(split) = &mut request.campaign.split_invocation {
@@ -673,7 +780,11 @@ pub(crate) fn run_dsl_fields(
     request.validate().map_err(|e| e.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]
     let search = tuning
-        .map(|tuning| dsl_search::search(&request, tuning, &catalog.manifest, &provider, library))
+        .map(|tuning| {
+            let checkpoint = input.search_checkpoint.as_deref();
+            let manifest = &catalog.manifest;
+            dsl_search::search(&request, tuning, manifest, &provider, library, checkpoint)
+        })
         .transpose()?;
     #[cfg(target_arch = "wasm32")]
     let search: Option<dag_ml_core::StructureSearchOutcome> = None;
@@ -719,18 +830,18 @@ pub(crate) fn run_dsl_fields(
         // The seed of a fit derives from the seed of the run, its step, variant and fold.
         results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
     }
-    Ok(json!({
+    Ok(DslFit::Scored(Box::new(json!({
         "schema": DSL_PIPELINE_SCHEMA,
         "schema_version": 1,
         "config": {"source_id": source_id, "pipeline": input.pipeline},
         "training_outcome": training,
         "package": package,
         "results": results,
-    }))
+    }))))
 }
 
 /// The values of `key` in a recipe, wherever a generator put them.
-fn written<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
+pub(crate) fn written<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
     match value {
         Value::Object(fields) => fields
             .iter()

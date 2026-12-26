@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import tempfile
 import warnings
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Self
@@ -119,14 +120,14 @@ class Workspace:
         """Read descriptive fold and final scores from a linked DAG experiment."""
         return self._read("query_score_summaries", run_id=run_id)["result"]
 
-    def session(self, run_id: str, *, methods_library_path: str | Path | None = None) -> WorkspaceSession:
-        """Bind prediction to a single native archive. Host bytes remain opaque."""
+    def session(self, run_id: str, *, methods_library_path: str | Path | None = None, host: Any = None) -> WorkspaceSession:
+        """Bind prediction to a single native archive. ``host`` runs its operators: see ``run_pipeline``."""
         entry = self._entry(run_id)
         if entry.get("host_refit") is not None:
             raise ValueError("host_runtime_required")
         if "model.n4a" not in entry.get("members", {}):
             raise ValueError("model_not_retained")
-        return WorkspaceSession(self, run_id, methods_library_path)
+        return WorkspaceSession(self, run_id, methods_library_path, host)
 
     def export(self, destination: str | Path) -> Path:
         """Pack the complete revision, including opaque records and states."""
@@ -140,8 +141,9 @@ class Workspace:
 class WorkspaceSession:
     """Read-only matrix prediction over a retained native experiment."""
 
-    def __init__(self, workspace: Workspace, run_id: str, library: str | Path | None):
+    def __init__(self, workspace: Workspace, run_id: str, library: str | Path | None, host: Any = None):
         self._workspace = workspace
+        self._host = host
         self._run_id = run_id
         self._library = library
         self._closed = False
@@ -161,15 +163,22 @@ class WorkspaceSession:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def predict(self, X: Any, *, sample_ids: Any) -> dict[str, Any]:
-        """Return points, target and sample order, provenance and any intervals."""
+    def predict(self, X: Any, *, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None = None) -> dict[str, Any]:
+        """Return points, target and sample order, provenance and any intervals.
+
+        `metadata` gives the text columns that a branch by metadata reads.
+        """
         if self.closed:
             raise RuntimeError("workspace session is closed")
         library = self._library or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
-        return self._workspace._read(
+        columns = {} if metadata is None else {"metadata": {name: list(metadata[name]) for name in metadata}}
+        answer = self._workspace._read(
             "predict_matrix", run_id=self._run_id, x=X.tolist() if hasattr(X, "tolist") else X,
-            sample_ids=list(sample_ids), methods_library_path=library,
+            sample_ids=list(sample_ids), methods_library_path=library, host=self._host, **columns,
         )["result"]
+        for text in answer["metadata"]["warnings"]:
+            warnings.warn(text, stacklevel=2)
+        return dict(answer)
 
 
 def save_workspace(

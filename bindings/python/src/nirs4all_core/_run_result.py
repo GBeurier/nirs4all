@@ -262,6 +262,33 @@ class RunResult:
         return found
 
     @property
+    def searches(self) -> list[dict[str, Any]]:
+        """The searches of the recipe: the one of `tuning`, or those of `finetune_params`.
+
+        `finetune_params` has one search for each fold, then one without `fold_id` for the
+        final model. Each has its `engine`, `sampler`, `seed`, `metric` and `direction`, the
+        chosen `params` with their `score`, and its `trials`: `params`, `status`, `score`
+        and `elapsed_ns`.
+        """
+        return list(self.pipeline._record["results"]["manifest"]["run"]["searches"])
+
+    @property
+    def _search(self) -> dict[str, Any]:
+        """The search of the final model, when there is one."""
+        found = [search for search in self.searches if search.get("fold_id") is None]
+        return found[0] if len(found) == 1 else {}
+
+    @property
+    def tuning_best_params(self) -> dict[str, Any]:
+        """The parameters that the search chose for the final model; empty without a search."""
+        return dict(self._search.get("params") or {})
+
+    @property
+    def tuning_best_value(self) -> float:
+        """The score of `tuning_best_params` in the search; NaN without a search."""
+        return self._number(self._search.get("score"))
+
+    @property
     def warnings(self) -> list[str]:
         return self._notes("warnings")
 
@@ -315,10 +342,10 @@ class RunResult:
         return RunResult(self.pipeline.retrain(data, **options))
 
     def export(self, path: str | Path) -> Path:
+        """Write the model: see `NativePipeline.export`."""
         return self.pipeline.export(path)
 
     def save(self, path: str | Path) -> dict[str, Any]:
-        """Save the run of `best` as an experiment, which a workspace imports. `export` keeps
-        the model."""
+        """Save the results and the model of `best` as an experiment, which a workspace imports."""
         destination = Path(path).resolve()
         return _invoke(self.pipeline._cli, "pipeline-save", self.pipeline._record, destination=destination)

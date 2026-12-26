@@ -76,36 +76,14 @@ def _check_winner(view: dict[str, Any], winner_variant_id: str) -> None:
         raise ValueError("winner_variant_id disagrees with native results manifest")
 
 
-def _check_archive(path: Path, view: dict[str, Any], run_id: str, winner_variant_id: str) -> None:
-    from dag_ml import PortablePredictorPackage, TrainingOutcome
+def _check_archive(directory: Path) -> None:
+    """Core compares the model with the results: run, winner, scores and predictions."""
+    from ._workflow import _invoke
 
-    from ._archive import read_archive_v2_payloads
-
-    _regular_file(path)
-    # Core validated the selected native closure; it returns the exact root and
-    # evidence bytes (an absent training outcome is refused by Core).
-    inventory = read_archive_v2_payloads(path)
-    package_bytes = inventory["package"]
-    outcome_bytes = inventory["training_outcome"]
-    package = PortablePredictorPackage(package_bytes.decode("utf-8")).to_dict()
-    outcome = TrainingOutcome(outcome_bytes.decode("utf-8")).to_dict()
-    if outcome.get("run_id") != run_id or outcome.get("selected_variant_id") != winner_variant_id:
-        raise ValueError("Core archive training outcome disagrees with experiment run or winner")
-    if package.get("training_outcome", {}).get("outcome_fingerprint") != outcome.get("outcome_fingerprint"):
-        raise ValueError("Core archive package and training outcome disagree")
-    if package.get("execution_bundle", {}).get("selected_variant_id") != winner_variant_id:
-        raise ValueError("Core archive package does not contain experiment winner")
-    if view["score_set"] != outcome.get("score_set"):
-        raise ValueError("native result scores differ from the model training outcome")
-    manifest = view["manifest"]
-    if manifest.get("training_outcome_fingerprint") != outcome.get("outcome_fingerprint"):
-        raise ValueError("native results lack a matching training outcome fingerprint for model closure")
-    from . import _native
-
-    _native.validate_training_predictions_json(
-        outcome_bytes.decode("utf-8"),
-        json.dumps(view["predictions"], ensure_ascii=False, allow_nan=False),
-    )
+    try:
+        _invoke(None, "experiment-open", None, input=directory)
+    except RuntimeError as error:
+        raise ValueError(str(error)) from error
 
 
 @dataclass(frozen=True)
@@ -293,7 +271,7 @@ def open_experiment(path: str | Path) -> Experiment:
     if recorded_run_id != index["run_id"]:
         raise ValueError("experiment run_id disagrees with native results manifest")
     if model is not None:
-        _check_archive(directory / _MODEL_FILE, view, index["run_id"], index["winner_variant_id"])
+        _check_archive(directory)
     return Experiment(directory, index, view)
 
 

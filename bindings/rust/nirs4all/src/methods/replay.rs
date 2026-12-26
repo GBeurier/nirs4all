@@ -84,6 +84,9 @@ pub fn execute_loaded_methods_predictor_replay(
             "callback-free Methods package replay supports PREDICT only".to_string(),
         ));
     }
+    let mut warnings = input.warnings;
+    let states = &input.package.execution_bundle.refit_artifacts;
+    warnings.extend(crate::methods::host::admit_host_states(states)?);
     let mut native_controllers = methods_native_controller_ids();
     // The join copies the columns of its branches, and the fusion adds two
     // predictions; they have no fitted state. The model holds the states of the
@@ -138,7 +141,7 @@ pub fn execute_loaded_methods_predictor_replay(
         controllers: &controllers,
         data_provider: &provider,
         data_envelopes: input.data_envelopes,
-        warnings: input.warnings,
+        warnings,
         diagnostics: input.diagnostics,
     })
 }

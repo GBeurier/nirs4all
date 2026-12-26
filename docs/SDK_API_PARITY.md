@@ -70,9 +70,9 @@ Limits of the shared functions:
 | Resume a study | `core.resume_tuning` | `nirs4all_resume_tuning` | `resumeTuning` | `resume()` of the result |
 | Make a list of parameter combinations | `core.generate` | `nirs4all_generate` | `generate` | `generate` in Node.js |
 
-`tuning` in the recipe takes Methods operators. See
+A search takes Methods operators and the operators of the host language. See
 [Search pipelines and parameters](native_pipeline_contract.md#search-pipelines-and-parameters).
-The search with scikit-learn models and with `optuna` is in Python only.
+The search with `engine: optuna` is in Python only.
 
 The native search has a fixed content: a PLS model with one to three components and
 its scaling, at most 256 trials. It is the same in all languages.

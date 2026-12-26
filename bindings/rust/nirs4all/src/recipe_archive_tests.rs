@@ -1,0 +1,378 @@
+//! The `.n4a` of a recipe run: the same predictions as the run, with the models of Methods
+//! and of a host.
+use super::*;
+use crate::n4a::{N4aMemoryBudget, OwnedN4a};
+use crate::n4a_owner_native::*;
+
+type Rows = BTreeMap<String, Vec<f64>>;
+
+fn sealed(record: &Value) -> OwnedN4a {
+    recipe_archive(record, N4aMemoryBudget::default()).unwrap()
+}
+
+fn runtime<T>(call: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
+    let sha = std::env::var("N4M_EXPECTED_LIBRARY_SHA256").unwrap();
+    let library = library();
+    call(NativeRuntime {
+        library: &library,
+        expected_sha256: &sha,
+    })
+}
+
+/// The values of the training rows by sample, and the warnings.
+fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), String> {
+    let bytes = serde_json::to_vec(data).unwrap();
+    let prediction = runtime(|runtime| {
+        let request = NativeActionRequest {
+            entrypoint: "predict-external",
+            input: NativeInput::External(&bytes),
+            source_id: "spectra",
+            partition: "train",
+            schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
+            request_id: "request:recipe",
+            run_id: "run:recipe",
+            memory_budget: N4aMemoryBudget::default(),
+            runtime,
+        };
+        predict_n4a_native(archive, request)
+    });
+    let replay = prediction.map_err(|error| error.to_string())?.replay;
+    let block = &replay.outputs[0].predictions[0];
+    let ids = block.sample_ids.iter().map(ToString::to_string);
+    let values = ids.zip(block.values.clone()).collect();
+    Ok((values, replay.warnings))
+}
+
+/// The training rows as new rows of the model in the session of the run.
+fn by_the_record(record: &Value, data: &Value) -> Rows {
+    let request = json!({"model": record, "sample_ids": data["dataset"]["sample_ids"],
+        "x": data["dataset"]["sources"][0]["array"]["values"],
+        "metadata": data["dataset"]["metadata"]});
+    let answer = predict_pipeline(&request, &library(), "dsl-replay").unwrap();
+    let block = &answer["outputs"][0]["predictions"][0];
+    let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
+    let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
+    ids.into_iter().zip(values).collect()
+}
+
+/// The predictions of the refitted model for its training rows, as the run gives them. A
+/// stack and a residual model take there the out-of-fold predictions of their first models.
+fn in_the_run(record: &Value) -> Rows {
+    let rows = record["results"]["predictions"].as_array().unwrap();
+    let row = rows
+        .iter()
+        .find(|row| row["fold_id"] == "final" && row["partition"] == "train")
+        .unwrap();
+    let ids: Vec<String> = serde_json::from_value(row["sample_ids"].clone()).unwrap();
+    let values: Vec<f64> = serde_json::from_value(row["y_pred"].clone()).unwrap();
+    let width = values.len() / ids.len();
+    ids.into_iter()
+        .zip(values.chunks(width).map(<[f64]>::to_vec))
+        .collect()
+}
+
+fn again(archive: &OwnedN4a, data: &Value, mode: RetrainMode) -> Result<NativeRetrained, String> {
+    runtime(|runtime| {
+        let request = NativeRetrainRequest {
+            mode,
+            record: &serde_json::to_vec(data).unwrap(),
+            runtime,
+            run_id: "run:again",
+            container_id: "again",
+            embed_training_record: true,
+            memory_budget: N4aMemoryBudget::default(),
+        };
+        retrain_n4a_native(archive, request).map_err(|error| error.to_string())
+    })
+}
+
+/// Recipes of Methods alone, that every language reads.
+#[test]
+fn an_archive_predicts_and_retrains_as_the_run() {
+    let mut data = data();
+    let sites = (0..12).map(|i| ["A", "B"][i % 2]).collect::<Vec<_>>();
+    data["dataset"]["metadata"] = json!({"site": sites});
+    let model = json!({"model": ridge()});
+    let recipes = [
+        json!([SNV, {"model": {"class": PLS, "params": {"n_components": {"_or_": [1, 2]}}}}]),
+        json!([{"branch": {"a": [SNV], "b": [SCALE]}}, {"merge": "features"}, model]),
+        json!([{"branch": {"by_metadata": "site", "steps": [SCALE]}}, {"merge": "features"}, model]),
+        json!([{"y_processing": SCALE}, model]),
+        json!([{"branch": [[SNV, model], [SCALE, model]]}, {"merge": "predictions"}, model]),
+        json!([{"residual": {"base": ridge(), "learner": ridge(), "gate": false}}]),
+    ];
+    for (index, steps) in recipes.into_iter().enumerate() {
+        let record = run(steps.clone(), &data).unwrap_or_else(|e| panic!("{steps}: {e}"));
+        let archive = sealed(&record);
+        let (values, warnings) =
+            replayed(&archive, &data).unwrap_or_else(|e| panic!("{steps}: {e}"));
+        assert_eq!(values, by_the_record(&record, &data), "{steps}");
+        let first_models =
+            steps[0].get("residual").is_some() || steps[1] == json!({"merge": "predictions"});
+        if !first_models {
+            assert_eq!(values, in_the_run(&record), "{steps}");
+        }
+        assert!(warnings.is_empty());
+        // No row of the dataset is in the file.
+        assert!(archive.member("io/training.json").is_none());
+
+        if index % 2 == 1 {
+            continue;
+        }
+        let made = again(&archive, &data, RetrainMode::Full);
+        let made = made.unwrap_or_else(|e| panic!("{steps}: {e}"));
+        assert!(made.container.member("io/training.json").is_some());
+        assert_eq!(
+            replayed(&made.container, &data).unwrap().0,
+            values,
+            "{steps}"
+        );
+        // The stored rows predict without an input.
+        let stored = runtime(|runtime| {
+            let request = NativeActionRequest {
+                entrypoint: "predict",
+                input: NativeInput::Stored,
+                source_id: "spectra",
+                partition: "train",
+                schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
+                request_id: "request:stored",
+                run_id: "run:stored",
+                memory_budget: N4aMemoryBudget::default(),
+                runtime,
+            };
+            predict_n4a_native(&made.container, request)
+        });
+        let stored = stored.unwrap_or_else(|e| panic!("{steps}: {e}")).replay;
+        assert_eq!(stored.outputs[0].predictions[0].values.len(), 12);
+    }
+}
+
+#[test]
+fn the_models_of_a_host_are_members_with_their_library() {
+    let data = data();
+    for steps in [
+        json!([CENTER, {"model": {"class": LINE, "params": {"slope": {"_or_": [0.5, 1.0]}}}}]),
+        json!([{"branch": {"a": [SNV], "b": [CENTER]}}, {"merge": "features"}, {"model": LINE}]),
+        json!([{"y_processing": CENTER}, ridge()]),
+    ] {
+        let first = toy("toy");
+        let record = hosted(&first, steps.clone(), &data, json!({})).unwrap();
+        let archive = sealed(&record);
+        let states = record["package"]["execution_bundle"]["refit_artifacts"]
+            .as_array()
+            .unwrap();
+        let states = states
+            .iter()
+            .map(|state| &state["artifact"])
+            .filter(|artifact| artifact["kind"] == "host_estimator")
+            .collect::<Vec<_>>();
+        assert!(!states.is_empty());
+        for state in states {
+            assert!(state["plugin"].as_str().unwrap().starts_with("toy:lib."));
+            assert_eq!(state["plugin_version"], "toy-lib 1.4.0");
+            let members = &archive.manifest().members;
+            assert!(members
+                .iter()
+                .any(|member| state["content_fingerprint"] == member.sha256));
+        }
+        // A new session of the language.
+        let second = toy("toy");
+        let (values, warnings) = with_toys(&[&second], || replayed(&archive, &data)).unwrap();
+        assert_eq!(values, in_the_run(&record), "{steps}");
+        assert!(warnings.is_empty() && calls(&second, "fit").is_empty());
+
+        let made = with_toys(&[&second], || again(&archive, &data, RetrainMode::Full));
+        let made = made.unwrap_or_else(|error| panic!("{steps}: {error}"));
+        let retrained = with_toys(&[&second], || replayed(&made.container, &data));
+        assert_eq!(retrained.unwrap().0, values, "{steps}");
+        // The host sees the types of the recipe: `1.0` did not become `1`.
+        assert!(!calls(&second, "fit").is_empty());
+        let settings = |toy: &Toy| {
+            let fits = calls(toy, "fit").into_iter();
+            fits.map(|fit| fit["params"].to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(settings(&second), settings(&first), "{steps}");
+    }
+}
+
+#[test]
+fn a_transfer_keeps_the_states_before_the_model() {
+    let old = data();
+    let mut new = old.clone();
+    let rows = new["dataset"]["sources"][0]["array"]["values"].as_array_mut();
+    for (index, row) in rows.unwrap().iter_mut().enumerate() {
+        for value in row.as_array_mut().unwrap() {
+            *value = json!(value.as_f64().unwrap() * 2. + index as f64);
+        }
+    }
+    let states = |archive: &OwnedN4a| {
+        let stored = crate::n4a_owner_portable::read_stored_training(archive, Default::default());
+        let stored = stored.unwrap_or_else(|error| panic!("{error}"));
+        let states = stored.fit.states().into_iter();
+        let states = states.map(|(record, state)| {
+            let target = crate::methods::target_state_index(&record.artifact).is_some();
+            let transform = record.node_id.as_str().contains("transform");
+            (target || transform, state.clone())
+        });
+        let (kept, model): (Vec<_>, Vec<_>) = states.partition(|(kept, _)| *kept);
+        (kept, model)
+    };
+    let ridges =
+        json!({"model": {"_or_": [ridge(), {"class": PLS, "params": {"n_components": 1}}]}});
+    for (steps, new_model) in [
+        (
+            json!([SCALE, {"y_processing": SCALE}, {"model": ridge()}]),
+            None,
+        ),
+        (json!([SCALE, CENTER, ridges]), None),
+        (
+            json!([{"branch": {"a": [SCALE], "b": [CENTER]}}, {"merge": "features"}, ridges]),
+            None,
+        ),
+        (
+            json!([CENTER, {"model": ridge()}]),
+            Some(json!({"model": LINE})),
+        ),
+    ] {
+        let host = toy("toy");
+        let archive = sealed(&hosted(&host, steps.clone(), &old, json!({})).unwrap());
+        let mode = RetrainMode::Transfer { new_model };
+        let made = with_toys(&[&host], || again(&archive, &new, mode));
+        let made = made.unwrap_or_else(|error| panic!("{steps}: {error}"));
+        assert!(made.outcome.is_none());
+        let ((before, model), (after, fitted)) = (states(&archive), states(&made.container));
+        assert!(!before.is_empty() && before == after, "{steps}");
+        assert_ne!(model, fitted, "{steps}");
+        // A second transfer starts from the first one, and a full retrain keeps no state.
+        let transfer = RetrainMode::Transfer { new_model: None };
+        let second = with_toys(&[&host], || again(&made.container, &new, transfer)).unwrap();
+        assert_eq!(
+            states(&second.container),
+            (after.clone(), fitted),
+            "{steps}"
+        );
+        let full = with_toys(&[&host], || again(&made.container, &new, RetrainMode::Full));
+        assert_ne!(states(&full.unwrap().container).0, after, "{steps}");
+    }
+}
+
+#[test]
+fn without_the_host_the_archive_can_be_read_and_names_what_it_needs() {
+    let data = data();
+    let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();
+    let archive = sealed(&record);
+    for hosts in [vec![], vec![toy("beta")]] {
+        let hosts = hosts.iter().collect::<Vec<_>>();
+        let error = with_toys(&hosts, || replayed(&archive, &data)).unwrap_err();
+        let expected = "`toy:lib.Line` of toy-lib 1.4.0 at step `";
+        assert!(error.contains(expected), "{error}");
+        assert!(error.contains("needs a `toy` host"), "{error}");
+        let error = with_toys(&hosts, || again(&archive, &data, RetrainMode::Full));
+        assert!(error.err().unwrap().contains("toy:lib.Line"));
+    }
+    let view = read_n4a_training_view(&archive).unwrap();
+    assert_eq!(
+        serde_json::to_value(&view.outcome.score_set).unwrap(),
+        record["results"]["score_set"]
+    );
+    // The record comes back, with the recipe.
+    let opened = recipe_record(&archive).unwrap();
+    for part in ["schema", "config", "package", "training_outcome"] {
+        assert_eq!(opened[part], record[part]);
+    }
+    assert_eq!(
+        later(&[&toy("toy")], &opened),
+        later(&[&toy("toy")], &record)
+    );
+}
+
+#[test]
+fn another_major_version_of_the_library_warns_and_a_state_that_does_not_load_refuses() {
+    let data = data();
+    let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();
+    let archive = sealed(&record);
+    let expected = in_the_run(&record);
+    for (version, warned) in [("1.9.3", false), ("2.0.0", true)] {
+        let host = Arc::new(Toy {
+            version,
+            ..Arc::into_inner(toy("toy")).unwrap()
+        });
+        let (values, warnings) = with_toys(&[&host], || replayed(&archive, &data)).unwrap();
+        assert_eq!(values, expected);
+        assert_eq!(warnings.len(), usize::from(warned), "{warnings:?}");
+        if warned {
+            let text = &warnings[0];
+            assert!(text.contains("fitted with toy-lib 1.4.0 and runs here with toy-lib 2.0.0"));
+        }
+    }
+    let host = Arc::new(Toy {
+        version: "3.0.0",
+        ..Arc::into_inner(toy("toy")).unwrap()
+    });
+    let error = with_toys(&[&host], || replayed(&archive, &data)).unwrap_err();
+    assert!(
+        error.contains("written with toy-lib 1.4.0, does not load"),
+        "{error}"
+    );
+    assert!(
+        error.contains("this library cannot read the state"),
+        "{error}"
+    );
+}
+
+#[test]
+fn another_schema_or_a_changed_member_is_refused() {
+    let data = data();
+    let record = run(json!([SNV, ridge()]), &data).unwrap();
+    let archive = sealed(&record);
+    let mut other = data.clone();
+    other["dataset"]["sources"][0]["feature_names"][0] = json!("g0");
+    let error = replayed(&archive, &other).unwrap_err();
+    assert!(error.contains("schema"), "{error}");
+    let linear = run_steps(
+        json!([{"method_id": "models.regularized.ridge", "role": "regressor"}]),
+        json!([{}]),
+        &data,
+    );
+    let error = recipe_archive(&linear, N4aMemoryBudget::default());
+    assert!(error.err().unwrap().to_string().contains("n4a-produce"));
+}
+
+#[test]
+fn a_saved_run_predicts_from_the_workspace() {
+    let data = data();
+    let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let artifact = folder.path().join("experiment");
+    crate::results::save_run(&record, &artifact).unwrap();
+    let root = folder.path().join("workspace");
+    let library = library();
+    let call = |operation: Value| {
+        let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
+        crate::native_workspace::execute(&root, &request.to_string(), Some(&library))
+            .map(|receipt| receipt["result"].clone())
+            .map_err(|error| error.to_string())
+    };
+    call(json!({"name": "create", "project_id": "runs"})).unwrap();
+    call(json!({"name": "import_experiment", "artifact": artifact})).unwrap();
+    let values = &data["dataset"]["sources"][0]["array"]["values"];
+    let ask = json!({"name": "predict_matrix", "run_id": "dsl-test", "x": values,
+        "sample_ids": data["dataset"]["sample_ids"]});
+    // The scores need no host.
+    let view = call(json!({"name": "query", "run_id": "dsl-test", "arrays": false})).unwrap();
+    assert_eq!(view["score_set"], record["results"]["score_set"]);
+    let error = call(ask.clone()).unwrap_err();
+    assert!(error.contains("needs a `toy` host"), "{error}");
+    let host = toy("toy");
+    let answer = with_toys(&[&host], || call(ask)).unwrap();
+    let expected = in_the_run(&record);
+    for (id, row) in answer["sample_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(answer["y_pred"].as_array().unwrap())
+    {
+        assert_eq!(json!(expected[id.as_str().unwrap()]), *row);
+    }
+}

@@ -649,6 +649,13 @@ impl DatasetPackageMethodsProvider {
         &self.relations
     }
 
+    /// The relations of the training rows, and of the test rows that the run predicts.
+    pub(crate) fn run_relations(&self) -> Vec<&SampleRelationSet> {
+        let test = self.external_envelope.predict_cohort.as_ref();
+        let test = test.map(|cohort| &cohort.relations);
+        std::iter::once(&self.relations).chain(test).collect()
+    }
+
     pub fn source_id(&self) -> &str {
         &self.source_id
     }

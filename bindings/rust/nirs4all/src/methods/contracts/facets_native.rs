@@ -56,7 +56,11 @@ impl NativePackageClosure {
 }
 
 fn native_path(path: &str, extension: &str) -> bool {
-    path.starts_with("methods/")
+    state_path(path, "methods/", extension)
+}
+
+fn state_path(path: &str, folder: &str, extension: &str) -> bool {
+    path.starts_with(folder)
         && path.ends_with(extension)
         && !path.contains('\\')
         && path
@@ -172,7 +176,7 @@ fn native_records(
                     ));
                 }
             }
-            crate::methods_contracts::NATIVE_ESTIMATOR_ARTIFACT_KIND if child => {
+            crate::methods_contracts::NATIVE_ESTIMATOR_ARTIFACT_KIND => {
                 if artifact.plugin.is_some()
                     || artifact.plugin_version.is_some()
                     || artifact.abi_major != Some(crate::methods_contracts::METHODS_ABI_MAJOR)
@@ -182,6 +186,16 @@ fn native_records(
                     || !bytes.starts_with(b"N4ME")
                 {
                     return Err(invalid_payload("N4ME requires plugin-free raw state, safe methods/*.n4me URI and exact Methods ABI 2.13"));
+                }
+            }
+            // Core does not read these bytes: the host that `plugin` names loads them.
+            crate::methods::host::HOST_ESTIMATOR_ARTIFACT_KIND if !child => {
+                let operator = artifact.plugin.as_deref();
+                if !operator.is_some_and(|operator| operator.contains(':'))
+                    || artifact.abi_major.is_some()
+                    || !state_path(uri, "host/", ".state")
+                {
+                    return Err(invalid_payload("a model of a host requires the operator with its language and a safe host/*.state URI"));
                 }
             }
             "methods_role_pipeline" => {

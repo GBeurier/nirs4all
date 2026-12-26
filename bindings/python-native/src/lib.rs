@@ -48,7 +48,7 @@ use nirs4all::{
     parse_native_recipe_json, predict_n4a_model,
     produce_n4a_native_with_view as core_produce_n4a_native_with_view, read_n4a_training_view,
     retrain_n4a_native as core_retrain_n4a_native, NativeActionRequest, NativeInput,
-    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy,
+    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy, RetrainMode,
 };
 use pyo3::{
     buffer::PyBuffer,
@@ -1019,7 +1019,10 @@ fn produce_n4a_native_with_view<'py>(
     run_id,
     container_id,
     embed_training_record = true,
-    memory_budget_bytes = None
+    memory_budget_bytes = None,
+    hosts = Vec::new(),
+    mode = "full",
+    new_model = None
 ))]
 #[allow(clippy::too_many_arguments)]
 fn retrain_n4a_native_with_view<'py>(
@@ -1032,17 +1035,20 @@ fn retrain_n4a_native_with_view<'py>(
     container_id: &str,
     embed_training_record: bool,
     memory_budget_bytes: Option<u64>,
+    hosts: Vec<Bound<'_, PyAny>>,
+    mode: &str,
+    new_model: Option<&str>,
 ) -> PyResult<(Bound<'py, PyBytes>, String)> {
     let (archive_input, budget) = native_archive_input(archive_bytes, memory_budget_bytes)?;
-    let (archive, view) = py
-        .detach(move || -> Result<(Box<[u8]>, String), String> {
+    let (archive, view) =
+        host::attempt(py, hosts, move || -> Result<(Box<[u8]>, String), String> {
             let container = archive_input
                 .into_owned(budget)
                 .map_err(|e| e.to_string())?;
             let produced = core_retrain_n4a_native(
                 &container,
                 NativeRetrainRequest {
-                    mode: Default::default(),
+                    mode: RetrainMode::parse(mode, new_model, budget).map_err(|e| e.to_string())?,
                     record,
                     runtime: NativeRuntime {
                         library: Path::new(methods_library_path),
@@ -1057,7 +1063,7 @@ fn retrain_n4a_native_with_view<'py>(
             .map_err(|e| e.to_string())?;
             let view = produced.view_json()?;
             Ok((produced.container.into_archive_bytes(), view))
-        })
+        })?
         .map_err(|detail| n4a_error("retraining", detail))?;
     Ok((
         materialize(py, &archive, archive.len() as u64, budget)?,
@@ -1102,7 +1108,8 @@ fn inspect_n4a_bytes(
     methods_library_path,
     methods_library_sha256,
     require_training_schema = true,
-    memory_budget_bytes = None
+    memory_budget_bytes = None,
+    hosts = Vec::new()
 ))]
 #[allow(clippy::too_many_arguments)]
 fn predict_n4a_native_json(
@@ -1118,9 +1125,10 @@ fn predict_n4a_native_json(
     methods_library_sha256: &str,
     require_training_schema: bool,
     memory_budget_bytes: Option<u64>,
+    hosts: Vec<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     let (archive_input, budget) = native_archive_input(archive_bytes, memory_budget_bytes)?;
-    py.detach(move || -> Result<String, String> {
+    host::attempt(py, hosts, move || -> Result<String, String> {
         let container = archive_input
             .into_owned(budget)
             .map_err(|e| e.to_string())?;
@@ -1156,7 +1164,7 @@ fn predict_n4a_native_json(
             "class_labels": prediction.class_labels,
         });
         serde_json::to_string(&encoded).map_err(|e| e.to_string())
-    })
+    })?
     .map_err(|detail| n4a_error("prediction", detail))
 }
 
@@ -1199,12 +1207,19 @@ fn chart_json(input: &str, format: &str, methods_library_path: Option<&str>) -> 
 }
 
 /// Shared Rust dispatcher used when no external CLI was requested.
+/// `hosts` run the operators that Methods does not have.
 #[pyfunction]
-fn execute_archive_command(args: Vec<String>) -> PyResult<()> {
-    nirs4all::archive_command::execute_archive_command(
-        args.into_iter().map(std::ffi::OsString::from),
-    )
-    .map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
+#[pyo3(signature = (args, hosts=Vec::new()))]
+fn execute_archive_command(
+    py: Python<'_>,
+    args: Vec<String>,
+    hosts: Vec<Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    let args = args.into_iter().map(std::ffi::OsString::from);
+    host::attempt(py, hosts, || {
+        nirs4all::archive_command::execute_archive_command(args).map_err(|e| e.to_string())
+    })?
+    .map_err(pyo3::exceptions::PyRuntimeError::new_err)
 }
 
 /// Immutable validated owner-neutral `.n4a` container held in memory.

@@ -13,7 +13,7 @@ def write_recipe(value: Any, reference: Callable[[Any], Any]) -> Any:
     that differ from the defaults. `reference` names each other class, object and function.
     """
     if isinstance(value, Mapping):
-        return {key: write_recipe(item, reference) for key, item in value.items()}
+        return {key: write_recipe(_search(item) if key in ("finetune_params", "tuning") else item, reference) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         items = [write_recipe(item, reference) for item in value]
         return [{"split": item} if _is_splitter(old) else item for old, item in zip(value, items, strict=True)]
@@ -41,6 +41,22 @@ def n4m_reference(value: Any) -> Any:
     params, defaults = (write_recipe(item.get_params(deep=False), n4m_reference) for item in (value, cls()))
     params = {name: item for name, item in params.items() if item != defaults[name]}
     return {"class": f"n4m:{method}", "params": params} if params else f"n4m:{method}"
+
+
+def _search(options: Any) -> Any:
+    """The options of a search, with its ranges written as objects."""
+    if not isinstance(options, Mapping):
+        return options
+    return {key: _ranges(item) if key in ("model_params", "train_params", "space") else item for key, item in options.items()}
+
+
+def _ranges(values: Any) -> Any:
+    """A tuple of two numbers is a range, and JSON has lists only."""
+    if isinstance(values, Mapping):
+        return {key: _ranges(item) for key, item in values.items()}
+    if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
+        return {"type": "int" if all(type(item) is int for item in values) else "float", "low": values[0], "high": values[1]}
+    return values
 
 
 def _is_splitter(operator: Any) -> bool:

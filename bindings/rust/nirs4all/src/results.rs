@@ -209,12 +209,16 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
                 "model archive does not close over experiment winner",
             ));
         }
-        let rows: Vec<Value> = native
-            .predictions
-            .iter()
-            .map(|row| serde_json::to_value(row).map_err(|error| error.to_string()))
-            .collect::<Result<_, _>>()?;
-        crate::result_projection::validate_training_predictions(outcome, &rows)?;
+        // The rows of a recipe run name their reports in the score set, which is the one of
+        // the outcome: `read_native_results_bytes` compares them.
+        if native.manifest.get("run").is_none() {
+            let rows: Vec<Value> = native
+                .predictions
+                .iter()
+                .map(|row| serde_json::to_value(row).map_err(|error| error.to_string()))
+                .collect::<Result<_, _>>()?;
+            crate::result_projection::validate_training_predictions(outcome, &rows)?;
+        }
         Some(model_path)
     };
     Ok(ExperimentResults {
@@ -262,8 +266,21 @@ pub fn write_training_results(
     read_native_results(directory).map_err(|error| error.to_string())
 }
 
-/// Save the result of a recipe run as an experiment, which a workspace imports. The
-/// model stays in the record: a `.n4a` file does not admit its estimators yet.
+/// Write an archive at a path that does not exist yet.
+pub(crate) fn publish_archive(archive: &crate::n4a::OwnedN4a, path: &Path) -> Result<(), String> {
+    let parent = path.parent().filter(|path| !path.as_os_str().is_empty());
+    let parent = parent.unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    std::io::Write::write_all(file.as_file_mut(), archive.archive_bytes())
+        .and_then(|()| file.as_file_mut().sync_all())
+        .map_err(|error| error.to_string())?;
+    file.persist_noclobber(path)
+        .map_err(|error| format!("{}: {}", path.display(), error.error))?;
+    Ok(())
+}
+
+/// Save the result of a recipe run and its model as an experiment, which a workspace
+/// imports.
 pub fn save_run(
     record: &Value,
     destination: impl AsRef<Path>,
@@ -274,7 +291,12 @@ pub fn save_run(
     let files = native.path();
     dag_ml_results::write_native_results(files, view.manifest, view.score_set, view.predictions)
         .map_err(|error| error.to_string())?;
-    save_experiment_results(files, destination, None)
+    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+    let archive = crate::n4a_owner_native::recipe_archive(record, budget);
+    let archive = archive.map_err(|error| error.to_string())?;
+    let model = files.join("model.n4a");
+    publish_archive(&archive, &model)?;
+    save_experiment_results(files, destination, Some(&model))
 }
 
 /// Atomically save a native result and optional selected Core Archive V2.

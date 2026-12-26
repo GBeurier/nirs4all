@@ -1,41 +1,95 @@
 //! The searches of a DSL recipe, `tuning` and `finetune_params`. DAG-ML runs the
-//! trials. This module gives it the Methods optimiser and controllers.
+//! trials. This module gives it the Methods optimiser, or the one of a host, and the
+//! controllers.
 use super::*;
 use crate::methods::controllers::hpo::{create_options, create_space};
-use crate::methods::host;
+use crate::methods::host::{self, HostAction, HostCall, HostRows, HostTask};
 use crate::methods_contracts::{N4mManifest, N4mManifestMethod};
 use dag_ml_core::hpo::{
-    HpoCategory, HpoDirection, HpoMetric, HpoOptimizerConfig, HpoParameter, HpoPruner,
-    HpoSearchSpace,
+    HpoDirection, HpoMetric, HpoOptimizerConfig, HpoParameter, HpoPruner, HpoSearchSpace,
 };
 use dag_ml_core::{
-    DagMlError, DslTuningOptions, ExecutionPlan, HostHpoProposalSource, MetricObjective, NodeId,
-    RuntimeControllerRegistry, StructureSearch, StructureSearchOutcome, STRUCTURE_PARAMETER,
+    DagMlError, DslTuningDomain, DslTuningEngine, DslTuningOptions, DslTuningRangeKind,
+    ExecutionPlan, HostHpoCheckpoint, HostHpoProgress, HostHpoProposalSource, HostHpoSearchStatus,
+    MetricObjective, NodeId, RuntimeControllerRegistry, SearchCheckpoint, StructureSearch,
+    StructureSearchOutcome, STRUCTURE_PARAMETER,
 };
 use serde_json::json;
+use std::sync::Arc;
 
 /// Startup trials of the samplers and the pruners, as in the Python SDK.
 const STARTUP_TRIALS: i32 = 10;
+/// The language of the only host with Optuna, and the operator of its studies.
+const OPTUNA: (&str, &str) = ("python", "optuna");
 
-/// A model that the proposals change.
+/// A searched parameter: its name in the step, and the operator that has it.
+#[derive(Clone)]
+struct Searched {
+    name: String,
+    method: N4mManifestMethod,
+}
+
+/// A pipeline that the proposals change.
 struct Candidate {
     /// The name of the structure. None when the search has no choice of structure.
     structure: Option<String>,
-    method: N4mManifestMethod,
-    /// The searched parameters that the model has: path and name.
-    parameters: BTreeMap<String, String>,
+    /// The searched parameters that its steps have, by path.
+    parameters: BTreeMap<String, Searched>,
 }
 
-struct Proposals {
-    optimizer: n4m::Optimizer,
-    space: HpoSearchSpace,
+/// What both optimisers need.
+struct Study {
+    tuning: DslTuningOptions,
     candidates: Vec<Candidate>,
-    /// The number that the optimiser gave to the trial.
-    trial: i64,
+    objective: MetricObjective,
+    folds: usize,
 }
+
+type Proposal = BTreeMap<String, Value>;
 
 fn owner(error: impl std::fmt::Display) -> DagMlError {
     DagMlError::RuntimeValidation(format!("Methods optimiser: {error}"))
+}
+
+/// The finished trials of a search on disk, written again after each trial.
+struct CheckpointFile<'a>(&'a Path);
+
+impl CheckpointFile<'_> {
+    fn error(&self, error: impl std::fmt::Display) -> DagMlError {
+        DagMlError::RuntimeValidation(format!("search checkpoint {}: {error}", self.0.display()))
+    }
+
+    fn read(&self) -> dag_ml_core::Result<Option<HostHpoCheckpoint>> {
+        match std::fs::read(self.0) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|error| self.error(error)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(self.error(error)),
+        }
+    }
+}
+
+impl HostHpoProgress for CheckpointFile<'_> {
+    fn checkpoint(
+        &mut self,
+        checkpoint: &HostHpoCheckpoint,
+        _: HostHpoSearchStatus,
+    ) -> dag_ml_core::Result<bool> {
+        // A stop during the write leaves the file of the trial before.
+        let parent = self
+            .0
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let parent = parent.unwrap_or_else(|| Path::new("."));
+        let write = || {
+            let file = tempfile::NamedTempFile::new_in(parent)?;
+            serde_json::to_writer(&file, checkpoint)?;
+            file.persist(self.0)?;
+            Ok::<_, std::io::Error>(true)
+        };
+        write().map_err(|error| self.error(error))
+    }
 }
 
 /// Search the structures of `request` and return the request of the winner.
@@ -45,26 +99,12 @@ pub(super) fn search(
     manifest: &N4mManifest,
     provider: &DatasetPackageMethodsProvider,
     library: &Path,
+    checkpoint: Option<&Path>,
 ) -> Result<StructureSearchOutcome, String> {
     let runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     let run = || {
         let search = StructureSearch::new(request, tuning)?;
-        let objective = request.options.selection.metric.objective;
-        let candidates = search.structures().iter().map(|one| {
-            let mut nodes = one.graph.nodes.iter();
-            let model = nodes.find(|node| node.id == one.target_node);
-            let bindings = one.parameter_bindings.iter();
-            Ok(Candidate {
-                structure: Some(one.recipe_id.to_string()),
-                method: method(manifest, model.map(|node| &node.params))?,
-                parameters: bindings
-                    .map(|(path, binding)| (path.clone(), binding.param_path.clone()))
-                    .collect(),
-            })
-        });
-        let candidates = candidates.collect::<dag_ml_core::Result<_>>()?;
-        let mut proposals = Proposals::new(candidates, tuning, objective, search.plan())?;
         let mut controllers = RuntimeControllerRegistry::new();
         let store = crate::methods::register_host_feature_store(
             &mut controllers,
@@ -74,8 +114,45 @@ pub(super) fn search(
             None,
             Some(&search.plan().graph_plan.graph),
         )?;
-        store.bind_rows(&[provider.relations()])?;
-        search.run(&mut proposals, &controllers, provider)
+        store.bind_rows(&provider.run_relations())?;
+        let objective = request.options.selection.metric.objective;
+        let mut optimizer = |search: &StructureSearch<'_>| {
+            let candidates = search.structures().iter().map(|one| {
+                let bindings = one.parameter_bindings.iter().map(|(path, binding)| {
+                    let mut nodes = one.graph.nodes.iter();
+                    let node = nodes.find(|node| node.id == binding.node_id);
+                    let searched = Searched {
+                        name: binding.param_path.clone(),
+                        method: method(manifest, node.map(|node| &node.params))?,
+                    };
+                    Ok((path.clone(), searched))
+                });
+                Ok(Candidate {
+                    structure: Some(one.recipe_id.to_string()),
+                    parameters: bindings.collect::<dag_ml_core::Result<_>>()?,
+                })
+            });
+            let candidates = candidates.collect::<dag_ml_core::Result<_>>()?;
+            proposals(candidates, search.tuning(), objective, search.plan())
+        };
+        let mut file = checkpoint.map(CheckpointFile);
+        let checkpoint = file.as_mut().map(|file| {
+            let finished = file.read()?;
+            Ok::<_, DagMlError>(SearchCheckpoint {
+                finished,
+                progress: file,
+            })
+        });
+        let checkpoint = checkpoint.transpose()?;
+        let mut outcome = search.run(&mut optimizer, &controllers, provider, checkpoint)?;
+        // The points of a grid come from the recipe, where `8` can stand for `8.0`.
+        for node in &mut outcome.request.graph.nodes {
+            if let Ok(method) = method(manifest, Some(&node.params)) {
+                node.params = method.typed_params(&node.params);
+            }
+        }
+        outcome.request.request_fingerprint = outcome.request.compute_fingerprint()?;
+        Ok(outcome)
     };
     run().map_err(|e: DagMlError| e.to_string())
 }
@@ -94,50 +171,128 @@ pub(crate) fn scope_optimizer() -> impl FnMut(
         }
         let manifest = manifest.as_ref().expect("read above");
         let model = plan.node_plans.get(node).map(|node| &node.params);
+        let method = method(manifest, model)?;
         let paths = search.space.keys();
-        let parameters = paths.filter_map(|path| Some((path, path.strip_prefix("model.")?)));
+        let parameters = paths.filter_map(|path| {
+            let searched = Searched {
+                name: path.strip_prefix("model.")?.into(),
+                method: method.clone(),
+            };
+            Some((path.clone(), searched))
+        });
         let candidate = Candidate {
             structure: None,
-            method: method(manifest, model)?,
-            parameters: parameters
-                .map(|(path, name)| (path.clone(), name.to_string()))
-                .collect(),
+            parameters: parameters.collect(),
         };
         let objective = search.direction.ok_or_else(|| owner("no direction"))?;
-        Ok(Box::new(Proposals::new(
-            vec![candidate],
-            search,
-            objective,
-            plan,
-        )?))
+        proposals(vec![candidate], search, objective, plan)
     }
 }
 
-/// The model with these parameters, of Methods or of a host of the session.
+/// The operator with these parameters, of Methods or of a host of the session.
 fn method(
     manifest: &N4mManifest,
     params: Option<&BTreeMap<String, Value>>,
 ) -> dag_ml_core::Result<N4mManifestMethod> {
     let id = params.and_then(|params| params.get("method_id")?.as_str());
-    let id = id.ok_or_else(|| owner("a structure has no model"))?;
+    let id = id.ok_or_else(|| owner("a searched step has no operator"))?;
     if let Some(method) = manifest.methods.iter().find(|one| one.method_id == id) {
         return Ok(method.clone());
     }
     let hosted = host::host_session().map(|session| host::host_method(&session, id));
     let hosted = hosted.transpose().map_err(owner)?.flatten();
-    hosted.ok_or_else(|| owner(format!("no library has the model `{id}`")))
+    hosted.ok_or_else(|| owner(format!("no library has the operator `{id}`")))
 }
 
-impl Proposals {
-    fn new(
-        candidates: Vec<Candidate>,
-        tuning: &DslTuningOptions,
-        objective: MetricObjective,
-        plan: &ExecutionPlan,
-    ) -> dag_ml_core::Result<Self> {
-        let mut space = tuning.search_space()?;
-        let ids = candidates.iter().filter_map(|one| one.structure.clone());
-        let ids = ids.map(HpoCategory::String).collect::<Vec<_>>();
+fn proposals(
+    candidates: Vec<Candidate>,
+    tuning: &DslTuningOptions,
+    objective: MetricObjective,
+    plan: &ExecutionPlan,
+) -> dag_ml_core::Result<Box<dyn HostHpoProposalSource>> {
+    let study = Study {
+        tuning: tuning.clone(),
+        candidates,
+        objective,
+        folds: plan.fold_set.as_ref().map_or(0, |set| set.folds.len()),
+    };
+    Ok(match tuning.engine {
+        DslTuningEngine::N4m => Box::new(Native::new(study)?),
+        DslTuningEngine::Optuna => Box::new(Hosted::new(study)?),
+    })
+}
+
+impl Study {
+    /// The names of the structures, in their order. Empty without a choice.
+    fn structures(&self) -> impl Iterator<Item = &String> {
+        let names = self.candidates.iter();
+        names.filter_map(|one| one.structure.as_ref())
+    }
+
+    /// The proposal of a trial. `drawn` gives, by path, the place of a choice, a number
+    /// or a list, and nothing for a parameter whose condition is not met.
+    fn proposal(
+        &self,
+        structure: usize,
+        drawn: impl Fn(&str) -> dag_ml_core::Result<Option<Value>>,
+    ) -> dag_ml_core::Result<Proposal> {
+        let one = &self.candidates[structure];
+        let mut proposal = Proposal::new();
+        if let Some(name) = &one.structure {
+            proposal.insert(STRUCTURE_PARAMETER.into(), json!(name));
+        }
+        for (path, searched) in &one.parameters {
+            let Some(drawn) = drawn(path)? else {
+                continue;
+            };
+            let value = match self.tuning.space[path].choices() {
+                None => drawn,
+                Some(choices) => drawn
+                    .as_u64()
+                    .and_then(|index| choices.get(index as usize))
+                    .ok_or_else(|| owner(format!("`{path}` has no choice {drawn}")))?
+                    .clone(),
+            };
+            // `8` and `8.0` are two signed values: write the type of the operator.
+            let typed = BTreeMap::from([(searched.name.clone(), value)]);
+            let typed = searched.method.typed_params(&typed);
+            proposal.extend(typed.into_values().map(|value| (path.clone(), value)));
+        }
+        Ok(proposal)
+    }
+
+    /// The parameters of the first trial, with the place of each choice.
+    fn forced(&self) -> impl Iterator<Item = (&String, Value)> {
+        self.tuning.force_params.iter().map(|(path, value)| {
+            let choices = self.tuning.space[path].choices();
+            let index = choices.and_then(|_| self.tuning.space[path].position(value));
+            (path, index.map_or_else(|| value.clone(), Value::from))
+        })
+    }
+}
+
+/// The numbers of a trial and its score. A pruned or failed trial has no score.
+type Ended = (Vec<(String, f64)>, Option<f64>);
+
+/// The optimiser of Methods.
+struct Native {
+    study: Study,
+    space: HpoSearchSpace,
+    optimizer: n4m::Optimizer,
+    phase: Option<u32>,
+    /// The number that the optimiser gave to the trial.
+    trial: i64,
+    /// Each trial that ended, for the optimiser of the next phase.
+    ended: Vec<Ended>,
+}
+
+impl Native {
+    fn new(study: Study) -> dag_ml_core::Result<Self> {
+        let mut space = study.tuning.search_space()?;
+        let ids = study.structures().cloned();
+        let ids = ids
+            .map(dag_ml_core::hpo::HpoCategory::String)
+            .collect::<Vec<_>>();
         if !ids.is_empty() {
             // The structure is the last parameter: the order is part of the draw.
             space.parameters.push(HpoParameter::Categorical {
@@ -145,77 +300,174 @@ impl Proposals {
                 values: ids,
             });
         }
-        let mut native = create_space(&space).map_err(owner)?;
+        let phase = (!study.tuning.phases.is_empty()).then_some(0);
+        let optimizer = Self::optimizer(&study, &space, phase)?;
+        let forced = study.forced().map(|(path, value)| match &value {
+            Value::Array(values) => {
+                let values = values.iter().enumerate();
+                let numbers = values.map(|(index, value)| (format!("{path}#{index}"), value));
+                numbers
+                    .map(|(name, value)| Some((name, value.as_f64()?)))
+                    .collect::<Option<Vec<_>>>()
+            }
+            value => value.as_f64().map(|value| vec![(path.clone(), value)]),
+        });
+        let forced = forced.collect::<Option<Vec<_>>>();
+        let forced = forced.ok_or_else(|| owner("`force_params` takes numbers for a range"))?;
+        if !forced.is_empty() {
+            enqueue(&optimizer, &forced.concat())?;
+        }
+        Ok(Self {
+            study,
+            space,
+            optimizer,
+            phase,
+            trial: 0,
+            ended: Vec::new(),
+        })
+    }
+
+    /// A new optimiser, of the whole search or of one phase. Another seed for each
+    /// phase: with the same one, a phase starts with the values of the phase before.
+    fn optimizer(
+        study: &Study,
+        space: &HpoSearchSpace,
+        phase: Option<u32>,
+    ) -> dag_ml_core::Result<n4m::Optimizer> {
+        let tuning = &study.tuning;
+        let mut native = create_space(space).map_err(owner)?;
+        let mut require = |path: &str, parent: &str, label: &str| {
+            let (names, labels) = ([path, parent], [None, Some(label)]);
+            let kind = n4m::ConstraintKind::ConditionIn;
+            let added = native.add_constraint(kind, &names, &labels);
+            added.map(drop).map_err(owner)
+        };
         for path in tuning.space.keys() {
-            for one in &candidates {
+            // The optimiser takes one parent for each parameter: that of the recipe first.
+            // `proposal` leaves out a value that the structure does not use.
+            if let Some((parent, labels)) = tuning.condition(path)? {
+                for label in labels {
+                    require(path, parent, &label)?;
+                }
+                continue;
+            }
+            for one in &study.candidates {
                 if let (Some(id), true) = (&one.structure, one.parameters.contains_key(path)) {
-                    let names = [path.as_str(), STRUCTURE_PARAMETER];
-                    let values = [None, Some(id.as_str())];
-                    native
-                        .add_constraint(n4m::ConstraintKind::ConditionIn, &names, &values)
-                        .map_err(owner)?;
+                    require(path, STRUCTURE_PARAMETER, id)?;
                 }
             }
         }
-        let (sampler, pruner) = tuning.optimizer()?;
-        let folds = plan.fold_set.as_ref().map_or(0, |set| set.folds.len());
+        let of_phase = |phase| DslTuningOptions {
+            phases: vec![tuning.phases[phase as usize].clone()],
+            ..tuning.clone()
+        };
+        let (sampler, pruner) = match phase {
+            Some(phase) => of_phase(phase).optimizer()?,
+            None => tuning.optimizer()?,
+        };
         let options = create_options(&HpoOptimizerConfig {
             sampler,
             pruner,
-            direction: match objective {
+            direction: match study.objective {
                 MetricObjective::Minimize => HpoDirection::Minimize,
                 MetricObjective::Maximize => HpoDirection::Maximize,
             },
             // Not read: the direction is explicit.
             metric: HpoMetric::Rmse,
-            seed: tuning.seed.unwrap_or(0),
+            seed: tuning.seed().wrapping_add(phase.unwrap_or(0).into()),
             n_startup_trials: STARTUP_TRIALS,
             max_resource: if pruner == HpoPruner::Hyperband {
-                folds as i32
+                study.folds as i32
             } else {
                 0
             },
             reduction_factor: 0,
         });
         let context = n4m::Context::new().map_err(owner)?;
-        Ok(Self {
-            optimizer: n4m::Optimizer::new(&context, &native, &options).map_err(owner)?,
-            space,
-            candidates,
-            trial: 0,
-        })
+        n4m::Optimizer::new(&context, &native, &options).map_err(owner)
+    }
+
+    fn end(&mut self, score: Option<f64>) {
+        if let Some(last) = self.ended.last_mut() {
+            last.1 = score;
+        }
     }
 }
 
-impl HostHpoProposalSource for Proposals {
-    fn ask(&mut self, _: u32) -> dag_ml_core::Result<Option<BTreeMap<String, Value>>> {
+fn enqueue(optimizer: &n4m::Optimizer, values: &[(String, f64)]) -> dag_ml_core::Result<()> {
+    let values = values.iter().map(|(name, value)| (name.as_str(), *value));
+    let values = values.collect::<Vec<_>>();
+    optimizer.enqueue(&values).map_err(owner)
+}
+
+impl HostHpoProposalSource for Native {
+    fn ask(&mut self, index: u32) -> dag_ml_core::Result<Option<Proposal>> {
+        self.ask_in_phase(index, None)
+    }
+
+    fn ask_in_phase(
+        &mut self,
+        _: u32,
+        phase: Option<u32>,
+    ) -> dag_ml_core::Result<Option<Proposal>> {
+        if phase != self.phase {
+            // The new sampler learns from the trials of the phases before.
+            self.optimizer = Self::optimizer(&self.study, &self.space, phase)?;
+            self.phase = phase;
+            for (values, score) in &self.ended {
+                if let Some(score) = score {
+                    enqueue(&self.optimizer, values)?;
+                    let trial = self.optimizer.ask().map_err(owner)?;
+                    let id = trial.id().map_err(owner)?;
+                    self.optimizer.tell(id, *score).map_err(owner)?;
+                }
+            }
+        }
         let trial = self.optimizer.ask().map_err(owner)?;
         self.trial = trial.id().map_err(owner)?;
         let choice = |name: &str| trial.category(name).map(|(index, _)| index as usize);
-        let index = match self.candidates[0].structure {
+        let structure = match self.study.structures().next() {
             Some(_) => choice(STRUCTURE_PARAMETER).map_err(owner)?,
             None => 0,
         };
-        let one = &self.candidates[index];
-        let structure = one.structure.iter();
-        let mut proposal = structure
-            .map(|id| (STRUCTURE_PARAMETER.to_string(), json!(id)))
-            .collect::<BTreeMap<_, _>>();
-        for (path, name) in &one.parameters {
-            let parameter = self.space.parameters.iter().find(|one| one.name() == path);
-            let value = match parameter {
-                Some(HpoParameter::Int { .. }) => json!(trial.int(path).map_err(owner)?),
-                Some(HpoParameter::Categorical { values, .. }) => {
-                    json!(values[choice(path).map_err(owner)?])
-                }
-                _ => json!(trial.float(path).map_err(owner)?),
-            };
-            // `8` and `8.0` are two signed values: write the type of Methods.
-            let typed = one
-                .method
-                .typed_params(&BTreeMap::from([(name.clone(), value)]));
-            proposal.extend(typed.into_values().map(|value| (path.clone(), value)));
+        let mut numbers = Vec::new();
+        if self.study.structures().next().is_some() {
+            numbers.push((STRUCTURE_PARAMETER.to_string(), structure as f64));
         }
+        let mut drawn = BTreeMap::new();
+        for path in self.study.candidates[structure].parameters.keys() {
+            if !trial.is_active(path).map_err(owner)? {
+                continue;
+            }
+            let mut read = |name: String, integer: bool| {
+                let value = match integer {
+                    true => json!(trial.int(&name).map_err(owner)?),
+                    false => json!(trial.float(&name).map_err(owner)?),
+                };
+                numbers.push((name, value.as_f64().unwrap_or_default()));
+                Ok::<_, DagMlError>(value)
+            };
+            let value = match &self.study.tuning.space[path].domain {
+                DslTuningDomain::Choices { .. } => {
+                    let index = choice(path).map_err(owner)?;
+                    numbers.push((path.clone(), index as f64));
+                    json!(index)
+                }
+                DslTuningDomain::Range(range) => {
+                    read(path.clone(), range.kind == DslTuningRangeKind::Int)?
+                }
+                DslTuningDomain::SortedTuple { length, range } => {
+                    let integer = range.kind == DslTuningRangeKind::Int;
+                    let elements = 0..length.0;
+                    let elements = elements.map(|index| read(format!("{path}#{index}"), integer));
+                    Value::Array(elements.collect::<dag_ml_core::Result<_>>()?)
+                }
+            };
+            drawn.insert(path.clone(), value);
+        }
+        let drawn = |path: &str| Ok(drawn.get(path).cloned());
+        let proposal = self.study.proposal(structure, drawn)?;
+        self.ended.push((numbers, None));
         Ok(Some(proposal))
     }
 
@@ -226,6 +478,7 @@ impl HostHpoProposalSource for Proposals {
     }
 
     fn tell(&mut self, _: u32, score: f64) -> dag_ml_core::Result<()> {
+        self.end(Some(score));
         self.optimizer.tell(self.trial, score).map_err(owner)
     }
 
@@ -243,5 +496,136 @@ impl HostHpoProposalSource for Proposals {
         self.optimizer
             .tell_result(self.trial, n4m::TrialStatus::Failed, 0.0, Some(&error))
             .map_err(owner)
+    }
+}
+
+/// An Optuna study in the Python host. It proposes the parameters; Core fits and scores.
+struct Hosted {
+    study: Study,
+    host: Arc<dyn host::Host>,
+    handle: u64,
+}
+
+impl Hosted {
+    fn new(study: Study) -> dag_ml_core::Result<Self> {
+        let session = host::host_session();
+        let reference = format!("{}:{}", OPTUNA.0, OPTUNA.1);
+        let host = session
+            .as_ref()
+            .and_then(|session| session.host(&reference));
+        let host = host.ok_or_else(|| {
+            DagMlError::RuntimeValidation(
+                "`engine: optuna` needs the Python SDK; write `engine: n4m`, which runs in every language"
+                    .into(),
+            )
+        })?;
+        let tuning = &study.tuning;
+        let parameters = tuning.space.iter().map(|(path, values)| {
+            Ok(json!({
+                "name": path, "values": values, "labels": values.labels(),
+                "condition": tuning.condition(path)?,
+            }))
+        });
+        let structures = study.candidates.iter().map(|one| {
+            let names = one.parameters.keys().collect::<Vec<_>>();
+            json!({"name": one.structure, "parameters": names})
+        });
+        let forced = study.forced().collect::<BTreeMap<_, _>>();
+        let config = json!({
+            "sampler": tuning.sampler(), "pruner": tuning.pruner(), "seed": tuning.seed(),
+            "direction": study.objective, "phases": tuning.phases,
+            "parameters": parameters.collect::<dag_ml_core::Result<Vec<_>>>()?,
+            "structures": structures.collect::<Vec<_>>(), "force_params": forced,
+        });
+        let host = host.clone();
+        let answer = call(host.as_ref(), HostAction::OpenStudy, None, config)?;
+        let handle = answer.handle;
+        let handle = handle.ok_or_else(|| optuna("the host gives no study"))?;
+        Ok(Self {
+            study,
+            host,
+            handle,
+        })
+    }
+
+    fn call(&self, action: HostAction, params: Value) -> dag_ml_core::Result<Option<Value>> {
+        let answer = call(self.host.as_ref(), action, Some(self.handle), params)?;
+        Ok(answer.result)
+    }
+}
+
+fn optuna(error: impl std::fmt::Display) -> DagMlError {
+    DagMlError::RuntimeValidation(format!("Optuna: {error}"))
+}
+
+fn call(
+    host: &dyn host::Host,
+    action: HostAction,
+    handle: Option<u64>,
+    params: Value,
+) -> dag_ml_core::Result<host::HostAnswer> {
+    let params = serde_json::from_value(params)?;
+    let call = HostCall {
+        action,
+        operator: OPTUNA.1,
+        params: &params,
+        task: &HostTask::default(),
+        handle,
+        rows: HostRows::default(),
+        state: None,
+    };
+    host.call(&call).map_err(|error| optuna(error.message))
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        // The study is only memory of the host.
+        let _ = self.call(HostAction::Release, json!({}));
+    }
+}
+
+impl HostHpoProposalSource for Hosted {
+    fn ask(&mut self, trial: u32) -> dag_ml_core::Result<Option<Proposal>> {
+        self.ask_in_phase(trial, None)
+    }
+
+    fn ask_in_phase(
+        &mut self,
+        trial: u32,
+        phase: Option<u32>,
+    ) -> dag_ml_core::Result<Option<Proposal>> {
+        let asked = json!({"trial": trial, "phase": phase});
+        let Some(drawn) = self.call(HostAction::AskTrial, asked)? else {
+            return Ok(None);
+        };
+        let structure = drawn[STRUCTURE_PARAMETER].as_u64().unwrap_or(0) as usize;
+        let values = |path: &str| Ok(drawn["params"].get(path).cloned());
+        self.study.proposal(structure, values).map(Some)
+    }
+
+    fn report_intermediate(
+        &mut self,
+        trial: u32,
+        step: u32,
+        score: f64,
+    ) -> dag_ml_core::Result<bool> {
+        let report = json!({"trial": trial, "step": step, "score": score});
+        let stop = self.call(HostAction::ReportTrial, report)?;
+        Ok(stop == Some(Value::Bool(true)))
+    }
+
+    fn tell(&mut self, trial: u32, score: f64) -> dag_ml_core::Result<()> {
+        let told = json!({"trial": trial, "state": "complete", "score": score});
+        self.call(HostAction::TellTrial, told).map(drop)
+    }
+
+    fn pruned(&mut self, trial: u32) -> dag_ml_core::Result<()> {
+        let told = json!({"trial": trial, "state": "pruned"});
+        self.call(HostAction::TellTrial, told).map(drop)
+    }
+
+    fn fail(&mut self, trial: u32, _: &str) -> dag_ml_core::Result<()> {
+        let told = json!({"trial": trial, "state": "fail"});
+        self.call(HostAction::TellTrial, told).map(drop)
     }
 }

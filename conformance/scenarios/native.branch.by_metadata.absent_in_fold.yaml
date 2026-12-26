@@ -22,7 +22,6 @@ expect:
   anchor: anchors/native.branch.by_metadata.absent_in_fold.json
   warnings:
     - "The steps of branch `site__Albi` learn from the training rows with the `site` `Albi`. 1 fit(s) have none: fold:declared:1 (25 rows). There they learn from all training rows, and the predictions for the rows of this branch are extrapolations."
-    - "not predicted during training: 4 rows of the `test` partition"
   selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
   oof: {atol: 1.0e-10}
   scores: {kind: regression, atol: 1.0e-12}

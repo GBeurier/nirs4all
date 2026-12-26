@@ -20,6 +20,7 @@ classdef NativePipeline
             addParameter(p, 'operands', []);
             addParameter(p, 'predictionNames', {});
             addParameter(p, 'folds', []);
+            addParameter(p, 'searchCheckpoint', '');
             addParameter(p, 'sourceId', 'spectra'); addParameter(p, 'cli', '');
             addParameter(p, 'methodsLibrary', getenv('N4M_LIBRARY_PATH'));
             parse(p, varargin{:}); options = p.Results;
@@ -41,6 +42,9 @@ classdef NativePipeline
                 folds = options.folds;
                 if isstruct(folds), folds = num2cell(folds); end % one fold is still a list
                 record = [record ',"folds":' jsonencode(folds)];
+            end
+            if ~isempty(options.searchCheckpoint)
+                record = [record ',"search_checkpoint":' jsonencode(options.searchCheckpoint)];
             end
             record = [record '}'];
             [~, id] = fileparts(tempname());

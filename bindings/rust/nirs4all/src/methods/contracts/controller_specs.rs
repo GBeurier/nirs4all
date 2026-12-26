@@ -124,6 +124,9 @@ pub struct N4mManifestMethod {
     /// Usage (`none`, `optional`, `required`) of each fit input other than X.
     #[serde(default)]
     pub inputs: BTreeMap<String, String>,
+    /// Library of an operator of a host, with its version. Absent for a method of Methods.
+    #[serde(default)]
+    pub library: Option<String>,
 }
 
 /// `input` is required when `parameter` takes one of `values` (enum labels,

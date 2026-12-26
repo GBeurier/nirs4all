@@ -371,6 +371,10 @@ PROPOSALS = {
         (0, 0.351263096165505), (2, 1.8848529164997931), (2, 0.06376508858155266), (2, 0.08028269527883716),
         (2, 0.033108847949917), (2, 0.022792942161694633), (2, 0.04352178477865353), (3, 1),
     ], [10, 12, 19], (0.38003265843914236, 0.39834980024675093)),
+    # A grid needs no optimiser: each structure in turn, with the values of its parameter.
+    "native.tune.grid": ([
+        (structure, value) for structure in range(4) for value in ((1, 2) if structure % 2 else (0.125, 8.0))
+    ], [], (0.3975127371822504, 0.42279982325042653)),
 }
 
 
@@ -413,7 +417,7 @@ def native_topology_search(data: Path, anchors: Path) -> None:
             "provenance": provenance(
                 "scikit-learn, every proposal on the two folds",
                 shares_component="the proposals and the pruned trials come from the Methods optimiser, through the Python SDK",
-            ),
+            ) if name != "native.tune.grid" else provenance("scikit-learn, every combination on the two folds"),
             "trials": trials,
             "best_trial": best,
             "selection": {"ranked_scores": [runs[best]["rmse"]]},

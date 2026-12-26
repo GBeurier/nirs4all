@@ -145,10 +145,11 @@ mod facet_methods {
     pub enum FacetMethodsReplayOutcome {
         Predictor(Box<dag_ml_core::TrainingReplayOutcome>),
         ChildRefit(Box<dag_ml_core::PortableRefitReplayOutcomeV3>),
-        /// The outcome, and the class probabilities that it has no field for.
+        /// The outcome, and the class probabilities and warnings that it has no field for.
         InitialRefit(
             Box<dag_ml_core::InitialRefitReplayOutcome>,
             Vec<dag_ml_core::ClassificationProbabilityBlock>,
+            Vec<String>,
         ),
     }
 
@@ -179,15 +180,17 @@ mod facet_methods {
             {
                 return Err(FacetRefusal::MissingTrust);
             }
-            &package.effective_plan
+            // The replay checks the controllers of a predictor.
+            None
         } else if let Some(package) = root.refit_package() {
-            &package.outcome.effective_plan
-        } else if let Some(package) = root.initial_refit_package() {
-            &package.effective_plan
+            Some(&package.outcome.effective_plan)
+        } else if root.initial_refit_package().is_some() {
+            // Registered for the graph below: a missing controller is an error there.
+            None
         } else {
             return Err(unsupported_payload("native PREDICT root"));
         };
-        for node in plan.node_plans.values() {
+        for node in plan.into_iter().flat_map(|plan| plan.node_plans.values()) {
             if !native.contains(&node.controller_id) {
                 return Err(unsupported_payload(format!(
                     "native controller {}",
@@ -242,7 +245,17 @@ mod facet_methods {
                     cohort.datasets,
                 )?;
                 let mut controllers = RuntimeControllerRegistry::new();
-                crate::methods::register_methods(&mut controllers, runtime)?;
+                let plan = &package.effective_plan;
+                let signed = &plan.campaign.metadata;
+                let graph = signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
+                crate::methods::register_methods_for_graph(
+                    &mut controllers,
+                    runtime,
+                    Default::default(),
+                    graph.then_some(&plan.graph_plan.graph),
+                )?;
+                let states = package.artifacts.iter().map(|artifact| &artifact.record);
+                let warnings = crate::methods::host::admit_host_states(states)?;
                 let store = dag_ml_core::runtime::InMemoryArtifactStore::new();
                 let replay = dag_ml_core::execute_initial_full_refit_prediction(
                     dag_ml_core::InitialRefitReplayInput {
@@ -261,6 +274,7 @@ mod facet_methods {
                     results
                         .flat_map(|result| result.classification_probabilities)
                         .collect(),
+                    warnings.into_iter().collect(),
                 ))
             }
             _ => Err(unsupported_payload("admitted native request combination")),

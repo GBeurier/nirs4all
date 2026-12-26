@@ -701,6 +701,8 @@ impl ScopedFeatures {
     }
 }
 
+pub(crate) type KeptStates = BTreeMap<dag_ml_core::NodeId, Vec<Vec<u8>>>;
+
 struct SharedState {
     children: Vec<(dag_ml_core::SampleId, dag_ml_core::SampleId)>,
     // Explicit, unscored outputs (e.g. risk given time + censoring).
@@ -713,7 +715,7 @@ struct SharedState {
     exported: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
     hydrated: Mutex<BTreeMap<u64, Vec<u8>>>,
     /// Steps of a saved model that a REFIT loads instead of fitting them.
-    kept: OnceLock<BTreeMap<dag_ml_core::NodeId, Vec<u8>>>,
+    kept: OnceLock<KeptStates>,
     // Same node/phase/fold take-once key as the linear classifier hook.
     // Keep it past the scheduler context so the training bank can take it.
     fitted_classes: FittedClasses,
@@ -1618,7 +1620,15 @@ impl MethodsEstimatorController {
             .map_err(|_| lock_poisoned("hydrated N4ME"))?
             .remove(&handle.handle)
             .ok_or_else(|| missing("N4ME bytes hydrated by this controller registration"))?;
-        method.import(context, &bytes)
+        method.import(context, &bytes).map_err(|error| {
+            let library = &artifact.artifact.plugin_version;
+            match library {
+                Some(library) => DagMlError::RuntimeValidation(format!(
+                    "the model of step `{node_id}`, written with {library}, does not load: {error}"
+                )),
+                None => error,
+            }
+        })
     }
 
     fn result(
@@ -1722,6 +1732,13 @@ impl MethodsEstimatorController {
         })
     }
 
+    /// The states that this REFIT loads for the node.
+    fn kept(&self, task: &NodeTask) -> &[Vec<u8>] {
+        let kept = self.shared.kept.get();
+        kept.and_then(|states| states.get(&task.node_plan.node_id))
+            .map_or(&[], Vec::as_slice)
+    }
+
     fn transform(
         &self,
         task: &NodeTask,
@@ -1731,9 +1748,7 @@ impl MethodsEstimatorController {
         let context = Context::new().map_err(|error| native_error("context_create", error))?;
         let (estimator, artifact) = match task.phase {
             Phase::FitCv | Phase::Refit => {
-                let kept = self.shared.kept.get();
-                let kept = kept.and_then(|states| states.get(&task.node_plan.node_id));
-                let estimator = match kept {
+                let estimator = match self.kept(task).first() {
                     Some(state) => method.import(&context, state)?,
                     None => method.fit(&context, &features.fit, &features.layout, task)?,
                 };
@@ -2235,7 +2250,7 @@ impl MethodsEstimatorController {
                     || Ok(whole.fit.clone()),
                     |index| target_column(&whole.fit, index),
                 )?;
-                let (every, target) = FittedTarget::fit(&context, &steps, &every)?;
+                let (every, target) = FittedTarget::fit(&context, &steps, &every, self.kept(task))?;
                 let own = fit.sample_ids.iter().collect::<BTreeSet<_>>();
                 let learned = every.map(|every| {
                     let keep = every.sample_ids.iter().map(|id| own.contains(id));
@@ -2244,7 +2259,9 @@ impl MethodsEstimatorController {
                 });
                 (learned, target)
             }
-            (Phase::FitCv | Phase::Refit, _) => FittedTarget::fit(&context, &steps, fit)?,
+            (Phase::FitCv | Phase::Refit, _) => {
+                FittedTarget::fit(&context, &steps, fit, self.kept(task))?
+            }
             _ => (None, self.hydrated_target(task, &context, &steps)?),
         };
         let fit = learned.as_ref().unwrap_or(fit);

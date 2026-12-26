@@ -93,12 +93,12 @@ pub(crate) fn retrain_recipe(
     fit: &StoredFit,
 ) -> Result<NativePipelineRecipe, String> {
     let (first, last) = (recipe.splitter().is_some(), recipe.steps.len() - 1);
-    for (node_id, state) in fit.states() {
-        let index = node_id.as_str().strip_prefix("transform:");
+    for (record, state) in fit.states() {
+        let index = record.node_id.as_str().strip_prefix("transform:");
         let index = index.and_then(|index| index.parse::<usize>().ok());
         let step = &mut recipe.steps[index.map_or(last, |index| index + usize::from(first))];
         let known = n4m::roles::method_info(&step.method_id).map_err(|e| e.to_string())?;
-        let mut given = fit.plan().node_plans[node_id].params.clone();
+        let mut given = fit.plan().node_plans[&record.node_id].params.clone();
         given.retain(|name, _| known.params.iter().any(|param| &param.name == name));
         let class = format!("n4m:{}", step.method_id);
         let token = serde_json::json!({"class": class, "params": given});
@@ -175,8 +175,17 @@ fn prepare_operation(
     let runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     let operands = operand_bindings(request, provider);
-    let store = crate::methods::register_feature_store(&mut controllers, runtime, operands, names)
-        .map_err(|e| e.to_string())?;
+    let metadata = &request.campaign.metadata;
+    let graph = metadata.contains_key(dag::DSL_TRAINING_RECIPE_METADATA_KEY);
+    let store = crate::methods::register_host_feature_store(
+        &mut controllers,
+        runtime,
+        operands,
+        names,
+        None,
+        graph.then_some(&request.graph),
+    )
+    .map_err(|e| e.to_string())?;
     if needs_split(request) {
         *request =
             dag::materialize_training_split(request, provider.relations(), provider, &controllers)
@@ -296,7 +305,6 @@ pub(crate) fn fit_unscored_pipeline(
     library: &Path,
     run_id: &str,
 ) -> Result<(dag_ml_core::InitialFullRefitPackage, Vec<String>), String> {
-    use dag_ml_core as dag;
     if retrain.is_none()
         && (recipe.splitter().is_some()
             || recipe.steps.last().is_none_or(|s| s.role != "regressor"))
@@ -325,16 +333,39 @@ pub(crate) fn fit_unscored_pipeline(
     };
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
+    let package = fit_without_folds(
+        request,
+        &provider,
+        names,
+        retrain.unwrap_or_default(),
+        library,
+        run_id,
+    )?;
+    Ok((package, provider.unused_input_warnings()))
+}
+
+/// Fit every step of the request once on the training rows, apart from those that a
+/// transfer keeps.
+fn fit_without_folds(
+    mut request: TrainingRequest,
+    provider: &DatasetPackageMethodsProvider,
+    names: Vec<String>,
+    retrain: UnscoredRetrain,
+    library: &Path,
+    run_id: &str,
+) -> Result<dag_ml_core::InitialFullRefitPackage, String> {
+    use dag_ml_core as dag;
+    let metadata = &mut request.campaign.metadata;
     metadata.insert(PREDICTION_NAMES_METADATA.into(), serde_json::json!(names));
     let classes = request.options.outputs[0].class_labels.concat();
     if !classes.is_empty() {
         metadata.insert(CLASS_LABELS_METADATA.into(), serde_json::json!(classes));
     }
-    let UnscoredRetrain { transfer_of, kept } = retrain.unwrap_or_default();
+    let UnscoredRetrain { transfer_of, kept } = retrain;
     if let Some(source) = transfer_of {
         metadata.insert(TRANSFER_OF_METADATA.into(), source.into());
     }
-    let (controllers, store) = prepare_operation(&mut request, &provider, library, Some(names))?;
+    let (controllers, store) = prepare_operation(&mut request, provider, library, Some(names))?;
     store.keep(kept);
     let fit = || -> dag::Result<dag::InitialFullRefitPackage> {
         let mut registry = dag::ControllerRegistry::new();
@@ -356,15 +387,14 @@ pub(crate) fn fit_unscored_pipeline(
             training_envelope: provider.external_envelope(),
             training_sample_ids: &samples.map(|r| r.sample_id.clone()).collect::<Vec<_>>(),
             controllers: &controllers,
-            data_provider: &provider,
+            data_provider: provider,
             root_seed,
             resource_limits: None,
             scheduler: dag::InitialRefitScheduler::Sequential,
         })?;
         Ok(execution.package)
     };
-    let package = fit().map_err(|e| e.to_string())?;
-    Ok((package, provider.unused_input_warnings()))
+    fit().map_err(|e| e.to_string())
 }
 
 fn check_prediction_names(
@@ -628,6 +658,26 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         serde_json::from_value(record["sample_ids"].clone()).map_err(|e| e.to_string())?;
     let x: Vec<Vec<f64>> =
         serde_json::from_value(record["x"].clone()).map_err(|e| e.to_string())?;
+    let replay = predict_package(&package, sample_ids, x, metadata, library, run_id)?;
+    let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
+    let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
+    let rows = rows.flat_map(|block| &block.sample_ids);
+    let sample_ids: Vec<_> = rows.map(ToString::to_string).collect();
+    let labels = package.output_bindings[0].class_labels.concat();
+    let names = class_names(&answer, &sample_ids, &labels)?;
+    answer.as_object_mut().unwrap().extend(names);
+    Ok(answer)
+}
+
+/// Predict new rows with a stored model: the pipeline of a record or of an archive.
+pub(crate) fn predict_package(
+    package: &dag_ml_core::PortablePredictorPackage,
+    sample_ids: Vec<String>,
+    x: Vec<Vec<f64>>,
+    metadata: Option<&Value>,
+    library: &Path,
+    run_id: &str,
+) -> Result<dag_ml_core::TrainingReplayOutcome, String> {
     if let Some(metadata) = metadata {
         nirs4all_io_core::public_dataset::validate_metadata(metadata, sample_ids.len())?;
     }
@@ -636,7 +686,7 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         .first()
         .ok_or("missing pipeline output")?;
     let mut composition = crate::native_methods_replay::compose_methods_matrix_predict(
-        &package,
+        package,
         crate::MethodsArchiveMatrixPredictRequest {
             sample_ids,
             x,
@@ -665,16 +715,8 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             rows.target_names = names.clone();
         }
     }
-    let replay =
-        crate::native_methods_replay::replay_methods_predictor_package(&package, composition.input)
-            .map_err(|e| e.to_string())?;
-    let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
-    let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
-    let rows = rows.flat_map(|block| &block.sample_ids);
-    let sample_ids: Vec<_> = rows.map(ToString::to_string).collect();
-    let names = class_names(&answer, &sample_ids, &binding.class_labels.concat())?;
-    answer.as_object_mut().unwrap().extend(names);
-    Ok(answer)
+    crate::native_methods_replay::replay_methods_predictor_package(package, composition.input)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
