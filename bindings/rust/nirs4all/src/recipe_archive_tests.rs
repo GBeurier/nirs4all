@@ -268,6 +268,75 @@ fn a_transfer_keeps_the_states_before_the_model() {
     }
 }
 
+/// A host gives the record of a run or the bytes of a file, and the rows. Core says what the
+/// file holds and answers as `pipeline-predict` does.
+#[test]
+fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
+    let data = data();
+    let host = toy("toy");
+    let record = hosted(&host, json!([SCALE, LINE]), &data, json!({})).unwrap();
+    let bytes = serde_json::to_vec(&data).unwrap();
+    let transfer = |source: ModelSource<'_>, new_model: Option<Value>| {
+        let mode = RetrainMode::Transfer { new_model };
+        with_toys(&[&host], || {
+            retrain_model(source, &bytes, mode, &library(), "run:transfer")
+        })
+        .unwrap_or_else(|error| panic!("{error}"))
+        .container
+    };
+    let archive = sealed(&record);
+    assert_eq!(ModelFile::of(archive.manifest()), Some(ModelFile::Run));
+    let made = transfer(ModelSource::Run(&record), None);
+    assert_eq!(ModelFile::of(made.manifest()), Some(ModelFile::Fit));
+    let again = transfer(ModelSource::Archive(&archive), None);
+    let rows = |archive: &OwnedN4a| replayed_with(&host, archive, &data);
+    assert_eq!(rows(&again), rows(&made));
+    // An operator alone is the new model, as at the end of a recipe.
+    let other = transfer(ModelSource::Run(&record), Some(json!(ridge())));
+    let step = transfer(ModelSource::Run(&record), Some(json!({"model": ridge()})));
+    assert_eq!(rows(&other), rows(&step));
+    assert_ne!(rows(&other), rows(&made));
+
+    // New rows, in the order of their record.
+    let mut new = data.clone();
+    new["fold_ids"] = json!(vec![Value::Null; 12]);
+    new["dataset"]["partitions"] =
+        json!({"dtype": "<U7", "shape": [12], "values": vec!["predict"; 12]});
+    new["dataset"]["sample_ids"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    new["dataset"]["sources"][0]["sample_ids"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let new_bytes = serde_json::to_vec(&new).unwrap();
+    let answer = with_toys(&[&host], || {
+        predict_model(&made, &new_bytes, &library(), "run:predict")
+    });
+    let answer = answer
+        .unwrap_or_else(|error| panic!("{error}"))
+        .answer_json()
+        .unwrap();
+    let block = &answer["outputs"][0]["predictions"][0];
+    assert_eq!(block["sample_ids"], new["dataset"]["sample_ids"]);
+    assert_eq!(block["values"].as_array().unwrap().len(), 12);
+
+    // The object of the host leaves alone; a model of Methods has none.
+    let state = host_model(&record).unwrap();
+    assert!(!state.is_empty());
+    let native = run(json!([SCALE, {"model": ridge()}]), &data).unwrap();
+    let error = host_model(&native).unwrap_err();
+    assert!(
+        error.contains("is a model of Methods") && error.contains("`export` writes it"),
+        "{error}"
+    );
+}
+
+fn replayed_with(host: &std::sync::Arc<Toy>, archive: &OwnedN4a, data: &Value) -> Rows {
+    with_toys(&[host], || replayed(archive, data)).unwrap().0
+}
+
 /// On the rows of the run, a transfer gives the final model of the run: it learns from the
 /// training rows of the one fold too.
 #[test]

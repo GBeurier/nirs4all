@@ -767,9 +767,10 @@ fn execute_native(
     })
 }
 
-/// The names that go beside the numbers of a prediction when the model learned text
-/// classes: `labels` has one name for each of `sample_ids`, and `class_labels` holds
-/// the names by class number, the order of the probability columns. Else empty.
+/// What goes beside the numbers of a prediction of classes. `class_labels` holds the
+/// classes in the order of the probability columns. When the model learned text classes
+/// these are their names, by class number, and `labels` has the one of each of
+/// `sample_ids`.
 pub(crate) fn class_names(
     replay: &Value,
     sample_ids: &[String],
@@ -777,6 +778,15 @@ pub(crate) fn class_names(
 ) -> Result<serde_json::Map<String, Value>, String> {
     let mut names = serde_json::Map::new();
     if classes.is_empty() {
+        let numbers = &replay["classification_probabilities"][0]["class_labels"];
+        if let Some(numbers) = numbers.as_array() {
+            let whole = |number: &Value| match number.as_f64() {
+                Some(value) if value.fract() == 0.0 => serde_json::json!(value as i64),
+                _ => number.clone(),
+            };
+            let classes = numbers.iter().map(whole).collect();
+            names.insert("class_labels".into(), Value::Array(classes));
+        }
         return Ok(names);
     }
     let output = &replay["outputs"][0];
@@ -1253,7 +1263,8 @@ mod operand_tests {
         let labels = found.iter().map(|row| names[row[0] as usize]);
         assert_eq!(answer["labels"], json!(labels.collect::<Vec<_>>()));
         assert_eq!(answer["class_labels"], json!(names));
-        assert!(plain.get("labels").is_none() && plain.get("class_labels").is_none());
+        assert!(plain.get("labels").is_none());
+        assert_eq!(plain["class_labels"], json!([0, 1, 2]));
 
         let replay = answer.as_object_mut().unwrap();
         replay.remove("labels");

@@ -450,6 +450,8 @@ A prediction of such a model has two more keys:
 | `class_labels` | The name of each class number, from 0. It is also the order of the probability columns |
 
 The other values of the answer stay numbers: `1` is the second name of `class_labels`.
+When the classes are numbers, there is no `labels`, and `class_labels` has these numbers beside
+the probabilities.
 In the example, `class_labels` is `["Oat", "wheat", "épeautre"]`: the names of the
 observed training rows, in the order of their code points. A name that only a test row has
 is not a class of the model. See

@@ -40,6 +40,9 @@ use crate::pipeline_workflow::{
 #[path = "recipe_archive.rs"]
 mod recipe_archive;
 pub use recipe_archive::{recipe_archive, recipe_record};
+#[path = "fitted_model.rs"]
+mod fitted_model;
+pub use fitted_model::{host_model, predict_model, retrain_model, ModelFile, ModelSource};
 
 /// Explicit runtime identity; evaluated only after all static checks.
 #[derive(Clone, Copy)]

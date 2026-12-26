@@ -2,6 +2,12 @@
 
 ## [0.11.0] - Unreleased
 
+- `retrain_model`, `predict_model` and `ModelFile` in Rust, `load_model`, `transfer` and
+  `FittedModel` in Python: say what a `.n4a` file holds, fit the last model again on other data
+  with the steps of a run, and predict. `new_model` can be an operator alone. The number of
+  each class stands beside the probabilities in `class_labels` when the classes are numbers.
+- `RunResult.export_model` in Python writes the fitted model of the host language alone, with
+  joblib, and refuses a model of Methods, which `export` writes.
 - `results_path` beside a recipe names a folder that gets the scores, the predictions and the
   model of each run.
 - `validation_split` and `patience` of a network use training rows that DAG-ML draws: with the

@@ -9,6 +9,7 @@
 
 #![allow(clippy::useless_conversion)] // PyO3's exported-function wrapper converts PyErr to itself.
 
+mod fitted;
 mod generation;
 mod host;
 mod methods;
@@ -1784,6 +1785,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     generation::register(module)?;
+    fitted::register(module)?;
     module.add_function(wrap_pyfunction!(publish_directory_noreplace, module)?)?;
     module.add_function(wrap_pyfunction!(produce_n4a_native_with_view, module)?)?;
     module.add_function(wrap_pyfunction!(retrain_n4a_native_with_view, module)?)?;

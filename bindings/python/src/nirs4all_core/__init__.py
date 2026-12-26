@@ -40,6 +40,7 @@ from ._conformal import (
     predict_intervals,
 )
 from ._dataset import Dataset, dataset
+from ._fitted_model import FittedModel, load_model, transfer
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
 from ._host_worker import HostWorker
 from ._metrics import classification_diagnostics, regression_diagnostics, validation_diagnostics
@@ -128,6 +129,7 @@ __all__ = [
     "CalibratedWorkflow",
     "Dataset",
     "Experiment",
+    "FittedModel",
     "HostWorker",
     "LazyUpstream",
     "MultimodalPredictor",
@@ -170,6 +172,7 @@ __all__ = [
     "export_calibrated",
     "formats",
     "generate",
+    "transfer",
     "import_upstream",
     "import_workspace",
     "inspect_methods_archive_v2_predictors",
@@ -179,6 +182,7 @@ __all__ = [
     "load",
     "load_browser_tuning",
     "load_calibrated",
+    "load_model",
     "load_pipeline_definition",
     "load_tuning",
     "local_implementation_registry",

@@ -127,6 +127,11 @@ fn winning_recipe(
     let mut recipe = recipe.map_err(|e| e.to_string())?;
     let mut dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
     if let Some(model) = new_model {
+        // An operator alone is the model, as at the end of a recipe.
+        let model = match model.get("model") {
+            Some(_) => model.clone(),
+            None => json!({"model": model}),
+        };
         let steps = match &mut dsl {
             Value::Object(fields) => ["pipeline", "steps"]
                 .into_iter()
@@ -139,10 +144,8 @@ fn winning_recipe(
         let is_model = |step: &Value| {
             step.is_string() || ["model", "class"].iter().any(|key| step.get(key).is_some())
         };
-        let last = last.filter(|step| is_model(step) && model.get("model").is_some());
-        *last.ok_or(
-            "new_model replaces the model at the end of the recipe: write it as `{\"model\": ...}`",
-        )? = model.clone();
+        let last = last.filter(|step| is_model(step));
+        *last.ok_or("new_model replaces the model at the end of the recipe, and this recipe ends with another step")? = model;
         recipe.tuning = None;
     } else if recipe.host_needs().map_err(|e| e.to_string())?.searches {
         return Err("a transfer fits a model with fixed parameters, and this recipe searches them: give new_model with the parameters to use, or use mode full to search again".into());
