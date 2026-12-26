@@ -3,6 +3,7 @@
 //! scores; this module arranges.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::methods::FINAL_MODEL_OF_FOLD;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
@@ -617,6 +618,9 @@ pub(crate) fn run_results(
     let split = outcome.effective_plan.campaign.split_invocation.as_ref();
     if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain) {
         manifest["run"][HELD_OUT] = json!(true);
+    }
+    if let Some(models) = outcome.diagnostics.get(FINAL_MODEL_OF_FOLD) {
+        manifest["run"][FINAL_MODEL_OF_FOLD] = models.clone();
     }
     let members = std::iter::once(outcome).chain(facts.others);
     let failed = members.flat_map(|member| &member.test_rows_without_prediction);

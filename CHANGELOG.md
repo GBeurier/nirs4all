@@ -2,6 +2,12 @@
 
 ## [0.11.0] - Unreleased
 
+- A run of one pipeline with one holdout fold, whose final model learns from the training rows of the
+  fold, fits its model once: the model of the fold is the final model. This holds when both fits read
+  the same rows, parameters and seed, and `run.final_model_of_fold` of the manifest names the fold and
+  the models. A model that uses the seed of its fit has a second fit, as before.
+- The steps of a host receive wavelengths and wavenumbers in nm. IO converts the units of an axis and
+  edits the rows and the target of a dataset record.
 - An explanation can use `lime` and `occlusion`, with `lime_kernel_width` and `lime_ridge`, in every
   language. Before, a recipe had the SHAP methods only.
 - A model in each list of a branch by source, without a merge or with `merge: auto` as the last
