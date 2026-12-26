@@ -27,6 +27,8 @@ mod stack;
 mod test_rows;
 #[path = "dsl_transfer_tests.rs"]
 mod transfer;
+#[path = "dsl_validation_rows_tests.rs"]
+mod validation_rows;
 
 const RIDGE: &str = "n4m:models.regularized.ridge";
 const PLS: &str = "n4m:models.pls.pls_regression";
@@ -903,20 +905,14 @@ fn listed_folds_that_break_a_rule_are_refused() {
         }
     }
 
-    // A splitter or a stack cannot share the request with a fold list.
+    // The splitter of `steps` or a stack cannot share the request with a fold list.
     let split = json!({"method_id": "splitters.kennard_stone", "role": "splitter", "params": {"test_size": 0.25}});
     let model = json!({"method_id": "models.regularized.ridge", "role": "regressor"});
-    let dsl = json!([{"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}}, {"model": {"class": RIDGE}}]);
     for (key, recipe, expected) in [
         (
             "pipeline",
             json!({"steps": [split, model], "candidates": [{}]}),
             "splitter conflicts",
-        ),
-        (
-            "pipeline",
-            json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl}),
-            "remove the split",
         ),
         (
             "stack",

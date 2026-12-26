@@ -2976,24 +2976,6 @@ fn run_pipeline_json(
     serialize_json(&output)
 }
 
-/// Whether a recipe has a splitter, which wins over the folds of a dataset.
-#[pyfunction]
-#[pyo3(signature = (recipe, library, hosts=Vec::new()))]
-fn recipe_makes_folds(
-    py: Python<'_>,
-    recipe: &str,
-    library: &str,
-    hosts: Vec<Bound<'_, PyAny>>,
-) -> PyResult<bool> {
-    let recipe = parse_strict_json(recipe, "recipe")?;
-    crate::host::run_with(py, hosts, || {
-        Ok(nirs4all::pipeline_workflow::makes_folds(
-            &recipe,
-            library.as_ref(),
-        )?)
-    })
-}
-
 /// The results of one or several runs. It answers the requests of `results-read`.
 #[pyclass(frozen)]
 struct ResultsReader(nirs4all::results::ResultsReader);
@@ -3256,7 +3238,6 @@ fn py_core_error(error: CoreDagMlError) -> PyErr {
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(run_numerical_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_pipeline_json, module)?)?;
-    module.add_function(wrap_pyfunction!(recipe_makes_folds, module)?)?;
     module.add_class::<ResultsReader>()?;
     let unsupported = module.py().get_type::<crate::host::UnsupportedRecipe>();
     module.add("UnsupportedRecipe", unsupported)?;

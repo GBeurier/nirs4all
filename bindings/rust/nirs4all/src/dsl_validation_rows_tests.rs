@@ -1,0 +1,292 @@
+//! Datasets that keep rows for the validation or declare folds, and which rows then validate.
+use super::*;
+
+const TRAIN: [usize; 8] = [0, 2, 3, 5, 6, 8, 9, 11];
+const HELD: [usize; 2] = [1, 7];
+const TEST: [usize; 2] = [4, 10];
+const HELD_ROWS: &str = "The 2 rows that the dataset keeps for the validation (partition `val`) are not used: the splitter of the recipe decides.";
+
+/// The rows of the fixture in this order, each with its partition, without folds.
+fn dataset(rows: &[(usize, &str)]) -> Value {
+    let mut data = data();
+    let pick =
+        |cells: &Value| -> Value { rows.iter().map(|(row, _)| cells[*row].clone()).collect() };
+    for key in ["origin_ids", "fold_ids"] {
+        data[key] = pick(&data[key]);
+    }
+    data["fold_ids"] = rows.iter().map(|_| Value::Null).collect();
+    let raw = &mut data["dataset"];
+    raw["sample_ids"] = pick(&raw["sample_ids"]);
+    raw["y"]["values"] = pick(&raw["y"]["values"]);
+    raw["y"]["shape"] = json!([rows.len()]);
+    let parts = rows.iter().map(|(_, part)| *part).collect::<Vec<_>>();
+    raw["partitions"] = json!({"dtype": "<U7", "shape": [rows.len()], "values": parts});
+    let source = &mut raw["sources"][0];
+    source["sample_ids"] = pick(&source["sample_ids"]);
+    source["array"]["values"] = pick(&source["array"]["values"]);
+    source["array"]["shape"] = json!([rows.len(), 7]);
+    data
+}
+
+/// The rows in the order of the fixture. The held rows and the test rows have these partitions.
+fn mixed(held: Option<&str>, test: Option<&str>) -> Value {
+    let part = |row| match row {
+        row if HELD.contains(&row) => held,
+        row if TEST.contains(&row) => test,
+        _ => Some("train"),
+    };
+    let rows = (0..12).filter_map(|row| Some((row, part(row)?)));
+    dataset(&rows.collect::<Vec<_>>())
+}
+
+/// Three folds of the training rows, in the record of the dataset.
+fn with_folds(mut data: Value) -> Value {
+    for (fold, row) in TRAIN.iter().enumerate() {
+        let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+        let place = ids.iter().position(|id| *id == json!(name(*row)));
+        data["fold_ids"][place.unwrap()] = json!(format!("f{}", fold % 3));
+    }
+    data
+}
+
+fn name(row: usize) -> String {
+    data()["dataset"]["sample_ids"][row]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+fn names(rows: &[usize]) -> BTreeSet<String> {
+    rows.iter().map(|row| name(*row)).collect()
+}
+
+fn ridge() -> Value {
+    json!({"model": {"class": RIDGE, "params": {"alpha": {"_or_": [0.25, 4.0]}}}})
+}
+
+fn split_ridge() -> Value {
+    let split = json!({"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}});
+    json!([{"class": SCALE}, {"split": split}, ridge()])
+}
+
+fn said(record: &Value) -> Vec<String> {
+    serde_json::from_value(record["training_outcome"]["warnings"].clone()).unwrap()
+}
+
+/// The samples that the final model learned from.
+fn learned(record: &Value) -> BTreeSet<String> {
+    let entries = record["training_outcome"]["training_influence"]["entries"].as_array();
+    let entries = entries.unwrap().iter();
+    let refits = entries.filter(|entry| entry["scope_id"].as_str().unwrap().starts_with("refit"));
+    let names = refits.flat_map(|entry| entry["physical_sample_ids"].as_array().unwrap());
+    names.map(|id| id.as_str().unwrap().into()).collect()
+}
+
+/// The same folds, numbers and models.
+fn same(left: &Value, right: &Value) {
+    assert_eq!(oof(left), oof(right));
+    assert_eq!(selected(left), selected(right));
+    assert_eq!(predict(left), predict(right));
+    assert_eq!(learned(left), learned(right));
+    let scores = |record: &Value| record["results"]["score_set"]["reports"].clone();
+    assert_eq!(scores(left), scores(right));
+}
+
+#[test]
+fn a_splitter_wins_over_the_folds_and_the_validation_rows_of_the_dataset() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folds = "The 3 folds of the dataset are not used: the splitter of the recipe decides.";
+    // With test rows, the validation rows take no part.
+    let given = with_folds(mixed(Some("val"), Some("test")));
+    let found = run(split_ridge(), &given).unwrap();
+    let plain = run(split_ridge(), &mixed(None, Some("test"))).unwrap();
+    same(&found, &plain);
+    assert_eq!(said(&plain), Vec::<String>::new());
+    assert_eq!(
+        BTreeSet::from_iter(said(&found)),
+        [HELD_ROWS, folds].map(String::from).into()
+    );
+    assert_eq!(learned(&found), names(&TRAIN));
+    // Without test rows, they are the test rows.
+    let found = run(split_ridge(), &with_folds(mixed(Some("val"), None))).unwrap();
+    let plain = run(split_ridge(), &mixed(Some("test"), None)).unwrap();
+    same(&found, &plain);
+    assert_eq!(said(&found), [folds]);
+    let chart =
+        json!({"chart": "folds", "dataset": mixed(Some("val"), None), "result": found}).to_string();
+    let chart = crate::charts::chart_json(&chart, "description").unwrap();
+    assert!(String::from_utf8(chart).unwrap().contains("Test (2)"));
+    // The folds of a request say the same as those of the record.
+    let listed = json!({"folds": [
+        {"fold_id": "a", "train_sample_ids": [name(0), name(2)], "validation_sample_ids": [name(3)]},
+    ], "refit_scope": "holdout_train"});
+    let clean = mixed(None, Some("test"));
+    let found = run_with(split_ridge(), &clean, listed).unwrap();
+    same(&found, &run(split_ridge(), &clean).unwrap());
+    assert_eq!(
+        said(&found),
+        ["The 1 folds of the dataset are not used: the splitter of the recipe decides."]
+    );
+}
+
+#[test]
+fn the_validation_rows_are_one_holdout_that_the_final_model_does_not_learn() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let steps = json!([{"class": SCALE}, ridge()]);
+    let held = names(&HELD);
+    // The rows of a fold keep the order of the dataset.
+    let [trained, scored] =
+        [&TRAIN[..], &HELD[..]].map(|rows| Vec::from_iter(rows.iter().map(|row| name(*row))));
+    let holdout = json!({
+        "folds": [{"fold_id": "fold0", "train_sample_ids": trained, "validation_sample_ids": scored}],
+        "refit_scope": "holdout_train",
+    });
+    let plain = mixed(Some("train"), Some("test"));
+    let plain = run_with(steps.clone(), &plain, holdout).unwrap();
+    let found = run(steps.clone(), &mixed(Some("val"), Some("test"))).unwrap();
+    same(&found, &plain);
+    assert_eq!(said(&found), Vec::<String>::new());
+    assert_eq!(learned(&found), names(&TRAIN));
+    for scored in oof(&found) {
+        assert_eq!(BTreeSet::from_iter(scored.into_keys()), held);
+    }
+    // They win over the folds.
+    let both = with_folds(mixed(Some("val"), Some("test")));
+    let both = run(steps, &both).unwrap();
+    same(&both, &found);
+    assert_eq!(
+        said(&both),
+        ["The 3 folds of the dataset are not used: the partition `val` of the dataset decides."]
+    );
+}
+
+#[test]
+fn a_transfer_does_not_learn_from_the_validation_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    use crate::n4a_owner_native::{predict_model, retrain_model, ModelSource, RetrainMode};
+    let made = run(json!([{"class": SCALE}, ridge()]), &data()).unwrap();
+    let bytes = |data: &Value| serde_json::to_vec(data).unwrap();
+    let transfer = |data: Value| {
+        let mode = RetrainMode::Transfer { new_model: None };
+        let (model, data) = (ModelSource::Run(&made), bytes(&data));
+        retrain_model(model, &data, mode, &library(), "run:transfer").unwrap()
+    };
+    let predicted = |model: &crate::n4a_owner_native::NativeRetrained| {
+        let rows = bytes(&dataset(&[(0, "predict"), (5, "predict")]));
+        let answer = predict_model(&model.container, &rows, &library(), "run:predict");
+        let answer = answer.unwrap().answer_json().unwrap();
+        answer["outputs"][0]["predictions"][0]["values"].clone()
+    };
+    let found = transfer(mixed(Some("val"), Some("test")));
+    let known =
+        "the model learns from 8 of 10 training rows, as the final model of a run with these folds";
+    assert!(found.warnings.contains(&known.to_string()));
+    let plain = transfer(mixed(None, Some("test")));
+    assert_eq!(predicted(&found), predicted(&plain));
+    let all = transfer(mixed(Some("train"), Some("test")));
+    assert_ne!(predicted(&found), predicted(&all));
+}
+
+/// Only some of the recipes of a run have a splitter.
+#[test]
+fn each_recipe_of_a_run_reads_the_validation_of_the_dataset_apart() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = mixed(Some("val"), Some("test"));
+    let recipes = [split_ridge(), json!([{"class": SCALE}, ridge()])];
+    let recipe = |dsl: &Value| json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
+    let request = json!({
+        "datasets": [{"dataset": data}],
+        "pipelines": recipes.iter().map(recipe).collect::<Vec<_>>(),
+    });
+    let together = run_pipeline(&request, "spectra", &library(), "dsl-test").unwrap();
+    for (found, dsl) in together["runs"].as_array().unwrap().iter().zip(recipes) {
+        let alone = run(dsl, &data).unwrap();
+        same(found, &alone);
+        assert_eq!(said(found), said(&alone));
+    }
+}
+
+#[test]
+fn a_model_and_its_file_know_the_dataset_that_trained_them() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    // The recipe leaves rows out; the user gives the dataset as it was.
+    let data = with_folds(mixed(Some("val"), Some("test")));
+    let mut other = data.clone();
+    other["dataset"]["y"]["values"][0] = json!(0.5);
+    for dsl in [split_ridge(), json!([ridge()])] {
+        let made = run(dsl, &data).unwrap();
+        let archive = crate::n4a_owner_native::recipe_archive(&made, Default::default()).unwrap();
+        let read = crate::n4a_owner_native::recipe_record(&archive).unwrap();
+        for model in [&made, &read] {
+            for (given, expected) in [(&data, true), (&other, false)] {
+                let asked = json!({"model": model, "dataset": given});
+                assert_eq!(trained_on(&asked), Ok(expected));
+            }
+        }
+    }
+    let error = trained_on(&json!({"model": {}, "dataset": data})).unwrap_err();
+    assert!(error.contains("the record of a run"), "{error}");
+}
+
+/// A source can have series of different lengths and fewer samples than the dataset.
+#[test]
+fn the_rows_left_out_leave_every_field_of_the_record() {
+    let record = json!({
+        "origin_ids": ["a", "b", "c", "d"],
+        "dataset": {
+            "sample_ids": ["a", "b", "c", "d"],
+            "partitions": {"shape": [4], "values": ["train", "val", "test", "val"]},
+            "y": {"shape": [4, 1], "values": [[1], [2], [3], [4]]},
+            "groups": null,
+            "metadata": {"site": ["A", "B", "C", "D"]},
+            "sources": [
+                {"sample_ids": ["c", "b", "a"], "presence_mask": {"shape": [3], "values": [true, true, false]},
+                 "array": {"shape": [3, 2], "values": [[5, 6], [7, 8], [0, 0]]}},
+                {"sample_ids": ["a", "b", "c", "d"], "offsets": {"shape": [5], "values": [0, 2, 3, 3, 5]},
+                 "array": {"shape": [5, 1], "values": [[1], [2], [3], [4], [5]]},
+                 "time_coordinates": {"shape": [5], "values": [0, 1, 0, 0, 1]}},
+            ],
+        },
+    });
+    let needs = DslHostNeeds {
+        splits: true,
+        ..DslHostNeeds::default()
+    };
+    let mut warnings = Vec::new();
+    let found = super::super::dsl_validation_rows::read(
+        &needs,
+        &record,
+        &mut None,
+        &mut None,
+        &mut warnings,
+    );
+    let expected = json!({
+        "origin_ids": ["a", "c"],
+        "dataset": {
+            "sample_ids": ["a", "c"],
+            "partitions": {"shape": [2], "values": ["train", "test"]},
+            "y": {"shape": [2, 1], "values": [[1], [3]]},
+            "groups": null,
+            "metadata": {"site": ["A", "C"]},
+            "sources": [
+                {"sample_ids": ["c", "a"], "presence_mask": {"shape": [2], "values": [true, false]},
+                 "array": {"shape": [2, 2], "values": [[5, 6], [0, 0]]}},
+                {"sample_ids": ["a", "c"], "offsets": {"shape": [3], "values": [0, 2, 2]},
+                 "array": {"shape": [2, 1], "values": [[1], [2]]},
+                 "time_coordinates": {"shape": [2], "values": [0, 1]}},
+            ],
+        },
+    });
+    assert_eq!(*found.unwrap(), expected);
+    assert_eq!(warnings, [HELD_ROWS]);
+}

@@ -26,6 +26,8 @@ pub(crate) mod dsl_task;
 mod dsl_transfer;
 #[path = "dsl_unplaced_rows.rs"]
 pub(crate) mod dsl_unplaced_rows;
+#[path = "dsl_validation_rows.rs"]
+mod dsl_validation_rows;
 #[path = "fitted_pipeline.rs"]
 mod fitted_pipeline;
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,8 +37,8 @@ mod pipeline_explain;
 mod pipeline_result;
 #[path = "stack_recipe.rs"]
 mod stack_recipe;
-#[cfg(not(target_arch = "wasm32"))]
-pub use dsl_pipeline::makes_folds;
+#[path = "training_dataset.rs"]
+mod training_dataset;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
@@ -46,6 +48,7 @@ pub use pipeline_result::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
+pub use training_dataset::trained_on;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

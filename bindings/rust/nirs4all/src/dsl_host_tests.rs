@@ -435,22 +435,6 @@ fn an_operator_alone_takes_the_step_of_its_role() {
     }
 }
 
-/// The caller has folds of its own, and asks whether they have a use.
-#[test]
-fn a_recipe_says_whether_it_makes_its_folds() {
-    let asks = |steps: Value| {
-        let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
-        with_toys(&[&toy("toy")], || makes_folds(&recipe, &library())).unwrap()
-    };
-    let split = json!({"class": "toy:lib.Halves"});
-    assert!(asks(json!([split, ridge()])));
-    assert!(asks(json!([{"split": split}, ridge()])));
-    assert!(asks(
-        json!([{"_or_": [split, {"split": "folds.csv"}]}, ridge()])
-    ));
-    assert!(!asks(json!([CENTER, ridge()])));
-}
-
 /// A copy has the seed of its number and learns from the originals of its fit only.
 #[test]
 fn a_host_transform_makes_copies() {
