@@ -1,29 +1,22 @@
-"""Run the tests on Core: `NIRS4ALL_CORE_SWITCH=1 pytest ...` sends `nirs4all.run` to `run_pipeline_json`.
+"""Count what `nirs4all.run` gives to Core in the tests.
 
-Core gets the recipe as the user wrote it and calls `SklearnHost` for the operators of Python. A recipe that Core
-refuses fails its test: there is no way back to the Python engine. The end of the session counts the tests that pass
-through Core and orders the refusals. `NIRS4ALL_CORE_SWITCH_LOG` names a file that gets one JSON line for each run.
+Each request goes to Core first, and to the Python engine when Core refuses it as not supported yet. The end of the
+session gives the number of tests that run entirely on Core and the refusals, the most frequent first.
+`NIRS4ALL_CORE_SWITCH=1` closes the way to the Python engine: a refusal fails its test.
+`NIRS4ALL_CORE_SWITCH_LOG` names a file that gets one JSON line for each request.
 """
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import re
-import uuid
 from collections import Counter
 from typing import Any
 
-import numpy as np
 import pytest
 
-CHART = re.compile(r"^(chart_|2d_|3d_|fold_|.*chart|y_chart|spectra_dist|augment_.*_chart)")
-IDENTITY = {"schema": "nirs4all.dataset.v1", "schema_version": 1}
-
-
-class Refused(Exception):
-    """The switch does not give this call to Core yet."""
+from nirs4all.api import core_run
 
 
 class Switch:
@@ -31,29 +24,27 @@ class Switch:
         self.test = ""
         self.runs: dict[str, list[str]] = {}
         self.passed: set[str] = set()
+        self.run_on_core = core_run.run_on_core
 
-    def run(self, pipeline: Any = None, dataset: Any = None, **options: Any) -> Any:
-        from nirs4all_core import SklearnHost
-        from nirs4all_core.methods import run_pipeline_json
-
-        from nirs4all.pipeline.dagml.result import _scores_to_run_result
-
+    def run(self, *args: Any, **options: Any) -> Any:
         try:
-            host = SklearnHost()
-            record, task = _record(pipeline, dataset, options, host)
-            library, run_id = os.environ["N4M_LIBRARY_PATH"], f"pipeline:{uuid.uuid4().hex}"
-            outcome = json.loads(run_pipeline_json(json.dumps(record), "spectra", library, run_id, [host]))["training_outcome"]
+            result = self.run_on_core(*args, **options)
+        except core_run.UnsupportedRecipe as refusal:
+            self._note(str(refusal) or "refused")
+            if os.environ.get("NIRS4ALL_CORE_SWITCH"):
+                pytest.fail(f"CORE {refusal}", pytrace=False)
+            raise
         except Exception as error:
-            self._note(f"{type(error).__name__}: {error}")
-            pytest.fail(f"CORE {type(error).__name__}: {error}", pytrace=False)
+            self._note("", error=f"{type(error).__name__}: {error}")
+            raise
         self._note("")
-        return _scores_to_run_result(outcome.get("score_set") or outcome.get("scores"), "dataset", "model", task_type=task)
+        return result
 
-    def _note(self, refusal: str) -> None:
+    def _note(self, refusal: str, **more: str) -> None:
         self.runs.setdefault(self.test, []).append(refusal)
         if path := os.environ.get("NIRS4ALL_CORE_SWITCH_LOG"):
             with open(path, "a", encoding="utf-8") as log:
-                log.write(json.dumps({"test": self.test, "refusal": refusal}) + "\n")
+                log.write(json.dumps({"test": self.test, "refusal": refusal, **more}) + "\n")
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> None:
@@ -63,111 +54,28 @@ class Switch:
         if report.when == "call" and report.passed:
             self.passed.add(report.nodeid)
 
+    def pytest_sessionfinish(self, session: pytest.Session) -> None:
+        if hasattr(session.config, "workeroutput"):  # A worker of pytest-xdist reports to the main process.
+            session.config.workeroutput["core_runs"] = self.runs
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodedown(self, node: Any) -> None:
+        for test, runs in getattr(node, "workeroutput", {}).get("core_runs", {}).items():
+            self.runs.setdefault(test, []).extend(runs)
+
     def pytest_terminal_summary(self, terminalreporter: Any) -> None:
+        if not self.runs:
+            return
         ran = {test for test, runs in self.runs.items() if not any(runs)}
         refusals = Counter(re.sub(r"\d+", "#", next(filter(None, runs)))[:200] for runs in self.runs.values() if any(runs))
         write = terminalreporter.write_line
-        write(f"Core switch: {len(self.runs)} tests call nirs4all.run, Core runs all calls of {len(ran)}, and {len(ran & self.passed)} pass")
+        write(f"Core: {len(self.runs)} tests call nirs4all.run, Core runs all calls of {len(ran)}, and {len(ran & self.passed)} of these pass")
         for refusal, tests in refusals.most_common(40):
             write(f"  {tests:4d}  {refusal}")
 
 
-def _steps(steps: Any, host: Any, splits: list[Any]) -> list[Any]:
-    """The steps for Core. Charts draw and change no number. The folds come from the splitter of the user."""
-    kept = []
-    for step in steps:
-        keys = [step] if isinstance(step, str) else list(step) if isinstance(step, dict) else []
-        if step is None or any(CHART.match(key) for key in keys):
-            continue
-        if hasattr(step, "split") and hasattr(step, "get_n_splits") or "split" in keys and isinstance(step, dict):
-            splits.append(step)
-        else:
-            kept.append(host.recipe(step))
-    return kept
-
-
-def _array(values: Any) -> dict[str, Any]:
-    kind = {"f": "float64", "i": "int64", "u": "int64"}.get(values.dtype.kind, "<U99")
-    return {"dtype": kind, "shape": list(values.shape), "values": values.tolist()}
-
-
-def _folds(split: Any, x: Any, y: Any, ids: list[str], columns: dict[str, list[Any]]) -> list[dict[str, Any]]:
-    splitter, by = (split["split"], split.get("group_by") or split.get("group")) if isinstance(split, dict) else (split, None)
-    if not hasattr(splitter, "split"):
-        raise Refused("splitter given as text or file")
-    by = [by] if isinstance(by, str) else by or []
-    if any(name not in columns for name in by):
-        raise Refused("groups from a column that the switch does not find")
-    groups = np.asarray(["|".join(str(columns[name][row]) for name in by) for row in range(len(ids))]) if by else None
-    return [
-        {"fold_id": f"fold{fold}", "train_sample_ids": [ids[row] for row in train], "validation_sample_ids": [ids[row] for row in validation]}
-        for fold, (train, validation) in enumerate(splitter.split(x, y, *([] if groups is None else [groups])))
-    ]
-
-
-def _record(pipeline: Any, dataset: Any, options: dict[str, Any], host: Any) -> tuple[dict[str, Any], str]:
-    from nirs4all.pipeline.dagml.dataset import _materialize_dataset
-
-    for name in ("tuning", "calibration", "native_profile", "terminal_predict"):
-        if options.get(name) is not None:
-            raise Refused(f"option {name}")
-    if options.get("engine") == "native":
-        raise Refused("engine='native'")
-    if isinstance(pipeline, (str, os.PathLike)):
-        import yaml
-
-        with open(pipeline, encoding="utf-8") as document:
-            pipeline = yaml.safe_load(document)
-    if isinstance(pipeline, dict):
-        pipeline = pipeline.get("pipeline") or pipeline.get("steps")
-    if not isinstance(pipeline, list):
-        raise Refused(f"{type(pipeline).__name__} object")
-    if pipeline and all(isinstance(steps, list) for steps in pipeline):
-        raise Refused("several recipes in one call")
-    if isinstance(dataset, list) and dataset and not np.isscalar(dataset[0]) and not isinstance(dataset[0], (list, float)):
-        raise Refused("several datasets in one call")
-    data = _materialize_dataset(dataset)
-    if data.features_sources() > 1 or type(data).__name__ == "MultimodalSpectroDataset":
-        raise Refused("several sources")
-    x = np.asarray(data.x({"partition": "train"}, layout="2d", concat_source=True), float)
-    y = data.y({"partition": "train"})
-    if y is None or not len(x):
-        raise Refused("no training rows with a target")
-    y = np.asarray(y).reshape(len(x), -1)
-    task = "classification" if "classif" in str(getattr(data, "task_type", "")) else "regression"
-    if task == "classification" and y.dtype.kind == "f" and (y == np.round(y)).all():
-        y = y.astype(int)
-    names = ["y"] if y.shape[1] == 1 else [f"y{column}" for column in range(y.shape[1])]
-    y = y[:, 0] if y.shape[1] == 1 else y
-    ids, split = [f"s{row:05d}" for row in range(len(x))], []
-    dsl = _steps(pipeline, host, split)
-    table = data.metadata({"partition": "train"})
-    columns = {str(name): [value.item() if hasattr(value, "item") else value for value in table[name]] for name in getattr(table, "columns", ())}
-    columns = {name: values for name, values in columns.items() if len(values) == len(x) and None not in values}
-    source = {"name": "spectra", "sample_ids": ids, "representation_id": "tabular_numeric", "axes": ["sample", "feature"], "feature_names": None}
-    source |= {"axis_units": {}, "axis_coordinates": {}, "array": _array(x)}
-    train = {"dtype": "<U5", "shape": [len(x)], "values": ["train"] * len(x)}
-    inner = {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "switch", "sample_ids": ids, "sources": [source]}
-    inner |= {"y": _array(y), "groups": None, "partitions": train, "target_names": names, "task_type": task}
-    inner |= {"metadata": columns} if columns else {}
-    recipe: dict[str, Any] = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl}
-    if options.get("random_state") is not None:
-        recipe["dsl"] = {"pipeline": dsl, "root_seed": options["random_state"]}
-    recipe["generation"] = {"profile": "ordered-python-v1", "seed": options.get("random_state") or 0}
-    if not options.get("refit", True):
-        recipe["refit"] = False
-    record = {"dataset": IDENTITY | {"origin_ids": ids, "fold_ids": [None] * len(x), "dataset": inner}, "pipeline": recipe}
-    if split:
-        record["folds"] = _folds(split[-1], x, y, ids, columns)
-    return record, task
-
-
 def install(config: pytest.Config) -> None:
-    """Replace `nirs4all.run` for this session."""
-    import nirs4all
-    import nirs4all.api
-
+    """Watch the calls of this session."""
     switch = Switch()
-    for module in (nirs4all, nirs4all.api, importlib.import_module("nirs4all.api.run")):
-        vars(module)["run"] = switch.run
+    core_run.run_on_core = switch.run
     config.pluginmanager.register(switch, "core-switch")

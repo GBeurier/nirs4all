@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, ParamSpec, TypeAlias, TypeVar, Union, cas
 
 import numpy as np
 
+from nirs4all.core.logging import get_logger
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline import PipelineConfigs
@@ -30,9 +31,12 @@ from nirs4all.pipeline.engine import (
     resolve_engine,
 )
 from nirs4all.pipeline.random_state import default_run_generators, init_global_random_state
+from nirs4all.workspace import get_active_workspace
 
 from .result import RunResult
 from .session import Session
+
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from nirs4all_io import DataProvider, MultimodalDataset
@@ -666,6 +670,20 @@ def run(
         session._prepare_native_run()
     if terminal_predict is not None and selected_engine != "native":
         raise ValueError("terminal_predict is available only with engine='native'")
+
+    if selected_engine == "dag-ml":
+        from .core_run import UnsupportedRecipe, run_on_core
+
+        options = {"tuning": tuning, "calibration": calibration, "terminal_predict": terminal_predict, "results_path": results_path, "project": project, "session": session, **runner_kwargs}
+        workspace = options.pop("workspace_path", None) or get_active_workspace()
+        try:
+            return cast(RunResult, run_on_core(
+                _normalize_to_list(pipeline, _is_single_pipeline), _normalize_to_list(dataset, _is_single_dataset), options,
+                name=name, random_state=random_state, refit=refit, charts=save_charts is not False or plots_visible,
+                workspace=Path(workspace) if save_artifacts else None,
+            ))
+        except UnsupportedRecipe as refusal:
+            logger.debug(f"The Python engine runs this request, because Core does not yet: {refusal}")
 
     from nirs4all.pipeline.dagml.data_provider import prepare_data_provider
 

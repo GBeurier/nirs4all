@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Runs in Core
+
+- `nirs4all.run` gives each recipe to `nirs4all-core` first, and returns its
+  `RunResult`. A recipe that Core does not support yet runs in the Python
+  engine, and the log says so at the debug level. An error in the recipe is
+  raised at once.
+  - The folds, the selection, the final fit and the scores are those of
+    Core. Scores agree with the Python engine for the same seed. Copies of
+    `sample_augmentation` and other random draws differ: Core has its own
+    seed for each fit.
+  - The rows have `dataset`, `variant_id` and `model_id`. They have no
+    `chain_id` and no `branch_name`.
+  - A recipe without a splitter has a validation score, from two folds.
+- `nirs4all.hosts.PythonHost` gives each operator to the Python library that
+  runs it. scikit-learn is the first one.
+
 ### Integer targets
 
 - **Recheck every regression on integer targets.** This concerns targets such
