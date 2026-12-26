@@ -108,3 +108,19 @@ def test_a_name_that_repeats_is_not_a_sample():
     assert core_run.record_of(repeated, "")["dataset"]["sample_ids"] == [f"s{row}" for row in range(30)]
     with pytest.raises(core_run.UnsupportedRecipe, match="sample_id"):
         core_run.record_of(repeated, '{"group_by": "sample_id"}')
+
+
+@pytest.mark.parametrize("missing", [None, float("nan"), ""], ids=["None", "NaN", "empty"])
+def test_a_missing_class_is_not_a_class(missing):
+    """It became a class named `None` or `nan`, which the model learned and predicted."""
+    labels = np.array(["low", "high", "low", "high"], dtype=object)
+    assert core_run.target_values(labels, True).tolist() == labels.tolist()
+    labels[2] = missing
+    with pytest.raises(core_run.UnsupportedRecipe, match="missing targets"):
+        core_run.target_values(labels, True)
+
+
+def test_a_recipe_with_steps_and_pipeline_is_refused():
+    """One of the two lists ran, and nothing said that the other one did not."""
+    with pytest.raises(ValueError, match="either 'steps' or 'pipeline', not both"):
+        core_run.recipe_of({"steps": [], "pipeline": []}, None)

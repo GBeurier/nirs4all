@@ -118,6 +118,8 @@ def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | N
     if refit not in (True, False, None):
         raise UnsupportedRecipe("The options of `refit` are not in the recipe language yet.")
     root = {key: value for key, value in pipeline.items() if key not in ("pipeline", "steps", "name")} if isinstance(pipeline, Mapping) else {}
+    if isinstance(pipeline, Mapping) and {"pipeline", "steps"} <= pipeline.keys():
+        raise ValueError("A recipe has either 'steps' or 'pipeline', not both: they hold the same list of steps.")
     seed = root.pop("random_state", None) if random_state is None else random_state
     steps = pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(str(pipeline) if isinstance(pipeline, Path) else pipeline)
     kept = [step for step in steps if step is not None and not _is_chart(step)]
@@ -187,9 +189,9 @@ def record_of(data: Any, recipe: str, splitters: Sequence[str | None] = ()) -> d
     ids, columns = _sample_ids(data, _metadata(tables, order), len(order), recipe)
     options: dict[str, Any] = {"partitions": np.repeat(parts, rows)[order].tolist()}
     if (repetition := data.repetition) is not None:
-        options["origin_ids"] = [str(value) for value in _column(tables, repetition, order)]
+        options["origin_ids"] = _labels(tables, repetition, order, options["partitions"])
     if data._groups_column is not None and _keeps_groups(splitters):
-        options["groups"] = [str(value) for value in _column(tables, data._groups_column, order)]
+        options["groups"] = _labels(tables, data._groups_column, order, options["partitions"])
     if y is not None:
         options |= {"y": y[order], "task_type": task, "target_names": ["y"] if y.ndim == 1 else [f"y{column}" for column in range(y.shape[1])]}
     x, axis = _spectra(data, parts, order)
@@ -249,7 +251,7 @@ def _targets(data: SpectroDataset, parts: list[str], rows: list[int]) -> tuple[A
 def target_values(y: np.ndarray, classification: bool) -> np.ndarray:
     """The targets as numbers, or the class labels as whole numbers or text."""
     y = y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y
-    if y.dtype.kind == "f" and not np.isfinite(y).all():
+    if not np.isfinite(y).all() if y.dtype.kind == "f" else y.dtype.kind == "O" and any(map(_is_missing, y.ravel())):
         raise UnsupportedRecipe("Core does not read missing targets from Python yet.")
     if not classification:
         return y.astype(float)
@@ -264,13 +266,31 @@ def _column(tables: list[DataFrame], name: str, order: np.ndarray) -> list[Any]:
     return [values[row] for row in order]
 
 
+def _is_missing(value: Any) -> bool:
+    """None, NaN, the missing value of pandas, or a blank text."""
+    return value is None or type(value).__name__ in ("NAType", "NaTType") or value != value or (isinstance(value, str) and not value.strip())
+
+
+def _labels(tables: list[DataFrame], name: str, order: np.ndarray, partitions: list[str]) -> list[str]:
+    """The sample or the group of each row. The rows of a partition without a label are one block, and a warning says so."""
+    values = _column(tables, name, order)
+    training = [_is_missing(value) for value, part in zip(values, partitions, strict=True) if part == "train"]
+    if any(training):
+        warnings.warn(
+            f"{sum(training)} of {len(training)} training rows have no label in {name!r}, so their sample or group is unknown. The folds keep them "
+            "together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows.",
+            UserWarning, stacklevel=3,
+        )
+    return [f"{part} rows without {name}" if _is_missing(value) else str(value) for value, part in zip(values, partitions, strict=True)]
+
+
 def _metadata(tables: list[DataFrame], order: np.ndarray) -> dict[str, list[str | None]]:
     """The metadata columns as text, the form of a recipe that names a value."""
     if sum(len(table) for table in tables) != len(order):
         return {}
     names = [name for name in tables[0].columns if all(name in table.columns for table in tables)]
     columns = {str(name): _column(tables, name, order) for name in names}
-    return {name: [None if value is None else str(value) for value in values] for name, values in columns.items()}
+    return {name: [None if _is_missing(value) else str(value) for value in values] for name, values in columns.items()}
 
 
 def _sample_ids(data: SpectroDataset, columns: dict[str, list[str | None]], rows: int, recipe: str) -> tuple[list[str], dict[str, list[str | None]]]:
