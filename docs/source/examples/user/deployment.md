@@ -95,7 +95,7 @@ predictions = nirs4all.predict("my_model.n4a", X_new)
 ### Model Storage Location
 
 `run` stores the results and the fitted models in the workspace. Read them with
-`WorkspaceStore`: see {doc}`/reference/workspace`.
+`open_workspace`: see {doc}`/reference/storage`.
 
 ---
 
@@ -161,17 +161,17 @@ Bundles are designed to be portable:
 ### What You'll Learn
 
 - Opening the workspace of a run
-- Listing runs, pipelines and scores
+- Listing runs and scores
 - Exporting a stored model
 
 ### Reading a Workspace
 
 ```python
-from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.workspace import open_workspace
 
-with WorkspaceStore.open_readonly("workspace") as store:
-    runs = store.list_runs(status="completed")
-    best = store.query_top_chains(n=5)
+with open_workspace("workspace") as workspace:
+    runs = workspace.find_runs()
+    best = workspace.predictions().top(5)
 ```
 
 {doc}`/user_guide/predictions/analyzing_results` shows the queries, and

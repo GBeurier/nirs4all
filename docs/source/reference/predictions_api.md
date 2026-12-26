@@ -331,23 +331,10 @@ Additional fields are accessible via dict access (e.g., `pred["model_classname"]
 
 ---
 
-## WorkspaceStore (Prediction Queries)
+## Predictions of a workspace
 
-For store-level queries across runs. See full API in the storage reference.
-
-**Prediction query methods:**
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `get_prediction(id, load_arrays=False)` | dict or None | Single prediction record |
-| `query_predictions(**filters)` | polars.DataFrame | Filtered prediction records |
-| `query_top_chains(metric=None, n=10, offset=0, **filters)` | polars.DataFrame | Best chains, ranked by validation score |
-
-Use `query_predictions(...).write_parquet(path)` to write the rows to a Parquet file.
-
-**Filter arguments for query_predictions:**
-
-- `dataset_name`, `model_class`, `partition`, `fold_id`, `branch_id`, `pipeline_id`, `run_id`, `limit`, `offset`
+`open_workspace(path).predictions()` gives the rows of every stored run, with `top`, `filter_predictions`, `report` and
+`to_dataframe`. See {doc}`storage`.
 
 ## See Also
 

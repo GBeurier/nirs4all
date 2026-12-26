@@ -126,7 +126,7 @@ Core computes the report table, for all languages.
 | 1.10 | 1.11 |
 | --- | --- |
 | `result.top(1)[0].summary()` | `result.report()`: one dictionary for each model. `pandas.DataFrame(result.report())` prints it as a table |
-| `nirs4all.visualization.reports.TabReportManager` | `result.report()`, or `Predictions.from_workspace(path).report()` |
+| `nirs4all.visualization.reports.TabReportManager` | `result.report()`, or `open_workspace(path).predictions().report()` |
 | `nirs4all.visualization.naming` | `names` in each row of `result.report()` |
 | `report_naming="auto"` | `report_naming="nirs"`. It gave the same names |
 | The line `DAG-ML completed: RMSECV=2.14` of a run | `DAG-ML completed: cross-validation rmse=2.14` |
@@ -165,6 +165,7 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `workspace init trial`, `inspect`, `list-runs` | `workspace-create --workspace trial`, `workspace-inspect`, `workspace-runs` |
 | `workspace query-best --evaluation-metric rmse -n 5` | `workspace-best --metric rmse --count 5`. The rank is given for each dataset |
 | `workspace filter`, `workspace stats` | `workspace-predictions`, `workspace-statistics`. There is no filter on the scores |
+| `Predictions.merge_stores`, `remove_run`, `PipelineLibrary` in Python | `open_workspace(path)` with `merge`, `remove_run`, `save_recipe`: see {doc}`/reference/storage` |
 | `workspace tuning`, `conformal` or `robustness` with `list` or `show` | `workspace-records`, `workspace-record` |
 | `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness_from_workspace_prediction` |
 | `robustness-report --format html` | `RobustnessReport.load_json(path).save_html(path)`, and the other `save_` methods |
@@ -382,18 +383,18 @@ not changed. The shortest way on is to rename it, for example to `workspace-1.10
 2. **Keep the 1.10 environment** to read old scores, and to predict with a stored model that you did not export.
 3. **With 1.11**, work in a new directory, or give `workspace_path="project"`. The default is still `./workspace`.
 
-A model that you read again from a workspace of 1.11 needs `trust_host_state=True`, because loading it can run Python
-code. Say so only for a workspace that you, or people you trust, have written. Scripts that wrote into the old store
+Loading a model of scikit-learn or Torch can run Python code. Do it only for a workspace that you, or people you trust,
+have written. Scripts that wrote into the old store
 themselves, with calls such as `save_artifact`: see {doc}`/developer/artifacts`.
 
 ```python
-from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.workspace import open_workspace
 
 with nirs4all.run([roles.SNV(), KFold(3), PLSRegression(4)], data, workspace_path="project", **quiet) as result:
     result.export("model.n4a")
-with WorkspaceStore.open_readonly("project") as store:
-    chain_id = store.query_chain_summaries()["chain_id"][0]
-stored = nirs4all.predict(data=X[90:], chain_id=chain_id, workspace_path="project", trust_host_state=True)
+with open_workspace("project") as workspace:
+    workspace.export_model(workspace.find_runs()[0]["run_id"], "stored.n4a")
+stored = nirs4all.predict("stored.n4a", X[90:])
 assert np.allclose(stored.y_pred, nirs4all.predict("model.n4a", X[90:]).y_pred)
 ```
 

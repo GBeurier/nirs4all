@@ -21,7 +21,6 @@ from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 from nirs4all.pipeline.resolver import ResolvedPrediction
 from nirs4all.pipeline.storage import WorkspaceStore
-from nirs4all.pipeline.storage.model_catalogue import read_model_catalogue
 
 X = np.random.default_rng(4).normal(size=(30, 4))
 Y = X[:, 0] + X[:, 1] ** 2
@@ -119,22 +118,19 @@ def test_an_open_store_removes_after_another_writer_committed(workspace):
         other.begin_run("first", {}, [])
         assert store.delete_run(weak["run_id"]) == 3 + rows
         other.begin_run("second", {}, [])
-        assert store.delete_prediction(strong["prediction_id"])
-        other.begin_run("third", {}, [])
-        assert store.delete_dataset_predictions("wheat") == rows - 1
-        assert set(store.list_runs()["name"]) == {"strong", "corn", "first", "second", "third"}
+        assert store.delete_run(strong["run_id"]) == 3 + rows
+        assert set(store.list_runs()["name"]) == {"corn", "first", "second"}
         assert set(store.query_predictions()["dataset_name"]) == {"corn"}
 
 
-@pytest.mark.parametrize("scope", ["run", "prediction"])
-def test_a_removal_that_fails_changes_nothing(workspace, monkeypatch, scope):
+def test_a_removal_that_fails_changes_nothing(workspace, monkeypatch):
     with WorkspaceStore(workspace) as store:
         owner = _ids(store, "weak")
         rows = store.query_predictions().height
         with monkeypatch.context() as patch:
             patch.setattr("nirs4all_core.native_workspace", Mock(side_effect=OSError("disk full")))
             with pytest.raises(OSError, match="disk full"):
-                store.delete_run(owner["run_id"]) if scope == "run" else store.delete_prediction(owner["prediction_id"])
+                store.delete_run(owner["run_id"])
         assert _ids(store, "weak") == owner
         assert store.query_predictions().height == rows
     np.testing.assert_allclose(_predict(workspace, owner["chain_id"]), _expected(1.0), rtol=1e-5)
@@ -146,10 +142,8 @@ def calibrated():
 
 
 @pytest.mark.parametrize("link", ["run_id", "pipeline_id", "chain_id", "prediction_id"])
-@pytest.mark.parametrize("scope", ["run", "dataset", "prediction"])
-def test_linked_results_go_with_what_they_name(workspace, calibrated, scope, link):
+def test_linked_results_go_with_the_run_that_they_name(workspace, calibrated, link):
     """The scopes and links are those of SDK 1.10.0, where they were foreign keys."""
-    removed = link == "prediction_id" or scope == "run" or (scope == "dataset" and link != "run_id")
     report = nirs4all.robustness(DummyRegressor().fit([[0.0]], [3.0]), ([[1.0], [2.0]], [12.0, 3.5]))
     with WorkspaceStore(workspace) as store:
         owner, other = _ids(store, "weak"), _ids(store, "corn")
@@ -158,27 +152,18 @@ def test_linked_results_go_with_what_they_name(workspace, calibrated, scope, lin
         free = store.save_conformal_result(calibrated, name="free")
         store.save_conformal_result(calibrated, name="other", **{link: other[link]})
         store.save_robustness_result(report, name="free")
-        if scope == "run":
-            assert store.delete_run(owner["run_id"])
-        elif scope == "dataset":
-            assert store.delete_dataset_predictions("wheat")
-        else:
-            assert store.delete_prediction(owner["prediction_id"])
+        assert store.delete_run(owner["run_id"])
 
-        kept = set() if removed else {"linked"}
-        assert set(store.list_conformal_results()["name"]) == {"free", "other"} | kept
-        assert set(store.list_robustness_results()["name"]) == {"free"} | kept
+        assert set(store.list_conformal_results()["name"]) == {"free", "other"}
+        assert set(store.list_robustness_results()["name"]) == {"free"}
         # A page has the rows that remain, without holes.
         names = [store.list_conformal_results(limit=1, offset=i) for i in range(4)]
-        assert [page.height for page in names] == [1] * (2 + len(kept)) + [0] * (2 - len(kept))
+        assert [page.height for page in names] == [1, 1, 0, 0]
         assert store.load_conformal_result(free) == calibrated
-        if removed:
-            with pytest.raises(KeyError, match=linked):
-                store.load_conformal_result(linked)
-            with pytest.raises(KeyError, match=reported):
-                nirs4all.load_workspace_robustness_report(workspace, reported)
-        else:
-            assert store.load_robustness_result(reported) == report
+        with pytest.raises(KeyError, match=linked):
+            store.load_conformal_result(linked)
+        with pytest.raises(KeyError, match=reported):
+            nirs4all.load_workspace_robustness_report(workspace, reported)
         # The same content is still found by its fingerprint in the results that remain.
         assert nirs4all.load_workspace_calibrated_result(workspace, tcv1_sha256(calibrated)) == calibrated
 
@@ -192,31 +177,6 @@ def test_a_result_names_only_what_the_workspace_has(workspace, calibrated):
         with pytest.raises(ValueError, match="conformal_id.*'nope'"):
             store.save_robustness_result(report, conformal_id="nope")
         assert store.list_conformal_results().is_empty() and store.list_robustness_results().is_empty()
-
-
-def test_the_catalogue_lists_a_model_whose_final_rows_were_removed(workspace):
-    with WorkspaceStore(workspace) as store:
-        chain_id = _ids(store, "weak")["chain_id"]
-        for prediction_id in store.get_chain_predictions(chain_id, fold_id="final")["prediction_id"]:
-            assert store.delete_prediction(prediction_id)
-    models = {entry["chain"]["chain_id"]: entry["chain"] for entry in read_model_catalogue(workspace)}
-    assert len(models) == 3 and {chain["fold_strategy"] for chain in models.values()} == {"refit_only"}
-    assert [key for key, chain in models.items() if not chain.get("replay")] == [chain_id]
-
-
-def test_the_catalogue_checks_its_arguments_and_writes_nothing(tmp_path):
-    path = tmp_path / "workspace"
-    WorkspaceStore(path).close()
-    before = {item: item.read_bytes() for item in path.rglob("*") if item.is_file()}
-    for bound in (None, 1_000_000):
-        assert read_model_catalogue(path, max_models=bound) == []
-    for bound in (True, 0):
-        with pytest.raises(ValueError, match="max_models"):
-            read_model_catalogue(path, max_models=bound)
-    assert {item: item.read_bytes() for item in path.rglob("*") if item.is_file()} == before
-    with pytest.raises(FileNotFoundError):
-        read_model_catalogue(tmp_path / "absent")
-    assert not (tmp_path / "absent").exists()
 
 
 class StoppingRidge(RegressorMixin, BaseEstimator):

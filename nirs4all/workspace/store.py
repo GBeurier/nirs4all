@@ -35,8 +35,6 @@ from ._project import (
 )
 from ._project import RUN_END as _END
 from ._results import ResultKind, list_result_rows, read_result
-from ._retired import STORE, missing_attribute
-from ._tables import PREDICTION_COLUMNS, RELATION_COLUMNS
 
 if TYPE_CHECKING:
     from nirs4all.data.predictions import Predictions
@@ -47,11 +45,24 @@ _Blocks = dict[tuple[_Key, str, str], dict[str, Any]]
 _GROUP = "nirs4all.python.run-group.v1"
 _RETIRED = "nirs4all.python.run-retired.v1"
 _INCOMPLETE = "nirs4all.python.run-incomplete.v1"
-_PREDICTION_LIST = "nirs4all.python.prediction-list.v1"
 _SCORE_COLUMNS = ("cv_val_score", "cv_test_score", "cv_train_score", "final_test_score", "final_train_score", "selection_val_score")
 _SCORE_ALIASES = {f"{part}_{role}_score": f"cv_{role}_score" for part in ("avg", "min", "max") for role in ("val", "test", "train")}
 _SCORE_SCOPES = ("cv", "final", "all")
 _KEPT_ROWS = 100_000
+_RUN_COLUMNS = {
+    "run_id": pl.String, "name": pl.String, "config": pl.String, "datasets": pl.String, "status": pl.String,
+    "created_at": pl.Datetime("us"), "completed_at": pl.Datetime("us"), "summary": pl.String, "error": pl.String, "project_id": pl.String,
+}
+#: Labels of reduced or repeated rows. A run by ``nirs4all.run`` records none of them here.
+RELATION_COLUMNS = (
+    "prediction_scope", "prediction_level", "evaluation_scope", "reduction_role", "reduction_id", "physical_sample_id",
+    "origin_sample_id", "derived_unit_id", "unit_level", "unit_id", "row_id", "sample_influence_weight",
+)
+PREDICTION_COLUMNS = (
+    "prediction_id", "pipeline_id", "chain_id", "dataset_name", "model_name", "model_class", "fold_id", "partition", "val_score",
+    "test_score", "train_score", "metric", "task_type", "n_samples", "n_features", "scores", "best_params", "preprocessings",
+    "branch_id", "branch_name", "refit_context", "exclusion_count", "exclusion_rate", *RELATION_COLUMNS, "created_at",
+)
 
 
 def _record(profile: str, key: str, payload: dict[str, Any], references: list[dict[str, Any]]) -> dict[str, Any]:
@@ -218,10 +229,6 @@ class WorkspaceStore:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    if not TYPE_CHECKING:  # A type checker reports these names as unknown.
-        def __getattr__(self, name: str) -> Any:
-            raise missing_attribute(self, name, STORE)
-
     def check_identity(self, workspace_id: str | None, revision: int | None) -> None:
         """Check optional caller pins against this handle before exposing any records."""
         if workspace_id is not None and workspace_id != self._workspace_id:
@@ -320,13 +327,6 @@ class WorkspaceStore:
                                         **_record(_INCOMPLETE, str(uuid4()), {"error": error}, refs))
             self._reopen()
 
-    def _list_predictions(self, prediction_ids: list[str], *, listed: bool) -> None:
-        """Take stored predictions out of every list, or put them back. The immutable run keeps its bytes."""
-        wanted = set(prediction_ids)
-        refs = [{"kind": "run", "run_id": run_id, "sha256": entry["sha256"]} for run_id, (entry, run) in self._run_records().items()
-                if any(row["prediction_id"] in wanted for chain in run["chains"] for row in chain["predictions"])]
-        self._publish("append_record", **_record(_PREDICTION_LIST, str(uuid4()), {"prediction_ids": sorted(wanted), "listed": listed}, refs))
-
     def _dataset_prediction_ids(self, dataset_name: str | None = None) -> list[str]:
         """List the predictions of one or every dataset: those of its runs, and those saved without a run."""
         from nirs4all.api._native_prediction import standalone_records
@@ -334,35 +334,6 @@ class WorkspaceStore:
         rows = [row["prediction_id"] for _, run, chain in self._chains() if dataset_name in (None, run["dataset"]["name"])
                 for row in chain["predictions"]]
         return rows + [record["prediction_id"] for record in standalone_records(self, dataset_name)]
-
-    def delete_dataset_predictions(self, dataset_name: str) -> int:
-        """Remove all predictions of a dataset from the workspace and return their number.
-
-        The runs stay in the history without predictions. Core keeps the bytes
-        of a published run, so the files do not become smaller.
-        """
-        return self._delete_predictions(lambda: self._dataset_prediction_ids(dataset_name))
-
-    def delete_prediction(self, prediction_id: str) -> bool:
-        """Remove one prediction from the workspace. Return ``False`` if it does not exist.
-
-        The chain keeps its scores, because they describe the trained models and
-        not the listed rows. Core keeps the bytes of the run.
-        """
-        return self._delete_predictions(lambda: [prediction_id]) == 1
-
-    def _delete_predictions(self, find: Callable[[], list[str]]) -> int:
-        """Remove the predictions that ``find`` lists, in one revision, and return their number."""
-        if self._read_only:
-            raise PermissionError("Removing predictions requires a writable workspace")
-
-        def remove() -> int:
-            known = set(self._dataset_prediction_ids()).intersection(find())
-            if known:
-                self._list_predictions(sorted(known), listed=False)
-            return len(known)
-
-        return self._at_current_revision(remove)
 
     def _at_current_revision(self, remove: Callable[[], int]) -> int:
         """Run a removal on the last commit, and again if another writer commits before it."""
@@ -375,7 +346,7 @@ class WorkspaceStore:
 
     def _has_removals(self) -> bool:
         catalog = self._project.index
-        return bool(catalog.get("removed_runs")) or any(row["profile"] in (_RETIRED, _PREDICTION_LIST) for row in catalog.get("records", []))
+        return bool(catalog.get("removed_runs")) or any(row["profile"] == _RETIRED for row in catalog.get("records", []))
 
     def _owner_ids(self) -> dict[str, set[str]]:
         """List the runs, pipelines, chains and predictions that a stored result can name."""
@@ -457,28 +428,12 @@ class WorkspaceStore:
         return groups
 
     def _runs(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
-        """Read the active runs without the predictions that were removed from the lists."""
+        """Read the active runs."""
         if self._history is not None:
             return self._history
         history = self._run_records()
-        removed = self._removed_predictions()
-        if removed:
-            for _, run in history.values():
-                for chain in run["chains"]:
-                    chain["predictions"] = [row for row in chain["predictions"] if row["prediction_id"] not in removed]
-                run["chains"] = [chain for chain in run["chains"] if chain["predictions"]]
         self._history = history
         return history
-
-    def _removed_predictions(self) -> set[str]:
-        """Return the IDs that were taken out of every list. Core still holds their records."""
-        listed: dict[str, bool] = {}
-        if any(record["profile"] == _PREDICTION_LIST for record in self._project.index.get("records", [])):
-            for record in self._project.records(_PREDICTION_LIST):  # Newest first.
-                change = json.loads(record["payload_json"])
-                for prediction_id in change["prediction_ids"]:
-                    listed.setdefault(prediction_id, change["listed"])
-        return {prediction_id for prediction_id, visible in listed.items() if not visible}
 
     def _run_records(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
         catalog = self._project.index
@@ -580,8 +535,6 @@ class WorkspaceStore:
         ``status``, ``summary``, ``error`` and ``project_id``, and the UTC times ``created_at`` and ``completed_at``.
         ``config``, ``datasets`` and ``summary`` are JSON.
         """
-        from nirs4all.workspace import _tables
-
         rows = []
         for group in self._groups().values():
             if (status not in (None, group["status"]) or project_id not in (None, group.get("project_id"))
@@ -596,31 +549,7 @@ class WorkspaceStore:
             row = self._run(entry, run)
             if status in (None, row["status"]):
                 rows.append({**row, **{key: _json(row[key]) for key in ("config", "datasets", "summary")}})
-        time = pl.Datetime("us")
-        schema = {name: time if name in _tables._TIMES else pl.String for name in _tables._COLUMNS["runs"]}
-        return pl.DataFrame(_page(rows, limit, offset), schema=schema)
-
-    def list_projects(self) -> pl.DataFrame:
-        """List the project labels of the runs, newest first. The label is also the project ID."""
-        rows: dict[str, dict[str, Any]] = {}
-        for run in self.list_runs(limit=None).iter_rows(named=True):
-            name = run["project_id"]
-            if name is None:
-                continue
-            started, ended = run["created_at"], run["completed_at"] or run["created_at"]
-            row = rows.setdefault(name, {"project_id": name, "name": name, "description": "", "color": "#14b8a6",
-                                         "created_at": started, "updated_at": ended})
-            if started is not None:
-                row.update(created_at=min(row["created_at"] or started, started), updated_at=max(row["updated_at"] or ended, ended))
-        return _frame(_page(list(rows.values()), None, 0))
-
-    def get_project(self, project_id: str) -> dict[str, Any] | None:
-        """Return one project of :meth:`list_projects`, or ``None``."""
-        return next((row for row in self.list_projects().to_dicts() if row["project_id"] == project_id), None)
-
-    def get_project_by_name(self, name: str) -> dict[str, Any] | None:
-        """Return the project with this name, or ``None``."""
-        return self.get_project(name)
+        return pl.DataFrame(_page(rows, limit, offset), schema=_RUN_COLUMNS)
 
     def _log_summary(self, run_id: str) -> list[dict[str, Any]]:
         rows = []
@@ -901,18 +830,6 @@ class WorkspaceStore:
         else:
             page = self._ranked(self._scoped(rows, score_scope), score_column, n, offset, ascending)
         return self._attach_oof_predictions(_frame(page) if page else summaries.head(0))
-
-    def update_chain_summary(self, chain_id: str) -> None:
-        """Recompute a descriptive summary from the same pinned evidence."""
-        self.bulk_update_chain_summaries([chain_id])
-
-    def bulk_update_chain_summaries(self, chain_ids: list[str]) -> None:
-        """Rebuild the in-memory summaries for the affected native runs."""
-        chains = list(self._chains(chain_id=chain_ids))
-        for run_id in {entry["run_id"] for entry, _, _ in chains}:
-            self._scores.pop(run_id, None)
-        for entry, run, chain in chains:
-            self._summary(entry, run, chain)
 
     def _pipeline(self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
         summary = self._summary(entry, run, chain)

@@ -1,7 +1,6 @@
 """Historical SDK execution for regression oracles only."""
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -21,8 +20,8 @@ from tests._legacy_predictor import Predictor
 from tests._legacy_retrainer import ExtractedPipeline, Retrainer, StepMode
 
 if TYPE_CHECKING:
+
     from nirs4all.pipeline.bundle import BundleLoader
-    from nirs4all.pipeline.storage.library import PipelineLibrary
 
 
 class PipelineRunner:
@@ -188,9 +187,6 @@ class PipelineRunner:
 
         # Cache configuration (set via nirs4all.run(cache=...))
         self.cache_config: Any = None  # CacheConfig instance
-
-        # Library for template management
-        self._library: PipelineLibrary | None = None
 
     def run(
         self,
@@ -396,18 +392,6 @@ class PipelineRunner:
             True if T-squared outlier exclusion was enabled, False otherwise.
         """
         return self._last_aggregate_exclude_outliers
-
-    @property
-    def library(self) -> PipelineLibrary:
-        """Get pipeline library for template management.
-
-        Returns:
-            PipelineLibrary instance for managing pipeline templates
-        """
-        if self._library is None:
-            from nirs4all.pipeline.storage.library import PipelineLibrary
-            self._library = PipelineLibrary(self.workspace_path)
-        return self._library
 
     def next_op(self) -> int:
         """Get the next operation ID (for controller compatibility).

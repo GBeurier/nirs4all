@@ -19,7 +19,7 @@ from weakref import WeakKeyDictionary, WeakValueDictionary
 import n4m
 import numpy as np
 import pandas as pd
-from nirs4all_core import NativePipeline, RunResult, native_workspace, run_pipelines
+from nirs4all_core import NativePipeline, RunResult, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
 from nirs4all_io import MultimodalDataset
@@ -119,7 +119,7 @@ def run_on_core(
         inner = record["dataset"]["dataset"]
         if any(inner["name"] == other["dataset"]["dataset"]["name"] for other in records[:position]):
             inner["name"] += f"_{position + 1}"
-    runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), **computing)
+    runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, **computing)
     for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
         manifest = run._record["results"]["manifest"]
         RUNS[manifest["run_id"]] = run
@@ -135,8 +135,7 @@ def run_on_core(
         logger.info(notice)
     for run in runs if results_path is not None else []:
         RunResult(run).save(Path(results_path) / _folder(run))
-    if workspace is not None:
-        _save(result, workspace)
+    result.artifacts_path = workspace
     if any(drawn):
         for position, run in enumerate(runs):
             _draw(run, records[position // len(recipes)]["dataset"], drawn[position % len(recipes)], workspace, visible)
@@ -314,7 +313,7 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
         folds, item["refit_scope"] = [(samples["train"], samples["val"])], "holdout_train"
     if folds:
         item["folds"] = [
-            {"fold_id": str(number), "train_sample_ids": [names[int(row)] for row in train], "validation_sample_ids": [names[int(row)] for row in validation]}
+            {"fold_id": f"fold{number}", "train_sample_ids": [names[int(row)] for row in train], "validation_sample_ids": [names[int(row)] for row in validation]}
             for number, (train, validation) in enumerate(folds)
         ]
     return item
@@ -435,17 +434,3 @@ def _sample_ids(data: SpectroDataset, columns: dict[str, list[str | None]], rows
     if read := [name for name in reserved if json.dumps(name) in recipe]:
         raise UnsupportedRecipe(f"The recipe reads the metadata column `{read[0]}`, a name that the dataset of IO keeps for itself: rename the column.")
     return ids, {name: values for name, values in columns.items() if name not in reserved}
-
-
-def _save(result: RunResult, workspace: Path) -> None:
-    """Store every run in the workspace, which this call creates when it does not exist."""
-    import tempfile
-
-    from nirs4all.workspace._project import ensure_project
-
-    ensure_project(workspace)
-    for run in result.pipelines:
-        with tempfile.TemporaryDirectory(prefix="nirs4all-run-") as directory:
-            saved = RunResult(run).save(Path(directory) / "experiment")
-            native_workspace(workspace, "import_experiment", artifact=saved["path"])
-    result.artifacts_path = Path(workspace)

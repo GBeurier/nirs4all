@@ -1,18 +1,14 @@
 """Round-trip target precision and partial observations through native workspaces."""
 
-import base64
-import json
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-import polars as pl
 from nirs4all_core import native_workspace, open_workspace
 from sklearn.dummy import DummyRegressor
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 from nirs4all.workspace.store import WorkspaceStore
 from tests.integration.api.test_multimodal_partial_targets import _partial_cohort, _run, _updated
 
@@ -110,15 +106,3 @@ def test_native_workspace_restores_target_validity_by_cell_and_sample_id(tmp_pat
             assert result.metadata["native_prediction"]["target_names"] == target_names
             np.testing.assert_array_equal(result.metadata["y_true"], final["y_true"])
             np.testing.assert_array_equal(result.y_pred, final["y_pred"])
-
-        exported = export_prediction_arrays(str(project), {"format": "parquet", "dataset_names": [cohort.name], "partition": "test"})
-        parquet_file = tmp_path / "predictions.parquet"
-        parquet_file.write_bytes(base64.b64decode(exported["content_base64"]))
-        (export_row,) = pl.read_parquet(parquet_file).filter(pl.col("prediction_id") == final_id).to_dicts()
-    assert json.loads(export_row["sample_metadata"])["physical_sample_id"] == final["sample_ids"]
-    exported_projection = json.loads(export_row["result_metadata"])["dagml_projection"]
-    assert exported_projection["target_names"] == target_names
-    np.testing.assert_array_equal(exported_projection["validity_masks"], ~np.isnan(final["y_true"]))
-    for field in ("y_true", "y_pred"):
-        assert export_row[f"{field}_shape"] == list(final[field].shape)
-        np.testing.assert_array_equal(np.asarray(export_row[field]).reshape(export_row[f"{field}_shape"]), final[field])

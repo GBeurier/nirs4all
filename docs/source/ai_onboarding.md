@@ -407,14 +407,10 @@ df.write_csv("exports/all_predictions.csv")
 Export the arrays from one best result:
 
 ```python
-from nirs4all.data.predictions import Predictions
+import pandas as pd
 
 best = result.best
-Predictions.save_predictions_to_csv(
-    y_true=best.get("y_true"),
-    y_pred=best.get("y_pred"),
-    filepath="exports/best_prediction_arrays.csv",
-)
+pd.DataFrame({"y_true": best["y_true"].ravel(), "y_pred": best["y_pred"].ravel()}).to_csv("exports/best_prediction_arrays.csv")
 ```
 
 ### 6.4 Export a deployable bundle

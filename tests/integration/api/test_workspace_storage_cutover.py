@@ -1,10 +1,7 @@
 """Preserve scientific prediction evidence across native project snapshots."""
 
-import base64
-import io
 
 import numpy as np
-import polars as pl
 import pytest
 from nirs4all_core import import_workspace, native_workspace, open_workspace
 from sklearn.linear_model import Ridge
@@ -12,7 +9,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 
 
 def _backup_and_restore(project, tmp_path):
@@ -108,7 +104,3 @@ def test_backup_keeps_linked_and_standalone_multioutput_predictions_distinct(tmp
     assert standalone_result.sample_ids == ids
     np.testing.assert_array_equal(standalone_result.y_pred, evaluated[::-1])
 
-    export = export_prediction_arrays(str(restored), {"format": "parquet", "partition": "test"})
-    table = pl.read_parquet(io.BytesIO(base64.b64decode(export["content_base64"])))
-    assert evaluation["id"] in table["prediction_id"]
-    assert standalone_id not in table["prediction_id"]

@@ -56,33 +56,21 @@ result.export("model.n4a")                       # Default format
 result.export("model.n4a", format="n4a")          # Explicit
 ```
 
-### Pipeline Config (.json)
+### Recipe (.json)
 
-Export the pipeline configuration for re-running with different data:
+Write the recipe of a stored run, to train it on other data in any language:
 
 <!-- docs-test: skip, the reader puts an identifier of the workspace -->
 ```python
 import json
 from pathlib import Path
 
-from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.workspace import open_workspace
 
-with WorkspaceStore.open_readonly("workspace") as store:
-    config = store.get_pipeline("pipeline_id")["expanded_config"]
-Path("config.json").write_text(json.dumps(config))
-```
-
-`nirs4all.run("config.json", new_dataset)` trains the same recipe again.
-
-### Run Metadata (.json)
-
-Write the full run metadata for archival:
-
-<!-- docs-test: skip, the reader puts an identifier of the workspace -->
-```python
-with WorkspaceStore.open_readonly("workspace") as store:
-    detail = store.run_detail("run_id")
-Path("run_archive.json").write_text(json.dumps(detail, default=str))
+with open_workspace("workspace") as workspace:
+    workspace.save_recipe("wheat", from_run="run_id")
+    recipe = workspace.recipe("wheat")["pipeline"]
+Path("recipe.json").write_text(json.dumps(recipe))
 ```
 
 ## Bundle Anatomy
@@ -165,25 +153,21 @@ y_proba = model.predict_proba(X_new)
 
 The archive holds the final model. Models of single cross-validation folds are not exported.
 
-## Export from the Store
-
-For programmatic exports (e.g., in scripts or the webapp), use the `WorkspaceStore` directly:
+## Export from a Workspace
 
 <!-- docs-test: skip, the reader puts an identifier of the workspace -->
 ```python
 from pathlib import Path
 
-from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.workspace import open_workspace
 
 Path("exports").mkdir(exist_ok=True)
-with WorkspaceStore.open_readonly("workspace") as store:
-    # Copy the fitted model of a chain
-    store.export_chain("chain_id", Path("exports/model.n4a"))
-
-    # Write the scores of one dataset as Parquet
-    scores = store.query_predictions(dataset_name="wheat")
-    scores.write_parquet("exports/wheat_results.parquet")
+with open_workspace("workspace") as workspace:
+    workspace.export_model("run_id", "exports/model.n4a")
+    workspace.predictions("run_id").to_dataframe().to_csv("exports/wheat_results.csv")
 ```
+
+The command `nirs4all workspace-export-model` does the same.
 
 ## See Also
 

@@ -141,7 +141,7 @@ def test_each_dataset_has_its_own_run(tmp_path: Path):
     with WorkspaceStore(tmp_path) as store:
         assert _counts(store) == (2, 4, 68)
         assert [store.list_runs(dataset=name).height for name in "de"] == [1, 1]
-        assert store.list_projects().height == 1
+        assert store.list_runs()["project_id"].to_list() == ["study"] * 2
 
 
 class _FailsToFit(RegressorMixin, BaseEstimator):

@@ -41,8 +41,22 @@ ranks on the test score. `workspace-records` lists the saved tuning, conformal a
 and one record for each Python run. `workspace-record` shows one of them; for a run, it gives the name,
 the status and the dates.
 
-These commands only read, except `workspace-create`. To remove a run, use the Python API:
-{doc}`workspace`.
+These commands only read, except `workspace-create`. A run that failed is listed with its error.
+
+## Change a workspace
+
+```bash
+nirs4all workspace-export-model --workspace trial --run-id RUN --destination model.n4a
+nirs4all workspace-recipe-save --workspace trial --recipe-id snv-pls --input pipeline.yaml --tags nir,pls
+nirs4all workspace-recipes --workspace trial --tag nir
+nirs4all workspace-merge --workspace trial --input other-trial
+nirs4all workspace-remove-run --workspace trial --run-id RUN
+nirs4all workspace-backup --workspace trial --destination trial-small
+```
+
+`workspace-recipe-save --from-run RUN` keeps the recipe of a run. `workspace-merge` leaves out an entry that
+has the name of another one, and says so. A removed run leaves the lists, and the copy of
+`workspace-backup` does not have its files. {doc}`storage` has the same operations in Python.
 
 ## All commands
 
