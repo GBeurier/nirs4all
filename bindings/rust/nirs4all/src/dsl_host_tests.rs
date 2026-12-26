@@ -57,7 +57,11 @@ fn operator(name: &str) -> Option<Value> {
             json!([]),
             json!({"y": "required", "sample_weight": "optional"}),
         ),
-        "lib.Nearest" => ("classifier", json!([]), json!({"y": "required"})),
+        "lib.Nearest" => (
+            "classifier",
+            json!(["predict_proba"]),
+            json!({"y": "required"}),
+        ),
         "lib.Halves" => ("splitter", json!([]), json!({"y": "optional"})),
         _ => return None,
     };
@@ -624,6 +628,31 @@ fn a_host_classifier_gives_its_classes_and_probabilities() {
     assert!(!calls(&toy, "predict_proba").is_empty());
     let probabilities = record["training_outcome"].to_string();
     assert!(probabilities.contains("classification_probabilities"));
+}
+
+/// Classes keep their numbers in a stack, a mean and a branch by group of host models.
+#[test]
+fn host_classifiers_take_the_places_of_a_merge() {
+    let (mut data, toy) = (data(), toy("toy"));
+    let classes = (0..12).map(|row| if row % 4 < 2 { 3 } else { 7 });
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["y"] = json!({"dtype": "int64", "shape": [12],
+        "values": classes.collect::<Vec<_>>()});
+    let alone = oof(&hosted(&toy, json!(["lib.Nearest"]), &data, json!({})).unwrap()).clone();
+    let two = json!({"branch": [["lib.Nearest"], ["lib.Nearest"]]});
+    let mean = hosted(&toy, json!([two, {"merge": "mean"}]), &data, json!({})).unwrap();
+    assert_eq!(oof(&mean)[0], alone[0]);
+    let last = "n4m:models.classification.pls_logistic";
+    let last = json!({"model": {"class": last, "params": {"n_components": 1}}});
+    for last in [json!({"model": "lib.Nearest"}), last] {
+        let steps = json!([two, {"merge": "predictions"}, last]);
+        let record = hosted(&toy, steps, &data, json!({})).unwrap();
+        for values in oof(&record)[0].values() {
+            assert!([3., 7.].contains(&values[0]));
+        }
+        let later = later(&[&toy], &record).unwrap();
+        assert!([3., 7.].contains(&later));
+    }
 }
 
 #[test]

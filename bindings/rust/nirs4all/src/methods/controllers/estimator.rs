@@ -7850,12 +7850,6 @@ impl RuntimeController for MethodsFeatureJoinController {
             true => None,
             false => row_branch::join_rows(&branches)?,
         };
-        // One chain is a whole branch only when it holds the rows of one group.
-        if rows.is_none() && branches.len() < 2 {
-            return Err(DagMlError::RuntimeValidation(
-                "feature join requires at least two branches".into(),
-            ));
-        }
         let column_counts = match &rows {
             Some(joined) => vec![joined.fit.x.cols; branches.len()],
             None => branches.iter().map(|b| b.fit.x.cols).collect(),

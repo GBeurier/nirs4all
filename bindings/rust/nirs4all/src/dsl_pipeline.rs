@@ -89,37 +89,20 @@ impl Catalog {
             .map_err(|e| e.to_string())?;
         crate::methods::admit_target_steps(&mut controllers);
         let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
-        let mut stacks_classes = false;
-        if !written(&dsl, "residual").is_empty() {
-            crate::methods::admit_residual_models(&mut controllers).map_err(|e| e.to_string())?;
-        } else if written(&dsl, "merge")
-            .iter()
-            .any(|merge| merge.to_string().contains("\"prediction"))
-        {
-            stacks_classes = task == TrainingTask::Classification;
-            let roles = [N4mRole::Regressor, N4mRole::Classifier];
-            let role = roles[usize::from(stacks_classes)];
+        crate::methods::admit_prediction_join(&mut controllers).map_err(|e| e.to_string())?;
+        // A model that learns from the predictions of others: residuals, or a stack.
+        let stacks = written(&dsl, "merge").iter().any(reads_predictions);
+        let classes = task == TrainingTask::Classification;
+        if stacks || !written(&dsl, "residual").is_empty() {
+            let role = [N4mRole::Regressor, N4mRole::Classifier][usize::from(classes)];
             let admitted = crate::methods::admit_stacked_models(&mut controllers, role);
             admitted.map_err(|e| e.to_string())?;
-        }
-        // One model for each group of a metadata column, or the average of the branches.
-        let group_models = |branch: &&Value| {
-            branch.get("by_metadata").is_some() && !written(branch, "model").is_empty()
-        };
-        let averages = |merge: &&Value| {
-            let merge = merge.to_string();
-            merge.contains("\"mean\"") || merge.contains("\"average\"")
-        };
-        if written(&dsl, "branch").iter().any(group_models)
-            || written(&dsl, "merge").iter().any(averages)
-        {
-            crate::methods::admit_prediction_join(&mut controllers).map_err(|e| e.to_string())?;
         }
         Ok(Self {
             manifest,
             controllers,
             task,
-            stacks_classes,
+            stacks_classes: stacks && classes,
         })
     }
 
@@ -773,8 +756,12 @@ fn fit_once(
     }
     warnings.extend(check_augmentations(&request.graph, &catalog, &facts)?);
     check_probabilities(&request, &catalog)?;
-    // A recipe without `tag` or `y_processing` keeps its request and its fingerprint.
-    for kind in [NodeKind::Tag, NodeKind::YTransform] {
+    // A recipe without one of these steps keeps its request and its fingerprint.
+    for kind in [
+        NodeKind::Tag,
+        NodeKind::YTransform,
+        NodeKind::PredictionJoin,
+    ] {
         if !request.graph.nodes.iter().any(|node| node.kind == kind) {
             request
                 .controller_manifests
@@ -990,15 +977,22 @@ fn declares_full_train(recipe: &DslTrainingRecipe) -> Result<bool, String> {
     Ok(declared)
 }
 
-/// The final model of classifiers learns from their class probabilities.
+/// Whether a model learns from the predictions that this merge gives.
+fn reads_predictions(merge: &&Value) -> bool {
+    let mode = merge.get("mode").unwrap_or(merge);
+    mode == "all" || mode == "mixed" || merge.to_string().contains("\"prediction")
+}
+
+/// The final model of classifiers learns from their class probabilities, and their mean reads them.
 fn check_probabilities(request: &TrainingRequest, catalog: &Catalog) -> Result<(), String> {
-    let nodes = request.graph.nodes.iter();
-    for node in nodes.filter(|node| node.metadata.contains_key("auxiliary_prediction_ports")) {
+    let models = request.graph.nodes.iter();
+    let models = models.filter(|node| node.kind == NodeKind::Model);
+    for node in models.filter(|node| node.metadata.contains_key("auxiliary_prediction_ports")) {
         let id = &node.params[dag_ml_core::ESTIMATOR_METHOD_PARAM];
         let id = id.as_str().unwrap_or_default();
         if !catalog.method(id)?.capabilities.contains("predict_proba") {
             return Err(format!(
-                "`{id}` gives no class probabilities; a stack needs them"
+                "`{id}` gives no class probabilities; a stack or a mean of classifiers needs them"
             ));
         }
     }

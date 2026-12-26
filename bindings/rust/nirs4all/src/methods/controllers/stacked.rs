@@ -1,7 +1,7 @@
 //! The final model of a stack. DAG-ML gives it the predictions of the branch models:
 //! for a training row those of models that did not see the row, and apart from them the
-//! ones of the held-out rows. They replace the features that the model reads, so every
-//! Methods model can end a stack.
+//! ones of the held-out rows. They replace the features that the model reads, or follow them
+//! in a stack that keeps features, so every Methods model can end a stack.
 
 use super::*;
 use dag_ml_core::runtime::StackingDelivery;
@@ -39,11 +39,18 @@ impl SharedState {
                 "has other rows than the predictions that it reads",
             ));
         }
-        let [Some(mut fit), validation, test] = [
-            table(task, views[0])?,
-            table(task, views[1])?,
-            table(task, views[2])?,
-        ] else {
+        // At its port `x`, the features that DAG-ML gives beside the predictions.
+        let keeps_features = crate::methods::residual::feature_port(task) == "x";
+        let table = |view: (_, Option<&NumericView>)| {
+            let predicted = table(task, view)?;
+            Ok::<_, DagMlError>(match view.1 {
+                Some(rows) if keeps_features => predicted.map(|table| beside(rows, table)),
+                _ => predicted,
+            })
+        };
+        let [Some(mut fit), validation, test] =
+            [table(views[0])?, table(views[1])?, table(views[2])?]
+        else {
             return Err(invalid(task, "has no rows"));
         };
         // A row that `exclude` removed in this fit trains no model of the stack.
@@ -133,6 +140,21 @@ fn table(
     };
     x.validate("predictions of the branch models")?;
     Ok(Some(with_features(rows, x)))
+}
+
+/// The features of `rows`, then the columns of `table`, which has the same rows.
+fn beside(rows: &NumericView, table: NumericView) -> NumericView {
+    let (features, predicted) = (&rows.x, &table.x);
+    let row = |matrix: &NumericMatrix, row: usize| {
+        matrix.values[row * matrix.cols..(row + 1) * matrix.cols].to_vec()
+    };
+    let values = (0..features.rows).flat_map(|at| [row(features, at), row(predicted, at)].concat());
+    let x = NumericMatrix {
+        values: values.collect(),
+        rows: features.rows,
+        cols: features.cols + predicted.cols,
+    };
+    with_features(&table, x)
 }
 
 fn invalid(task: &NodeTask, detail: &str) -> DagMlError {

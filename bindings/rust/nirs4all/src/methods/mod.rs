@@ -4,8 +4,7 @@ pub use contracts::*;
 pub mod controllers;
 pub use controllers::*;
 pub(crate) use controllers::{
-    admit_prediction_join, admit_residual_models, admit_stacked_models,
-    METHODS_RESIDUAL_FUSION_CONTROLLER,
+    admit_prediction_join, admit_stacked_models, METHODS_RESIDUAL_FUSION_CONTROLLER,
 };
 pub mod facets;
 pub use facets::*;
