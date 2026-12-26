@@ -54,14 +54,17 @@ class SklearnHost:
         """Whether this host runs the class or the object `operator`."""
         return _role(operator) is not None
 
-    def reference(self, value: Any) -> Any:
-        """The name of a class, or of an object with its parameters."""
+    def reference(self, value: Any, role: str | None = None) -> Any:
+        """The name of a class, or of an object with its parameters.
+
+        `role` is the one that the recipe asks for, as `transformer` for an `RFE` in a `preprocessing` step.
+        """
         if isinstance(value, type):
-            return f"python:{self._name(value)}"
+            return f"python:{self._name(value, role)}"
         try:
-            return self._operator(value)
+            return self._operator(value, role)
         except TypeError:
-            name = f"object.{_digest(value)}.{self._name(type(value), _role(value))}"
+            name = f"object.{_digest(value)}.{self._name(type(value), role or _role(value))}"
         self._objects[name] = value
         return {"class": f"python:{name}"}
 
@@ -71,7 +74,7 @@ class SklearnHost:
         name = public if self._find(public) is cls else name
         return name if role in (None, _role(cls)) else f"as_{role}.{name}"
 
-    def _operator(self, value: Any) -> dict[str, Any]:
+    def _operator(self, value: Any, role: str | None = None) -> dict[str, Any]:
         """An object as its class and the parameters that differ from the defaults, or a TypeError."""
         cls, estimator = type(value), hasattr(value, "get_params")
         defaults, params = _defaults(cls), _params(value) if estimator else getattr(value, "__dict__", {})
@@ -83,7 +86,7 @@ class SklearnHost:
                 defaults = {**_params(cls()), **defaults}
         names = params if estimator else defaults
         params = {key: self._text(params[key]) for key in names if key not in defaults or params[key] is not defaults[key]}
-        name = self._name(cls, _role(value))
+        name = self._name(cls, role or _role(value))
         if estimator and _lost(self._make(name, params), value):
             raise TypeError(f"the parameters of {cls.__qualname__} do not hold all its settings")
         return {"class": f"python:{name}", "params": params}

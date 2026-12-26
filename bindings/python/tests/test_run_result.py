@@ -73,8 +73,10 @@ class RunResultTest(unittest.TestCase):
         recipe = [{"model": {"class": RIDGE}}]
         (run,) = run_pipelines([{"dataset": rows}], [recipe])
         same = run_pipeline(rows.to_dict(), recipe)
-        scores = [RunResult(one).filter_predictions(partition="val", fold_id="0")[0]["y_pred"] for one in (run, same)]
-        np.testing.assert_array_equal(*scores)
+        held, again = ([row["y_pred"] for row in RunResult(one).filter_predictions(partition="val")] for one in (run, same))
+        self.assertGreater(len(held), 1)
+        for one, other in zip(held, again, strict=True):
+            np.testing.assert_array_equal(one, other)
 
     def test_the_best_model_and_its_scores(self):
         result = self.result

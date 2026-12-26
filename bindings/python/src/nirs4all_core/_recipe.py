@@ -7,31 +7,34 @@ from typing import Any
 
 #: The keys that hold steps. The other lists hold operators of one step, as `concat_transform`.
 _STEP_LISTS = ("dsl", "pipeline", "steps", "branch", "_or_", "_chain_")
+#: The keys whose operators transform the spectra.
+_TRANSFORMS = ("preprocessing", "processing", "transform", "feature_augmentation", "concat_transform")
 
 
-def write_recipe(value: Any, reference: Callable[[Any], Any], *, _steps: bool = True) -> Any:
+def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = True, _transforms: bool = False) -> Any:
     """Write a recipe as JSON values.
 
     A class or an object of the package `n4m` becomes its `n4m:` name with the parameters
-    that differ from the defaults. `reference` names each other class, object and function.
+    that differ from the defaults. `reference` names each other class, object and function;
+    it gets `role="transformer"` for a model that the recipe uses to transform the spectra.
     A step that is an object of `n4m` with `predict` is a model, also when it can transform.
     An operator with a method `recipe_steps` stands for several steps, and writes them itself.
     """
     if isinstance(value, Mapping):
         # Each choice of a generator is a list of steps.
-        value = {key: [[item] if _writer(item) else item for item in items] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
+        value = {key: [[item] if _writer(item) else item for item in _of_one_kind(items)] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
         written = {}
         for key, item in value.items():
             if key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
                 written[key] = {name: write_recipe(steps, reference, _steps=_steps) for name, steps in item.items()}
             else:
                 item = _search(item) if key in ("finetune_params", "tuning") else item
-                written[key] = write_recipe(item, reference, _steps=_steps and key in _STEP_LISTS)
+                written[key] = write_recipe(item, reference, _steps=_steps and key in _STEP_LISTS, _transforms=key in _TRANSFORMS)
         return written
     if isinstance(value, (list, tuple)):
         items = []
         for old in _expanded(value) if _steps else value:
-            item = write_recipe(old, reference, _steps=_steps)
+            item = write_recipe(old, reference, _steps=_steps, _transforms=_transforms)
             key = "split" if _is_splitter(old) else "model" if _steps and _is_n4m(old) and hasattr(old, "predict") else None
             items.append({key: item} if key else item)
         return items
@@ -43,7 +46,18 @@ def write_recipe(value: Any, reference: Callable[[Any], Any], *, _steps: bool = 
         return value
     if _is_n4m(value):
         return n4m_reference(value)
-    return reference(value)
+    return reference(value, role="transformer") if _transforms and _is_both(value) else reference(value)
+
+
+def _of_one_kind(choices: list[Any]) -> list[Any]:
+    """The choices of one step. Beside a transformer, a model that also transforms, such as `RFE`, is a transformer."""
+    if not any(hasattr(choice, "transform") and not hasattr(choice, "predict") for choice in choices):
+        return choices
+    return [{"preprocessing": choice} if _is_both(choice) else choice for choice in choices]
+
+
+def _is_both(operator: Any) -> bool:
+    return hasattr(operator, "transform") and hasattr(operator, "predict")
 
 
 def _writer(step: Any) -> Any:

@@ -35,6 +35,11 @@
   numbers, so a drift of 0.01 per nm became a drift of 0.01 per channel. Core gives every
   augmenter rising wavelengths in nm: it converts cm-1 and turns spectra whose wavelengths
   fall, which several augmenters refused or changed wrongly.
+- In Python, a scikit-learn model that also transforms, such as `RFE`, is a transformer in
+  `{"preprocessing": ...}`, and in an `_or_` beside a transformer. The first form was refused,
+  and the second one trained the object as one more final model.
+- Groups named by whole numbers sort as numbers, 2 before 10, for the splitters and the methods
+  that read them. `GroupKFold` then gives the folds of scikit-learn for the same numbers.
 - A splitter of a host that reads no feature, such as those of scikit-learn, can follow other
   steps of a recipe.
 - `RunResult` in Python reads the results once and has `per_dataset`, `summary`, `validate`,
