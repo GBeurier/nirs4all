@@ -60,6 +60,9 @@ def explain(
             - ``"permutation"``: sampled, for any model.
             - ``"kernel"``: sampled, or exact when its budget holds every combination of groups.
             - ``"exact"``: every combination of at most 16 groups.
+            - ``"lime"``: coefficients of a local ridge model on random masks of the groups.
+            - ``"occlusion"``: change of the prediction when one group is hidden. The values of these
+              two do not add up to the prediction.
 
         **shap_params: More options.
 
@@ -71,7 +74,8 @@ def explain(
             - ``group_width`` or ``group_ranges`` (``[[start, end], ...]``, the end excluded): columns that are
               explained together. With more than 20 columns, a sampled method takes groups of 20.
             - ``baseline``: ``"background"``, ``"mean"`` or ``"interpolate"``.
-            - ``n_permutations``, ``n_coalitions`` and ``seed``.
+            - ``n_permutations``, ``n_coalitions`` and ``seed``; for ``"lime"`` also ``lime_kernel_width``
+              and ``lime_ridge``.
             - ``output``: name or number of the target or the class of ``values``. The record has all of them.
             - ``feature_names``: names of the columns.
             - ``visualizations``: figures to draw, among ``"spectral"``, ``"summary"``, ``"waterfall"``,
