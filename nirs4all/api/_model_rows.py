@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from nirs4all_io import is_row_number
 from nirs4all_io.public_dataset import dataset
+from sklearn.pipeline import Pipeline
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
@@ -161,7 +162,8 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
         return lambda rows, X: predict_on_core(fitted, X if rows.bands is None else replace(rows, X=X).record(), {})
     if not hasattr(model, "predict"):
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, or the `.n4a` file of result.export")
-    named = set(inspect.signature(model.predict).parameters) & {"sample_ids", "metadata"}
+    last = model.steps[-1][1] if isinstance(model, Pipeline) else model  # A pipeline gives its arguments to its last step.
+    named = set(inspect.signature(last.predict).parameters) & {"sample_ids", "metadata"}
 
     def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:
         classes = getattr(model, "classes_", None)

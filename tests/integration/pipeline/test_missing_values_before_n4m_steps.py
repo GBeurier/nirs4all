@@ -49,16 +49,10 @@ def test_an_imputer_before_an_n4m_step_trains_and_predicts(model: Any, tmp_path:
     np.testing.assert_allclose(predicted, np.ravel(_by_hand(model, X, y).predict(new)), rtol=1e-4)
 
 
-def test_an_imputer_can_fill_what_a_filter_leaves_empty(tmp_path: Path) -> None:
-    from scipy.signal import savgol_filter
-
-    X, y = _data()
-    weights = savgol_filter(np.eye(X.shape[1]), 5, 2, axis=1, mode="mirror")
-    smoothed = np.nan_to_num(X) @ weights
-    smoothed[np.isnan(X).astype(float) @ (np.abs(weights) > 1e-12) > 0] = np.nan
-    held_out = cross_val_predict(make_pipeline(SimpleImputer(), Ridge()), smoothed, y, cv=KFold(4))
-    steps = [{"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"window_length": 5, "polyorder": 2}}, SimpleImputer(), KFold(4), Ridge()]
-    with nirs4all.run(steps, (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)
+def test_a_filter_before_the_imputer_is_refused_by_its_name(tmp_path: Path) -> None:
+    """A filter spreads an empty cell over its window. SDK 1.10.0 let it pass, and the imputer then filled five cells."""
+    steps = [KFold(4), roles.SavitzkyGolay(window_length=5, polyorder=2), SimpleImputer(), Ridge()]
+    with pytest.raises(ValueError, match=r"rows have missing values .*savitzky_golay.* put an imputer before this step"):
+        nirs4all.run(steps, _data(), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
 
 

@@ -229,7 +229,7 @@ def test_ignore_repetition_changes_no_fold_and_says_so() -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = _run([{"split": split, "ignore_repetition": True}, Ridge()], _dataset(24, {"sample": samples}, repetition="sample", X=X))
-    assert sum("'ignore_repetition' has no effect" in str(item.message) for item in caught) == 1
+    assert sum("`ignore_repetition`: the option has no effect" in str(item.message) for item in caught) == 1
     folds = _validation_rows(result)
     assert sorted(folds.values()) == sorted(_validation_rows(expected).values())
     assert all((row ^ 1) in fold for fold in folds.values() for row in fold)

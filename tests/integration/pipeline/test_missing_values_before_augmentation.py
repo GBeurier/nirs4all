@@ -7,12 +7,12 @@ from typing import Any
 
 import numpy as np
 import pytest
-from n4m import roles
 from scipy.signal import savgol_filter
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
+from sklearn.preprocessing import FunctionTransformer
 
 import nirs4all
 
@@ -38,7 +38,7 @@ def _data() -> tuple[np.ndarray, np.ndarray]:
 
 
 def _steps(model: Any) -> list[Any]:
-    return [KFold(4), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp"), {"sample_augmentation": {"transformers": [Brighter()], "count": 1}}, model]
+    return [KFold(4), FunctionTransformer(_smooth), {"sample_augmentation": {"transformers": [Brighter()], "count": 1}}, model]
 
 
 def _smooth(X: np.ndarray) -> np.ndarray:

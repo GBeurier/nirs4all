@@ -133,11 +133,11 @@ class TestSpectraTransformerPipeline:
 
     @pytest.fixture
     def dataset_config(self, test_data_manager):
-        """Declare the generated integer column labels as feature indices."""
+        """Declare the generated integer column labels as places, not wavelengths."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
         return DatasetConfigs({
             "folder": dataset_folder,
-            "global_params": {"header_unit": "nm"},
+            "global_params": {"header_unit": "index"},
         })
 
     @pytest.fixture(autouse=True)
@@ -153,7 +153,7 @@ class TestSpectraTransformerPipeline:
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
-        with pytest.raises((DagMlRuntimeError, RuntimeError), match="wavelength-aware transform requires feature-axis coordinates"):
+        with pytest.raises(ValueError, match="requires wavelengths"):
             nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
         assert WavelengthRecordingTransformer.get_fit_wavelengths() is None
         assert WavelengthRecordingTransformer.get_transform_wavelengths() is None

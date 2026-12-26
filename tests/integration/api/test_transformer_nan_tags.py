@@ -2,6 +2,7 @@
 import numpy as np
 from sklearn.impute import MissingIndicator, SimpleImputer
 from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -15,7 +16,7 @@ def test_missing_indicator_sees_actual_nan_values_and_replays(tmp_path):
     y = np.isnan(X[:, 0]).astype(float) + 2 * np.isnan(X[:, 2]) + np.linspace(0, .1, 20)
     data = {"train_x": X, "train_y": y, "na_policy": "ignore"}
     workspace = tmp_path / "workspace"
-    with nirs4all.run([MissingIndicator(), Ridge()], data, workspace_path=workspace,
+    with nirs4all.run([KFold(4), MissingIndicator(), Ridge()], data, workspace_path=workspace,
                       verbose=0, save_charts=False) as result:
         row, = result.predictions.filter_predictions(partition="train", fold_id="final")
         chain_id = row["run_id"]

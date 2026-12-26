@@ -124,8 +124,11 @@ def test_metadata_branches_and_augmentation_leave_out_the_rows_without_a_target(
         [KFold(3), {"branch": {"by_metadata": "site", "steps": [{"model": PLSRegression(3)}]}}, {"merge": "concat"}],
         [{"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1}}, KFold(3), {"model": PLSRegression(3)}],
     ):
-        for row in _run(pipeline, dataset, random_state=0).predictions.filter_predictions():
+        result = _run(pipeline, dataset, random_state=0)
+        for row in result.predictions.filter_predictions():
             assert not set(row["sample_indices"]) & set(MISSING)
+        new = {"X": _features()[MISSING], "metadata": {"site": ["b", "a", "b", "a"]}}
+        assert np.isfinite(nirs4all.predict(result, new).y_pred).all()
 
 
 def test_independent_source_outputs_each_predict_missing_targets() -> None:
@@ -153,8 +156,27 @@ def test_fold_files_ignore_held_out_samples(tmp_path) -> None:
                                      {"train": list(range(30, 60)), "val": list(range(30))}]))
     result = _run([{"split": str(fold_file)}, {"model": PLSRegression(3)}], _dataset(_features(), _regression_targets()))
 
+    features, targets = _features(), _regression_targets()
+    held_out = np.empty(60)
+    for train, held in ((range(30), range(30, 60)), (range(30, 60), range(30))):
+        fit = [row for row in train if row not in MISSING]
+        held_out[held] = np.ravel(PLSRegression(3).fit(features[fit], targets[fit]).predict(features[held]))
+    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - targets)[OBSERVED] ** 2)), rel=1e-6)
     for row in result.predictions.filter_predictions():
         assert not set(row["sample_indices"]) & set(MISSING)
+    final = PLSRegression(3).fit(features[OBSERVED], targets[OBSERVED])
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, features[MISSING]).y_pred), np.ravel(final.predict(features[MISSING])), rtol=1e-6)
+
+
+def test_joined_repetitions_take_the_target_of_the_first_one_or_none() -> None:
+    dataset = _dataset(_features(), _regression_targets())
+    dataset.add_metadata(pl.DataFrame({"rep": [f"{index // 2:02}" for index in range(60)]}))
+    with pytest.warns(UserWarning, match="2 of 30 training rows take no part in the run: 2 without a target"):
+        result = _run([{"rep_to_pp": "rep"}, KFold(3), {"model": Ridge()}], dataset)
+    joined, first = np.hstack([_features()[::2], _features()[1::2]]), _regression_targets()[::2]
+    known = ~np.isnan(first)
+    held_out = cross_val_predict(Ridge(), joined[known], first[known], cv=KFold(3))
+    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - first[known]) ** 2)), rel=1e-6)
 
 
 def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> None:
@@ -163,9 +185,8 @@ def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> 
                                      {"train": list(range(30, 60)), "val": list(range(30))}]))
     result = _run([{"split": str(fold_file)}, {"model": PLSRegression(3)}, {"model": Ridge()}], _dataset(_features(), _regression_targets()))
 
-    assert set(result.get_models()) == {"PLSRegression", "Ridge"}
-    for row in result.predictions.filter_predictions():
-        assert not set(row["sample_indices"]) & set(MISSING)
+    rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
+    assert [sorted(row["sample_indices"]) for row in rows] == [OBSERVED, OBSERVED]
 
 
 def _new_samples(form: str, tmp_path: Path) -> Any:
