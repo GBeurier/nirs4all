@@ -63,8 +63,8 @@ def run_on_core(
     Args:
         pipelines: The recipes.
         datasets: The datasets.
-        options: The other options of `nirs4all.run`: `tuning`, and `results_path`, a folder that gets one folder with
-            the scores, the predictions and the model of each run.
+        options: The other options of `nirs4all.run`: `tuning`, `selection`, and `results_path`, a folder that gets one
+            folder with the scores, the predictions and the model of each run.
         name: The name of the recipes.
         random_state: The seed of the runs.
         refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`.
@@ -77,6 +77,7 @@ def run_on_core(
     """
     options = dict(options or {})
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
+    selection = options.pop("selection", None)
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
@@ -97,7 +98,7 @@ def run_on_core(
     for data in datasets:
         if isinstance(data, MultimodalDataset):
             _refuse_sources(data, written)
-    recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit) for pipeline in pipelines]
+    recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit, selection=selection) for pipeline in pipelines]
     if search is not None:
         recipes[0] |= host.recipe({"tuning": search.options})
     if search is not None and search.rows is not None:
@@ -201,15 +202,17 @@ def _has_splitter(recipe: Any) -> bool:
     return not isinstance(recipe, (str, bytes)) and hasattr(recipe, "split") and not hasattr(recipe, "transform")
 
 
-def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True) -> dict[str, Any]:
+def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True, selection: Any = None) -> dict[str, Any]:
     """Write a recipe of the user in the language of DAG-ML."""
     root = _root(pipeline)
-    written = root.pop("random_state", None)
+    written, own = root.pop("random_state", None), root.pop("selection", None)
+    selection = own if selection is None else selection
     seed = written if random_state is None else random_state
     dsl = {**host.recipe(root), "pipeline": host.recipe(steps_of(pipeline))}
     dsl |= {"id": name} if name else {}
     dsl |= {"root_seed": seed} if seed is not None else {}
-    return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False}
+    ranking = {} if selection is None else {"selection": dict(selection)}
+    return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False, **ranking}
 
 
 def names_in(run: NativePipeline, data: SpectroDataset) -> dict[int, str] | None:
@@ -272,8 +275,7 @@ def item_of(data: Any) -> dict[str, Any]:
         return {"dataset": _multimodal(data)}
     data = materialized(data)
     samples = {part: ids for part, ids in data._partition_samples().items() if len(ids)}
-    if unknown := sorted(set(samples) - {"train", "val", "test", "predict"}):
-        raise UnsupportedRecipe(f"Core reads the partitions `train`, `val`, `test` and `predict`, and not `{unknown[0]}`.")
+    apart = {part: samples.pop(part) for part in sorted(set(samples) - {"train", "val", "test", "predict"})}
     if any(len(data.features_processings(source)) > 1 for source in range(data.features_sources())):
         raise UnsupportedRecipe("Core reads the raw features only.")
     # The rows keep the order in which the user gave them.
@@ -300,6 +302,8 @@ def item_of(data: Any) -> dict[str, Any]:
     item: dict[str, Any] = {"dataset": dict(built.to_dict())}
     for source in item["dataset"]["dataset"]["sources"]:  # A matrix goes to Core as it is, and not as text.
         source["array"]["values"] = np.ascontiguousarray(sources[source["name"]])
+    if apart:  # A transfer method names these rows with `target_partition`. No fold and no score has them.
+        item["operands"] = {"domains": {part: {"mode": "partition", "rows": _rows_apart(data, part)} for part in apart}}
     if data.aggregate:
         item["aggregate"] = _aggregate(data)
     if folds := [fold for fold in data.folds if len(fold[1])]:
@@ -310,6 +314,11 @@ def item_of(data: Any) -> dict[str, Any]:
             for number, (train, validation) in enumerate(folds)
         ]
     return item
+
+
+def _rows_apart(data: SpectroDataset, part: str) -> dict[str, list[float]]:
+    x = np.asarray(data.x({"partition": part}, layout="2d", include_augmented=False), dtype=float)
+    return {f"{part}:{row}": cells for row, cells in enumerate(x.tolist())}
 
 
 def _refuse_sources(data: MultimodalDataset, recipes: Sequence[Sequence[Any]]) -> None:

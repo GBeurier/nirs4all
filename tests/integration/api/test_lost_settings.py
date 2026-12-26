@@ -299,7 +299,7 @@ def test_the_training_settings_of_a_search_keep_number_keys(tmp_path):
     search = {"n_trials": 1, "sampler": "grid", "model_params": {"C": [0.3]}, "train_params": {"class_weight": {0: 1, 1: 40}}}
     with _run([KFold(3), {"model": LogisticRegression(), "finetune_params": search}], tmp_path, (X, labels)) as result:
         score = result.cv_best_score
-        assert result.searches[0]["trials"][0]["params"] == {"C": 0.3, "class_weight.0": 1, "class_weight.1": 40}
+        assert result.searches[0]["trials"][0]["params"] == {"C": 0.3, "class_weight": {"dict": [[0, 1], [1, 40]]}}
     with _run([KFold(3), LogisticRegression(C=0.3)], tmp_path, (X, labels)) as result:  # These settings serve the search only.
         assert score == result.cv_best_score
 

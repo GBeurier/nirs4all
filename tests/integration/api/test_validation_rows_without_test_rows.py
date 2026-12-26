@@ -44,12 +44,17 @@ def test_the_published_numbers_equal_scikit_learn() -> None:
 
 
 @pytest.mark.parametrize("data", [MEASURED, ALIASES], ids=["val_x", "validation_x"])
-@pytest.mark.parametrize(("steps", "cv"), [([], np.nan), ([KFold(3)], PUBLISHED_CV)], ids=["no splitter", "splitter"])
-def test_validation_rows_measure_a_single_model(tmp_path: Path, data, steps, cv) -> None:
-    with _run(tmp_path, [*steps, Ridge()], data) as result:
-        assert result.cv_best_score == pytest.approx(cv, abs=1e-5, nan_ok=True)
-        assert [result.best_rmse, result.final_score] == pytest.approx([PUBLISHED_VAL] * 2, abs=1e-5)
+def test_validation_rows_measure_a_single_model(tmp_path: Path, data) -> None:
+    """With a splitter the rows test the model. Without one they are its validation, and nothing tests it."""
+    with _run(tmp_path / "folds", [KFold(3), Ridge()], data) as result:
+        assert [result.cv_best_score, result.final_score] == pytest.approx([PUBLISHED_CV, PUBLISHED_VAL], abs=1e-5)
         row, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_allclose(np.ravel(row["y_true"]), Y[VAL], rtol=1e-6)
+    with _run(tmp_path / "rows", [Ridge()], data) as result:
+        assert result.cv_best_score == pytest.approx(PUBLISHED_VAL, abs=1e-5)
+        assert np.isnan(result.final_score)
+        assert not result.predictions.filter_predictions(partition="test")
+        row, = result.predictions.filter_predictions(partition="val")
     np.testing.assert_allclose(np.ravel(row["y_true"]), Y[VAL], rtol=1e-6)
 
 
@@ -77,7 +82,7 @@ def test_validation_rows_that_choose_give_no_test_score(tmp_path: Path, pipeline
 
 
 def test_a_splitter_leaves_the_validation_rows_out_with_a_warning(tmp_path: Path) -> None:
-    with pytest.warns(UserWarning, match="The 12 rows of the partition `val` are not used"):
+    with pytest.warns(UserWarning, match=r"The 12 rows that the dataset keeps for the validation \(partition `val`\) are not used"):
         result = _run(tmp_path, [KFold(3), Ridge()], TESTED)
     with result:
         assert [result.cv_best_score, result.final_score] == pytest.approx([PUBLISHED_CV, PUBLISHED_TEST], abs=1e-5)
@@ -91,7 +96,9 @@ def test_a_splitter_leaves_the_validation_rows_out_with_a_warning(tmp_path: Path
 def test_folds_choose_when_only_one_pipeline_has_a_splitter(tmp_path: Path, data) -> None:
     """An error on 12 validation rows is not compared with an RMSECV on 36 other rows."""
     folds = cross_val_predict(Ridge(alpha=100.0), X[TRAIN], Y[TRAIN], cv=KFold(3))
-    with _run(tmp_path, [[Ridge(alpha=1.0)], [KFold(3), Ridge(alpha=100.0)]], data) as result:
+    with pytest.warns(UserWarning, match="come from different rows and do not compare"):
+        result = _run(tmp_path, [[Ridge(alpha=1.0)], [KFold(3), Ridge(alpha=100.0)]], data)
+    with result:
         assert result.cv_best_score == pytest.approx(_rmse(folds, Y[TRAIN]), abs=1e-5)
 
 
@@ -102,8 +109,10 @@ def test_a_branch_recipe_without_splitter_runs_with_and_without_test_rows(tmp_pa
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*validation set are not used")
         with _run(tmp_path / "val", pipeline, MEASURED) as result:
-            assert result.final_score == pytest.approx(_rmse(predicted[VAL], Y[VAL]), abs=1e-5)
-    with pytest.warns(UserWarning, match="are not used"), _run(tmp_path / "test", pipeline, TESTED) as result:
+            assert result.cv_best_score == pytest.approx(_rmse(predicted[VAL], Y[VAL]), abs=1e-5)
+            assert np.isnan(result.final_score)
+    with _run(tmp_path / "test", pipeline, TESTED) as result:
+        assert result.cv_best_score == pytest.approx(_rmse(predicted[VAL], Y[VAL]), abs=1e-5)
         assert result.final_score == pytest.approx(_rmse(predicted[TEST], Y[TEST]), abs=1e-5)
 
 
