@@ -65,7 +65,7 @@ from ._n4m_roles import (
     n4m_role_capabilities,
 )
 from ._native_multimodal import NativeMultimodal, run_multimodal
-from ._native_pipeline import NativePipeline, run_pipeline, run_pipelines
+from ._native_pipeline import NativePipeline, recipe_makes_folds, run_pipeline, run_pipelines
 from ._native_workspace import native_workspace, native_workspace_capabilities
 from ._pipeline import (
     PipelineDefinition,
@@ -245,5 +245,6 @@ __all__ = [
     "write_native_predictor_package",
     "write_native_refit_package",
     "write_onnx_linear",
+    "recipe_makes_folds",
     "write_recipe",
 ]

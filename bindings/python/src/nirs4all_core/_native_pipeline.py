@@ -211,6 +211,14 @@ class NativePipeline:
         return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path, host)
 
 
+def recipe_makes_folds(pipeline: Any, *, methods_library_path: str | Path | None = None, host: Any = None) -> bool:
+    """Whether a recipe has a splitter, at any place. It wins over the folds of a dataset."""
+    from ._native import recipe_makes_folds as makes_folds
+
+    hosts = _hosts(host)
+    return bool(makes_folds(json.dumps(_recipe(pipeline, hosts)), _library(methods_library_path), hosts))
+
+
 def run_pipelines(
     datasets: Sequence[Mapping[str, Any]],
     pipelines: Sequence[Any],
@@ -222,6 +230,7 @@ def run_pipelines(
     n_jobs: int | None = None,
     checkpoint: str | Path | None = None,
     workspace: str | Path | None = None,
+    results_path: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
 ) -> list[NativePipeline]:
     """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
@@ -230,6 +239,8 @@ def run_pipelines(
     `run_pipeline` takes them. The answer has the runs of the first dataset first.
     ``n_jobs``, ``checkpoint``, ``workspace`` and ``progress`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
+    ``results_path`` names a folder that gets one experiment for each run, with its scores, its
+    predictions and its model: see `open_experiment`.
 
     The `values` of a source in a dataset record can be a float64 matrix of NumPy, which
     crosses to the native library as it is.
@@ -240,7 +251,7 @@ def run_pipelines(
     request = {
         "datasets": [{**item, "dataset": _record(item["dataset"])} for item in datasets],
         "pipelines": [_recipe(pipeline, hosts) for pipeline in pipelines],
-        **_run_options(n_jobs, checkpoint, workspace),
+        **_run_options(n_jobs, checkpoint, workspace, results_path),
     }
     library, run_id = _library(methods_library_path), run_id or "run:pipeline:" + uuid4().hex
     matrices: list[Any] = []
@@ -261,8 +272,8 @@ def _hosts(host: Any) -> list[Any]:
     return list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
 
 
-def _run_options(n_jobs: int | None, checkpoint: str | Path | None, workspace: str | Path | None) -> dict[str, Any]:
-    paths = {"checkpoint": checkpoint, "workspace": workspace}
+def _run_options(n_jobs: int | None, checkpoint: str | Path | None, workspace: str | Path | None, results_path: str | Path | None = None) -> dict[str, Any]:
+    paths = {"checkpoint": checkpoint, "workspace": workspace, "results_path": results_path}
     options = {"n_jobs": n_jobs} | {name: None if path is None else str(Path(path).resolve()) for name, path in paths.items()}
     return {key: value for key, value in options.items() if value is not None}
 

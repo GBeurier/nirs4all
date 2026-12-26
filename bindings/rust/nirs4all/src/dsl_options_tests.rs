@@ -1,6 +1,41 @@
 //! The options beside an operator: `train_params`, `refit_params`, `fit_inputs`, `group_by`.
 use super::*;
 
+/// The host draws the charts that the results name. The run is the one without them.
+#[test]
+fn the_results_name_the_charts_of_a_recipe() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["dataset"]["metadata"] = json!({"site": vec!["A"; 12]});
+    let model = json!({"model": {"class": RIDGE}});
+    let charts = json!(["chart_2d", {"fold_site": {}}, SNV, "y_chart", model]);
+    let drawn = run_with(charts.clone(), &data, json!({"charts": true})).unwrap();
+    let plain = run(json!([SNV, model]), &data).unwrap();
+    let facts = &drawn["results"]["manifest"]["run"];
+    let expected = json!([
+        {"keyword": "chart_2d", "chart": "spectra", "column": null},
+        {"keyword": "fold_site", "chart": "folds", "column": "site"},
+        {"keyword": "y_chart", "chart": "targets", "column": null},
+    ]);
+    assert_eq!(facts["charts"], expected);
+    assert_eq!(drawn["config"], plain["config"]);
+    let without = run(charts, &data).unwrap();
+    assert!(without["results"]["manifest"]["run"]["charts"].is_null());
+    for record in [&drawn, &without] {
+        assert_eq!(oof(record), oof(&plain));
+        assert_eq!(predict(record), predict(&plain));
+    }
+    for (step, words) in [
+        ("fold_farm", "the metadata column `farm`"),
+        ("spectra_dist", "there is no chart of this name"),
+    ] {
+        let error = run_with(json!([step, model]), &data, json!({"charts": true})).unwrap_err();
+        assert!(error.contains(words), "{error}");
+    }
+}
+
 fn model(options: Value) -> Value {
     let mut step = json!({"model": {"class": RIDGE, "params": {"alpha": 1.0}}});
     let options = options.as_object().unwrap().clone();

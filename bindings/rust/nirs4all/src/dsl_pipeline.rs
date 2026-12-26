@@ -58,6 +58,11 @@ struct Input {
     search_checkpoint: Option<Value>,
     /// Scores by sample beside the scores by row.
     aggregate: Option<Aggregate>,
+    /// Whether the results name the charts of the recipe, which the host draws.
+    #[serde(default)]
+    charts: bool,
+    /// The name of the dataset in the results, when it is not its own.
+    dataset_name: Option<String>,
 }
 
 struct Catalog {
@@ -592,6 +597,11 @@ pub(crate) fn run_dsl_fields(
     run_id: &str,
 ) -> Result<Value, RunError> {
     let (started, name) = (crate::clock::now(), recipe["pipeline"]["dsl"]["id"].clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let dataset_name = match &recipe["dataset_name"] {
+        Value::Null => dataset["dataset"]["name"].clone(),
+        name => name.clone(),
+    };
     let run = || match fit_dsl_fields(dataset, recipe, source_id, library, run_id, None)? {
         DslFit::Scored(mut run) => {
             let recipe = run["config"]["pipeline"].clone();
@@ -606,7 +616,7 @@ pub(crate) fn run_dsl_fields(
     #[cfg(target_arch = "wasm32")]
     let _ = name;
     #[cfg(not(target_arch = "wasm32"))]
-    let run = || crate::run_workspace::kept(run_id, &name, dataset, run);
+    let run = || crate::run_workspace::kept(run_id, &name, &dataset_name, run);
     run()
 }
 
@@ -673,6 +683,14 @@ fn read_operators(
     Ok(hosted)
 }
 
+/// Whether a recipe makes its own folds, so that those of a dataset have no use.
+pub fn makes_folds(pipeline: &Value, library: &Path) -> Result<bool, String> {
+    let mut pipeline = pipeline.clone();
+    read_operators(&mut pipeline, &methods_manifest(library)?)?;
+    let recipe = DslTrainingRecipe::deserialize(&pipeline).map_err(|e| e.to_string())?;
+    Ok(recipe.host_needs().map_err(|e| e.to_string())?.splits)
+}
+
 fn fit_dsl_fields(
     dataset: &Value,
     mut recipe: Value,
@@ -685,6 +703,20 @@ fn fit_dsl_fields(
     let hosted = read_operators(&mut recipe["pipeline"], &methods)?;
     let mut input: Input = Deserialize::deserialize(&recipe)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
+    let charts = match input.charts {
+        true => input.pipeline.charts()?,
+        false => Vec::new(),
+    };
+    let columns = &dataset["dataset"]["metadata"];
+    let mut colours = charts.iter().filter_map(|chart| chart.column.as_ref());
+    if let Some(name) = colours.find(|name| columns.get(name.as_str()).is_none()) {
+        return Err(format!(
+            "`fold_{name}` shows the folds with the colours of the metadata column `{name}`, \
+             which this dataset does not have"
+        )
+        .into());
+    }
+    input.pipeline = input.pipeline.without_charts();
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     let transfer = needs.transfer.as_ref();
     let transfer = transfer.map(|step| dsl_transfer::choose(step, dataset, source_id, library));
@@ -748,10 +780,20 @@ fn fit_dsl_fields(
     let source_id = features.source_id.as_str();
     let joined = features.columns.iter().map(|source| source.name.clone());
     let joined = joined.collect::<Vec<_>>();
-    let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
+    let single = joined.is_empty() && repetitions.is_none();
+    if !single && input.pipeline.refit.top_k() > 0 && crate::run_options::writes_models() {
+        return Err(RunError::unsupported(
+            "the model file of several sources, or of repetitions side by side, is not \
+             written yet: leave out `workspace` and `results_path`, or set `refit` to false",
+        ));
+    }
+    let (mut dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
         &features.dataset,
         source_id,
     )?;
+    if let Some(name) = input.dataset_name {
+        dataset.name = name;
+    }
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
     let task = match dataset.task_type.as_str() {
@@ -992,6 +1034,9 @@ fn fit_dsl_fields(
     if let Some(session) = host::host_session() {
         // The seed of a fit derives from the seed of the run, its step, variant and fold.
         results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
+    }
+    if !charts.is_empty() {
+        results.manifest["run"]["charts"] = json!(charts);
     }
     if let Some(units) = &units {
         results.aggregate(units).map_err(|e| e.to_string())?;

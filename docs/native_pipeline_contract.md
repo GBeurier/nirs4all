@@ -554,8 +554,8 @@ An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `ope
 `{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...]}`: the complete record of
 each pair, the recipes of the first dataset first. The run IDs are the one of the request with
 `.1`, `.2` and so on. The first pair that fails stops the request, and its error names the pair:
-`pipelines[1] on datasets[0]: ...`. Give two datasets two names, and each recipe an `id`: the
-rows of the results show them as `dataset` and `pipeline`.
+`pipelines[1] on datasets[0]: ...`. The rows of the results show the name of the dataset and the
+`id` of the recipe as `dataset` and `pipeline`. A second dataset with the name `corn` is `corn_2`.
 
 `results-read` accepts the `results` of one run, or the list of those of several runs:
 
@@ -589,7 +589,7 @@ A recipe that is correct but that this version does not run has a refusal of its
 
 ## Workers, stop and resume
 
-Three fields beside `pipeline`, or beside `datasets`, say how a run computes and where it
+Four fields beside `pipeline`, or beside `datasets`, say how a run computes and where it
 stays. They change no score, no selection and no signed result, and the results do not name
 them.
 
@@ -606,6 +606,8 @@ them.
   It keeps each run of a DSL recipe with its results and its model when the run ends. A run
   that fails is kept with its error and its dates, and is listed as `failed`. A run that the
   caller stopped, or a recipe that this version does not run, is not listed.
+- `results_path` is a folder that gets one experiment for each run, named by the run: its
+  scores, its predictions and its model.
 
 `run` in the manifest of the results has `recipe`, the recipe as it was given, and the dates
 `started_at` and `completed_at` in UTC. WebAssembly has no clock and gives no date.

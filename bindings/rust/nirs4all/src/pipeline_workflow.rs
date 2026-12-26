@@ -28,6 +28,7 @@ mod pipeline_result;
 #[path = "stack_recipe.rs"]
 mod stack_recipe;
 #[cfg(not(target_arch = "wasm32"))]
+pub use dsl_pipeline::makes_folds;
 pub use dsl_transfer::transfer_choice;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pipeline_explain::explain_pipeline;
@@ -578,8 +579,10 @@ fn run_record(
         return crate::runs::run_pairs(record, source_id, library, run_id);
     }
     let dsl = dsl_pipeline::is_dsl_recipe(record);
-    if !dsl && record.get("workspace").is_some_and(|path| !path.is_null()) {
-        return Err("`workspace` keeps the runs of a recipe in the DAG-ML DSL".into());
+    for name in ["workspace", "results_path"] {
+        if !dsl && record.get(name).is_some_and(|path| !path.is_null()) {
+            return Err(format!("`{name}` keeps the runs of a recipe in the DAG-ML DSL").into());
+        }
     }
     if record.get("stack").is_some() {
         return Ok(run_stack(
