@@ -10,6 +10,10 @@
   Python. The variants of a sweep and the branches of a pipeline that share the name of their
   model are shown one by one, with the dataset, steps, configuration or node that tells them
   apart in their title. A heatmap can have the steps before the model as its axis.
+- The command line of all languages is in Core. New commands check a recipe
+  (`recipe-check`) or a dataset (`dataset-check`) before a run, create and read a workspace
+  (`workspace-create`, `-inspect`, `-runs`, `-best`, `-predictions`, `-statistics`,
+  `-records`, `-record`), and `help` lists them. `run_command` starts them in Python.
 - A recipe run returns `results`, in the results format of DAG-ML: one row for each
   variant, model, fold and partition (`train`, `val`, `test`), the averages over folds and
   the refitted model, with samples, targets, predictions, class probabilities and the

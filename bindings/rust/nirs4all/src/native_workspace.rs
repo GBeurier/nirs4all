@@ -21,7 +21,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub(crate) const SCHEMA: &str = "nirs4all.native-workspace.v1";
-const CATALOG: &str = "catalog.sqlite";
+pub(crate) const CATALOG: &str = "catalog.sqlite";
 const WORKSPACE_TABLE: &str = "CREATE TABLE workspace(id TEXT PRIMARY KEY, project TEXT NOT NULL)";
 const SINGLE_ENTRY_TABLE: &str = "CREATE TABLE entries(
             revision INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
