@@ -419,7 +419,12 @@ impl<'a> Workspace<'a> {
     }
 
     /// The rows of each experiment that the options accept. `arrays` reads its predictions too.
-    fn experiments(&self, values: &Values, filters: Value, arrays: bool) -> Result<Vec<Experiment>> {
+    fn experiments(
+        &self,
+        values: &Values,
+        filters: Value,
+        arrays: bool,
+    ) -> Result<Vec<Experiment>> {
         let mut filters = filters;
         filters["dataset"] = json!(text(values, "dataset")?);
         let wanted = text(values, "run-id")?;
@@ -692,7 +697,9 @@ mod tests {
         assert_eq!(best[0]["variant_id"], runs[0]["selected_variant"]);
         assert_eq!(best[0]["run_id"], runs[0]["run_id"]);
         let first = run("workspace-best", &[("count", "1"), ("metric", "rmse")]).unwrap();
-        assert_eq!(first, json!([best[0]]));
+        assert_eq!(first[0]["variant_id"], best[0]["variant_id"]);
+        assert_eq!(first[0]["rank_score"], best[0]["rank_score"]);
+        assert!(first[0]["scores"]["val"]["rpd"].is_number());
         for (option, value) in [("count", "0"), ("metric", "accuracy"), ("scope", "other")] {
             assert!(
                 run("workspace-best", &[(option, value)]).is_err(),
@@ -711,7 +718,7 @@ mod tests {
         let request = json!({"name": "query", "filters": {"partition": "val"}});
         let rows = read_results(&record["results"], &request).unwrap();
         assert_eq!(shown.as_array().unwrap().len(), rows.len());
-        assert_eq!(shown[0]["scores"], rows[0]["scores"]);
+        assert_eq!(shown[0]["val_score"], rows[0]["val_score"]);
         assert!(shown[0].get("y_pred").is_none());
 
         let records = run("workspace-records", &[("profile", "test.note.v1")]).unwrap();

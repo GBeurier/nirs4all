@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable, Mapping
+from enum import Enum
+from importlib import import_module
 from typing import Any
 
 #: The keys that hold steps. The other lists hold operators of one step, as `concat_transform`.
@@ -44,6 +46,8 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         return n4m_reference(_imported(value))
     if hasattr(value, "tolist"):
         return value.tolist()
+    if isinstance(value, Enum):
+        return enum_text(value)
     if value is None or isinstance(value, (str, int, float)):
         return value
     if _is_n4m(value):
@@ -147,6 +151,26 @@ def _ranges(values: Any) -> Any:
     return values
 
 
+def enum_text(value: Enum) -> dict[str, str]:
+    """The name of a member of an enumeration, or a TypeError when no import finds it."""
+    text = f"{type(value).__module__}:{type(value).__qualname__}.{value.name}"
+    try:
+        if enum_member(text) is value:
+            return {"enum": text}
+    except (ImportError, AttributeError):
+        pass
+    raise TypeError(f"`{value}` has no name that another session can import: define `{type(value).__qualname__}` at the top of a module")
+
+
+def enum_member(text: str) -> Any:
+    """The member that `enum_text` names."""
+    module, _, path = text.partition(":")
+    found: Any = import_module(module)
+    for name in path.split("."):
+        found = getattr(found, name)
+    return found
+
+
 def _is_n4m(value: Any) -> bool:
     return (value if isinstance(value, type) else type(value)).__module__.startswith("n4m.")
 
@@ -160,8 +184,6 @@ def _is_splitter(operator: Any) -> bool:
 
 
 def _imported(name: str) -> Any:
-    from importlib import import_module
-
     module, _, attribute = name.rpartition(".")
     try:
         return getattr(import_module(module), attribute)

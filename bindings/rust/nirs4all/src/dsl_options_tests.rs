@@ -178,7 +178,9 @@ fn the_rows_of_a_named_partition_reach_every_fit() {
         return;
     }
     let data = data();
-    let rows = data["dataset"]["sources"][0]["array"]["values"].as_array().unwrap();
+    let rows = data["dataset"]["sources"][0]["array"]["values"]
+        .as_array()
+        .unwrap();
     let run = |steps: &[Value], partition: &str, scale: f64| {
         let row = |(at, row): (usize, &Value)| {
             let cells = row.as_array().unwrap().iter().enumerate();
@@ -218,7 +220,10 @@ fn the_rows_of_a_named_partition_reach_every_fit() {
     assert_ne!(own(&[], 1.0), own(&[], 3.0));
 
     let error = run(&[], "test", 1.0).unwrap_err().to_string();
-    assert!(error.contains("a separate target reference partition"), "{error}");
+    assert!(
+        error.contains("a separate target reference partition"),
+        "{error}"
+    );
     let unread = run(&[], "", 1.0).unwrap();
     let warnings = unread["training_outcome"]["warnings"].to_string();
     assert!(warnings.contains("The 5 rows of the partition `new instrument` are not used"));
@@ -482,4 +487,16 @@ fn listed_folds_that_separate_groups_run_with_the_numbers() {
         refused.contains("leak 1 of 11 samples or groups"),
         "{refused}"
     );
+}
+
+/// Only a model that keeps training rows in its state reads the consent to store them.
+#[test]
+fn a_consent_that_no_model_reads_is_refused() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = json!({"model": {"class": RIDGE}, "allow_training_rows_in_artifact": true});
+    let refused = run(json!([model]), &data()).unwrap_err();
+    let expected = "does not read `allow_training_rows_in_artifact`";
+    assert!(refused.contains(expected), "{refused}");
 }

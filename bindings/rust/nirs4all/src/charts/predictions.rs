@@ -45,7 +45,9 @@ pub(super) fn read(result: &Value) -> Result<Results> {
         .map_err(|_| "this chart needs the `result` of a run or of an experiment")?;
     // The charts show the scores by row.
     predictions.retain(|row| row.aggregation.is_none());
-    predictions.iter_mut().for_each(|row| row.independent_units = None);
+    predictions
+        .iter_mut()
+        .for_each(|row| row.independent_units = None);
     let mut results = Results {
         view: NativeResultsView {
             manifest: source["manifest"].take(),

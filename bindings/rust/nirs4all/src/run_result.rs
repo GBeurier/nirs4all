@@ -403,6 +403,16 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         }
         model["steps"] = steps.filter_map(operator).collect();
         model["branch"] = own.map_or(Value::Null, |own| branch_name(&own.metadata));
+        // The model of a group trains and is exported with those of the other groups.
+        let joins = |node: &&NodeSpec| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY);
+        let after = graph.edges.iter().filter(|e| e.source.node_id == *node);
+        let mut after = after.filter_map(|edge| {
+            let mut nodes = graph.nodes.iter().filter(joins);
+            nodes.find(|other| other.id == edge.target.node_id)
+        });
+        if let Some(join) = after.next() {
+            model["group_of"] = json!(join.id);
+        }
         // A base model of a stack is not a pipeline to compare with the others.
         model["feeds_model"] = json!(graph.edges.iter().any(|e| e.source.node_id == *node));
         found.insert(node.to_string(), model);

@@ -70,6 +70,9 @@ struct Input {
 
 /// The task of a dataset that declares none, as the models of the recipe decided it.
 pub(crate) const LEARNED_TASK: &str = "learned_task";
+/// The classes of each target that the training rows have, when they are numbers. The names of
+/// other classes are in the output of the model.
+const CLASS_VALUES: &str = "class_values";
 
 struct Catalog {
     manifest: N4mManifest,
@@ -379,11 +382,16 @@ impl<'a> Operators<'a> {
         if (self.catalog.method(method_id)?.param("force_layout")).is_none() {
             params.remove("force_layout");
         }
+        let consent = take::<bool>(params, ALLOW_TRAINING_ROWS)?.unwrap_or_default();
+        let method = self.catalog.method(method_id)?;
+        if consent && !method.capabilities.contains("retains_training_rows") {
+            return Err(format!("`{method_id}` does not read `{ALLOW_TRAINING_ROWS}`: a fitted model of Methods that keeps training rows reads it. Remove it").into());
+        }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
             role: role.into(),
             fit_inputs: take(params, FIT_INPUTS)?.unwrap_or_default(),
-            allow_training_rows_in_artifact: take(params, ALLOW_TRAINING_ROWS)?.unwrap_or_default(),
+            allow_training_rows_in_artifact: consent,
             augmentation_policy: (operator.augmentation_policy)
                 .filter(|_| role == "augmenter")
                 .cloned(),
@@ -877,6 +885,7 @@ fn fit_dsl_fields(
         nearest_class: false,
     };
     let undeclared = super::dsl_task::is_undeclared(&given);
+    let mut notices = Vec::new();
     if undeclared {
         let controllers = Catalog::controllers(&mut manifest.clone(), chosen.task)?;
         chosen = super::dsl_task::decide(
@@ -886,6 +895,7 @@ fn fit_dsl_fields(
             &controllers,
             cut.is_some(),
             &mut warnings,
+            &mut notices,
         )?;
     }
     let mut as_written = None;
@@ -927,7 +937,6 @@ fn fit_dsl_fields(
     for (id, reason) in excluded {
         unplaced.training.entry(id).or_insert(reason);
     }
-    let mut notices = Vec::new();
     let mut cut_points = None;
     if let Some((step, cut)) = &cut {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
@@ -1099,6 +1108,16 @@ fn fit_dsl_fields(
         let recipe = input.pipeline.signed_value().map_err(|e| e.to_string())?;
         let metadata = &mut request.campaign.metadata;
         metadata.insert(DSL_TRAINING_RECIPE_METADATA_KEY.into(), recipe);
+    }
+    if task == TrainingTask::Classification {
+        let named = provider.class_labels().into_iter();
+        let named = named.map(|labels| !labels.is_empty());
+        let values = names.iter().zip(named).map(|(name, named)| match named {
+            true => json!([]),
+            false => json!(provider.class_numbers(name)),
+        });
+        let metadata = &mut request.campaign.metadata;
+        metadata.insert(CLASS_VALUES.into(), values.collect());
     }
     for (name, classes) in names.iter().zip(provider.class_labels()) {
         if let (TrainingTask::Classification, [only]) = (task, classes.as_slice()) {

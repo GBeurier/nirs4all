@@ -8208,7 +8208,8 @@ impl RuntimeController for MethodsFeatureJoinController {
             None => {
                 let mut joined = join_columns(&branches)?;
                 let node = &task.node_plan.node_id;
-                self.shared.name_views(node, &branches, &mut joined.layout);
+                self.shared
+                    .name_views(node, &branches, &mut joined.layout)?;
                 joined
             }
         };
