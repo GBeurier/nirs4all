@@ -5,6 +5,7 @@ Installation testing utilities for nirs4all CLI.
 import importlib
 import sys
 from importlib import metadata
+from typing import Any
 
 import numpy as np
 from packaging.requirements import Requirement
@@ -191,7 +192,7 @@ def test_integration() -> bool:
     peak = np.exp(-(np.linspace(-3, 3, 100) ** 2))
     spectra = 0.2 + np.outer(amounts, peak) + generator.normal(0, 0.001, (60, 100))
     try:
-        result = run([roles.SNV(), KFold(3), {"model": PLSRegression(2)}], (spectra, amounts, {"train": 45}), save_artifacts=False, save_charts=False, verbose=0)
+        result: Any = run([roles.SNV(), KFold(3), {"model": PLSRegression(2)}], (spectra, amounts, {"train": 45}), save_artifacts=False, save_charts=False, verbose=0)
         count = result.predictions.num_predictions
     except Exception as exc:  # Any failure means that the installation does not work.
         print(f"Integration test FAILED: {exc}")
