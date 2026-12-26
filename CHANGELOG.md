@@ -17,6 +17,9 @@
   the steps of this source.
 - A model after a branch is copied into each branch, whatever the steps of the branches, also with
   several sources. Before, only transforms of one source could precede it.
+- `finetune_params` can be in any model that reads features: in a branch, below a stack or a mean,
+  in a branch by metadata, or before another model. Each fit of this model has its own search, on
+  its own training rows, also inside the folds of a stack.
 - `merge: mean` counts every model of its branches once. A branch can have several models and can
   `exclude` rows that its models do not learn from.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
