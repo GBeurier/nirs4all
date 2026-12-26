@@ -51,7 +51,9 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     rows = _rows(data)
     answer = model.predict(**rows)
     (block,) = answer["outputs"][0]["predictions"]
-    values = np.asarray(answer.get("labels") or block["values"])
+    values = np.asarray(block["values"])
+    if values.shape[1] == 1 and answer.get("labels"):  # Core names the classes of one target. Those of several stay numbers, as in the rows of a result.
+        values = np.asarray(answer["labels"])
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(
         y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
