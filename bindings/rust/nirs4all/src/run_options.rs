@@ -118,6 +118,14 @@ pub(crate) fn has_checkpoint() -> bool {
         .is_some()
 }
 
+/// What this run took from the checkpoint of an earlier attempt.
+pub(crate) fn checkpoint_notice() -> Option<String> {
+    CURRENT.with_borrow(|current| {
+        let checkpoint = current.options.as_ref()?.checkpoint.as_ref()?;
+        checkpoint.notice(&current.pair)
+    })
+}
+
 /// Give the training of `request` the support that its run asks for.
 pub(crate) fn supported<T>(
     request: &TrainingRequest,
@@ -173,12 +181,14 @@ fn versions(
         let nodes = request.graph.nodes.iter();
         for id in nodes.filter_map(|node| node.params.get("method_id")?.as_str()) {
             let method = crate::methods::host::host_method(&session, id).map_err(failed)?;
-            let library = method.and_then(|method| method.library);
-            let library = library
-                .as_deref()
-                .and_then(|library| library.rsplit_once(' '));
+            let Some(method) = method else { continue };
+            let library = method.library.as_deref();
+            let library = library.and_then(|library| library.rsplit_once(' '));
             if let Some((name, version)) = library {
                 versions.insert(name.into(), version.into());
+            }
+            if let Some(code) = method.code {
+                versions.insert(format!("the code of {id}"), code);
             }
         }
     }

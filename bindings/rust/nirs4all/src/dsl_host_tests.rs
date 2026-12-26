@@ -29,6 +29,8 @@ struct Toy {
     language: &'static str,
     /// Version of `toy-lib`; 3 does not read an older state.
     version: &'static str,
+    /// Digest of the code of its operators.
+    code: &'static str,
     models: Mutex<BTreeMap<u64, Vec<f64>>>,
     calls: Mutex<Vec<Value>>,
     study: Mutex<BTreeMap<String, Value>>,
@@ -41,6 +43,7 @@ fn toy(language: &'static str) -> Arc<Toy> {
     Arc::new(Toy {
         language,
         version: "1.4.0",
+        code: "a1",
         models: Mutex::default(),
         calls: Mutex::default(),
         study: Mutex::default(),
@@ -231,6 +234,7 @@ impl Host for Toy {
                 let library = Some(format!("toy-lib {}", self.version));
                 answer.operator = operator(call.operator).map(|value| HostOperator {
                     library,
+                    code: Some(self.code.into()),
                     ..serde_json::from_value(value).unwrap()
                 });
             }

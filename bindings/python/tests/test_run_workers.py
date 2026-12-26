@@ -1,6 +1,8 @@
 """`n_jobs`, `checkpoint` and `progress` of a run that calls Python operators."""
 
+import importlib.util
 import json
+import linecache
 import os
 import signal
 import subprocess
@@ -175,6 +177,25 @@ def test_a_run_goes_on_after_an_error_of_its_progress(tmp_path):
         assert signed(run(steps, n_jobs=jobs, checkpoint=path)) == signed(whole)
         with pytest.raises(ValueError, match="another recipe"):
             run([Ridge()], checkpoint=path)
+
+
+def test_a_checkpoint_refuses_other_code_of_an_operator(tmp_path):
+    path, script = tmp_path / "run.jsonl", tmp_path / "own_operator.py"
+    text = "from sklearn.linear_model import Ridge\n\n\nclass Own(Ridge):\n    def predict(self, x):\n        return super().predict(x) + {}\n"
+
+    def attempt(shift):
+        script.write_text(text.format(shift))
+        linecache.clearcache()
+        module = importlib.util.module_from_spec(importlib.util.spec_from_file_location("own_operator", script))
+        sys.modules["own_operator"] = module
+        module.__spec__.loader.exec_module(module)
+        return run([{"model": module.Own()}], checkpoint=path)
+
+    first = attempt(0)
+    assert signed(attempt(0)) == signed(first)
+    with pytest.raises(ValueError, match="the code of python:"):
+        attempt(5)
+    sys.modules.pop("own_operator")
 
 
 def test_an_interruption_stops_the_run(tmp_path):

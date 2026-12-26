@@ -5,6 +5,9 @@ use super::*;
 use crate::runs::{watch, RunEvent, RunWatcher};
 
 /// What a run computed, without its dates and the time that it took.
+/// The notice of a run that goes on from its file is its only difference.
+const ATTEMPT: &str = "an earlier attempt computed";
+
 fn computed(record: &Value) -> Value {
     fn timeless(value: &mut Value) {
         match value {
@@ -13,7 +16,10 @@ fn computed(record: &Value) -> Value {
                 fields.retain(|name, _| !times.iter().any(|end| name.ends_with(end)));
                 fields.values_mut().for_each(timeless);
             }
-            Value::Array(items) => items.iter_mut().for_each(timeless),
+            Value::Array(items) => {
+                items.retain(|item| !item.as_str().is_some_and(|text| text.contains(ATTEMPT)));
+                items.iter_mut().for_each(timeless);
+            }
             _ => {}
         }
     }
@@ -162,10 +168,14 @@ fn a_finished_run_only_refits_from_its_file() {
     let dsl = json!([CENTER, {"class": LINE}]);
     let record = record(&dsl, &data, json!({"checkpoint": file}));
     let fits = |toy: &Arc<Toy>| {
-        watched(toy, &record, usize::MAX).0.unwrap();
-        calls(toy, "fit").len()
+        let run = watched(toy, &record, usize::MAX).0.unwrap();
+        let notices = &run["results"]["manifest"]["run"]["notices"];
+        let taken = format!("{ATTEMPT} 3 folds of this run, read from the checkpoint");
+        let told = notices.to_string().contains(&taken);
+        (calls(toy, "fit").len(), told)
     };
-    assert_eq!((fits(&toy("toy")), fits(&toy("toy"))), (8, 2));
+    assert_eq!(fits(&toy("toy")), (8, false));
+    assert_eq!(fits(&toy("toy")), (2, true));
 }
 
 #[test]
@@ -187,11 +197,16 @@ fn a_file_of_another_run_is_refused() {
         version: "1.5.0",
         ..Arc::into_inner(toy("toy")).unwrap()
     });
+    let changed = Arc::new(Toy {
+        code: "b2",
+        ..Arc::into_inner(toy("toy")).unwrap()
+    });
     for (dsl, data, toy, reason) in [
         (dsl(2.0, 7), &data, toy("toy"), "another recipe"),
         (dsl(1.0, 8), &data, toy("toy"), "random state 7, not 8"),
         (dsl(1.0, 7), &other, toy("toy"), "other data"),
         (dsl(1.0, 7), &data, newer, "`toy-lib` 1.4.0, not 1.5.0"),
+        (dsl(1.0, 7), &data, changed, "a1, not b2"),
     ] {
         let error = attempt(dsl, data, &toy).unwrap_err();
         assert!(error.message.contains(reason), "{reason}: {error}");

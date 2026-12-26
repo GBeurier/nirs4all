@@ -197,6 +197,10 @@ pub struct HostOperator {
     pub params: Vec<NativeParam>,
     /// Name and version of the library of the operator, as in `scikit-learn 1.7.2`.
     pub library: Option<String>,
+    /// A digest of the code of its classes and functions that are in no library, as those
+    /// of a script. A checkpoint goes on only with the same code.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(Debug)]
@@ -387,6 +391,7 @@ pub(crate) fn host_method(
             kind: Some(HOST_METHOD_KIND.into()),
             inputs: described.inputs,
             library: described.library,
+            code: described.code,
         }
     }))
 }

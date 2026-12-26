@@ -127,6 +127,9 @@ pub struct N4mManifestMethod {
     /// Library of an operator of a host, with its version. Absent for a method of Methods.
     #[serde(default)]
     pub library: Option<String>,
+    /// A digest of the code of an operator that is in no library.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// `input` is required when `parameter` takes one of `values` (enum labels,

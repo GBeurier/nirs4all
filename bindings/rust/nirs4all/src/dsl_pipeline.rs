@@ -836,7 +836,12 @@ fn fit_dsl_fields(
     let random_state = catalog.random_state(&request, needs.seeded);
     let metadata = &mut request.campaign.metadata;
     metadata.insert(crate::run_result::RANDOM_STATE.into(), random_state);
+    let mut notices = Vec::new();
     if let Some(transfer) = transfer {
+        notices.push(format!(
+            "`auto_transfer_preproc` chose its steps from the spectra of the training rows and of the {} test rows, without any target",
+            transfer.record["n_test"]
+        ));
         metadata.insert(crate::run_result::TRANSFER_CHOICE.into(), transfer.record);
     }
     if !joined.is_empty() {
@@ -930,6 +935,7 @@ fn fit_dsl_fields(
         .first()
         .map(|output| &output.binding.target_names);
     let class_names = class_names.and_then(|names| provider.categories(names.first()?));
+    notices.extend(crate::run_options::checkpoint_notice());
     let mut results = crate::run_result::run_results(
         &training,
         &crate::run_result::RunFacts {
@@ -942,6 +948,7 @@ fn fit_dsl_fields(
             others: &others,
             class_names: class_names.unwrap_or_default(),
             seed_notice: host::host_session().and_then(|session| session.notice()),
+            notices,
         },
     )?;
     if let Some(session) = host::host_session() {

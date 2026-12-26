@@ -39,6 +39,8 @@ pub(crate) struct RunFacts<'a> {
     pub class_names: &'a [String],
     /// The seeds that the operators of a host received. The outcome has it as a warning.
     pub seed_notice: Option<String>,
+    /// Other facts of the run that the user should know.
+    pub notices: Vec<String>,
 }
 
 struct Arrays<'a> {
@@ -433,6 +435,7 @@ pub(crate) fn run_results(
     if fold_set.is_some_and(|folds| folds.id == dag_ml_core::ALTERNATING_SPLIT_ID) {
         notices.push("the recipe has no splitter; the validation scores come from two folds, which take one training row in two".into());
     }
+    notices.extend(facts.notices.iter().cloned());
     let models = models(facts.graph, &reports, &random_state["steps"]);
     let metric = score_set.selection_metric.clone();
     let metric = metric.unwrap_or_default();

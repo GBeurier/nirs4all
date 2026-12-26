@@ -218,7 +218,7 @@ class SklearnHost:
         params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in params.items()]
         # The recipe says if a transformer changes the rows or makes copies of them.
         roles = [role, "augmenter"] if role == "transformer" else [role]
-        return {"roles": roles, "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls)}
+        return {"roles": roles, "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls), "code": _code_of(found)}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
         """A new unfitted operator. A number keeps its type: ``max_samples=1.0`` is all rows, and 1 is one row."""
@@ -277,6 +277,23 @@ def _library_of(cls: type) -> str | None:
     """Name and version of the distribution of a class. The code of the user has none."""
     names = _packages().get(cls.__module__.partition(".")[0])
     return f"{names[0]} {metadata.version(names[0])}" if names else None
+
+
+def _code_of(operator: Any) -> str | None:
+    """A digest of the classes and functions of an operator that are in no library, as those of a script."""
+    inside = hasattr(operator, "get_params") and not isinstance(operator, type)
+    own: set[Any] = set()
+    for part in (operator, *(operator.get_params().values() if inside else ())):
+        if inspect.isfunction(part):
+            own.add(part)
+        else:
+            own.update((part if isinstance(part, type) else type(part)).__mro__)
+    own = {item for item in own if str(item.__module__).partition(".")[0] not in sys.stdlib_module_names and _library_of(item) is None}
+    try:
+        sources = sorted(inspect.getsource(item) for item in own)
+    except (OSError, TypeError):
+        return None  # Python keeps no source, as for a class made by `exec`.
+    return hashlib.sha256("\n".join(sources).encode()).hexdigest()[:12] if sources else None
 
 
 def _role(operator: Any) -> str | None:

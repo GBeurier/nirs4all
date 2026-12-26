@@ -55,6 +55,9 @@ fn the_steps_that_align_the_instruments_take_the_place_of_the_search() {
         written["config"]["pipeline"]["dsl"]
     );
     assert_eq!(predict(&record), predict(&written));
+    let notices = |run: &Value| run["results"]["manifest"]["run"]["notices"].to_string();
+    assert!(notices(&record).contains("of the 6 test rows, without any target"));
+    assert!(!notices(&written).contains("auto_transfer_preproc"));
     let choice = choice(&record);
     assert_eq!(
         (&choice["n_train"], &choice["n_test"]),
