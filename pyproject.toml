@@ -150,6 +150,10 @@ docs = [
 [project.scripts]
 nirs4all = "nirs4all.cli.main:main"
 
+[project.entry-points."nirs4all_core.host"]
+# The operators of Python in a run that another language starts.
+nirs4all = "nirs4all.hosts:PythonHost"
+
 [project.urls]
 Homepage = "https://github.com/GBeurier/nirs4all"
 Documentation = "https://nirs4all.readthedocs.io"

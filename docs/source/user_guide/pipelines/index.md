@@ -10,6 +10,7 @@ merging
 stacking
 multi_source
 generators
+other_languages
 ```
 
 | Page | Content |
@@ -20,6 +21,7 @@ generators
 | {doc}`stacking` | A model that learns from the predictions of other models |
 | {doc}`multi_source` | One path for each source of data |
 | {doc}`generators` | Compare many variants of a recipe |
+| {doc}`other_languages` | A model of an R package in a recipe of Python |
 
 ## Pipeline Patterns
 

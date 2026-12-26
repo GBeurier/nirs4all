@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Models of R in a recipe
+
+- A recipe can name a model of an R package beside the objects of Python, as
+  `{"model": {"class": "r:mixOmics::pls", "params": {"ncomp": 8}}}`. The variable `NIRS4ALL_HOST_R`
+  gives the path of `Rscript`. The `.n4a` file holds the fitted R model. `result.operators` names
+  the library, the program and the versions that ran each step. The same recipe runs from R,
+  Octave, Node.js and Rust. See "Models of R and of Other Languages" in the user guide.
 ### Charts and commands of 1.10 that are back
 
 - A chart step can stand after any step, and shows what the next step receives in the final fit.
