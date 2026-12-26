@@ -287,7 +287,8 @@ def run_pipelines(
     """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
 
     An item of ``datasets`` has a ``dataset``, and optional ``operands``, ``folds``, ``score_data`` and
-    ``test_data``, as `run_pipeline` takes them. The answer has the runs of the first dataset first.
+    ``test_data``, as `run_pipeline` takes them. ``row_numbers`` gives the numbers of its rows in the
+    ``sample_indices`` of the results, when the record leaves rows of the user out. The answer has the runs of the first dataset first.
     A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
     ``source_id``, ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.

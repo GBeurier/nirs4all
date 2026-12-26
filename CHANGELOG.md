@@ -10,6 +10,9 @@
   probabilities. Every language reads them there.
 - `group_features` and `group_target` beside `group_by` say what one row for each group is.
 - `sample_indices` count the rows of the dataset when a run leaves rows out. They counted the rows that remain.
+- `row_numbers` of a run gives the numbers of the rows of its record, when the user left rows out before.
+  `sample_indices` count with them. Python sends it for rows of a partition with a name of the user.
+- A record can have rows without a group. Those of one partition are one block, and a warning gives their number.
 - A model that cannot learn from the few rows of an inner fold says to write `inner_cv`.
 - `Resampler` and `SpliceCorrection` run on spectra whose axis has no declared unit: they read the
   positions in the names of the columns, and a notice says that their parameters are in the same
