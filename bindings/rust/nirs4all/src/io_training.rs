@@ -437,6 +437,7 @@ mod tests {
             signal_type: "absorbance".into(),
             n_sources: 2,
             blocks: Default::default(),
+            findings: Default::default(),
             folds: vec![
                 (vec![4, 5, 6, 7], vec![0, 1, 2, 3]),
                 (vec![0, 1, 2, 3], vec![4, 5, 6, 7]),
