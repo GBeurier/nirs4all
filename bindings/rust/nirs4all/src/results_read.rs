@@ -505,7 +505,10 @@ fn uneven(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String>
     for (view, row) in rows {
         let count = runs.entry((&row.dataset, std::ptr::from_ref(*view)));
         let count = count.or_default();
-        *count = row.y_pred_shape.first().map_or(*count, |own| (*count).max(*own));
+        *count = row
+            .y_pred_shape
+            .first()
+            .map_or(*count, |own| (*count).max(*own));
     }
     runs.keys().find_map(|(dataset, _)| {
         let own = runs.iter().filter(|((other, _), _)| other == dataset);
