@@ -25,6 +25,8 @@ from itertools import count
 from typing import Any
 from uuid import uuid4
 
+from ._recipe import write_recipe
+
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
 
 
@@ -45,16 +47,16 @@ class SklearnHost:
 
     def recipe(self, value: Any) -> Any:
         """Write the classes and the objects of a recipe as references. Core refuses those that have no role."""
-        if isinstance(value, Mapping):
-            return {key: self.recipe(_search(item) if key in ("finetune_params", "tuning") else item) for key, item in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in value]
-        if hasattr(value, "tolist"):
-            return value.tolist()
+        return write_recipe(value, self.reference)
+
+    def owns(self, operator: Any) -> bool:
+        """Whether this host runs the class or the object `operator`."""
+        return _role(operator) is not None
+
+    def reference(self, value: Any) -> Any:
+        """The name of a class, or of an object with its parameters."""
         if isinstance(value, type):
             return f"python:{self._name(value)}"
-        if value is None or isinstance(value, (str, int, float)):
-            return value
         try:
             return self._operator(value)
         except TypeError:
@@ -170,6 +172,8 @@ class SklearnHost:
         capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         if role == "splitter":
+            # Every splitter of scikit-learn reads the number of rows, the targets or the groups.
+            capabilities += ["ignores_features"] if cls.__module__.startswith("sklearn.model_selection.") else []
             inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
         else:
             reads = inspect.signature(cls.fit).parameters
@@ -219,22 +223,6 @@ class SklearnHost:
         if item.keys() == {"tuple"}:
             return tuple(self._read(item["tuple"]))
         return {key: self._read(value) for key, value in item.items()}
-
-
-def _search(options: Any) -> Any:
-    """The options of a search, with its ranges written as objects."""
-    if not isinstance(options, Mapping):
-        return options
-    return {key: _ranges(item) if key in ("model_params", "train_params", "space") else item for key, item in options.items()}
-
-
-def _ranges(values: Any) -> Any:
-    """A tuple of two numbers is a range, and JSON has lists only."""
-    if isinstance(values, Mapping):
-        return {key: _ranges(item) for key, item in values.items()}
-    if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
-        return {"type": "int" if all(type(item) is int for item in values) else "float", "low": values[0], "high": values[1]}
-    return values
 
 
 def _digest(value: Any) -> str:

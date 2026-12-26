@@ -27,6 +27,8 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "NativeMultimodal",
             "run_multimodal",
             "run_pipeline",
+            "run_pipelines",
+            "write_recipe",
             "SklearnHost",
             "inspect_onnx_linear",
             "predict_onnx_linear",

@@ -4,8 +4,16 @@ use std::sync::Arc;
 
 use dag_ml_core::NumericMatrix;
 use nirs4all::methods::host::{with_hosts, Host, HostAnswer, HostCall, HostError};
+use nirs4all::runs::RunError;
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes};
+
+pyo3::create_exception!(
+    nirs4all_core,
+    UnsupportedRecipe,
+    pyo3::exceptions::PyValueError,
+    "The recipe is well formed, and this version of Core does not run it yet."
+);
 
 struct PythonHost {
     language: String,
@@ -71,17 +79,20 @@ impl Host for PythonHost {
 pub(crate) fn run_with<T: Send>(
     py: Python<'_>,
     hosts: Vec<Bound<'_, PyAny>>,
-    workflow: impl FnOnce() -> Result<T, String> + Send,
+    workflow: impl FnOnce() -> Result<T, RunError> + Send,
 ) -> PyResult<T> {
-    attempt(py, hosts, workflow)?.map_err(pyo3::exceptions::PyValueError::new_err)
+    attempt(py, hosts, workflow)?.map_err(|error| match error.unsupported {
+        true => UnsupportedRecipe::new_err(error.message),
+        false => pyo3::exceptions::PyValueError::new_err(error.message),
+    })
 }
 
-/// As `run_with`, with the text of a failure for the caller.
-pub(crate) fn attempt<T: Send>(
+/// As `run_with`, with the failure for the caller.
+pub(crate) fn attempt<T: Send, E: Send>(
     py: Python<'_>,
     hosts: Vec<Bound<'_, PyAny>>,
-    workflow: impl FnOnce() -> Result<T, String> + Send,
-) -> PyResult<Result<T, String>> {
+    workflow: impl FnOnce() -> Result<T, E> + Send,
+) -> PyResult<Result<T, E>> {
     let hosts = hosts
         .into_iter()
         .map(|object| {

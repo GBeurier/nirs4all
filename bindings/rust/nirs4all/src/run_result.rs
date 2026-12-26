@@ -31,6 +31,8 @@ pub(crate) struct RunFacts<'a> {
     pub feature_count: usize,
     /// Class names by class number, empty when the numbers are the classes.
     pub class_names: &'a [String],
+    /// The seeds that the operators of a host received. The outcome has it as a warning.
+    pub seed_notice: Option<String>,
 }
 
 struct Arrays<'a> {
@@ -61,6 +63,14 @@ fn scope(key: &ScoreReportKey) -> Scope<'_> {
 
 fn fold(key: &ScoreReportKey) -> Option<&str> {
     key.fold_id.as_ref().map(FoldId::as_str)
+}
+
+/// The fold as a row shows it: the name that the user gave, or the number that ends the
+/// name of a generated fold (`fold:split:campaign:0`).
+fn shown_fold(key: &ScoreReportKey) -> &str {
+    let name = fold(key).unwrap_or(REFIT);
+    let generated = name.strip_prefix("fold:");
+    generated.map_or(name, |name| name.rsplit(':').next().unwrap_or(name))
 }
 
 /// The mask of a target that has a hidden value.
@@ -296,8 +306,22 @@ pub(crate) fn run_results(
     let metadata = &outcome.effective_plan.campaign.metadata;
     let random_state = metadata.get(RANDOM_STATE).unwrap_or(&Value::Null);
     let seed = &random_state["seed"];
-    let notices = (random_state["set_by"] == "core")
-        .then(|| format!("the recipe gives no random state; Core set it to {seed}"));
+    // The operators of a host give the seed of each fit: that text replaces the seed of the run.
+    let mut notices = Vec::from_iter(facts.seed_notice.clone());
+    let warnings = outcome
+        .warnings
+        .iter()
+        .filter(|text| !notices.contains(text));
+    let warnings = warnings.cloned().collect::<Vec<_>>();
+    if notices.is_empty() && random_state["set_by"] == "core" {
+        notices.push(format!(
+            "the recipe gives no random state; Core set it to {seed}"
+        ));
+    }
+    let fold_set = outcome.effective_plan.fold_set.as_ref();
+    if fold_set.is_some_and(|folds| folds.id == dag_ml_core::ALTERNATING_SPLIT_ID) {
+        notices.push("the recipe has no splitter; the validation scores come from two folds, which take one training row in two".into());
+    }
     let models = models(facts.graph, &reports, &random_state["steps"]);
     let metric = outcome.score_set.selection_metric.clone();
     let metric = metric.unwrap_or_default();
@@ -312,7 +336,7 @@ pub(crate) fn run_results(
             variant_id: scope(key).2.to_string(),
             model_name: name.as_str().unwrap_or_default().into(),
             partition: role(&key.partition).expect("a kept report").into(),
-            fold_id: fold(key).unwrap_or(REFIT).into(),
+            fold_id: shown_fold(key).into(),
             refit_context: context.unwrap_or_default().into(),
             sample_indices: Vec::new(),
             sample_ids: Some(Vec::new()),
@@ -392,9 +416,10 @@ pub(crate) fn run_results(
         "files": {"score_set": "score_set.json", "predictions": "predictions.parquet"},
         "score_links": if masked { SCORE_LINKS_V2_SCHEMA } else { SCORE_LINKS_SCHEMA },
         "run": {
-            "dataset": facts.dataset, "task_type": facts.task_type, "metric": metric,
-            "feature_count": facts.feature_count, "warnings": outcome.warnings,
-            "random_state": random_state, "notices": Vec::from_iter(notices),
+            "dataset": facts.dataset, "pipeline": facts.graph.id,
+            "task_type": facts.task_type, "metric": metric,
+            "feature_count": facts.feature_count, "warnings": warnings,
+            "random_state": random_state, "notices": notices,
             "variants": outcome.variant_records, "models": models,
             "node_timings": outcome.node_timings, "searches": searches(outcome),
             "samples": {

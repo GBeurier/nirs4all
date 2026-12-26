@@ -62,13 +62,14 @@ from ._n4m_roles import (
     n4m_role_capabilities,
 )
 from ._native_multimodal import NativeMultimodal, run_multimodal
-from ._native_pipeline import NativePipeline, run_pipeline
+from ._native_pipeline import NativePipeline, run_pipeline, run_pipelines
 from ._native_workspace import native_workspace, native_workspace_capabilities
 from ._pipeline import (
     PipelineDefinition,
     load_pipeline_definition,
     portable_class_names,
 )
+from ._recipe import write_recipe
 from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
 from ._robustness import robustness
 from ._run_result import Predictions, RunResult
@@ -219,6 +220,7 @@ __all__ = [
     "run",
     "run_multimodal",
     "run_pipeline",
+    "run_pipelines",
     "run_portable_pipeline",
     "runtime_surfaces",
     "save_experiment",
@@ -232,4 +234,5 @@ __all__ = [
     "write_native_predictor_package",
     "write_native_refit_package",
     "write_onnx_linear",
+    "write_recipe",
 ]

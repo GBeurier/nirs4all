@@ -7,6 +7,7 @@ __all__ = [
     "MethodsTerminalPredictionReceipt",
     "MethodsTerminalPredictionResult",
     "NativeFoldHpoState",
+    "UnsupportedRecipe",
     "configure_methods_runtime",
     "execute_loaded_methods_portable_refit_replay_v3_json",
     "execute_loaded_methods_predictor_replay_json",

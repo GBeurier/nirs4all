@@ -16,7 +16,7 @@ fn tuned(dsl: &Value, tuning: &Value, data: &Value, extra: &Value) -> Result<Val
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    run_pipeline(&record, "spectra", &library(), "search-test")
+    Ok(run_pipeline(&record, "spectra", &library(), "search-test")?)
 }
 
 /// A scaler or none, then a ridge or a PLS.
@@ -775,7 +775,7 @@ fn a_search_continues_the_trials_of_its_checkpoint() {
         "dsl": [{"model": {"class": RIDGE}}]}});
     plain["search_checkpoint"] = file["search_checkpoint"].clone();
     let error = run_pipeline(&plain, "spectra", &library(), "search-test").unwrap_err();
-    assert!(error.contains("this recipe has none"), "{error}");
+    assert!(error.message.contains("this recipe has none"), "{error}");
 }
 
 #[test]

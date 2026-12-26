@@ -1,9 +1,11 @@
-"""The result of a recipe run. Core selects, ranks and describes; this module only names."""
+"""The result of recipe runs. Core selects, ranks and describes; this module only names."""
 
 from __future__ import annotations
 
+import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -25,20 +27,37 @@ def _row(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class Predictions:
-    """The scored rows of a run or of a stored experiment.
+    """The scored rows of one or several runs, or of a stored experiment.
 
     One row is one model of one variant on one fold and one partition: `train`,
     `val` or `test`. `fold_id` is a fold, `avg` or `w_avg` for the averages over
     folds, or `final` for the refitted model.
     """
 
-    def __init__(self, results: Mapping[str, Any], cli: str | Path | None = None) -> None:
-        self._results = results
+    def __init__(self, results: Mapping[str, Any] | Sequence[Mapping[str, Any]], cli: str | Path | None = None) -> None:
+        self._results = [results] if isinstance(results, Mapping) else list(results)
         self._cli = cli
 
+    @cached_property
+    def _reader(self) -> Any:
+        """Core reads the results once, for all the questions."""
+        from ._native import ResultsReader
+
+        return ResultsReader(json.dumps(self._results))
+
+    def _answers(self, name: str, **request: Any) -> list[Any]:
+        request = {"name": name, **request}
+        if self._cli is None:
+            return list(json.loads(self._reader.read(json.dumps(request))))
+        return list(_invoke(self._cli, "results-read", {"results": self._results, "request": request})["rows"])
+
     def _ask(self, name: str, **request: Any) -> list[dict[str, Any]]:
-        record = {"results": self._results, "request": {"name": name, **request}}
-        return [_row(row) for row in _invoke(self._cli, "results-read", record)["rows"]]
+        return [_row(row) for row in self._answers(name, **request)]
+
+    def best(self, metric: str | None = None, **filters: str) -> dict[str, dict[str, Any] | None]:
+        """`final`, the refitted model that cross-validation selected, and `cv`, the best
+        model in cross-validation. The test scores take no part."""
+        return {scope: row and _row(row) for scope, row in self._answers("best", metric=metric, filters=filters)[0].items()}
 
     def filter_predictions(self, *, load_arrays: bool = True, **filters: str) -> list[dict[str, Any]]:
         """Rows that have every given value.
@@ -86,36 +105,86 @@ class Predictions:
 
     @property
     def num_predictions(self) -> int:
-        return len(self._results["predictions"])
+        return sum(len(results["predictions"]) for results in self._results)
 
     def __len__(self) -> int:
         return self.num_predictions
 
-    def _names(self, field: str) -> list[str]:
-        return list(dict.fromkeys(row[field] for row in self._results["predictions"]))
+    def to_dicts(self, *, load_arrays: bool = True) -> list[dict[str, Any]]:
+        return self.filter_predictions(load_arrays=load_arrays)
+
+    def to_dataframe(self) -> Any:
+        """The rows without their arrays, as a pandas table."""
+        import pandas as pd
+
+        return pd.DataFrame(self.to_dicts(load_arrays=False))
+
+    def get_unique_values(self, field: str) -> list[Any]:
+        """The values of a row field, in the order of the runs."""
+        return list(dict.fromkeys(row[field] for results in self._results for row in results["predictions"]))
 
     def get_datasets(self) -> list[str]:
-        return self._names("dataset")
+        return self.get_unique_values("dataset")
 
     def get_models(self) -> list[str]:
-        return self._names("model_name")
+        return self.get_unique_values("model_name")
 
 
 class RunResult:
-    """The predictions, scores and refitted model of one recipe run.
+    """The predictions, scores and refitted models of the runs of recipes on datasets.
 
-    `best` is the refitted model that cross-validation selected. Test rows never
-    take part in a ranking unless a call names them.
+    `best` is the refitted model that cross-validation selected over all the runs. Test
+    rows never take part in a ranking unless a call names them.
     """
 
-    def __init__(self, pipeline: NativePipeline) -> None:
-        self.pipeline = pipeline
-        self._results = pipeline.to_dict()["results"]
-        self.predictions = Predictions(self._results, pipeline._cli)
+    #: The library that runs the recipes.
+    execution_engine = "dag-ml"
+
+    def __init__(self, pipelines: NativePipeline | Iterable[NativePipeline]) -> None:
+        self.pipelines = [pipelines] if isinstance(pipelines, NativePipeline) else list(pipelines)
+        # `_record` and not `to_dict`: a copy of every array would serve nothing.
+        self._runs = {run._record["results"]["manifest"]["run_id"]: run for run in self.pipelines}
+        self.predictions = Predictions([run._record["results"] for run in self.pipelines], self.pipelines[0]._cli)
+        #: The workspace that keeps the runs, when they are saved in one.
+        self.artifacts_path: Path | None = None
+
+    def __enter__(self) -> RunResult:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Free the predictions and the models. The files that the runs wrote stay."""
+        self.pipelines, self._runs, self.predictions = [], {}, Predictions([])
+        self.__dict__.pop("_best", None)
 
     @property
-    def _run(self) -> dict[str, Any]:
-        return self._results["manifest"]["run"]
+    def run_id(self) -> str:
+        """The identifier of the run of `best`."""
+        return str(self.pipeline._record["results"]["manifest"]["run_id"])
+
+    @property
+    def pipeline(self) -> NativePipeline:
+        """The run of `best`."""
+        return self.pipelines[0] if len(self.pipelines) == 1 else self._runs[self.best["run_id"]]
+
+    @property
+    def per_dataset(self) -> dict[str, RunResult]:
+        """The result of each dataset, by its name."""
+        found: dict[str, list[NativePipeline]] = {}
+        for run in self.pipelines:
+            found.setdefault(run._record["results"]["predictions"][0]["dataset"], []).append(run)
+        return {name: RunResult(runs) for name, runs in found.items()}
+
+    def _notes(self, field: str) -> list[str]:
+        """A text that several runs give appears once."""
+        runs = (run._record["results"]["manifest"]["run"][field] for run in self.pipelines)
+        return list(dict.fromkeys(text for texts in runs for text in texts))
+
+    @cached_property
+    def _best(self) -> dict[str, dict[str, Any] | None]:
+        return self.predictions.best()
 
     def top(self, n: int | None = 5, **options: Any) -> list[dict[str, Any]]:
         """See `Predictions.top`."""
@@ -132,7 +201,7 @@ class RunResult:
     @property
     def cv_best(self) -> dict[str, Any]:
         """The row of the best model in cross-validation, or an empty one."""
-        return next(iter(self.top(1)), {})
+        return self._best["cv"] or {}
 
     @property
     def cv_best_score(self) -> float:
@@ -141,10 +210,7 @@ class RunResult:
     @property
     def final(self) -> dict[str, Any] | None:
         """The row of the refitted model on the test rows, else on its training rows."""
-        # A run without validation has no score to rank its one model with.
-        partition = "val" if self.cv_best else "train"
-        rows = self.top(1, score_scope="refit", rank_partition=partition)
-        return rows[0] if rows else None
+        return self._best["final"]
 
     @property
     def best(self) -> dict[str, Any]:
@@ -184,8 +250,8 @@ class RunResult:
         final = self.final or {}
         found = {}
         for row in self.top(1, group_by="model_name") or [final]:
-            refitted = final if final.get("variant_id") == row["variant_id"] else {}
-            refitted = refitted if refitted.get("model_id") == row["model_id"] else {}
+            same = all(final.get(name) == row[name] for name in ("run_id", "variant_id", "model_id"))
+            refitted = final if same else {}
             found[row["model_name"]] = {
                 "cv_entry": row,
                 "cv_score": self._number(row["val_score"]),
@@ -204,25 +270,70 @@ class RunResult:
         chosen `params` with their `score`, and its `trials`: `params`, `status`, `score`
         and `elapsed_ns`.
         """
-        return list(self._run["searches"])
+        return list(self.pipeline._record["results"]["manifest"]["run"]["searches"])
+
+    @property
+    def _search(self) -> dict[str, Any]:
+        """The search of the final model, when there is one."""
+        found = [search for search in self.searches if search.get("fold_id") is None]
+        return found[0] if len(found) == 1 else {}
+
+    @property
+    def tuning_best_params(self) -> dict[str, Any]:
+        """The parameters that the search chose for the final model; empty without a search."""
+        return dict(self._search.get("params") or {})
+
+    @property
+    def tuning_best_value(self) -> float:
+        """The score of `tuning_best_params` in the search; NaN without a search."""
+        return self._number(self._search.get("score"))
 
     @property
     def warnings(self) -> list[str]:
-        return list(self._run["warnings"])
+        return self._notes("warnings")
 
     @property
     def notices(self) -> list[str]:
         """What Core set because the recipe did not."""
-        return list(self._run["notices"])
+        return self._notes("notices")
 
     @property
     def random_state(self) -> dict[str, Any]:
-        """`seed` of the run, `set_by` (`user` or `core`), and the seed of each step in `steps`."""
-        return dict(self._run["random_state"])
+        """The seeds of the run of `best`: `seed`, `set_by` (`user` or `core`), the seed of
+        each step in `steps`, and the seed of each fit of an operator of the host in `fits`."""
+        return dict(self.pipeline._record["results"]["manifest"]["run"]["random_state"])
 
     def report(self) -> list[dict[str, Any]]:
         """See `Predictions.report`."""
         return self.predictions.report()
+
+    def validate(self, *, raise_on_failure: bool = True) -> dict[str, Any]:
+        """Look for runs without predictions and for scores that are not numbers."""
+        rows = self.filter_predictions(load_arrays=False)
+        broken = sum(any(math.isnan(score or 0.0) for part in row["scores"].values() for score in part.values()) for row in rows)
+        issues = [] if rows else ["no predictions"]
+        issues += [f"{broken} of {len(rows)} predictions have a score that is not a number"] if broken else []
+        if issues and raise_on_failure:
+            raise ValueError("; ".join(issues))
+        return {"valid": not issues, "issues": issues, "nan_count": broken, "total_count": len(rows)}
+
+    def summary(self) -> str:
+        """The datasets, the models and the scores of `best`, as text."""
+        names = {"Datasets": self.predictions.get_datasets(), "Models": self.predictions.get_models()}
+        lines = [f"RunResult: {self.num_predictions} predictions"]
+        lines += [f"  Workspace: {self.artifacts_path}"] if self.artifacts_path else []
+        lines += [f"  {title}: {', '.join(values)}" for title, values in names.items()]
+        if self.best:
+            scores = self.best["scores"].get("test") or self.best["scores"].get("val") or {}
+            lines.append(f"  Best: {self.best['model_name']}")
+            lines += [f"    {name}: {score:.4f}" for name, score in scores.items() if score is not None]
+        return "\n".join(lines)
+
+    def __str__(self) -> str:
+        return self.summary()
+
+    def __repr__(self) -> str:
+        return f"RunResult(predictions={self.num_predictions}, best_score={self.best_score:.4f})"
 
     def predict(self, x: Any, **options: Any) -> dict[str, Any]:
         return self.pipeline.predict(x, **options)
@@ -235,6 +346,6 @@ class RunResult:
         return self.pipeline.export(path)
 
     def save(self, path: str | Path) -> dict[str, Any]:
-        """Save the results and the model as an experiment, which a workspace imports."""
+        """Save the results and the model of `best` as an experiment, which a workspace imports."""
         destination = Path(path).resolve()
-        return _invoke(self.pipeline._cli, "pipeline-save", self.pipeline.to_dict(), destination=destination)
+        return _invoke(self.pipeline._cli, "pipeline-save", self.pipeline._record, destination=destination)
