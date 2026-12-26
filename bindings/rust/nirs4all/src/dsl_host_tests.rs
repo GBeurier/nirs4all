@@ -24,6 +24,8 @@ struct Toy {
     version: &'static str,
     models: Mutex<BTreeMap<u64, Vec<f64>>>,
     calls: Mutex<Vec<Value>>,
+    study: Mutex<BTreeMap<String, Value>>,
+    prunes: bool,
 }
 
 fn toy(language: &'static str) -> Arc<Toy> {
@@ -32,6 +34,8 @@ fn toy(language: &'static str) -> Arc<Toy> {
         version: "1.4.0",
         models: Mutex::default(),
         calls: Mutex::default(),
+        study: Mutex::default(),
+        prunes: language == "python",
     })
 }
 
@@ -199,6 +203,31 @@ impl Host for Toy {
                 self.models.lock().unwrap().insert(handle, model.collect());
                 answer.handle = Some(handle);
             }
+            // A study that goes through the choices of each parameter from the last one.
+            HostAction::OpenStudy => {
+                let handle = self.calls.lock().unwrap().len() as u64;
+                self.models.lock().unwrap().insert(handle, Vec::new());
+                self.study.lock().unwrap().clone_from(call.params);
+                answer.handle = Some(handle);
+            }
+            HostAction::AskTrial => {
+                let study = self.study.lock().unwrap();
+                let trial = call.params["trial"].as_u64().unwrap() as usize;
+                let structures = study["structures"].as_array().unwrap();
+                let params = study["parameters"].as_array().unwrap().iter();
+                let params = params.map(|one| {
+                    let count = one["labels"].as_array().unwrap().len();
+                    let name = one["name"].as_str().unwrap().to_string();
+                    (name, json!(count - 1 - trial % count))
+                });
+                answer.result = Some(json!({"structure": trial % structures.len(),
+                    "params": params.collect::<serde_json::Map<_, _>>()}));
+            }
+            HostAction::ReportTrial => {
+                let stops = call.params["trial"] == 1;
+                answer.result = Some(json!(self.prunes && stops));
+            }
+            HostAction::TellTrial => {}
             HostAction::Release => {
                 let freed = self.models.lock().unwrap().remove(&call.handle.unwrap());
                 assert!(freed.is_some(), "a handle is released once");
@@ -494,4 +523,82 @@ fn an_operator_that_no_library_has_is_refused() {
     let toy = toy("toy");
     let error = hosted(&toy, json!(["lib.Absent"]), &data, json!({})).unwrap_err();
     assert!(error.contains("the `toy` host does not have it"), "{error}");
+}
+
+/// The host proposes; Core fits, scores and chooses.
+#[test]
+fn a_host_optimiser_proposes_the_trials_that_core_scores() {
+    let data = data();
+    let line = |slope: f64| json!([{"model": {"class": "lib.Line", "params": {"slope": slope}}}]);
+    let recipe = json!([{"model": "lib.Line", "finetune_params": {
+        "engine": "optuna", "n_trials": 3, "sampler": "random", "seed": 11, "force_params": {"slope": 1.0},
+        "model_params": {"slope": [0.5, 1.0, 1.5]}}}]);
+    let host = toy("python");
+    let record = hosted(&host, recipe.clone(), &data, json!({})).unwrap();
+    let searches = &record["results"]["manifest"]["run"]["searches"];
+    assert_eq!(searches.as_array().unwrap().len(), 4);
+    let last = &searches[3];
+    assert_eq!(
+        (&last["engine"], &last["seed"]),
+        (&json!("optuna"), &json!(11))
+    );
+    for (trial, slope) in last["trials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([1.5, 1.0, 0.5])
+    {
+        assert_eq!(trial["params"], json!({"slope": slope}));
+        assert_eq!(trial["status"], "scored");
+    }
+    // The line of least squares is the best one on held-out rows too.
+    assert_eq!(last["params"], json!({"slope": 1.0}));
+    let plain = hosted(&toy("python"), line(1.0), &data, json!({})).unwrap();
+    assert_eq!(later(&[&host], &record), later(&[&host], &plain));
+    let opened = calls(&host, "open_study");
+    assert_eq!(opened.len(), 4);
+    let forced = &opened[0]["params"]["force_params"];
+    assert_eq!(
+        forced,
+        &json!({"model.slope": 1}),
+        "the place of the choice 1.0"
+    );
+    let told = calls(&host, "tell_trial");
+    let best = told.last().unwrap();
+    assert_eq!(best["params"]["score"], last["trials"][2]["score"]);
+
+    // A study can stop a trial, which then has no score and never wins.
+    let mut pruned = recipe.clone();
+    pruned[0]["finetune_params"]["pruner"] = json!("median");
+    let record = hosted(&toy("python"), pruned, &data, json!({})).unwrap();
+    let last = &record["results"]["manifest"]["run"]["searches"][3];
+    assert_eq!(last["trials"][1]["status"], "pruned");
+    assert_eq!(last["params"], json!({"slope": 0.5}));
+
+    // Another language has no study.
+    let error = hosted(&toy("toy"), recipe, &data, json!({})).unwrap_err();
+    assert!(
+        error.contains("`engine: optuna` needs the Python SDK"),
+        "{error}"
+    );
+}
+
+/// Core finds the parameters of a host model by their names, and a grid needs no optimiser.
+#[test]
+fn a_grid_searches_the_parameters_of_a_host_model() {
+    let data = data();
+    let recipe = json!([{"model": "lib.Line", "refit_params": {"slope": 2.0},
+        "finetune_params": {"sampler": "grid", "model_params": {"slope": [0.5, 1.0]}}}]);
+    let host = toy("toy");
+    let record = hosted(&host, recipe, &data, json!({})).unwrap();
+    let last = &record["results"]["manifest"]["run"]["searches"][3];
+    assert_eq!(last["params"], json!({"slope": 1.0}));
+    assert_eq!(
+        (&last["sampler"], &last["grid_points"]),
+        (&json!("grid"), &json!(2))
+    );
+    // The final model has the parameters of `refit_params`.
+    let double = json!([{"model": {"class": "lib.Line", "params": {"slope": 2.0}}}]);
+    let double = hosted(&toy("toy"), double, &data, json!({})).unwrap();
+    assert_eq!(later(&[&host], &record), later(&[&host], &double));
 }

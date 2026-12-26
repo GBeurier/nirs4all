@@ -396,7 +396,7 @@ pub(crate) fn run_results(
             "feature_count": facts.feature_count, "warnings": outcome.warnings,
             "random_state": random_state, "notices": Vec::from_iter(notices),
             "variants": outcome.variant_records, "models": models,
-            "node_timings": outcome.node_timings,
+            "node_timings": outcome.node_timings, "searches": searches(outcome),
             "samples": {
                 "group": column(|row| row.group_id.as_ref().map(ToString::to_string)),
                 "repetition": column(|row| row.origin_sample_id.as_ref()
@@ -421,6 +421,35 @@ pub(crate) fn run_results(
         score_set: scores,
         predictions: rows,
     })
+}
+
+/// The searches of the run, with their optimiser, their trials and their winner: that of
+/// `tuning`, or those of `finetune_params` for each fold and for the final model.
+fn searches(outcome: &TrainingOutcome) -> Vec<Value> {
+    if let Some(tuning) = outcome.diagnostics.get("tuning") {
+        let mut search = tuning.clone();
+        search["params"] = search["best_params"].take();
+        search["score"] = search["best_value"].take();
+        search["trials"] = json!(outcome.variant_records);
+        let unused = ["best_params", "best_value", "note"];
+        if let Some(fields) = search.as_object_mut() {
+            fields.retain(|key, _| !unused.contains(&key.as_str()));
+        }
+        return vec![search];
+    }
+    let searches = outcome.fold_searches.iter().map(|one| {
+        let mut search = json!(one);
+        if let Value::Object(optimizer) = search["optimizer"].take() {
+            for (key, value) in optimizer {
+                search[key] = value;
+            }
+        }
+        if let Some(fields) = search.as_object_mut() {
+            fields.remove("optimizer");
+        }
+        search
+    });
+    searches.collect()
 }
 
 /// The scores of the three partitions beside the row, each with the report that has it.

@@ -5,13 +5,14 @@ use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     compile_training_request_with, joins_models, ControllerId, DagMlError, DslOperatorBinding,
-    DslTrainingRecipe, DslTuningOptions, DslTuningRangeKind, DslTuningValues, GraphSpec, NodeKind,
-    NodeSpec, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
+    DslSearchedParameter, DslTrainingRecipe, DslTuningDomain, DslTuningRangeKind, GraphSpec,
+    NodeKind, NodeSpec, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
     TrainingDataFacts, TrainingTargetFacts, TrainingTask, DSL_SURVIVORS_METADATA_KEY,
 };
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use crate::methods::host;
 use crate::methods_contracts::{
@@ -42,6 +43,8 @@ struct Input {
     pipeline: DslTrainingRecipe,
     operands: Option<crate::methods::MethodsDatasetOperands>,
     folds: Option<Value>,
+    /// The file of the finished trials of `tuning`. A run that finds it continues them.
+    search_checkpoint: Option<PathBuf>,
 }
 
 struct Catalog {
@@ -239,8 +242,9 @@ impl<'a> Operators<'a> {
                 return Err(format!("`{FIT_INPUTS}` has no use in `y_processing`: the step learns from the target alone"));
             }
         }
-        if let Some(search) = operator.search {
-            write_searched(search, self.catalog.method(method_id)?, params)?;
+        if !operator.searched.is_empty() {
+            let method = self.catalog.method(method_id)?;
+            write_searched(operator.searched, method, params)?;
         }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
@@ -294,46 +298,78 @@ impl<'a> Operators<'a> {
     }
 }
 
-/// Write the Methods default of each searched parameter that the model has. The
-/// request then names each parameter that the trials replace.
+/// Write the default of each searched parameter that the operator has, and the searched
+/// values in its type. The request then names each parameter that the trials or the final
+/// model replace.
 fn write_searched(
-    tuning: &DslTuningOptions,
+    searched: Vec<(&str, DslSearchedParameter<'_>)>,
     method: &N4mManifestMethod,
     params: &mut BTreeMap<String, Value>,
 ) -> Result<(), String> {
-    for (path, values) in &tuning.space {
-        let name = path.strip_prefix("model.").unwrap_or(path);
+    for (name, values) in searched {
         if RESERVED.contains(&name) {
             return Err(format!(
                 "`{name}` is written by Core; a search cannot change it"
             ));
         }
-        let Some(param) = method.param(name) else {
+        // `<outer>__<inner>` is in the value of the parameter `<outer>`.
+        let outer = name.split_once("__").map(|(outer, _)| outer);
+        let own = method.param(name);
+        let Some(param) = own.or_else(|| method.param(outer?)) else {
             continue;
         };
-        let whole = match values {
-            DslTuningValues::Range(range) => range.kind == DslTuningRangeKind::Int,
-            DslTuningValues::Choices(choices) => choices
-                .iter()
-                .all(|value| value.as_f64().is_some_and(|value| value.fract() == 0.0)),
-        };
-        match param.param_type.as_str() {
-            "double" | "any" => {}
-            "int" if whole => {}
-            kind => {
-                return Err(format!(
-                    "`{name}` has the type `{kind}`, and the search has other values; \
-                     write each value as a model of `_or_`"
-                ))
+        let fits = |value: &Value| {
+            let number = value.as_f64();
+            match param.param_type.as_str() {
+                "any" => true,
+                "double" => number.is_some(),
+                "int" => number.is_some_and(|number| number.fract() == 0.0),
+                "bool" => value.is_boolean(),
+                "enum" => param.choices.iter().any(|choice| value == choice),
+                "double_array" | "int_array" => value.is_array(),
+                _ => false,
             }
+        };
+        let refused = |value: &dyn std::fmt::Display| {
+            let kind = &param.param_type;
+            Err(format!(
+                "`{name}` has the type `{kind}`, and the search has {value}"
+            ))
+        };
+        let write = |value: &mut Value| {
+            if !fits(value) {
+                return refused(value);
+            }
+            let typed = BTreeMap::from([(name.to_string(), value.take())]);
+            *value = method.typed_params(&typed).remove(name).unwrap_or_default();
+            Ok(())
+        };
+        match values {
+            DslSearchedParameter::Value(value) => write(value)?,
+            DslSearchedParameter::Values(values) => match &mut values.domain {
+                DslTuningDomain::Choices { values, .. } => {
+                    values.iter_mut().try_for_each(write)?;
+                }
+                DslTuningDomain::Range(range) => {
+                    let whole = range.kind == DslTuningRangeKind::Int;
+                    let kind = param.param_type.as_str();
+                    if !matches!((kind, whole), ("any" | "double", _) | ("int", true)) {
+                        return refused(&"a range of numbers");
+                    }
+                }
+                DslTuningDomain::SortedTuple { .. } if !fits(&json!([])) => {
+                    return refused(&"lists of numbers")
+                }
+                DslTuningDomain::SortedTuple { .. } => {}
+            },
         }
-        if !params.contains_key(name) {
+        if !params.contains_key(&param.name) {
             // The default of a host parameter can be nothing, as `max_depth` in scikit-learn.
             let nothing = (param.param_type == "any").then_some(Value::Null);
             let default = param.default.clone().or(nothing).ok_or_else(|| {
                 format!("`{name}` has no default; write a value, which the search replaces")
             })?;
-            params.insert(name.into(), default);
+            params.insert(param.name.clone(), default);
         }
     }
     Ok(())
@@ -492,7 +528,14 @@ pub(crate) fn fit_dsl_pipeline(
     let mut record = record.clone();
     let mut hosted = BTreeMap::new();
     if let Some(session) = host::host_session() {
-        host::bind_references(&mut record["pipeline"]["dsl"], &session, &mut hosted)?;
+        let pipeline = &mut record["pipeline"];
+        host::bind_references(&mut pipeline["dsl"], &session, &mut hosted)?;
+        // The name of a step alone has operators as choices, and a parameter has values.
+        let space = pipeline.pointer_mut("/tuning/space");
+        let space = space.and_then(Value::as_object_mut).into_iter().flatten();
+        for (_, choices) in space.filter(|(name, _)| !name.contains('.')) {
+            host::bind_references(choices, &session, &mut hosted)?;
+        }
     }
     let mut input: Input = Deserialize::deserialize(&record)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
@@ -508,6 +551,11 @@ pub(crate) fn fit_dsl_pipeline(
             "the browser engine does not search yet; use Node.js, or `tuneBrowser` \
              for one PLS"
                 .into(),
+        );
+    }
+    if input.search_checkpoint.is_some() && tuning.is_none() {
+        return Err(
+            "`search_checkpoint` keeps the trials of `tuning`, and this recipe has none".into(),
         );
     }
     let (dataset, _) =
@@ -662,7 +710,11 @@ pub(crate) fn fit_dsl_pipeline(
     request.validate().map_err(|e| e.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]
     let search = tuning
-        .map(|tuning| dsl_search::search(&request, tuning, &catalog.manifest, &provider, library))
+        .map(|tuning| {
+            let checkpoint = input.search_checkpoint.as_deref();
+            let manifest = &catalog.manifest;
+            dsl_search::search(&request, tuning, manifest, &provider, library, checkpoint)
+        })
         .transpose()?;
     #[cfg(target_arch = "wasm32")]
     let search: Option<dag_ml_core::StructureSearchOutcome> = None;

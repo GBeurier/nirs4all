@@ -55,6 +55,15 @@ pub enum HostAction {
     Load,
     /// Core does not use this handle any more.
     Release,
+    /// Start an optimiser of the host: answers its `handle`. `params` holds the search.
+    OpenStudy,
+    /// Answers `result`: the structure and the parameters of a trial, or nothing when the
+    /// study is complete.
+    AskTrial,
+    /// The score of one fold of a trial. Answers `result`: true stops the trial.
+    ReportTrial,
+    /// How a trial ended, with its score.
+    TellTrial,
 }
 
 /// Where a call comes from.
@@ -114,6 +123,8 @@ pub struct HostAnswer {
     pub handle: Option<u64>,
     pub classes: Option<Vec<i64>>,
     pub folds: Vec<SplitFoldIndices>,
+    /// The answer of an optimiser.
+    pub result: Option<Value>,
     /// What received `task.seed`: parameters, or a global generator of the library.
     pub seeded: Vec<String>,
     /// Rows and columns of the block, when it holds numbers.

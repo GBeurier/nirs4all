@@ -166,6 +166,7 @@ def run_pipeline(
     stack: Mapping[str, Any] | None = None,
     operands: Mapping[str, Any] | None = None,
     folds: Sequence[Mapping[str, Any]] | None = None,
+    search_checkpoint: str | Path | None = None,
     source_id: str = "spectra",
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
@@ -182,6 +183,8 @@ def run_pipeline(
     ``train_sample_ids`` and ``validation_sample_ids``. A row may be validated
     several times or never. A row that no fold names is not used, and a warning
     counts these rows.
+    ``search_checkpoint`` names a file that keeps the finished trials of ``tuning``. A
+    run that finds this file continues its search.
 
     Default folds and splitters see the training rows in the order of the dataset.
     A ``dag-ml.pipeline-dsl.v1`` recipe predicts and scores the rows of the ``test``
@@ -213,6 +216,8 @@ def run_pipeline(
         request["operands"] = dict(operands)
     if folds is not None:
         request["folds"] = [dict(fold) for fold in folds]
+    if search_checkpoint is not None:
+        request["search_checkpoint"] = str(Path(search_checkpoint).resolve())
     if _retrain_of is not None:
         request["retrain_of"] = _retrain_of
     if hosts:

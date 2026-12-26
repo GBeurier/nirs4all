@@ -10,6 +10,7 @@ source that you do not trust.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import inspect
 import json
@@ -40,7 +41,7 @@ class SklearnHost:
     def recipe(self, value: Any) -> Any:
         """Write the classes and the objects of a recipe as references. Core refuses those that have no role."""
         if isinstance(value, Mapping):
-            return {key: self.recipe(item) for key, item in value.items()}
+            return {key: self.recipe(_search(item) if key in ("finetune_params", "tuning") else item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
             return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in value]
         if hasattr(value, "tolist"):
@@ -90,6 +91,14 @@ class SklearnHost:
 
         call = json.loads(fields)
         action, name, rows, fitted = call["action"], call["operator"], call["rows"], self._fitted.get(call["handle"])
+        if action == "open_study":
+            from ._optuna_host import OptunaStudy
+
+            handle = next(self._handles)
+            self._fitted[handle] = OptunaStudy(call["params"])
+            return json.dumps({"handle": handle}), None
+        if action in ("ask_trial", "report_trial", "tell_trial"):
+            return json.dumps({"result": getattr(fitted, action.removesuffix("_trial"))(**call["params"])}), None
         if action == "describe":
             return json.dumps({"operator": self._describe(name)}), None
         if action == "release":
@@ -160,7 +169,10 @@ class SklearnHost:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
             inputs |= {} if role == "transformer" else {"y": "required"}
-        params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in _defaults(cls).items()]
+        # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
+        inside = hasattr(found, "get_params") and not isinstance(found, type)
+        params = found.get_params() if inside else _defaults(cls)
+        params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in params.items()]
         return {"roles": [role], "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls)}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
@@ -170,13 +182,25 @@ class SklearnHost:
         found = self._find(name)
         values = {key: self._read(item) for key, item in params.items()}
         if isinstance(found, type):
-            nested = {key: values.pop(key) for key in list(values) if "__" in key}
-            made = found(**values)
-            return made.set_params(**nested) if nested else made
-        from sklearn.base import clone
+            own = _defaults(found)
+            made = found(**{key: item for key, item in values.items() if key in own or "__" not in key})
+            values = {key: item for key, item in values.items() if key not in own and "__" in key}
+        else:
+            from sklearn.base import clone
 
-        made = clone(found, safe=False)
-        return made.set_params(**values) if values else made
+            made = clone(found, safe=False)
+        for key, item in values.items():
+            # `cfg__depth` is a parameter of the object `cfg`, or an entry of this dictionary.
+            outer, _, inner = key.partition("__")
+            held = made.get_params(deep=False).get(outer) if inner else None
+            if isinstance(held, dict):
+                held = place = copy.deepcopy(held)
+                *path, last = inner.split("__")
+                for part in path:
+                    place = place.setdefault(part, {})
+                key, place[last], item = outer, item, held
+            made.set_params(**{key: item})
+        return made
 
     def _read(self, item: Any) -> Any:
         """A parameter that `_text` wrote."""
@@ -189,6 +213,22 @@ class SklearnHost:
         if item.keys() == {"tuple"}:
             return tuple(self._read(item["tuple"]))
         return {key: self._read(value) for key, value in item.items()}
+
+
+def _search(options: Any) -> Any:
+    """The options of a search, with its ranges written as objects."""
+    if not isinstance(options, Mapping):
+        return options
+    return {key: _ranges(item) if key in ("model_params", "train_params", "space") else item for key, item in options.items()}
+
+
+def _ranges(values: Any) -> Any:
+    """A tuple of two numbers is a range, and JSON has lists only."""
+    if isinstance(values, Mapping):
+        return {key: _ranges(item) for key, item in values.items()}
+    if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
+        return {"type": "int" if all(type(item) is int for item in values) else "float", "low": values[0], "high": values[1]}
+    return values
 
 
 def _digest(value: Any) -> str:

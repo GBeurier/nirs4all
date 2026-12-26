@@ -196,6 +196,17 @@ class RunResult:
         return found
 
     @property
+    def searches(self) -> list[dict[str, Any]]:
+        """The searches of the recipe: the one of `tuning`, or those of `finetune_params`.
+
+        `finetune_params` has one search for each fold, then one without `fold_id` for the
+        final model. Each has its `engine`, `sampler`, `seed`, `metric` and `direction`, the
+        chosen `params` with their `score`, and its `trials`: `params`, `status`, `score`
+        and `elapsed_ns`.
+        """
+        return list(self._run["searches"])
+
+    @property
     def warnings(self) -> list[str]:
         return list(self._run["warnings"])
 

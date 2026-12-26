@@ -409,7 +409,7 @@ fn a_space_that_the_models_cannot_take_is_refused() {
         ),
         (
             json!({"scale.ddof": [0, 1]}),
-            "write the settings of another step as choices of `_or_`",
+            "no step of the recipe has this name",
         ),
     ] {
         let tuning = json!({"n_trials": 2, "space": space});
@@ -579,16 +579,16 @@ fn a_search_in_each_fold_that_the_model_cannot_take_is_refused() {
     let data = data();
     for (search, words) in [
         (
-            json!({"model_params": {"n_components": [1]}}),
-            "write `engine: n4m`",
+            json!({"engine": "optuna", "model_params": {"n_components": [1]}}),
+            "`engine: optuna` needs the Python SDK; write `engine: n4m`",
         ),
         (
             json!({"engine": "n4m", "model_params": {"n_components": [1.5]}}),
-            "has the type `int`, and the search has other values",
+            "`n_components` has the type `int`, and the search has 1.5",
         ),
         (
             json!({"engine": "n4m", "model_params": {"solver": [1]}}),
-            "has the type `enum`, and the search has other values",
+            "`solver` has the type `enum`, and the search has 1",
         ),
         (
             json!({"engine": "n4m", "model_params": {"native_target_index": [0]}}),
@@ -632,4 +632,180 @@ fn a_complete_search_in_each_fold_gives_the_values_of_scikit_learn() {
     });
     let outer = rmse(&rows.collect::<Vec<_>>());
     assert!((outer - 0.192315887879).abs() < 1e-11, "{outer}");
+}
+
+/// A trial with these numbers, in the order of the optimiser.
+fn ridge_space() -> n4m::SearchSpace {
+    let mut space = n4m::SearchSpace::new().unwrap();
+    space
+        .add_float("model.alpha", 0.001, 10.0, 0.0, true)
+        .unwrap();
+    space
+        .add_categorical(
+            "model.scale_x",
+            &[
+                n4m::Category::Str("true".into()),
+                n4m::Category::Str("false".into()),
+            ],
+        )
+        .unwrap();
+    space
+}
+
+/// The first trial has the forced values, and each phase starts a sampler with its own
+/// seed that knows the trials before.
+#[test]
+fn a_search_without_an_engine_uses_the_methods_optimiser_in_its_phases() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let recipe = json!([{"model": {"class": RIDGE}}]);
+    let search = json!({"seed": 5, "force_params": {"alpha": 2.0, "scale_x": false},
+        "phases": [{"n_trials": 3, "sampler": "random"}, {"n_trials": 12, "sampler": "tpe"}],
+        "model_params": {"alpha": ["float_log", 0.001, 10], "scale_x": [true, false]}});
+    let record = finetuned(recipe.clone(), search.clone(), &data()).unwrap();
+    let search_of = |record: &Value, index: usize| {
+        let mut one = record["results"]["manifest"]["run"]["searches"][index].clone();
+        for trial in one["trials"].as_array_mut().unwrap() {
+            trial.as_object_mut().unwrap().remove("elapsed_ns");
+        }
+        one
+    };
+    let found = search_of(&record, 0);
+    for (key, value) in [
+        ("engine", json!("n4m")),
+        ("sampler", json!("random")),
+        ("seed", json!(5)),
+        ("metric", json!("rmse")),
+        ("direction", json!("minimize")),
+    ] {
+        assert_eq!(found[key], value);
+    }
+    let trials = found["trials"].as_array().unwrap();
+    assert_eq!(trials.len(), 15);
+    let best = trials.iter().map(|trial| trial["score"].as_f64().unwrap());
+    assert_eq!(found["score"], json!(best.fold(f64::INFINITY, f64::min)));
+
+    let context = n4m::Context::new().unwrap();
+    let mut told = Vec::new();
+    for (phase, (sampler, count)) in [(n4m::Sampler::Random, 3), (n4m::Sampler::Tpe, 12)]
+        .into_iter()
+        .enumerate()
+    {
+        let options = n4m::OptimizerOptions {
+            sampler,
+            seed: 5 + phase as u64,
+            ..Default::default()
+        };
+        let optimizer = n4m::Optimizer::new(&context, &ridge_space(), &options).unwrap();
+        let known: Vec<([f64; 2], Option<f64>)> = match phase {
+            0 => vec![([2.0, 1.0], None)],
+            _ => told.clone(),
+        };
+        for ([alpha, scale], score) in known {
+            optimizer
+                .enqueue(&[("model.alpha", alpha), ("model.scale_x", scale)])
+                .unwrap();
+            if let Some(score) = score {
+                let id = optimizer.ask().unwrap().id().unwrap();
+                optimizer.tell(id, score).unwrap();
+            }
+        }
+        for _ in 0..count {
+            let trial = &trials[told.len()];
+            let asked = optimizer.ask().unwrap();
+            let alpha = asked.float("model.alpha").unwrap();
+            let scale = asked.category("model.scale_x").unwrap().0;
+            assert_eq!(
+                trial["params"],
+                json!({"alpha": alpha, "scale_x": scale == 0})
+            );
+            let score = trial["score"].as_f64().unwrap();
+            optimizer.tell(asked.id().unwrap(), score).unwrap();
+            told.push(([alpha, f64::from(scale)], Some(score)));
+        }
+    }
+
+    // The same seed gives the same proposals and the same model.
+    let again = finetuned(recipe.clone(), search.clone(), &data()).unwrap();
+    for index in 0..4 {
+        assert_eq!(search_of(&again, index), search_of(&record, index));
+    }
+    assert_eq!(predict(&again), predict(&record));
+    let mut other = search;
+    other["seed"] = json!(6);
+    let other = finetuned(recipe, other, &data()).unwrap();
+    assert_ne!(search_of(&other, 0)["trials"], found["trials"]);
+}
+
+/// A parameter that depends on another one, and the parameter of a named step.
+#[test]
+fn a_search_continues_the_trials_of_its_checkpoint() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let file = json!({"search_checkpoint": folder.path().join("search.json")});
+    let data = data();
+    let search = |count: usize, extra: &Value| {
+        let tuning = json!({"n_trials": count, "sampler": "tpe", "pruner": "median", "seed": 3,
+            "space": {"model.alpha": {"type": "float", "low": 0.001, "high": 100, "log": true},
+                "model.n_components": [1, 2, 3]}});
+        tuned(&models(), &tuning, &data, extra)
+    };
+    let known = |record: &Value| {
+        let trials = trials(record).iter();
+        let trials = trials.map(|one| json!([one["params"], one["status"], one["score"]]));
+        (trials.collect::<Vec<_>>(), summary(record).clone())
+    };
+    let whole = search(24, &json!({})).unwrap();
+    search(13, &file).unwrap();
+    let resumed = search(24, &file).unwrap();
+    assert_eq!(known(&resumed), known(&whole));
+    assert_eq!(oof(&resumed), oof(&whole));
+    // The finished trials have no fit in the second run, so no time.
+    let timed = trials(&resumed)
+        .iter()
+        .map(|one| one["elapsed_ns"].is_number());
+    assert_eq!(timed.filter(|timed| *timed).count(), 11);
+
+    let error = search(12, &file).unwrap_err();
+    assert!(error.contains("smaller than checkpoint"), "{error}");
+    let mut plain = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
+        "dsl": [{"model": {"class": RIDGE}}]}});
+    plain["search_checkpoint"] = file["search_checkpoint"].clone();
+    let error = run_pipeline(&plain, "spectra", &library(), "search-test").unwrap_err();
+    assert!(error.contains("this recipe has none"), "{error}");
+}
+
+#[test]
+fn a_conditional_parameter_is_in_the_trials_that_use_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let recipe = json!([
+        {"name": "scaler", "class": SCALE, "params": {"with_std": true}},
+        {"model": {"class": RIDGE, "params": {"scale_x": true}}},
+    ]);
+    let tuning = json!({"n_trials": 12, "sampler": "random", "space": {
+        "scaler.with_std": [true, false],
+        "model.alpha": {"type": "float", "low": 0.1, "high": 1.0, "when": {"scaler.with_std": false}},
+    }});
+    let data = data();
+    let record = tuned(&recipe, &tuning, &data, &json!({})).unwrap();
+    let mut seen = BTreeSet::new();
+    for trial in trials(&record) {
+        let params = &trial["params"];
+        let std = params["scaler.with_std"].as_bool().unwrap();
+        assert_eq!(params.get("model.alpha").is_none(), std);
+        seen.insert(std);
+        let mut fixed = recipe.clone();
+        fixed[0]["params"]["with_std"] = json!(std);
+        if let Some(alpha) = params.get("model.alpha") {
+            fixed[1]["model"]["params"]["alpha"] = alpha.clone();
+        }
+        let score = fold_mean(&run(fixed, &data).unwrap(), &data, rmse);
+        assert!((trial["score"].as_f64().unwrap() - score).abs() < 1e-12);
+    }
+    assert_eq!(seen.len(), 2);
 }
