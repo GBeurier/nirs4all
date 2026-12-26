@@ -275,7 +275,7 @@ pipeline:
             assert (is_valid, errors) == (True, [])
             (warning,) = warnings
             assert f"{keyword}[0][0]: 'StandardScalr' not in choices" in warning
-            assert "StandardScaler', None, 'sklearn.cross_decomposition._pls.PLSRegression']" in warning
+            assert "StandardScaler, null, sklearn.cross_decomposition._pls.PLSRegression." in warning
 
     def test_constraint_members_that_match_a_choice(self):
         """A class, its path and its default parameters are one operator, as in a run. Computed choices are not listed."""
