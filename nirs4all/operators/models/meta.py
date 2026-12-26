@@ -476,7 +476,7 @@ class MetaModel(BaseModelOperator):
             The steps before, the merge and the model.
         """
         config = self.stacking_config
-        closes = isinstance(before[-1], Mapping) and before[-1] if before else {}
+        closes = before[-1] if before and isinstance(before[-1], Mapping) else {}
         if "branch" in closes and config.branch_scope == BranchScope.CURRENT_ONLY:
             raise ValueError("this MetaModel follows a branch and reads only its own branch; write it at the end of each branch, or give branch_scope=BranchScope.ALL_BRANCHES")
         if config.test_aggregation != TestAggregation.MEAN:

@@ -25,6 +25,7 @@ def test_a_stack_reads_every_earlier_model():
     steps, merge, last = merge_of(MetaModel(LAST))
     assert (steps, merge, last) == (BASES, "predictions", {"name": "MetaModel_Lasso", "model": LAST})
     assert merge_of(MetaModel(LAST), step={"model": None, "name": "top"})[2]["name"] == "top"
+    assert merge_of(MetaModel(LAST), BASES[:2])[:2] == (BASES[:2], "predictions")
 
 
 @pytest.mark.parametrize("model, entry", [
