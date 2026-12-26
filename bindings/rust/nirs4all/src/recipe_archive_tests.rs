@@ -4,6 +4,8 @@ use super::*;
 use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_owner_native::*;
 
+type Rows = BTreeMap<String, Vec<f64>>;
+
 fn sealed(record: &Value) -> OwnedN4a {
     recipe_archive(record, N4aMemoryBudget::default()).unwrap()
 }
@@ -18,10 +20,7 @@ fn runtime<T>(call: impl FnOnce(NativeRuntime<'_>) -> T) -> T {
 }
 
 /// The values of the training rows by sample, and the warnings.
-fn replayed(
-    archive: &OwnedN4a,
-    data: &Value,
-) -> Result<(BTreeMap<String, Vec<f64>>, Vec<String>), String> {
+fn replayed(archive: &OwnedN4a, data: &Value) -> Result<(Rows, Vec<String>), String> {
     let bytes = serde_json::to_vec(data).unwrap();
     let prediction = runtime(|runtime| {
         let request = NativeActionRequest {
@@ -45,7 +44,7 @@ fn replayed(
 }
 
 /// The training rows as new rows of the model in the session of the run.
-fn by_the_record(record: &Value, data: &Value) -> BTreeMap<String, Vec<f64>> {
+fn by_the_record(record: &Value, data: &Value) -> Rows {
     let request = json!({"model": record, "sample_ids": data["dataset"]["sample_ids"],
         "x": data["dataset"]["sources"][0]["array"]["values"],
         "metadata": data["dataset"]["metadata"]});
@@ -58,7 +57,7 @@ fn by_the_record(record: &Value, data: &Value) -> BTreeMap<String, Vec<f64>> {
 
 /// The predictions of the refitted model for its training rows, as the run gives them. A
 /// stack and a residual model take there the out-of-fold predictions of their first models.
-fn in_the_run(record: &Value) -> BTreeMap<String, Vec<f64>> {
+fn in_the_run(record: &Value) -> Rows {
     let rows = record["results"]["predictions"].as_array().unwrap();
     let row = rows
         .iter()

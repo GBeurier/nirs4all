@@ -348,7 +348,8 @@ fn a_recipe_mixes_the_operators_of_two_languages() {
         }
         let error = later(&[&alpha], &record).unwrap_err();
         assert!(
-            error.contains("`beta:lib.Line` needs a `beta` host"),
+            error.contains("`beta:lib.Line` of toy-lib 1.4.0 at step `")
+                && error.contains("needs a `beta` host"),
             "{error}"
         );
     }

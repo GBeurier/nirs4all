@@ -35,7 +35,7 @@ impl StoredRecipe {
     }
 
     /// The recipe of the member `recipe.json`, which must be the one that the campaign signs.
-    pub(crate) fn as_written(self, member: Option<&[u8]>) -> ActionResult<Self> {
+    pub(crate) fn with_written(self, member: Option<&[u8]>) -> ActionResult<Self> {
         let Self::Dsl(signed) = self else {
             return Ok(self);
         };

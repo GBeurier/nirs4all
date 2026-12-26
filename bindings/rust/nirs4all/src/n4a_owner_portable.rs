@@ -649,7 +649,7 @@ pub(crate) fn read_stored_training<C: N4aMemberBytes>(
     let mut stored =
         stored_training_from_owner_context(&snapshot.graph, &snapshot.context, &opaque_links)?;
     let recipe = snapshot.members.get(RECIPE_MEMBER).map(Vec::as_slice);
-    stored.recipe = stored.recipe.as_written(recipe)?;
+    stored.recipe = stored.recipe.with_written(recipe)?;
     Ok(stored)
 }
 

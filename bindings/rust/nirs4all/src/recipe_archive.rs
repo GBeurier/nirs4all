@@ -92,7 +92,9 @@ pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Value> {
     let campaign = &package.template.campaign;
     let recipe = StoredRecipe::of(campaign)?;
     let recipe = match recipe {
-        StoredRecipe::Dsl(_) => recipe.as_written(Some(&container.member_bytes(RECIPE_MEMBER)?))?,
+        StoredRecipe::Dsl(_) => {
+            recipe.with_written(Some(&container.member_bytes(RECIPE_MEMBER)?))?
+        }
         StoredRecipe::Linear(_) => recipe,
     };
     let (_, source_id) = recipe.bindings(campaign)?;
