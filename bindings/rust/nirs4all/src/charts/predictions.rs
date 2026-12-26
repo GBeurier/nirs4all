@@ -6,6 +6,7 @@ use dag_ml_results::{NativePredictionRow as Row, NativeResultsView};
 use serde_json::Value;
 
 use super::*;
+use crate::results_read::node;
 
 /// The stored rows of a run, with the reports of DAG-ML when the rows hold no score.
 pub(super) struct Results {
@@ -104,6 +105,12 @@ pub(super) fn larger_is_better(metric: &str) -> Result<bool> {
         .ok_or_else(|| format!("metric `{metric}` gives no order"))
 }
 
+/// Dataset, variant, name and node of the model of a row.
+fn identity(row: &Row) -> [&str; 4] {
+    let node = node(row).unwrap_or_default();
+    [&row.dataset, &row.variant_id, &row.model_name, node]
+}
+
 fn is_class(row: &Row) -> bool {
     row.task_type.contains("class")
 }
@@ -127,11 +134,15 @@ impl Results {
     pub(super) fn metric(&self, options: &ChartOptions) -> String {
         let class = self.view.predictions.iter().all(is_class);
         let default = if class { "balanced_accuracy" } else { "rmse" };
-        let selection = self.view.score_set["selection_metric"].as_str();
+        let selection = [
+            &self.view.score_set["selection_metric"],
+            &self.view.manifest["run"]["metric"],
+        ];
+        let mut selection = selection.into_iter().filter_map(Value::as_str);
         options
             .metric
             .as_deref()
-            .or(selection)
+            .or(selection.find(|metric| !metric.is_empty()))
             .unwrap_or(default)
             .to_lowercase()
     }
@@ -210,7 +221,7 @@ impl Results {
         }
     }
 
-    /// The best rows by the rank partition, one for each model. They come from the first
+    /// The best rows by the rank partition, one for each variant of each model. They come from the first
     /// partition and scope that has some, among those of the options or of the chart.
     fn best(
         &self,
@@ -254,15 +265,7 @@ impl Results {
             }
             found.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut seen = BTreeSet::new();
-            // The variants of one run share the name of their model.
-            let variant = |row: &Row| {
-                if self.reports.is_empty() {
-                    "".into()
-                } else {
-                    row.variant_id.clone()
-                }
-            };
-            found.retain(|(_, row)| seen.insert((&row.dataset, &row.model_name, variant(row))));
+            found.retain(|(_, row)| seen.insert(identity(row)));
             if !found.is_empty() {
                 return Ok(found.into_iter().take(k).map(|(_, row)| row).collect());
             }
@@ -275,10 +278,18 @@ impl Results {
         ))
     }
 
-    fn title(&self, row: &Row, partitions: &[&str], metric: &str) -> String {
+    /// The name of the model and its scores. Models of the same name among those `shown` add
+    /// their configuration, or their node when they share it, as the branches of a pipeline do.
+    fn title(&self, row: &Row, shown: &[&Row], partitions: &[&str], metric: &str) -> String {
         let [model, config] = self.name(&row.variant_id, &row.model_name, &row.config_name);
         let mut title = if self.reports.is_empty() {
-            model
+            let same = shown.iter().filter(|other| other.model_name == model);
+            let configs: Vec<_> = same.map(|other| &other.config_name).collect();
+            match configs.iter().filter(|other| ***other == config).count() {
+                _ if configs.len() == 1 => model,
+                1 => format!("{model} [{config}]"),
+                _ => format!("{model} [{}]", node(row).unwrap_or(&config)),
+            }
         } else {
             config
         };
@@ -299,17 +310,9 @@ impl Results {
         let best = self.best(o, &[o.rank()], &["cv", "average", "refit"], false, k)?;
         let mut panels = Vec::new();
         for row in &best {
-            let run = |row: &'_ Row| {
-                let fold = place_of(row).1.to_owned();
-                [
-                    &row.dataset,
-                    &row.model_name,
-                    &row.config_name,
-                    &row.variant_id,
-                    &fold,
-                ]
-                .map(String::clone)
-            };
+            fn run(row: &Row) -> ([&str; 4], &str) {
+                (identity(row), place_of(row).1)
+            }
             let (mut observed, mut residuals, mut all) = (Vec::new(), Vec::new(), Vec::new());
             for partition in ["train", "val", "test"] {
                 let same = |other: &&Row| place_of(other).0 == partition && run(other) == run(row);
@@ -349,7 +352,7 @@ impl Results {
                     vec!["ideal".into()],
                 ));
                 panels.push(Panel {
-                    title: self.title(row, &["train", "val", "test"], &metric),
+                    title: self.title(row, &best, &["train", "val", "test"], &metric),
                     x: axis("True values", None),
                     y: axis(label, None),
                     color_scale: None,
@@ -434,7 +437,7 @@ impl Results {
                 .map(|row| row.iter().map(i32::to_string).collect())
                 .collect();
             panels.push(Panel {
-                title: self.title(row, &[place_of(row).0], &self.metric(o)),
+                title: self.title(row, &best, &[place_of(row).0], &self.metric(o)),
                 x: axis("Predicted label", Some(names.clone())),
                 y: Axis {
                     reversed: true,

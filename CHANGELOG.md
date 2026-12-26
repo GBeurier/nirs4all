@@ -5,8 +5,10 @@
 - Core describes and draws charts: `observed_predicted`, `residuals`, `top_models`,
   `confusion_matrix`, `score_heatmap`, `score_distribution`, `spectra`, `folds` and `targets`.
   A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can
-  draw it with its own library. By default Core draws it as SVG with kuva. Use the command
-  `chart`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in Python.
+  draw it with its own library. By default Core draws it as SVG or PNG with kuva. Use the
+  command `chart --format svg`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in
+  Python. The variants of a sweep and the branches of a pipeline that share the name of their
+  model are shown one by one. A heatmap can have the steps before the model as its axis.
 - A recipe run returns `results`, in the results format of DAG-ML: one row for each
   variant, model, fold and partition (`train`, `val`, `test`), the averages over folds and
   the refitted model, with samples, targets, predictions, class probabilities and the

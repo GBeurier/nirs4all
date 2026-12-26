@@ -1064,8 +1064,8 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             format.transpose()?.unwrap_or("description"),
         )?;
         return match values.get("output") {
-            Some(path) => write_new(Path::new(path), chart.as_bytes()),
-            None => Ok(std::io::stdout().write_all(chart.as_bytes())?),
+            Some(path) => write_new(Path::new(path), &chart),
+            None => Ok(std::io::stdout().write_all(&chart)?),
         };
     }
     if command == "experiment-open" {

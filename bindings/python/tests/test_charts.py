@@ -39,6 +39,8 @@ def test_chart_gives_the_description_and_the_drawing_of_core():
     svg = draw_chart(spectra)
     assert ElementTree.fromstring(svg).tag == "{http://www.w3.org/2000/svg}svg"
     assert draw_chart(spectra) == svg
+    png = draw_chart(spectra, "png")
+    assert png.startswith(b"\x89PNG") and int.from_bytes(png[16:20], "big") == 2 * 820
 
 
 def test_a_refusal_keeps_the_reason_of_core():

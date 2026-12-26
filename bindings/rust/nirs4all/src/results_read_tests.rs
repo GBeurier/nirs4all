@@ -173,7 +173,12 @@ fn the_report_names_its_scores_for_two_audiences() {
     for (naming, metric, cv, test) in [
         (Naming::Nirs, "rmse", "RMSECV", "RMSEP"),
         (Naming::Nirs, "r2", "CV_R2", "Test_R2"),
-        (Naming::Nirs, "balanced_accuracy", "CV_BalAcc", "Test_BalAcc"),
+        (
+            Naming::Nirs,
+            "balanced_accuracy",
+            "CV_BalAcc",
+            "Test_BalAcc",
+        ),
         (Naming::Nirs, "log_loss", "CV_LogLoss", "Test_LogLoss"),
         (Naming::Ml, "rmse", "CV_Score", "Test_Score"),
         (Naming::Ml, "balanced_accuracy", "CV_Score", "Test_Score"),

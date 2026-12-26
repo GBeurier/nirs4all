@@ -5,6 +5,7 @@ use super::data::natural;
 use super::numbers::{bins, mean, quantiles};
 use super::predictions::{in_scope, larger_is_better, place_of, Results};
 use super::*;
+use crate::results_read::model;
 
 /// One stored score with the names that a heatmap can use as its axes.
 struct Score {
@@ -17,7 +18,11 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
     let (metric, rank) = (results.metric(o), o.rank());
     let rows = &results.view.predictions;
     let mut all = Vec::new();
-    let mut add = |names: [&str; 6], context: bool, value: Option<f64>, ranked: bool| {
+    let mut add = |names: [&str; 6],
+                   steps: Option<String>,
+                   context: bool,
+                   value: Option<f64>,
+                   ranked: bool| {
         let [dataset, variant, producer, config, fold, partition] = names;
         let [model, config] = results.name(variant, producer, config);
         // A refit model has no validation rows, so it needs no rank score.
@@ -32,7 +37,8 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
                 partition,
             ];
             let keys = ["dataset", "variant", "model", "config", "fold", "partition"];
-            let names = keys.into_iter().zip(names.map(str::to_owned)).collect();
+            let names = keys.into_iter().zip(names.map(str::to_owned));
+            let names = names.chain(steps.map(|steps| ("steps", steps))).collect();
             all.push((Score { names, value }, context));
         }
     };
@@ -47,8 +53,17 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
             fold,
             partition,
         ];
+        let steps = model(&results.view, row)["steps"].as_array();
+        let steps = steps.map(|steps| {
+            let names = steps.iter().filter_map(|step| step["name"].as_str());
+            match names.collect::<Vec<_>>().join(" > ") {
+                none if none.is_empty() => "none".into(),
+                steps => steps,
+            }
+        });
         add(
             names,
+            steps,
             !row.refit_context.is_empty(),
             score(partition),
             score(rank).is_some(),
@@ -58,7 +73,7 @@ fn scores(results: &Results, o: &ChartOptions, axes: [&str; 2]) -> Result<(Vec<S
     for ([variant, producer, fold, partition], metrics) in &results.reports {
         if partition != "train_pool" {
             let names = [dataset, variant, producer, variant, fold, partition];
-            add(names, false, metrics[&metric].as_f64(), true);
+            add(names, None, false, metrics[&metric].as_f64(), true);
         }
     }
     let partitions = match o.partition.as_deref() {
@@ -114,7 +129,7 @@ pub(super) fn heatmap(results: &Results, o: &ChartOptions) -> Result<Chart> {
             score
                 .names
                 .get(key)
-                .ok_or(format!("unknown heatmap axis `{key}`"))
+                .ok_or(format!("this result has no heatmap axis `{key}`"))
         };
         cells
             .entry([name(axes[0])?, name(axes[1])?])

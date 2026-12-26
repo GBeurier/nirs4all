@@ -15,8 +15,7 @@ pub fn draw_svg(chart: &Chart) -> Result<String> {
     Ok(SvgBackend::new().render_scene(&scene(chart)?))
 }
 
-/// Draw a description as PNG.
-#[cfg(feature = "chart-png")]
+/// Draw a description as PNG, two pixels for each unit of the SVG.
 pub fn draw_png(chart: &Chart) -> Result<Vec<u8>> {
     let png = kuva::PngBackend::new().with_scale(2.0);
     png.render_scene(&scene(chart)?)

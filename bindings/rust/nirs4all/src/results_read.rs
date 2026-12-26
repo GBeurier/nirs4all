@@ -161,14 +161,15 @@ pub fn read_results(results: &Value, request: &Value) -> Result<Vec<Value>, Stri
     }
 }
 
-fn node(row: &NativePredictionRow) -> Option<&str> {
+/// The node of the model that gave the row.
+pub(crate) fn node(row: &NativePredictionRow) -> Option<&str> {
     let links = row.score_links.as_ref()?;
     let link = [&links.val, &links.train, &links.test];
     let link = link.into_iter().flatten().next()?;
     Some(link.report.producer_node.as_str())
 }
 
-fn model<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) -> &'a Value {
+pub(crate) fn model<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) -> &'a Value {
     &view.manifest["run"]["models"][node(row).unwrap_or_default()]
 }
 

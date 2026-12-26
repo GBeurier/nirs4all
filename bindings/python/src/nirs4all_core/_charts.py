@@ -29,8 +29,8 @@ def chart(name: str, result: Any = None, dataset: Any = None, *,
     return json.loads(chart_json(json.dumps(request), "description", library and str(library)))
 
 
-def draw_chart(description: Mapping[str, Any]) -> str:
-    """Draw a description as SVG text."""
+def draw_chart(description: Mapping[str, Any], format: str = "svg") -> bytes:
+    """Draw a description as the content of an ``svg`` or ``png`` file."""
     from ._native import chart_json
 
-    return chart_json(json.dumps(description), "svg")
+    return chart_json(json.dumps(description), format)

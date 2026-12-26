@@ -152,6 +152,56 @@ fn models_are_ranked_by_validation_and_residuals_are_predicted_minus_true() {
     assert!(refusal(request).contains("gives no order"));
 }
 
+/// Models of the same name: two variants of a sweep, then two branches of one variant.
+#[test]
+fn every_variant_and_branch_of_a_model_name_is_shown() {
+    let truth: &[f64] = &[1.0, 2.0];
+    let model = |variant: &str, node: &str, predicted: &[f64], score: f64| {
+        let mut row = row(
+            "pls",
+            "val",
+            "avg",
+            [None, Some(score), None],
+            [truth, predicted],
+        );
+        let report = json!({"producer_node": node, "producer_port": null, "variant_id": variant,
+            "partition": "validation", "fold_id": "avg", "level": "sample"});
+        row["variant_id"] = json!(variant);
+        row["config_name"] = json!(variant);
+        row["score_links"] = json!({"val": {"report": report, "purpose": "model_selection"}});
+        row["metric"] = json!("mae");
+        row
+    };
+    let titles = |rows: Vec<Value>| {
+        let mut result = experiment(rows);
+        result["manifest"] = json!({"score_links": "dag-ml.score-links.v1", "run": {"metric": "mae",
+            "models": {"a": {"name": "pls", "steps": [{"name": "SNV"}, {"name": "Detrend"}]},
+                       "b": {"name": "pls", "steps": []}}}});
+        let options = json!({"x": "steps", "y": "variant"});
+        let map = chart(json!({"chart": "score_heatmap", "result": result, "options": options}));
+        let top = chart(json!({"chart": "top_models", "result": result}));
+        let titles = top.panels.iter().step_by(2).map(|panel| &panel.title);
+        (
+            titles.cloned().collect::<Vec<_>>(),
+            map.panels[0].x.categories.clone().unwrap(),
+        )
+    };
+    let sweep = titles(vec![
+        model("v1", "a", &[1.5, 2.5], 0.5),
+        model("v2", "a", &[1.25, 2.25], 0.25),
+    ]);
+    let expected = ["pls [v2] | mae 0.2500 [val]", "pls [v1] | mae 0.5000 [val]"];
+    assert_eq!(sweep.0, expected);
+    assert_eq!(sweep.1, ["SNV > Detrend"]);
+    let branches = titles(vec![
+        model("v1", "a", &[1.5, 2.5], 0.5),
+        model("v1", "b", &[1.25, 2.25], 0.25),
+    ]);
+    let expected = ["pls [b] | mae 0.2500 [val]", "pls [a] | mae 0.5000 [val]"];
+    assert_eq!(branches.0, expected);
+    assert_eq!(branches.1, ["none", "SNV > Detrend"]);
+}
+
 #[test]
 fn confusion_matrix_counts_true_rows_and_predicted_columns() {
     let mut class = row(
@@ -420,8 +470,10 @@ fn a_description_draws_the_same_svg_after_its_json() {
     assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
     assert!(svg.contains("a &lt; b &amp; c") && svg.contains("Wavenumber (cm-1)"));
     let json = serde_json::to_string(&drawn).unwrap();
-    assert_eq!(chart_json(&json, "svg").unwrap(), svg);
-    assert_eq!(chart_json(&json, "description").unwrap(), json);
+    assert_eq!(chart_json(&json, "svg").unwrap(), svg.as_bytes());
+    assert_eq!(chart_json(&json, "description").unwrap(), json.as_bytes());
+    let png = chart_json(&json, "png").unwrap();
+    assert_eq!(png[..8], *b"\x89PNG\r\n\x1a\n");
     assert!(chart_json(&json, "pdf").is_err());
     assert!(refusal(json!({"chart": "pie"})).contains("unknown chart"));
 }
