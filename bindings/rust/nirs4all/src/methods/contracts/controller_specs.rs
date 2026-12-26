@@ -213,6 +213,15 @@ impl N4mManifestMethod {
             && self.capabilities.contains("inverse_transform")
     }
 
+    /// Whether it gives a target with each row that it makes, as a mix of two rows. A
+    /// transformer can learn from the target, and never gives one. The operator of a host
+    /// changes the features only.
+    pub fn makes_targets(&self) -> bool {
+        self.kind.as_deref() == Some("procedure")
+            && self.roles.contains(&N4mRole::Augmenter)
+            && self.uses("y")
+    }
+
     /// Whether an augmentation can make copies of rows with it: an augmenter, or a transformer
     /// that learns from the spectra alone.
     pub fn augments(&self) -> bool {
