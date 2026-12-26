@@ -83,6 +83,30 @@ def test_a_recipe_gives_the_numbers_of_scikit_learn(steps, model):
     assert before == [repr(step) for step in steps]
 
 
+@pytest.mark.parametrize("steps", [
+    [{"class": "n4m:preprocessing.scatter.snv"}, {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2}}}],
+    [StandardScaler(), Ridge(alpha=0.25)],
+])
+def test_a_matrix_of_numpy_predicts_as_its_rows_in_json(steps, monkeypatch):
+    monkeypatch.delenv("NIRS4ALL_CORE_CLI", raising=False)
+    model = run_pipeline(RECORD, steps, host=SklearnHost())
+    expected = model.predict(X.tolist())["outputs"]
+    # Another layout, a view with steps and other numbers are read as rows of float64.
+    wide = np.repeat(X, 2, axis=0)
+    for matrix in (X, np.asfortranarray(X), wide[::2]):
+        assert model.predict(matrix)["outputs"] == expected
+    whole = np.round(X * 100).astype("int32")
+    assert model.predict(whole)["outputs"] == model.predict(whole.astype(float).tolist())["outputs"]
+    hole = X.copy()
+    hole[3, 1] = np.nan
+    with pytest.raises((ValueError, RuntimeError), match="finite"):
+        model.predict(hole)
+    with pytest.raises((ValueError, RuntimeError)):
+        model.predict(X[:, :1])
+    with pytest.raises((ValueError, RuntimeError), match="sample ids"):
+        model.predict(X, sample_ids=["one"])
+
+
 def test_each_generated_value_is_a_model():
     recipe = [{"_range_": [1, 3, 1], "param": "n_components", "model": PLSRegression}]
     result = run_pipeline(RECORD, recipe, host=SklearnHost())

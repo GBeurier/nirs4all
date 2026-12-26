@@ -7,6 +7,7 @@ import os
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -94,9 +95,15 @@ class NativePipeline:
         """Predict new rows. `metadata` gives the text columns that a branch by metadata reads.
 
         `dataset` gives the rows with their sources, names and metadata. A model that reads
-        several sources needs it.
+        several sources needs it. A matrix of NumPy crosses to the native library as it is.
         """
         record = self._rows(x, dataset, sample_ids, metadata)
+        if hasattr(x, "__array_interface__") and x.ndim == 2 and self._in_process(cli):
+            record["x"] = {"matrix": 0}
+            matrix = x if x.dtype == "float64" else x.astype("float64")
+            return self._ask("predict", record, methods_library_path, cli, [matrix])
+        if hasattr(x, "tolist"):
+            record["x"] = x.tolist()
         return self._ask("predict", record, methods_library_path, cli)
 
     def explain(
@@ -120,7 +127,8 @@ class NativePipeline:
         ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``seed``, ``output`` and
         ``feature_names``.
         """
-        record = self._rows(x, dataset, sample_ids, metadata) | {"options": options}
+        rows = x.tolist() if hasattr(x, "tolist") else x
+        record = self._rows(rows, dataset, sample_ids, metadata) | {"options": options}
         return self._ask("explain", record, methods_library_path, cli)
 
     def _rows(self, x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:
@@ -130,27 +138,38 @@ class NativePipeline:
             if sample_ids is not None or metadata is not None:
                 raise ValueError("dataset holds the sample names and the metadata")
             return {"model": self._record, "dataset": _record(dataset)}
-        rows = x.tolist() if hasattr(x, "tolist") else x
         ids = (
             list(sample_ids)
             if sample_ids is not None
-            else [f"predict:{i}" for i in range(len(rows))]
+            else [f"predict:{i}" for i in range(len(x))]
         )
-        record = {"model": self._record, "x": rows, "sample_ids": ids}
+        record = {"model": self._record, "x": x, "sample_ids": ids}
         if metadata is not None:
             record["metadata"] = {name: list(metadata[name]) for name in metadata}
         return record
 
+    def _in_process(self, cli: str | Path | None) -> bool:
+        """Whether the native library of this package answers, and not a command line."""
+        if cli or self._cli or os.environ.get("NIRS4ALL_CORE_CLI"):
+            return bool(self._hosts)
+        return find_spec("._native", __package__) is not None
+
     def _ask(
-        self, what: str, record: dict[str, Any], library: str | Path | None, cli: str | Path | None
+        self,
+        what: str,
+        record: dict[str, Any],
+        library: str | Path | None,
+        cli: str | Path | None,
+        matrices: Sequence[Any] = (),
     ) -> dict[str, Any]:
-        """The answer of Core, in this process when the model has operators of a host."""
+        """The answer of Core, in this process for the operators of a host and for `matrices`."""
         library, run_id = _library(library or self._methods_library_path), f"run:{what}:{uuid4().hex}"
-        if self._hosts:
+        if self._hosts or matrices:
             from . import _native
 
             ask = getattr(_native, f"{what}_pipeline_json")
-            return _warned(json.loads(ask(json.dumps(record), library, run_id, self._hosts)))
+            beside = [list(matrices)] if matrices else []
+            return _warned(json.loads(ask(json.dumps(record), library, run_id, self._hosts, *beside)))
         return _warned(
             _invoke(cli or self._cli, f"pipeline-{what}", record, methods_library=library, run_id=run_id)
         )
