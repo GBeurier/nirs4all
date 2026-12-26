@@ -19,7 +19,7 @@ pub(crate) struct Aggregate {
 }
 
 /// The sample of a row that names none: nothing says that two such rows are one sample.
-fn alone(id: &str, by: &str) -> String {
+pub(crate) fn alone(id: &str, by: &str) -> String {
     format!("{id} without {by}")
 }
 
