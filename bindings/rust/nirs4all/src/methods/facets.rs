@@ -185,7 +185,7 @@ mod facet_methods {
         } else if let Some(package) = root.refit_package() {
             Some(&package.outcome.effective_plan)
         } else if root.initial_refit_package().is_some() {
-            // Registered for the graph below: a missing controller is an error there.
+            // Checked below, once the controllers of the graph are registered.
             None
         } else {
             return Err(unsupported_payload("native PREDICT root"));
@@ -254,6 +254,10 @@ mod facet_methods {
                     Default::default(),
                     graph.then_some(&plan.graph_plan.graph),
                 )?;
+                let used = plan.node_plans.values().map(|node| &node.controller_id);
+                if let Some(missing) = used.into_iter().find(|id| controllers.get(id).is_none()) {
+                    return Err(unsupported_payload(format!("native controller {missing}")));
+                }
                 let states = package.artifacts.iter().map(|artifact| &artifact.record);
                 let warnings = crate::methods::host::admit_host_states(states)?;
                 let store = dag_ml_core::runtime::InMemoryArtifactStore::new();
