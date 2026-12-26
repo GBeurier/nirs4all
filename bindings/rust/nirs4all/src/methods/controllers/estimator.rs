@@ -33,6 +33,8 @@ mod apply_steps;
 mod balance;
 #[path = "failed_rows.rs"]
 mod failed_rows;
+#[path = "failed_samples.rs"]
+mod failed_samples;
 #[path = "group_split.rs"]
 mod group_split;
 #[path = "hosted.rs"]
@@ -66,6 +68,7 @@ use crate::methods::{FitDeclarations, MethodsDatasetOperands};
 pub(crate) use affine::not_affine;
 pub(crate) use apply_steps::apply_steps;
 pub(crate) use balance::bin_points;
+use failed_samples::rows_error;
 use group_split::GroupRows;
 use hosted::{fit_place, Fitted, HostNode};
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
@@ -74,7 +77,7 @@ use missing_values::refuse_missing;
 use nearest_class::NearestClass;
 pub(crate) use nearest_class::NEAREST_CLASS;
 use projection::Layout;
-pub(crate) use projection::NativeInputs;
+pub(crate) use projection::{reads_positions, NativeInputs};
 use row_branch::{RowBranch, RowLabels, RowUse};
 use run_notes::{FewerFits, RunNote};
 pub(crate) use shown_rows::{ModelWidth, ShownSteps};
@@ -1139,7 +1142,8 @@ impl NodeMethod {
         }
         let mut estimator = self.estimator(context)?;
         layout.invoke(&self.info, &self.declared, data, scope, None, |inputs| {
-            let step = |error| operator_error(&format!("`{}` fit", self.info.method_id), error);
+            let operation = format!("`{}` fit", self.info.method_id);
+            let step = |error| rows_error(&operation, error, &data.sample_ids);
             operator_clock(|| estimator.fit(context, inputs)).map_err(step)
         })?;
         Ok(Fitted::Native(estimator))
@@ -2104,7 +2108,7 @@ impl MethodsEstimatorController {
                     )
                 })
                 .map(owned)
-                .map_err(|error| operator_error("transform", error))?
+                .map_err(|error| rows_error("transform", error, &dataset.sample_ids))?
             } else {
                 estimator.transform(&context, &dataset.x, &dataset.sample_ids)?
             };

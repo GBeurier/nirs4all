@@ -1,7 +1,7 @@
 //! The sources of a DSL pipeline. IO joins them by sample into one matrix; DAG-ML lets each
 //! step read its source alone, and the model file keeps the schema of each one.
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use dag_ml_core::{GraphSpec, NumericMatrix, PortKind, DSL_SOURCES_METADATA_KEY};
@@ -162,6 +162,51 @@ fn axis(source: &Value) -> Option<Arc<(String, Vec<f64>)>> {
     let coordinates = source["axis_coordinates"][axis].as_array()?;
     let coordinates = coordinates.iter().map(Value::as_f64);
     Some(Arc::new((unit.into(), coordinates.collect::<Option<_>>()?)))
+}
+
+/// The steps that read positions in the names of the columns, whose unit nobody gave.
+pub(super) fn positions_without_unit<'a>(
+    graph: &GraphSpec,
+    method: impl Fn(&str) -> Option<&'a N4mManifestMethod>,
+    sources: &Value,
+) -> BTreeSet<String> {
+    let mut notices = BTreeSet::new();
+    for node in &graph.nodes {
+        let id = node.params.get(dag_ml_core::ESTIMATOR_METHOD_PARAM);
+        let Some(id) = id.and_then(Value::as_str) else {
+            continue;
+        };
+        let unit = node.params.get("axis_unit");
+        if !method(id).is_some_and(|method| crate::methods::reads_positions(method, unit)) {
+            continue;
+        }
+        // A view has the name of its source before `/`.
+        let read = node.metadata.get(DSL_SOURCES_METADATA_KEY);
+        let read = read.and_then(Value::as_array);
+        for source in sources.as_array().into_iter().flatten() {
+            let name = source["name"].as_str().unwrap_or_default();
+            let of_source = |view: &Value| {
+                let view = view.as_str().unwrap_or_default();
+                view == name || view.starts_with(&format!("{name}/"))
+            };
+            if read.is_some_and(|views| !views.iter().any(of_source)) || axis(source).is_some() {
+                continue;
+            }
+            let names = source["feature_names"].as_array().into_iter().flatten();
+            let names = names.filter_map(Value::as_str).map(str::to_owned);
+            let names = names.collect::<Vec<_>>();
+            if bands::band_positions(&names).is_none() {
+                continue;
+            }
+            let step = id.rsplit(['.', ':']).next().unwrap_or(id);
+            notices.insert(format!(
+                "the source `{name}` has no unit for its axis: `{step}` reads the positions `{}` to `{}` in the names of the columns, and its parameters are in the same unit. Give the unit, in `header_unit` or in `axis_units` of a record, to have it checked and converted",
+                names[0],
+                names[names.len() - 1]
+            ));
+        }
+    }
+    notices
 }
 
 /// What the columns of new rows are, for an explanation. Empty when only numbers were given.

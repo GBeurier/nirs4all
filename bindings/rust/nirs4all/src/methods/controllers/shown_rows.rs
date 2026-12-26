@@ -55,7 +55,7 @@ pub(crate) struct StepRows {
 impl StepRows {
     fn of(layout: &Layout, fit: &NumericView, test: Option<&NumericView>) -> Self {
         let mut sources = layout.sources.clone();
-        let axis = layout.source_axis();
+        let axis = layout.source_axis().filter(|axis| !axis.0.is_empty());
         match sources.as_mut_slice() {
             [] => sources.push(crate::methods::SourceColumns {
                 name: String::new(),

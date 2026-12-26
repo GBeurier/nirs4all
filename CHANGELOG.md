@@ -2,6 +2,17 @@
 
 ## [0.11.0] - Unreleased
 
+- `Resampler` and `SpliceCorrection` run on spectra whose axis has no declared unit: they read the
+  positions in the names of the columns, and a notice says that their parameters are in the same
+  unit. A method that needs a physical unit, such as `ToATR`, is refused as before.
+- `preprocessings` of a row shows what is parallel: `detrend>[passthrough | snv | msc]>scale` for
+  the views of `feature_augmentation`, and the same for the sides of a branch. A step that is
+  copied for each view comes once, and a step on the target reads `y:scale`.
+- An error of Methods on a row names its sample: `row 592 (sample lot3-12)`. For MSC and EMSC it
+  also says what makes a flat spectrum, and what to change.
+- A search can choose the steps of a scikit-learn `Pipeline`, and the parameters of the chosen
+  ones with `when`: `est` as `PLSRegression()` or `Ridge()`, and `est__alpha` for `Ridge` only. A
+  parameter whose condition is not met keeps the default of its operator.
 - A run of one pipeline with one holdout fold, whose final model learns from the training rows of the
   fold, fits its model once: the model of the fold is the final model. This holds when both fits read
   the same rows, parameters and seed, and `run.final_model_of_fold` of the manifest names the fold and

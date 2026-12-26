@@ -467,10 +467,7 @@ fn shown(
     fields.remove("score_links");
     fields.insert("model_id".into(), json!(node(row)));
     let made = model(view, row);
-    let steps = made["steps"].as_array().into_iter().flatten();
-    let steps = steps.filter_map(|step| step["name"].as_str());
-    let steps = steps.collect::<Vec<_>>().join(">");
-    fields.insert("preprocessings".into(), json!(steps));
+    fields.insert("preprocessings".into(), made["preprocessings"].clone());
     fields.insert("steps".into(), made["steps"].clone());
     fields.insert("params".into(), made["params"].clone());
     fields.insert("branch_name".into(), made["branch"].clone());

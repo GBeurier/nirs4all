@@ -212,3 +212,79 @@ fn a_generated_fold_has_the_same_name_from_every_splitter() {
         assert_eq!(shown_name(name), shown);
     }
 }
+
+/// Parallel steps stand in brackets, and a step that is copied for each view comes once.
+#[test]
+fn the_steps_of_a_row_show_what_is_parallel() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let snv = json!({"class": "n4m:preprocessing.scatter.snv"});
+    let msc = json!({"class": "n4m:preprocessing.scatter.msc"});
+    let detrend = json!({"class": "n4m:preprocessing.baselines.detrend"});
+    let scale = json!({"class": SCALE});
+    let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
+    let views =
+        |views: Value, action: &str| json!({"feature_augmentation": views, "action": action});
+    let sides = |one: Value, other: Value| json!({"branch": {"a": one, "b": other}});
+    let joined = json!({"merge": "features"});
+    for (dsl, expected) in [
+        (json!([snv, scale, ridge]), "snv>standard_scale"),
+        (json!([ridge]), ""),
+        (
+            json!([{"y_processing": scale}, snv, ridge]),
+            "y:standard_scale>snv",
+        ),
+        (
+            json!([detrend, views(json!([snv, msc]), "add"), scale, ridge]),
+            "detrend>[passthrough | snv | msc]>standard_scale",
+        ),
+        (
+            json!([views(json!([snv, [msc, detrend]]), "replace"), scale, ridge]),
+            "[passthrough | [snv | msc>detrend]>standard_scale]",
+        ),
+        (
+            json!([{"concat_transform": [snv, [msc, detrend]]}, scale, ridge]),
+            "[snv | msc>detrend]>standard_scale",
+        ),
+        (
+            json!([
+                detrend,
+                sides(
+                    json!([snv, scale]),
+                    json!([msc, views(json!([snv]), "add"), scale])
+                ),
+                joined,
+                scale,
+                ridge
+            ]),
+            "detrend>[snv>standard_scale | msc>[passthrough | snv]>standard_scale]>standard_scale",
+        ),
+        // Two steps that the recipe writes stay two.
+        (
+            json!([
+                sides(json!([snv, scale]), json!([msc, scale])),
+                joined,
+                ridge
+            ]),
+            "[snv>standard_scale | msc>standard_scale]",
+        ),
+        (
+            json!([sides(json!([snv, ridge]), json!([msc, ridge])), {"merge": "predictions"}, ridge]),
+            "[snv>ridge | msc>ridge]",
+        ),
+        (
+            json!([sides(json!([snv, ridge]), json!([msc, ridge])), {"merge": "predictions", "include_original": true}, ridge]),
+            "[snv>ridge | msc>ridge | passthrough]",
+        ),
+    ] {
+        let record = run(dsl.clone(), &data());
+        let query = json!({"name": "query"});
+        let rows = crate::results_read::read_results(&record["results"], &query).unwrap();
+        let found = rows
+            .iter()
+            .map(|row| row["preprocessings"].as_str().unwrap());
+        let found = found.collect::<BTreeSet<_>>();
+        assert!(found.contains(expected), "{dsl}: {found:?}");
+    }
+}

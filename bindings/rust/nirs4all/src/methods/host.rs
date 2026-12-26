@@ -495,6 +495,12 @@ pub(crate) fn host_method(
     }))
 }
 
+/// The place of a searched parameter that the recipe does not write, whose default Core does
+/// not know. A trial replaces it, or leaves it when the condition of the parameter is not met.
+pub(crate) fn not_given() -> Value {
+    json!({"not_given": true})
+}
+
 /// The parameters of a step that its operator reads.
 pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
     use crate::methods::{
@@ -513,6 +519,7 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
     ] {
         params.remove(reserved);
     }
+    params.retain(|_, value| *value != not_given());
     params
 }
 
