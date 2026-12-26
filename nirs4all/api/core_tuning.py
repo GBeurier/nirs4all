@@ -68,14 +68,14 @@ class Tuning:
         names = [part["sample_ids"] or [f"{name}:{row}" for row in range(count)] for name, part, count in zip(given, parts, counts, strict=True)]
         targets = [np.asarray(part["y"]).reshape(len(part["y"]), -1) for part in parts]
         bands = [] if first is None else source_bands(first)  # The trained model checks the bands of new rows.
-        tables = [pd.DataFrame(part["metadata"], index=range(count)) for part, count in zip(parts, counts, strict=True)]
+        tables = [pd.DataFrame(part["metadata"], index=range(count), dtype=object) for part, count in zip(parts, counts, strict=True)]
         record = io_dataset(
             {"spectra": np.concatenate([np.asarray(part["X"], dtype=float) for part in parts])},
             sample_ids=[name for part in names for name in part], name="dataset",
             partitions=np.repeat(["test" if name == "test" else "train" for name in given], counts).tolist(),
             groups=None if any(part["groups"] is None for part in parts) else [str(group) for part in parts for group in part["groups"]],
             **target_values(np.concatenate(targets), None),  # The models decide the task.
-            metadata=_metadata(tables, counts, np.arange(sum(counts))) or None, representations={"spectra": "tabular_numeric"}, **bands_of(bands if len(bands) == 1 else []),
+            metadata=_metadata(pd.concat(tables, ignore_index=True)) or None, representations={"spectra": "tabular_numeric"}, **bands_of(bands if len(bands) == 1 else []),
         )
         if "score" in given:
             self.options["score_sample_ids"] = names[list(given).index("score")]
@@ -149,13 +149,13 @@ def _rows(part: str, data: Any, first: Any) -> dict[str, Any]:
         blocks = dataset.x(selector, layout="2d", concat_source=False)
         blocks = blocks if isinstance(blocks, list) else [blocks]
         if first is not None and dataset is not first:
-            columns = training_columns(source_bands(dataset, new_rows=True), source_bands(first))
+            columns = training_columns(source_bands(dataset), source_bands(first))
             blocks = [block[:, kept] for block, kept in zip(blocks, columns, strict=True)]
         columns = data.get("metadata_columns") or []
         data = {
             "X": np.concatenate(blocks, axis=1), "y": dataset.y({**selector, "y": "raw" if dataset.is_classification else "numeric"}),
             **{name: dataset.metadata_column(data[column], selector) for name, column in (("sample_ids", "sample_id_column"), ("groups", "group_column")) if data.get(column)},
-            **({"metadata": dataset.metadata(selector, columns=[columns] if isinstance(columns, str) else list(columns)).to_dicts()} if columns else {}),
+            **({"metadata": dataset.metadata(selector, columns=[columns] if isinstance(columns, str) else list(columns)).to_dict("records")} if columns else {}),
             **{name: data[name] for name in ("sample_ids", "groups", "metadata") if data.get(name) is not None},
         }
     _known(data, set(ROWS), place)

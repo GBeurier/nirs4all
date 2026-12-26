@@ -6,7 +6,7 @@ import warnings
 from typing import Any
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Lasso, LinearRegression, Ridge
@@ -28,7 +28,7 @@ def _dataset(n_train: int, metadata: dict[str, list[Any]], *, repetition: str | 
     for partition, rows in (("train", slice(0, n_train)), ("test", slice(n_train, total))):
         dataset.add_samples(X[rows], {"partition": partition}, headers=[str(1000 + i) for i in range(X.shape[1])], header_unit="nm")
         dataset.add_targets(y[rows])
-        dataset.add_metadata(pl.DataFrame({name: values[rows] for name, values in metadata.items()}))
+        dataset.add_metadata(pd.DataFrame({name: values[rows] for name, values in metadata.items()}))
     if repetition:
         dataset.set_repetition(repetition)
     return dataset

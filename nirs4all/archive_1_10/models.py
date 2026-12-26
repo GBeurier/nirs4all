@@ -348,6 +348,28 @@ class TorchStack(SourceEstimator):
         return found[last] if last in found else _columns(fitted[last].predict(np.hstack([found[name] for name in nodes[last]["prediction_source_order"]])))
 
 
+class LabelEncoder:
+    """The labels of a target. The model has their numbers."""
+
+    classes_: np.ndarray
+
+    def inverse_transform(self, y: Any) -> np.ndarray:
+        return np.asarray(self.classes_)[np.asarray(y).astype(int)]
+
+
+class TargetColumns:
+    """The encoder of each target, or None for a target of numbers."""
+
+    column_transformers: Mapping[int, LabelEncoder | None]
+
+    def inverse_transform(self, y: Any) -> np.ndarray:
+        numbers = _columns(y)
+        result = np.empty(numbers.shape, dtype=object)
+        for column, encoder in self.column_transformers.items():
+            result[:, column] = numbers[:, column] if encoder is None else encoder.inverse_transform(numbers[:, column])
+        return result
+
+
 #: The classes of 1.10 by name. A pipeline finds some of its steps by the name of their class.
 CLASSES: dict[str, type] = {
     "_DagmlExportedModel": ExportedModel,
@@ -362,6 +384,8 @@ CLASSES: dict[str, type] = {
     "DuplicationBranchMergeTransformer": MergedBranches,
     "CapturedTargetTransform": LabelTransform,
     "CategoricalTargetTransform": ClassTransform,
+    "FlexibleLabelEncoder": LabelEncoder,
+    "ColumnWiseTransformer": TargetColumns,
     "StandardNormalVariate": StandardNormalVariate,
     "SavitzkyGolay": Smoothing,
     "TensorPCA": TensorPCA,

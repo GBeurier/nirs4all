@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
@@ -118,7 +118,7 @@ def test_a_training_partition_without_observed_targets_is_refused() -> None:
 
 def test_metadata_branches_and_augmentation_leave_out_the_rows_without_a_target() -> None:
     dataset = _dataset(_features(), _regression_targets())
-    dataset.add_metadata(pl.DataFrame({"site": ["a", "b"] * 30}))
+    dataset.add_metadata(pd.DataFrame({"site": ["a", "b"] * 30}))
 
     for pipeline in (
         [KFold(3), {"branch": {"by_metadata": "site", "steps": [{"model": PLSRegression(3)}]}}, {"merge": "concat"}],
@@ -170,7 +170,7 @@ def test_fold_files_ignore_held_out_samples(tmp_path) -> None:
 
 def test_joined_repetitions_take_the_target_of_the_first_one_or_none() -> None:
     dataset = _dataset(_features(), _regression_targets())
-    dataset.add_metadata(pl.DataFrame({"rep": [f"{index // 2:02}" for index in range(60)]}))
+    dataset.add_metadata(pd.DataFrame({"rep": [f"{index // 2:02}" for index in range(60)]}))
     with pytest.warns(UserWarning, match="2 of 30 training rows take no part in the run: 2 without a target"):
         result = _run([{"rep_to_pp": "rep"}, KFold(3), {"model": Ridge()}], dataset)
     joined, first = np.hstack([_features()[::2], _features()[1::2]]), _regression_targets()[::2]

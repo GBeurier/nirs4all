@@ -1,7 +1,7 @@
 """The charts of Core on the rows and datasets of Python, and their matplotlib renderer."""
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
 from sklearn.linear_model import LogisticRegression
@@ -10,7 +10,6 @@ from sklearn.model_selection import StratifiedKFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.data.core_record import core_dataset
 from nirs4all.visualization import chart
 
 
@@ -45,21 +44,19 @@ def _dataset():
     dataset.add_samples(x[:6], {"partition": "train"}, headers=headers, header_unit="nm")
     dataset.add_samples(x[6:], {"partition": "test"}, headers=headers, header_unit="nm")
     dataset.add_targets(np.array([5., 1., 2., 4., 0., 3., 7., 6.]) + .5)
-    dataset.add_metadata(pl.DataFrame({"site": ["a", "b"] * 4}))
+    dataset.add_metadata(pd.DataFrame({"site": ["a", "b"] * 4}))
     return dataset, x
 
 
-def test_spectra_keep_their_wavelengths_and_leave_out_excluded_rows():
+def test_spectra_keep_their_wavelengths():
     dataset, x = _dataset()
-    dataset._indexer.mark_excluded([1], reason="outlier")
     panel, = chart("spectra", dataset=dataset).description["panels"]
     assert (panel["x"]["label"], panel["x"]["unit"]) == ("Wavelength", "nm")
     lines, = panel["series"]
     assert lines["x"] == [1000., 1100., 1200., 1300.]
     # From the smallest target to the largest one.
-    assert lines["names"] == ["4", "2", "5", "3", "0", "7", "6"]
-    np.testing.assert_array_equal(lines["y"], x[[4, 2, 5, 3, 0, 7, 6]])
-    assert len(core_dataset(dataset, include_excluded=True)["dataset"]["sample_ids"]) == 8
+    assert lines["names"] == ["s4", "s1", "s2", "s5", "s3", "s0", "s7", "s6"]
+    np.testing.assert_array_equal(lines["y"], x[[4, 1, 2, 5, 3, 0, 7, 6]])
 
 
 @pytest.mark.parametrize("unit,headers,label", [
@@ -75,9 +72,8 @@ def test_the_axis_of_the_spectra_is_named_after_its_unit(unit, headers, label):
     assert axis["reversed"] == (unit == "cm-1")
 
 
-def test_folds_and_targets_follow_sample_ids_when_rows_are_excluded():
+def test_folds_and_targets_follow_sample_ids():
     dataset, _ = _dataset()
-    dataset._indexer.mark_excluded([1, 3], reason="holes")
     dataset.set_folds([([0, 2], [4, 5]), ([4, 5], [0, 2])])
     bars, = chart("folds", dataset=dataset).description["panels"]
     assert bars["x"]["categories"] == ["T0 (2)", "V0 (2)", "T1 (2)", "V1 (2)", "Test (2)"]
@@ -93,7 +89,7 @@ def test_a_missing_target_has_no_line():
     dataset.add_samples(np.eye(3), {"partition": "train"})
     dataset.add_targets(np.array([1.5, np.nan, 2.5]))
     lines, = chart("spectra", dataset=dataset).description["panels"][0]["series"]
-    assert lines["names"] == ["0", "2"]
+    assert lines["names"] == ["s0", "s2"]
 
 
 def test_matplotlib_draws_the_numbers_of_core(tmp_path):

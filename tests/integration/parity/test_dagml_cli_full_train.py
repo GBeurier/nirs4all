@@ -106,7 +106,7 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
     def points(models, queries, labels):
         return np.asarray([models[group].predict(query[None])[0] for group, query in zip(labels, queries, strict=True)])
 
-    expected_ids = [f"{dataset.content_hash()}.s{index}" for index in range(len(training) + len(testing))]
+    expected_ids = [f"s{index}" for index in range(len(training) + len(testing))]
     full = fits(training)
     assert set(full) == {"a", "b"}
 
