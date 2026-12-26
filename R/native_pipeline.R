@@ -180,16 +180,16 @@ nirs4all_pipeline_predict <- function(object, X = NULL, sample_ids = NULL,
     .nirs4all_pipeline_record(paste0('{"model":', object$native_json, ",", rows, '}')), cli))
 }
 
-#' Export the exact native JSON package, or the `.n4a` file of a DSL recipe
+#' Write the `.n4a` file of a model, or its native JSON record in a `.json` file
 nirs4all_pipeline_export <- function(object, path) {
   if (inherits(object, "nirs4all_fitted_model")) {
     writeBin(object$archive, path)
     return(invisible(path))
   }
   stopifnot(inherits(object, "nirs4all_native_pipeline"))
-  .nirs4all_workflow_native_call(if (endsWith(path, ".n4a")) "pipeline-archive" else "pipeline-export",
-    list(destination = path), .nirs4all_pipeline_record(object$native_json), object$cli)
-  invisible(path)
+  written <- .nirs4all_workflow_native_call("pipeline-export", list(destination = path),
+    .nirs4all_pipeline_record(object$native_json), object$cli)
+  invisible(written$path)
 }
 
 #' Load a native-validated portable pipeline package
