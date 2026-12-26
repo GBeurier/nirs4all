@@ -4,12 +4,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::runs::{watch, RunEvent, RunWatcher};
 
-/// What a run computed, without the time that it took.
+/// What a run computed, without its dates and the time that it took.
 fn computed(record: &Value) -> Value {
     fn timeless(value: &mut Value) {
         match value {
             Value::Object(fields) => {
-                fields.retain(|name, _| !name.ends_with("_ns") && !name.ends_with("_ms"));
+                let times = ["_ns", "_ms", "_at"];
+                fields.retain(|name, _| !times.iter().any(|end| name.ends_with(end)));
                 fields.values_mut().for_each(timeless);
             }
             Value::Array(items) => items.iter_mut().for_each(timeless),

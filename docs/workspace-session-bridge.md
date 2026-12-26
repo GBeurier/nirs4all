@@ -37,7 +37,7 @@ with open_workspace("restored", cli=core_cli) as reopened:
         assert reopened.record(record["profile"], record["record_id"]) == record
 ```
 
-`open_workspace(path)`, `save_workspace(experiments, destination)` and
+`create_workspace(path)`, `open_workspace(path)`, `save_workspace(experiments, destination)` and
 `import_workspace(archive, destination)` accept optional `cli=`.
 Set `N4M_LIBRARY_PATH` or pass `methods_library_path=` when creating a
 prediction session. Supply a complete numeric matrix in the retained

@@ -152,6 +152,8 @@ language that supports its archive profile. The
 | --- | --- | --- | --- | --- |
 | Save the results of a run | `nirs4all.run(workspace_path=...)`, `core.save_workspace` | `nirs4all_native_workspace` | `nativeWorkspace` | `nativeWorkspace` in Node.js |
 | Open a project and list its runs | `core.open_workspace` | `nirs4all_open_workspace`, `nirs4all_workspace_runs` | `openWorkspace` | `nativeWorkspace` in Node.js. `openWorkspace` reads the files of a snapshot. |
+| Keep each run, finished or failed | `core.run_pipeline(..., workspace=)` | No argument yet | `runPipeline(..., 'workspace', path)` | `runPipeline(..., { workspace })` in Node.js |
+| List runs with their status, named recipes, merge, export a model | `find_runs`, `find_recipes`, `save_recipe`, `merge`, `export_model` of an open project | `nirs4all_native_workspace` | `nativeWorkspace` | `nativeWorkspace` in Node.js |
 | Read predictions and scores | `core.open_workspace(...).query_predictions` | `nirs4all_workspace_predictions`, `nirs4all_workspace_score_summaries` | `Workspace.predictions`, `Workspace.scoreSummaries` | `nativeWorkspace` in Node.js, `predictions()` of a snapshot |
 | Predict with a stored model | `nirs4all.predict(chain_id=...)`; `session` of an open project for Methods models | `nirs4all_workspace_session`, `nirs4all_workspace_predict` | `Workspace.session` | `predictMethods()` of a snapshot |
 | Export and import a snapshot (`.n4w`) | `export` of an open project, `core.import_workspace` | `nirs4all_workspace_export`, `nirs4all_import_workspace` | `Workspace.export`, `importWorkspace` | Partial: `export()` returns the files of a snapshot, without writing a `.n4w` file |

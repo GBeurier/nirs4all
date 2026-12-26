@@ -148,9 +148,15 @@ another process can write while you read. In JavaScript, pass `atRevision` to
 | register_dataset | `dataset_id`, `artifact` and optional boolean `retain`. Read an IO public dataset JSON file. By default only the IO content fingerprint is registered. |
 | verify_dataset | `dataset_id` and `artifact`. Match a supplied dataset to a registered identity, including after relocation. |
 | export_dataset | `dataset_id` and `destination`. Extract an explicitly retained original into a new file. |
-| save_recipe | `recipe_id`, `pipeline`, `source_policies`. Save an immutable typed draft. A new revision needs a new ID. Scientific admission happens in the native run. |
+| save_recipe | `recipe_id` and `pipeline`, or `from_run`, the ID of a stored run. Optional `category`, `description`, `tags` and `replace`. See [Named recipes](#named-recipes). `source_policies` makes it the typed recipe of a multimodal run, which `append` needs. |
+| find_runs | Optional `dataset`. List the runs by date with their name, `status` (`finished` or `failed`), dates, datasets, models and metrics, or their error. |
+| find_recipes | Optional `category`, `tags` and `text`. List the named recipes without their steps. |
+| read_recipe | `recipe_id`. Return a named recipe with its description. |
+| remove_recipe | `recipe_id`. Remove a named recipe. Its name is free again. |
 | append | `run_id`, `recipe_id`, local `artifact` path and optional `dataset_id`. Core checks the package, DAG outcomes, ordered per-target run IDs and recipe. The original bytes are copied by SHA-256. |
 | import_experiment | `artifact`, a closed experiment directory. Core validates the DAG results and optional model before retaining the original members. |
+| record_failed_run | `run_id` and `error`, optional `recipe` (its name), `dataset`, `started_at` and `completed_at`. List a run that ended with an error. The option `workspace` of a run does it. |
+| merge | `source`, the folder of another workspace. See [Merge two workspaces](#merge-two-workspaces). |
 | import_host_experiment | `artifact` and `workspace_id`. Publish a closed experiment and its opaque host REFIT in one revision. Optional `inventories` keep the measured installations. |
 | import_training | `outcome`, `package` and `requirements`, optional `workspace_id`, `inventories`, `binding` and `training_request`. Retain a linked DAG training outcome and predictor package under the run ID supplied by DAG. |
 | runtime_inventory | `installation`. Measure host-supplied local components without launching them. |
@@ -169,12 +175,13 @@ another process can write while you read. In JavaScript, pass `atRevision` to
 | read_records | `profile`, optional nonnegative `offset` and `limit`. Verify and return that profile's records, newest first, from one revision. No match gives an empty array. A damaged selected object fails the read. |
 | register | `artifact_id`, `controller`, `requirements`. Record an unavailable external prediction dependency. Each node has a unique `node`, a `runtime` identifier and a lowercase `lock_sha256` reference. Optionally retain opaque state as described below. |
 | verify_objects | Check the SHA-256 of every referenced object at one revision. Return `object_count` and `total_bytes` by distinct digest. |
-| remove_run | Retire one `run_id` from the specified `workspace_id`. Requires the current `expected_revision`. |
+| remove_run | Retire one `run_id`, finished or failed, from the specified `workspace_id`. Requires the current `expected_revision`. |
 | retire_referenced_runs | Publish a host record and retire all runs named by its typed references in a single transaction. Requires `expected_workspace_id` and `expected_revision`. |
 | backup | `destination`. Copy the committed revision to a new directory outside the project. |
 | pack | `destination`. Export a pinned committed revision as a stored `.n4w` ZIP outside the source workspace. Returns the archive SHA-256. |
 | unpack | `archive`. Verify and publish a native `.n4w` archive at the absent directory named by `--workspace`. |
 | export_run | `run_id`, `destination`. Extract the unchanged multimodal JSON or DAG predictor package to a new file, or the experiment to a new directory. Returns the run reference. |
+| export_model | `run_id`, `destination`. Write the `.n4a` file of the model of a run to a new path. |
 | export_training | `run_id`, `destination`. Export one imported DAG training pair, its score set and its retained receipt to a new directory. Returns the receipt. |
 | export_state | `artifact_id`, `destination`. Extract verified opaque bytes into a new file outside the project. |
 | predict | `artifact_id` (the native run ID or external identifier), `prediction_id`, target-free `dataset`. External dependencies refuse with `unavailable_controller` before dispatch. Native replay requires explicit local `--methods-library` and passes through the usual native validator. |
@@ -186,6 +193,47 @@ the original revision. A different entry at that ID fails with
 `identity_conflict`. Reusing a different run's export fails with
 `run_identity_mismatch`. Reads use a read-only SQLite connection.
 `read_only` additionally rejects mutation before opening a directory.
+
+### Keep every run
+
+The option `workspace` of a run names a folder. Core creates the workspace when the folder has
+none. Each run of a DSL recipe is stored when it ends.
+
+```python
+from nirs4all_core import native_workspace, run_pipeline
+
+run_pipeline(dataset, recipe, workspace="fruit")
+native_workspace("fruit", "find_runs", read_only=True)["result"]
+```
+
+It is `'workspace', 'fruit'` in Octave, `{ workspace: 'fruit' }` in JavaScript and the field
+`workspace` of the record of `pipeline-run`. `find_runs` shows the name, the status and the
+dates of each run. A run that ended with an error has the status `failed` and its error. It has
+no result, so no ranking reads it, and `list` has it in `failed_runs`, apart from `runs`. When
+a run with the same ID finishes later, for example from its checkpoint, only the finished run
+is listed.
+
+### Named recipes
+
+A workspace keeps recipes under a name. A recipe is a list of steps, a mapping with the list
+`pipeline`, or a recipe with its `schema`. `read_recipe` gives the form that every language
+runs. Core checks the form of the recipe and not its operators: use `recipe-check` before.
+
+```python
+native_workspace("fruit", "save_recipe", recipe_id="snv.pls", pipeline=[
+    {"class": "n4m:preprocessing.scatter.snv"},
+    {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 10}}},
+], category="regression", tags=["reference"], description="The first model to try")
+native_workspace("fruit", "save_recipe", recipe_id="best", from_run="run:12")
+found = native_workspace("fruit", "find_recipes", tags=["reference"])["result"]
+recipe = native_workspace("fruit", "read_recipe", recipe_id=found[0]["recipe_id"])["result"]
+run_pipeline(dataset, recipe["pipeline"], workspace="fruit")
+```
+
+`find_recipes` keeps the recipes of one `category` that have at least one of the `tags`. `text`
+is a part of the name, the category, the description or a tag, in any case. A name that is
+taken is refused; `replace=True` puts the new recipe in its place. `from_run` reads the recipe
+of a stored run and keeps the ID of that run.
 
 ### Retain a host study or report
 
@@ -538,6 +586,21 @@ project, back up the new revision to a fresh destination and run
 `verify_objects` on the copy. The copy keeps shared objects and retirement
 receipts. The source directory and earlier backups still contain the
 original bytes. Retirement does not securely erase data.
+
+## Merge two workspaces
+
+`merge` copies the runs, recipes, datasets, predictions and records of another workspace that
+this one does not have. The other workspace does not change. Everything that one revision of
+the other workspace holds stays together in one new revision.
+
+```python
+receipt = native_workspace("fruit", "merge", source="second")["result"]
+receipt["copied"]    # {"run": 3, "recipe": 1}
+receipt["left_out"]  # [{"kind": "recipe", "id": "best", "reason": "this workspace has ..."}]
+```
+
+An entry stays out when this workspace has another content under its name, or when its run was
+removed here. The entries that cite it stay out too. A second merge copies nothing.
 
 ## Transfer a native run
 

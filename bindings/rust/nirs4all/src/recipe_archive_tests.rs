@@ -388,6 +388,25 @@ fn another_schema_or_a_changed_member_is_refused() {
     assert!(error.err().unwrap().to_string().contains("n4a-produce"));
 }
 
+#[test]
+fn a_second_save_replaces_the_experiment_and_no_other_folder() {
+    let mut record = hosted(&toy("toy"), json!([SNV, LINE]), &data(), json!({})).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let place = folder.path().join("experiment");
+    let save = |record: &Value, place: &std::path::Path| crate::results::save_run(record, place);
+    save(&record, &place).unwrap();
+    record["results"]["manifest"]["run"]["completed_at"] = json!("second");
+    let saved = save(&record, &place).unwrap();
+    assert!(saved.model_archive.unwrap().is_file());
+    let manifest = std::fs::read_to_string(place.join("results/manifest.json")).unwrap();
+    assert!(manifest.contains("second"), "{manifest}");
+    let other = folder.path().join("photos");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("a.txt"), "a").unwrap();
+    assert!(save(&record, &other).is_err());
+    assert!(other.join("a.txt").is_file());
+}
+
 /// A workspace in `folder` with this run.
 fn saved(record: &Value, folder: &Path) -> impl Fn(Value) -> Result<Value, String> {
     let artifact = folder.join("experiment");

@@ -338,6 +338,12 @@ impl MethodResult {
     pub fn double_matrix(&self, key: &str) -> Transport<Matrix> {
         matrix(call("entry", &[self.0.clone(), key.into()])?)
     }
+    pub fn scalar(&self, key: &str) -> Transport<f64> {
+        let value = call("entry", &[self.0.clone(), key.into()])?;
+        value
+            .as_f64()
+            .ok_or_else(|| format!("the Methods result {key} is not one number"))
+    }
     pub fn int64_vector(&self, key: &str) -> Transport<Vec<i64>> {
         Ok(BigInt64Array::new(&call("entry", &[self.0.clone(), key.into()])?).to_vec())
     }

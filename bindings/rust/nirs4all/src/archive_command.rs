@@ -1310,7 +1310,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 let mut file = tempfile::NamedTempFile::new_in(parent)?;
                 serde_json::to_writer(file.as_file_mut(), &record)?;
                 file.as_file_mut().sync_all()?;
-                file.persist_noclobber(path)?;
+                file.persist(path)?;
                 json!({"path":path})
             }
             "pipeline-explain" => {

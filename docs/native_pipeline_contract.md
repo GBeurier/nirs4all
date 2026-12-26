@@ -545,7 +545,7 @@ One request runs each recipe on each dataset. It has `datasets` and `pipelines` 
 }
 ```
 
-An item of `datasets` can also have `folds` and `operands`. The answer is
+An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `operands`. The answer is
 `{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...]}`: the complete record of
 each pair, the recipes of the first dataset first. The run IDs are the one of the request with
 `.1`, `.2` and so on. The first pair that fails stops the request, and its error names the pair:
@@ -560,6 +560,11 @@ rows of the results show them as `dataset` and `pipeline`.
 | `{"name": "top", "n": 5}` | The best rows by the validation score |
 | `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
 | `{"name": "report"}` | The table of the models |
+
+`query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
+on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
+also has `branch_name` (for a branch by metadata, the group), `preprocessings`, `n_samples` and
+`n_features`, and `query` filters by `branch_name`.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
@@ -579,8 +584,9 @@ A recipe that is correct but that this version does not run has a refusal of its
 
 ## Workers, stop and resume
 
-Two fields beside `pipeline`, or beside `datasets`, say how a run computes. They change no
-score, no selection and no signed result, and the results do not name them.
+Three fields beside `pipeline`, or beside `datasets`, say how a run computes and where it
+stays. They change no score, no selection and no signed result, and the results do not name
+them.
 
 - `n_jobs` is the number of workers of the cross-validation, from 1, and -1 is one for each
   processor. A worker computes one fold of one candidate, or one whole candidate when a step
@@ -591,7 +597,15 @@ score, no selection and no signed result, and the results do not name them.
   and computes the others. It gives the result of a run without a stop. Every pair of a call
   with several recipes and datasets has its part of the file.
 
-A file with another recipe, seed, dataset, set of folds or library version is refused, and
+- `workspace` is the folder of a [workspace](native_workspace.md), created when it is absent.
+  It keeps each run of a DSL recipe with its results and its model when the run ends. A run
+  that fails is kept with its error and its dates, and is listed as `failed`. A run that the
+  caller stopped, or a recipe that this version does not run, is not listed.
+
+`run` in the manifest of the results has `recipe`, the recipe as it was given, and the dates
+`started_at` and `completed_at` in UTC. WebAssembly has no clock and gives no date.
+
+A checkpoint with another recipe, seed, dataset, set of folds or library version is refused, and
 the message names the difference. A change in the code of an operator that has no version,
 such as a class of your script, is not seen: take a new file. With `tuning`, the trials
 need `search_checkpoint` too, and a run with `checkpoint` alone is refused.
@@ -637,6 +651,9 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
 - An operator can be a regressor and a classifier, as a neural network: the task of the
   dataset gives the role of the step. One that reads parameters which it cannot list says
   `open_params`, and a search may then name any of them.
+- Before the first fit, Core asks the host to describe each operator of each variant with its
+  role and its parameters, and the host makes it. A name that does not exist, or a parameter
+  that the class refuses, stops the run there, also in one choice of a generator.
 - The library checks the parameters. Its error stops the run with the step, the fold and
   the text of the library. Parameters that the data refuse take one variant out of a
   comparison, as with Methods.
@@ -768,7 +785,9 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 - `{"split": "folds.csv"}` in the recipe reads the folds from a file. The numbers are those
   of the training rows, from 0. IO reads CSV, JSON and text.
 - One fold is accepted, for example a single shuffle split. Its validation rows
-  rank the candidates, and the final model learns every row that the fold names.
+  rank the candidates, and the final model learns every row that the fold names. With
+  `"refit_scope": "holdout_train"` beside `folds`, it learns only the training rows of this
+  fold.
 - The result names each fold with its `fold_id`.
 - Core refuses an empty list, a fold without training or validation rows, a fold
   that trains on one of its validation rows, a repeated ID, an ID that is not a

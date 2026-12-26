@@ -6,6 +6,8 @@
 //! a second archive parser and contains no numerical code.
 
 #[allow(dead_code, unused_imports)]
+#[path = "../../rust/nirs4all/src/clock.rs"]
+mod clock;
 #[path = "../../rust/nirs4all/src/methods/contracts/mod.rs"]
 mod methods_contracts;
 #[path = "../../rust/nirs4all/src/methods/robustness.rs"]

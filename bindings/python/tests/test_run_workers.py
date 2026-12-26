@@ -184,8 +184,13 @@ def test_an_interruption_stops_the_run(tmp_path):
     def interrupt(task):
         signal.raise_signal(signal.SIGINT)
 
-    with pytest.raises(KeyboardInterrupt):
-        run(steps, checkpoint=path, progress=interrupt)
+    # A process that a shell started in the background ignores this signal.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run(steps, checkpoint=path, progress=interrupt)
+    finally:
+        signal.signal(signal.SIGINT, before)
     assert signed(run(steps, checkpoint=path)) == signed(run(steps))
 
 

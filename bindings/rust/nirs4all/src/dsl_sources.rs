@@ -39,17 +39,16 @@ impl<'a> Features<'a> {
         if !name.is_empty() {
             return Ok(one(name.into(), Cow::Borrowed(dataset)));
         }
-        let record = io::normalize_dataset(dataset)?;
-        let sources = record["dataset"]["sources"].as_array();
-        let sources = sources.ok_or("the dataset has no source")?;
         let name = |source: &Value| source["name"].as_str().unwrap_or_default().to_owned();
-        if let [source] = sources.as_slice() {
-            let schema = io::public_source_schema(&record, &name(source))?;
-            let read = SourceColumns::of_schema(&schema, presence);
-            if read.is_none_or(|read| read.form.is_none()) {
+        if let Some([source]) = dataset["dataset"]["sources"].as_array().map(Vec::as_slice) {
+            let rank = source["array"]["shape"].as_array().map_or(0, Vec::len);
+            if rank <= 2 && !io::is_table(source) {
                 return Ok(one(name(source), Cow::Borrowed(dataset)));
             }
         }
+        let record = io::normalize_dataset(dataset)?;
+        let sources = record["dataset"]["sources"].as_array();
+        let sources = sources.ok_or("the dataset has no source")?;
         if sources.iter().any(|source| source["name"] == JOINED) {
             return Err(format!(
                 "the source name `{JOINED}` is reserved; rename the source"

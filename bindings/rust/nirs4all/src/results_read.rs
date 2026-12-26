@@ -5,7 +5,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_core::{describe_score_metric, MetricObjective};
-use dag_ml_results::{NativePredictionRow, NativeResultsView};
+use dag_ml_results::{AggregationUnits, NativePredictionRow, NativeResultsView, RowReduction};
+use nirs4all_io_core::public_dataset::metadata_text;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -29,6 +30,7 @@ pub(crate) struct Filters {
     dataset: Option<String>,
     variant_id: Option<String>,
     model_name: Option<String>,
+    branch_name: Option<String>,
     partition: Option<String>,
     fold_id: Option<String>,
     refit_context: Option<String>,
@@ -37,7 +39,7 @@ pub(crate) struct Filters {
 }
 
 impl Filters {
-    pub(crate) fn matches(&self, row: &NativePredictionRow) -> bool {
+    pub(crate) fn matches(&self, view: &NativeResultsView, row: &NativePredictionRow) -> bool {
         let same = |wanted: &Option<String>, value: &String| {
             wanted.as_ref().is_none_or(|wanted| wanted == value)
         };
@@ -47,6 +49,7 @@ impl Filters {
         same(&self.dataset, &row.dataset)
             && same(&self.variant_id, &row.variant_id)
             && same(&self.model_name, &row.model_name)
+            && (self.branch_name.is_none() || model(view, row)["branch"] == json!(self.branch_name))
             && same(&self.partition, &row.partition)
             && same(&self.fold_id, &row.fold_id)
             && same(&self.refit_context, &row.refit_context)
@@ -79,6 +82,7 @@ enum Request {
         filters: Filters,
         #[serde(default)]
         arrays: bool,
+        aggregate: Option<BySample>,
     },
     Top(Ranking),
     /// One answer: `final`, the refitted model that cross-validation selected, and `cv`, the
@@ -92,6 +96,70 @@ enum Request {
         #[serde(default)]
         naming: Naming,
     },
+}
+
+/// One prediction for the rows of each sample, made from the stored predictions.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BySample {
+    /// The metadata column that names the sample of each row. Without it, the repetitions
+    /// that the dataset declares.
+    column: Option<String>,
+    #[serde(default)]
+    method: RowReduction,
+    #[serde(default)]
+    exclude_outliers: bool,
+}
+
+impl BySample {
+    /// The rows of a run, then the same rows by sample.
+    pub(crate) fn view(&self, view: &NativeResultsView) -> Result<NativeResultsView, String> {
+        let invalid = |reason: &str| format!("`aggregate`: {reason}");
+        let samples = &view.manifest["run"]["samples"];
+        let (by, cells) = match &self.column {
+            Some(column) => (column.as_str(), &samples["metadata"][column]),
+            None => ("repetition", &samples["repetition"]),
+        };
+        let cells = cells.as_array().ok_or_else(|| {
+            let columns = samples["metadata"].as_object().into_iter().flatten();
+            let columns = columns.map(|(name, _)| name.as_str()).collect::<Vec<_>>();
+            invalid(&format!(
+                "the dataset of the run has no `{by}`. Its metadata columns: {}",
+                if columns.is_empty() {
+                    "none".into()
+                } else {
+                    columns.join(", ")
+                }
+            ))
+        })?;
+        let mut view = view.clone();
+        view.predictions.retain(|row| row.aggregation.is_none());
+        let mut unit_by_sample = BTreeMap::new();
+        for row in &view.predictions {
+            if !row.arrays_present {
+                return Err(invalid("read the results with their arrays"));
+            }
+            for (id, at) in row.sample_ids.iter().flatten().zip(&row.sample_indices) {
+                // A row without a declared repetition is alone in its sample.
+                let alone = || self.column.is_none().then(|| id.clone());
+                let unit = cells
+                    .get(*at as usize)
+                    .and_then(metadata_text)
+                    .or_else(alone);
+                let unit =
+                    unit.ok_or_else(|| invalid(&format!("the row `{id}` has no value in `{by}`")))?;
+                unit_by_sample.insert(id.clone(), unit);
+            }
+        }
+        let units = AggregationUnits {
+            by: by.into(),
+            unit_by_sample,
+            method: self.method,
+            exclude_outliers: self.exclude_outliers,
+        };
+        view.aggregate(&units).map_err(|error| error.to_string())?;
+        Ok(view)
+    }
 }
 
 /// The words of the report table.
@@ -130,6 +198,8 @@ struct Ranking {
     /// Rank the scores by sample, which a run with `aggregate` has.
     #[serde(default)]
     aggregated: bool,
+    /// Make the scores by sample now, and rank them.
+    aggregate: Option<BySample>,
     #[serde(default)]
     arrays: bool,
 }
@@ -181,18 +251,36 @@ impl ResultsReader {
         let views = &self.0;
         let request = Request::deserialize(request);
         match request.map_err(|e| format!("results request: {e}"))? {
-            Request::Query { filters, arrays } => {
+            Request::Query {
+                filters,
+                arrays,
+                aggregate,
+            } => {
+                let made = by_sample(views, aggregate.as_ref())?;
+                let views = made.as_ref().unwrap_or(views);
                 let rows = views.iter().flat_map(|view| {
                     let rows = view.predictions.iter().map(move |row| (view, row));
-                    rows.filter(|(_, row)| filters.matches(row))
+                    rows.filter(|(_, row)| filters.matches(view, row))
                 });
                 rows.map(|(view, row)| shown(view, row, arrays)).collect()
             }
-            Request::Top(ranking) => top(views, &ranking),
+            Request::Top(mut ranking) => {
+                let made = by_sample(views, ranking.aggregate.as_ref())?;
+                ranking.aggregated |= made.is_some();
+                top(made.as_ref().unwrap_or(views), &ranking)
+            }
             Request::Best { filters, metric } => Ok(vec![best(views, filters, metric)?]),
             Request::Report { naming } => report(views, naming),
         }
     }
+}
+
+fn by_sample(
+    views: &[NativeResultsView],
+    by: Option<&BySample>,
+) -> Result<Option<Vec<NativeResultsView>>, String> {
+    let made = by.map(|by| views.iter().map(|view| by.view(view)).collect());
+    made.transpose()
 }
 
 fn best(
@@ -211,6 +299,7 @@ fn best(
             group_by: Vec::new(),
             stack_inputs: false,
             aggregated: false,
+            aggregate: None,
             arrays: true,
         };
         Ok::<_, String>(top(views, &ranking)?.into_iter().next())
@@ -253,7 +342,16 @@ fn shown(
     let fields = value.as_object_mut().expect("a row is an object");
     fields.remove("score_links");
     fields.insert("model_id".into(), json!(node(row)));
-    fields.insert("steps".into(), model(view, row)["steps"].clone());
+    let made = model(view, row);
+    let steps = made["steps"].as_array().into_iter().flatten();
+    let steps = steps.filter_map(|step| step["name"].as_str());
+    let steps = steps.collect::<Vec<_>>().join(">");
+    fields.insert("preprocessings".into(), json!(steps));
+    fields.insert("steps".into(), made["steps"].clone());
+    fields.insert("branch_name".into(), made["branch"].clone());
+    let width = &view.manifest["run"]["feature_count"];
+    fields.insert("n_features".into(), width.clone());
+    fields.insert("n_samples".into(), json!(row.y_pred_shape.first()));
     fields.insert("run_id".into(), view.manifest["run_id"].clone());
     let recipe = view.manifest["run"]["pipeline"].clone();
     fields.insert("pipeline".into(), recipe);
@@ -331,7 +429,7 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
     for view in views {
         let own = candidates(view, ranking.scope, ranking.aggregated).into_iter();
         let own = own.filter(|row| {
-            ranking.filters.matches(row)
+            ranking.filters.matches(view, row)
                 && (ranking.stack_inputs || model(view, row)["feeds_model"] != true)
         });
         rows.extend(own.map(|row| (view, row)));

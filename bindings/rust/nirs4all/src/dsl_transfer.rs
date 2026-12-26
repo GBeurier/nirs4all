@@ -16,6 +16,17 @@ use crate::methods::apply_steps;
 
 const STEP: &str = "auto_transfer_preproc";
 const METRICS: &str = "utilities.transfer_metrics";
+const MEASURES: [&str; 9] = [
+    "centroid_distance",
+    "cka_similarity",
+    "covariance_similarity",
+    "grassmann_distance",
+    "rv_coefficient",
+    "procrustes_disparity",
+    "spread_distance",
+    "evr_source",
+    "evr_target",
+];
 /// Below this, a distance or a share of variance is nothing.
 const NOTHING: f64 = 1e-10;
 
@@ -137,9 +148,9 @@ fn measure(
     test: &NumericMatrix,
     options: &Options,
 ) -> Result<BTreeMap<String, f64>, String> {
-    let error = |error: n4m::Error| error.message;
+    let error = |error: n4m::Error| error.to_string();
     fn view(x: &NumericMatrix) -> Result<n4m::MatrixRef<'_>, String> {
-        n4m::MatrixRef::row_major(&x.values, x.rows, x.cols).map_err(|error| error.message)
+        n4m::MatrixRef::row_major(&x.values, x.rows, x.cols).map_err(|error| error.to_string())
     }
     let context = n4m::Context::new().map_err(error)?;
     let mut params = n4m::roles::Params::new(&context, METRICS).map_err(error)?;
@@ -155,14 +166,8 @@ fn measure(
     let inputs = inputs.bind(view(train)?);
     let result =
         n4m::roles::run_procedure(&context, METRICS, Some(&params), &inputs).map_err(error)?;
-    let mut measures = BTreeMap::new();
-    for entry in result.entries().map_err(error)? {
-        if entry.kind == n4m::roles::ResultEntryKind::Scalar {
-            let value = result.scalar(&entry.name).map_err(error)?;
-            measures.insert(entry.name, value);
-        }
-    }
-    Ok(measures)
+    let read = |name: &str| Ok((name.to_owned(), result.scalar(name).map_err(error)?));
+    MEASURES.into_iter().map(read).collect()
 }
 
 /// Higher is better; the raw spectra have about the weight of `covariance` times their own

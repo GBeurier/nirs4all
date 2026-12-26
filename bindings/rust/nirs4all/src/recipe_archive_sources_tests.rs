@@ -355,7 +355,7 @@ fn a_model_of_a_host_takes_its_sources_apart() {
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": FUSION}]},
     });
-    with_toys(&[&host], || run_pipeline(&record, "", &library(), "fusion")).unwrap();
+    let run = with_toys(&[&host], || run_pipeline(&record, "", &library(), "fusion")).unwrap();
     for action in ["fit", "predict"] {
         let sources = calls(&host, action)[0]["rows"]["sources"].clone();
         let names = sources
@@ -368,6 +368,10 @@ fn a_model_of_a_host_takes_its_sources_apart() {
         assert_eq!(sources[3]["words"][0], json!([]));
         assert!(sources[3]["words"][1].to_string().contains("clay"));
     }
+    let request = json!({"model": run, "dataset": data});
+    let error =
+        crate::pipeline_workflow::explain_pipeline(&request, &library(), "words").unwrap_err();
+    assert!(error.contains("the source \"site\" has words"), "{error}");
 }
 
 #[test]

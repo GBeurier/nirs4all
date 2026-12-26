@@ -16,7 +16,7 @@ use std::path::Path;
 
 pub(super) const PROFILE: &str = SCHEMA;
 const INDEX: &str = "experiment.json";
-const MODEL: &str = "model.n4a";
+pub(super) const MODEL: &str = "model.n4a";
 const HOST_STATE: &str = "host_state";
 const VARIANT: &str = "experiment_variant";
 

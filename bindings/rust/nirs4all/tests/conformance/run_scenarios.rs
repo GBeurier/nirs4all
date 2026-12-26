@@ -50,6 +50,12 @@ fn step(role: &str, token: &Value) -> Result<Value> {
     Ok(json!({"method_id": method, "role": role, "params": params}))
 }
 
+fn ask_workspace(folder: &Path, operation: &Value) -> Result<Value> {
+    let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
+    let mut answer = nirs4all::native_workspace::execute(folder, &request.to_string(), None)?;
+    Ok(answer["result"].take())
+}
+
 /// The dataset record of a document `{"sample_ids", "x", "y"}`; `folds` validates each row once.
 fn record(data: &Value, partition: &str, folds: &Value) -> Value {
     let ids = data["sample_ids"].as_array().cloned().unwrap_or_default();
@@ -157,7 +163,18 @@ impl Scenario<'_> {
         if !self.plan["folds"].is_null() {
             request["folds"] = self.input("folds")?["folds"].take();
         }
+        let shared = self.runs("workspace");
+        let own = self.file("workspace");
+        if shared {
+            request["workspace"] = json!(own);
+        }
         let fit = run_pipeline(&request, "", self.library, RUN)?;
+        if shared {
+            let recipe = json!({"name": "save_recipe", "recipe_id": "shared",
+                "pipeline": self.plan["recipe"]});
+            ask_workspace(&own, &recipe)?;
+            return Ok([fit, self.read_workspaces()?, Value::Null]);
+        }
         if !self.plan["query_record"].is_null() {
             let query = json!({"dataset": self.input("query_record")?});
             return self.replay(fit, "pipeline", query, predict_pipeline);
@@ -168,6 +185,25 @@ impl Scenario<'_> {
             query["metadata"] = rows["metadata"].clone();
         }
         self.replay(fit, "pipeline", query, predict_pipeline)
+    }
+
+    /// What each workspace of the scenario holds, whichever language wrote it: its catalog,
+    /// its run and its recipe.
+    fn read_workspaces(&self) -> Result<Value> {
+        let mut found = json!({});
+        for entry in std::fs::read_dir(self.work)? {
+            let folder = entry?.path();
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            let Some(writer) = name.strip_suffix(".workspace") else {
+                continue;
+            };
+            let catalog = ask_workspace(&folder, &json!({"name": "list"}))?;
+            let query = json!({"name": "query", "run_id": catalog["runs"][0]["run_id"]});
+            let recipe = json!({"name": "read_recipe", "recipe_id": "shared"});
+            found[writer] = json!({"results": ask_workspace(&folder, &query)?,
+                "recipe": ask_workspace(&folder, &recipe)?, "catalog": catalog});
+        }
+        Ok(found)
     }
 
     /// A saved model that is retrained: `{"pipeline": [...], "retrain": options}`,

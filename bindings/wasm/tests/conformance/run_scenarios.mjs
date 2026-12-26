@@ -275,9 +275,20 @@ async function observe(plan, recipe, work) {
   const request = plan.route === 'native-stack' ? { stack: recipe } : recipe;
   const options = operands ? { operands } : {};
   if (plan.folds) options.folds = JSON.parse(read(plan.folds)).folds;
-  if (host === 'browser') return browserPipeline(plan, request, options, query);
+  const shared = plan.operations.includes('workspace');
+  if (host === 'browser') {
+    if (shared) throw new Error('a web page has no workspace folder');
+    return browserPipeline(plan, request, options, query);
+  }
+  if (shared) options.workspace = join(work, `${host}.workspace`);
   let model = await core.runPipeline(JSON.parse(read(plan.data)), request, options);
   const fit = model.toNativeJSON();
+  if (shared) {
+    await core.nativeWorkspace(options.workspace, { name: 'save_recipe', recipe_id: 'shared', pipeline: recipe }, { readOnly: false });
+    const found = readdirSync(work).filter(name => name.endsWith('.workspace'));
+    const read = await Promise.all(found.map(async name => [name.slice(0, -10), await readWorkspace(join(work, name))]));
+    return { fit, replay: encode(Object.fromEntries(read)) };
+  }
   if (plan.operations.includes('export')) {
     const archive = join(work, `${host}.model.json`);
     await model.export(archive);
@@ -294,6 +305,16 @@ async function observe(plan, recipe, work) {
       : model.predict(query.x, { sampleIds: query.sample_ids, metadata: query.metadata })));
   }
   return { fit, replay, retrain };
+}
+
+/** What a workspace holds, whichever language wrote it: its catalog, its run and its recipe. */
+async function readWorkspace(folder) {
+  const ask = async operation => (await core.nativeWorkspace(folder, operation)).result;
+  const catalog = await ask({ name: 'list' });
+  return {
+    catalog, results: await ask({ name: 'query', run_id: catalog.runs[0].run_id }),
+    recipe: await ask({ name: 'read_recipe', recipe_id: 'shared' }),
+  };
 }
 
 /** The native recipes on the engine compiled to WebAssembly, which a web page uses. */

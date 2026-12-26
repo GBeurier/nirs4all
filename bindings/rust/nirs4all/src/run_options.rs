@@ -1,8 +1,9 @@
-//! How a recipe run computes: `n_jobs`, its workers, and `checkpoint`, the file of its
-//! finished folds. Neither changes a score, so they are no part of the recipe, of the
-//! signed request or of the results.
+//! How a recipe run computes: `n_jobs`, its workers, `checkpoint`, the file of its finished
+//! folds, and `workspace`, where the run is kept. None changes a score, so they are no part
+//! of the recipe, of the signed request or of the results.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use dag_ml_core::{DagMlError, RunCheckpoint, TrainingRequest, TrainingSupport};
@@ -12,11 +13,12 @@ use crate::methods::host::{host_session, with_hosts, Host};
 use crate::methods::MethodsRuntime;
 use crate::runs::RunError;
 
-pub(crate) const RUN_OPTIONS: [&str; 2] = ["n_jobs", "checkpoint"];
+pub(crate) const RUN_OPTIONS: [&str; 3] = ["n_jobs", "checkpoint", "workspace"];
 
 pub(crate) struct RunOptions {
     workers: usize,
     checkpoint: Option<RunCheckpoint>,
+    workspace: Option<PathBuf>,
     /// The hosts of the workers that ended, for the next training of the run.
     idle: Mutex<Vec<Vec<Arc<dyn Host>>>>,
 }
@@ -63,24 +65,27 @@ pub(crate) fn with_options<T>(
     run: impl FnOnce() -> Result<T, RunError>,
 ) -> Result<T, RunError> {
     let given = |name: &str| record.get(name).filter(|value| !value.is_null());
-    let (jobs, checkpoint) = (given("n_jobs"), given("checkpoint"));
-    if jobs.is_none() && checkpoint.is_none() {
+    if RUN_OPTIONS.iter().all(|name| given(name).is_none()) {
         return run();
     }
+    let path = |name: &str| match given(name).map(Value::as_str) {
+        None => Ok(None),
+        Some(Some(path)) if !path.is_empty() => Ok(Some(path)),
+        Some(_) => Err(format!("`{name}` must be a path")),
+    };
+    let (jobs, checkpoint, workspace) = (given("n_jobs"), path("checkpoint")?, path("workspace")?);
     let workers = jobs.map_or(Ok(1), workers)?;
-    if cfg!(target_arch = "wasm32") && (workers > 1 || checkpoint.is_some()) {
+    let files = checkpoint.is_some() || workspace.is_some();
+    if cfg!(target_arch = "wasm32") && (workers > 1 || files) {
         return Err(RunError::unsupported(
-            "a run in WebAssembly has one worker and no file: leave out `checkpoint` and set \
-             `n_jobs` to 1",
+            "a run in WebAssembly has one worker and no file: leave out `checkpoint` and \
+             `workspace`, and set `n_jobs` to 1",
         ));
     }
-    let checkpoint = checkpoint.map(|path| match path.as_str() {
-        Some(path) if !path.is_empty() => RunCheckpoint::open(path).map_err(RunError::from),
-        _ => Err("`checkpoint` must be the path of a file".into()),
-    });
     let options = RunOptions {
         workers,
-        checkpoint: checkpoint.transpose()?,
+        checkpoint: checkpoint.map(RunCheckpoint::open).transpose()?,
+        workspace: workspace.map(PathBuf::from),
         idle: Mutex::default(),
     };
     let current = Current {
@@ -98,6 +103,12 @@ fn workers(jobs: &Value) -> Result<usize, String> {
             "`n_jobs` is {jobs}: write a number of workers from 1, or -1 for one per processor"
         )),
     }
+}
+
+/// The workspace that keeps the runs of this call.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn workspace() -> Option<PathBuf> {
+    CURRENT.with_borrow(|current| current.options.as_ref()?.workspace.clone())
 }
 
 /// Whether the run keeps its finished folds.

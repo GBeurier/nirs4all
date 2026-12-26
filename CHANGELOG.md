@@ -40,6 +40,17 @@
   Python and JavaScript, `runs::watch` in Rust and `--progress stderr` on the command line
   give each finished task. An error of this function, or Ctrl-C in Python, stops the run,
   which then has no result. A host implements `Host::worker` to give each worker its own.
+- `workspace` in the record of a run names a folder. Core creates the workspace and keeps each
+  run with its results and its model, or with its error when it fails. The results of a run
+  have its recipe and the dates `started_at` and `completed_at`. `find_runs` and the command
+  `workspace-runs` show the name, the status and the dates, and list a failed run as `failed`.
+- A workspace keeps named recipes. `save_recipe` takes any recipe of the DSL, or the recipe of
+  a stored run with `from_run`, with a category, a description and tags. `find_recipes`,
+  `read_recipe` and `remove_recipe` complete it. New operations of a workspace: `merge` copies
+  what another workspace has, `export_model` writes the `.n4a` file of a run, and
+  `record_failed_run` lists a run that ended with an error. `remove_run` takes a failed run
+  too. Each one has a command `workspace-...`, beside `workspace-import` and
+  `workspace-backup`.
 - `run_pipeline` in Rust returns `RunError`: `unsupported` tells a recipe that this version does
   not run yet from a recipe that is wrong. Python raises `UnsupportedRecipe`, a `ValueError`,
   for the first kind.
@@ -55,6 +66,17 @@
   steps of a recipe.
 - `RunResult` in Python reads the results once and has `per_dataset`, `summary`, `validate`,
   `run_id`, `artifacts_path` and `close`.
+- Core makes every operator of every variant before the first fit. A class that does not exist,
+  or that refuses its parameters, stops the run there, also in one choice of `_or_`.
+- `refit_scope` beside `folds` says which rows the final model learns when the list has one fold.
+- `aggregate` in the requests `query` and `top` of `read_results`, and `by_sample` in the options
+  of a chart, give the scores by sample of a finished run. In Python: `by_repetition`.
+- A row of the results has `branch_name`, `preprocessings`, `n_samples` and `n_features`.
+  `RunResult` in Python has `filter`, `runs`, `get_datasets` and `get_models`, and the values of
+  one target are a vector. Its `export(path, source=row)` writes the refitted model of a row.
+- `pipeline-save` keeps the scores of a run without a final model, and a run with several of them.
+- In Python, `run_pipelines` takes the matrix of a source as a NumPy array, which crosses to the
+  native library without a text.
 - The command line of all languages is in Core. New commands check a recipe
   (`recipe-check`) or a dataset (`dataset-check`) before a run, create and read a workspace
   (`workspace-create`, `-inspect`, `-runs`, `-best`, `-predictions`, `-statistics`,

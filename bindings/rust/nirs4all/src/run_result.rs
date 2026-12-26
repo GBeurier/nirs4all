@@ -33,6 +33,8 @@ pub(crate) struct RunFacts<'a> {
     pub feature_count: usize,
     /// The refits of the pipelines ranked second, third and so on.
     pub others: &'a [TrainingOutcome],
+    /// The metadata columns of the dataset, with one value for each row.
+    pub metadata: &'a Value,
     /// Class names by class number, empty when the numbers are the classes.
     pub class_names: &'a [String],
     /// The seeds that the operators of a host received. The outcome has it as a warning.
@@ -69,12 +71,18 @@ fn fold(key: &ScoreReportKey) -> Option<&str> {
     key.fold_id.as_ref().map(FoldId::as_str)
 }
 
-/// The fold as a row shows it: the name that the user gave, or the number that ends the
-/// name of a generated fold (`fold:split:campaign:0`).
-fn shown_fold(key: &ScoreReportKey) -> &str {
+/// The fold as a row shows it: the name that the user gave, or `fold0`, `fold1`… for the
+/// generated folds of a host (`fold:split:campaign:0`), as for those of a native splitter.
+fn shown_fold(key: &ScoreReportKey) -> String {
     let name = fold(key).unwrap_or(REFIT);
-    let generated = name.strip_prefix("fold:");
-    generated.map_or(name, |name| name.rsplit(':').next().unwrap_or(name))
+    match name
+        .strip_prefix("fold:")
+        .and_then(|name| name.rsplit(':').next())
+    {
+        Some(number) if number.parse::<usize>().is_ok() => format!("fold{number}"),
+        Some(name) => name.into(),
+        None => name.into(),
+    }
 }
 
 /// The mask of a target that has a hidden value.
@@ -310,6 +318,19 @@ impl<'a> Classes<'a> {
     }
 }
 
+/// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
+/// of a generator is no branch.
+fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
+    let group = metadata.get("dsl_branch_selector");
+    let group = group.and_then(|selector| selector["metadata"].as_object());
+    let group = group.filter(|columns| columns.len() == 1);
+    let group = group.and_then(|columns| columns.values().next().filter(|name| name.is_string()));
+    let choice = metadata.get("dsl_generator_choice");
+    let branch = metadata.get("dsl_branch");
+    let named = group.or(branch.filter(|name| Some(*name) != choice));
+    named.cloned().unwrap_or_default()
+}
+
 /// The models of the run: name, operator, parameters and the steps before each one.
 fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String, Value> {
     let operator = |node: &NodeId| {
@@ -341,6 +362,8 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         let steps = steps.filter(|id| *id != node && before.contains(id));
         let mut model = operator(node).unwrap_or_else(|| json!({"name": node}));
         model["steps"] = steps.filter_map(operator).collect();
+        let own = graph.nodes.iter().find(|other| other.id == *node);
+        model["branch"] = own.map_or(Value::Null, |own| branch_name(&own.metadata));
         // A base model of a stack is not a pipeline to compare with the others.
         model["feeds_model"] = json!(graph.edges.iter().any(|e| e.source.node_id == *node));
         found.insert(node.to_string(), model);
@@ -358,16 +381,19 @@ pub(crate) fn run_results(
     let mut order = Vec::new();
     let mut reports = Reports::new();
     let mut score_set = outcome.score_set.clone();
+    // A report of an average names no pipeline: it is the one of its outcome.
+    let mut pipelines = vec![selected; score_set.reports.len()];
     for other in facts.others {
         // Every outcome has the validation reports of all the pipelines.
         let own = other.score_set.reports.iter();
         let own = own.filter(|report| report.partition != PredictionPartition::Validation);
         score_set.reports.extend(own.cloned());
+        pipelines.resize(score_set.reports.len(), &other.selected_variant_id);
     }
-    for report in &score_set.reports {
+    for (report, pipeline) in score_set.reports.iter().zip(pipelines) {
         if report.level == PredictionLevel::Sample && role(&report.partition).is_some() {
             let mut key = report.key();
-            key.variant_id.get_or_insert_with(|| selected.clone());
+            key.variant_id.get_or_insert_with(|| pipeline.clone());
             order.push(key.clone());
             reports.insert(key, report);
         }
@@ -425,7 +451,7 @@ pub(crate) fn run_results(
             variant_id: scope(key).2.to_string(),
             model_name: name.as_str().unwrap_or_default().into(),
             partition: role(&key.partition).expect("a kept report").into(),
-            fold_id: shown_fold(key).into(),
+            fold_id: shown_fold(key),
             refit_context: context.unwrap_or_default().into(),
             sample_indices: Vec::new(),
             sample_ids: Some(Vec::new()),
@@ -523,6 +549,7 @@ pub(crate) fn run_results(
                 "group": column(|row| row.group_id.as_ref().map(ToString::to_string)),
                 "repetition": column(|row| row.origin_sample_id.as_ref()
                     .filter(|origin| **origin != row.sample_id).map(ToString::to_string)),
+                "metadata": facts.metadata,
             },
         },
     });

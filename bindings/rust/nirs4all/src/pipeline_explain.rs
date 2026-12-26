@@ -9,6 +9,7 @@ use std::path::Path;
 use dag_ml_core::PortablePredictorPackage;
 use n4m::explain::{linear_shap, model_agnostic_shap, ShapBaseline, ShapMethod, ShapOptions};
 use n4m::{Context, Matrix, MatrixRef};
+use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -415,6 +416,13 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let _runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     let package = validate_pipeline(&record["model"])?;
+    let sources = record["model"]["config"]["sources"].as_array();
+    if let Some(table) = sources.and_then(|all| all.iter().find(|one| io::is_table(one))) {
+        return Err(format!(
+            "an explanation changes numbers, and the source {} has words or empty cells; give the model a table of numbers to explain it",
+            table["name"]
+        ));
+    }
     let rows = read_rows(record, "pipeline-explain", &["options"])?;
     let columns = rows.x.first().map_or(0, Vec::len);
     if columns == 0 || rows.x.iter().any(|row| row.len() != columns) {

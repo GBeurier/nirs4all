@@ -106,10 +106,11 @@ fn archives_of_1_10_retrain_as_1_10() {
 
         let opened = open_owned_n4a_bytes(archive.clone().into(), N4aMemoryBudget::default());
         let stored = read_n4a_training_view(&opened.unwrap()).unwrap().outcome;
+
+        // Core chooses the library of the process, so it comes before the first call to Methods.
+        let (again, outcome) = runtime.retrain(archive, &record);
         let diff = max_diff(&output(&stored, x), &numbers(&case["stored"]));
         assert!(diff <= 1e-12, "{name}: stored {diff:e}");
-
-        let (again, outcome) = runtime.retrain(archive, &record);
         let diff = max_diff(&output(&outcome, x), &numbers(&case["retrained"]));
         eprintln!("{name}: .n4a retrain vs 1.10 {diff:e}");
         assert!(diff <= 1e-9, "{name}: {diff:e}");
