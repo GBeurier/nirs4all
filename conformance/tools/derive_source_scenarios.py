@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import sklearn
 from derive_metadata_scenarios import msc, pls, rmse, scale, snv
-from derive_registry_scenarios import source, spectra, write
+from derive_registry_scenarios import record, source, spectra, write
 
 PACK = Path(__file__).resolve().parents[1]
 # The scans of a sample are close: a mistake moves the RMSE by 3e-4 or more, and the tolerance is 1e-10.
@@ -174,6 +174,33 @@ def sources(data: Path, anchors: Path) -> None:
     del case.predict
 
 
+def bands(data: Path, anchors: Path) -> None:
+    """One source of ten wavelengths. The new rows have them from the longest to the shortest, with one more."""
+    x, y, ids, folds, parts = spectra(json.loads((data / "portable_dense_40x28.json").read_text()))
+    x, nm = x[:, :10], [1000 + 100 * band for band in range(10)]
+
+    def named(raw, wavelengths):
+        raw["dataset"]["sources"][0] |= {"axis_units": {"feature": "nm"}, "axis_coordinates": {"feature": wavelengths}}
+        return raw
+
+    write(data / "native_bands_40x10.json", named(record(x, y, ids, folds, parts, name="bands-40x10"), nm))
+    rows = [5, 39, 17, 28]
+    # The band 1450 is between 1500 and 1400, with values that no other band has.
+    given, turned = x[rows], [*nm[:4:-1], 1450, *nm[4::-1]]
+    read = np.insert(given[:, ::-1], 5, [9.0, -4.0, 7.0, 2.0], axis=1)
+    new_ids = [f"new-{row:02}" for row in rows]
+    query = named(record(read, np.zeros(4), new_ids, [None] * 4, ["predict"] * 4, name="new-bands"), turned)
+    query["dataset"] |= {"y": None, "partitions": {"dtype": "<U7", "shape": [4], "values": ["predict"] * 4}}
+    write(data / "native_bands_40x10.query_record.json", query)
+    case = Case(ids, y, folds, parts, new_ids)
+    right, steps = np.array(case.run([x], [[scale]], [given])["replay"]), [[scale]]
+    by_position = {"first_ten_columns": read[:, :10], "last_ten_columns": read[:, 1:], "without_the_new_band": given[:, ::-1]}
+    apart = {name: float(np.abs(np.array(case.run([x], steps, [rows])["replay"]) - right).max()) for name, rows in by_position.items()}
+    print("    largest error of a reading by position:", apart)
+    assert min(apart.values()) > 0.1
+    case.anchor(anchors / "native.sources.other_bands.json", ([x], steps, [given]), {"no_step_and_two_bands_less": ([x[:, 2:]], [[]], [given[:, 2:]])})
+
+
 def scan(x, r):
     """The scan `r` of each sample: another gain, and a wave of its own."""
     i, j = np.arange(len(x))[:, None], np.arange(x.shape[1])[None, :]
@@ -258,6 +285,7 @@ def repetitions(data: Path, anchors: Path) -> None:
 def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
     sources(out / "data", out / "anchors")
+    bands(out / "data", out / "anchors")
     repetitions(out / "data", out / "anchors")
 
 

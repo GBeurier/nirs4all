@@ -1,0 +1,31 @@
+schema: nirs4all.test-scenario.v0
+id: native.sources.other_bands
+title: "New rows with their wavelengths in another order and one wavelength more"
+families: [T02, T05]
+origin:
+  kind: new
+  ref: "nirs4all/tests/integration/api/test_removed_bands.py::test_predict"
+route: native
+data: data/native_bands_40x10.json
+query_record: data/native_bands_40x10.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {class: "n4m:preprocessing.scaling.standard_scale"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The model learns 1000 to 1900 nm. The new rows go from 1900 down to 1000, with 1450 between.
+# Their columns read by position give errors of more than 0.1.
+expect:
+  outcome: run
+  anchor: anchors/native.sources.other_bands.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
