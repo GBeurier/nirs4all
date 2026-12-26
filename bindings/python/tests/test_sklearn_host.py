@@ -1,6 +1,7 @@
 """Core runs a recipe and calls scikit-learn for its operators. The recipes of the
 `host.sklearn.*` scenarios check the numbers of each form; these tests check the host itself."""
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from nirs4all_core import NativePipeline, SklearnHost, run_pipeline
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import (
@@ -26,6 +27,7 @@ from sklearn.model_selection import (
     StratifiedKFold,
     TimeSeriesSplit,
 )
+from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import FeatureUnion, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.tree import DecisionTreeRegressor
@@ -114,6 +116,31 @@ def test_a_classifier_gives_its_probabilities():
     np.testing.assert_array_equal(np.array(answer["outputs"][0]["predictions"][0]["values"])[:, 0], model.predict(X))
     block, = answer["classification_probabilities"]
     np.testing.assert_allclose(block["values"], model.predict_proba(X), rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("names", [["no", "yes"], ["b", "c", "a"], [0, 1, 2, 3]], ids=["two", "three", "four"])
+def test_a_stack_of_classifiers_equals_that_of_scikit_learn(names):
+    """The last model learns from every probability, and with two classes from that of the second one."""
+    codes, rng = np.arange(90) % len(names), np.random.default_rng(0)
+    x, y = np.eye(len(names), 6)[codes] * 1.7 + rng.normal(size=(90, 6)), np.array(names)[codes]
+    folds = list(StratifiedKFold(3, shuffle=True, random_state=1).split(x, y))
+    ids, label = [f"s{row:02d}" for row in range(90)], np.empty(90, dtype=object)
+    for number, (_, held) in enumerate(folds):
+        label[held] = f"f{number}"
+    record = copy.deepcopy(CLASSES)
+    record |= {"origin_ids": ids, "fold_ids": label.tolist()}
+    inner = record["dataset"]
+    kind = "int64" if y.dtype.kind == "i" else "<U3"
+    inner |= {"sample_ids": ids, "y": {"dtype": kind, "shape": [90], "values": y.tolist()}, "partitions": {"dtype": "<U5", "shape": [90], "values": ["train"] * 90}}
+    inner["sources"][0] |= {"sample_ids": ids, "array": {"dtype": "float64", "shape": [90, 6], "values": x.tolist()}}
+    bases = [GaussianNB(), LogisticRegression(C=0.3, max_iter=2000)]
+    last = LogisticRegression(C=0.7, max_iter=2000)
+    result = run_pipeline(record, [{"branch": [[model] for model in bases]}, {"merge": "predictions"}, last], host=SklearnHost())
+    new = rng.normal(size=(20, 6)) + 0.8
+    block, = result.predict(new)["classification_probabilities"]
+    named = [(str(place), model) for place, model in enumerate(bases)]
+    expected = StackingClassifier(named, last, cv=folds, stack_method="predict_proba").fit(x, y).predict_proba(new)
+    np.testing.assert_allclose(block["values"], expected, rtol=0, atol=1e-9)
 
 
 def test_a_run_without_a_seed_is_repeated_and_says_the_seeds():

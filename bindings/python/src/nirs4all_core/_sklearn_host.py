@@ -39,11 +39,16 @@ class SklearnHost:
         self._handles = count(1)
 
     def recipe(self, value: Any) -> Any:
-        """Write the classes and the objects of a recipe as references. Core refuses those that have no role."""
+        """Write the classes and the objects of a recipe as references. Core refuses those that have no role.
+
+        An operator with a method ``recipe_steps`` stands for several steps, and writes them itself.
+        """
         if isinstance(value, Mapping):
+            # Each choice of a generator is a list of steps.
+            value = {key: [_steps([item]) if _writes_steps(item) else item for item in items] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
             return {key: self.recipe(_search(item) if key in ("finetune_params", "tuning") else item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
-            return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in value]
+            return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in _steps(value)]
         if hasattr(value, "tolist"):
             return value.tolist()
         cls = value if isinstance(value, type) else type(value)
@@ -260,6 +265,26 @@ def _library_of(cls: type) -> str | None:
     """Name and version of the distribution of a class. The code of the user has none."""
     names = _packages().get(cls.__module__.partition(".")[0])
     return f"{names[0]} {metadata.version(names[0])}" if names else None
+
+
+def _writes_steps(step: Any) -> Any:
+    """The operator of a step that stands for several steps, or None."""
+    operator = (step.get("model") or step.get("residual")) if isinstance(step, Mapping) else step
+    return operator if hasattr(operator, "recipe_steps") and not isinstance(operator, type) else None
+
+
+def _steps(value: Any) -> list[Any]:
+    steps: list[Any] = []
+    for step in value:
+        operator = _writes_steps(step)
+        if operator:
+            steps = operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
+        elif steps and isinstance(steps[-1], Mapping) and "merge" in steps[-1] and _role(step) in ("classifier", "regressor"):
+            # The name of a class does not say that it is a model, and a merge can ask for one.
+            steps = [*steps, {"model": step}]
+        else:
+            steps = [*steps, step]
+    return steps
 
 
 def _role(operator: Any) -> str | None:
