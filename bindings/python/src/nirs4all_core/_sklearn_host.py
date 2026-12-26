@@ -400,7 +400,7 @@ def _is_stateless(found: Any) -> bool:
 
     try:
         return not get_tags(found() if isinstance(found, type) else found).requires_fit
-    except Exception:  # A class with a required parameter, or without tags, says nothing.
+    except Exception:  # noqa: BLE001 A class with a required parameter, or without tags, says nothing.
         return False
 
 
