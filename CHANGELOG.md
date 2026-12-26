@@ -27,6 +27,10 @@
   the refusal names the operator and its library. Another major version of the library gives
   a warning. In Python: `export("model.n4a")` of a run, `NativePipeline.load(path, host=...)`,
   and `host=` in `predict_n4a_native`, `retrain_n4a_native` and `Workspace.session`.
+- `retrain_n4a_native` of Python has `mode` and `new_model`. A transfer also takes the model
+  of a recipe run, with the operators of a host: it keeps the transformers and the steps on
+  the target of the winner. In Rust, `RetrainMode::Transfer` holds `new_model` as JSON, a
+  step in the language of the stored recipe.
 - `SklearnHost` writes tuples and nested operators in the recipe, so a new session retrains
   `make_pipeline(PCA(2), Ridge())`.
 

@@ -17,9 +17,9 @@ use crate::methods_contracts::{NativeLinearPipelineFacts, NativePipelineRecipe};
 use dag_ml_core::artifact_facets::*;
 use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ControllerManifest,
-    ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NodeId, NumericMatrix,
-    NumericView, Phase, PortablePredictorPackage, PredictCohortConstructionRequest,
-    PredictCohortRole, SampleId, SampleRelationSet, TrainingOutcome, TrainingReplayRequest,
+    ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NumericMatrix, NumericView,
+    Phase, PortablePredictorPackage, PredictCohortConstructionRequest, PredictCohortRole,
+    RefitArtifactRecord, SampleId, SampleRelationSet, TrainingOutcome, TrainingReplayRequest,
     TrainingRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
 use nirs4all_io_core::{canonical_json::parse_json_value, public_dataset as io};
@@ -529,7 +529,7 @@ pub(crate) struct StoredTraining {
 #[derive(Default)]
 pub(crate) struct UnscoredRetrain {
     pub(crate) transfer_of: Option<String>,
-    pub(crate) kept: BTreeMap<NodeId, Vec<u8>>,
+    pub(crate) kept: crate::methods::KeptStates,
 }
 
 impl StoredTraining {
@@ -570,15 +570,13 @@ impl StoredTraining {
 
     /// Every fitted step before the model.
     pub(crate) fn transfer(&self) -> UnscoredRetrain {
-        let fingerprint = match &self.fit {
-            StoredFit::Scored(outcome) => &outcome.outcome_fingerprint,
-            StoredFit::Unscored(package) => &package.package_fingerprint,
-        };
         let steps = self.fit.states().into_iter();
-        let steps = steps.filter(|(node, _)| node.as_str().starts_with("transform:"));
+        let steps = steps.filter(|(record, _)| record.node_id.as_str().starts_with("transform:"));
         UnscoredRetrain {
-            transfer_of: Some(fingerprint.clone()),
-            kept: steps.map(|(n, state)| (n.clone(), state.clone())).collect(),
+            transfer_of: Some(self.fit.fingerprint().to_owned()),
+            kept: steps
+                .map(|(record, state)| (record.node_id.clone(), vec![state.clone()]))
+                .collect(),
         }
     }
 }
@@ -598,7 +596,7 @@ impl StoredFit {
     }
 
     /// The state of every fitted step.
-    pub(crate) fn states(&self) -> Vec<(&NodeId, &Vec<u8>)> {
+    pub(crate) fn states(&self) -> Vec<(&RefitArtifactRecord, &Vec<u8>)> {
         let (records, states): (Vec<_>, _) = match self {
             Self::Scored(outcome) => {
                 let bundle = &outcome.execution_bundle;
@@ -612,8 +610,15 @@ impl StoredFit {
         };
         let states = records
             .into_iter()
-            .map(|record| (&record.node_id, &states[&record.artifact.id]));
+            .map(|record| (record, &states[&record.artifact.id]));
         states.collect()
+    }
+
+    pub(crate) fn fingerprint(&self) -> &str {
+        match self {
+            Self::Scored(outcome) => &outcome.outcome_fingerprint,
+            Self::Unscored(package) => &package.package_fingerprint,
+        }
     }
 
     /// The parameters that the selection gave to the model.
@@ -695,11 +700,12 @@ fn stored_training_from_owner_context(
     let (_, source_id) = recipe.bindings(campaign)?;
     let Some(package) = proof.predictor_package() else {
         let package = proof.initial_refit_package().expect("matched above");
-        let linear = recipe.linear()?;
-        if !linear.has_model()
-            || linear.graph_steps().len() != package.effective_plan.node_plans.len()
-        {
-            return Err(mismatch("the recipe differs from the fitted steps"));
+        if let StoredRecipe::Linear(linear) = &recipe {
+            if !linear.has_model()
+                || linear.graph_steps().len() != package.effective_plan.node_plans.len()
+            {
+                return Err(mismatch("the recipe differs from the fitted steps"));
+            }
         }
         return Ok(StoredTraining {
             fit: StoredFit::Unscored(Box::new(package.clone())),

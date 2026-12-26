@@ -2,7 +2,7 @@
 //! Numerics, execution, leakage validation and portable state belong upstream.
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_pipeline.rs"]
-mod dsl_pipeline;
+pub(crate) mod dsl_pipeline;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
 pub(crate) mod dsl_search;
@@ -91,12 +91,12 @@ pub(crate) fn retrain_recipe(
     fit: &StoredFit,
 ) -> Result<NativePipelineRecipe, String> {
     let (first, last) = (recipe.splitter().is_some(), recipe.steps.len() - 1);
-    for (node_id, state) in fit.states() {
-        let index = node_id.as_str().strip_prefix("transform:");
+    for (record, state) in fit.states() {
+        let index = record.node_id.as_str().strip_prefix("transform:");
         let index = index.and_then(|index| index.parse::<usize>().ok());
         let step = &mut recipe.steps[index.map_or(last, |index| index + usize::from(first))];
         let known = n4m::roles::method_info(&step.method_id).map_err(|e| e.to_string())?;
-        let mut given = fit.plan().node_plans[node_id].params.clone();
+        let mut given = fit.plan().node_plans[&record.node_id].params.clone();
         given.retain(|name, _| known.params.iter().any(|param| &param.name == name));
         let class = format!("n4m:{}", step.method_id);
         let token = serde_json::json!({"class": class, "params": given});
@@ -173,8 +173,17 @@ fn prepare_operation(
     let runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     let operands = operand_bindings(request, provider);
-    let store = crate::methods::register_feature_store(&mut controllers, runtime, operands, names)
-        .map_err(|e| e.to_string())?;
+    let metadata = &request.campaign.metadata;
+    let graph = metadata.contains_key(dag::DSL_TRAINING_RECIPE_METADATA_KEY);
+    let store = crate::methods::register_host_feature_store(
+        &mut controllers,
+        runtime,
+        operands,
+        names,
+        None,
+        graph.then_some(&request.graph),
+    )
+    .map_err(|e| e.to_string())?;
     if needs_split(request) {
         *request =
             dag::materialize_training_split(request, provider.relations(), provider, &controllers)
@@ -294,7 +303,6 @@ pub(crate) fn fit_unscored_pipeline(
     library: &Path,
     run_id: &str,
 ) -> Result<(dag_ml_core::InitialFullRefitPackage, Vec<String>), String> {
-    use dag_ml_core as dag;
     if retrain.is_none()
         && (recipe.splitter().is_some()
             || recipe.steps.last().is_none_or(|s| s.role != "regressor"))
@@ -323,16 +331,39 @@ pub(crate) fn fit_unscored_pipeline(
     };
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
+    let package = fit_without_folds(
+        request,
+        &provider,
+        names,
+        retrain.unwrap_or_default(),
+        library,
+        run_id,
+    )?;
+    Ok((package, provider.unused_input_warnings()))
+}
+
+/// Fit every step of the request once on the training rows, apart from those that a
+/// transfer keeps.
+fn fit_without_folds(
+    mut request: TrainingRequest,
+    provider: &DatasetPackageMethodsProvider,
+    names: Vec<String>,
+    retrain: UnscoredRetrain,
+    library: &Path,
+    run_id: &str,
+) -> Result<dag_ml_core::InitialFullRefitPackage, String> {
+    use dag_ml_core as dag;
+    let metadata = &mut request.campaign.metadata;
     metadata.insert(PREDICTION_NAMES_METADATA.into(), serde_json::json!(names));
     let classes = request.options.outputs[0].class_labels.concat();
     if !classes.is_empty() {
         metadata.insert(CLASS_LABELS_METADATA.into(), serde_json::json!(classes));
     }
-    let UnscoredRetrain { transfer_of, kept } = retrain.unwrap_or_default();
+    let UnscoredRetrain { transfer_of, kept } = retrain;
     if let Some(source) = transfer_of {
         metadata.insert(TRANSFER_OF_METADATA.into(), source.into());
     }
-    let (controllers, store) = prepare_operation(&mut request, &provider, library, Some(names))?;
+    let (controllers, store) = prepare_operation(&mut request, provider, library, Some(names))?;
     store.keep(kept);
     let fit = || -> dag::Result<dag::InitialFullRefitPackage> {
         let mut registry = dag::ControllerRegistry::new();
@@ -354,15 +385,14 @@ pub(crate) fn fit_unscored_pipeline(
             training_envelope: provider.external_envelope(),
             training_sample_ids: &samples.map(|r| r.sample_id.clone()).collect::<Vec<_>>(),
             controllers: &controllers,
-            data_provider: &provider,
+            data_provider: provider,
             root_seed,
             resource_limits: None,
             scheduler: dag::InitialRefitScheduler::Sequential,
         })?;
         Ok(execution.package)
     };
-    let package = fit().map_err(|e| e.to_string())?;
-    Ok((package, provider.unused_input_warnings()))
+    fit().map_err(|e| e.to_string())
 }
 
 fn check_prediction_names(

@@ -4,8 +4,11 @@ use super::*;
 use crate::n4a::{write_n4a_owned, N4aMember, N4aMemberBytes, N4aMemberInput, N4aWriteRequest};
 use crate::n4a_native_package::read_native_package;
 use crate::native_pipeline_contract::{validate_pipeline, DSL_PIPELINE_SCHEMA};
+use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, written, DslFit};
 use crate::pipeline_workflow::run_pipeline;
-use dag_ml_core::{PortablePredictorPackage, DSL_TRAINING_RECIPE_SCHEMA};
+use dag_ml_core::{
+    DslTrainingRecipe, GraphSpec, NodeKind, PortablePredictorPackage, DSL_TRAINING_RECIPE_SCHEMA,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -98,7 +101,143 @@ pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Value> {
     Ok(record)
 }
 
-/// Run the stored recipe again: folds, selection and refit see the new rows only.
+/// The nodes of the winner start with this in the graph of a recipe with generators.
+fn winner(stored: &StoredTraining) -> Option<(usize, String)> {
+    let states = stored.fit.states();
+    let id = states.first()?.0.node_id.as_str();
+    let index = id.strip_prefix("gen:sweep:c")?.split_once(':')?.0;
+    Some((index.parse().ok()?, format!("gen:sweep:c{index}:")))
+}
+
+/// The pipeline of the winner, with its model or `new_model`.
+fn winning_recipe(
+    stored: &StoredTraining,
+    recipe: &Value,
+    new_model: Option<&Value>,
+) -> Result<DslTrainingRecipe, String> {
+    let recipe = DslTrainingRecipe::deserialize(recipe).map_err(|e| e.to_string())?;
+    let index = winner(stored).map_or(0, |(index, _)| index);
+    let mut recipe = recipe.pipeline(index).map_err(|e| e.to_string())?;
+    let mut dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
+    if let Some(model) = new_model {
+        let steps = match &mut dsl {
+            Value::Object(fields) => ["pipeline", "steps"]
+                .into_iter()
+                .find_map(|key| fields.get(key).map(|_| key))
+                .and_then(|key| fields.get_mut(key)),
+            steps => Some(steps),
+        };
+        let last = steps.and_then(|steps| steps.as_array_mut()?.last_mut());
+        let last = last.filter(|step| step.get("model").is_some() && model.get("model").is_some());
+        *last.ok_or(
+            "new_model replaces the last step of the recipe: write both as `{\"model\": ...}`",
+        )? = model.clone();
+        recipe.tuning = None;
+    } else if recipe.tuning.is_some()
+        || written(&dsl, "finetune_params")
+            .iter()
+            .any(|v| !v.is_null())
+    {
+        return Err("a transfer fits a model with fixed parameters, and this recipe searches them: give new_model with the parameters to use, or use mode full to search again".into());
+    }
+    recipe.dsl = serde_json::from_value(dsl).map_err(|e| e.to_string())?;
+    Ok(recipe)
+}
+
+/// The states of the stored winner for the nodes of `graph`, which is its pipeline alone:
+/// the transformers and the steps on the target. The filters and the augmenters learn from
+/// the new rows.
+fn kept_states(stored: &StoredTraining, graph: &GraphSpec) -> Result<UnscoredRetrain, String> {
+    let models = graph.nodes.iter().filter(|n| n.kind == NodeKind::Model);
+    if models.count() > 1 {
+        return Err("a transfer fits one model, and this recipe has several that learn from each other or share the rows: use mode full".into());
+    }
+    let prefix = winner(stored).map_or_else(String::new, |(_, prefix)| prefix);
+    let nodes = stored.fit.plan().graph_plan.graph.nodes.iter();
+    let nodes = nodes.filter(|node| node.id.as_str().starts_with(&prefix));
+    let nodes = nodes.collect::<Vec<_>>();
+    let mut kept = crate::methods::KeptStates::new();
+    for (record, state) in stored.fit.states() {
+        let at = nodes.iter().position(|node| node.id == record.node_id);
+        let pair = at.and_then(|at| Some((nodes[at], graph.nodes.get(at)?)));
+        let pair = pair.filter(|_| nodes.len() == graph.nodes.len());
+        let Some((old, new)) = pair.filter(|(old, new)| old.kind == new.kind) else {
+            return Err(format!(
+                "the step of `{}` is not in the recipe",
+                record.node_id
+            ));
+        };
+        let on_target = crate::methods::target_state_index(&record.artifact);
+        match (&old.kind, on_target) {
+            (NodeKind::Transform, _)
+                if (&old.operator, &old.params) != (&new.operator, &new.params) =>
+            {
+                return Err(format!("the step `{}` differs from the stored one", new.id));
+            }
+            (NodeKind::Transform, _) => kept.entry(new.id.clone()).or_default().push(state.clone()),
+            (_, Some(step)) => {
+                let states = kept.entry(new.id.clone()).or_default();
+                states.resize(states.len().max(step + 1), Vec::new());
+                states[step] = state.clone();
+            }
+            _ => {}
+        }
+    }
+    Ok(UnscoredRetrain {
+        transfer_of: Some(stored.fit.fingerprint().to_owned()),
+        kept,
+    })
+}
+
+/// Fit the pipeline of the winner once on every new row, without folds and scores.
+fn refit(
+    stored: &StoredTraining,
+    recipe: &Value,
+    value: &Value,
+    request: &NativeRetrainRequest<'_>,
+) -> ActionResult<NativeRetrained> {
+    let new_model = match &request.mode {
+        RetrainMode::Transfer { new_model } => {
+            stored.check_same_bands(&normalized_record(value)?)?;
+            new_model.as_ref()
+        }
+        RetrainMode::Full => None,
+    };
+    let recipe = winning_recipe(stored, recipe, new_model).map_err(NativeActionError::Record)?;
+    let transfer = matches!(request.mode, RetrainMode::Transfer { .. });
+    let keep = |graph: &GraphSpec| match transfer {
+        true => kept_states(stored, graph),
+        false => Ok(UnscoredRetrain::default()),
+    };
+    let fit = fit_dsl_pipeline(
+        &json!({"dataset": value, "pipeline": recipe}),
+        &stored.source_id,
+        request.runtime.library,
+        request.run_id,
+        Some(&keep),
+    );
+    let DslFit::Unscored(package, recipe, warnings) = fit.map_err(untrained)? else {
+        unreachable!("a fit without folds has no score")
+    };
+    let container = seal_model_facets(
+        request.record,
+        value,
+        build_initial_refit_artifact_facets(&package)?,
+        request.container_id,
+        request.embed_training_record,
+        request.memory_budget,
+    )?;
+    let recipe = serde_json::to_value(recipe).map_err(untrained)?;
+    Ok(NativeRetrained {
+        container: with_recipe(container, &recipe, request.memory_budget)?,
+        source_id: stored.source_id.clone(),
+        outcome: None,
+        warnings,
+    })
+}
+
+/// Full: run the stored recipe again, so folds, selection and refit see the new rows only.
+/// A transfer, or a model without folds, gives one fit of the winner.
 pub(super) fn retrain(
     stored: &StoredTraining,
     request: NativeRetrainRequest<'_>,
@@ -106,14 +245,15 @@ pub(super) fn retrain(
     let StoredRecipe::Dsl(recipe) = &stored.recipe else {
         unreachable!("the caller has the linear recipes")
     };
-    if !matches!(request.mode, RetrainMode::Full) {
-        return Err(NativeActionError::Record(
-            "a transfer keeps the fitted steps of a recipe with `steps` and `candidates` only; use mode full for a DAG-ML recipe".into(),
-        ));
-    }
     let value = decode_record(request.record, request.memory_budget)?;
     normalized_record(&value)?;
     configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
+    if !matches!(
+        (&stored.fit, &request.mode),
+        (StoredFit::Scored(_), RetrainMode::Full)
+    ) {
+        return refit(stored, recipe, &value, &request);
+    }
     let run = run_pipeline(
         &json!({"dataset": value, "pipeline": recipe}),
         &stored.source_id,

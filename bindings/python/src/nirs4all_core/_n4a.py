@@ -131,6 +131,8 @@ def retrain_n4a_native(
     embed_training_record: bool = True,
     memory_budget_bytes: int | None = None,
     host: Any = None,
+    mode: str = "full",
+    new_model: Any = None,
 ) -> dict[str, Any]:
     """Fit a stored model on new data and return ``{"archive_bytes", "view"}``.
 
@@ -139,12 +141,21 @@ def retrain_n4a_native(
     archive from one fit; ``archive_bytes`` stays unchanged. ``host`` runs the
     operators that Methods does not have: see ``run_pipeline``.
 
+    ``mode="transfer"`` keeps the fitted transformers and selectors of the
+    selected pipeline, and its steps on the target. The filters and augmenters
+    learn from the new rows, and the model, or ``new_model``, is fitted once on
+    all of them, without folds and scores. ``new_model`` is a step in the
+    language of the stored recipe, such as ``{"model": ...}``.
+
     ``archive_bytes`` accepts bytes or a real open Core ``N4aFile``. File reads
     verify the materialized bytes and reuse validated metadata; the handle stays
     open. ``None`` inherits its opening budget; an explicit request overrides it
     for the whole call. Closed or changed files raise ``ValueError``; other
     archive argument types raise ``TypeError``.
     """
+    hosts = _hosts(host)
+    if new_model is not None:
+        new_model = json.dumps(hosts[0].recipe(new_model) if hosts else new_model)
     archive, view = _native("retrain_n4a_native_with_view")(
         archive_bytes,
         record=record,
@@ -154,7 +165,9 @@ def retrain_n4a_native(
         container_id=container_id,
         embed_training_record=embed_training_record,
         memory_budget_bytes=_budget(memory_budget_bytes),
-        hosts=_hosts(host),
+        hosts=hosts,
+        mode=mode,
+        new_model=new_model,
     )
     if not isinstance(archive, bytes):
         raise RuntimeError("native n4a retraining returned non-bytes archive content")

@@ -305,8 +305,8 @@ pub(crate) fn host_method(
 
 /// Before a prediction: refuse a fitted state whose operator this session does not have, and
 /// warn of a library that has another major version than the one that wrote the state.
-pub(crate) fn admit_host_states(
-    records: &[RefitArtifactRecord],
+pub(crate) fn admit_host_states<'a>(
+    records: impl IntoIterator<Item = &'a RefitArtifactRecord>,
 ) -> dag_ml_core::Result<BTreeSet<String>> {
     let session = host_session();
     let mut warnings = BTreeSet::new();

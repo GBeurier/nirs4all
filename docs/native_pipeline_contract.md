@@ -417,7 +417,8 @@ the record back, without the result rows. `n4a-inspect`, `n4a-predict` and `n4a-
 read this file. The file has the recipe as the user wrote it (`recipe.json`), the scores
 and one member for each fitted state. It has no row of the dataset, but it has the
 predictions of the run. `n4a-retrain` runs the recipe again on the new rows, with its
-folds and its selection; `--mode transfer` is for a recipe with `steps`.
+folds and its selection. `--mode transfer` keeps the fitted steps before the model: see
+[native n4a actions](n4a_native_actions.md).
 
 ## Operators of a host language
 

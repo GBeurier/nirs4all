@@ -48,7 +48,7 @@ use nirs4all::{
     parse_native_recipe_json, predict_n4a_model,
     produce_n4a_native_with_view as core_produce_n4a_native_with_view, read_n4a_training_view,
     retrain_n4a_native as core_retrain_n4a_native, NativeActionRequest, NativeInput,
-    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy,
+    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy, RetrainMode,
 };
 use pyo3::{
     buffer::PyBuffer,
@@ -1020,7 +1020,9 @@ fn produce_n4a_native_with_view<'py>(
     container_id,
     embed_training_record = true,
     memory_budget_bytes = None,
-    hosts = Vec::new()
+    hosts = Vec::new(),
+    mode = "full",
+    new_model = None
 ))]
 #[allow(clippy::too_many_arguments)]
 fn retrain_n4a_native_with_view<'py>(
@@ -1034,6 +1036,8 @@ fn retrain_n4a_native_with_view<'py>(
     embed_training_record: bool,
     memory_budget_bytes: Option<u64>,
     hosts: Vec<Bound<'_, PyAny>>,
+    mode: &str,
+    new_model: Option<&str>,
 ) -> PyResult<(Bound<'py, PyBytes>, String)> {
     let (archive_input, budget) = native_archive_input(archive_bytes, memory_budget_bytes)?;
     let (archive, view) =
@@ -1044,7 +1048,8 @@ fn retrain_n4a_native_with_view<'py>(
             let produced = core_retrain_n4a_native(
                 &container,
                 NativeRetrainRequest {
-                    mode: Default::default(),
+                    mode: RetrainMode::parse(mode, new_model, budget)
+                        .map_err(|e| e.to_string())?,
                     record,
                     runtime: NativeRuntime {
                         library: Path::new(methods_library_path),

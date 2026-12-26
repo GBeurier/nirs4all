@@ -274,8 +274,11 @@ impl ModelPrediction {
         match &self.replay {
             FacetMethodsReplayOutcome::Predictor(replay) => serde_json::to_value(replay),
             FacetMethodsReplayOutcome::ChildRefit(replay) => serde_json::to_value(replay),
-            FacetMethodsReplayOutcome::InitialRefit(replay, probabilities) => {
+            FacetMethodsReplayOutcome::InitialRefit(replay, probabilities, warnings) => {
                 let mut value = serde_json::to_value(replay)?;
+                if !warnings.is_empty() {
+                    value["warnings"] = warnings.as_slice().into();
+                }
                 if !probabilities.is_empty() {
                     value["classification_probabilities"] = serde_json::to_value(probabilities)?;
                 }
@@ -506,9 +509,10 @@ pub enum RetrainMode {
     #[default]
     Full,
     /// The fitted transformers and selectors are kept. Filters and augmenters run
-    /// again, and the model, or `new_model`, is fitted.
+    /// again, and the model, or `new_model`, is fitted. `new_model` is a step in the
+    /// language of the stored recipe.
     Transfer {
-        new_model: Option<NativePipelineStep>,
+        new_model: Option<serde_json::Value>,
     },
 }
 
@@ -608,11 +612,17 @@ pub(crate) fn retrain_stored(
     if let RetrainMode::Transfer { new_model } = &request.mode {
         let model =
             |step: &NativePipelineStep| matches!(step.role.as_str(), "regressor" | "classifier");
-        if new_model.as_ref().is_some_and(|step| !model(step)) {
-            return Err(NativeActionError::Record(NEW_MODEL.into()));
-        }
+        let refused = || NativeActionError::Record(NEW_MODEL.into());
+        changed = match new_model {
+            Some(step) => Some(
+                <NativePipelineStep as serde::Deserialize>::deserialize(step)
+                    .ok()
+                    .filter(model)
+                    .ok_or_else(refused)?,
+            ),
+            None => None,
+        };
         stored.check_same_bands(&normalized)?;
-        changed = new_model.clone();
         retrain = stored.transfer();
     }
     let mut recipe = recipe()?;

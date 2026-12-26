@@ -198,6 +198,67 @@ fn the_models_of_a_host_are_members_with_their_library() {
 }
 
 #[test]
+fn a_transfer_keeps_the_states_before_the_model() {
+    let old = data();
+    let mut new = old.clone();
+    let rows = new["dataset"]["sources"][0]["array"]["values"].as_array_mut();
+    for (index, row) in rows.unwrap().iter_mut().enumerate() {
+        for value in row.as_array_mut().unwrap() {
+            *value = json!(value.as_f64().unwrap() * 2. + index as f64);
+        }
+    }
+    let states = |archive: &OwnedN4a| {
+        let stored = crate::n4a_owner_portable::read_stored_training(archive, Default::default());
+        let stored = stored.unwrap_or_else(|error| panic!("{error}"));
+        let states = stored.fit.states().into_iter();
+        let states = states.map(|(record, state)| {
+            let target = crate::methods::target_state_index(&record.artifact).is_some();
+            let transform = record.node_id.as_str().contains("transform");
+            (target || transform, state.clone())
+        });
+        let (kept, model): (Vec<_>, Vec<_>) = states.partition(|(kept, _)| *kept);
+        (kept, model)
+    };
+    let ridges =
+        json!({"model": {"_or_": [ridge(), {"class": PLS, "params": {"n_components": 1}}]}});
+    for (steps, new_model) in [
+        (
+            json!([SCALE, {"y_processing": SCALE}, {"model": ridge()}]),
+            None,
+        ),
+        (json!([SCALE, CENTER, ridges]), None),
+        (
+            json!([{"branch": {"a": [SCALE], "b": [CENTER]}}, {"merge": "features"}, ridges]),
+            None,
+        ),
+        (
+            json!([CENTER, {"model": ridge()}]),
+            Some(json!({"model": LINE})),
+        ),
+    ] {
+        let host = toy("toy");
+        let archive = sealed(&hosted(&host, steps.clone(), &old, json!({})).unwrap());
+        let mode = RetrainMode::Transfer { new_model };
+        let made = with_toys(&[&host], || again(&archive, &new, mode));
+        let made = made.unwrap_or_else(|error| panic!("{steps}: {error}"));
+        assert!(made.outcome.is_none());
+        let ((before, model), (after, fitted)) = (states(&archive), states(&made.container));
+        assert!(!before.is_empty() && before == after, "{steps}");
+        assert_ne!(model, fitted, "{steps}");
+        // A second transfer starts from the first one, and a full retrain keeps no state.
+        let transfer = RetrainMode::Transfer { new_model: None };
+        let second = with_toys(&[&host], || again(&made.container, &new, transfer)).unwrap();
+        assert_eq!(
+            states(&second.container),
+            (after.clone(), fitted),
+            "{steps}"
+        );
+        let full = with_toys(&[&host], || again(&made.container, &new, RetrainMode::Full));
+        assert_ne!(states(&full.unwrap().container).0, after, "{steps}");
+    }
+}
+
+#[test]
 fn without_the_host_the_archive_can_be_read_and_names_what_it_needs() {
     let data = data();
     let record = hosted(&toy("toy"), json!([SNV, LINE]), &data, json!({})).unwrap();
@@ -270,9 +331,6 @@ fn another_schema_or_a_changed_member_is_refused() {
     other["dataset"]["sources"][0]["feature_names"][0] = json!("g0");
     let error = replayed(&archive, &other).unwrap_err();
     assert!(error.contains("schema"), "{error}");
-    let transfer = RetrainMode::Transfer { new_model: None };
-    let error = again(&archive, &data, transfer).err().unwrap();
-    assert!(error.contains("use mode full"), "{error}");
     let linear = run_steps(
         json!([{"method_id": "models.regularized.ridge", "role": "regressor"}]),
         json!([{}]),

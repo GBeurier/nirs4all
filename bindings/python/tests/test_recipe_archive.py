@@ -26,7 +26,8 @@ from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
-from test_sklearn_host import CLASSES, RECORD, X, predicted
+from sklearn.svm import SVR
+from test_sklearn_host import CLASSES, RECORD, X, Y, predicted
 
 LIBRARY = os.environ.get("N4M_LIBRARY_PATH", "")
 pytestmark = pytest.mark.skipif(not LIBRARY, reason="needs the Methods library")
@@ -138,6 +139,69 @@ def test_the_native_entries_take_a_host(tmp_path):
     again = retrain_n4a_native(archive, record=record, run_id="run:again", container_id="again", host=SklearnHost(), **runtime)
     answer = predict_n4a_native(again["archive_bytes"], host=SklearnHost(), **asked)
     assert answer["replay"]["outputs"][0]["predictions"][0]["values"] == block["values"]
+
+
+@pytest.mark.parametrize("model, new_model", [
+    ({"model": Ridge(alpha=0.25)}, None),
+    ({"model": {"_or_": [Ridge(alpha=0.25), Ridge(alpha=4.0)]}}, None),
+    ({"model": Ridge(alpha=0.25)}, {"model": SVR(C=3.0)}),
+    ({"model": Ridge(), "finetune_params": {"engine": "n4m", "n_trials": 2, "model_params": {"alpha": [0.1, 1.0]}}}, {"model": Ridge(alpha=0.5)}),
+])
+def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model):
+    from hashlib import sha256
+    from pathlib import Path
+
+    runtime = {"methods_library_path": LIBRARY, "methods_library_sha256": sha256(Path(LIBRARY).read_bytes()).hexdigest()}
+    steps = [StandardScaler(), {"y_processing": MinMaxScaler()}, model]
+    result = run_pipeline(RECORD, steps, host=SklearnHost())
+    archive = result.export(tmp_path / "model.n4a").read_bytes()
+    new = json.loads(json.dumps(RECORD))
+    X_new, y_old = X[::-1] * 1.5 + 2, Y.reshape(12, -1)
+    y_new = y_old * 3 - 7
+    new["dataset"]["sources"][0]["array"]["values"][:12] = X_new.tolist()
+    new["dataset"]["y"]["values"][:12] = y_new.reshape(Y.shape).tolist()
+    asked = {"record": json.dumps(new).encode(), "host": SklearnHost(), "container_id": "again", "run_id": "run:again"}
+    made = retrain_n4a_native(archive, mode="transfer", new_model=new_model, **asked, **runtime)
+    assert made["view"]["training"]["outcome"] is None
+
+    # The same fit by scikit-learn alone: scalers of the old rows, model of the new rows.
+    scaler, target = StandardScaler().fit(X), MinMaxScaler().fit(y_old)
+    models = [new_model["model"]] if new_model else [Ridge(alpha=0.25), Ridge(alpha=4.0)]
+    expected = []
+    for estimator in models:
+        estimator.fit(scaler.transform(X_new), target.transform(y_new).ravel())
+        expected.append(target.inverse_transform(estimator.predict(scaler.transform(X_new)).reshape(-1, 1)))
+    external = {"record": json.dumps(new).encode(), "entrypoint": "predict-external", "source_id": "spectra",
+                "partition": "train", "request_id": "request:host", "run_id": "run:host", **runtime}
+    answer = predict_n4a_native(made["archive_bytes"], host=SklearnHost(), **external)
+    block = answer["replay"]["outputs"][0]["prediction"]
+    values = dict(zip(block["sample_ids"], block["values"], strict=True))
+    values = np.array([values[f"r{i}"] for i in range(12)])
+    # The run selects the small alpha: the target is linear in the bands.
+    np.testing.assert_allclose(values, expected[0], rtol=1e-10)
+
+    # A full retrain of a model without folds fits every step again.
+    full = retrain_n4a_native(made["archive_bytes"], **asked, **runtime)
+    answer = predict_n4a_native(full["archive_bytes"], host=SklearnHost(), **external)
+    assert not np.allclose(answer["replay"]["outputs"][0]["prediction"]["values"], block["values"])
+
+
+def test_a_transfer_names_what_it_cannot_keep(tmp_path):
+    from hashlib import sha256
+    from pathlib import Path
+
+    asked = {"methods_library_path": LIBRARY, "methods_library_sha256": sha256(Path(LIBRARY).read_bytes()).hexdigest(),
+             "record": json.dumps(RECORD).encode(), "container_id": "again", "run_id": "run:again", "mode": "transfer"}
+    search = {"model": Ridge(), "finetune_params": {"engine": "n4m", "n_trials": 2, "model_params": {"alpha": [0.1, 1.0]}}}
+    stack = [{"branch": [[StandardScaler(), Ridge()], [Ridge()]]}, {"merge": "predictions"}, Ridge()]
+    for index, (steps, new_model, text) in enumerate([
+        ([StandardScaler(), search], None, "this recipe searches them"),
+        (stack, None, "several that learn from each other"),
+        ([StandardScaler(), {"model": Ridge()}], StandardScaler(), "new_model replaces the last step"),
+    ]):
+        archive = run_pipeline(RECORD, steps, host=SklearnHost()).export(tmp_path / f"{index}.n4a").read_bytes()
+        with pytest.raises(ValueError, match=text):
+            retrain_n4a_native(archive, new_model=new_model, host=SklearnHost(), **asked)
 
 
 def test_a_workspace_predicts_with_the_model_of_a_run(tmp_path):

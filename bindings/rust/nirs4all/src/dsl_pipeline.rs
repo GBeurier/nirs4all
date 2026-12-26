@@ -461,6 +461,34 @@ pub(super) fn run_dsl_pipeline(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
+    match fit_dsl_pipeline(record, source_id, library, run_id, None)? {
+        DslFit::Scored(run) => Ok(*run),
+        DslFit::Unscored(..) => unreachable!("only a retrain fits without folds"),
+    }
+}
+
+pub(crate) enum DslFit {
+    /// The record of a run.
+    Scored(Box<Value>),
+    /// One fit on every training row, its recipe, and what it did not use.
+    Unscored(
+        Box<dag_ml_core::InitialFullRefitPackage>,
+        Box<DslTrainingRecipe>,
+        Vec<String>,
+    ),
+}
+
+/// The states that a fit without folds loads, for the graph of its recipe.
+pub(crate) type KeepSteps<'a> = &'a dyn Fn(&GraphSpec) -> Result<UnscoredRetrain, String>;
+
+/// Run a recipe, or fit it once without folds when `keep` is there.
+pub(crate) fn fit_dsl_pipeline(
+    record: &Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+    keep: Option<KeepSteps<'_>>,
+) -> Result<DslFit, String> {
     let mut record = record.clone();
     let mut hosted = BTreeMap::new();
     if let Some(session) = host::host_session() {
@@ -598,6 +626,15 @@ pub(super) fn run_dsl_pipeline(
             .any(|seed| !seed.is_null());
         let _ = session.run_seed.set((seed, given));
     }
+    if let Some(keep) = keep {
+        request.campaign.split_invocation = None;
+        let names = request.options.outputs[0].target_names.clone();
+        let retrain = keep(&request.graph)?;
+        let package = fit_without_folds(request, &provider, names, retrain, library, run_id)?;
+        warnings.extend(provider.unused_input_warnings());
+        let recipe = Box::new(input.pipeline);
+        return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
+    }
     if needs_split(&request) {
         if let Some(split) = &mut request.campaign.split_invocation {
             let method = split.params.get("method_id").and_then(Value::as_str);
@@ -666,18 +703,18 @@ pub(super) fn run_dsl_pipeline(
             class_names: class_names.unwrap_or_default(),
         },
     )?;
-    Ok(json!({
+    Ok(DslFit::Scored(Box::new(json!({
         "schema": DSL_PIPELINE_SCHEMA,
         "schema_version": 1,
         "config": {"source_id": source_id, "pipeline": input.pipeline},
         "training_outcome": training,
         "package": package,
         "results": results,
-    }))
+    }))))
 }
 
 /// The values of `key` in a recipe, wherever a generator put them.
-fn written<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
+pub(crate) fn written<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
     match value {
         Value::Object(fields) => fields
             .iter()
