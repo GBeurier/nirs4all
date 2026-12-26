@@ -610,6 +610,23 @@ fn class_stack(first: Value, last: Value) -> Value {
     ])
 }
 
+#[test]
+fn a_merge_keeps_the_best_classifier_by_a_metric_of_its_probabilities() {
+    let data = graded(two);
+    let models = [classifier(LOGISTIC, 1), classifier(LOGISTIC, 3)];
+    let stack = |branch: Value, selector: Value| {
+        let steps = json!([{"branch": [branch, [classifier(LOGISTIC, 2)]]},
+            {"merge": {"predictions": [selector, {"branch": 1}]}}, classifier(LOGISTIC, 1)]);
+        run(steps, &data).unwrap()
+    };
+    let alone = |model: &Value| held_out(&stack(json!([model]), json!({"branch": 0})));
+    let alone = models.each_ref().map(alone);
+    for metric in ["roc_auc", "log_loss"] {
+        let best = json!({"branch": 0, "select": "best", "metric": metric});
+        assert!(alone.contains(&held_out(&stack(json!(models), best))), "{metric}");
+    }
+}
+
 /// The rows of `spectra` in the same folds with three classes, under other names.
 fn graded(name: impl Fn(&str) -> &'static str) -> Value {
     let path = "../../../conformance/scenarios/data/native_spectra_text_classes.json";

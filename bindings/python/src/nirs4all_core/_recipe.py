@@ -126,7 +126,9 @@ def _search(options: Any) -> Any:
 
 
 def _ranges(values: Any) -> Any:
-    """A tuple of two numbers is a range, and JSON has lists only."""
+    """A tuple of two numbers is a range, and JSON has lists only. A dictionary with other keys than names is one value."""
+    if isinstance(values, Mapping) and not all(isinstance(key, str) for key in values):
+        return {"dict": [[key, item] for key, item in values.items()]}
     if isinstance(values, Mapping):
         return {key: _ranges(item) for key, item in values.items()}
     if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
