@@ -15,13 +15,6 @@
       "matches_ast": "2e06d8b4c1416192",
       "prefixes": []
     },
-    "AutoTransferPreprocessingController": {
-      "keywords": [
-        "auto_transfer_preproc"
-      ],
-      "matches_ast": "0370cbfbce7b64c3",
-      "prefixes": []
-    },
     "BranchController": {
       "keywords": [
         "branch"
@@ -309,7 +302,6 @@
       "pipeline"
     ],
     "workflow_keywords": [
-      "auto_transfer_preproc",
       "branch",
       "concat_transform",
       "feature_augmentation",

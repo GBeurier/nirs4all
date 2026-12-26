@@ -341,13 +341,14 @@ metadata = {
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `n_samples` | Background samples, the reference of the SHAP values | 100 |
+| `n_samples` | Background rows, the reference of the values | 100 |
 | `sample_indices` | Rows of the data to explain | All |
-| `explainer_type` | `'auto'`, `'linear'`, `'tree'`, `'permutation'`, `'kernel'`, `'deep'` | `'auto'` |
-| `visualizations` | List of plots: `'spectral'`, `'summary'`, `'waterfall'`, `'force'`, `'beeswarm'` | `['spectral', 'summary']` |
-| `bin_size` | Features per bin (int or dict per viz) | 10 |
-| `bin_stride` | Step between bins | Same as bin_size |
-| `bin_aggregation` | `'mean'`, `'sum'`, `'mean_abs'`, `'sum_abs'` | `'mean'` |
+| `explainer_type` | `'auto'`, `'linear'`, `'permutation'`, `'kernel'`, `'exact'` | `'auto'` |
+| `engine` | `'n4m'`, `'shap'`, `'lime'` | `'n4m'` |
+| `visualizations` | List of plots: `'spectral'`, `'summary'`, `'waterfall'`, `'force'`, `'beeswarm'` | None |
+| `bin_size` | Features per bin (int or dict per viz) | 20 |
+| `bin_stride` | Step between bins | 10 |
+| `bin_aggregation` | `'mean'`, `'sum'`, `'mean_abs'`, `'sum_abs'` | `'sum'` |
 
 ---
 

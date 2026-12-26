@@ -190,29 +190,18 @@ explanation = nirs4all.explain(
 )
 ```
 
-### Explainer Types
+### Methods
 
-nirs4all automatically selects the best SHAP explainer for your model, but you can override:
+Core computes the values with nirs4all-methods. A recipe whose steps are all affine gets exact values
+for each column; another one gets sampled values for groups of columns. Choose another method or a
+Python package when you need it:
 
 ```python
-# Tree-based models (Random Forest, XGBoost, LightGBM)
-explanation = nirs4all.explain(
-    model="model.n4a", data=X_test,
-    explainer_type="tree",
-)
-
-# Linear models (PLS, Ridge, Lasso)
-explanation = nirs4all.explain(
-    model="model.n4a", data=X_test,
-    explainer_type="linear",
-)
-
-# Any model (slower but universal)
-explanation = nirs4all.explain(
-    model="model.n4a", data=X_test,
-    explainer_type="kernel",
-)
+nirs4all.explain(model="model.n4a", data=X_test, explainer_type="kernel", group_width=10)
+nirs4all.explain(model="model.n4a", data=X_test, engine="shap")
 ```
+
+See {doc}`/user_guide/visualization/shap` for every option.
 
 ### ExplainResult
 

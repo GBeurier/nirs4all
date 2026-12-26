@@ -339,7 +339,6 @@ tests/integration/examples/test_generator_syntax_recipe.py
 tests/integration/examples/test_native_tuning_conformal_example.py
 tests/integration/examples/test_simple_pls_config.py
 tests/integration/parity/test_augmentation_composition.py
-tests/integration/parity/test_auto_transfer_train_scope.py::test_public_supervised_transfer_uses_only_fold_training_labels
 tests/integration/parity/test_branch_followups.py
 tests/integration/parity/test_conformance_dual_engine.py::test_dual_engine_conformance[aggregation_classification_vote]
 tests/integration/parity/test_conformance_dual_engine.py::test_dual_engine_conformance[aggregation_rep_mean]

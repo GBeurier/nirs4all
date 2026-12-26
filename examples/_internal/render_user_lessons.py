@@ -455,7 +455,7 @@ def deployment_and_operators() -> None:
     f = Lesson("auto_transfer_preproc", "Choose preprocessing for instrument transfer",
                "Compare source measurements with an explicit target-instrument adaptation cohort.")
     f.card(40, 158, 371, 146, "Source instrument", ["40 observations × 31 features", "Original calibration cohort"])
-    f.card(40, 365, 371, 146, "Target instrument", ["8 observations × 31 features", "Explicit adaptation cohort"], PURPLE)
+    f.card(40, 365, 371, 146, "Target instrument", ["32 observations × 31 features", "Explicit adaptation cohort"], PURPLE)
     f.card(483, 254, 306, 179, "Selector", ["Compare candidate recipes", "Measure transfer criterion", "Choose a recommendation"], TEAL)
     f.card(865, 254, 295, 179, "Selected transform", ["One recommendation", "Then fit the predictor", "Validate unseen target rows"], TEAL)
     f.line(418, 237, 473, 314, True)

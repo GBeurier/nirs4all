@@ -600,7 +600,7 @@ result = nirs4all.explain(
     model,              # Trained model
     data,               # Data to explain
     n_samples=None,     # Number of background samples for SHAP
-    explainer_type="auto",  # SHAP explainer type
+    explainer_type="auto",  # Method of the engine
     verbose=1,          # Verbosity level
 )
 ```
@@ -612,8 +612,8 @@ result = nirs4all.explain(
 | `model` | `dict`, path or `RunResult` | Trained model |
 | `data` | array, `dict`, path or dataset | Data to explain |
 | `n_samples` | `int` | Number of background samples for SHAP |
-| `explainer_type` | `str` | "auto", "tree", "kernel", "deep", or "linear" (a pipeline with preprocessing takes "auto", "kernel" or, for a linear model, "linear"); with `explainer_backend="methods"`: "auto", "permutation", "exact", "kernel", "lime", "occlusion", "linear" or "tree" |
-| `explainer_backend` | `str` | Keyword option: "shap" (default) or "methods" (nirs4all-methods kernels, general lane only); see the SHAP user guide for its options |
+| `explainer_type` | `str` | "auto", "linear", "permutation", "kernel" or "exact" |
+| `engine` | `str` | Keyword option: "n4m" (default), "shap" or "lime"; see {doc}`/user_guide/visualization/shap` for every option |
 
 **Returns:** `ExplainResult` containing SHAP values and feature importance.
 

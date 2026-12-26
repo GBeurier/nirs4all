@@ -4,7 +4,6 @@ Controllers for data manipulation operators (branch, merge, resampler, augmentat
 feature selection, exclusion, tagging, repetition transformation).
 """
 
-from .auto_transfer_preproc import AutoTransferPreprocessingController
 from .branch import BranchController
 from .branch_utils import (
     group_samples_by_value_mapping,
@@ -29,7 +28,6 @@ __all__ = [
     "ResamplerController",
     "FeatureSelectionController",
     "ConcatAugmentationController",
-    "AutoTransferPreprocessingController",
     "ExcludeController",
     "TagController",
     "MergeController",

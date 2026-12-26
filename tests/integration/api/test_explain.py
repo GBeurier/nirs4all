@@ -1,0 +1,155 @@
+"""``nirs4all.explain`` on models with operators of Python.
+
+Core has the tests of the explanation itself. Here: the operators of scikit-learn inside it, the data that Python
+gives, and the packages ``shap`` and ``lime`` against n4m on a linear model whose values are known.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
+
+import nirs4all
+from nirs4all.data.dataset import SpectroDataset
+
+pytestmark = pytest.mark.sklearn
+
+SLOPES = np.array([1.5, -2.0, 0.0, 0.25, 3.0])
+
+
+def spectra(columns: int = 5, rows: int = 30) -> np.ndarray:
+    return np.random.default_rng(3).normal(loc=2, size=(rows, columns))
+
+
+def fitted(steps: list[Any], x: np.ndarray, y: np.ndarray, folder: Path) -> Any:
+    return nirs4all.run([KFold(3), *steps], (x, y), workspace_path=folder, save_charts=False, verbose=0)
+
+
+def explained(model: Any, data: Any, **options: Any) -> Any:
+    return nirs4all.explain(model, data, verbose=0, plots_visible=False, **options)
+
+
+@pytest.fixture(scope="module")
+def line(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, np.ndarray]:
+    """A model that predicts ``x @ SLOPES + 7`` exactly."""
+    x = spectra()
+    return fitted([StandardScaler(), LinearRegression()], x, x @ SLOPES + 7, tmp_path_factory.mktemp("line")), x
+
+
+@pytest.mark.parametrize("engine, method", [
+    ("n4m", "auto"), ("n4m", "linear"), ("n4m", "permutation"), ("n4m", "exact"), ("n4m", "kernel"),
+    ("shap", "auto"), ("shap", "kernel"), ("shap", "exact"),
+])
+def test_each_engine_finds_the_slopes_of_a_line(engine: str, method: str, line: Any) -> None:
+    if engine == "shap":
+        pytest.importorskip("shap")
+    model, x = line
+    result = explained(model, x, engine=engine, explainer_type=method)
+    np.testing.assert_allclose(result.values, SLOPES * (x - x.mean(axis=0)), atol=1e-7)
+    np.testing.assert_allclose(result.base_value, x.mean(axis=0) @ SLOPES + 7, atol=1e-7)
+    record = result.to_explanation_v1()
+    assert record["engine"]["name"] == ("nirs4all-methods" if engine == "n4m" else "python-shap")
+    assert record["additivity_max_abs_error"] < 1e-7
+    if method == "auto":
+        assert record["kind"] == ("linear_shap" if engine == "n4m" else "permutation_shap")
+
+
+def test_lime_finds_the_slopes_of_a_line(line: Any) -> None:
+    """Its ridge pulls each slope a little to zero."""
+    pytest.importorskip("lime")
+    model, x = line
+    result = explained(model, x, engine="lime", sample_indices=[0, 4])
+    expected = (SLOPES * (x - x.mean(axis=0)))[[0, 4]]
+    np.testing.assert_allclose(result.values, expected, atol=0.02 * np.abs(expected).max())
+    assert not result.to_explanation_v1()["additive"]
+
+
+def test_an_archive_and_a_row_of_the_result_give_the_same_explanation(line: Any, tmp_path: Path) -> None:
+    model, x = line
+    expected = explained(model, x).to_explanation_v1()
+    assert explained(model.best, x).to_explanation_v1() == expected
+    assert explained(model.export(tmp_path / "line.n4a"), x).to_explanation_v1() == expected
+
+
+def test_a_dataset_keeps_its_wavelengths(line: Any, tmp_path: Path) -> None:
+    x = spectra(30)
+    model = fitted([PLSRegression(3)], x, x[:, 4] - x[:, 20], tmp_path)
+    data = SpectroDataset("new")
+    data.add_samples(x[:8], {"partition": "test"}, headers=[str(1100 + 2 * column) for column in range(30)], header_unit="nm")
+    result = explained(model, data, group_width=10, output_dir=tmp_path / "out")
+    record = result.to_explanation_v1()
+    assert (record["axis"]["kind"], record["axis"]["values"][:2]) == ("wavelength", [1100.0, 1102.0])
+    assert result.feature_names[0] == "1100–1118" and result.values.shape == (8, 3)
+    # A group of a linear explanation is the sum of its columns.
+    alone = explained(model, x[:8]).values
+    np.testing.assert_allclose(result.values, alone.reshape(8, 3, 10).sum(axis=2), atol=1e-9)
+    assert json.loads((tmp_path / "out" / "explanation_v1.json").read_text()) == record
+    assert (tmp_path / "out" / "shap_values.csv").is_file()
+
+
+def test_a_forest_and_a_nonlinear_step_are_sampled(tmp_path: Path) -> None:
+    x = spectra()
+    y = np.sin(x[:, 0]) + x[:, 1]
+    for name, steps in (("forest", [RandomForestRegressor(20, random_state=0)]), ("log", [FunctionTransformer(np.tanh), KNeighborsRegressor(3)])):
+        model = fitted(steps, x, y, tmp_path / name)
+        result = explained(model, x, sample_indices=[2, 9], n_samples=20)
+        assert result.explainer_type == "permutation_shap"
+        np.testing.assert_allclose(result.values.sum(axis=1) + result.base_value, np.ravel(nirs4all.predict(model, x).y_pred)[[2, 9]], atol=1e-9)
+        np.testing.assert_array_equal(result.values, explained(model, x, sample_indices=[2, 9], n_samples=20).values)
+        with pytest.raises(ValueError, match="affine"):
+            explained(model, x, explainer_type="linear")
+
+
+def test_shap_and_n4m_agree_on_every_combination_of_columns(tmp_path: Path) -> None:
+    pytest.importorskip("shap")
+    x = spectra()
+    model = fitted([RandomForestRegressor(20, random_state=0)], x, np.sin(x[:, 0]) + x[:, 1], tmp_path)
+    ours, theirs = (explained(model, x, engine=engine, explainer_type="exact", sample_indices=[1, 7]).values for engine in ("n4m", "shap"))
+    np.testing.assert_allclose(ours, theirs, atol=1e-9)
+
+
+@pytest.mark.parametrize("engine", ["n4m", "shap"])
+def test_a_classifier_is_explained_by_the_probability_of_a_class(engine: str, tmp_path: Path) -> None:
+    if engine == "shap":
+        pytest.importorskip("shap")
+    x = spectra()
+    model = fitted([LinearDiscriminantAnalysis()], x, np.where(x[:, 0] + x[:, 1] > 4, "wheat", "maize"), tmp_path)
+    result = explained(model, x, engine=engine, output="wheat")
+    record = result.to_explanation_v1()
+    assert record["output"] == {"index": 1, "label": "wheat", "space": "class_probability"}
+    probabilities = nirs4all.predict(model, x).y_proba[:, 1]
+    np.testing.assert_allclose(result.values.sum(axis=1) + result.base_value, probabilities, atol=1e-9)
+
+
+@pytest.mark.parametrize("options, reason", [
+    ({"engine": "captum"}, "n4m"),
+    ({"engine": "shap", "explainer_type": "tree"}, "permutation"),
+    ({"engine": "shap", "group_width": 2}, "group_width"),
+    ({"explainer_type": "tree"}, "permutation"),
+    ({"bin": 3}, "bin"),
+    ({"visualizations": ["pie"]}, "spectral"),
+    ({"output": 4}, "output"),
+])
+def test_a_wrong_option_says_what_there_is(options: dict[str, Any], reason: str, line: Any) -> None:
+    if options.get("engine") == "shap":
+        pytest.importorskip("shap")
+    model, x = line
+    with pytest.raises(ValueError, match=reason):
+        explained(model, x, **options)
+
+
+def test_a_model_of_an_earlier_version_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "old.n4a").write_bytes(b"PK")
+    with pytest.raises(ValueError, match="Core did not fit this one"):
+        explained(tmp_path / "old.n4a", spectra())

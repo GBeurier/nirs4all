@@ -51,9 +51,6 @@ def test_keyword_coverage_documented() -> None:
     yet (each entry must point to an issue or follow-up note).
     """
     intentionally_uncovered = {
-        # auto_transfer_preproc is a transfer-learning shortcut; coverage
-        # belongs in the transfer-learning suite, not the parity oracle.
-        "auto_transfer_preproc",
         # NA-handling kwargs (na_policy / fill_value) require a fixture
         # with missing values; deferred to a follow-up phase.
         "na_policy",

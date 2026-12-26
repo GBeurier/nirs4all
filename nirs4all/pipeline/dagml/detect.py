@@ -38,7 +38,7 @@ def steps_with_fit_inputs(value: Any) -> list[dict[str, Any]]:
 
 def _reads_test_rows(step: dict[str, Any]) -> bool:
     """Tell whether a step fits on the spectra of the test rows, or chooses with them."""
-    return step.get("fit_on_all") is True or "auto_transfer_preproc" in step
+    return step.get("fit_on_all") is True
 
 
 # Stands for the synthetic rows a dataset already holds when a run starts. It

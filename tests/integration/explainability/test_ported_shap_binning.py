@@ -48,7 +48,7 @@ def test_figure_bins_sum_exact_attributions(explained: Any, monkeypatch: pytest.
     monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(np.asarray(height)), draw_bars(self, x, height, *a, **k))[1])
     monkeypatch.setattr(shap.plots, "waterfall", lambda explanation, *a, **k: (waterfalls.append(explanation), draw_waterfall(explanation, *a, **k))[1])
     result = nirs4all.explain(
-        archive, x, engine="dag-ml", explainer_type="linear", n_samples=len(x), plots_visible=False, verbose=0, visualizations=["spectral", "waterfall"],
+        archive, x, explainer_type="linear", plots_visible=False, verbose=0, visualizations=["spectral", "waterfall"],
         bin_size={"spectral": 10, "waterfall": 20}, bin_stride={"spectral": 5, "waterfall": 20}, bin_aggregation={"spectral": "mean", "waterfall": "sum"},
     )
     np.testing.assert_allclose(result.values, attributions, atol=1e-6)
@@ -70,7 +70,7 @@ def test_spectral_figure_shows_the_last_channels(size: int, stride: int, starts:
     bars: list[np.ndarray] = []
     draw_bars = matplotlib.axes.Axes.bar
     monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(np.asarray(height)), draw_bars(self, x, height, *a, **k))[1])
-    nirs4all.explain(archive, x, engine="dag-ml", explainer_type="linear", n_samples=len(x), plots_visible=False, verbose=0,
+    nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False, verbose=0,
                      visualizations=["spectral"], bin_size=size, bin_stride=stride)
     importance = np.abs(attributions).mean(axis=0)
     heights, = bars
@@ -79,10 +79,32 @@ def test_spectral_figure_shows_the_last_channels(size: int, stride: int, starts:
 
 @pytest.mark.parametrize("options, reason", [
     ({"visualizations": ["waterfall"], "bin_size": {"waterfall": 20}, "bin_stride": {"waterfall": 10}}, "disjoint"),
-    ({"visualizations": [], "explainer_type": "invalid_explainer_type"}, "explainer"),
-], ids=["overlapping-waterfall", "unknown-explainer"])
+    ({"visualizations": ["waterfall"], "bin_aggregation": {"waterfall": "mean"}}, "disjoint"),
+    ({"visualizations": [], "explainer_type": "invalid_explainer_type"}, "permutation"),
+], ids=["overlapping-waterfall", "averaged-waterfall", "unknown-explainer"])
 def test_wrong_explanation_requests_are_refused(options: dict[str, Any], reason: str, explained: Any) -> None:
     """Overlapping waterfall bins count a column twice. Published 1.10.0 refuses them too; its private test engine drew them."""
     archive, x, _, _ = explained
     with pytest.raises(ValueError, match=reason):
-        nirs4all.explain(archive, x, engine="dag-ml", plots_visible=False, verbose=0, **options)
+        nirs4all.explain(archive, x, plots_visible=False, verbose=0, **options)
+
+
+def test_spectral_figure_uses_supplied_axis_and_keeps_legacy_label():
+    pytest.importorskip("shap")
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from nirs4all.visualization.analysis.shap import ShapAnalyzer
+
+    analyzer = ShapAnalyzer()
+    figures = []
+    analyzer._finalize_figure = lambda fig=None, *, plots_visible: figures.append(fig)
+    analyzer.shap_values = np.random.default_rng(0).normal(size=(4, 6))
+    analyzer.data = np.ones((4, 6))
+    analyzer.bin_size, analyzer.bin_stride, analyzer.bin_aggregation = 2, 2, "sum"
+    analyzer.plot_spectral_importance(feature_names=[str(1100 + 2 * index) for index in range(6)], plots_visible=False,
+                                      axis_values=[1100.0 + 2 * index for index in range(6)], axis_label="Wavelength (nm)")
+    analyzer.plot_spectral_importance(feature_names=[f"transformed_{index}" for index in range(6)], plots_visible=False,
+                                      axis_values=list(range(6)), axis_label="Transformed feature index")
+    analyzer.plot_spectral_importance(feature_names=[str(4000 + index) for index in range(6)], plots_visible=False)
+    assert [figure.axes[0].get_xlabel() for figure in figures] == ["Wavelength (nm)", "Transformed feature index", "Wavelength (cm-1)"]

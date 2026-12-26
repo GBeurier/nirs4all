@@ -101,8 +101,6 @@ def test_an_unknown_model_is_named_in_the_error(workspace, name):
         _predict(workspace, chain_id)
     with pytest.raises(RtError, match=chain_id):
         nirs4all.retrain(source, (X, Y), verbose=0, trust_host_state=True)
-    with pytest.raises(ValueError, match=chain_id):
-        nirs4all.explain(source, X[TRAIN:], verbose=0, trust_host_state=True)
 
 
 def test_a_result_exports_its_model_after_its_run_was_removed(tmp_path):

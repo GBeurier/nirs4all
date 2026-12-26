@@ -215,8 +215,6 @@ def feature_step(step: Any) -> tuple[bool, bool]:
             from nirs4all.controllers.data.exclude import ExcludeController
 
             return True, any(not TransformerMixinController._is_stateless(op) for op in ExcludeController()._parse_filters(step["exclude"]))
-        if "auto_transfer_preproc" in step:
-            return True, True
     parsed = StepParser().parse(step)
     from nirs4all.pipeline.steps.router import ControllerRouter
 

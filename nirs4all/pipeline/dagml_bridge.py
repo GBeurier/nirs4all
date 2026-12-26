@@ -1178,23 +1178,7 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
                 "shape": {"fit_rows": "all_observations"},
             }
         if "auto_transfer_preproc" in step:
-            if set(step) != {"auto_transfer_preproc"}:
-                raise NotImplementedError("auto_transfer_preproc does not support sibling step keywords in DAG-ML")
-            config = step["auto_transfer_preproc"] or {}
-            if not isinstance(config, dict):
-                raise TypeError("auto_transfer_preproc configuration must be a mapping")
-            if config.get("source_partition", "train") not in {"train", "test"} or config.get("target_partition", "test") not in {"train", "test"}:
-                raise NotImplementedError("DAG-ML auto_transfer_preproc currently supports train/test source and target partitions")
-            from nirs4all.pipeline.config.component_serialization import serialize_component
-
-            return {
-                "preprocessing": {
-                    "class": "nirs4all.pipeline.dagml.auto_transfer.DagMLAutoTransferPreprocessor",
-                    "params": {"config": serialize_component(config)},
-                },
-                "metadata": {"nirs4all_fit_on_all": True, "nirs4all_auto_transfer_preproc": True},
-                "shape": {"fit_rows": "all_observations"},
-            }
+            raise NotImplementedError("Core runs `auto_transfer_preproc`, and this recipe has another part that Core does not run yet")
         if "y_processing" in step:
             from nirs4all.pipeline.dagml.target_capture import has_categorical_target_output
 
@@ -1327,10 +1311,6 @@ def pipeline_to_dsl(pipeline: list[Any], dsl_id: str = "nirs4all-pipeline") -> d
             # compat importer's class-name inference. A meta-estimator may
             # expose predict on its instance only once the final model is fit.
             node = {"preprocessing": {"class": node["class"]}, "params": node["params"]}
-        if channels is not None and isinstance(step, dict) and "auto_transfer_preproc" in step:
-            # The selector sees the flattened feature matrix, but the chosen
-            # preprocessing is fitted/applied to each existing processing lane.
-            node.setdefault("metadata", {})["nirs4all_upstream_processing_channels"] = True
         lowered.append(node)
         if isinstance(step, dict) and "feature_augmentation" in step:
             channels = node

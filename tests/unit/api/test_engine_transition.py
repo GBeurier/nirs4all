@@ -504,11 +504,6 @@ def test_public_helpers_reject_dagml_until_native_paths_exist(operation: str, ca
     assert caught.value.cause in {"invalid_request", "unsupported_capability"}
 
 
-def test_dagml_explain_requires_a_captured_model() -> None:
-    with pytest.raises(ValueError, match="captured .n4a archive or a trained DAG"):
-        explain({"model_name": "dummy"}, np.zeros((2, 3)), engine="dag-ml")
-
-
 @pytest.mark.parametrize("source_type", [NativeMethodsRunResult, NativeMethodsRefitResult])
 def test_retrain_in_memory_native_results_fail_closed_before_execution(
     source_type: type[object],
@@ -615,38 +610,6 @@ def test_predict_native_run_result_is_direct_and_never_constructs_a_legacy_runne
     assert prediction.y_pred.tolist() == [[4.0]]
     assert prediction.metadata == {"engine": "native", "sample_ids": ["p1"]}
     assert observed["sample_ids"] == ["p1"]
-
-
-def test_explain_native_run_result_refuses_before_constructing_a_legacy_runner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """General SHAP refuses a result without a captured DAG predictor."""
-
-    result = object.__new__(NativeMethodsRunResult)
-    result.per_dataset = {}
-    forbid_pipeline_runner(monkeypatch)
-
-    with pytest.raises(ValueError, match="General explain requires a captured"):
-        explain(model=result, data={"X": np.asarray([[2.0]])})
-
-
-@pytest.mark.parametrize("engine", ["native", "dual"])
-def test_explain_native_run_result_refuses_unavailable_native_engines(engine: str) -> None:
-    result = object.__new__(NativeMethodsRunResult)
-    if engine == "dual":
-        with pytest.raises(ValueError, match="retired"):
-            explain(model=result, data={"X": np.asarray([[2.0]])}, engine=engine)
-        return
-    with pytest.raises(RtError) as caught:
-        explain(model=result, data={"X": np.asarray([[2.0]])}, engine=engine)
-    assert caught.value.verb == "explain"
-    assert caught.value.cause == "unsupported_capability"
-
-
-def test_explain_native_run_result_is_not_a_captured_dagml_model() -> None:
-    result = object.__new__(NativeMethodsRunResult)
-    with pytest.raises(ValueError, match="captured .n4a archive or a trained DAG"):
-        explain(model=result, data={"X": np.asarray([[2.0]])}, engine="dag-ml")
 
 
 def test_predict_native_archive_accepts_raw_matrix_with_explicit_keyword_identities(

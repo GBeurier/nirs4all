@@ -16,7 +16,6 @@ from .charts.spectral_distribution import SpectralDistributionController
 
 # Import core controller infrastructure
 from .controller import OperatorController
-from .data.auto_transfer_preproc import AutoTransferPreprocessingController
 from .data.branch import BranchController
 from .data.concat_transform import ConcatAugmentationController
 from .data.exclude import ExcludeController
@@ -59,7 +58,6 @@ __all__ = [
     'TagController',
     'ResamplerController',
     'ConcatAugmentationController',
-    'AutoTransferPreprocessingController',
     'BranchController',
     'CrossValidatorController',
     'DataChartController',

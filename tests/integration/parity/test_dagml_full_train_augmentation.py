@@ -1246,8 +1246,6 @@ def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, monkeypatch, 
 @pytest.mark.parametrize("step", [roles.MSC(), roles.SNV()])
 def test_exported_step_before_augmentation_predicts_like_the_run(tmp_path, step) -> None:
     """The exported model gives the predictions of the run and stays affine to explain."""
-    from nirs4all.api.general_explain import _is_affine_predictor
-
     path = float32_target_copy(dataset_path("regression"), tmp_path)
     augmentation = {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42,
@@ -1259,4 +1257,4 @@ def test_exported_step_before_augmentation_predicts_like_the_run(tmp_path, step)
     np.testing.assert_allclose(replay, np.ravel(final["y_pred"]), rtol=0, atol=1e-9)
 
     linear = nirs4all.run([StandardScaler(), augmentation, KFold(3), {"model": PLSRegression(3)}], path, save_artifacts=False, verbose=0)
-    assert _is_affine_predictor(linear._dagml_refit_artifacts[0]["estimator"])
+    assert nirs4all.explain(linear, held_out, plots_visible=False, verbose=0).explainer_type == "linear_shap"

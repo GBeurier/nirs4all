@@ -460,7 +460,6 @@ def test_native_session_refuses_all_explicit_legacy_top_level_paths() -> None:
         lambda: nirs4all.run(object(), object(), engine="legacy", session=session),  # type: ignore[arg-type]
         lambda: nirs4all.predict(session=session, engine="legacy"),
         lambda: nirs4all.retrain(object(), object(), engine="legacy", session=session),  # type: ignore[arg-type]
-        lambda: nirs4all.explain(object(), object(), engine="legacy", session=session),  # type: ignore[arg-type]
     ]
     for legacy_call in legacy_calls:
         with pytest.raises(ValueError, match="retired"):

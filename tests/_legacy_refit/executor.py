@@ -182,9 +182,6 @@ def execute_simple_refit(
         runtime_context.refit_fold_id = prev_refit_fold_id
         runtime_context.refit_context_name = prev_refit_context_name
         runtime_context.fitted_training_steps = previous_training
-        from nirs4all.analysis.results import TransferSelectionError
-
-        TransferSelectionError.reraise_if_present(e)
         if capture_required:
             raise
         return result

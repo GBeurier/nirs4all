@@ -172,24 +172,12 @@ def test_feature_merge_includes_actual_pre_branch_features():
     np.testing.assert_allclose(merged[:, :6], original)
 
 
-@pytest.mark.parametrize("preprocessing", ["concat_transform", "resampler", "transfer", "transfer_augmentation"])
-def test_tuple_preprocessing_artifacts_predict_and_export(tmp_path, preprocessing, monkeypatch):
+@pytest.mark.parametrize("preprocessing", ["concat_transform", "resampler"])
+def test_tuple_preprocessing_artifacts_predict_and_export(tmp_path, preprocessing):
     """CTD-06: tuple artifacts are linked to the chain and replay by saved name."""
     dataset = _dataset(n_train=24, n_test=6, n_features=8)
     if preprocessing == "concat_transform":
         step = {"concat_transform": [PCA(2), StandardScaler()]}
-    elif preprocessing.startswith("transfer"):
-        from types import SimpleNamespace
-
-        from nirs4all.analysis import TransferCandidateRecord, TransferPreprocessingSelector
-        spec = {"feature_augmentation": ["snv", "msc"]} if preprocessing == "transfer_augmentation" else "msc"
-        recommendation = SimpleNamespace(name="msc", pipeline_type="single", transfer_score=1.0, improvement_pct=0.0)
-        selection = SimpleNamespace(
-            best=recommendation, ranking=[], top_k=lambda n: [], to_pipeline_spec=lambda **kw: spec,
-            complete=True, candidate_records=[TransferCandidateRecord("msc", "single", "completed", score=1.0)],
-        )
-        monkeypatch.setattr(TransferPreprocessingSelector, "fit", lambda *args, **kw: selection)
-        step = {"auto_transfer_preproc": {"verbose": 0}}
     else:
         dataset._features.sources[0]._header_mgr.set_headers([str(value) for value in np.linspace(4000, 5000, 8)], unit="cm-1")
         step = roles.Resampler(target_wavelengths=np.linspace(4000, 5000, 4))
