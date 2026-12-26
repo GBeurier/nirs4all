@@ -24,10 +24,11 @@ nirs4all_set_active_workspace <- function(path) {
 #' @param project_id The name of a new workspace.
 #' @param archive A file that the operation `pack` wrote.
 #' @param operation The operation of Core: `find_runs` (`dataset`), `import_experiment` (`artifact`), `export_model` (`run_id`,
-#'   `destination`), `remove_run` (`run_id`), `merge` (`source`), `backup` and `pack` (`destination`), `save_recipe`, `read_recipe` and
+#'   `destination`), `remove_run` (`run_id`, `expected_revision`), `merge` (`source`), `backup` and `pack` (`destination`), `save_recipe`, `read_recipe` and
 #'   `remove_recipe` (`recipe_id`), `find_recipes`, `read_record` and `read_records` (`profile`), `query_score_summaries` (`run_id`), and
 #'   the others of `nirs4all_command("workspace-capabilities")`.
-#' @param ... The fields of the operation. `expected_revision` refuses a workspace that changed.
+#' @param ... The fields of the operation. `expected_revision` refuses a workspace that changed since an answer:
+#'   `attr(answer, "revision")` has the revision.
 #' @param read_only Open the workspace without the right to change it.
 #' @return `nirs4all_workspace()`: the answer of Core. The others: the workspace, for [nirs4all_results()], which ranks all its runs
 #'   together, and [nirs4all_model()].
@@ -39,24 +40,29 @@ nirs4all_set_active_workspace <- function(path) {
 #' }
 #' @export
 nirs4all_workspace <- function(path, operation, ..., read_only = FALSE) {
-  if (inherits(path, "nirs4all_workspace")) path <- path$path
   fields <- list(...)
+  if (inherits(path, "nirs4all_workspace")) {
+    if (operation %in% c("remove_run", "import_host_experiment") && is.null(fields$workspace_id)) fields$workspace_id <- path$workspace_id
+    path <- path$path
+  }
   pins <- intersect(names(fields), c("expected_revision", "expected_workspace_id", "at_revision"))
   for (name in intersect(names(fields), c("destination", "source", "artifact", "archive"))) fields[[name]] <- .nirs4all_full_path(fields[[name]])
   if (!is.null(fields$pipeline)) fields$pipeline <- .nirs4all_write(fields$pipeline)
   request <- c(list(schema = "nirs4all.native-workspace.v1", read_only = read_only,
                     operation = c(list(name = operation), fields[setdiff(names(fields), pins)])), fields[pins])
-  .nirs4all_call("workspace", list(workspace = .nirs4all_full_path(path)), request)$result
+  answer <- .nirs4all_call("workspace", list(workspace = .nirs4all_full_path(path)), request)
+  if (is.list(answer$result)) structure(answer$result, revision = answer$revision, workspace_id = answer$workspace_id) else answer$result
 }
 
 #' @rdname nirs4all_workspace
 #' @export
 nirs4all_open_workspace <- function(path) {
   path <- normalizePath(path, mustWork = TRUE)
-  unread <- nirs4all_workspace(path, "list", verify_objects = TRUE, read_only = TRUE)$unsupported
+  view <- nirs4all_workspace(path, "list", verify_objects = TRUE, read_only = TRUE)
+  unread <- view$unsupported
   if (length(unread)) warning("the workspace holds entries of another version of nirs4all that cannot be read: ",
     paste(vapply(unread, function(entry) paste(unlist(entry), collapse = " "), ""), collapse = "; "), call. = FALSE)
-  structure(list(path = path), class = "nirs4all_workspace")
+  structure(list(path = path, workspace_id = attr(view, "workspace_id")), class = "nirs4all_workspace")
 }
 
 #' @rdname nirs4all_workspace
@@ -194,7 +200,7 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...
 .nirs4all_picture <- function(request, file) {
   flags <- list(methods_library = .nirs4all_library())
   if (is.null(file)) return(.nirs4all_call("chart", flags, request))
-  .nirs4all_write_file("chart", c(flags, format = tolower(tools::file_ext(file))), request, file)
+  .nirs4all_call("chart", c(flags, format = tolower(tools::file_ext(file))), request, file)
 }
 
 # The pictures of the chart steps of a run, in its own folder.

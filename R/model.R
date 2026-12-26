@@ -94,7 +94,7 @@ nirs4all_load_model <- function(path) {
 #' Predict new rows
 #' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
 #' @param data The new rows: a matrix, `list(X = X, sample_ids = ids, metadata = columns)`, or a dataset as in
-#'   [nirs4all_run()]. Several sources need a dataset. No target is read.
+#'   [nirs4all_run()]. Several sources need a dataset, and give it no target.
 #' @param sample_ids The names of the rows of a matrix. By default `predict:1`, `predict:2`...
 #' @return A list: `y_pred`, a vector, or a matrix with one column for each target; `sample_ids`; `target_names`; and
 #'   for classes that have them the probabilities `y_proba`, with one column for each of `class_names`.
@@ -138,7 +138,8 @@ nirs4all_predict <- function(model, data, sample_ids = NULL) {
 as.data.frame.nirs4all_prediction <- function(x, ...) {
   values <- as.data.frame(x$y_pred)
   names(values) <- if (length(x$target_names) == ncol(values)) x$target_names else paste0("y", seq_len(ncol(values)))
-  cbind(data.frame(sample_id = x$sample_ids), values, if (!is.null(x$y_proba)) as.data.frame(x$y_proba))
+  values <- cbind(data.frame(sample_id = x$sample_ids), values)
+  if (is.null(x$y_proba)) values else cbind(values, as.data.frame(x$y_proba))
 }
 
 #' @export
@@ -239,7 +240,8 @@ nirs4all_inspect_n4a <- function(path) .nirs4all_call("n4a-inspect", list(archiv
 #' source is aligned and what replaces a missing one.
 #' @param dataset A dataset with several sources, as in [nirs4all_run()].
 #' @param pipeline The recipe: a list with `steps` and `candidates`, or its JSON text.
-#' @param source_policies One policy for each source: a list with `source`, and the fields that Core documents.
+#' @param source_policies For each source, `list(source_id =, encoder =, missing_policy =)`. The encoder is `"identity"`, or
+#'   `"ragged_summary"` for series of different lengths. The policy is `"reject"` or `"zero_with_indicator"`.
 #' @return A model for [nirs4all_predict()], [nirs4all_retrain()] and [nirs4all_export()].
 #' @export
 nirs4all_run_multimodal <- function(dataset, pipeline, source_policies)
@@ -250,7 +252,12 @@ nirs4all_run_multimodal <- function(dataset, pipeline, source_policies)
 .nirs4all_multimodal_predict <- function(model, data) {
   answer <- .nirs4all_call("native-multimodal-predict", .nirs4all_ask("predict"), .nirs4all_object(
     model = model$native_json, dataset = .nirs4all_dataset_text(data)))
-  answer
+  # One model for each target.
+  parts <- lapply(answer$target_results, function(result) .nirs4all_prediction(result$replay))
+  found <- parts[[1L]]
+  if (length(parts) > 1L) found$y_pred <- vapply(parts, `[[`, numeric(length(found$sample_ids)), "y_pred")
+  found$target_names <- vapply(answer$target_results, `[[`, "", "target_name")
+  structure(found, native_json = attr(answer, "native_json"))
 }
 
 .nirs4all_multimodal_retrain <- function(model, data)

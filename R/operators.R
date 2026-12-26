@@ -343,18 +343,19 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
 
 # R objects as steps ----------------------------------------------------------------------------
 
-.nirs4all_saved <- "nirs4all::saved_object"
+# Core asks for the roles of a name before it knows the parameters: a model and a transformation have two names.
+.nirs4all_saved <- c(model = "nirs4all::saved_model", transformation = "nirs4all::saved_transformation")
 
 .nirs4all_is_object <- function(value) is.function(value) || inherits(value, c("nirs4all_controller", "model_spec", "Learner"))
 
 .nirs4all_is_model <- function(value) inherits(value, c("model_spec", "Learner")) ||
   inherits(value, "nirs4all_controller") && is.null(value$transform)
 
-.nirs4all_save_object <- function(value) {
+.nirs4all_save_object <- function(value, model) {
   # The text of a function is not in the model file: only its code is.
   bare <- function(f) if (is.function(f) && !is.primitive(f)) utils::removeSource(f) else f
   value <- if (inherits(value, "nirs4all_controller")) structure(lapply(value, bare), class = "nirs4all_controller") else bare(value)
-  list(class = paste0("r:", .nirs4all_saved), params = list(object = jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz"))))
+  list(class = paste0("r:", .nirs4all_saved[[if (model) "model" else "transformation"]]), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
 }
 
 .nirs4all_open_object <- function(text) {

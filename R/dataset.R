@@ -128,6 +128,8 @@ print.nirs4all_dataset <- function(x, ...) {
     metadata[[name]]
   }
   ids <- .nirs4all_sample_names(sample_ids, metadata, n)
+  # A column that names the rows is no metadata.
+  if (is.null(sample_ids) && is.null(repetition) && identical(ids, .nirs4all_cell_text(metadata$sample_id))) metadata$sample_id <- NULL
   for (part in c(sources, list(y))) .nirs4all_check_row_names(part, ids, if (identical(part, y)) "y" else "X")
   names_of <- function(cells) ifelse(is.na(cells), paste(ids, "without a name"), .nirs4all_cell_text(cells))
   origins <- if (is.null(repetition)) ids else names_of(column(repetition))

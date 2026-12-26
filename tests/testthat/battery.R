@@ -99,9 +99,8 @@ battery_features <- function(data) sprintf("f%02d", seq_len(ncol(data$X)))
 battery_object <- function(values, names) stats::setNames(as.list(values), names)
 
 # IO record of some rows. Prediction records carry no target. Groups are declared
-# only for a node that reads them: declared groups may not cross the folds. With
-# `reference`, a second source holds the paired reference spectra, in reverse order.
-battery_record <- function(data, rows, partition, folds = NULL, groups = FALSE, reference = FALSE) {
+# only for a node that reads them: declared groups may not cross the folds.
+battery_record <- function(data, rows, partition, folds = NULL, groups = FALSE) {
   n <- length(rows)
   ids <- as.list(data$ids[rows])
   matrix_rows <- function(M, at = rows) lapply(at, function(i) as.list(M[i, ]))
@@ -118,8 +117,7 @@ battery_record <- function(data, rows, partition, folds = NULL, groups = FALSE, 
   list(schema = "nirs4all.dataset.v1", schema_version = 1L, origin_ids = ids,
     fold_ids = if (is.null(folds)) rep(list(NULL), n) else as.list(paste0("fold", folds)),
     dataset = list(schema = "nirs4all.multimodal-dataset", schema_version = 1L, name = "battery",
-      sample_ids = ids, sources = c(list(source("spectra", data$X, rows)),
-        if (reference) list(source("reference", data$X_target, rev(rows)))),
+      sample_ids = ids, sources = list(source("spectra", data$X, rows)),
       y = y, groups = if (groups) list(dtype = "<U8", shape = list(n),
         values = as.list(sprintf("group%02d", data$groups[rows]))),
       partitions = list(dtype = "<U7", shape = list(n), values = rep(list(partition), n)),
@@ -127,20 +125,11 @@ battery_record <- function(data, rows, partition, folds = NULL, groups = FALSE, 
       task_type = if (classification) "classification" else "regression"))
 }
 
-# The pipeline carries the parameters of the case only: the owners apply the
-# defaults. A target domain is a table outside the recipe (operands), or with
-# `archive`, where no operand can be given, the second source of the record.
-battery_recipe <- function(node, case, data, archive = FALSE) {
-  empty <- structure(list(), names = character())
-  role <- switch(case$role, filter = "sample_filter", case$role)
-  if (role %in% c("transform", "multi_source"))
-    role <- intersect(c("transformer", "selector", "regressor"), unlist(node$roles))
-  if (length(role) > 1L) role <- if ("transform" %in% unlist(case$compare)) role[1L] else "regressor"
-  step <- list(method_id = node$id, role = role,
-               params = if (length(case$parameters)) case$parameters else empty)
-  if (role == "augmenter")
-    step$augmentation_policy <- list(sample_scope = "train_only", feature_scope = "none")
-  if ("retains_training_rows" %in% unlist(node$capabilities)) step$allow_training_rows_in_artifact <- TRUE
+# The recipe carries the parameters of the case only: the owners apply the
+# defaults. A target domain is a table outside the recipe (operands). An augmenter is in the short
+# form `steps`, where it draws as the direct call does: `sample_augmentation` has the seed of the run.
+battery_recipe <- function(node, case, data) {
+  step <- do.call(nirs4all_operator, c(list(paste0("n4m:", node$id)), case$parameters))
   features <- battery_features(data)
   uses <- names(case$inputs)
   inputs <- list()
@@ -151,21 +140,27 @@ battery_recipe <- function(node, case, data, archive = FALSE) {
   if ("groups" %in% uses) inputs$groups <- list(relations = TRUE)
   if ("sample_weight" %in% uses)
     inputs$sample_weight <- list(values = battery_object(data$weight[data$train], data$ids[data$train]))
-  if ("target_domain" %in% uses) inputs <- c(inputs,
-    if (archive) list(target_source = 1L) else list(target_domain = "reference"))
-  if (length(inputs)) step$fit_inputs <- inputs
-  steps <- if (role %in% c("regressor", "classifier")) list(step) else
-    list(step, list(method_id = "models.regularized.ridge", role = "regressor", params = list(alpha = 0.01)))
-  list(pipeline = list(steps = steps, candidates = list(empty)),
+  if ("target_domain" %in% uses) inputs$target_domain <- "reference"
+  options <- if (length(inputs)) list(fit_inputs = inputs)
+  if ("retains_training_rows" %in% unlist(node$capabilities)) options$allow_training_rows_in_artifact <- TRUE
+  named <- function(key) list(c(stats::setNames(list(step), key), options))
+  ridge <- list(list(model = nirs4all_operator("n4m:models.regularized.ridge", alpha = 0.01)))
+  list(pipeline = switch(case$role,
+      splitter = c(named("split"), ridge),
+      filter = c(named("exclude"), ridge),
+      augmenter = list(steps = list(
+        list(method_id = node$id, role = "augmenter", params = battery_object(case$parameters, as.character(names(case$parameters))),
+             augmentation_policy = list(sample_scope = "train_only", feature_scope = "none")),
+        list(method_id = "models.regularized.ridge", role = "regressor", params = list(alpha = 0.01))),
+        candidates = list(battery_object(list(), character()))),
+      if ("transform" %in% unlist(case$compare)) c(named("preprocessing"), ridge) else named("model")),
     operands = if ("target_domain" %in% uses) list(domains = list(reference = list(mode = "paired",
       feature_ids = as.list(features), rows = battery_object(
-        lapply(data$train, function(i) as.list(data$X_target[i, ])), data$ids[data$train])))),
-    prediction_names = if (case$fixture == "survival") "risk")
+        lapply(data$train, function(i) as.list(data$X_target[i, ])), data$ids[data$train])))))
 }
 
 battery_values <- function(block) {
-  ids <- vapply(if (is.null(block$sample_ids)) block$unit_ids else block$sample_ids,
-                function(id) if (is.list(id)) id$id else id, "")
+  ids <- vapply(block$unit_ids, function(id) id$id, "")
   values <- do.call(rbind, lapply(block$values, function(row) as.numeric(unlist(row))))
   dimnames(values) <- list(ids, NULL)
   values
@@ -199,58 +194,41 @@ battery_reference <- function(node, case, data) {
     values
   }
   folds <- battery_folds(node, case, data)
-  # The refit takes every training row. A holdout stays held out.
-  refit <- if (case$role == "splitter" && length(folds) == 1L) folds[[1L]]$train else data$train
   list(folds = lapply(folds, lapply, function(rows) sort(data$ids[rows], method = "radix")),
        oof = do.call(rbind, lapply(folds, function(fold) predict_rows(fold$train, fold$validation))),
-       refit = predict_rows(refit, data$test))
+       refit = predict_rows(data$train, data$test))
 }
 
 # Everything that happens in the training session for one case. `directory`
 # receives the exports and the test rows for the fresh process, nothing else.
-battery_run <- function(node, case, directory, methods_sha256) {
+battery_run <- function(node, case, directory) {
   data <- battery_data(case)
   train <- data$train
   recipe <- battery_recipe(node, case, data)
-  training_record <- function(reference) battery_record(data, train, "train",
-    if (case$role != "splitter") data$fold[train],
-    groups = "groups" %in% names(case$inputs), reference = reference)
-  record <- training_record(FALSE)
+  record <- battery_record(data, train, "train", if (case$role != "splitter") data$fold[train],
+                           groups = "groups" %in% names(case$inputs))
   dir.create(directory)
   file_in <- function(name) file.path(directory, name)
   test <- battery_record(data, data$test, "predict")
   battery_write_json(test, file_in("test.json"))
-  battery_write_json(training_record("target_domain" %in% names(case$inputs)),
-                     record_path <- tempfile(fileext = ".json"))
-  on.exit(unlink(record_path))
 
   out <- list(reference = battery_try(battery_reference(node, case, data)))
-  fitted <- battery_try(nirs4all_run_pipeline(record, recipe$pipeline, operands = recipe$operands,
-                                              prediction_names = recipe$prediction_names))
+  fitted <- battery_try(suppressWarnings(nirs4all_run(recipe$pipeline,
+    nirs4all_dataset(record, operands = recipe$operands), save_artifacts = FALSE, save_charts = FALSE)))
   if (battery_refused(fitted)) return(c(out, list(pipeline = fitted)))
-  if (inherits(fitted, "nirs4all_native_pipeline")) {
-    out$folds <- fitted$outcome$effective_plan$fold_set$folds
-    out$oof <- battery_values(fitted$outcome$oof_averages[[1L]]$predictions)
-    out$json <- battery_try(nirs4all_pipeline_export(fitted, file_in("pipeline.json")))
-  } else {
-    # A terminal operation (survival risk) returns its blocks and no model.
-    out$folds <- fitted$split$fold_set$folds
-    out$oof <- do.call(rbind, lapply(Filter(function(block) block$phase == "FIT_CV", fitted$blocks),
-                                     battery_values))
-  }
-  out$folds <- lapply(out$folds, function(fold)
+  out$folds <- lapply(fitted$outcome$effective_plan$fold_set$folds, function(fold)
     list(train = sort(unlist(fold$train_sample_ids), method = "radix"),
          validation = sort(unlist(fold$validation_sample_ids), method = "radix")))
-  out$n4a <- battery_try(nirs4all_n4a_produce(record_path,
-    battery_recipe(node, case, data, archive = TRUE)$pipeline, file_in("model.n4a"),
-    methods_library_sha256 = methods_sha256, prediction_names = recipe$prediction_names))
+  out$oof <- battery_values(fitted$outcome$oof_averages[[1L]]$predictions)
+  # Only a run of the recipe language has an archive.
+  for (route in c("json", if (case$role != "augmenter") "n4a")) out[[route]] <- battery_try(nirs4all_export(fitted, file_in(paste0("model.", route))))
   out
 }
 
 # Run the replay script in a new R process that sees only the exports.
-battery_replay <- function(root, methods_sha256, script, workers) {
+battery_replay <- function(root, script, workers) {
   status <- system2(file.path(R.home("bin"), "Rscript"),
-    shQuote(c("--vanilla", normalizePath(script), root, methods_sha256, workers)),
+    shQuote(c("--vanilla", normalizePath(script), root, workers)),
     env = paste0("R_LIBS=", shQuote(paste(.libPaths(), collapse = .Platform$path.sep))))
   if (status != 0L) stop("the replay process failed", call. = FALSE)
   readRDS(file.path(root, "replay.rds"))
@@ -258,7 +236,7 @@ battery_replay <- function(root, methods_sha256, script, workers) {
 
 # What a case shows, as text; character() when every route agrees bit for bit.
 # `declared` holds the refusals of this host; each must happen as declared.
-battery_problems <- function(case, run, replay, declared = list()) {
+battery_problems <- function(case, run, replay, declared = NULL) {
   problems <- character()
   note <- function(...) problems <<- c(problems, paste0(...))
   reference <- run$reference
@@ -269,24 +247,18 @@ battery_problems <- function(case, run, replay, declared = list()) {
           note(route, " refused with: ", run[[route]]$message)
     return(problems)
   }
+  if (!is.null(declared)) return(if (!battery_refused(run$pipeline) || !grepl(declared$message, run$pipeline$message, fixed = TRUE))
+    "the pipeline no longer refuses as declared" else problems)
   for (route in c("reference", "pipeline")) if (battery_refused(run[[route]]))
     return(paste0(route, " refused: ", run[[route]]$message))
   if (!identical(unname(lapply(run$folds, unname)), unname(lapply(reference$folds, unname)))) note("folds differ")
   if (!setequal(rownames(run$oof), rownames(reference$oof))) note("out-of-fold rows differ") else
     if (!identical(unname(run$oof[rownames(reference$oof), , drop = FALSE]), unname(reference$oof)))
       note("out-of-fold predictions differ")
-  stages <- vapply(declared, `[[`, "", "stage")
-  for (route in c("n4a", "json")) {
+  for (route in c("json", if (case$role != "augmenter") "n4a")) {
     exported <- run[[route]]
     result <- replay[[route]]
-    expected <- declared[stages %in% c(route, paste0(route, "-replay"))]
-    if (length(expected)) {
-      refusal <- if (expected[[1L]]$stage == route) exported else result
-      message <- expected[[1L]]$message
-      if (is.null(message)) { if (!is.null(exported)) note(route, " was declared impossible and exists") } else
-        if (!battery_refused(refusal) || !grepl(message, refusal$message, fixed = TRUE))
-          note(route, " no longer refuses as declared")
-    } else if (battery_refused(exported)) note(route, " refused: ", exported$message) else
+    if (battery_refused(exported)) note(route, " refused: ", exported$message) else
       if (is.null(result)) note(route, " is missing") else
         if (battery_refused(result)) note(route, " replay refused: ", result$message) else
           if (!identical(result, unname(reference$refit))) note(route, " replay differs")

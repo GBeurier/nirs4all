@@ -64,8 +64,9 @@
 # The same recipe without R objects. A model that stands alone in a list of steps goes under `model`.
 .nirs4all_write <- function(value, in_model = FALSE) {
   if (.nirs4all_is_object(value)) {
-    step <- .nirs4all_save_object(value)
-    return(if (.nirs4all_is_model(value) && !in_model) list(model = step) else step)
+    model <- in_model || .nirs4all_is_model(value)
+    step <- .nirs4all_save_object(value, model)
+    return(if (model && !in_model) list(model = step) else step)
   }
   if (inherits(value, "nirs4all_operator"))
     return(list(class = value$class, params = .nirs4all_params(value$params)))
@@ -78,7 +79,7 @@
   if (!is.list(value)) return(if (is.object(value)) as.vector(value) else value)
   names <- names(value)
   written <- lapply(seq_along(value), function(i)
-    .nirs4all_write(value[[i]], in_model || identical(names[i], "model") || identical(names[i], "new_model")))
+    .nirs4all_write(value[[i]], in_model || !is.null(names) && names[i] %in% c("model", "new_model", "base", "learner")))
   if (!is.null(names)) {
     names(written) <- names
     if ("params" %in% names) written$params <- .nirs4all_params(written$params)

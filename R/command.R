@@ -30,13 +30,13 @@
 
 .nirs4all_read_text <- function(path) paste(readLines(path, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 
-# `record` is the text of the request, or a list. The answer keeps its exact text.
-.nirs4all_call <- function(command, options = list(), record = NULL) {
+# `record` is the text of the request, or a list. The answer keeps its exact text. With `file`, Core writes this file.
+.nirs4all_call <- function(command, options = list(), record = NULL, file = NULL) {
   cli <- .nirs4all_cli()
   directory <- tempfile("nirs4all-")
   dir.create(directory)
   on.exit(unlink(directory, recursive = TRUE))
-  output <- file.path(directory, "output")
+  output <- if (is.null(file)) file.path(directory, "output") else .nirs4all_full_path(file)
   args <- c(command, "--output", output)
   if (!is.null(record)) {
     input <- file.path(directory, "input.json")
@@ -48,14 +48,18 @@
     args <- c(args, paste0("--", gsub("_", "-", name, fixed = TRUE)), as.character(options[[name]]))
   log <- file.path(directory, "log")
   status <- .nirs4all_with_own_r(system2(cli, shQuote(args), stdout = FALSE, stderr = log))
-  said <- readLines(log, warn = FALSE, encoding = "UTF-8")
+  said <- .nirs4all_short(readLines(log, warn = FALSE, encoding = "UTF-8"))
   if (!identical(status, 0L) || !file.exists(output))
     stop(sub("^Core archive refusal: ", "", paste(said, collapse = "\n")), call. = FALSE)
   if (length(said)) warning(paste(said, collapse = "\n"), call. = FALSE)
+  if (!is.null(file)) return(file)
   text <- .nirs4all_read_text(output)
   if (!grepl("^\\s*[[{\"0-9tfn-]", text) || !jsonlite::validate(text)) return(text)
   .nirs4all_with_text(.nirs4all_decode(text), text)
 }
+
+# A message that shows the parameters of a step has the bytes of an R object there, which hide the reason.
+.nirs4all_short <- function(text) gsub("(\\\\?\"object\\\\?\":\\\\?\")[A-Za-z0-9+/=]+", "\\1...", text)
 
 .nirs4all_with_text <- function(value, text) {
   if (!is.null(value)) attr(value, "native_json") <- structure(text, class = "nirs4all_native_json")
@@ -63,7 +67,7 @@
 }
 
 .nirs4all_warn <- function(result) {
-  for (message in unlist(result$warnings)) warning(message, call. = FALSE)
+  for (message in .nirs4all_short(unlist(result$warnings))) warning(message, call. = FALSE)
   result
 }
 

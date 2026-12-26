@@ -30,8 +30,8 @@
     roles = as.list(roles), capabilities = as.list(c(if (open) "open_params", if (stateless) "stateless")),
     inputs = list(y = if (identical(roles, "transformer")) "optional" else "required", sample_weight = if (weights) "optional" else "none"),
     params = params, library = paste(package, utils::packageVersion(package)))
-  if (identical(operator, .nirs4all_saved)) {
-    roles <- if (is.null(made)) c("transformer", both) else c(if (!is.null(made$transform)) "transformer", if (is.null(made$transform)) roles_of(made$task))
+  if (operator %in% .nirs4all_saved) {
+    roles <- if (operator == .nirs4all_saved[["transformation"]]) "transformer" else if (is.null(made)) both else roles_of(made$task)
     return(describe(roles, list(list(name = "object", type = "any")), stateless = !is.null(made) && is.null(made$fit)))
   }
   found <- .nirs4all_host_function(operator)
@@ -59,7 +59,7 @@
     if (is.list(value) && is.null(names(value)) && all(lengths(value) == 1L)) unlist(value) else value)
   classifies <- identical(call$task$role, "classifier")
   known <- .nirs4all_host_library(operator)
-  if (identical(operator, .nirs4all_saved)) {
+  if (operator %in% .nirs4all_saved) {
     made <- .nirs4all_open_object(given$object)
   } else if (!is.null(known)) {
     wrong <- intersect(names(given), known$reserved)
@@ -80,7 +80,7 @@
     if (is.null(made$transform)) stop("`", operator, "` is a model: write it under `model`")
   } else if (!is.null(call$task$role)) {
     task <- if (classifies) "classification" else "regression"
-    if (is.null(made$predict) && is.null(made$predict_proba)) stop("`", operator, "` is a transformation, and no model")
+    if (is.null(made$predict) && is.null(made$predict_proba)) stop("`", operator, "` is a transformation: write it under `preprocessing`")
     if (!task %in% made$task) stop("`", operator, "` is for ", made$task, ", and this step is a ", call$task$role)
   }
   made

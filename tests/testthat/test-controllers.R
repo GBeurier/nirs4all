@@ -131,3 +131,31 @@ for (number in seq_along(libraries)) local({
     }
   })
 })
+
+test_that("a network of torch learns numbers, two targets and classes, and its bytes predict in another process", {
+  skip_if_not_installed("torch")
+  skip_if_not(torch::torch_is_installed(), "the CPU runtime of torch")
+  fit <- function(y, seed = 7L, w = NULL, classes = FALSE) {
+    host <- nirs4all:::.nirs4all_host()
+    task <- list(role = if (classes) "classifier" else "regressor", seed = seed)
+    coded <- if (classes) matrix(as.integer(y) - 1) else as.matrix(y)
+    handle <- host_call(host, "fit", "nirs4all::nirs4all_torch", params = list(hidden = 8L, epochs = 200L, learning_rate = 0.02),
+                        task = task, rows = list(sample_weight = as.list(w)), x = example$X, y = coded)$fields$handle
+    answer <- function(host, handle) unname(host_call(host, if (classes) "predict_proba" else "predict",
+                                                      "nirs4all::nirs4all_torch", handle = handle, x = example$X)$matrix)
+    other <- nirs4all:::.nirs4all_host()
+    read <- host_call(other, "load", "nirs4all::nirs4all_torch", params = list(hidden = 8L), task = task,
+                      state = host_call(host, "export", "nirs4all::nirs4all_torch", handle = handle)$block)$fields$handle
+    expect_identical(answer(other, read), answer(host, handle))
+    answer(host, handle)
+  }
+  one <- fit(example$y)
+  expect_gt(stats::cor(one[, 1L], example$y), 0.95)
+  expect_equal(fit(example$y), one, tolerance = 1e-6)
+  expect_false(isTRUE(all.equal(fit(example$y, seed = 8L), one)))
+  expect_false(isTRUE(all.equal(fit(example$y, w = example$weights), one)))
+  expect_gt(min(diag(stats::cor(fit(example$two), example$two))), 0.9)
+  classes <- fit(example$label, classes = TRUE)
+  expect_equal(rowSums(classes), rep(1, 36L), tolerance = 1e-6)
+  expect_gt(mean(max.col(classes) == as.integer(example$label)), 0.8)
+})

@@ -18,6 +18,7 @@
 #' @param selection The score of the validation rows that chooses the variant, as `list(metric = "r2")`. By default
 #'   `rmse`, or `balanced_accuracy` for classes.
 #' @param tuning A search of the parameters of named steps, with `space`, `metric`, `n_trials` and its other options.
+#'   `storage`, a folder, keeps the trials, and `resume = TRUE` goes on with them.
 #' @param n_jobs How many folds train at the same time, and -1 for one per processor. The scores do not depend on it.
 #' @param checkpoint A file that keeps each finished fold. The same call with the same file goes on after a stop.
 #' @param results_path A folder that gets one folder with the scores, the predictions and the model of each run.
@@ -31,7 +32,7 @@
 #' y <- X[, 1] - X[, 2]
 #' recipe <- list(
 #'   n4m::n4m_snv(),
-#'   list(split = "n4m:splitters.kfold", params = list(n_splits = 3)),
+#'   list(split = "n4m:splitters.spxy_fold", params = list(n_splits = 3)),
 #'   list(model = n4m::n4m_pls_regression(n_components = 5L)))
 #' result <- nirs4all_run(recipe, list(X = X, y = y))
 #' result
@@ -42,6 +43,11 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
                          save_charts = TRUE, random_state = NULL, refit = TRUE, selection = NULL, tuning = NULL,
                          n_jobs = NULL, checkpoint = NULL, results_path = NULL) {
   if (!is.null(session)) for (option in setdiff(names(session$options), names(match.call()))) assign(option, session$options[[option]])
+  kept <- names(tuning) %in% c("storage", "study_name", "resume")
+  if (any(kept) && is.null(tuning$storage)) stop("`resume` and `study_name` need `storage`, the folder of the trials", call. = FALSE)
+  if (any(kept)) tuning$storage <- .nirs4all_full_path(tuning$storage)
+  study <- if (any(kept)) .nirs4all_json(tuning[kept])
+  tuning <- if (!is.null(tuning)) tuning[!kept]
   recipes <- if (is.null(tuning) && .nirs4all_are_recipes(pipeline)) as.list(pipeline) else list(pipeline)
   datasets <- if (.nirs4all_are_datasets(dataset)) as.list(dataset) else list(dataset)
   recipes <- lapply(recipes, .nirs4all_recipe, name, random_state, refit, selection, tuning)
@@ -54,7 +60,7 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   single <- length(recipes) == 1L && length(items) == 1L
   # A record with `steps` is for DAG-ML alone: it knows no chart and no repetition.
   members <- function(item) {
-    item <- c(item, list(charts = charts))
+    item <- c(item, list(charts = charts, search_checkpoint = study))
     if (single && !grepl("\"schema\"", recipes[[1L]], fixed = TRUE)) item[c("charts", "repetition")] <- list(NULL)
     item
   }
@@ -185,7 +191,7 @@ nirs4all_results <- function(object, what = c("top", "best", "query", "report", 
   if (what %in% c("top", "query") && is.null(request$arrays)) request$arrays <- TRUE
   read <- list(request = .nirs4all_json(request))
   if (inherits(object, c("nirs4all_run", "nirs4all_runs"))) read$model <- object$native_json else
-    if (inherits(object, "nirs4all_experiment")) read$results <- .nirs4all_list(object$native_json) else
+    if (inherits(object, "nirs4all_experiment")) read$results <- .nirs4all_list(nirs4all_native_json(object)) else
     if (inherits(object, "nirs4all_workspace")) read$results <- .nirs4all_stored_results(object) else
     stop("object must be the result of nirs4all_run(), an experiment or a workspace", call. = FALSE)
   rows <- .nirs4all_call("results-read", record = do.call(.nirs4all_object, read))$rows
@@ -224,7 +230,7 @@ print.nirs4all_run <- function(x, ...) {
     return(invisible(x))
   }
   print(as.data.frame(x))
-  notes <- c(if (length(x$failed)) paste(length(x$failed), "recipes failed"), unlist(x$run$notices))
+  notes <- c(if (length(x$failed)) paste(length(x$failed), "recipes failed"), unlist(x[["run"]]$notices))
   if (length(notes)) cat(paste0("- ", notes, "\n"), sep = "")
   invisible(x)
 }
