@@ -577,3 +577,96 @@ fn a_chart_that_needs_a_run_says_so() {
     assert!(ask("augment_chart").contains("write the step `augment_chart` in the recipe"));
     assert!(ask("exclusion_chart").contains("needs the `result` of a run"));
 }
+
+/// Rows of two waves, with a small wave of their own.
+fn waves(rows: usize, shift: f64) -> Vec<Vec<f64>> {
+    let cell = |row: usize, col: usize| {
+        let (r, c) = (row as f64, col as f64);
+        shift
+            + (r * 0.7).sin() * (c * 0.4).cos()
+            + (r * 1.3).cos() * (c * 0.2).sin()
+            + 0.1 * (r * c * 0.9).sin()
+    };
+    let rows = (0..rows).map(|row| (0..12).map(|col| cell(row, col)).collect());
+    rows.collect()
+}
+
+#[test]
+fn a_preprocessing_is_compared_with_the_raw_spectra_and_between_datasets() {
+    use nirs4all::charts::compare_preprocessings;
+    let _methods = methods();
+    let (a, b) = (waves(20, 0.0), waves(20, 2.0));
+    let scaled = |rows: &[Vec<f64>]| -> Vec<Vec<f64>> {
+        let row = |row: &Vec<f64>| row.iter().map(|value| 10.0 * value).collect();
+        rows.iter().map(row).collect()
+    };
+    let first =
+        |rows: &[Vec<f64>]| -> Vec<Vec<f64>> { rows.iter().map(|row| row[..8].to_vec()).collect() };
+    let sets = json!({
+        "raw": [["A", a], ["B", b]], "components": 3, "neighbors": 5,
+        "preprocessed": [
+            ["ten times", [["A", scaled(&a)], ["B", scaled(&b)]]],
+            ["eight columns", [["A", first(&a)], ["B", first(&b)]]],
+        ],
+    });
+    let run = |sets: &Value| compare_preprocessings(&serde_json::from_value(sets.clone()).unwrap());
+    let found = run(&sets).unwrap();
+    // A factor changes no shape.
+    let same = &found.measures[0];
+    let shape = [
+        same.cka,
+        same.trustworthiness,
+        same.procrustes,
+        same.grassmann.unwrap(),
+    ];
+    for (value, expected) in shape.iter().zip([1.0, 1.0, 0.0, 0.0]) {
+        assert!((value - expected).abs() < 1e-6, "{shape:?}");
+    }
+    assert!((same.explained_raw - same.explained_preprocessed).abs() < 1e-9);
+    assert_eq!(found.measures[2].grassmann, None);
+    let shorter = &found.measures[2];
+    assert!(shorter.cka > 0.5 && shorter.cka < 1.0 && shorter.explained_preprocessed <= 1.0);
+    // B is A plus 2 on 12 columns, then 20 on 12 columns, then 2 on 8 columns.
+    // Three components hold nearly all of this move.
+    let centres: Vec<f64> = found.distances.iter().map(|row| row.centroid).collect();
+    for (centre, expected) in
+        centres
+            .iter()
+            .zip([2.0 * 12f64.sqrt(), 20.0 * 12f64.sqrt(), 2.0 * 8f64.sqrt()])
+    {
+        assert!((centre / expected - 1.0).abs() < 1e-4, "{centres:?}");
+    }
+
+    let draw = |name: &str| chart(json!({"chart": name, "result": found}));
+    let planes = draw("preprocessing_planes");
+    assert_eq!(planes.panels.len(), 3);
+    assert_eq!(planes.panels[0].title, "raw");
+    let names: Vec<&str> = planes.legend.iter().map(|entry| entry.0.as_str()).collect();
+    assert_eq!(names, ["A", "B"]);
+    // The datasets are apart in the plane, as they are in the spectra.
+    let shown = points(&planes, 0);
+    let mean = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
+    assert!((mean(&shown[0].1) - mean(&shown[1].1)).abs() > 5.0);
+    assert_eq!(draw("preprocessing_measures").panels.len(), 2);
+    let raw = cells(&draw("dataset_distances"))[0].unwrap();
+    assert!((raw - centres[0]).abs() < 1e-12);
+    for name in [
+        "preprocessing_planes",
+        "preprocessing_measures",
+        "dataset_distances",
+    ] {
+        assert!(
+            draw_svg(&draw(name)).unwrap().contains("ten times"),
+            "{name}"
+        );
+    }
+
+    let mut few = sets.clone();
+    few["neighbors"] = json!(10);
+    assert!(run(&few)
+        .unwrap_err()
+        .contains("lower the number of neighbours"));
+    let mut other = sets.clone();
+    other["raw"][1][1] = json!(first(&b));
+    assert!(run(&other).unwrap_err().contains("same axis first"));
+}

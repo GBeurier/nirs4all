@@ -64,6 +64,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "CalibratedWorkflow",
             "calibrate",
             "chart",
+            "compare_preprocessings",
             "draw_chart",
             "calibrate_predictions",
             "apply_calibration",

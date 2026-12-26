@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("nirs4all_core._native")
 
-from nirs4all_core import chart, draw_chart
+from nirs4all_core import chart, compare_preprocessings, draw_chart
 
 
 def _dataset():
@@ -46,3 +46,16 @@ def test_chart_gives_the_description_and_the_drawing_of_core():
 def test_a_refusal_keeps_the_reason_of_core():
     with pytest.raises(ValueError, match="unknown chart `pie`"):
         chart("pie")
+
+
+def test_datasets_are_compared_before_and_after_a_preprocessing():
+    a = [[float((row * 7 + col * 3) % 11) for col in range(4)] for row in range(12)]
+    b = [[cell + 1 for cell in row] for row in a]
+    halves = {name: [[cell / 2 for cell in row] for row in rows] for name, rows in (("A", a), ("B", b))}
+    found = compare_preprocessings({"A": a, "B": b}, {"half": halves}, components=4, neighbors=3)
+    # Each of the 4 columns moves by 1, then by one half. All components are kept, so no move is lost.
+    assert [row["centroid"] for row in found["distances"]] == pytest.approx([2.0, 1.0])
+    assert [row["cka"] for row in found["measures"]] == pytest.approx([1.0, 1.0])
+    assert [panel["title"] for panel in chart("preprocessing_planes", found)["panels"]] == ["raw", "half"]
+    with pytest.raises(ValueError, match="draws the answer of `compare_preprocessings`"):
+        chart("preprocessing_planes")

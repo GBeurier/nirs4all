@@ -1219,6 +1219,21 @@ fn chart_json<'py>(
     Ok(PyBytes::new(py, &chart))
 }
 
+/// What preprocessings change in some datasets: `PreprocessingSets` to `PreprocessingComparison`.
+#[pyfunction]
+#[pyo3(signature = (sets, methods_library_path=None))]
+fn compare_preprocessings_json(sets: &str, methods_library_path: Option<&str>) -> PyResult<String> {
+    let library = methods_library_path.map(Path::new);
+    let _runtime = library
+        .map(nirs4all::methods::configure_methods_runtime_for_source)
+        .transpose()
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let json = |error: serde_json::Error| PyValueError::new_err(error.to_string());
+    let sets = serde_json::from_str(sets).map_err(json)?;
+    let found = nirs4all::charts::compare_preprocessings(&sets).map_err(PyValueError::new_err)?;
+    serde_json::to_string(&found).map_err(json)
+}
+
 /// Shared Rust dispatcher used when no external CLI was requested.
 /// `hosts` run the operators that Methods does not have. With `states`, the files of the
 /// command have `null` for each fitted state: these are the ones of its input, and the answer
@@ -1794,6 +1809,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(all(target_os = "linux", target_endian = "little"))]
     shared_signal::register(module)?;
     module.add_function(wrap_pyfunction!(chart_json, module)?)?;
+    module.add_function(wrap_pyfunction!(compare_preprocessings_json, module)?)?;
     module.add_function(wrap_pyfunction!(execute_archive_command, module)?)?;
     module.add_function(wrap_pyfunction!(project_training_predictions_json, module)?)?;
     module.add_function(wrap_pyfunction!(

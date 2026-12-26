@@ -31,6 +31,10 @@
   the final fit, with one panel for each source and each open branch, and the winner of a choice before
   it. `include_excluded` and `highlight_excluded` show the rows that `exclude` removed. The record of
   a run has the pictures in `charts`. They never change a fit, a fold or a score.
+- `charts::compare_preprocessings` in Rust and `compare_preprocessings` in Python compare datasets
+  before and after some preprocessings: explained variance, CKA, trustworthiness, Procrustes and
+  Grassmann measures of Methods, and the distances between the datasets. The charts
+  `preprocessing_planes`, `preprocessing_measures` and `dataset_distances` draw the answer.
 - New charts: `spectral_distribution`, `exclusion_chart`, `candlestick`, `branch_summary` and
   `pipeline_diagram`, and the steps `augment_chart` and `augment_details_chart`. The manifest of a run
   has the rows and columns that leave each step in the final fit, in `run.shapes`.
