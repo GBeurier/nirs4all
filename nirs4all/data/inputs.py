@@ -20,7 +20,7 @@ def read_dataset(data: Any) -> SpectroDataset:
 
     Args:
         data: A `SpectroDataset`, a `DatasetConfigs`, a folder or a configuration file, a configuration, or arrays: `X`, `(X, y)`,
-            `(X, y, {"train": rows, "test": rows, "groups": labels})`, or `{"X": X, "y": y, "groups": labels, "metadata": columns}`.
+            `(X, y, {"train": rows, "test": rows, "groups": labels})`, or `{"X": X, "y": y, "groups": labels, "sample_ids": names, "metadata": columns}`.
     """
     if isinstance(data, DatasetConfigs):
         data = data.get_dataset_at(0)
@@ -50,6 +50,8 @@ def _of_mapping(data: Mapping[str, Any]) -> SpectroDataset:
         if "groups" in columns and columns["groups"].tolist() != groups.tolist():
             raise ValueError("dataset declares two different 'groups': the key 'groups' and the metadata column 'groups'")
         columns["groups"] = groups
+    if (names := config.pop("sample_ids", None)) is not None:
+        columns["sample_ids"] = np.asarray(names).reshape(-1)
     if columns:
         if "train_group" in config:
             raise ValueError("dataset must not mix groups/metadata and train_group declarations")
@@ -59,12 +61,14 @@ def _of_mapping(data: Mapping[str, Any]) -> SpectroDataset:
     # IO reads tables under these names. Here they are columns of the arrays.
     if unused := [key for key, name in nio.canonical_keys(config).items() if config[key] is not None and name in (None, "targets", "metadata")]:
         warnings.warn(
-            f"The dataset key(s) {', '.join(map(repr, unused))} are not used. Next to 'X' and 'y', a run reads 'groups' and 'metadata' "
+            f"The dataset key(s) {', '.join(map(repr, unused))} are not used. Next to 'X' and 'y', a run reads 'groups', 'sample_ids' and 'metadata' "
             "(one value per row) and the settings of a dataset configuration, for example 'repetition' and 'task_type'.",
             UserWarning, stacklevel=2,
         )
     dataset = DatasetConfigs({key: value for key, value in config.items() if key not in unused}).get_dataset_at(0)
     dataset._groups_column = None if groups is None else "groups"
+    if names is not None:
+        dataset.set_identity_columns(sample_id="sample_ids")
     return dataset
 
 

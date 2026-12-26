@@ -147,7 +147,7 @@ class TestPredictionReuseIntegration:
         pipeline_config = pipeline
         dataset_config = DatasetConfigs(train_folder)
 
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
+        result = nirs4all.run(pipeline_config, dataset_config, refit={"top_k": 2}, verbose=0)
 
         # Test prediction with each model type
         prediction_dataset = DatasetConfigs(predict_folder)

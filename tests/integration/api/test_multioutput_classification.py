@@ -62,7 +62,8 @@ def test_other_class_codes_train_without_a_splitter(tmp_path, monkeypatch, names
         np.testing.assert_array_equal(replay.y_pred, expected)
     for mode in ("full", "transfer"):
         with nirs4all.retrain(archive, data, mode=mode, verbose=0, save_charts=False) as again:
-            assert again.best_score == pytest.approx(score, abs=1e-12)
+            replay = nirs4all.predict(again.export(tmp_path / f"{mode}.n4a"), x[60:])
+        np.testing.assert_array_equal(replay.y_pred, expected)
 
 
 @pytest.mark.parametrize("models", [[MultiOutputClassifier(LogisticRegression())], [ClassifierChain(LogisticRegression()), MultiOutputClassifier(LogisticRegression())]], ids=["one", "two"])
@@ -84,7 +85,7 @@ def test_a_run_says_once_that_probabilities_of_several_targets_are_not_stored(tm
         for metric in ("auc", "log_loss"):
             with pytest.raises(ValueError, match=f"no row has the metric `{metric}`"):
                 result.top(3, rank_metric=metric)
-            assert [entry[metric] for entry in result.top(3)] == [None] * 3
+            assert not any(entry.get(metric) for entry in result.top(3))
     assert nirs4all.predict(tmp_path / "model.n4a", data=x[:8]).y_proba is None
 
 
@@ -124,4 +125,4 @@ def test_a_row_without_one_of_its_classes_is_predicted_but_not_fitted_or_scored(
         assert 52 in final["sample_indices"]
         np.testing.assert_array_equal(final["y_pred"], expected[final["sample_indices"]])
     np.testing.assert_array_equal(nirs4all.predict(tmp_path / "model.n4a", data=x).y_pred, expected)
-    np.testing.assert_array_equal(nirs4all.predict(final, x, workspace_path=tmp_path / "workspace").y_pred, expected)
+    np.testing.assert_array_equal(nirs4all.predict(final, x).y_pred, expected)

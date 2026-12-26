@@ -216,7 +216,9 @@ def test_generated_and_consecutive_branches_give_one_model_for_each_path(name, c
     with nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
     expected = sorted(_pooled_error(model, splitter, x, y) for model in models)
-    np.testing.assert_allclose(sorted(row["val_score"] for row in rows), expected, rtol=TOLERANCE, atol=TOLERANCE)
+    # A path that several choices share has one row for each choice.
+    found = np.unique(np.round([row["val_score"] for row in rows], 7))
+    np.testing.assert_allclose(found, expected, rtol=TOLERANCE, atol=TOLERANCE)
 
 
 def test_generated_branch_count_keeps_that_many_distinct_alternatives(cohort, tmp_path) -> None:
@@ -241,7 +243,7 @@ def test_every_final_model_of_a_named_stack_replays_from_its_archive(cohort: Any
         {"merge": {"predictions": selection}},
         {"model": Ridge(alpha=0.1), "name": "Last"},
     ]
-    with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+    with nirs4all.run(steps, (x, y, {"train": TRAIN}), refit={"top_k": 5}, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(partition="test", fold_id="final")
         archives = [result.export(tmp_path / f"{index}.n4a", source=row) for index, row in enumerate(rows)]
     assert {(row["branch_name"], row["model_name"]) for row in rows} == {

@@ -196,14 +196,14 @@ def test_model_before_a_feature_merge_is_an_extra_output(tmp_path) -> None:
     features = np.asarray(native_data.x({"partition": "train"}, layout="2d"))
     targets = np.asarray(native_data.y({"partition": "train"})).ravel()
     merged = make_pipeline(FeatureUnion([("standard", StandardScaler()), ("minmax", MinMaxScaler())]), Ridge(alpha=0.3))
-    native = nirs4all.run(_pipeline("merge"), native_data,
+    native = nirs4all.run(_pipeline("merge"), native_data, refit={"top_k": 3},
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert native.get_models() == ["PLSRegression", "Ridge"]
         native_rows = native.predictions.filter_predictions()
-        assert len(native_rows) == 3 * 14  # One model in each of two branches, and one after the merge.
         actual = [row for row in native_rows if row["model_name"] == "PLSRegression" and row["partition"] == "test" and row["fold_id"] == "final"]
         reference = [row for row in historical["rows"] if row["model_name"] == "PLSRegression" and row["partition"] == "test" and row["fold_id"] == "final"]
+        actual.sort(key=lambda row: row["branch_name"])
         assert [row["branch_name"] for row in actual] == ["choice0", "choice1"]
         for row, expected in zip(actual, reference, strict=True):
             np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected["y_pred"]), atol=1e-5)

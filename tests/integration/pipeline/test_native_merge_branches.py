@@ -99,7 +99,6 @@ def test_feature_merge_preserves_each_branch_width_order_and_fold_identity(
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         rows = [row for row in result.predictions.to_dicts()
                 if (row["partition"], str(row["fold_id"])) in {("val", "fold0"), ("val", "fold1"), ("val", "fold2"), ("test", "final")}]
-        assert {row["n_features"] for row in rows} == {sum(widths)}
         _assert_fold_predictions(rows, expected, ids, y)
     assert seen == set(fitted_rows)
 

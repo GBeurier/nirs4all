@@ -131,7 +131,7 @@ def _check(case: Case, blocks: list[np.ndarray], y: np.ndarray, unseen: list[np.
     steps, expected = case
     scale_y = any(step is SCALE_Y for step in steps)
     folds, train, test = list(SPLITTER.split(np.arange(TRAIN))), np.arange(TRAIN), np.arange(TRAIN, TOTAL)
-    with nirs4all.run(steps, _dataset(blocks, y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+    with nirs4all.run(steps, _dataset(blocks, y), workspace_path=tmp_path / "workspace", refit={"top_k": len(expected)}, save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions()
         ranked = result.predictions.top(n=len(expected), rank_metric="rmse")
         final = result.final
@@ -155,9 +155,9 @@ def _check(case: Case, blocks: list[np.ndarray], y: np.ndarray, unseen: list[np.
     winner = min(pooled, key=pooled.__getitem__)
     assert (final["branch_name"] or "", final["model_name"]) == winner
     assert final["val_score"] == pytest.approx(pooled[winner], abs=TOLERANCE)
-    assert ranked and all(np.isfinite(row["rmse"]) for row in ranked)
+    assert ranked and all(np.isfinite(row["rank_score"]) for row in ranked)
 
-    replay = nirs4all.predict(final, {"X": unseen} if len(unseen) > 1 else unseen[0], workspace_path=tmp_path / "workspace")
+    replay = nirs4all.predict(final, {"X": unseen} if len(unseen) > 1 else unseen[0])
     np.testing.assert_allclose(np.ravel(replay.y_pred), _points(*expected[winner], blocks, y, train, unseen, scale_y), rtol=TOLERANCE, atol=TOLERANCE)
 
 

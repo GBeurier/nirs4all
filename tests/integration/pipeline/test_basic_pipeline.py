@@ -316,8 +316,8 @@ class TestBasicPipelineIntegration:
         png_files = list(outputs_dir.glob("*.png")) if outputs_dir.exists() else []
         assert png_files == []
 
-    def test_chart_operations_defer_display_when_visible(self, test_data_manager, tmp_path, monkeypatch):
-        """Plots stay registered for later display without calling plt.show() in controllers."""
+    def test_visible_charts_open_after_the_run(self, test_data_manager, tmp_path, monkeypatch):
+        """The charts of a recipe open together, after the run, without a pause of the program."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         pipeline = [
@@ -339,6 +339,7 @@ class TestBasicPipelineIntegration:
             shows.append(block)
 
         monkeypatch.setattr(plt, "show", observe_show)
+        monkeypatch.setattr("nirs4all.visualization.display.has_interactive_display", lambda: True)
         try:
             with nirs4all.run(
                 pipeline_config, dataset_config, workspace_path=tmp_path,

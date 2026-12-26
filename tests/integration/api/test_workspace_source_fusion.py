@@ -57,7 +57,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
     path = tmp_path / "workspace"
     recipe = [splitter, {"branch": branch}, {"merge": "mean"}]
     ids = [f"leaf.{index}" for index in test[::-1]]
-    request = {"X": concatenated[test[::-1]], "sample_ids": ids}
+    request = {"X": [x[test[::-1]] for x in sources] if by_source else concatenated[test[::-1]], "sample_ids": ids}
     with nirs4all.run(recipe, dataset, workspace_path=path, save_artifacts=True, save_charts=False, verbose=0) as result:
         expected_cv = np.sqrt(np.mean(np.square(oof - truth[train])))
         assert result.cv_best_score == pytest.approx(expected_cv, abs=1e-5)
@@ -68,7 +68,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
         assert list(live.sample_ids) == ids
         np.testing.assert_allclose(np.ravel(live.y_pred), heldout[::-1], atol=1e-5, rtol=0)
 
-    cold = predict_stored(path, selected["run_id"], request["X"])
+    cold = predict_stored(path, selected["run_id"], request)
     np.testing.assert_allclose(np.ravel(live.y_pred), np.ravel(cold.y_pred), rtol=1e-12)
 
     with open_workspace(path) as workspace:
@@ -77,7 +77,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
     (final,) = (
         row for row in rows
         if row["partition"] == "test" and row["fold_id"] == "final"
-        and row["model_name"].startswith("merge:")
+        and row["model_name"].startswith("mean of 2")
     )
     assert final["sample_indices"] == test.tolist()
     assert len(set(final["sample_ids"])) == len(test)
@@ -86,7 +86,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
     (validation,) = (
         row for row in rows
         if row["partition"] == "val" and row["fold_id"] == "avg"
-        and row["model_name"].startswith("merge:")
+        and row["model_name"].startswith("mean of 2")
     )
     order = validation["sample_indices"]
     assert sorted(order) == train.tolist()
@@ -110,7 +110,7 @@ def test_fusion_without_test_uses_measured_training_points_and_validation_select
         (run,) = workspace.runs()
         rows = workspace.query_predictions(run["run_id"])
     assert not any(row["partition"] == "test" for row in rows)
-    (final,) = (row for row in rows if row["fold_id"] == "final" and row["model_name"].startswith("merge:"))
+    (final,) = (row for row in rows if row["fold_id"] == "final" and row["model_name"].startswith("mean of 2"))
     order = final["sample_indices"]
     assert sorted(order) == list(range(len(x)))
     np.testing.assert_array_equal(final["y_true"], truth[order])

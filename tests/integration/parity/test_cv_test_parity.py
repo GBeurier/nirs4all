@@ -223,7 +223,7 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
     if not preprocessing:
         assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
     reference_tests = _reference_rows(reference) if not preprocessing else {
-        (fold, "test"): None for fold in reference["test_folds"]
+        (f"fold{fold}" if fold.isdigit() else fold, "test"): None for fold in reference["test_folds"]
     }
     native_tests = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
     for key in (("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")):

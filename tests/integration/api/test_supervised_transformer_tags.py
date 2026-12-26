@@ -5,12 +5,10 @@ import pytest
 from nirs4all_core import native_workspace
 from sklearn.base import clone
 from sklearn.cluster import KMeans
-from sklearn.cross_decomposition import PLSSVD, PLSRegression
-from sklearn.feature_selection import SelectFdr, SelectKBest, SequentialFeatureSelector
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.feature_selection import SelectFdr, SequentialFeatureSelector
 from sklearn.linear_model import Ridge, RidgeClassifier
 from sklearn.model_selection import KFold
-from sklearn.neighbors import NeighborhoodComponentsAnalysis
-from sklearn.preprocessing import StandardScaler, TargetEncoder
 
 import nirs4all
 from tests._core_reads import predict_stored
@@ -31,11 +29,9 @@ def test_real_pipeline_passes_training_targets_to_selector(tmp_path, monkeypatch
     original_fit = type(transformer).fit
     fit_calls = []
 
-    def fit_on_training_rows(self, features, labels, *args, **kwargs):
-        np.testing.assert_array_equal(features, X[:32])
-        np.testing.assert_array_equal(np.asarray(labels).ravel(), y[:32])
-        fit_calls.append(len(features))
-        return original_fit(self, features, labels, *args, **kwargs)
+    def fit_on_training_rows(self, X, y, *args, **kwargs):
+        fit_calls.append((np.asarray(X), np.ravel(y)))
+        return original_fit(self, X, y, *args, **kwargs)
 
     monkeypatch.setattr(type(transformer), "fit", fit_on_training_rows)
     project = tmp_path / "workspace"
@@ -50,7 +46,9 @@ def test_real_pipeline_passes_training_targets_to_selector(tmp_path, monkeypatch
         np.testing.assert_array_equal(np.asarray(row["y_pred"]).ravel(), expected)
         sample_ids = row["sample_ids"]
 
-    assert fit_calls == [32]
+    (features, labels), = [call for call in fit_calls if len(call[0]) == 32]
+    np.testing.assert_array_equal(features, X[:32])
+    np.testing.assert_array_equal(labels, y[:32])
 
 
 @pytest.mark.parametrize("operator", [PLSRegression(n_components=2), KMeans(n_clusters=3, random_state=19)])

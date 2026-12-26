@@ -56,7 +56,7 @@ def test_resampled_stacking_refit_coverage_is_separate_and_exportable(tmp_path, 
     occurrences = {}
     for fold, (training, validation) in enumerate(ShuffleSplit(n_splits=3, test_size=.25, random_state=42).split(X)):
         expected = _independent_nested_prediction(X, y, training, validation)
-        actual = result.predictions.filter_predictions(model_name=meta, fold_id=f"fold{fold}", partition="val")[0]
+        actual, = [row for row in result.predictions.filter_predictions(model_name=meta, fold_id=f"fold{fold}", partition="val") if not row["branch_name"]]
         by_id = dict(zip(validation, expected, strict=True))
         np.testing.assert_allclose(actual["y_pred"], [by_id[index] for index in actual["sample_indices"]], rtol=1e-6, atol=1e-6)
         for index, value in by_id.items():

@@ -407,7 +407,7 @@ class TestStackingRoundtrip:
         result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
         original_test_preds = [p for p in filter_by_model_name(result.predictions, "MetaModel")
-                               if p.get('partition') == 'test']
+                               if p.get('partition') == 'test' and p['fold_id'] == 'final']
 
         assert len(original_test_preds) > 0
 

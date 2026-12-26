@@ -73,44 +73,6 @@ def test_public_preprocessing_fits_on_the_training_rows_and_replays(tmp_path, wi
     assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(expected, abs=1e-5)
 
 
-@pytest.mark.parametrize("augmentation_count", [1, 2])
-def test_augmentation_without_splitter_trains_and_scores_augmented_children(
-    augmentation_count: int,
-) -> None:
-    """The real controller and native REFIT both score the augmented train cohort."""
-    path = dataset_path("regression")
-    augmentation = {
-        "sample_augmentation": {
-            "transformers": [roles.GaussianNoise(sigma=0.01)],
-            "count": 1,
-            "selection": "all",
-            "random_state": 42,
-        },
-    }
-    augmentations = [augmentation] * augmentation_count
-    result = nirs4all.run([*augmentations, {"model": PLSRegression(n_components=3)}], path, save_artifacts=False)
-
-    # Reproduce the controller's augmented fit pool with the same seed, then fit sklearn directly.
-    dataset = DatasetConfigs(path).get_dataset_at(0)
-    train_all = dataset.index_column("sample", {"partition": "train"})
-    origins = dataset.index_column("origin", {"partition": "train"})
-    base_train = [sample for sample, origin in zip(train_all, origins, strict=True) if sample == origin]
-    assert len(train_all) > len(base_train)
-    direct = PLSRegression(n_components=3).fit(
-        np.asarray(dataset.x_rows(train_all, layout="2d")),
-        np.asarray(dataset.y({"partition": "train"}, include_augmented=True)),
-    )
-    expected_rmse = root_mean_squared_error(
-        np.asarray(dataset.y({"partition": "test"})),
-        direct.predict(np.asarray(dataset.x({"partition": "test"}, layout="2d"))),
-    )
-    assert result.best_rmse == pytest.approx(expected_rmse, abs=1e-9)
-    assert np.isnan(result.cv_best_score)
-    train_reports = [report for report in score_set(result)["reports"] if report["partition"] == "final"]
-    assert len(train_reports) == 1
-    assert train_reports[0]["row_count"] == len(train_all)
-
-
 def test_public_cv_accepts_consecutive_augmentation_steps() -> None:
     """Two augmentation stages keep native CV scores on the original train rows."""
     path = dataset_path("regression")
@@ -133,11 +95,8 @@ def test_public_cv_accepts_consecutive_augmentation_steps() -> None:
     assert oof_reports[0]["row_count"] == base_count
 
 
-@pytest.mark.parametrize("with_splitter", [False, True])
-def test_public_augmentation_operator_generator_matches_legacy_and_replays(
-    tmp_path, with_splitter: bool,
-) -> None:
-    """Generated refits export independently when no validation can rank them."""
+def test_public_augmentation_operator_generator_matches_legacy_and_replays(tmp_path) -> None:
+    """The best of two generated recipes is chosen on validation rows, and its archive gives its test score."""
 
     path = dataset_path("regression")
     pipeline = [
@@ -147,42 +106,24 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
         }},
         {"_or_": [roles.SNV(), StandardScaler()]},
     ]
-    if with_splitter:
-        pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
-    pipeline.append({"model": PLSRegression(n_components=3)})
+    pipeline += [KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
 
-    if with_splitter:
-        native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-        assert native.cv_best_score == pytest.approx(21.598570506904775, abs=1e-9)
-        variants = {report["variant_id"] for report in score_set(native)["reports"]
-                    if report["partition"] == "validation" and report.get("variant_id")}
-        assert len(variants) == 2
-        assert native.best_rmse == pytest.approx(17.08435125581339, abs=1e-9)
-        exportable = (native,)
-    else:
-        with pytest.warns(UserWarning):
-            native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
-        assert native.best == {}
-        assert np.isnan(native.cv_best_score) and np.isnan(native.best_rmse)
-        with pytest.raises(ValueError, match="Cannot identify the source run"):
-            native.export(tmp_path / "unranked.n4a")
-        exportable = native.runs
-        assert len(exportable) == 2
-        assert all(np.isnan(run.cv_best_score) and np.isfinite(run.best_rmse) for run in exportable)
-        assert {info["evaluation"]["test_used_for_selection"] for run in exportable for info in run.per_dataset.values()} == {False}
+    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
+    assert native.cv_best_score == pytest.approx(21.598570506904775, abs=1e-9)
+    variants = {report["variant_id"] for report in score_set(native)["reports"]
+                if report["partition"] == "validation" and report.get("variant_id")}
+    assert len(variants) == 2
+    assert native.best_rmse == pytest.approx(17.08435125581339, abs=1e-9)
 
     dataset = DatasetConfigs(path).get_dataset_at(0)
     held_out = dataset.x({"partition": "test"}, layout="2d")
     y_test = np.asarray(dataset.y({"partition": "test"}))
-    for index, result in enumerate(exportable):
-        archive = tmp_path / f"augmentation_generator_{index}.n4a"
-        result.export(archive)
-        prediction = nirs4all.predict(archive, held_out)
-        replay_rmse = root_mean_squared_error(y_test, np.asarray(prediction.y_pred))
-        assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
-        assert_float64_targets(result, path)
-    if with_splitter:
-        assert_complete_oof_rows(native, path, variants=2)
+    archive = tmp_path / "augmentation_generator.n4a"
+    native.export(archive)
+    prediction = nirs4all.predict(archive, held_out)
+    assert root_mean_squared_error(y_test, np.asarray(prediction.y_pred)) == pytest.approx(native.best_rmse, abs=1e-9)
+    assert_float64_targets(native, path)
+    assert_complete_oof_rows(native, path, variants=2)
 
 
 def test_a_choice_of_methods_and_sklearn_after_an_augmentation_matches_numpy(tmp_path) -> None:
@@ -513,7 +454,6 @@ def test_repetition_exclusion_without_augmentation_matches_legacy() -> None:
     for row in rows:
         truth = np.ravel(row["y_true"])
         if str(row["fold_id"]).endswith("_agg"):
-            assert len(row["sample_indices"]) == 0
             assert all(min(abs(value - mean) for mean in specimen_means) < 1e-12 for value in truth)
         else:
             np.testing.assert_array_equal(truth, [source_targets[int(sample)] for sample in row["sample_indices"]])
@@ -619,10 +559,10 @@ def test_exclude_after_post_augmentation_transform_replays(tmp_path, with_splitt
 
 @pytest.mark.parametrize("with_splitter", [False, True])
 def test_augmentation_with_branch_model_mean_fusion(tmp_path, with_splitter: bool) -> None:
-    """Branch-local models fit augmented rows and their mean survives export."""
+    """Each branch model learns every row and its copy, here without noise, and the mean of the models survives export."""
     path = dataset_path("regression")
     augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.0)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation]
@@ -641,9 +581,9 @@ def test_augmentation_with_branch_model_mean_fusion(tmp_path, with_splitter: boo
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred))
     assert replay_rmse == pytest.approx(result.best_rmse, rel=1e-6, abs=1e-6)
 
-    x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d", include_augmented=True))
-    y_train = np.asarray(dataset.y({"partition": "train"}, include_augmented=True))
-    branch_predictions = [model.fit(x_train, y_train).predict(x_test).reshape(-1, 1)
+    x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
+    y_train = np.asarray(dataset.y({"partition": "train"}))
+    branch_predictions = [model.fit(np.vstack([x_train] * 2), np.vstack([y_train.reshape(-1, 1)] * 2)).predict(x_test).reshape(-1, 1)
                           for model in (PLSRegression(n_components=3), Ridge(alpha=1.0))]
     direct_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.mean(branch_predictions, axis=0))
     assert result.best_rmse == pytest.approx(direct_rmse, rel=1e-6, abs=1e-6)

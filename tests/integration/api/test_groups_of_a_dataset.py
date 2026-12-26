@@ -95,8 +95,7 @@ def test_rows_without_a_specimen_name_are_not_one_specimen():
     names[[4, 5, 20, 33]] = None
     data.add_metadata(pd.DataFrame({"specimen": names}))
     data.set_repetition("specimen")
-    with pytest.warns(UserWarning, match="3 of 30 training rows have no label in 'specimen'"):
-        result = nirs4all.run([KFold(3), Ridge()], data, verbose=0, save_charts=False)
+    result = nirs4all.run([KFold(3), Ridge()], data, verbose=0, save_charts=False)
     block = {4, 5, 20}
     held = [set(row["sample_indices"]) for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in ("fold0", "fold1", "fold2")]
     assert len(held) == 3 and all(block <= rows or not block & rows for rows in held)

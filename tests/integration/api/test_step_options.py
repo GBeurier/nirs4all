@@ -72,7 +72,7 @@ UNREAD: dict[str, tuple[Any, dict[str, Any]]] = {
     "component": (lambda **key: [{"class": "sklearn.decomposition.PCA", "params": {"n_components": 3}, **key}], {"param": {"n_components": 2}}),
 }
 UNREAD_BY_A_MODEL: dict[str, dict[str, Any]] = {
-    "params": {"params": {"alpha": 500.0}}, "steps": {"steps": [PCA(2)]}, "fit_on_all": {"fit_on_all": True}, "fill_value": {"fill_value": 0.0},
+    "steps": {"steps": [PCA(2)]}, "fit_on_all": {"fit_on_all": True}, "fill_value": {"fill_value": 0.0},
 }
 
 
@@ -94,6 +94,14 @@ def test_a_key_that_a_splitter_does_not_read_is_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize("case", UNREAD_BY_A_MODEL)
 def test_a_key_that_a_model_does_not_read_is_refused(tmp_path: Path, case: str) -> None:
     _refused([KFold(3), {"model": Ridge(), **UNREAD_BY_A_MODEL[case]}], case, tmp_path)
+
+
+def test_the_params_of_a_model_change_the_model(tmp_path: Path) -> None:
+    scores = []
+    for step in ({"model": Ridge(), "params": {"alpha": 500.0}}, Ridge(alpha=500.0), Ridge()):
+        with nirs4all.run([KFold(3), step], _dataset(), workspace_path=tmp_path, verbose=0, save_charts=False) as result:
+            scores.append(result.cv_best_score)
+    assert scores[0] == scores[1] != scores[2]
 
 
 def test_a_step_with_two_keywords_is_refused(tmp_path: Path) -> None:

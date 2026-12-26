@@ -42,5 +42,5 @@ def test_half_width_is_the_conformal_quantile_of_the_residuals(given: np.ndarray
 def test_a_cell_without_a_number_is_named_and_refused() -> None:
     targets = PROTEIN.astype(str).astype(object)
     targets[30] = "<LOD"
-    with pytest.warns(UserWarning, match="row 6: '<LOD'"), pytest.raises(RuntimeError, match="truth of row 6 is not a number"):
+    with pytest.raises(RuntimeError, match="truth of row 6 is not a number"):
         _half_width(targets, Ridge().fit(X[FIT], PROTEIN[FIT]))

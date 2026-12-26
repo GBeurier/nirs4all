@@ -166,9 +166,9 @@ def _gate(operator: ResidualModel, fit: np.ndarray, residuals: Callable, learner
     return float(np.clip(actual @ learned / (learned @ learned), 0, 1))
 
 
-def _run(pipeline: list[Any], dataset: SpectroDataset, workspace: Any) -> Any:
+def _run(pipeline: list[Any], dataset: SpectroDataset, workspace: Any, **options: Any) -> Any:
     return nirs4all.run(pipeline, dataset, workspace_path=workspace,
-                        save_artifacts=False, save_charts=False, verbose=0)
+                        save_artifacts=False, save_charts=False, verbose=0, **options)
 
 
 def _assert_matches(result: Any, oracle: Callable[[np.ndarray, np.ndarray], np.ndarray], *, folds: Any = _FOLDS, y: np.ndarray = Y, model: str = "residual_fusion") -> None:
@@ -310,10 +310,10 @@ def test_residual_checkpoint_is_independent_of_neighbouring_models(tmp_path) -> 
     def plain(fit: np.ndarray, query: np.ndarray) -> np.ndarray:
         return Ridge(alpha=2.0).fit(X[fit], Y[fit]).predict(X[query]).reshape(-1, 1)
 
-    with _run([_FOLDS, {"residual": operator}, Ridge(alpha=2.0)], _dataset(), tmp_path / "after") as result:
+    with _run([_FOLDS, {"residual": operator}, Ridge(alpha=2.0)], _dataset(), tmp_path / "after", refit={"top_k": 2}) as result:
         _assert_matches(result, residual)
         _assert_matches(result, plain, model="Ridge")
-    with _run([_FOLDS, Ridge(alpha=2.0), {"model": MetaModel(Ridge())}, {"model": operator}], _dataset(), tmp_path / "before") as result:
+    with _run([_FOLDS, Ridge(alpha=2.0), {"model": MetaModel(Ridge())}, {"model": operator}], _dataset(), tmp_path / "before", refit={"top_k": 3}) as result:
         _assert_matches(result, residual)
 
 

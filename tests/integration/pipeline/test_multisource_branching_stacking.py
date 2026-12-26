@@ -218,7 +218,7 @@ class TestMultisourceStacking:
 
         # Get stacking model (train partition to get predictions with sample_indices)
         stacking_preds = [p for p in result.predictions.filter_predictions()
-                         if 'Stacking' in p['model_name'] and p['partition'] == 'train']
+                         if 'Stacking' in p['model_name'] and p['partition'] == 'train' and p['fold_id'] == 'final']
         stacking_pred = stacking_preds[0]
 
         # Get original predictions and their sample indices

@@ -41,5 +41,5 @@ def test_a_stored_model_predicts_and_its_recipe_trains_again(project, tmp_path):
         workspace.save_recipe("strong", from_run=run["run_id"], tags=["ridge"])
         assert [recipe["recipe_id"] for recipe in workspace.find_recipes(tags=["ridge"])] == ["strong"]
         steps = workspace.recipe("strong")["pipeline"]["dsl"]["pipeline"]
-        assert steps[-1] == {"class": "python:sklearn.linear_model.Ridge", "params": {"alpha": 0.1}}
+        assert steps[-1] == {"model": {"class": "python:sklearn.linear_model.Ridge", "params": {"alpha": 0.1}}}
     expected = Ridge(0.1).fit(X[:24], Y[:24]).predict(X[24:])

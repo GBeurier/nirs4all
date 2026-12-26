@@ -132,7 +132,7 @@ def test_multisource_merge_cv_matches_independent_fold_oracle_and_replays(tmp_pa
     raw = {"X": [source[held_out][permutation] for source in sources]}
     cold = nirs4all.predict(archive, raw)
     np.testing.assert_allclose(cold.y_pred.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
-    replay = nirs4all.predict(model=selection, data=raw, workspace_path=project)
+    replay = nirs4all.predict(model=selection, data=raw)
     np.testing.assert_allclose(replay.y_pred.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
     assert sorted(fit_calls) == sorted(expected_fits)
 

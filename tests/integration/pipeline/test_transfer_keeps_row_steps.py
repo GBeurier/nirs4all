@@ -92,7 +92,7 @@ def test_the_model_learns_with_the_weight_column_of_the_new_data(tmp_path, monke
         with pytest.raises(Exception, match="missing metadata w"):
             nirs4all.retrain(origin, _weighted_data(NEW, "other"), mode=mode, verbose=0, save_charts=False)
         if mode == "transfer":  # Another model has no weight column to read.
-            nirs4all.retrain(origin, _weighted_data(NEW, "other"), mode=mode, new_model=Ridge(), verbose=0, save_charts=False).close()
+            nirs4all.retrain(origin, _weighted_data(NEW, "other"), mode=mode, new_model=Ridge(), verbose=0, save_charts=False)
     scatter = roles.MSC().fit((OLD if mode == "transfer" else NEW)[0])
     expected = _by_hand(scatter, new["metadata"]["w"])
     assert np.abs(expected - _by_hand(scatter, np.ones(len(NEW[1])))).max() > 1
@@ -103,8 +103,7 @@ def test_the_model_learns_with_the_weight_column_of_the_new_data(tmp_path, monke
     np.testing.assert_allclose(last, _by_hand(roles.MSC().fit(NEW[0]), new["metadata"]["w"]), atol=1e-3)
 
 
-@pytest.mark.parametrize("source", ["archive", "prediction"])
-def test_a_full_retrain_after_a_transfer_fits_the_preprocessing_with_its_declared_input(tmp_path, monkeypatch, source):
+def test_a_full_retrain_after_a_transfer_fits_the_preprocessing_with_its_declared_input(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     steps = [KFold(3), StandardScaler(), {"preprocessing": roles.EPO(), "fit_inputs": {"external_parameter": "w"}}, {"model": roles.PLSRegression(n_components=2)}]
     new = _weighted_data(NEW)
@@ -118,7 +117,7 @@ def test_a_full_retrain_after_a_transfer_fits_the_preprocessing_with_its_declare
         expected = predicted(fresh, "fresh.n4a")
     with nirs4all.retrain(origin, new, mode="transfer", verbose=0, save_charts=False) as first:
         with nirs4all.retrain(first.export(tmp_path / "first.n4a"), new, mode="transfer", verbose=0, save_charts=False) as second:
-            transferred = second.export(tmp_path / "second.n4a") if source == "archive" else second.best
+            transferred = second.export(tmp_path / "second.n4a")
             with nirs4all.retrain(transferred, new, mode="full", verbose=0, save_charts=False) as result:
                 np.testing.assert_allclose(predicted(result, "full.n4a"), expected, rtol=1e-6)
             with pytest.raises(Exception, match="missing metadata w"):

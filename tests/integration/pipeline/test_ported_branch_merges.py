@@ -351,13 +351,8 @@ def test_mixed_merge_selects_among_branch_models(name, cohort, tmp_path, monkeyp
 
 
 # DAG-ML refuses these: a top_k above the number of models, and an average that joins features.
-STILL_REFUSED = {"one-branch-top-k-above-available", "two-branches-top-k-above-available", "mixed-mean", "mixed-mean-of-two-classes"}
-
-
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=pytest.mark.xfail(raises=(ValueError, ValueError), strict=True, reason="documented merge form refused by DAG-ML"))
-    if name in STILL_REFUSED else name for name in REFUSED])
-def test_refused_merge_forms_match_recomputed_columns(name, cohort, tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("name", REFUSED)
+def test_other_merge_forms_match_recomputed_columns(name, cohort, tmp_path, monkeypatch) -> None:
     _check_merge(REFUSED[name], cohort, tmp_path, monkeypatch)
 
 

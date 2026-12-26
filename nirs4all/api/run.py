@@ -87,12 +87,19 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
     workspace, keep = given.pop("workspace_path", None), given.pop("save_artifacts", True)
     visible, charts = given.pop("plots_visible", False), given.pop("save_charts", True)
     searches = given.get("tuning") is not None
-    return run_on_core(
+    result = run_on_core(
         list(pipeline) if not searches and _are_recipes(pipeline) else [pipeline],
         list(dataset) if not searches and _are_datasets(dataset) else [dataset],
         given, name=name, random_state=given.pop("random_state", None), refit=given.pop("refit", True), charts=charts or visible, visible=visible,
         workspace=Path(workspace or get_active_workspace()) if keep else None,
     )
+    if visible:
+        from matplotlib import pyplot
+
+        from nirs4all.visualization.display import show_figures
+
+        show_figures([pyplot.figure(number) for number in pyplot.get_fignums()], block=False)
+    return result
 
 
 def _are_recipes(pipeline: Any) -> TypeGuard[list[Any]]:

@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 from sklearn.base import clone
-from sklearn.compose import TransformedTargetRegressor
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.decomposition import PCA
 from sklearn.ensemble import VotingRegressor
 from sklearn.linear_model import Lasso, Ridge
@@ -31,6 +31,9 @@ UNION = make_union(StandardScaler(), PCA(3))
 WITH_ORIGINAL = {"merge": {"features": "all", "include_original": True}}
 MODELS = {"branch": [[{"model": Ridge()}], [PCA(3), {"model": Lasso(0.05)}]]}
 BOTH = VotingRegressor([("a", Ridge()), ("b", make_pipeline(PCA(3), Lasso(0.05)))])
+# After a feature augmentation, a step is fitted on each version of the 12 bands alone.
+PCA_BY_VIEW = ColumnTransformer([(str(view), PCA(3), slice(12 * view, 12 * view + 12)) for view in range(3)])
+BOTH_BY_VIEW = VotingRegressor([("a", Ridge()), ("b", make_pipeline(PCA_BY_VIEW, Lasso(0.05)))])
 
 
 def _on_transformed_target(*steps: Any) -> TransformedTargetRegressor:
@@ -46,7 +49,7 @@ CASES: dict[str, tuple[list[Any], Any]] = {
     "steps-before-a-mean": ([MinMaxScaler(), {"y_processing": StandardScaler()}, MODELS, {"merge": "mean"}],
                             TransformedTargetRegressor(make_pipeline(MinMaxScaler(), BOTH), transformer=StandardScaler())),
     "added-features-before-a-mean": ([{"feature_augmentation": [StandardScaler, MinMaxScaler], "action": "add"}, MODELS, {"merge": "mean"}],
-                                     make_pipeline(make_union(FunctionTransformer(), StandardScaler(), MinMaxScaler()), BOTH)),
+                                     make_pipeline(make_union(FunctionTransformer(), StandardScaler(), MinMaxScaler()), BOTH_BY_VIEW)),
 }
 
 

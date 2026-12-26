@@ -11,7 +11,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, PowerTransformer, StandardScaler
+from sklearn.pipeline import make_union
+from sklearn.preprocessing import FunctionTransformer, MaxAbsScaler, MinMaxScaler, PowerTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
@@ -101,39 +102,49 @@ def test_one_filter_judges_the_transformed_spectra_in_every_form(tmp_path: Path,
 @pytest.mark.parametrize("step", [
     lambda: {"exclude": _PeakFilter()}, lambda: {"exclude": [_PeakFilter()]}, lambda: {"exclude": [_quality(), _PeakFilter()]},
 ], ids=["python", "python-list", "several"])
-def test_other_filters_judge_the_original_spectra_with_a_warning(tmp_path: Path, data: Any, step: Any) -> None:
+def test_every_filter_judges_the_transformed_spectra(tmp_path: Path, data: Any, step: Any) -> None:
     X, y = data
-    with pytest.warns(UserWarning, match="exclude after StandardScaler judges the spectra before StandardScaler.*one n4m filter per exclude step"):
-        result = _run(tmp_path, data, [StandardScaler(), step(), {"model": Ridge()}])
-    with result:
-        np.testing.assert_allclose(_predictions(result), _reference(X, y, "original"), rtol=0, atol=1e-4)
+    with _run(tmp_path, data, [StandardScaler(), step(), {"model": Ridge()}]) as result:
+        np.testing.assert_allclose(_predictions(result), _reference(X, y, "scaled"), rtol=0, atol=1e-4)
 
 
-# RMSE out of fold and on the test rows, from scikit-learn alone in float64. nirs4all 1.10.0 gave these values to 5e-6.
-SAME_AS_1_10: dict[str, tuple[Any, float, float]] = {
-    "feature_augmentation": (lambda step: [{"feature_augmentation": [StandardScaler(), MaxAbsScaler()]}, step, {"model": Ridge()}], 4.756443021, 3.872192357),
-    "concat_transform": (lambda step: [{"concat_transform": [StandardScaler(), MaxAbsScaler()]}, step, {"model": Ridge()}], 4.682522629, 3.809151451),
-    "combined transforms": (lambda step: [{"_cartesian_": [{"_or_": [StandardScaler(), MaxAbsScaler()]}, {"_or_": [PCA(3), PCA(4)]}]}, step, {"model": Ridge()}], 9.560928709, 9.214085272),
-    "finetune_params": (lambda step: [StandardScaler(), step, {"model": Ridge(), "finetune_params": {"n_trials": 2, "sampler": "grid", "eval_mode": "best", "model_params": {"alpha": [1.0, 5.0]}}}], 4.678986998, 4.266807943),
-    "several sources": (lambda step: [StandardScaler(), step, {"model": Ridge()}], 4.678986998, 3.803374783),
+def _error_of_joined_transforms(X: np.ndarray, y: np.ndarray, transforms: list[Any]) -> tuple[float, float]:
+    """RMSE out of fold and on the test rows, from scikit-learn alone: the filter judges the joined transforms."""
+
+    def predict(train: np.ndarray, query: np.ndarray) -> np.ndarray:
+        joined = make_union(*transforms).fit(X[train])
+        features = joined.transform(X[train])
+        kept = features.max(axis=1) <= LIMIT
+        assert 0 < kept.sum() < len(train)
+        return np.ravel(Ridge().fit(features[kept], y[train][kept]).predict(joined.transform(X[query])))
+
+    held_out = np.empty(N_TRAIN)
+    for train, query in KFold(3).split(X[:N_TRAIN]):
+        held_out[query] = predict(train, query)
+    test = predict(np.arange(N_TRAIN), np.arange(N_TRAIN, len(X)))
+    return float(np.sqrt(np.mean((held_out - y[:N_TRAIN]) ** 2))), float(np.sqrt(np.mean((test - y[N_TRAIN:]) ** 2)))
+
+
+JOINED: dict[str, tuple[dict[str, Any], list[Any]]] = {
+    "feature_augmentation": ({"feature_augmentation": [StandardScaler(), MaxAbsScaler()]}, [FunctionTransformer(), StandardScaler(), MaxAbsScaler()]),
+    "concat_transform": ({"concat_transform": [StandardScaler(), MaxAbsScaler()]}, [StandardScaler(), MaxAbsScaler()]),
+    "several sources": ({"preprocessing": StandardScaler()}, [StandardScaler()]),
 }
 
 
 @pytest.mark.parametrize("step", [lambda: {"exclude": [_quality()]}, lambda: {"exclude": _quality(), "mode": "any"}], ids=["list", "mode"])
-@pytest.mark.parametrize("kind", list(SAME_AS_1_10))
-def test_a_recipe_that_cannot_judge_the_transformed_spectra_runs_as_in_1_10(tmp_path: Path, data: Any, kind: str, step: Any) -> None:
+@pytest.mark.parametrize("kind", list(JOINED))
+def test_a_filter_judges_all_the_features_of_the_steps_before_it(tmp_path: Path, data: Any, kind: str, step: Any) -> None:
     X, y = data
-    recipe, out_of_fold, test = SAME_AS_1_10[kind]
+    before, transforms = JOINED[kind]
     dataset: Any = (X, y, {"train": N_TRAIN})
     if kind == "several sources":
         dataset = SpectroDataset("two")
         for rows, partition in ((slice(N_TRAIN), "train"), (slice(N_TRAIN, None), "test")):
             dataset.add_samples([X[rows, :3], X[rows, 3:]], {"partition": partition})
             dataset.add_targets(y[rows])
-    with pytest.warns(UserWarning, match=f"No form of exclude judges the transformed spectra with {kind}: place this step before"):
-        result = nirs4all.run([KFold(3), *recipe(step())], dataset, workspace_path=tmp_path, save_charts=False, verbose=0)
-    with result:
-        np.testing.assert_allclose([result.cv_best_score, result.best_rmse], [out_of_fold, test], rtol=0, atol=1e-6)
+    with nirs4all.run([KFold(3), before, step(), Ridge()], dataset, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        np.testing.assert_allclose([result.cv_best_score, result.best_rmse], _error_of_joined_transforms(X, y, transforms), rtol=0, atol=1e-6)
 
 
 def test_a_target_filter_and_a_first_filter_give_no_warning(tmp_path: Path, data: Any) -> None:
@@ -189,9 +200,9 @@ def test_a_list_of_target_transforms_is_one_choice(tmp_path: Path, data: Any) ->
 
 @pytest.mark.parametrize(("options", "message"), [
     ({"selection": "every"}, "`selection` must be `random` or `all`, got .every."),
-    ({"count": -1}, "'count' must be a whole number of at least 0, got -1"),
-    ({"count": 1.5}, "'count' must be a whole number of at least 0, got 1.5"),
-    ({"count": "2"}, "'count' must be a whole number of at least 0, got '2'"),
+    ({"count": -1}, "`count` must be a whole number of at least 0, got -1"),
+    ({"count": 1.5}, "`count` must be a whole number of at least 0, got 1.5"),
+    ({"count": "2"}, "`count` must be a whole number of at least 0, got .2."),
 ])
 def test_unknown_augmentation_settings_are_refused(tmp_path: Path, data: Any, options: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):

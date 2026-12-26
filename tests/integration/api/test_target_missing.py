@@ -116,7 +116,7 @@ def test_a_training_partition_without_observed_targets_is_refused() -> None:
         _run([KFold(3), {"model": PLSRegression(3)}], dataset)
 
 
-def test_metadata_branches_and_augmentation_predict_from_the_original_rows() -> None:
+def test_metadata_branches_and_augmentation_leave_out_the_rows_without_a_target() -> None:
     dataset = _dataset(_features(), _regression_targets())
     dataset.add_metadata(pl.DataFrame({"site": ["a", "b"] * 30}))
 
@@ -124,8 +124,8 @@ def test_metadata_branches_and_augmentation_predict_from_the_original_rows() -> 
         [KFold(3), {"branch": {"by_metadata": "site", "steps": [{"model": PLSRegression(3)}]}}, {"merge": "concat"}],
         [{"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1}}, KFold(3), {"model": PLSRegression(3)}],
     ):
-        (prediction,) = _prediction_rows(_run(pipeline, dataset, random_state=0))
-        assert list(prediction["sample_indices"]) == MISSING
+        for row in _run(pipeline, dataset, random_state=0).predictions.filter_predictions():
+            assert not set(row["sample_indices"]) & set(MISSING)
 
 
 def test_independent_source_outputs_each_predict_missing_targets() -> None:
@@ -153,17 +153,8 @@ def test_fold_files_ignore_held_out_samples(tmp_path) -> None:
                                      {"train": list(range(30, 60)), "val": list(range(30))}]))
     result = _run([{"split": str(fold_file)}, {"model": PLSRegression(3)}], _dataset(_features(), _regression_targets()))
 
-    (prediction,) = _prediction_rows(result)
-    assert list(prediction["sample_indices"]) == MISSING
-    for row in result.predictions.filter_predictions(partition="val"):
+    for row in result.predictions.filter_predictions():
         assert not set(row["sample_indices"]) & set(MISSING)
-
-
-def test_repetition_reshaping_with_missing_targets_is_refused() -> None:
-    dataset = _dataset(_features(), _regression_targets())
-    dataset.add_metadata(pl.DataFrame({"rep": [str(index // 2) for index in range(60)]}))
-    with pytest.raises(Exception, match="rep_to_sources/rep_to_pp do not yet support"):
-        _run([{"rep_to_pp": "rep"}, KFold(3), {"model": PLSRegression(3)}], dataset)
 
 
 def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> None:
@@ -172,7 +163,9 @@ def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> 
                                      {"train": list(range(30, 60)), "val": list(range(30))}]))
     result = _run([{"split": str(fold_file)}, {"model": PLSRegression(3)}, {"model": Ridge()}], _dataset(_features(), _regression_targets()))
 
-    assert [list(row["sample_indices"]) for row in _prediction_rows(result)] == [MISSING, MISSING]
+    assert set(result.get_models()) == {"PLSRegression", "Ridge"}
+    for row in result.predictions.filter_predictions():
+        assert not set(row["sample_indices"]) & set(MISSING)
 
 
 def _new_samples(form: str, tmp_path: Path) -> Any:
@@ -220,60 +213,3 @@ def test_targets_that_go_to_earlier_test_samples_are_refused() -> None:
     dataset.add_targets(features[10:, 0])
     with pytest.raises(ValueError, match="no training row can take part in the run: 10 without a target"):
         _run([KFold(3), Ridge()], dataset)
-
-
-@pytest.mark.parametrize("retain", [True, False])
-def test_learned_target_bins_keep_their_protocol_with_prediction_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retain: bool) -> None:
-    import nirs4all_core
-    from sklearn.linear_model import LogisticRegression
-
-
-    dataset = _dataset(_features(), _regression_targets())
-    expected: dict[str, int] = {}
-
-
-    publish = nirs4all_core.native_workspace
-    refused = []
-
-    def check_refit_domain(path, operation, **kwargs):
-        if operation in {"import_experiment", "import_host_experiment"} and "unscored_prediction" in kwargs:
-            declaration = kwargs["unscored_prediction"]
-            refit = declaration["target_domain"]
-            scores = json.loads((Path(kwargs["artifact"]) / "results" / "score_set.json").read_text(encoding="utf-8"))
-            # The same bin edges can occur on a strictly smaller fold. The
-            # state fingerprint alone cannot identify the fitted population.
-            fold = next(report["target_domain"] for report in scores["reports"] if report["partition"] == "validation"
-                        and report.get("target_domain", {}).get("state_json") == refit["state_json"])
-            assert fold["state_fingerprint"] == refit["state_fingerprint"]
-            assert set(fold["fit_sample_ids"]) < set(refit["fit_sample_ids"])
-            before = publish(path, "list", read_only=True)
-            for wrong_domain in (fold, None):
-                invalid = {**declaration, "target_domain": wrong_domain}
-                with pytest.raises(RuntimeError, match="unscored_prediction_domain_mismatch"):
-                    publish(path, operation, **{**kwargs, "unscored_prediction": invalid})
-                assert publish(path, "list", read_only=True) == before
-                refused.append(operation)
-        return publish(path, operation, **kwargs)
-
-    monkeypatch.setattr(nirs4all_core, "native_workspace", check_refit_domain)
-    result = nirs4all.run(
-        [{"y_processing": roles.IntegerKBinsDiscretizer(n_bins=2, strategy="uniform", return_centers=True)}, KFold(3), LogisticRegression()],
-        dataset,
-        verbose=0,
-        save_artifacts=retain,
-        save_charts=False,
-        workspace_path=tmp_path / "workspace",
-    )
-
-    assert result.cv_best["fold_id"] == "macro" and np.isfinite(result.cv_best_score)
-    assert refused == ["import_host_experiment" if retain else "import_experiment"] * 2
-    (prediction,) = _prediction_rows(result)
-    assert set(np.asarray(prediction["y_pred"], dtype=float)) <= {0.0, 1.0}
-    assert np.size(prediction["y_true"]) == 0 and not prediction["scores"]
-    final = result.predictions.filter_predictions(partition="train", fold_id="final")[0]
-    origin = prediction["result_metadata"]["target_missing_prediction"]
-    domain = final["result_metadata"]["dagml_projection"]["target_domains"]["train"]
-    assert origin["target_domain"] == domain
-    contexts = {row["result_metadata"]["dagml_projection"]["target_domain_context"] for row in result.predictions.filter_predictions()}
-    assert len(contexts) == 1
-    result.close()

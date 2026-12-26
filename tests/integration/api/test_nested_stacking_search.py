@@ -46,8 +46,8 @@ def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypa
             lookup = np.argsort(y[ordered])
             pos = np.argsort(targets.ravel())
             np.testing.assert_allclose(targets.ravel()[pos], y[ordered][lookup], rtol=1e-6)
-            np.testing.assert_allclose(matrix[pos, 0], predicted[lookup], rtol=1e-5, atol=1e-4)
+            np.testing.assert_allclose(matrix[pos, -1], predicted[lookup], rtol=1e-5, atol=1e-4)
             processed = StandardScaler().fit(x[train]).transform(x[ordered])
-            np.testing.assert_allclose(matrix[pos, 1:], processed[lookup], atol=1e-6)
+            np.testing.assert_allclose(matrix[pos, :-1], processed[lookup], atol=1e-6)
     finally:
         run.close()

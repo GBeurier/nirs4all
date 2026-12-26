@@ -96,7 +96,7 @@ def test_sweep_fit_scopes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profi
         if refit:
             archive = result.export(tmp_path / "winner.n4a")
             fresh = X[30:][::-1].copy()
-            replay = nirs4all.predict(archive, fresh)
+            replay = nirs4all.predict(archive, _repetitions(fresh, np.zeros(len(fresh))) if profile.startswith("rep_to_") else fresh)
             np.testing.assert_allclose(np.ravel(replay.y_pred), fitted.predict(fresh), rtol=0, atol=1e-5)
             assert observed == expected
 

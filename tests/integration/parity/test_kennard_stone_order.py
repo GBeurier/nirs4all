@@ -78,16 +78,17 @@ def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> No
 
     scaler = StandardScaler()
     result = nirs4all.run(
-        [scaler, KennardStone(test_size=0.3), {"model": Ridge(alpha=1500.0)}], config,
+        [scaler, roles.KennardStone(test_size=0.3), {"model": Ridge(alpha=1500.0)}], config,
         workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
     assert not hasattr(scaler, "mean_")
     assert isinstance(result, RunResult)
     training, = [row for row in result.predictions.filter_predictions(partition="train") if row["fold_id"] == "fold0"]
     validation, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
-    np.testing.assert_array_equal(training["sample_indices"], ids[train])
-    np.testing.assert_array_equal(validation["sample_indices"], ids[valid])
-    np.testing.assert_allclose(validation["y_pred"], expected, atol=1e-5, rtol=0)
+    np.testing.assert_array_equal(np.sort(training["sample_indices"]), np.sort(ids[train]))
+    order = np.argsort(ids[valid])
+    np.testing.assert_array_equal(validation["sample_indices"], ids[valid][order])
+    np.testing.assert_allclose(validation["y_pred"], expected[order], atol=1e-5, rtol=0)
 
 
 @pytest.mark.parametrize("before", [False, True])
