@@ -73,6 +73,15 @@ pub(crate) fn run_with<T: Send>(
     hosts: Vec<Bound<'_, PyAny>>,
     workflow: impl FnOnce() -> Result<T, String> + Send,
 ) -> PyResult<T> {
+    attempt(py, hosts, workflow)?.map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+/// As `run_with`, with the text of a failure for the caller.
+pub(crate) fn attempt<T: Send>(
+    py: Python<'_>,
+    hosts: Vec<Bound<'_, PyAny>>,
+    workflow: impl FnOnce() -> Result<T, String> + Send,
+) -> PyResult<Result<T, String>> {
     let hosts = hosts
         .into_iter()
         .map(|object| {
@@ -82,6 +91,5 @@ pub(crate) fn run_with<T: Send>(
             }) as Arc<dyn Host>)
         })
         .collect::<PyResult<Vec<_>>>()?;
-    py.detach(|| with_hosts(hosts, workflow))
-        .map_err(pyo3::exceptions::PyValueError::new_err)
+    Ok(py.detach(|| with_hosts(hosts, workflow)))
 }

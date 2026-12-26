@@ -220,9 +220,10 @@ class RunResult:
         return RunResult(self.pipeline.retrain(data, **options))
 
     def export(self, path: str | Path) -> Path:
+        """Write the model: see `NativePipeline.export`."""
         return self.pipeline.export(path)
 
     def save(self, path: str | Path) -> dict[str, Any]:
-        """Save the results as an experiment, which a workspace imports. `export` keeps the model."""
+        """Save the results and the model as an experiment, which a workspace imports."""
         destination = Path(path).resolve()
         return _invoke(self.pipeline._cli, "pipeline-save", self.pipeline.to_dict(), destination=destination)

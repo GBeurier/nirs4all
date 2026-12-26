@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
@@ -23,11 +24,23 @@ def _library(value: str | Path | None) -> str:
     return str(Path(value).resolve())
 
 
+def _warned(replay: dict[str, Any]) -> dict[str, Any]:
+    """Show the warnings of a prediction, such as another version of the library of a model."""
+    for text in replay.get("warnings") or []:
+        warnings.warn(text, stacklevel=3)
+    return replay
+
+
+def _hosts(host: Any) -> list[Any]:
+    return list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
+
+
 class NativePipeline:
-    """CV-selected, fully refitted native pipeline with a portable JSON package.
+    """CV-selected, fully refitted native pipeline.
 
     Each transformer learns inside its training fold; native DAG owns OOF,
-    selection and refit. The envelope is a Package V2 transport, not .n4a.
+    selection and refit. The envelope is a JSON package; the ``.n4a`` file of a DAG-ML
+    recipe holds the same model.
     """
 
     def __init__(
@@ -38,7 +51,7 @@ class NativePipeline:
         host: Any = None,
     ) -> None:
         self._record = deepcopy(dict(record))
-        self._hosts = list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
+        self._hosts = _hosts(host)
         self._cli = cli
         self._methods_library_path = methods_library_path
 
@@ -77,15 +90,17 @@ class NativePipeline:
 
             library = _library(methods_library_path or self._methods_library_path)
             run_id = "run:predict:" + uuid4().hex
-            return dict(json.loads(predict_pipeline_json(json.dumps(record), library, run_id, self._hosts)))
-        return _invoke(
-            cli or self._cli,
-            "pipeline-predict",
-            record,
-            methods_library=_library(
-                methods_library_path or self._methods_library_path
-            ),
-            run_id="run:predict:" + uuid4().hex,
+            return _warned(json.loads(predict_pipeline_json(json.dumps(record), library, run_id, self._hosts)))
+        return _warned(
+            _invoke(
+                cli or self._cli,
+                "pipeline-predict",
+                record,
+                methods_library=_library(
+                    methods_library_path or self._methods_library_path
+                ),
+                run_id="run:predict:" + uuid4().hex,
+            )
         )
 
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
@@ -109,10 +124,15 @@ class NativePipeline:
         )
 
     def export(self, path: str | Path) -> Path:
+        """Write the model as ``.n4a``, or as the JSON package under another suffix.
+
+        The fitted objects of a host are members of the archive, with their library and its
+        version. Another language reads its scores, recipe and inventory, and predicts only
+        with the operators of Methods.
+        """
         path = Path(path)
-        _invoke(
-            self._cli, "pipeline-export", self.to_dict(), destination=path.resolve()
-        )
+        command = "pipeline-archive" if path.suffix == ".n4a" else "pipeline-export"
+        _invoke(self._cli, command, self.to_dict(), destination=path.resolve())
         return path
 
     @classmethod
@@ -122,13 +142,21 @@ class NativePipeline:
         *,
         cli: str | Path | None = None,
         methods_library_path: str | Path | None = None,
+        host: Any = None,
     ) -> NativePipeline:
+        """Read a package or a ``.n4a`` file. A host runs its operators: see ``run_pipeline``.
+
+        Loading runs no code of a host. A prediction loads its pickles, which run code.
+        """
+        if isinstance(value, (str, Path)) and Path(value).suffix == ".n4a":
+            record = _invoke(cli, "pipeline-load", None, archive=Path(value).resolve())
+            return cls(record, cli, methods_library_path, host)
         record = (
             dict(value)
             if isinstance(value, Mapping)
             else json.loads(Path(value).read_text(encoding="utf-8"))
         )
-        return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path)
+        return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path, host)
 
 
 def run_pipeline(
@@ -172,7 +200,7 @@ def run_pipeline(
     if (pipeline is None) == (stack is None):
         raise ValueError("Provide exactly one pipeline or stack recipe")
     library = _library(methods_library_path)
-    hosts = list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
+    hosts = _hosts(host)
     request: dict[str, Any] = {"dataset": dataset(data).to_dict()}
     if stack is not None:
         request["stack"] = dict(stack)

@@ -35,6 +35,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, BinaryIO, Protocol
 
 from ._archive import NativeArchiveUnavailableError
+from ._native_pipeline import _hosts
 
 _VIEW_KEYS = frozenset({"manifest", "receipt", "training"})
 _PREDICTION_KEYS = frozenset({"replay", "receipt", "sample_ids", "class_labels"})
@@ -129,12 +130,14 @@ def retrain_n4a_native(
     container_id: str,
     embed_training_record: bool = True,
     memory_budget_bytes: int | None = None,
+    host: Any = None,
 ) -> dict[str, Any]:
     """Fit a stored model on new data and return ``{"archive_bytes", "view"}``.
 
     Core reads the recipe and source id from the validated archive, so neither
     is an argument. ``record`` is the exact IO record bytes. The result is a new
-    archive from one fit; ``archive_bytes`` stays unchanged.
+    archive from one fit; ``archive_bytes`` stays unchanged. ``host`` runs the
+    operators that Methods does not have: see ``run_pipeline``.
 
     ``archive_bytes`` accepts bytes or a real open Core ``N4aFile``. File reads
     verify the materialized bytes and reuse validated metadata; the handle stays
@@ -151,6 +154,7 @@ def retrain_n4a_native(
         container_id=container_id,
         embed_training_record=embed_training_record,
         memory_budget_bytes=_budget(memory_budget_bytes),
+        hosts=_hosts(host),
     )
     if not isinstance(archive, bytes):
         raise RuntimeError("native n4a retraining returned non-bytes archive content")
@@ -191,8 +195,12 @@ def predict_n4a_native(
     methods_library_sha256: str,
     require_training_schema: bool = True,
     memory_budget_bytes: int | None = None,
+    host: Any = None,
 ) -> dict[str, Any]:
     """Replay an n4a entrypoint: ``{"replay", "receipt", "sample_ids", "class_labels"}``.
+
+    ``host`` loads and runs the fitted objects of its language, and loading a Python
+    object runs code: open no file from a source that you do not trust. ``replay["warnings"]`` names a library with another major version.
 
     ``sample_ids`` lists the selected partition's sample IDs in the IO record's
     physical order. The signed ``replay`` keeps the owner's own order and is
@@ -222,6 +230,7 @@ def predict_n4a_native(
         methods_library_sha256=methods_library_sha256,
         require_training_schema=require_training_schema,
         memory_budget_bytes=_budget(memory_budget_bytes),
+        hosts=_hosts(host),
     )
     prediction = _decode(result, "prediction", _PREDICTION_KEYS)
     sample_ids = prediction["sample_ids"]

@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +24,7 @@ def _command(cli: str | Path | None) -> str:
     return value
 
 
-def _invoke(cli: str | Path | None, operation: str, record: Any, **flags: Any) -> dict[str, Any]:
+def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Sequence[Any] = (), **flags: Any) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="nirs4all-request-") as directory:
         request = Path(directory) / "input.json"
         output = Path(directory) / "output.json"
@@ -35,7 +35,8 @@ def _invoke(cli: str | Path | None, operation: str, record: Any, **flags: Any) -
         for name, value in flags.items():
             if value is not None:
                 args.extend(["--" + name.replace("_", "-"), str(value)])
-        if cli is not None or os.environ.get("NIRS4ALL_CORE_CLI"):
+        # Hosts are objects of this process.
+        if not hosts and (cli is not None or os.environ.get("NIRS4ALL_CORE_CLI")):
             completed = subprocess.run([_command(cli), *args], capture_output=True, text=True, check=False)
             if completed.returncode:
                 raise RuntimeError(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
@@ -47,7 +48,7 @@ def _invoke(cli: str | Path | None, operation: str, record: Any, **flags: Any) -
                 if completed.returncode:
                     raise RuntimeError(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
             else:
-                execute_archive_command(args)
+                execute_archive_command(args, list(hosts))
         result = json.loads(output.read_text(encoding="utf-8"))
         if not isinstance(result, dict):
             raise TypeError("Native workflow returned a non-object result")

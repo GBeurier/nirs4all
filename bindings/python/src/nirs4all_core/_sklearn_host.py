@@ -2,10 +2,15 @@
 
 Core keeps the folds, the selection and the scores. It calls this object for each fit,
 transform and prediction of an operator that Methods does not have.
+
+A fitted object travels as a pickle, and loading a pickle runs code: Core never opens one,
+and this host does so only when a call predicts with a stored model. Open no file from a
+source that you do not trust.
 """
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import pickle
@@ -13,9 +18,13 @@ import random
 import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from importlib import import_module
+from functools import cache
+from importlib import import_module, metadata
 from itertools import count
 from typing import Any
+from uuid import uuid4
+
+_ROLES = ("transformer", "regressor", "classifier", "splitter")
 
 
 class SklearnHost:
@@ -36,21 +45,44 @@ class SklearnHost:
             return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in value]
         if hasattr(value, "tolist"):
             return value.tolist()
-        cls = value if isinstance(value, type) else type(value)
-        name, public = f"{cls.__module__}.{cls.__qualname__}", f"{cls.__module__.split('._')[0]}.{cls.__qualname__}"
-        name = public if self._find(public) is cls else name
-        if cls is value:
-            return f"python:{name}"
+        if isinstance(value, type):
+            return f"python:{self._name(value)}"
         if value is None or isinstance(value, (str, int, float)):
             return value
-        defaults, params = _defaults(cls), value.get_params(deep=False) if hasattr(value, "get_params") else getattr(value, "__dict__", {})
-        if self._find(name) is cls and defaults.keys() <= params.keys():
-            params = {key: params[key] for key, default in defaults.items() if params[key] is not default}
-            if all(_is_json(item) for item in params.values()):
-                return {"class": f"python:{name}", "params": params}
-        name = f"object.{len(self._objects)}"
+        try:
+            return self._operator(value)
+        except TypeError:
+            name = f"object.{_digest(value)}.{self._name(type(value), _role(value))}"
         self._objects[name] = value
         return {"class": f"python:{name}"}
+
+    def _name(self, cls: type, role: str | None = None) -> str:
+        """Module and class. The role comes before them when the object has another one than its class."""
+        name, public = f"{cls.__module__}.{cls.__qualname__}", f"{cls.__module__.split('._')[0]}.{cls.__qualname__}"
+        name = public if self._find(public) is cls else name
+        return name if role in (None, _role(cls)) else f"as_{role}.{name}"
+
+    def _operator(self, value: Any) -> dict[str, Any]:
+        """An object as its class and the parameters that differ from the defaults, or a TypeError."""
+        cls = type(value)
+        defaults, params = _defaults(cls), value.get_params(deep=False) if hasattr(value, "get_params") else getattr(value, "__dict__", {})
+        if self._find(self._name(cls)) is not cls or not defaults.keys() <= params.keys():
+            raise TypeError(f"{cls.__qualname__} has no text")
+        params = {key: self._text(params[key]) for key, default in defaults.items() if params[key] is not default}
+        return {"class": f"python:{self._name(cls, _role(value))}", "params": params}
+
+    def _text(self, value: Any) -> Any:
+        """A parameter as JSON, which `_read` reads back with the same types, or a TypeError."""
+        if isinstance(value, dict) and not {"class", "tuple"} & value.keys():
+            value = {key: self._text(item) for key, item in value.items()}
+        elif type(value) in (list, tuple):
+            items = [self._text(item) for item in value]
+            value = {"tuple": items} if isinstance(value, tuple) else items
+        elif hasattr(value, "get_params") and not isinstance(value, type):
+            return self._operator(value)
+        if not _is_json(value):
+            raise TypeError(f"{type(value).__qualname__} has no text")
+        return value
 
     def __call__(self, fields: str, x: Any, y: Any, state: bytes | None) -> tuple[str, bytes | None]:
         """Answer one frame of Core."""
@@ -99,9 +131,11 @@ class SklearnHost:
 
     def _find(self, name: str) -> Any:
         """The object or the class of a reference, or None."""
-        module, _, attribute = name.rpartition(".")
-        if name in self._objects or not module:
-            return self._objects.get(name)
+        if name in self._objects:
+            return self._objects[name]
+        module, _, attribute = (name.partition(".")[2] if name.startswith("as_") else name).rpartition(".")
+        if not module:
+            return None
         try:
             found = getattr(import_module(module), attribute, None)
         except (ImportError, TypeError, ValueError):
@@ -109,9 +143,12 @@ class SklearnHost:
         return found if isinstance(found, type) else None
 
     def _describe(self, name: str) -> dict[str, Any] | None:
-        found = self._find(name)
-        role = _role(found)
-        if role is None:
+        # An object of another session is known by its class, which is enough to load its fitted state.
+        gone = name.startswith("object.") and name not in self._objects
+        found = self._find(name.split(".", 2)[2] if gone else name)
+        said = next((role for role in _ROLES if f"as_{role}." in name), None)
+        role = said or _role(found)
+        if found is None or role is None:
             return None
         cls = found if isinstance(found, type) else type(found)
         bases = {base.__name__ for base in cls.__mro__}
@@ -124,22 +161,53 @@ class SklearnHost:
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
             inputs |= {} if role == "transformer" else {"y": "required"}
         params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in _defaults(cls).items()]
-        return {"roles": [role], "capabilities": capabilities, "inputs": inputs, "params": params}
+        return {"roles": [role], "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls)}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
         """A new unfitted operator. A number keeps its type: ``max_samples=1.0`` is all rows, and 1 is one row."""
+        if name.startswith("object.") and name not in self._objects:
+            raise RuntimeError(f"`{name}` was made in another session and its recipe has no text for it: pass the recipe again to `run_pipeline`")
         found = self._find(name)
-        values = {}
-        for key, item in params.items():
-            if isinstance(item, dict) and isinstance(item.get("class"), str):
-                item = self._make(item["class"].removeprefix("python:"), item.get("params") or {})
-            values[key] = item
+        values = {key: self._read(item) for key, item in params.items()}
         if isinstance(found, type):
-            return found(**values)
+            nested = {key: values.pop(key) for key in list(values) if "__" in key}
+            made = found(**values)
+            return made.set_params(**nested) if nested else made
         from sklearn.base import clone
 
         made = clone(found, safe=False)
         return made.set_params(**values) if values else made
+
+    def _read(self, item: Any) -> Any:
+        """A parameter that `_text` wrote."""
+        if isinstance(item, list):
+            return [self._read(value) for value in item]
+        if not isinstance(item, dict):
+            return item
+        if isinstance(item.get("class"), str):
+            return self._make(item["class"].removeprefix("python:"), item.get("params") or {})
+        if item.keys() == {"tuple"}:
+            return tuple(self._read(item["tuple"]))
+        return {key: self._read(value) for key, value in item.items()}
+
+
+def _digest(value: Any) -> str:
+    """Two objects that differ never have one name, in this session or in another."""
+    try:
+        return hashlib.sha256(pickle.dumps(value)).hexdigest()[:12]
+    except (pickle.PicklingError, AttributeError, TypeError):
+        return uuid4().hex[:12]
+
+
+@cache
+def _packages() -> Mapping[str, list[str]]:
+    return metadata.packages_distributions()
+
+
+def _library_of(cls: type) -> str | None:
+    """Name and version of the distribution of a class. The code of the user has none."""
+    names = _packages().get(cls.__module__.partition(".")[0])
+    return f"{names[0]} {metadata.version(names[0])}" if names else None
 
 
 def _role(operator: Any) -> str | None:

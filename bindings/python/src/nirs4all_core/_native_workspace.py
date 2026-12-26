@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ._native_pipeline import _hosts
 from ._workflow import _invoke
 
 
@@ -15,11 +16,13 @@ def native_workspace(
     read_only: bool = False,
     cli: str | Path | None = None,
     methods_library_path: str | Path | None = None,
+    host: Any = None,
     **fields: Any,
 ) -> dict[str, Any]:
     """Run a native workspace operation and return the revision and result.
 
-    Supply the local Methods library only for explicit native prediction.
+    Supply the local Methods library only for explicit native prediction, and ``host``
+    for a model with the operators of a host: see ``run_pipeline``.
     The append operation takes the path to a native multimodal export.
     Pass expected_workspace_id and expected_revision to pin a project at
     a directory. A stale precondition fails even on an identical retry.
@@ -48,6 +51,7 @@ def native_workspace(
         request,
         workspace=path,
         methods_library=methods_library_path,
+        hosts=_hosts(host),
     )
 
 
