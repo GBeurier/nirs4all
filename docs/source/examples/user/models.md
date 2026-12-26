@@ -18,6 +18,7 @@ This section covers model training, comparison, hyperparameter tuning, and ensem
 | [U05](#u05-advanced-fine-tuning) | Advanced Fine-Tuning | ★★★★☆ | ~8 min |
 | [U06](#u06-tabpfn-nirs) | TabPFN for NIRS | ★★☆☆☆ | ~3 min |
 | [U07](#u07-aom-panoply) | AOM Panoply | ★★★★★ | ~2-5 min |
+| [U09](#u09-models-of-r) | Models of R | ★★☆☆☆ | ~1 min |
 
 ---
 
@@ -538,6 +539,33 @@ result = nirs4all.run(pipeline=[
 # Visualize comparison
 chart("top_models", result, k=4).save("models.svg")
 ```
+
+---
+
+## U09: Models of R
+
+**Compare models of R packages with a model of scikit-learn, on the same folds.**
+
+[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U09_models_of_r.py)
+
+### What You'll Learn
+
+- Naming a model of R in a recipe of Python
+- Seeing which program trained each step
+- Saving the R model and predicting with it
+
+```python
+pipeline = [
+    roles.SNV(),
+    KFold(n_splits=5, shuffle=True, random_state=1),
+    {"_or_": [
+        {"model": PLSRegression(n_components=10)},
+        {"model": {"class": "r:ranger::ranger", "params": {"num.trees": 200}}},
+    ]},
+]
+```
+
+R must have the packages, and `NIRS4ALL_HOST_R` the path of its `Rscript`: see {doc}`/user_guide/pipelines/other_languages`.
 
 ---
 

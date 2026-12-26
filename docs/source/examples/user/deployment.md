@@ -15,6 +15,8 @@ This section covers saving, loading, and deploying trained NIRS4ALL models for p
 | [U02](#u02-export-bundle) | Export Bundle | ★★☆☆☆ | ~3 min |
 | [U03](#u03-workspace-management) | Workspace Management | ★★☆☆☆ | ~3 min |
 | [U04](#u04-sklearn-integration) | sklearn Integration | ★★☆☆☆ | ~3 min |
+| [U05](#u05-workspace-and-named-recipes) | Workspace and Named Recipes | ★★☆☆☆ | ~1 min |
+| [U06](#u06-prediction-intervals-and-robustness) | Prediction Intervals and Robustness | ★★★☆☆ | ~1 min |
 
 ---
 
@@ -280,6 +282,56 @@ import logging
 logger = logging.getLogger("nirs4all.predictions")
 logger.info(f"Prediction batch: n={len(X_new)}, mean={preds.values.mean():.2f}")
 ```
+
+---
+
+## U05: Workspace and Named Recipes
+
+**Keep the runs and the recipes of a project in one folder, and find them again later.**
+
+[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U05_workspace_and_recipes.py)
+
+### What You'll Learn
+
+- Finding the best run and its model
+- Giving a name to a recipe, and running it on other data
+- Making one file of the workspace for a colleague
+
+```python
+from nirs4all.workspace import open_workspace
+
+with open_workspace("workspace") as workspace:
+    best = workspace.predictions().top(1)[0]
+    workspace.save_recipe("wheat", from_run=best["run_id"], tags=["nir"])
+    recipe = workspace.recipe("wheat")["pipeline"]["dsl"]
+
+result = nirs4all.run(recipe, "sample_data/regression_2")
+```
+
+{doc}`/reference/storage` lists what a workspace can do.
+
+---
+
+## U06: Prediction Intervals and Robustness
+
+**Say how far a prediction can be from the truth, and how the errors grow when the spectra change.**
+
+[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U06_calibration_and_robustness.py)
+
+### What You'll Learn
+
+- Keeping samples aside to calibrate the intervals
+- Checking the coverage on samples that nothing used
+- Measuring the errors with noise, an offset and a shift
+
+```python
+calibrated = nirs4all.calibrate(result, (X_calibration, y_calibration, names), coverages=[0.8, 0.95])
+prediction = nirs4all.predict(result, X_new)
+intervals = nirs4all.predict_calibrated(calibrated, prediction)
+lower, upper = intervals.interval(0.95).lower, intervals.interval(0.95).upper
+```
+
+{doc}`/user_guide/models/calibration_and_robustness` says what a coverage promises.
 
 ---
 

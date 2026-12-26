@@ -64,8 +64,12 @@ with open_workspace("trial") as workspace:
                           category="regression", tags=["nir"], description="The starting point of the lab")
     workspace.save_recipe("best", from_run=run_id)           # the recipe of a stored run
     names = [recipe["recipe_id"] for recipe in workspace.find_recipes(tags=["nir"])]
-    recipe = workspace.recipe("snv-pls")["pipeline"]         # nirs4all_core.run_pipeline(data, recipe)
+    recipe = workspace.recipe("snv-pls")["pipeline"]
+    stored = workspace.recipe("best")["pipeline"]           # the recipe of a run, with its settings
     workspace.remove_recipe("best")
+
+nirs4all.run(recipe, data)                                 # the list that you saved
+nirs4all.run(stored["dsl"], data)                          # the steps of the run
 ```
 
 `find_recipes` selects by `category`, by `tags` (one of them is enough) and by `text` in the name, the
@@ -96,5 +100,6 @@ the other languages.
 
 ## See Also
 
+- [U05: Workspace and Named Recipes](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U05_workspace_and_recipes.py)
 - [Command line](cli.md)
 - [Pipeline syntax](pipeline_syntax.md)

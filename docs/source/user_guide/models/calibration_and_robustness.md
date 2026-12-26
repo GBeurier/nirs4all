@@ -111,6 +111,9 @@ A scenario can also name an augmentation of Methods: `{"operator": {"class": "n4
 the intervals to each line. `robustness_from_workspace_prediction` makes the report of a prediction that a workspace
 keeps, and `save_workspace_robustness_report` stores a report.
 
+[U06: Prediction Intervals and Robustness](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U06_calibration_and_robustness.py)
+shows both on synthetic spectra.
+
 ## Values and sources
 
 The half width is the error of rank `ceil((n + 1) * coverage)` among the `n` sorted absolute errors of the

@@ -5,6 +5,7 @@
 
 loading_data
 signal_types
+multimodal
 aggregation
 sample_filtering
 ```
@@ -13,6 +14,7 @@ sample_filtering
 | --- | --- |
 | {doc}`loading_data` | Load CSV, Excel, MATLAB, NumPy and Parquet files, or arrays |
 | {doc}`signal_types` | Detect and convert absorbance, reflectance and other signals |
+| {doc}`multimodal` | Join spectra, photos, series and tables by the name of the sample |
 | {doc}`aggregation` | Keep the scans of one sample together, and give one score for each sample |
 | {doc}`sample_filtering` | Leave samples out of the training |
 

@@ -205,6 +205,7 @@ Stacking for classification with Logistic Regression meta-learner.
         ('lda', LinearDiscriminantAnalysis()),
     ]
 
+    # The classes are seven neighbouring levels of protein: a guess gives a balanced accuracy of 14 %.
     # Stacking Classifier
     stacking_classifier = StackingClassifier(
         estimators=classification_base_estimators,

@@ -457,12 +457,12 @@ A search reaches the parameters inside, for example `transformers__nir__n_compon
 `TensorPCA(n_components=None, whiten=False, random_state=None)` is a PCA of images
 or series of one shape. It refuses arrays of another shape at the prediction.
 
-{doc}`/user_guide/pipelines/multi_source` has a complete example.
+{doc}`/user_guide/data/multimodal` has a complete example.
 
 ## Principal component regression
 
 `roles.PCR()` from `n4m` uses two components and scales X. Use
-`roles.PCR(n_components=10, scale_x=False)` for the previous centered-only profile.
+`roles.PCR(n_components=10, scale_x=False)` to centre X without scaling it.
 The estimator fits PCA on X and ordinary least squares on the
 retained scores. It is a useful unsupervised-representation baseline against
 PLS: directions of largest X variance may not be the directions most useful

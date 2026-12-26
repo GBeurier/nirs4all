@@ -15,6 +15,7 @@ This section covers all the ways to load, configure, and work with data in NIRS4
 | [U02](#u02-multi-datasets) | Multi-Datasets | ★★☆☆☆ | ~3 min |
 | [U03](#u03-multi-source-data) | Multi-Source Data | ★★★☆☆ | ~3 min |
 | [U04](#u04-wavelength-handling) | Wavelength Handling | ★★☆☆☆ | ~3 min |
+| [U05](#u05-sources-of-several-kinds) | Sources of Several Kinds | ★★★☆☆ | ~1 min |
 
 ---
 
@@ -343,6 +344,38 @@ roles.Resampler(target_wavelengths=region_wl)
 | `'cubic'` | Cubic spline | Smooth spectra |
 | `'quadratic'` | Quadratic interpolation | Balance speed/smoothness |
 | `'nearest'` | Nearest neighbor | Discrete features |
+
+---
+
+## U05: Sources of Several Kinds
+
+**Train one model on the spectrum, the photo and the soil values of each leaf.**
+
+[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U05_sources_of_several_kinds.py)
+
+### What You'll Learn
+
+- Joining sources by the name of the sample
+- Turning photos into columns with `TensorPCA`
+- One model on all the columns, or one model for each source
+- Samples without a photo
+
+```python
+from nirs4all.operators.models import TensorPCA
+
+pipeline = [
+    KFold(n_splits=5, shuffle=True, random_state=1),
+    {"branch": {"by_source": True, "steps": {
+        "nir": [roles.SNV(), StandardScaler()],
+        "photo": [TensorPCA(4)],
+        "soil": [StandardScaler()],
+    }}},
+    {"merge": {"sources": "concat"}},
+    Ridge(),
+]
+```
+
+The guide {doc}`/user_guide/data/multimodal` explains each step.
 
 ---
 
