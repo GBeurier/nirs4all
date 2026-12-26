@@ -23,12 +23,13 @@ def record(prefix, x, y, partition="train", **metadata):
     ids = [f"{prefix}{i}" for i in range(len(x))]
     axis = {"representation_id": "signal_1d", "axes": ["sample", "wavelength"],
             "feature_names": None, "axis_units": {}, "axis_coordinates": {}}
-    text = isinstance(y[0], str)
+    y = np.asarray(y)
+    classes = y.dtype.kind != "f"
     raw = {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows", "sample_ids": ids,
            "sources": [{"name": "nir", "sample_ids": ids, **axis,
                         "array": {"dtype": "float64", "shape": list(x.shape), "values": x.tolist()}}],
-           "y": {"dtype": "<U1" if text else "float64", "shape": [len(ids)], "values": np.asarray(y).tolist()}, "groups": None,
-           "task_type": "classification" if text else "regression",
+           "y": {"dtype": str(y.dtype), "shape": [len(ids)], "values": y.tolist()}, "groups": None,
+           "task_type": "classification" if classes else "regression",
            "partitions": {"dtype": "<U5", "shape": [len(ids)], "values": [partition] * len(ids)}}
     if metadata:
         raw["metadata"] = {name: np.asarray(cells).tolist() for name, cells in metadata.items()}
@@ -132,10 +133,11 @@ def test_a_file_holds_the_model_and_its_calibration(data, tmp_path, step, host):
         core.calibrate_pipeline(model, one, host=host)
 
 
-def test_a_classifier_gives_sets(data):
+@pytest.mark.parametrize("names", [("a", "b"), (2, 5)])
+def test_a_classifier_gives_sets(names):
     rng = np.random.default_rng(3)
     x = {part: rng.normal(size=(count, 3)) for part, count in (("t", 60), ("c", 50), ("n", 30))}
-    y = {part: np.where(values @ WEIGHTS + rng.normal(size=len(values)) > 0, "b", "a").tolist() for part, values in x.items()}
+    y = {part: np.where(values @ WEIGHTS + rng.normal(size=len(values)) > 0, *names[::-1]).tolist() for part, values in x.items()}
     result = core.run_pipeline(record("t", x["t"], y["t"]), [{"model": LogisticRegression()}], host=core.SklearnHost())
     calibration = core.calibrate_pipeline(result, record("c", x["c"], y["c"]), coverages=0.8)
     alone = LogisticRegression().fit(x["t"], y["t"])
@@ -144,7 +146,8 @@ def test_a_classifier_gives_sets(data):
         shares = alone.predict_proba(values)
         return np.array([[row[row > one].sum() for one in row] for row in shares])
 
-    observed = (np.array(y["c"]) == "b").astype(int)
+    observed = (np.array(y["c"]) == names[1]).astype(int)
+    assert calibration["options"]["classes"] == list(names)
     limit = radius(mass(x["c"])[np.arange(50), observed], 0.8)
     level = core.predict_intervals(result, record("n", x["n"], y["n"]), calibration)["results"][0]
     np.testing.assert_array_equal(level["sets"], mass(x["n"]) <= limit)

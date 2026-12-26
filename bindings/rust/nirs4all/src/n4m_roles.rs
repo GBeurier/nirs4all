@@ -224,7 +224,7 @@ pub enum RolePredictions {
 }
 
 /// Method id and native parameters of one recipe token.
-fn recipe_step(ctx: &Context, token: &Value) -> Result<(String, Params), String> {
+pub(crate) fn recipe_step(ctx: &Context, token: &Value) -> Result<(String, Params), String> {
     let (class_name, values) = match token {
         Value::String(name) => (name.as_str(), &Value::Null),
         Value::Object(map) => (

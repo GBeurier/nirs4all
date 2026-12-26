@@ -92,7 +92,7 @@ fn named<'a>(names: impl Iterator<Item = &'a String>) -> (usize, String) {
 }
 
 /// Name of a group or a class: `1`, `1.0` and `"1"` are one name in every language.
-fn label(value: &Value) -> Result<String, String> {
+pub(crate) fn label(value: &Value) -> Result<String, String> {
     match (value, value.as_f64()) {
         (Value::String(name), _) if !name.trim().is_empty() => Ok(name.clone()),
         (_, Some(x)) if x.fract() == 0.0 && x.abs() < 9e15 => Ok((x as i64).to_string()),

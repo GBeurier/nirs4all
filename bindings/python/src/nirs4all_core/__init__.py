@@ -72,7 +72,7 @@ from ._pipeline import (
     portable_class_names,
 )
 from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
-from ._robustness import robustness
+from ._robustness import change_spectra, pipeline_robustness, robustness, robustness_report
 from ._run_result import Predictions, RunResult
 from ._runtime_provider import (
     bind_training_runtimes,
@@ -220,6 +220,9 @@ __all__ = [
     "regression_diagnostics",
     "validation_diagnostics",
     "robustness",
+    "change_spectra",
+    "pipeline_robustness",
+    "robustness_report",
     "run",
     "run_multimodal",
     "run_pipeline",

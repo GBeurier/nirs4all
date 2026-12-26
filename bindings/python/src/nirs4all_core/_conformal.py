@@ -134,7 +134,7 @@ def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sam
 
 
 def _on_dataset(model: Any, data: Any, partition: str | None, host: Any, cli: Any, library: Any,
-                archive: Any = None, **request: Any) -> dict[str, Any]:
+                archive: Any = None, command: str = "conformal-pipeline", **request: Any) -> dict[str, Any]:
     pipeline = model.pipeline if isinstance(model, RunResult) else model
     request |= {"dataset": dataset(data).to_dict(), "partition": partition}
     if isinstance(pipeline, NativePipeline):
@@ -144,8 +144,16 @@ def _on_dataset(model: Any, data: Any, partition: str | None, host: Any, cli: An
         host, cli, library = host or pipeline._hosts, cli or pipeline._cli, library or pipeline._methods_library_path
     else:
         source = Path(pipeline).resolve()
-    return _invoke(cli, "conformal-pipeline", request, hosts=_hosts(host), archive=source, destination=archive,
-                   methods_library=_library(library), run_id="run:conformal:" + uuid4().hex)
+    return _invoke(cli, command, request, hosts=_hosts(host), archive=source, destination=archive,
+                   methods_library=_library(library), run_id=f"run:{command}:" + uuid4().hex)
+
+
+def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (), multi_target_policy: str = "marginal",
+             small_sample_policy: str = "error", training_unit_ids: Any = None) -> dict[str, Any]:
+    return {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
+            "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
+            "unit": unit, "group_by": [group_by] if isinstance(group_by, str) else list(group_by),
+            "training_unit_ids": _column(training_unit_ids)}
 
 
 def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any, *, coverages: Any = (0.9,),
@@ -162,10 +170,7 @@ def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any
     they are calibration rows too. When ``model`` is a ``.n4a`` file, ``archive`` names the
     new file that holds the model and its calibration.
     """
-    options = {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
-               "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
-               "unit": unit, "group_by": [group_by] if isinstance(group_by, str) else list(group_by),
-               "training_unit_ids": _column(training_unit_ids)}
+    options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids)
     calibration = _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options)
     for message in calibration["warnings"]:
         warnings.warn(message, UserWarning, stacklevel=2)

@@ -504,6 +504,37 @@ pub(crate) fn run_pipeline_with_contract(
     serde_json::to_value(run).map_err(|e| e.to_string())
 }
 
+/// Fit the recipe of `model` again on `dataset`.
+pub(crate) fn retrain_pipeline(
+    model: &Value,
+    dataset: &Value,
+    operands: Option<&Value>,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    validate_pipeline(model)?;
+    let config = &model["config"];
+    let key = match config.get("stack") {
+        Some(_) => "stack",
+        None => "pipeline",
+    };
+    let mut retrain = serde_json::json!({"dataset": dataset, (key): config[key]});
+    if let Some(operands) = operands {
+        retrain["operands"] = operands.clone();
+    }
+    // Release 1.10 wrote this schema. A stack takes no method with a changed default.
+    if model["schema"] == "nirs4all.native-pipeline.v1" {
+        retrain["retrain_of"] = model["training_outcome"].clone();
+    }
+    let source = config["source_id"].as_str();
+    run_pipeline(
+        &retrain,
+        source.ok_or("Invalid native source ID")?,
+        library,
+        run_id,
+    )
+}
+
 /// Execute an IO dataset and a catalog recipe, preserving the typed
 /// analytical entries, row identities, masks and native training results.
 pub fn run_pipeline_typed(

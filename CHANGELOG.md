@@ -79,6 +79,15 @@
   gives sets of classes, and a partition of the dataset can calibrate alone. Core knows the
   samples that fitted the model or chose it among several, and names them when they calibrate.
   The calibration goes in the `.n4a` file of the model.
+- `pipeline_robustness` in Python, and the command `robustness-pipeline`, measure the model of
+  a recipe run on a labelled dataset after a change of its spectra: noise, offset, slope,
+  scale, shift, or any augmentation of Methods. The model and its calibration stay as they are
+  (`clean_frozen`), or the calibration is made again on changed spectra
+  (`matched_recalibration`), or the recipe is fitted again on changed training spectra and
+  then calibrated (`structural_refit`). It accepts the operators of Methods and of a host. The
+  report has the metrics of Methods, the coverage and width of the intervals, and the same for
+  each value of the metadata columns in `slice_by`. A model outside a recipe has the same report
+  with `change_spectra` and `robustness_report`, without `structural_refit`.
 - A calibration unit can have rows in several groups, such as a plot measured in two seasons.
   It has one score in each group, and the coverage is promised in each group alone; a warning
   says so. `apply_calibration` counts such a unit once in each group, and gives the coverage of

@@ -361,7 +361,7 @@ pub fn calibrate_archive_from_file(
     )
 }
 
-const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
+pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
 
 /// Identity of each model of a file: a calibration belongs to these models only.
 fn model_identities(manifest: &N4aManifest) -> BTreeMap<String, String> {

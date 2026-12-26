@@ -238,6 +238,13 @@ takes the predictions of any model with the name of each sample:
 <!-- bindings/rust/nirs4all/tests/conformal_rows.rs calibration_by_sample_keeps_its_promise_and_calibration_by_scan_does_not, each_group_has_its_own_rank, rows_that_trained_the_model_invalidate_the_guarantee -->
 <!-- bindings/rust/nirs4all/tests/methods_artifact_facet_actions.rs owner_derived_context_refuses_physical_and_origin_training_overlap; nirs4all/nirs4all/api/calibrate.py takes arrays without a training record -->
 
+A robustness report (`pipeline_robustness`) measures the model and its intervals on changed
+spectra. With `matched_recalibration` and `structural_refit`, the calibration rows have the same
+change as the evaluated rows, each with its own draw, and the coverage above holds. With
+`clean_frozen`, the calibration saw unchanged spectra. The report then gives the coverage that
+it measured, and marks the guarantee `invalidated`.
+<!-- nirs4all_core tests/test_pipeline_robustness.py test_each_mode_against_numpy_and_sklearn, test_noise_is_relative_seeded_and_new_for_each_row -->
+
 ## The portable runner
 
 `run_portable_pipeline` in `nirs4all_core`, `nirs4all_run_portable_pipeline` in R,

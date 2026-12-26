@@ -303,3 +303,30 @@ fn a_calibration_has_one_score_for_each_sample() {
     let same = ask(&scanned(2), "options", options).unwrap();
     assert_eq!(same["guarantee"], "invalidated");
 }
+
+/// SNV removes an offset and a scale from each scan, before and after a new fit.
+#[test]
+fn a_scenario_changes_each_scan() {
+    use crate::pipeline_robustness::robustness_pipeline;
+    let dsl = json!([{"rep_to_sources": "leaf"}, {"class": SNV}, ridge()]);
+    let model = fit(dsl, &scanned(2)).unwrap();
+    let scenarios = json!([{"kind": "spectral_offset", "severity": 0.5},
+        {"kind": "spectral_scale", "severity": 0.5}, {"kind": "spectral_shift", "severity": 1.0}]);
+    for mode in ["clean_frozen", "structural_refit"] {
+        let mut request =
+            json!({"model": model, "dataset": scanned(2), "mode": mode, "scenarios": scenarios});
+        if mode == "structural_refit" {
+            request["training"] = scanned(2);
+        }
+        let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+        let report =
+            robustness_pipeline(&request.to_string(), None, &library(), "scans", budget).unwrap();
+        let rmse = |case: &Value| case["metrics"][0]["metrics"]["rmse"].as_f64().unwrap();
+        let clean = &report["reference"];
+        assert_eq!(clean["n_samples"], 12, "a leaf is one row");
+        assert_eq!(clean["trained_samples"], 12);
+        let moved = |at: usize| (rmse(&report["scenarios"][at]) - rmse(clean)).abs();
+        assert!(moved(0) < 1e-9 && moved(1) < 1e-9, "{mode}: {report}");
+        assert!(moved(2) > 1e-6, "{mode}: {report}");
+    }
+}

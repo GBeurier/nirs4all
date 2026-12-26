@@ -273,3 +273,52 @@ fn a_source_that_cannot_be_joined_is_refused() {
     let error = run_pipeline(&error, "", &library(), "sources").unwrap_err();
     assert!(error.contains("name it with `source_id`"), "{error}");
 }
+
+#[test]
+fn a_scenario_changes_the_sources_that_it_names() {
+    use crate::pipeline_robustness::robustness_datasets;
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = two();
+    let absent = data["dataset"]["sources"][1]["sample_ids"].as_array_mut();
+    let absent = absent.unwrap().pop().unwrap();
+    let rows = data["dataset"]["sources"][1]["array"]["values"].as_array_mut();
+    rows.unwrap().pop();
+    data["dataset"]["sources"][1]["array"]["shape"][0] = json!(11);
+    data["dataset"]["source_alignment"] = json!("left");
+    let before = nirs4all_io_core::public_dataset::normalize_dataset(&data).unwrap();
+    let ask = |more: Value| {
+        let mut request =
+            json!({"datasets": [data], "scenario": {"kind": "spectral_offset", "severity": 0.5}});
+        for (key, value) in more.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        robustness_datasets(&request.to_string(), &library())
+    };
+    let ids = before["dataset"]["sample_ids"].as_array().unwrap();
+    for (names, touched) in [(Value::Null, [true, true]), (json!(["nir"]), [false, true])] {
+        let after = ask(json!({"sources": names})).unwrap();
+        for (source, touched) in touched.into_iter().enumerate() {
+            let cells = |record: &Value, row: usize| {
+                let array = &record["dataset"]["sources"][source]["array"]["values"][row];
+                serde_json::from_value::<Vec<Option<f64>>>(array.clone()).unwrap()
+            };
+            for (row, id) in ids.iter().enumerate() {
+                let added = match touched && !(source == 1 && *id == absent) {
+                    true => 0.5,
+                    false => 0.0,
+                };
+                for (old, new) in cells(&before, row)
+                    .iter()
+                    .zip(cells(&after["datasets"][0], row))
+                {
+                    let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
+                    assert!((new - old - added).abs() < 1e-12, "{source} {id}");
+                }
+            }
+        }
+    }
+    let refused = ask(json!({"sources": ["mir"]})).unwrap_err();
+    assert_eq!(refused, "a dataset has no source mir");
+}
