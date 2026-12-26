@@ -1689,11 +1689,11 @@ mod run_options;
 #[path = "../../rust/nirs4all/src/run_result.rs"]
 mod run_result;
 #[cfg(target_arch = "wasm32")]
-#[path = "../../rust/nirs4all/src/step_text.rs"]
-mod step_text;
-#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/runs.rs"]
 mod runs;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/step_text.rs"]
+mod step_text;
 
 /// A page has no path to read or write. `commands` gives the content of a file.
 #[cfg(target_arch = "wasm32")]
