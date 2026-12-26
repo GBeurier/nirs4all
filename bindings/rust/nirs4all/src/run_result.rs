@@ -285,7 +285,7 @@ impl<'a> Classes<'a> {
         let number = self.values.iter().position(|value| *value == label);
         number
             .map(|number| number as f64)
-            .ok_or_else(|| format!("the class {label} is in no scored row"))
+            .ok_or_else(|| format!("the model answers {label}, which is no class of the target: the run reads the target as classes. If it holds measured values, declare the task `regression` in the dataset"))
     }
 
     /// The probabilities of `block` in the order of the trained classes.
