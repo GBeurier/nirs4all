@@ -25,6 +25,13 @@ for k = 1:2
     assert(strcmp(rows{k}.variant_id, top{k}.variant_id) && isequal(rows{k}.params, top{k}.params));
     assert(numel(rows{k}.y_pred) == numel(rows{k}.sample_ids));
 end
+assert(isempty(nirs4all.pipelineResults(runs, 'classes')));
+classes = fileread(fullfile(data, '..', 'scenarios', 'data', 'native_spectra_text_classes.json'));
+recipe = ['{"schema":"dag-ml.pipeline-dsl.v1","dsl":{"id":"classes","pipeline":[{"model":' ...
+    '{"class":"n4m:models.classification.pls_logistic","params":{"n_components":1}}}]}}'];
+classified = nirs4all.runPipelines({struct('dataset', classes)}, {recipe});
+names = jsondecode(classes).dataset.y.values;
+assert(isequal(sort(nirs4all.pipelineResults(classified, 'classes')(:)), unique(names(:))));
 result = nirs4all.pipelineResults(runs, 'best');
 assert(strcmp(result.final.variant_id, wanted.best_variant));
 picked = nirs4all.pipelineResults(runs, 'query', struct('filters', struct('partition', 'val', 'fold_id', 'avg')));

@@ -12,10 +12,38 @@ fn records(answer: &Value) -> Vec<&Value> {
     }
 }
 
+/// The classes of the final model of `run`, in the order of its probabilities: names, or numbers.
+/// A regression has none.
+fn classes(run: &Value) -> Vec<Value> {
+    let last = |list: &Value| list.as_array()?.last().cloned();
+    let package = &run["package"];
+    let output = last(&package["output_bindings"]).unwrap_or_default();
+    let names = last(&output["class_labels"]).and_then(|names| Some(names.as_array()?.clone()));
+    let names = names.unwrap_or_default();
+    if !names.is_empty() {
+        return names;
+    }
+    let numbers = last(&package["template"]["campaign"]["metadata"]["class_values"]);
+    let numbers = numbers.iter().filter_map(Value::as_array).flatten();
+    let whole = |number: &Value| match number.as_f64() {
+        Some(value) if value.fract() == 0.0 && value.abs() < 2f64.powi(53) => json!(value as i64),
+        _ => number.clone(),
+    };
+    numbers.map(whole).collect()
+}
+
 /// The answer of [`read_results`] for `answer`, one run or several. `notes` also has the recipes
-/// that failed beside the others, in `failed`, and says it first in `warnings`.
+/// that failed beside the others, in `failed`, and says it first in `warnings`. `classes` are
+/// those of the final model.
 pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
     let records = records(answer);
+    if request["name"] == "classes" {
+        let found = match records.as_slice() {
+            [run] => classes(run),
+            _ => classes(&final_model(answer, None)?),
+        };
+        return Ok(vec![json!({ "classes": found })]);
+    }
     if records.iter().any(|run| run["results"].is_null()) {
         return Err(
             "only a run of a recipe in the DAG-ML DSL has results: write `schema` and `dsl`".into(),

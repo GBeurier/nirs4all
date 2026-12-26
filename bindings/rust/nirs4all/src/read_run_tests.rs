@@ -9,6 +9,26 @@ fn run(record: Value) -> Value {
     run_pipeline(&record, "spectra", library.as_ref(), "run:read").unwrap()
 }
 
+/// The names of the classes, or their numbers.
+#[test]
+fn a_run_gives_the_classes_of_its_final_model() {
+    let read = |answer: &Value| {
+        let rows = read_run(answer, &json!({"name": "classes"})).unwrap();
+        rows[0]["classes"].clone()
+    };
+    let model = |labels: Value, values: Value| {
+        json!({"package": {"output_bindings": [{"class_labels": labels}],
+            "template": {"campaign": {"metadata": {"class_values": values}}}}})
+    };
+    let named = model(json!([["Lot é", "b"]]), json!([[0.0, 1.0]]));
+    assert_eq!(read(&named), json!(["Lot é", "b"]));
+    assert_eq!(read(&json!({"runs": [named]})), json!(["Lot é", "b"]));
+    let numbered = model(json!([[]]), json!([[1.0, 2.5, 4.0]]));
+    assert_eq!(read(&numbered), json!([1, 2.5, 4]));
+    assert_eq!(read(&model(json!([[]]), Value::Null)), json!([]));
+    assert_eq!(read(&json!({"package": null})), json!([]));
+}
+
 #[test]
 fn a_row_names_its_final_model_and_the_notes_name_the_failed_recipe() {
     if !crate::methods::test_runtime::available() {

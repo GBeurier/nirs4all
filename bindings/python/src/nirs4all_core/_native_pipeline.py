@@ -85,13 +85,8 @@ class NativePipeline:
     @property
     def classes(self) -> list[Any]:
         """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression."""
-        package = self._record["package"] or {}
-        for output in package.get("output_bindings", [])[-1:]:
-            if output["class_labels"][-1]:
-                return list(output["class_labels"][-1])
-            numbers = package["template"]["campaign"]["metadata"].get("class_values", [[]])[-1]
-            return [int(number) if float(number).is_integer() else number for number in numbers]
-        return []
+        request = {"model": self._record, "request": {"name": "classes"}}
+        return list(_invoke(self._cli, "results-read", request)["rows"][0]["classes"])
 
     @property
     def refits(self) -> list[NativePipeline]:

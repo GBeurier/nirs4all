@@ -637,6 +637,7 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 | `{"name": "report"}` | The table of the models |
 | `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
 | `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
+| `{"name": "classes"}` | `classes` of the final model, names or numbers, in the order of its probabilities. A regression has none |
 | `{"name": "notes"}` | `warnings`, `notices` and `failed`, of the runs and of the request |
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
