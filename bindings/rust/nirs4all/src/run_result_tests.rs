@@ -241,7 +241,7 @@ fn the_steps_of_a_row_show_what_is_parallel() {
         ),
         (
             json!([views(json!([snv, [msc, detrend]]), "replace"), scale, ridge]),
-            "[passthrough | [snv | msc>detrend]>standard_scale]",
+            "[snv | msc>detrend]>standard_scale",
         ),
         (
             json!([{"concat_transform": [snv, [msc, detrend]]}, scale, ridge]),
