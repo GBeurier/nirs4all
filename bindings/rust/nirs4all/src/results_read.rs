@@ -420,6 +420,7 @@ fn shown(
     let steps = steps.collect::<Vec<_>>().join(">");
     fields.insert("preprocessings".into(), json!(steps));
     fields.insert("steps".into(), made["steps"].clone());
+    fields.insert("params".into(), made["params"].clone());
     fields.insert("branch_name".into(), made["branch"].clone());
     fields.insert("best_params".into(), chosen(view, row).clone());
     let width = &view.manifest["run"]["feature_count"];
@@ -497,6 +498,28 @@ fn selection_metric(view: &NativeResultsView) -> &str {
     view.manifest["run"]["metric"].as_str().unwrap_or_default()
 }
 
+/// The notice for runs on one dataset that were validated on other numbers of rows, as with
+/// declared validation rows in one recipe and folds in another.
+fn uneven(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String> {
+    let mut runs = BTreeMap::<_, i64>::new();
+    for (view, row) in rows {
+        let count = runs.entry((&row.dataset, std::ptr::from_ref(*view)));
+        let count = count.or_default();
+        *count = row.y_pred_shape.first().map_or(*count, |own| (*count).max(*own));
+    }
+    runs.keys().find_map(|(dataset, _)| {
+        let own = runs.iter().filter(|((other, _), _)| other == dataset);
+        let counts = own.map(|(_, count)| *count).collect::<BTreeSet<_>>();
+        let (least, most) = (counts.first()?, counts.last()?);
+        (least < most).then(|| {
+            format!(
+                "the recipes on `{dataset}` have from {least} to {most} validation rows, so their \
+                 scores do not compare the models alone: give all of them the same splitter"
+            )
+        })
+    })
+}
+
 fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for view in views {
@@ -546,6 +569,7 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
              rank inside each one with `group_by` `dataset`"
         )
     });
+    let notice = notice.or_else(|| (ranking.scope == RankScope::Cv).then(|| uneven(&rows))?);
     // A stable sort keeps the order of the run between equal scores.
     rows.sort_by(|left, right| compare(ascending, score(left.1), score(right.1)));
     let mut seen = BTreeMap::<Vec<String>, usize>::new();

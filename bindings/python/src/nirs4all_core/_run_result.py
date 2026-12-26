@@ -358,7 +358,10 @@ class RunResult:
     @property
     def notices(self) -> list[str]:
         """What Core set because the recipe did not, and what limits the ranking of `best`."""
-        mixed = self.cv_best.get("rank_notice")
+        try:
+            mixed = self.cv_best.get("rank_notice")
+        except ValueError as error:  # The recipes have different metrics, so none of them is the best.
+            mixed = str(error)
         return self._notes("notices") + ([mixed] if mixed else [])
 
     @property

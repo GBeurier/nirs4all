@@ -10,6 +10,8 @@
   hold these rows.
 - A stack or another predictor of scikit-learn with a `transform` is a model when it stands bare
   in a recipe. A parameter whose default is infinite no longer stops the run.
+- An object of the host without `get_params`, whose attribute is not its argument, as
+  `self.alpha = 2 * alpha`, is kept whole. Before, its copy received the attribute as the argument.
 - A model of the host whose `fit` or `predict` names `sample_ids` or `groups` receives those of
   its rows, and a search of scikit-learn whose `cv` reads groups receives them too.
 - A warning gives the number of samples or groups that have rows on the two sides of the inner
@@ -21,8 +23,9 @@
   run IDs now have the number of the pair in the call.
 - A ranking by sample uses the method that the run declares in `aggregate`, or the mean. Before,
   it always used the mean.
-- Each row of a result has `best_params`, the parameters that the search of its fold, or of the
-  final model, chose.
+- A ranking of recipes that were validated on different numbers of rows has a `rank_notice`.
+- Each row of a result has `params`, the parameters of its model, and `best_params`, those that
+  the search of its fold, or of the final model, chose.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
   n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without

@@ -591,11 +591,14 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 
 `query` and `top` take `aggregate`, the member of [Repeated measurements](#repeated-measurements),
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
-also has `branch_name` (for a branch by metadata, the group), `preprocessings`, `n_samples` and
+also has `branch_name` (for a branch by metadata, the group), `params` (those of its model, as
+written), `best_params` (those that the search of its fold chose), `preprocessings`, `n_samples` and
 `n_features`, and `query` filters by `branch_name`.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
-`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset.
+`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
+when the recipes of a list were validated on different numbers of rows of a dataset, as when one
+recipe has a splitter and another one uses the declared validation rows.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
