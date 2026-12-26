@@ -56,7 +56,11 @@ to change. No other engine tries it.
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
 | `row["id"]`, `row["branch_id"]`, `row["metadata"]` | `row["variant_id"]`, `row["branch_name"]`, and `sample_ids` to join your own columns |
 | `fold_id` `"0"`, `"1"` | `"fold0"`, `"fold1"` |
-| `GroupedSplitterWrapper(KFold(5))` | `{"split": KFold(5), "group_by": "batch"}`. A group is the mean of its rows. The aggregations `"median"` and `"first"` have no replacement |
+| `GroupedSplitterWrapper(KFold(5))` | `{"split": KFold(5), "group_by": "batch"}`. A group is the mean of its rows. `aggregation="median"` becomes `"group_features": "median"`, and `y_aggregation="mode"` becomes `"group_target": "mode"` |
+| `"target_policy": "per_target"` in a `by_source` branch | One run for each target. A model learns from the samples that have a value in each target |
+| Two splitters with a model after each, in one recipe | One recipe for each splitter: `nirs4all.run([[split_1, model_1], [split_2, model_2]], data)` |
+| A splitter that reads the spectra, as `SPXY`, after a `by_metadata` branch | The splitter before the branch. It then reads the spectra without the steps of the branch |
+| A residual model after a stack or a `gate` on few rows, which got more inner folds by itself | The number of inner folds beside the steps: `{"steps": [...], "inner_cv": {"kind": "kfold", "n_splits": 5}}` |
 | `VGG`, `Inception`, `ResNetv2` and `SEResNet` from `nirs4all.operators.models.tensorflow.legacy` | The same classes from `tensorflow.vgg`, `tensorflow.inception`, `tensorflow.resnet_v2` and `tensorflow.se_resnet` in `nirs4all.operators.models` |
 | `FCKPLS(n)`, `FractionalConvFeaturizer` | `StandardScaler()`, `roles.FCKStaticTransformer(kernel_size=15, alphas=[0, 0.5, 1, 1.5, 2], sigmas=[1], sigma=2, mode="constant")`, then `PLSRegression(n)`. Same predictions |
 | `FCKPLS(kernel_type="grunwald")` | No replacement. Its filters of the orders 0.5 and 1.5 had wrong signs |
