@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any, Optional, TypeGuard, Union
 
+import numpy as np
 import yaml
 from sklearn.pipeline import Pipeline
 
@@ -287,7 +288,7 @@ class PipelineConfigs:
             return PipelineConfigs._load_str_steps(definition, strict_wrapper=strict_wrapper)
         elif isinstance(definition, list):
             return definition
-        elif isinstance(definition, (tuple, Pipeline)):
+        elif isinstance(definition, (tuple, Pipeline, np.ndarray)):
             return list(definition)
         elif isinstance(definition, dict):
             if strict_wrapper and (len(set(definition) & {"pipeline", "steps"}) != 1 or set(definition) - {"pipeline", "steps"}):

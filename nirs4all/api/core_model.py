@@ -19,7 +19,7 @@ from nirs4all_core import dataset as io_dataset
 
 from nirs4all.hosts import PythonHost
 
-from .core_run import CONTENTS, RUNS, materialized, methods_library, record_of
+from .core_run import CONTENTS, RUNS, is_empty, materialized, methods_library, record_of
 from .result import PredictResult
 
 #: The member that only the archive of a recipe run has.
@@ -134,6 +134,8 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
             raise ValueError("Core reads one source of new rows from Python.")
         data = dataset.x({}, layout="2d", concat_source=True)
     rows = np.asarray(data, dtype=float)
+    if "metadata" in names:
+        names["metadata"] = {name: [None if is_empty(value) else value for value in cells] for name, cells in dict(names["metadata"]).items()}
     return rows[None, :] if rows.ndim == 1 else rows, names
 
 

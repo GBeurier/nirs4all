@@ -56,5 +56,5 @@ def test_tag_and_dictionary_members(tmp_path):
 
 
 def test_a_class_is_no_filter(tmp_path):
-    with pytest.raises(TypeError, match="Write an instance"):
+    with pytest.raises(ValueError, match="Write an instance"):
         _score({"exclude": CompositeFilter([roles.XOutlierFilter])}, tmp_path)

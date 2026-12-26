@@ -337,7 +337,10 @@ class CompositeFilter(SampleFilter):
         Returns:
             self: The fitted composite filter.
         """
-        for f in self.filters:
+        from .native import as_sample_filter
+
+        self.filters_ = as_sample_filter(self).filters  # A member can be written as text or as a role of n4m.
+        for f in self.filters_:
             f.fit(X, y)
         return self
 
@@ -376,7 +379,7 @@ class CompositeFilter(SampleFilter):
 
         masks = [
             f.get_mask(X, y, metadata=metadata) if isinstance(f, MetadataFilter) or (isinstance(f, CompositeFilter) and f.reads_metadata) else f.get_mask(X, y)
-            for f in self.filters
+            for f in getattr(self, "filters_", self.filters)
         ]
         stacked = np.stack(masks, axis=0)  # Shape: (n_filters, n_samples)
 

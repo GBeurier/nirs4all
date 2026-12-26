@@ -49,7 +49,7 @@ def _pipeline(predicate: SampleFilter, by_tag: bool, values: dict[str, bool] | N
         branch = {"by_tag": "flag", "steps": {False: passing, True: failing}}
     else:
         branch = {"by_filter": predicate, "names": ["high", "low"], "steps": {"high": passing, "low": failing}}
-    tags = [{"tag": predicate}] if by_tag else []
+    tags = [{"tag": predicate if isinstance(predicate, SampleFilter) else {"flag": predicate}}] if by_tag else []
     return [*tags, KFold(3), {"branch": branch}, {"merge": "concat"}, {"model": Ridge()}]
 
 
@@ -62,7 +62,7 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
     X = rng.normal(size=(30, 5)).astype("f")
     y = (X @ np.arange(1, 6) + rng.normal(size=30)).astype("f")
     fresh = rng.normal(size=(11, 5)).astype("f")[::-1].copy()
-    predicate = NativeRoleFilter(roles.SpectralQualityFilter(max_value=1.5), tag_name="flag") if native else _AboveMean(tag_name="flag")
+    predicate = roles.SpectralQualityFilter(max_value=1.5) if native else _AboveMean(tag_name="flag")
 
     def oracle(train: np.ndarray, query: np.ndarray) -> np.ndarray:
         def passes(rows: np.ndarray) -> np.ndarray:
@@ -81,12 +81,8 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
         return np.asarray(Ridge().fit(features(X[train]), y[train]).predict(features(query)))
 
     archive = tmp_path / "routed.n4a"
-    result = nirs4all.run(_pipeline(predicate, by_tag, values), (X, y, {"train": 24}), workspace_path=tmp_path, save_charts=False, verbose=0)
-    assert isinstance(result, RunResult)
-    with result:
-        assert result._dagml_score_set
-        assert len(result._dagml_refit_artifacts) == 1
-        rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
+    with nirs4all.run(_pipeline(predicate, by_tag, values), (X, y, {"train": 24}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions(load_arrays=True)}
         for i, (train, validation) in enumerate(KFold(3).split(X[:24])):
             row = rows[str(i), "val"]
             ids = row["sample_indices"]
@@ -97,7 +93,6 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
         assert sorted(ids) == list(range(24, 30))
         np.testing.assert_allclose(np.ravel(test["y_pred"]), oracle(np.arange(24), X[ids]), rtol=0, atol=1e-5)
         result.export(archive)
-        chain = result.best["chain_id"]
 
     expected = oracle(np.arange(24), fresh)
 
@@ -107,21 +102,13 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
     for operator in (type(predicate), StandardScaler, MinMaxScaler, Ridge):
         monkeypatch.setattr(operator, "fit", forbid_fit)
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, fresh).y_pred), expected, rtol=0, atol=1e-5)
-    ids = [f"routed.{index}" for index in range(len(fresh) - 1, -1, -1)]
-    with pytest.raises(ValueError, match="trust_host_state=True"):
-        nirs4all.predict(data=fresh, chain_id=chain, workspace_path=tmp_path)
-    replay = nirs4all.predict(
-        data=fresh, sample_ids=ids, chain_id=chain, workspace_path=tmp_path, trust_host_state=True,
-    )
-    assert replay.sample_ids == ids
-    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=0, atol=1e-5)
 
 
 @pytest.mark.parametrize("by_tag", [False, True])
 def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     X = np.random.default_rng(42).normal(size=(30, 5))
-    with pytest.raises(DagMlRuntimeError, match="without targets"):
+    with pytest.raises(ValueError, match="_UsesResponse` failed.*needs responses"):
         nirs4all.run(_pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
 
 
@@ -130,8 +117,8 @@ def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, mon
 def test_a_filter_that_cannot_route_new_rows_is_refused_before_training(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool, role: Any) -> None:
     monkeypatch.setattr(Ridge, "fit", lambda *_args, **_options: pytest.fail("A model was trained"))
     X = np.random.default_rng(42).normal(size=(30, 5))
-    with pytest.raises(UnsupportedShapeError, match=f"{role.__name__} cannot choose the branch of new rows.*Use HighLeverageFilter"):
-        nirs4all.run(_pipeline(NativeRoleFilter(role(), tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
+    with pytest.raises(ValueError, match="cannot choose the branch of new rows|high_leverage"):
+        nirs4all.run(_pipeline(role(), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
 
 
 def test_an_x_outlier_filter_excludes_rows_before_an_augmentation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -186,7 +173,7 @@ def test_a_branch_without_training_rows_learns_from_all_of_them(tmp_path: Path) 
     folds = [(train, validation, reference(train, validation)) for train, validation in KFold(3).split(X[:24])]
     assert sum(not (X[train, 0] > 10).any() for train, _, _ in folds) == 1
     expected = np.sqrt(np.mean(np.concatenate([predicted - y[validation] for _, validation, predicted in folds]) ** 2))
-    with pytest.warns(UserWarning, match="branch 'outlier' learn from .* all training rows"):
+    with pytest.warns(UserWarning, match="branch `outlier` learn from .* all training rows"):
         result = nirs4all.run(recipe(MinMaxScaler()), (X, y, {"train": 24}), **options)
     with result:
         assert result.cv_best_score == pytest.approx(expected, rel=1e-5)

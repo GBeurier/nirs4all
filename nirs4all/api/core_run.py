@@ -30,6 +30,7 @@ from nirs4all.core.logging import get_logger
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
+from nirs4all.operators._removed_names import current_step
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.dagml.folds import _contains_split_step
 
@@ -204,7 +205,7 @@ def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | N
     root = {key: value for key, value in pipeline.items() if key not in ("pipeline", "steps", "name")} if isinstance(pipeline, Mapping) else {}
     written = root.pop("random_state", None)
     seed = written if random_state is None else random_state
-    dsl = {**host.recipe(root), "pipeline": host.recipe([step for step in steps if not _is_chart(step)])}
+    dsl = {**host.recipe(root), "pipeline": host.recipe(_current([step for step in steps if not _is_chart(step)]))}
     dsl |= {"id": name} if name else {}
     dsl |= {"root_seed": seed} if seed is not None else {}
     return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False}
@@ -231,6 +232,19 @@ def chart_steps(steps: Sequence[Any]) -> list[tuple[str, str, str | None]]:
             raise UnsupportedRecipe(f"Core draws the rows of the dataset, and a step changes them before `{keyword}`: write the chart first, or `save_charts=False`.")
         charts.append((keyword, name, column))
     return charts
+
+
+def _current(recipe: Any) -> Any:
+    """The recipe, with the step of today for each class that a stored recipe names and that left nirs4all."""
+    if isinstance(recipe, Mapping):
+        written = {key: _current(value) for key, value in recipe.items()}
+        if isinstance(name := recipe.get("class"), str) and (step := current_step(name, written.get("params") or {})) is not None:
+            return written | step
+        return written
+    if isinstance(recipe, (list, tuple)):
+        items = [current_step(item, {}) or item if isinstance(item, str) else _current(item) for item in recipe]
+        return tuple(items) if isinstance(recipe, tuple) else items
+    return recipe
 
 
 def _is_chart(step: Any) -> bool:
@@ -305,7 +319,9 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
     ids, metadata = _sample_ids(data, columns, len(order), recipe)
     options: dict[str, Any] = {"partitions": np.repeat(["train" if part == "val" else part for part in parts], counts)[order].tolist()}
     if (repetition := data.repetition) is not None:
-        options["origin_ids"] = _labels(columns, repetition, options["partitions"])
+        options["origin_ids"] = _labels(columns, repetition, options["partitions"], alone=ids)
+        if None in columns[repetition] and data._groups_column is None:  # They can be scans of one sample.
+            options["groups"] = [_unknown(repetition, part) if name is None else str(name) for name, part in zip(columns[repetition], options["partitions"], strict=True)]
     if data._groups_column is not None:
         options["groups"] = _labels(columns, data._groups_column, options["partitions"])
     options |= _targets(data, parts, counts, order)
@@ -388,40 +404,48 @@ def finite(x: np.ndarray) -> np.ndarray:
 
 
 def _targets(data: SpectroDataset, parts: list[str], counts: list[int], order: np.ndarray) -> dict[str, Any]:
-    """The targets and the task. A partition can have no target at all."""
-    classes = data.is_classification
-    task = {"task_type": "classification" if classes else "regression"}
+    """The targets, and the task that the user declared: without one, the models of the recipe decide. A partition can have no target at all."""
+    classes = data.is_classification if data._targets.task_type_forced else None
+    task = {} if classes is None else {"task_type": "classification" if classes else "regression"}
     blocks = [np.asarray(data.y({"partition": part, "y": "raw"})) for part in parts]
     if not (known := [block for block in blocks if len(block)]):
         return task
     if any(len(block) not in (0, count) for block, count in zip(blocks, counts, strict=True)):
         raise UnsupportedRecipe("Core does not read a dataset that already has augmented or excluded rows.")
-    if not classes:  # Numbers written as text. A warning names each cell that is no number.
+    if classes is None and data._targets.refuse_missing:
+        data._targets.refuse_unread()
+    if classes is False:  # Numbers written as text. A warning names each cell that is no number.
         before = {"test": counts[parts.index("train")] if "train" in parts else 0}
         blocks = [data._targets._read_measurements(block, before.get(part, 0)) if len(block) else block for part, block in zip(parts, blocks, strict=True)]
     blocks = [block if len(block) else np.full((count, *known[0].shape[1:]), None) for block, count in zip(blocks, counts, strict=True)]
     return task | target_values(np.concatenate(blocks)[order], classes)
 
 
-def target_values(y: np.ndarray, classification: bool) -> dict[str, Any]:
-    """The targets as numbers, or the class labels as whole numbers or text, with the mask of the measured ones."""
+def target_values(y: np.ndarray, classification: bool | None) -> dict[str, Any]:
+    """The targets as numbers or text, with the mask of the measured ones. Declared class labels are whole numbers or text, and None declares nothing."""
     y = y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y
     missing = pd.isna(y)
     if missing.any():
         y = np.where(missing, y[~missing][0] if not missing.all() else 0, y)
-        y = np.asarray(y.tolist())
+    y = np.asarray(y.tolist())
     names = {"target_names": ["y"] if y.ndim == 1 else [f"y{column}" for column in range(y.shape[1])]}
     mask = {"target_mask": ~missing} if missing.any() else {}
-    if not classification:
+    numbers = y.dtype.kind in "biuf"
+    whole = y.dtype.kind in "iu" or classification and numbers and bool((y == np.round(y)).all())
+    if classification is not False and whole and y.size and np.abs(y.astype(float)).max() > 2**53:
+        raise ValueError("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text, and measured values as float.")
+    if classification is False or classification is None and numbers:
         return {"y": y.astype(float), **names, **mask}
-    numbers = y.dtype.kind in "biuf" and bool((y == np.round(y)).all())
-    if numbers and len(y) and np.abs(y.astype(float)).max() > 2**53:
-        raise ValueError("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text.")
-    return {"y": y.astype(int) if numbers else np.asarray(y.tolist(), dtype=str), **names, **mask}
+    return {"y": y.astype(int) if whole else np.asarray(y.tolist(), dtype=str), **names, **mask}
 
 
-def _labels(columns: dict[str, list[str | None]], name: str, partitions: list[str]) -> list[str]:
-    """The sample or the group of each row. The rows of a partition without a label are one block, and a warning says so."""
+def _unknown(name: str, partition: str) -> str:
+    """The group of the rows of a partition that have no label."""
+    return f"{partition} rows without {name}"
+
+
+def _labels(columns: dict[str, list[Any]], name: str, partitions: list[str], alone: Sequence[str] | None = None) -> list[str]:
+    """The sample or the group of each row. The rows of a partition without a label are one group, or the samples that `alone` names, and a warning says so."""
     if name not in columns:
         raise ValueError(f"The dataset has no metadata column `{name}`. Its columns: {', '.join(columns) or 'none'}.")
     cells = list(zip(columns[name], partitions, strict=True))
@@ -432,20 +456,28 @@ def _labels(columns: dict[str, list[str | None]], name: str, partitions: list[st
             "together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows.",
             UserWarning, stacklevel=3,
         )
-    return [f"{part} rows without {name}" if value is None else value for value, part in cells]
+    if alone is not None:
+        return [f"{row} without {name}" if value is None else str(value) for (value, _), row in zip(cells, alone, strict=True)]
+    return [_unknown(name, part) if value is None else str(value) for value, part in cells]
 
 
-def _metadata(tables: list[DataFrame], counts: list[int], order: np.ndarray) -> dict[str, list[str | None]]:
-    """The metadata columns as text, the form of a recipe that names a value. A partition can have none."""
-    columns: dict[str, list[str | None]] = {}
+def is_empty(value: Any) -> bool:
+    """Whether a metadata cell has no value: pandas writes an empty cell of a text column as NaN."""
+    return value is None or value != value or (isinstance(value, str) and not value.strip())
+
+
+def _metadata(tables: list[DataFrame], counts: list[int], order: np.ndarray) -> dict[str, list[Any]]:
+    """The metadata columns. A cell is a number, a truth value, a text or None. A partition can have no column."""
+    columns: dict[str, list[Any]] = {}
     for name in dict.fromkeys(name for table in tables for name in table.columns):
         cells = [table[name].to_list() if name in table.columns and len(table) else [None] * count for table, count in zip(tables, counts, strict=True)]
         values = [value for part in cells for value in part]
-        columns[str(name)] = [None if (value := values[row]) is None or value != value or str(value).strip() == "" else str(value) for row in order]
+        kept = [None if is_empty(value) else value if isinstance(value, (str, int, float)) else str(value) for value in values]
+        columns[str(name)] = [kept[row] for row in order]
     return columns
 
 
-def _sample_ids(data: SpectroDataset, columns: dict[str, list[str | None]], rows: int, recipe: str) -> tuple[list[str], dict[str, list[str | None]]]:
+def _sample_ids(data: SpectroDataset, columns: dict[str, list[Any]], rows: int, recipe: str) -> tuple[list[str], dict[str, list[Any]]]:
     """The names of the samples: those of the user when they are unique, else their numbers."""
     ids = [GENERATED.format(row) for row in range(rows)]
     for name in (data.identity_columns.get("observation_id"), data.identity_columns.get("sample_id"), "sample_id"):
