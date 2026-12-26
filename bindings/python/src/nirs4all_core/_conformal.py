@@ -135,6 +135,7 @@ def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sam
 
 def _on_dataset(model: Any, data: Any, partition: str | None, host: Any, cli: Any, library: Any,
                 archive: Any = None, command: str = "conformal-pipeline", **request: Any) -> dict[str, Any]:
+    """The answer of a command that reads rows with a model, whose warnings are shown."""
     pipeline = model.pipeline if isinstance(model, RunResult) else model
     request |= {"dataset": dataset(data).to_dict(), "partition": partition}
     if isinstance(pipeline, NativePipeline):
@@ -144,8 +145,11 @@ def _on_dataset(model: Any, data: Any, partition: str | None, host: Any, cli: An
         host, cli, library = host or pipeline._hosts, cli or pipeline._cli, library or pipeline._methods_library_path
     else:
         source = Path(pipeline).resolve()
-    return _invoke(cli, command, request, hosts=_hosts(host), archive=source, destination=archive,
-                   methods_library=_library(library), run_id=f"run:{command}:" + uuid4().hex)
+    answer = _invoke(cli, command, request, hosts=_hosts(host), archive=source, destination=archive,
+                     methods_library=_library(library), run_id=f"run:{command}:" + uuid4().hex)
+    for message in answer.get("warnings") or []:
+        warnings.warn(message, UserWarning, stacklevel=3)
+    return answer
 
 
 def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (), multi_target_policy: str = "marginal",
@@ -171,10 +175,7 @@ def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any
     new file that holds the model and its calibration.
     """
     options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids)
-    calibration = _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options)
-    for message in calibration["warnings"]:
-        warnings.warn(message, UserWarning, stacklevel=2)
-    return calibration
+    return _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options)
 
 
 def predict_intervals(model: NativePipeline | RunResult | str | Path, data: Any, calibration: dict[str, Any] | None = None, *,

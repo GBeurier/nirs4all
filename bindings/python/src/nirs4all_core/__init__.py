@@ -95,6 +95,7 @@ from ._topology import (
     release_topology_manifest,
     validate_core_facade,
 )
+from ._training_columns import training_columns
 from ._tuning import TuningResult, generate, load_tuning, resume_tuning, tune
 from ._upstreams import (
     LazyUpstream,
@@ -172,6 +173,7 @@ __all__ = [
     "export_calibrated",
     "formats",
     "generate",
+    "training_columns",
     "transfer",
     "import_upstream",
     "import_workspace",
