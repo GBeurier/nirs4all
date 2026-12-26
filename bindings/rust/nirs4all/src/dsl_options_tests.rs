@@ -81,10 +81,35 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
         let error = run(recipe(options), &data).unwrap_err();
         assert!(error.contains(message), "{error}");
     }
+    // The groups of the dataset. The user chose a splitter that does not read them.
+    let mut declared = data.clone();
+    declared["dataset"]["groups"] = json!({"dtype": "<U5", "shape": [12], "values": batch});
+    let told = |options: Value, data: &Value| {
+        let outcome = run(recipe(options), data).unwrap()["training_outcome"].clone();
+        let fold = &outcome["effective_plan"]["fold_set"]["folds"][0];
+        let held: BTreeSet<String> =
+            serde_json::from_value(fold["validation_sample_ids"].clone()).unwrap();
+        (held, outcome["warnings"].to_string())
+    };
+    let (held, warnings) = told(json!({}), &declared);
+    assert_eq!(held, rows);
+    assert!(warnings.contains("The 6 'groups' of the dataset are not used: kennard_stone"));
+    for name in ["groups", "batch"] {
+        let (held, warnings) = told(json!({"group_by": name}), &declared);
+        assert_eq!((held, warnings.as_str()), (grouped.clone(), "[]"));
+    }
+    // The rows without a group are one group.
     let mut empty = data.clone();
-    empty["dataset"]["metadata"]["batch"][3] = json!(" ");
-    let error = run(recipe(json!({"group_by": "batch"})), &empty).unwrap_err();
-    assert!(error.contains("has no `batch`"), "{error}");
+    for row in [3, 4, 5] {
+        empty["dataset"]["metadata"]["batch"][row] = Value::Null;
+    }
+    let (held, warnings) = told(json!({"group_by": "batch"}), &empty);
+    assert!(
+        warnings.contains("3 of 12 rows have no `batch`"),
+        "{warnings}"
+    );
+    let unknown = [3, 4, 5].map(|row| held.contains(names[row].as_str().unwrap()));
+    assert!(unknown == [true; 3] || unknown == [false; 3]);
 }
 
 #[test]

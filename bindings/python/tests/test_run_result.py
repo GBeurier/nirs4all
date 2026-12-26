@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import Predictions, RunResult, chart, native_workspace, open_experiment, run_pipeline, run_pipelines
+from nirs4all_core import Predictions, RunResult, chart, dataset, native_workspace, open_experiment, run_pipeline, run_pipelines
 
 RIDGE = "n4m:models.regularized.ridge"
 
@@ -65,6 +65,18 @@ class RunResultTest(unittest.TestCase):
         self.assertEqual(len(points["test"]), 4)
         self.assertEqual(len(models("test", "test")), 1)
         self.assertEqual(models("test", "test"), models("val", "validation"))
+
+    def test_a_dataset_of_io_runs_as_its_record(self):
+        record = data()
+        x = np.array(record["dataset"]["sources"][0]["array"]["values"])
+        rows = dataset({"spectra": x}, y=record["dataset"]["y"]["values"], sample_ids=record["origin_ids"])
+        recipe = [{"model": {"class": RIDGE}}]
+        (run,) = run_pipelines([{"dataset": rows}], [recipe])
+        same = run_pipeline(rows.to_dict(), recipe)
+        held, again = ([row["y_pred"] for row in RunResult(one).filter_predictions(partition="val")] for one in (run, same))
+        self.assertGreater(len(held), 1)
+        for one, other in zip(held, again, strict=True):
+            np.testing.assert_array_equal(one, other)
 
     def test_the_best_model_and_its_scores(self):
         result = self.result

@@ -268,29 +268,30 @@ fn a_transfer_keeps_the_states_before_the_model() {
     }
 }
 
-/// On the rows of the run, a transfer gives the final model of the run: it learns from the
-/// training rows of the one fold too.
+/// On the rows of the run, a transfer gives the final model of the run. With `holdout_train`,
+/// it learns only from the training rows of the one fold too.
 #[test]
 fn a_transfer_learns_from_the_rows_of_the_final_model() {
     let mut data = data();
     data["fold_ids"] = json!(vec![Value::Null; 12]);
-    let split = json!({"split": {"class": "n4m:splitters.kennard_stone",
-        "params": {"test_size": 0.25}}});
-    let archive = sealed(&run(json!([split, SCALE, {"model": ridge()}]), &data).unwrap());
-    let transfer = |data: &Value| {
+    let holdout = json!({"class": "n4m:splitters.kennard_stone", "test_size": 0.25});
+    for scope in ["holdout_train", "full_train"] {
+        let split = json!({"id": "split:rows", "params": holdout, "refit_scope": scope});
+        let recipe = json!({"split_invocation": split, "pipeline": [SCALE, {"model": ridge()}]});
+        let archive = sealed(&run(recipe, &data).unwrap());
         let mode = RetrainMode::Transfer { new_model: None };
-        again(&archive, data, mode).unwrap()
-    };
-    let made = transfer(&data);
-    let values = |archive: &OwnedN4a| replayed(archive, &data).unwrap().0;
-    for (made, own) in values(&made.container).iter().zip(&values(&archive)) {
-        assert!(
-            made.0 == own.0 && (made.1[0] - own.1[0]).abs() < 1e-12,
-            "{made:?} {own:?}"
-        );
+        let made = again(&archive, &data, mode).unwrap();
+        let values = |archive: &OwnedN4a| replayed(archive, &data).unwrap().0;
+        for (made, own) in values(&made.container).iter().zip(&values(&archive)) {
+            assert!(
+                made.0 == own.0 && (made.1[0] - own.1[0]).abs() < 1e-12,
+                "{scope}: {made:?} {own:?}"
+            );
+        }
+        let said = made.warnings.join(" ");
+        let part = said.contains("learns from 9 of 12 training rows");
+        assert_eq!(part, scope == "holdout_train", "{said}");
     }
-    let said = made.warnings.join(" ");
-    assert!(said.contains("learns from 9 of 12 training rows"), "{said}");
 }
 
 #[test]

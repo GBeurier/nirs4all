@@ -658,11 +658,13 @@ fn fit_dsl_fields(
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
     let groups = input.pipeline.split_groups().map_err(|e| e.to_string())?;
     let mut given = Cow::Borrowed(dataset);
-    if !groups.is_empty() {
-        nirs4all_io_core::public_dataset::declare_groups(given.to_mut(), &groups)
-            .map_err(|reason| format!("`group_by`: {reason}"))?;
-    }
     let mut warnings = Vec::from_iter(crate::generation::seed_draws(&mut input.pipeline)?);
+    if !groups.is_empty() {
+        let record = given.to_mut();
+        groups_to_metadata(record);
+        let declared = nirs4all_io_core::public_dataset::declare_groups(record, &groups);
+        warnings.extend(declared.map_err(|reason| format!("`group_by`: {reason}"))?);
+    }
     if let Some(transfer) = &transfer {
         warnings.extend(transfer.warnings.clone());
     }
@@ -674,6 +676,10 @@ fn fit_dsl_fields(
             "the browser engine does not search yet; use Node.js, or `tuneBrowser` \
              for one PLS",
         ));
+    }
+    if groups.is_empty() {
+        let split = needs.split.as_ref();
+        warnings.extend(leave_unread_groups(&mut given, split, &hosted, library)?);
     }
     let mut applied_steps = Vec::new();
     if let Some((step, operator)) = needs.target.as_ref().filter(|(_, by)| by["class"] == CUT) {
@@ -871,20 +877,7 @@ fn fit_dsl_fields(
         let recipe = Box::new(input.pipeline);
         return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
     }
-    if split_rows(&mut request, &provider, library)? {
-        let split = request.campaign.split_invocation.as_ref();
-        if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain)
-            && needs.full_train
-        {
-            return Err(
-                "the recipe declares `refit_scope: full_train`, but its splitter gives one fold, \
-                 and DAG-ML ranks the pipelines of a single fold only with `holdout_train`. Write \
-                 `holdout_train` or leave the key out to refit on the training rows of that fold, \
-                 or use a splitter that gives several folds"
-                    .into(),
-            );
-        }
-    }
+    split_rows(&mut request, &provider, library)?;
     if let Some(scope) = input.refit_scope {
         let split = request.campaign.split_invocation.as_mut();
         let listed = split.filter(|_| input.folds.is_some());
@@ -993,6 +986,56 @@ fn fit_dsl_fields(
         run["other_refits"] = others.collect::<Result<_, _>>()?;
     }
     Ok(DslFit::Scored(Box::new(run)))
+}
+
+/// Keep the groups of a dataset only as a metadata column, which a recipe can name.
+fn groups_to_metadata(record: &mut Value) {
+    let data = &mut record["dataset"];
+    let groups = data["groups"]["values"].take();
+    data["groups"] = Value::Null;
+    if groups.is_array() && data["metadata"]["groups"].is_null() {
+        data["metadata"]["groups"] = groups;
+    }
+}
+
+/// The user chose a splitter that reads no groups: the groups of the dataset then stay out of
+/// the folds, with a warning. With `group_by`, every splitter shares out whole groups.
+fn leave_unread_groups(
+    record: &mut Cow<'_, Value>,
+    split: Option<&Value>,
+    hosted: &BTreeMap<String, N4mManifestMethod>,
+    library: &Path,
+) -> Result<Option<String>, String> {
+    let groups = record["dataset"]["groups"]["values"].as_array();
+    let (Some(groups), Some(split)) = (groups, split) else {
+        return Ok(None);
+    };
+    let groups = groups.iter().map(Value::to_string).collect::<BTreeSet<_>>();
+    let _runtime =
+        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
+    let native = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
+    let native = N4mManifest::from_json(&native).map_err(|e| e.to_string())?;
+    let native = native.methods.iter();
+    let native = native.map(|method| (format!("n4m:{}", method.method_id), method));
+    let hosted = hosted.iter().map(|(name, method)| (name.clone(), method));
+    let split = split.to_string();
+    let used = native.chain(hosted).filter(|(name, method)| {
+        method.roles.contains(&N4mRole::Splitter) && split.contains(&json!(name).to_string())
+    });
+    let used = used.collect::<Vec<_>>();
+    if used.is_empty() || used.iter().any(|(_, method)| method.uses("groups")) {
+        return Ok(None);
+    }
+    let names = used.iter().filter_map(|(name, _)| name.rsplit('.').next());
+    let names = names.collect::<Vec<_>>().join(", ");
+    groups_to_metadata(record.to_mut());
+    Ok(Some(format!(
+        "The {} 'groups' of the dataset are not used: {names} reads no groups, so rows of one \
+         group can be in both the training and the validation part of a fold. To keep each group \
+         in one part, use a splitter that reads groups, such as GroupKFold, or write `group_by` \
+         beside `split`.",
+        groups.len()
+    )))
 }
 
 /// The final model of classifiers learns from their class probabilities, and their mean reads them.

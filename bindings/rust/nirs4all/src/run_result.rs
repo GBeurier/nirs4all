@@ -627,15 +627,28 @@ fn link_scores(row: &mut NativePredictionRow, key: &ScoreReportKey, reports: &Re
         };
         reports.get(&key).copied()
     };
+    // The report of a model with one fold, of which there is no average.
+    let only = |partition: PredictionPartition| {
+        let of_fold =
+            |key: &ScoreReportKey| fold(key).is_some_and(|name| !AVERAGES.contains(&name));
+        let mut folds = reports.iter().filter(|(other, _)| {
+            scope(other) == scope(key) && other.partition == partition && of_fold(other)
+        });
+        let (_, report) = folds.next()?;
+        folds.next().is_none().then_some(*report)
+    };
+    let average = fold(key).is_some_and(|name| AVERAGES.contains(&name));
+    let own = |partition: PredictionPartition| {
+        let found = at(partition.clone(), key.fold_id.clone());
+        found.or_else(|| average.then(|| only(partition)).flatten())
+    };
     let refit = key.fold_id.is_none();
-    let train = at(if refit { Final } else { Train }, key.fold_id.clone());
+    let train = own(if refit { Final } else { Train });
     let val = if refit {
         let named = |fold: &str| at(Validation, FoldId::new(fold).ok());
-        // One fold has no average.
-        let model = |k: &&ScoreReportKey| scope(k) == scope(key) && k.partition == Validation;
-        let mut folds = reports.keys().filter(model).map(|key| reports[key]);
-        let only = folds.next().filter(|_| folds.next().is_none());
-        named("avg").or_else(|| named("macro")).or(only)
+        named("avg")
+            .or_else(|| named("macro"))
+            .or_else(|| only(Validation))
     } else {
         at(Validation, key.fold_id.clone())
     };
@@ -650,7 +663,7 @@ fn link_scores(row: &mut NativePredictionRow, key: &ScoreReportKey, reports: &Re
             purpose,
         })
     };
-    let test = at(Test, key.fold_id.clone());
+    let test = own(Test);
     for (role, report) in [("train", train), ("val", val), ("test", test)] {
         if let Some(report) = report {
             row.scores.insert(role.into(), json!(report.metrics));

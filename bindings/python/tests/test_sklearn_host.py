@@ -16,7 +16,7 @@ from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier
-from sklearn.feature_selection import SelectKBest, f_regression
+from sklearn.feature_selection import RFE, SelectKBest, f_regression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import (
     GroupKFold,
@@ -30,7 +30,7 @@ from sklearn.model_selection import (
 )
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import FeatureUnion, make_pipeline
-from sklearn.preprocessing import FunctionTransformer, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
@@ -89,6 +89,18 @@ def test_each_generated_value_is_a_model():
     scores = [np.sqrt(np.mean((by_hand(lambda n=n: PLSRegression(n)) - Y) ** 2)) for n in (1, 2, 3)]
     selection, = result.outcome["execution_bundle"]["selections"].values()
     np.testing.assert_allclose([row["score"] for row in selection["ranked_candidates"]], sorted(scores), rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("step", [RFE(Ridge(), n_features_to_select=2), make_pipeline(StandardScaler(), RFE(Ridge(), n_features_to_select=2)),
+                                  make_pipeline(FunctionTransformer(np.tanh), RFE(Ridge(), n_features_to_select=2))], ids=["RFE", "pipeline", "function"])
+def test_a_model_that_also_transforms_is_a_step_in_a_choice(step):
+    """Beside a transformer, or when the recipe says so. It ran as one more final model."""
+    result = run_pipeline(RECORD, [{"_or_": [step, MinMaxScaler()]}, Ridge()], host=SklearnHost())
+    scores = [np.sqrt(np.mean((by_hand(lambda first=first: make_pipeline(first, Ridge())) - Y) ** 2)) for first in (step, MinMaxScaler())]
+    selection, = result.outcome["execution_bundle"]["selections"].values()
+    np.testing.assert_allclose([row["score"] for row in selection["ranked_candidates"]], sorted(scores), rtol=0, atol=1e-9)
+    declared = run_pipeline(RECORD, [{"preprocessing": step}, Ridge()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(declared), by_hand(lambda: make_pipeline(step, Ridge())), rtol=0, atol=1e-9)
 
 
 def test_a_splitter_of_scikit_learn_gives_the_folds():
@@ -233,6 +245,19 @@ def test_a_stored_model_needs_its_host(tmp_path):
     path = run_pipeline(RECORD, [Ridge()], host=SklearnHost()).export(tmp_path / "model.json")
     with pytest.raises((RuntimeError, ValueError), match="needs a `python` host that has it"):
         NativePipeline.load(path).predict(X)
+
+
+def test_a_list_is_a_tuple_where_the_operator_has_one():
+    """JSON has no tuple, and scikit-learn refuses a list as `feature_range`."""
+    ranges = [(0, 2), (0, 5)]
+    expected = [by_hand(lambda ends=ends: make_pipeline(MinMaxScaler(ends), Ridge())) for ends in ranges]
+    for values in (ranges, [list(ends) for ends in ranges]):
+        for ends, held in zip(values, expected, strict=True):
+            step = {"class": "python:sklearn.preprocessing.MinMaxScaler", "params": {"feature_range": ends}}
+            np.testing.assert_allclose(held_out(run_pipeline(RECORD, [step, Ridge()], host=SklearnHost())), held, rtol=1e-9)
+        sweep = {"class": "python:sklearn.preprocessing.MinMaxScaler", "_grid_": {"feature_range": values}}
+        warnings = run_pipeline(RECORD, [sweep, Ridge()], host=SklearnHost()).outcome["warnings"]
+        assert not any("failed" in warning for warning in warnings)
 
 
 def test_a_number_keeps_its_type():

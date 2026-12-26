@@ -105,9 +105,9 @@ def test_the_run_knows_the_samples_that_made_its_model(data):
 @pytest.mark.parametrize("alphas, guarantee", [([1.0], "active"), ([1.0, 10.0], "invalidated")])
 def test_validation_rows_that_chose_the_model_do_not_calibrate(data, alphas, guarantee):
     whole = record("t", *data["train"])
-    # The splitter fits on 22 rows. The other 8 rows measure the model, and choose it when there are two.
-    recipe = [{"split": {"class": "n4m:splitters.kennard_stone"}},
-              {"model": {"class": NATIVE["class"], "params": {"scale_x": False, "alpha": {"_or_": alphas}}}}]
+    # The models learn from 22 rows. The other 8 rows measure the model, and choose it when there are two.
+    recipe = {"split_invocation": {"id": "split:rows", "params": {"class": "n4m:splitters.kennard_stone"}, "refit_scope": "holdout_train"},
+              "pipeline": [{"model": {"class": NATIVE["class"], "params": {"scale_x": False, "alpha": {"_or_": alphas}}}}]}
     result = core.run_pipeline(whole, recipe)
     measured = core.RunResult(result).filter(partition="val", fold_id="avg")[0]["sample_ids"]
     held = record("t", *data["train"])

@@ -53,6 +53,24 @@
   A fold that the user declared keeps its name.
 - A method that requires the axis of the spectra, such as `resampler`, reads the axis of the
   dataset when `fit_inputs` does not name another one.
+- The steps after `feature_augmentation` change each view alone, and `action` has its three
+  meanings: `add` gives new views of every view, `extend` of the first one, and `replace`
+  leaves the earlier views as they are. They read all views as one long spectrum, so an SNV
+  after it gave other numbers, and the three actions gave the same model.
+- An augmenter of Methods that can use the wavelengths, such as `linear_drift`,
+  `wavelength_shift` or `local_warp`, reads those of the spectra. They took the channel
+  numbers, so a drift of 0.01 per nm became a drift of 0.01 per channel. Core gives every
+  augmenter rising wavelengths in nm: it converts cm-1 and turns spectra whose wavelengths
+  fall, which several augmenters refused or changed wrongly.
+- In Python, a scikit-learn model that also transforms, such as `RFE`, is a transformer in
+  `{"preprocessing": ...}`, and in an `_or_` beside a transformer. The first form was refused,
+  and the second one trained the object as one more final model.
+- In Python, a list for a parameter of scikit-learn that is a tuple, such as `feature_range`,
+  is a tuple. JSON has no tuple, and a sweep over such a parameter was refused.
+- The average rows of a model with one fold have the training and test scores of that fold.
+  Without them, `best_rmse` of a run with `refit: false` was empty.
+- Groups named by whole numbers sort as numbers, 2 before 10, for the splitters and the methods
+  that read them. `GroupKFold` then gives the folds of scikit-learn for the same numbers.
 - A splitter of a host that reads no feature, such as those of scikit-learn, can follow other
   steps of a recipe.
 - `RunResult` in Python reads the results once and has `per_dataset`, `summary`, `validate`,
@@ -142,7 +160,10 @@
 - `group_by` beside `split` names one or several metadata columns, and no fold separates a
   group. Every splitter can be used: one that reads no groups, such as Kennard-Stone or the
   `KFold` of scikit-learn, receives the mean spectrum and the mean target of each group, or its
-  most frequent class. Such a splitter was refused for data with groups.
+  most frequent class. Such a splitter was refused for data with groups. The name `groups` is
+  that of the groups of the dataset. The rows without a value are one group, with a warning.
+- When a dataset has groups and the recipe has no `group_by`, a splitter that reads no groups
+  shares out the rows, and a warning says that the groups are not used.
 - A splitter of scikit-learn can come after other steps: it reads no spectra, so the folds
   are the same. A splitter that reads them, such as Kennard-Stone, is written first.
 - `split` accepts a file of folds, such as `{"split": "folds.csv"}`, which IO reads. The
@@ -161,7 +182,7 @@
   continues with such a row. When the test rows have no value for one target, the other
   targets keep their scores.
 - After a transfer, the model learns from the same rows as the final model of a run: with a
-  splitter of one fold, the training rows of this fold. It learned from all of them. When the
+  splitter of one fold and `refit_scope: holdout_train`, the training rows of this fold. When the
   new rows are too few for the splitter, it learns from all rows. A warning says which.
 - `approach: individual`, `refit` as a list and `ranking: rmsecv` are refused: they had the
   meaning of `approach: single`, of `refit` without a list and of the default.
@@ -434,9 +455,9 @@
   of `steps` and `candidates`. The trained model is saved with the new schema
   `nirs4all.native-pipeline.v2`, which older versions cannot read. Recipes with
   `steps` still give `nirs4all.native-pipeline.v1`. A `.n4a` archive cannot be
-  written from a DSL recipe yet. With a splitter that gives one fold, such as
-  Kennard–Stone, the final model is refitted on the training rows of that fold,
-  and a recipe that declares `refit_scope: full_train` is refused. See the
+  written from a DSL recipe yet. The final model learns from every row of the folds, also
+  with a splitter that gives one fold, such as Kennard–Stone. `refit_scope: holdout_train`
+  keeps the held-out rows of that fold out of it. See the
   [native pipeline contract](docs/native_pipeline_contract.md).
 - A Methods model that receives the residual targets of another model, and that cannot
   learn them, is refused with its name. It learned the observed target without a message.

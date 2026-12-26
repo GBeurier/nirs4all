@@ -115,14 +115,9 @@ impl MethodsDatasetOperands {
                 }
             }
         }
-        self.group_codes = self
-            .groups
-            .values()
-            .cloned()
-            .collect::<BTreeSet<_>>()
+        self.group_codes = dag_ml_core::group_ranks(self.groups.values().map(String::as_str))
             .into_iter()
-            .enumerate()
-            .map(|(i, g)| (g, i as i64))
+            .map(|(group, rank)| (group.to_string(), rank))
             .collect();
         let unique = |ids: &[String]| {
             ids.iter().all(|id| !id.is_empty())
