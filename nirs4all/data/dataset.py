@@ -1,1636 +1,676 @@
-"""
-Main SpectroDataset orchestrator class.
+"""The rows of a dataset in NumPy: spectra by source, targets, metadata, partitions and folds.
 
-This module contains the main facade that coordinates all dataset blocks
-and provides the primary public API for users.
+A `SpectroDataset` holds what a dataset record of `nirs4all_io` holds, and nothing that a run computes. A run gives it
+to Core as that record (see `nirs4all.api.core_run.record_of`). The rules that every language needs, as the numbers of
+the classes or the unit of the bands, are those of `nirs4all_io`.
 """
 
-import contextlib
-import copy
-import hashlib
-import re
+from __future__ import annotations
+
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
+import nirs4all_io as nio
 import numpy as np
-from sklearn.base import TransformerMixin
+import pandas as pd
 
 from nirs4all.core.logging import get_logger
 from nirs4all.core.task_type import TASK_NAMES, TaskType
-from nirs4all.data._dataset import FeatureAccessor, MetadataAccessor, TargetAccessor
-from nirs4all.data.features import Features
-from nirs4all.data.indexer import Indexer
-from nirs4all.data.metadata import Metadata
-from nirs4all.data.signal_type import (
-    SignalType,
-    SignalTypeInput,
-    detect_signal_type,
-    normalize_signal_type,
-)
-from nirs4all.data.targets import Targets
-from nirs4all.data.types import IndexDict, InputData, InputFeatures, Layout, OutputData, ProcessingList, Selector, SourceSelector, get_num_samples
+from nirs4all.data.signal_type import SignalType, SignalTypeInput, detect_signal_type, normalize_signal_type
 
 logger = get_logger(__name__)
 
-def _sha256(arrays: Iterable[np.ndarray]) -> str:
-    """The SHA-256 of the bytes of these arrays, whatever their layout in memory."""
-    digest = hashlib.sha256()
-    for array in arrays:
-        digest.update(np.ascontiguousarray(array).data)
-    return digest.hexdigest()
+Selector = Mapping[str, Any]
+# The names of a unit that a user can write.
+_UNITS = {"cm-1": "cm-1", "cm1": "cm-1", "cm^-1": "cm-1", "cm⁻¹": "cm-1", "wavenumber": "cm-1", "nm": "nm", "nanometer": "nm", "wavelength": "nm",
+          "none": "none", "": "none", "text": "text", "index": "index"}
+_TASKS = {"regression": TaskType.REGRESSION, "binary": TaskType.BINARY_CLASSIFICATION, "multiclass": TaskType.MULTICLASS_CLASSIFICATION}
 
 
 class SpectroDataset:
-    """
-    Main dataset facade for spectroscopy and ML/DL pipelines.
+    """Spectra with their targets and metadata, for `nirs4all.run` and for reading.
 
-    Coordinates feature, target, and metadata management through
-    specialized accessor interfaces. The primary API uses direct methods
-    like dataset.x() and dataset.y() for convenience.
+    Row i of the targets and of the metadata belongs to row i of the samples, in the order in which they were added.
+    The number of a row is its place in that order, and its sample id when the user gives none.
 
-    Attributes:
-        name (str): Dataset identifier
-        features (FeatureAccessor): Feature data accessor (internal use)
-        targets (TargetAccessor): Target data accessor (internal use)
-        metadata_accessor (MetadataAccessor): Metadata accessor (internal use)
-        folds (List[Tuple]): Cross-validation fold splits
+    A selector names the rows to read: `{"partition": "train"}`, `{"sample": [0, 4]}`, or a metadata column or a tag with
+    a value or a list of values, as `{"site": ["A", "B"]}`. Several entries select the rows that match all of them.
 
     Examples:
-        >>> # Create dataset
-        >>> dataset = SpectroDataset("my_dataset")
-        >>> # Add samples
-        >>> dataset.add_samples(X_train, {"partition": "train"})
+        >>> dataset = SpectroDataset("wheat")
+        >>> dataset.add_samples(X_train, {"partition": "train"}, headers=wavelengths, header_unit="nm")
         >>> dataset.add_targets(y_train)
-        >>> # Get data
-        >>> X = dataset.x({"partition": "train"})
-        >>> y = dataset.y({"partition": "train"})
+        >>> X, y = dataset.x({"partition": "train"}), dataset.y({"partition": "train"})
     """
+
     def __init__(self, name: str = "Unknown_dataset"):
-        """
-        Initialize a new SpectroDataset.
-
-        Args:
-            name: Dataset identifier (default: "Unknown_dataset")
-        """
-        self._indexer = Indexer()
-        self._folds: list[tuple[list[int], list[int]]] = []
         self.name = name
-
-        # Cached content hash — invalidated on any feature mutation
-        self._content_hash_cache: str | None = None
-
-        # Signal type per source (for multi-source support)
-        self._signal_types: list[SignalType] = []
-        self._signal_type_forced: list[bool] = []
-
-        # Aggregation setting for sample-level prediction aggregation
-        self._aggregate_column: str | None = None
-        self._aggregate_by_y: bool = False
-        self._aggregate_method: str | None = None  # 'mean', 'median', or 'vote' (None = auto)
-        self._aggregate_exclude_outliers: bool = False
-        self._aggregate_outlier_threshold: float = 0.95
-
-        # Repetition column - identifies sample repetitions (multiple spectra per sample)
-        # This is the primary way to specify grouping for splits and score aggregation
-        self._repetition: str | None = None
-        self._identity_columns: dict[str, str] = {}
-        # The names of the sources in the specification that IO loaded. Results and files name a source by its position.
         self.source_ids: list[str] = []
-
-        # Metadata column that holds the ``groups`` passed with in-memory arrays.
-        # Group splitters use it. Other splitters need ``group_by``.
+        self._refuse_missing = False
+        self._x: list[np.ndarray] = []
+        self._headers: list[list[str] | None] = []
+        self._units: list[str | None] = []
+        self._signals: list[tuple[SignalType, bool]] = []
+        # One entry for each row: its id, its partition, the place of the row that it copies or its own, and the name of the augmentation.
+        self._rows = pd.DataFrame({"sample": [], "partition": [], "origin": np.array([], dtype=int), "augmentation": []})
+        self._raw: np.ndarray | None = None
+        self._y: np.ndarray | None = None
+        self._detected: TaskType | None = None
+        self._task: TaskType | None = None
+        self._metadata = pd.DataFrame()
+        self._tags: dict[str, list[Any]] = {}
+        self.folds: list[tuple[list[Any], list[Any]]] = []  # The sample ids of the training and of the validation of each fold.
+        self._identity: dict[str, str] = {}
         self._groups_column: str | None = None
+        self.independent_unit_ids: str | None = None  # The metadata column whose rows count once in the scores.
+        self._repetition: str | None = None
+        self.aggregate: str | None = None  # The metadata column whose rows get one prediction, or "y".
+        self.aggregate_method: str | None = None
+        self.aggregate_exclude_outliers = False
 
-        # NaN tracking flag — set to True when the dataset may contain NaN
-        # (e.g., loaded with na_policy="ignore" or after a transform introduces NaN).
-        # Controllers check this flag to decide whether to run the runtime NaN guard.
-        self._may_contain_nan: bool = False
-        # The bands of each source, if some were removed or their names are uncertain (see ``nirs4all.data.bands``).
-        self._removed_bands: list[dict[str, Any]] | None = None
+    # Samples
 
-        # Initialize internal blocks
-        _features_block = Features()
-        _targets_block = Targets()
-        _metadata_block = Metadata()
-
-        # Create accessors (internal use, not primary API)
-        self._feature_accessor = FeatureAccessor(self._indexer, _features_block)
-        self._target_accessor = TargetAccessor(self._indexer, _targets_block)
-        self._metadata_accessor = MetadataAccessor(self._indexer, _metadata_block)
-
-        self._features = _features_block
-        self._targets = _targets_block
-        self._metadata = _metadata_block
-
-    # ========== PRIMARY API: Feature Methods ==========
-
-    def x(self, selector: Selector, layout: Layout = "2d", concat_source: bool = True, include_augmented: bool = True, include_excluded: bool = False) -> OutputData:
-        """
-        Get feature data with automatic augmented sample aggregation.
-
-        Args:
-            selector: Filter criteria (partition, group, branch, etc.)
-            layout: Output layout ("2d" or "3d")
-            concat_source: If True, concatenate multiple sources along feature axis
-            include_augmented: If True, include augmented versions of selected samples.
-                             If False, return only base samples (origin=null).
-                             Default True.
-            include_excluded: If True, include samples marked as excluded.
-                            If False (default), exclude samples marked as excluded=True.
-                            Use True when transforming ALL features (e.g., preprocessing).
-
-        Returns:
-            Feature data array(s)
-
-        Example:
-            >>> # Get all train samples (base + augmented)
-            >>> X_train = dataset.x({"partition": "train"})
-            >>> # Get only base train samples (for splitting)
-            >>> X_base = dataset.x({"partition": "train"}, include_augmented=False)
-            >>> # Get all features including excluded (for transformations)
-            >>> X_all = dataset.x({"partition": "train"}, include_excluded=True)
-        """
-        return self._feature_accessor.x(selector, layout, concat_source, include_augmented, include_excluded)
-
-    def x_rows(self, sample_ints: list[int], layout: Layout = "2d", concat_source: bool = True) -> OutputData:
-        """
-        Get feature data for an EXACT set of stored rows, addressed by their own sample int.
-
-        Unlike :meth:`x`, this bypasses the two-phase base-keyed selection: each sample int
-        (base OR augmented) addresses its own storage row directly, and rows are returned in
-        request order. It serves views whose ids may include
-        augmented children, which the base-keyed ``x`` path filters out.
-
-        Args:
-            sample_ints: Stored-row sample ints to retrieve, in the desired output order.
-            layout: Output layout ("2d" or "3d").
-            concat_source: If True, concatenate multiple sources along the feature axis.
-
-        Returns:
-            Feature data array(s), one row per requested sample int, in request order.
-
-        Example:
-            >>> # Materialize a train view containing base + augmented rows, in a given order
-            >>> X = dataset.x_rows([0, 6, 7, 1, 8, 9])
-        """
-        return self._feature_accessor.x_rows(sample_ints, layout, concat_source)
-
-    # def x_train(self, layout: Layout = "2d", concat_source: bool = True) -> OutputData:
-    #     selector = {"partition": "train"}
-    #     return self.x(selector, layout, concat_source)
-
-    # def x_test(self, layout: Layout = "2d", concat_source: bool = True) -> OutputData:
-    #     selector = {"partition": "test"}
-    #     return self.x(selector, layout, concat_source)
-
-    def y(self, selector: Selector, include_augmented: bool = True, include_excluded: bool = False) -> np.ndarray:
-        """
-        Get target data - automatically maps augmented samples to their origin for y values.
-
-        Args:
-            selector: Filter criteria (partition, group, branch, etc.)
-            include_augmented: If True, include augmented versions of selected samples.
-                             Augmented samples are automatically mapped to their origin's y value.
-                             If False, return only base samples.
-                             Default True.
-            include_excluded: If True, include samples marked as excluded.
-                            If False (default), exclude samples marked as excluded=True.
-                            Use True when transforming ALL targets (e.g., y_processing).
-
-        Returns:
-            Target values array
-
-        Example:
-            >>> # Get all train targets (base + augmented, with mapping)
-            >>> y_train = dataset.y({"partition": "train"})
-            >>> # Get only base train targets (for splitting)
-            >>> y_base = dataset.y({"partition": "train"}, include_augmented=False)
-            >>> # Get all targets including excluded (for y_processing)
-            >>> y_all = dataset.y({"partition": "train"}, include_excluded=True)
-        """
-        return self._target_accessor.y(selector, include_augmented, include_excluded)
-
-    def add_samples(self,
-                    data: InputData,
-                    indexes: IndexDict | None = None,
-                    headers: list[str] | list[list[str]] | None = None,
-                    header_unit: str | list[str] | None = None) -> None:
-        """
-        Add feature samples to the dataset.
-
-        Args:
-            data: Feature data (single or multi-source)
-            indexes: Optional index dictionary (partition, group, branch, fold)
-            headers: Feature headers (wavelengths, feature names)
-            header_unit: Unit type for headers ("cm-1", "nm", "none", "text", "index")
-        """
-        self._feature_accessor.add_samples(data, indexes, headers, header_unit)
-        self._invalidate_content_hash()
-
-    def add_samples_batch(self,
-                          data: np.ndarray | list[np.ndarray],
-                          indexes_list: list[IndexDict]) -> None:
-        """
-        Add multiple samples in a single batch operation - O(N) instead of O(N²).
-
-        This method is optimized for bulk insertion of augmented samples. It performs
-        only one array concatenation and one indexer append, making it dramatically
-        faster than calling add_samples() in a loop.
-
-        Args:
-            data: 3D array of shape (n_samples, n_processings, n_features) for single source,
-                  or list of 3D arrays for multi-source datasets.
-            indexes_list: List of index dictionaries, one per sample.
-
-        Example:
-            >>> # Batch add 100 augmented samples
-            >>> data = np.random.rand(100, 2, 500)
-            >>> indexes = [{"partition": "train", "origin": i, "augmentation": "noise"} for i in range(100)]
-            >>> dataset.add_samples_batch(data, indexes)
-        """
-        self._feature_accessor.add_samples_batch(data, indexes_list)
-        self._invalidate_content_hash()
-
-    def add_features(self,
-                     features: InputFeatures,
-                     processings: ProcessingList,
-                     source: int = -1) -> None:
-        """Add processed feature versions to existing data."""
-        self._feature_accessor.add_features(features, processings, source)
-        self._invalidate_content_hash()
-
-    def replace_features(self,
-                         source_processings: ProcessingList,
-                         features: InputFeatures,
-                         processings: ProcessingList,
-                         source: int = -1) -> None:
-        """Replace existing processed features with new versions."""
-        self._feature_accessor.replace_features(source_processings, features, processings, source)
-        self._invalidate_content_hash()
-
-    def update_features(self,
-                        source_processings: ProcessingList,
-                        features: InputFeatures,
-                        processings: ProcessingList,
-                        source: int = -1) -> None:
-        """Update existing processed features."""
-        self._feature_accessor.update_features(source_processings, features, processings, source)
-        self._invalidate_content_hash()
-
-    def add_merged_features(
-        self,
-        features: np.ndarray,
-        processing_name: str = "merged",
-        source: int = 0,
-        processing_names: list[str] | None = None
+    def add_samples(
+        self, data: Any, indexes: Mapping[str, Any] | None = None, headers: Sequence[Any] | None = None, header_unit: str | Sequence[str | None] | None = None,
     ) -> None:
-        """Add merged features from branch merge operations.
-
-        This method is used by MergeController to store the output of
-        branch merging operations. The merged features REPLACE all existing
-        processings to become the new feature set for subsequent steps.
+        """Add rows after the others.
 
         Args:
-            features: Feature array to store:
-                - 2D array of shape (n_samples, n_features): flattened features
-                - 3D array of shape (n_samples, n_processings, n_features):
-                  features with preserved preprocessing dimension
-            processing_name: Name for the merged processing (default: "merged").
-                Used when features is 2D (single processing).
-            source: Target source index (default: 0, first source).
-            processing_names: Optional list of processing names for 3D features.
-                If not provided, generates names like "merged_0", "merged_1", etc.
-
-        Raises:
-            ValueError: If features is not 2D or 3D, or sample count doesn't match.
-
-        Example:
-            >>> # 2D merged features (flattened)
-            >>> merged = np.concatenate([branch0_features, branch1_features], axis=1)
-            >>> dataset.add_merged_features(merged, "merged_snv_msc")
-            >>>
-            >>> # 3D merged features (preserved preprocessing dimension)
-            >>> merged_3d = np.stack([snv_features, msc_features], axis=1)
-            >>> dataset.add_merged_features(merged_3d, processing_names=["snv", "msc"])
+            data: One matrix, or a list with one matrix for each source. Every matrix has the same rows.
+            indexes: `partition`, one name or one for each row (default "train"), and `sample`, the ids of the rows.
+            headers: The names or the positions of the columns, or a list with those of each source.
+            header_unit: The unit of the headers, "nm" or "cm-1", or one for each source. Without it, the unit is unknown.
         """
-        if features.ndim not in (2, 3):
-            raise ValueError(
-                f"Merged features must be 2D or 3D array, got {features.ndim}D"
-            )
+        blocks = [np.asarray(block, dtype=float) for block in (data if isinstance(data, (list, tuple)) else [data])]
+        if not blocks or any(block.ndim != 2 for block in blocks):
+            raise ValueError(f"The samples are a matrix of rows and columns for each source, and not arrays of shape {[block.shape for block in blocks]}")
+        count = len(blocks[0])
+        if any(len(block) != count for block in blocks):
+            raise ValueError(f"All feature sources must have the same sample count, got {[len(block) for block in blocks]}")
+        if self._x and len(blocks) != len(self._x):
+            raise ValueError(f"Expected {len(self._x)} sources, got {len(blocks)}")
+        if self._x and (widths := [block.shape[1] for block in blocks]) != [x.shape[1] for x in self._x]:
+            raise ValueError(f"Feature dimension mismatch while adding samples: the dataset has {[x.shape[1] for x in self._x]} columns, and the new rows have {widths}")
+        if self._copies().any():
+            raise ValueError("Add all the samples before `augment_samples`: the targets and the metadata follow the rows in their order.")
+        described = self._read_headers(blocks, headers, header_unit)
+        rows = self._read_indexes(dict(indexes or {}), count)
+        if not self._x:
+            self._signals = [(SignalType.AUTO, False)] * len(blocks)
+        self._x = [np.concatenate(pair) for pair in zip(self._x, blocks, strict=True)] if self._x else [block.copy() for block in blocks]
+        self._headers, self._units = described
+        self._append_rows(rows)
 
-        n_samples = features.shape[0]
-        if n_samples != self.num_samples:
-            raise ValueError(
-                f"Sample count mismatch: got {n_samples} samples, "
-                f"expected {self.num_samples}"
-            )
+    def _read_indexes(self, indexes: dict[str, Any], count: int) -> pd.DataFrame:
+        if unknown := sorted(set(indexes) - {"partition", "sample"}):
+            raise ValueError(f"`add_samples` reads the indexes 'partition' and 'sample', and not {unknown[0]!r}. Give other columns with `add_metadata`.")
+        start = len(self._rows)
+        partition, ids = indexes.get("partition", "train"), indexes.get("sample", range(start, start + count))
+        partitions = [partition] * count if isinstance(partition, str) else [str(name) for name in partition]
+        ids = [name.item() if isinstance(name, np.generic) else name for name in ids]
+        if len(partitions) != count or len(ids) != count:
+            raise ValueError(f"{count} samples need one partition and one sample id each, got {len(partitions)} and {len(ids)}")
+        if len(set(ids) | set(self._rows["sample"])) != start + count:
+            raise ValueError("A sample id stands on several rows. Give each row its own id, and name the repetitions with `set_repetition`.")
+        return pd.DataFrame({"sample": pd.Series(ids, dtype=object), "partition": partitions, "origin": np.arange(start, start + count), "augmentation": None})
 
-        # Determine processing names based on array dimensionality
-        if features.ndim == 2:
-            processings = [processing_name]
-        else:  # 3D array
-            n_processings = features.shape[1]
-            if processing_names is not None:
-                if len(processing_names) != n_processings:
-                    raise ValueError(
-                        f"processing_names length ({len(processing_names)}) must match "
-                        f"number of processings ({n_processings})"
-                    )
-                processings = processing_names
+    def _append_rows(self, rows: pd.DataFrame) -> None:
+        self._rows = pd.concat([self._rows.astype({"sample": object}), rows], ignore_index=True) if len(self._rows) else rows
+        for cells in self._tags.values():
+            cells.extend([None] * len(rows))
+
+    def _read_headers(self, blocks: list[np.ndarray], headers: Any, unit: Any) -> tuple[list[list[str] | None], list[str | None]]:
+        """The headers and the unit of each source. Rows without headers keep those of the first ones."""
+        names = list(self._headers) or [None] * len(blocks)
+        units = list(self._units) or [None] * len(blocks)
+        given = [None] * len(blocks) if headers is None else list(headers) if len(headers) and isinstance(headers[0], (list, tuple, np.ndarray, type(None))) else [headers] * len(blocks)
+        declared = [unit] * len(blocks) if unit is None or isinstance(unit, str) else list(unit)
+        if len(given) != len(blocks) or len(declared) != len(blocks):
+            raise ValueError(f"{len(blocks)} sources need one list of headers and one header unit each")
+        for source, (block, new, name) in enumerate(zip(blocks, given, declared, strict=True)):
+            if name is not None and str(name).lower().strip() not in _UNITS:
+                raise ValueError(f"Invalid header unit {name!r}: write 'nm', 'cm-1', 'none', 'text' or 'index'")
+            if new is None:
+                if name is not None and names[source] is None:
+                    raise ValueError(f"The header unit {name!r} of source {source} needs headers")
+            elif len(new) != block.shape[1]:
+                raise ValueError(f"Source {source} has {block.shape[1]} columns and {len(new)} feature headers")
+            elif names[source] not in (None, texts := [str(header) for header in new]):
+                raise ValueError(f"The new rows of source {source} have other headers than the first ones. Put their columns in the same order.")
             else:
-                # Generate default processing names
-                processings = [f"{processing_name}_{i}" for i in range(n_processings)]
+                names[source] = texts
+            if name is not None:
+                units[source] = _UNITS[str(name).lower().strip()]
+        return names, units
 
-        # Replace ALL existing processings with the merged features
-        # This effectively "resets" the feature storage to just the merged output
-        self._feature_accessor.reset_features(
-            features=features,
-            processings=processings,
-            source=source
-        )
-        self._invalidate_content_hash()
-
-    def keep_sources(self, source_indices: int | list[int]) -> None:
-        """Keep only specified sources, removing all others.
-
-        Used after merge operations with output_as="features" to consolidate
-        to a single source. This is called automatically by MergeController
-        when output_as="features" is used.
+    def augment_samples(self, data: Any, processings: str | Sequence[str], augmentation_id: str, selector: Selector | None = None, count: int | Sequence[int] = 1) -> list[Any]:
+        """Add rows that are copies of other rows. A copy has the target and the metadata of its row, and only trains.
 
         Args:
-            source_indices: Single source index or list of source indices to keep.
-
-        Raises:
-            ValueError: If source indices are invalid.
-
-        Example:
-            >>> # After merge with output_as="features", keep only source 0
-            >>> dataset.keep_sources(0)
-        """
-        self._feature_accessor.keep_sources(source_indices)
-        self._invalidate_content_hash()
-
-    def with_bands(self, columns: list[list[int]], bands: list[dict[str, Any]] | None) -> "SpectroDataset":
-        """Return a copy that keeps these feature columns of each source, in this order.
-
-        Args:
-            columns: The columns to keep, for each source.
-            bands: The bands that the kept columns hold (see ``nirs4all.data.bands``).
-        """
-        moved = copy.deepcopy(self)
-        for source, order in zip(moved._features.sources, columns, strict=True):
-            headers = source.headers
-            source._storage.reset_data(source._storage.array[:, :, order])
-            if headers is not None:
-                source._header_mgr._headers = [headers[column] for column in order]
-        moved._removed_bands = bands
-        moved._invalidate_content_hash()
-        return moved
-
-    def with_sources(self, order: list[int]) -> "SpectroDataset":
-        """Return a copy with its sources in this order."""
-        moved = copy.deepcopy(self)
-        for owner, name in ((moved._features, "sources"), (moved, "source_ids"), (moved, "_signal_types"), (moved, "_signal_type_forced"), (moved, "_removed_bands")):
-            values = getattr(owner, name)
-            if values and len(values) == len(order):
-                setattr(owner, name, [values[index] for index in order])
-        moved._invalidate_content_hash()
-        return moved
-
-    def get_merged_features(
-        self,
-        processing_name: str = "merged",
-        source: int = 0,
-        selector: Selector | None = None
-    ) -> np.ndarray:
-        """Get merged features by processing name.
-
-        Retrieves features that were added via add_merged_features().
-        Since merged features replace all existing processings, this
-        returns the features for the single merged processing.
-
-        Args:
-            processing_name: Name of the merged processing (default: "merged").
-            source: Source index to get features from (default: 0).
-            selector: Optional sample filter.
+            data: The spectra of the copies, for the first selected row, then for the second one, and so on. A list has one matrix for each source.
+            processings: One name. A dataset has one matrix for each source, so there is no second processing.
+            augmentation_id: The name of the augmentation.
+            selector: The rows that are copied (default: all).
+            count: The number of copies of each row, or one number for each row.
 
         Returns:
-            2D array of merged features (n_samples, n_merged_features).
-
-        Raises:
-            ValueError: If the processing name doesn't exist.
-
-        Example:
-            >>> X_merged = dataset.get_merged_features("merged_snv_msc")
-            >>> print(X_merged.shape)  # (n_samples, n_merged_features)
+            The ids of the new rows.
         """
-        # Verify the processing exists
-        processings = self.features_processings(source)
-        if processing_name not in processings:
-            raise ValueError(
-                f"Processing '{processing_name}' not found. "
-                f"Available: {processings}"
-            )
+        if not isinstance(processings, str) and len(processings) > 1:
+            raise ValueError(f"`augment_samples` takes the spectra of one processing, and not {list(processings)}")
+        copied = self._select(selector, include_augmented=False)
+        counts = [count] * len(copied) if isinstance(count, (int, np.integer)) else list(count)
+        if len(counts) != len(copied):
+            raise ValueError(f"count must be a number or a list with one number for each of the {len(copied)} selected rows")
+        origins = np.repeat(copied, counts)
+        blocks = [np.asarray(block, dtype=float) for block in (data if isinstance(data, (list, tuple)) else [data])]
+        blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
+        if (shapes := [block.shape for block in blocks]) != (expected := [(len(origins), x.shape[1]) for x in self._x]):
+            raise ValueError(f"The copies of {len(copied)} rows have the shapes {expected}, and not {shapes}")
+        start = len(self._rows)
+        ids = list(range(start, start + len(origins)))
+        if set(ids) & set(self._rows["sample"]):  # The rows have ids of the user.
+            ids = [f"{self._rows['sample'][origin]}:copy{number}" for number, origin in enumerate(origins)]
+        self._x = [np.concatenate(pair) for pair in zip(self._x, blocks, strict=True)]
+        self._append_rows(pd.DataFrame({"sample": pd.Series(ids, dtype=object), "partition": self._rows["partition"].to_numpy()[origins], "origin": origins, "augmentation": augmentation_id}))
+        return ids
 
-        # Get features with processing filter using selector
-        if selector is None:
-            selector = {}
+    def _copies(self) -> np.ndarray:
+        return np.asarray(self._rows["origin"].to_numpy() != np.arange(len(self._rows)))
 
-        # Use the x() method to get features
-        # Since add_merged_features replaces all processings, there's only
-        # one processing now, so we can just return all features
-        X = self.x(
-            selector=selector,
-            layout="2d",
-            concat_source=True,
-            include_augmented=False,
-            include_excluded=False
-        )
+    @property
+    def copied_rows(self) -> np.ndarray:
+        """The place of the row that each copy copies. The copies are the last rows."""
+        return np.asarray(self._rows["origin"].to_numpy()[self._copies()])
 
-        assert isinstance(X, np.ndarray)  # concat_source=True guarantees single array
-        return X
+    def _places(self, ids: Any) -> np.ndarray:
+        """The rows with these ids, in the given order."""
+        ids = [ids] if isinstance(ids, (str, int, np.integer)) else list(ids)
+        places = {name: place for place, name in enumerate(self._rows["sample"])}
+        if missing := [name for name in ids if name not in places]:
+            raise ValueError(f"The dataset has no sample {missing[0]!r}")
+        return np.array([places[name] for name in ids], dtype=int)
 
-    def augment_samples(self,
-                        data: InputData,
-                        processings: ProcessingList,
-                        augmentation_id: str,
-                        selector: Selector | None = None,
-                        count: int | list[int] = 1) -> list[int]:
-        """Create augmented versions of existing samples."""
-        result = self._feature_accessor.augment_samples(data, processings, augmentation_id, selector, count)
-        self._invalidate_content_hash()
-        return result
+    def _matches(self, selector: Selector | None) -> np.ndarray:
+        """Whether each row has the values of `selector`. A copy has those of the row that it copies, except its sample id."""
+        kept = np.ones(len(self._rows), dtype=bool)
+        origins = self._rows["origin"].to_numpy()
+        for key, wanted in dict(selector or {}).items():
+            if key == "y" or key == "partition" and wanted == "all":
+                continue
+            if key == "sample":
+                kept &= np.isin(np.arange(len(kept)), self._places(wanted))
+                continue
+            if key == "partition":
+                cells = self._rows["partition"]
+            elif key in self._tags:
+                cells = pd.Series(self._tags[key], dtype=object)
+            elif key in self._metadata.columns:
+                cells = self._metadata[key].reindex(origins)
+            else:
+                raise ValueError(f"Unknown selector {key!r}. Rows are selected by 'partition', 'sample', a tag or a metadata column: {self.metadata_columns + self.tags}")
+            values = list(wanted) if isinstance(wanted, (list, tuple, set, np.ndarray)) else [wanted]
+            missing = cells.isna().to_numpy() if any(value is None for value in values) else False
+            kept &= cells.isin([value for value in values if value is not None]).to_numpy() | missing
+        return kept
 
-    def features_processings(self, src: int) -> list[str]:
-        """Get processing names for a source."""
-        return self._feature_accessor.processing_names(src)
+    def _select(self, selector: Selector | None, include_augmented: bool = True) -> np.ndarray:
+        """The rows of `selector` in their order, then the copies of these rows."""
+        kept, copies = self._matches(selector), self._copies()
+        rows = np.flatnonzero(kept & ~copies)
+        return np.concatenate([rows, np.flatnonzero(copies & np.isin(self._rows["origin"], rows))]) if include_augmented else rows
+
+    def index_column(self, col: str, filter: Selector | None = None) -> list[Any]:
+        """The `sample` id, `partition`, `origin` or `augmentation` of the rows. The origin of a copy is the id of the row that it copies."""
+        if col not in self._rows:
+            raise ValueError(f"Unknown index column {col!r}: read one of {list(self._rows)}, or a metadata column with `metadata_column`")
+        cells = self._rows["sample"][self._rows["origin"]] if col == "origin" else self._rows[col]
+        return list(cells.to_numpy(dtype=object)[self._matches(filter)])
+
+    # Spectra
+
+    def x(self, selector: Selector | None = None, layout: Literal["2d"] = "2d", concat_source: bool = True, include_augmented: bool = True) -> np.ndarray | list[np.ndarray]:
+        """The spectra of the selected rows, then those of their copies.
+
+        Args:
+            selector: The rows (default: all).
+            layout: "2d", one row for each sample.
+            concat_source: Join the sources side by side. False gives a list when there are several.
+            include_augmented: Add the copies of the selected rows.
+        """
+        return self._spectra(self._select(selector, include_augmented), layout, concat_source)
+
+    def x_rows(self, sample_ints: Sequence[Any], layout: Literal["2d"] = "2d", concat_source: bool = True) -> np.ndarray | list[np.ndarray]:
+        """The spectra of the rows with these sample ids, in this order. A copy is a row as the others."""
+        return self._spectra(self._places(sample_ints), layout, concat_source)
+
+    def _spectra(self, rows: np.ndarray, layout: str, joined: bool) -> np.ndarray | list[np.ndarray]:
+        if layout != "2d":
+            raise ValueError(f"layout {layout!r} is not supported: a dataset has one matrix for each source. Read '2d' and reshape it.")
+        if not self._x:
+            raise ValueError("No features available: add samples first")
+        blocks = [x[rows] for x in self._x]
+        return blocks[0] if len(blocks) == 1 else np.concatenate(blocks, axis=1) if joined else blocks
+
+    @property
+    def num_samples(self) -> int:
+        """The number of rows, copies included."""
+        return len(self._rows)
+
+    @property
+    def n_sources(self) -> int:
+        """The number of sources."""
+        return len(self._x)
+
+    def features_sources(self) -> int:
+        """The number of sources."""
+        return len(self._x)
+
+    @property
+    def num_features(self) -> int | list[int]:
+        """The number of columns, or those of each source."""
+        widths = [x.shape[1] for x in self._x]
+        return widths[0] if len(widths) == 1 else widths
+
+    def _source(self, src: int) -> int:
+        if not 0 <= src < len(self._x):
+            raise IndexError(f"The dataset has {len(self._x)} sources, and no source {src}")
+        return src
 
     def headers(self, src: int) -> list[str] | None:
-        """Get feature headers for a source."""
-        return self._feature_accessor.headers(src)
+        """The names of the columns of a source, or None when nobody gave them."""
+        names = self._headers[self._source(src)]
+        return None if names is None else list(names)
 
-    def header_unit(self, src: int = 0) -> str:
-        """
-        Get the unit type of headers for a data source.
-
-        Args:
-            src: Source index
-
-        Returns:
-            Unit string: "cm-1", "nm", "none", "text", "index"
-        """
-        return self._feature_accessor.header_unit(src)
-
-    def header_unit_recorded(self, src: int = 0) -> bool:
-        """
-        Whether the header unit of a source was declared explicitly.
-
-        ``header_unit`` falls back to ``"cm-1"`` when no unit was supplied;
-        consumers that must not invent physical units check this first.
-
-        Args:
-            src: Source index
-
-        Returns:
-            True when the unit was supplied rather than defaulted.
-        """
-        return self._feature_accessor.header_unit_recorded(src)
+    def header_unit(self, src: int = 0) -> str | None:
+        """The declared unit of the headers, "nm" or "cm-1", or None when nobody declared one."""
+        return self._units[self._source(src)]
 
     def float_headers(self, src: int = 0) -> np.ndarray:
-        """
-        Get headers as float array.
-
-        WARNING: This method assumes headers are numeric and doesn't handle unit conversion.
-        Use wavelengths_cm1() or wavelengths_nm() for wavelength data.
-
-        Args:
-            src: Source index
-
-        Returns:
-            Headers converted to float array
-
-        Raises:
-            ValueError: If headers cannot be converted to float
-        """
-        return self._feature_accessor.float_headers(src)
-
-    def wavelengths_cm1(self, src: int = 0) -> np.ndarray:
-        """
-        Get wavelengths in cm⁻¹ (wavenumber), converting from nm if needed.
-
-        Args:
-            src: Source index
-
-        Returns:
-            Wavelengths in cm⁻¹ as float array
-
-        Raises:
-            ValueError: If headers cannot be converted to wavelengths
-        """
-        return self._feature_accessor.wavelengths_cm1(src)
+        """The headers as numbers, in their own unit."""
+        bands = nio.band_positions(self._named_headers(src))
+        if bands is None:
+            raise ValueError(f"The headers of source {src} are not numbers")
+        return np.array(bands)
 
     def wavelengths_nm(self, src: int = 0) -> np.ndarray:
-        """
-        Get wavelengths in nm, converting from cm⁻¹ if needed.
+        """The bands in nm. It needs headers with a declared unit."""
+        return self._bands(src, "nm")
 
-        Args:
-            src: Source index
+    def wavelengths_cm1(self, src: int = 0) -> np.ndarray:
+        """The bands in cm-1. It needs headers with a declared unit."""
+        return self._bands(src, "cm-1")
 
-        Returns:
-            Wavelengths in nm as float array
+    def _bands(self, src: int, wanted: str) -> np.ndarray:
+        try:
+            return np.array(nio.bands_in(self._named_headers(src), self._units[src] or "", wanted))
+        except ValueError as error:
+            raise ValueError(f"Source {src} of dataset {self.name!r}: {error}") from None
 
-        Raises:
-            ValueError: If headers cannot be converted to wavelengths
-        """
-        return self._feature_accessor.wavelengths_nm(src)
-
-    # ========== Signal Type Management ==========
+    def _named_headers(self, src: int) -> list[str]:
+        names = self.headers(src)
+        if names is None:
+            raise ValueError(f"The columns of source {src} have no headers: give `headers` and `header_unit` with the samples")
+        return names
 
     def signal_type(self, src: int = 0) -> SignalType:
-        """
-        Get the signal type for a data source.
-
-        If not set, attempts auto-detection based on value ranges and
-        optionally wavelength band analysis.
-
-        Args:
-            src: Source index (default: 0)
-
-        Returns:
-            SignalType enum value
-
-        Example:
-            >>> signal = dataset.signal_type(0)
-            >>> if signal == SignalType.REFLECTANCE:
-            ...     dataset.convert_to_absorbance(0)
-        """
-        # Ensure signal type list is initialized for this source
-        self._ensure_signal_type_initialized(src)
-
-        # Return cached value if forced or already detected
-        if self._signal_type_forced[src] or self._signal_types[src] != SignalType.AUTO:
-            return self._signal_types[src]
-
-        # Auto-detect
-        detected, confidence, reason = self._detect_signal_type(src)
-        if confidence >= 0.5:
-            self._signal_types[src] = detected
-        else:
-            self._signal_types[src] = SignalType.UNKNOWN
-
-        return self._signal_types[src]
-
-    def set_signal_type(
-        self,
-        signal_type: SignalTypeInput,
-        src: int = 0,
-        forced: bool = True
-    ) -> None:
-        """
-        Set the signal type for a data source.
-
-        Args:
-            signal_type: Signal type (string or SignalType enum)
-            src: Source index (default: 0)
-            forced: If True, prevents auto-detection from overriding (default: True)
-
-        Example:
-            >>> dataset.set_signal_type("absorbance", src=0)
-            >>> dataset.set_signal_type(SignalType.REFLECTANCE_PERCENT, src=1)
-        """
-        self._ensure_signal_type_initialized(src)
-        self._signal_types[src] = normalize_signal_type(signal_type)
-        self._signal_type_forced[src] = forced
-
-    def detect_signal_type(
-        self,
-        src: int = 0,
-        force_redetect: bool = False
-    ) -> tuple[SignalType, float, str]:
-        """
-        Detect signal type using heuristics.
-
-        Uses value range analysis and optionally wavelength band direction
-        to determine the most likely signal type.
-
-        Args:
-            src: Source index (default: 0)
-            force_redetect: If True, ignores cached/forced values and re-runs detection
-
-        Returns:
-            Tuple of (SignalType, confidence, reason_string)
-
-        Example:
-            >>> signal_type, confidence, reason = dataset.detect_signal_type()
-            >>> print(f"Detected {signal_type.value} ({confidence:.0%}): {reason}")
-        """
-        if not force_redetect:
-            self._ensure_signal_type_initialized(src)
-            if self._signal_type_forced[src]:
-                return self._signal_types[src], 1.0, "User-specified"
-
-        return self._detect_signal_type(src)
-
-    def _detect_signal_type(self, src: int) -> tuple[SignalType, float, str]:
-        """Internal detection logic."""
-        if self._feature_accessor.num_samples == 0:
-            return SignalType.UNKNOWN, 0.0, "No data available"
-
-        # Get raw features for detection
-        spectra = self.x({"partition": "train"}, layout="2d", concat_source=False)
-        if isinstance(spectra, list):
-            spectra = spectra[src] if src < len(spectra) else spectra[0]
-
-        # Get wavelengths if available
-        wavelengths = None
-        wavelength_unit = "nm"
-        try:
-            unit = self.header_unit(src)
-            headers = self.headers(src)
-            if unit in ("nm", "cm-1") and headers is not None and len(headers) > 0:
-                wavelengths = self.wavelengths_nm(src) if unit == "nm" else self.wavelengths_cm1(src)
-                wavelength_unit = unit
-        except (ValueError, IndexError, TypeError):
-            pass
-
-        return detect_signal_type(spectra, wavelengths, wavelength_unit)
-
-    def _ensure_signal_type_initialized(self, src: int) -> None:
-        """Ensure signal type lists are large enough for the given source."""
-        while len(self._signal_types) <= src:
-            self._signal_types.append(SignalType.AUTO)
-        while len(self._signal_type_forced) <= src:
-            self._signal_type_forced.append(False)
+        """The signal of a source: the one that the user gave, or the one that its values look like."""
+        signal, forced = self._signals[self._source(src)]
+        if signal == SignalType.AUTO and not forced:
+            signal, confidence, _ = self.detect_signal_type(src)
+            signal = signal if confidence >= 0.5 else SignalType.UNKNOWN
+            self._signals[src] = (signal, False)
+        return signal
 
     @property
     def signal_types(self) -> list[SignalType]:
-        """
-        Get signal types for all sources.
+        """The signal of each source."""
+        return [self.signal_type(src) for src in range(len(self._x))]
 
-        Returns:
-            List of SignalType values, one per source
-        """
-        # Ensure all sources are initialized
-        for src in range(self._feature_accessor.num_sources):
-            self._ensure_signal_type_initialized(src)
-        return self._signal_types[:self._feature_accessor.num_sources]
+    def set_signal_type(self, signal_type: SignalTypeInput, src: int = 0, forced: bool = True) -> None:
+        """Declare the signal of a source, as "absorbance" or "reflectance%". A forced one is never detected again."""
+        self._signals[self._source(src)] = (normalize_signal_type(signal_type), forced)
 
-    # ========== NaN Tracking ==========
+    def detect_signal_type(self, src: int = 0, force_redetect: bool = False) -> tuple[SignalType, float, str]:
+        """The signal, a confidence from 0 to 1 and the reason. A declared signal is kept, unless `force_redetect`."""
+        signal, forced = self._signals[self._source(src)]
+        if forced and not force_redetect:
+            return signal, 1.0, "User-specified"
+        unit = self._units[src]
+        bands = nio.band_positions(self._headers[src] or [])
+        spectra = self._x[src][self._select({"partition": "train"})]
+        return detect_signal_type(spectra, np.array(bands), unit) if bands and unit in ("nm", "cm-1") else detect_signal_type(spectra)
+
+    # Targets
+
+    def add_targets(self, y: Any) -> None:
+        """Add targets after the others, one row for each sample and one column for each target.
+
+        A text names a class. None, NaN and an empty text are a missing target.
+        """
+        table = nio.target_cells(y)
+        if not table.size:
+            return
+        before, known = 0 if self._raw is None else len(self._raw), self._raw
+        if known is not None:
+            if known.shape[1] != table.shape[1]:
+                raise ValueError(f"The new targets have {table.shape[1]} columns, and the first ones have {known.shape[1]}")
+            table = np.concatenate([known.astype(object), table.astype(object)] if object in (known.dtype, table.dtype) else [known, table])
+        self._read_targets(table, self._task)
+        self._warn_about_earlier_samples("targets", before, len(table))
+
+    def _read_targets(self, table: np.ndarray, task: TaskType | None) -> None:
+        trained = np.flatnonzero((self._rows["partition"] == "train").to_numpy() & ~self._copies())
+        name = next((name for name, one in _TASKS.items() if one == task), None)
+        values, found, warning = nio.read_targets(table, trained=trained[trained < len(table)], task=name, refuse_missing=self._refuse_missing)
+        if warning:
+            warnings.warn(warning, UserWarning, stacklevel=4)
+        self._raw, self._y, self._detected = table, values, _TASKS[found]
+
+    def refuse_missing_targets(self) -> None:
+        """Refuse a text among measured targets, as the `na_policy` "abort" of a file asks, instead of reading it as a missing value."""
+        self._refuse_missing = True
+        if self._raw is not None:
+            self._read_targets(self._raw, self._task)
+
+    def y(self, selector: Selector | None = None, include_augmented: bool = True) -> np.ndarray:
+        """The targets of the selected rows, then those of their copies, with one column for each target.
+
+        Classes are numbers from 0, in the order of the classes of the training. `{"y": "raw"}` in the selector gives the
+        values of the user. Rows that got no target, as new samples, are left out.
+        """
+        wanted = dict(selector or {}).get("y", "numeric")
+        if wanted not in ("numeric", "raw"):
+            raise ValueError(f"Unknown targets {wanted!r}: the selector takes {{'y': 'numeric'}} or {{'y': 'raw'}}. A run keeps the targets that it transforms.")
+        rows = self._rows["origin"].to_numpy()[self._select(selector, include_augmented)]
+        table = self._raw if wanted == "raw" else self._y
+        return np.array([]) if table is None else table[rows[rows < len(table)]]
 
     @property
-    def has_nan(self) -> bool:
-        """Check whether any source X array or the target y array contains NaN.
-
-        Iterates over all feature sources and all processings within each source,
-        then checks the target array. Returns ``True`` as soon as any NaN is found.
-
-        Returns:
-            True if any X or y data contains NaN, False otherwise.
-
-        Example:
-            >>> if dataset.has_nan:
-            ...     print("Dataset contains NaN values")
-        """
-        # Check feature arrays across all sources
-        for source in self._features.sources:
-            arr = source._storage.array  # 3D: (samples, processings, features)
-            if arr.size > 0 and np.isnan(arr).any():
-                return True
-
-        # Check target arrays
-        for _processing_name, y_arr in self._targets._data.items():
-            if y_arr is not None and y_arr.size > 0:
-                try:
-                    if np.isnan(y_arr).any():
-                        return True
-                except (TypeError, ValueError):
-                    # Non-numeric target arrays (e.g., string labels) cannot contain NaN
-                    pass
-
-        return False
+    def task_type(self) -> TaskType | None:
+        """The declared task, or the one of the targets."""
+        return self._task or self._detected
 
     @property
-    def nan_summary(self) -> dict[str, Any]:
-        """Return per-source NaN statistics for features and targets.
+    def task_type_declared(self) -> bool:
+        """Whether the user declared the task."""
+        return self._task is not None
 
-        Provides a detailed breakdown of NaN presence across all feature sources
-        and the target array. Useful for diagnostics before deciding on a NaN
-        handling strategy.
+    def set_task_type(self, task_type: str | TaskType, forced: bool = True) -> None:
+        """Declare what the targets are: "regression", "binary", "multiclass" or "classification". Without `forced`, new targets decide again."""
+        name = TASK_NAMES.get(str(getattr(task_type, "value", task_type)).lower())
+        if name is None:
+            raise ValueError(f"Unknown task_type {task_type!r}. Valid values: {', '.join(sorted(TASK_NAMES))}")
+        if name == "_any_classification":
+            name = self._detected if self._detected is not None and self._detected.is_classification else TaskType.MULTICLASS_CLASSIFICATION
+        task = TaskType(name)
+        if self._raw is not None:
+            self._read_targets(self._raw, task)
+        self._detected, self._task = task, task if forced else None
 
-        Returns:
-            Dict with keys:
-                - ``sources``: list of per-source dicts, each containing:
-                    - ``source``: source index
-                    - ``nan_cells``: total number of NaN cells in the source
-                    - ``nan_samples``: number of samples with at least one NaN
-                    - ``nan_features``: number of features with at least one NaN
-                    - ``total_samples``: total number of samples
-                    - ``total_features``: total number of features
-                - ``y_nan``: number of NaN values in the primary target array
-                - ``has_nan``: overall boolean (True if any NaN exists)
+    @property
+    def is_regression(self) -> bool:
+        """Whether the targets are amounts."""
+        return self.task_type == TaskType.REGRESSION
 
-        Example:
-            >>> summary = dataset.nan_summary
-            >>> for src in summary["sources"]:
-            ...     if src["nan_cells"] > 0:
-            ...         print(f"Source {src['source']}: {src['nan_cells']} NaN cells")
+    @property
+    def is_classification(self) -> bool:
+        """Whether the targets are classes."""
+        return self.task_type is not None and self.task_type.is_classification
+
+    @property
+    def num_classes(self) -> int:
+        """The number of values of the first target."""
+        if self._y is None:
+            raise ValueError("Cannot compute num_classes: no target data available")
+        return len(np.unique(self._y[~np.isnan(self._y[:, 0]), 0]))
+
+    # Metadata
+
+    def add_metadata(self, data: Any, headers: Sequence[str] | None = None) -> None:
+        """Add metadata rows after the others, as a DataFrame, or as an array with the names of its columns in `headers`."""
+        if isinstance(data, pd.DataFrame):
+            table = data.reset_index(drop=True).rename(columns=str)
+        elif isinstance(data, np.ndarray):
+            data = data.reshape(-1, 1) if data.ndim == 1 else data
+            table = pd.DataFrame(data, columns=[f"meta_{column}" for column in range(data.shape[1])] if headers is None else list(map(str, headers)))
+        else:
+            raise ValueError(f"Unsupported data type: {type(data)}. Give a pandas DataFrame or a NumPy array")
+        if table.columns.has_duplicates:
+            raise ValueError(f"The metadata has two columns {table.columns[table.columns.duplicated()][0]!r}")
+        before = len(self._metadata)
+        if len(table):
+            # An absent column of some rows has missing cells there.
+            table = pd.concat([self._metadata.astype(object), table.astype(object)], ignore_index=True) if before else table
+            self._metadata = table.apply(_column) if len(table.columns) else table
+            self._warn_about_earlier_samples("metadata", before, len(table))
+
+    def add_metadata_column(self, column: str, values: Any) -> None:
+        """Add a metadata column with one value for each row that has metadata."""
+        if self._metadata.empty:
+            raise ValueError("No metadata available. Add metadata first.")
+        if column in self._metadata:
+            raise ValueError(f"Column {column!r} already exists")
+        if len(values) != len(self._metadata):
+            raise ValueError(f"Values length {len(values)} != metadata rows {len(self._metadata)}")
+        self._metadata[column] = _column(pd.Series(list(values)))
+
+    def update_metadata(self, column: str, values: Any, selector: Selector | None = None, include_augmented: bool = True) -> None:
+        """Change a metadata column on the selected rows. A copy has the metadata of the row that it copies."""
+        rows = self._rows["origin"].to_numpy()[self._select(selector, include_augmented)]
+        cells = self._metadata_cells(column).astype(object)
+        if len(rows) != len(values):
+            raise ValueError(f"Length mismatch: {len(rows)} rows and {len(values)} values")
+        cells.iloc[rows] = list(values)
+        self._metadata[column] = _column(cells.infer_objects())
+
+    def metadata(self, selector: Selector | None = None, columns: Sequence[str] | None = None, include_augmented: bool = True) -> pd.DataFrame:
+        """The metadata of the selected rows, then those of their copies, as a pandas DataFrame."""
+        if missing := [name for name in columns or () if name not in self._metadata]:
+            raise ValueError(f"Columns not found: {missing}")
+        table = self._metadata if columns is None else self._metadata[list(dict.fromkeys(columns))]
+        if table.empty:
+            return pd.DataFrame()
+        rows = self._rows["origin"].to_numpy()[self._select(selector, include_augmented)]
+        short = len(rows) and rows.max() >= len(table)  # A partition can have no metadata.
+        return table.reindex(rows).reset_index(drop=True).apply(_column) if short else table.iloc[rows].reset_index(drop=True)
+
+    def metadata_column(self, column: str, selector: Selector | None = None, include_augmented: bool = True) -> np.ndarray:
+        """One metadata column of the selected rows."""
+        self._metadata_cells(column)
+        cells = self.metadata(selector, [column], include_augmented)[column]
+        return (pd.to_numeric(cells) if pd.api.types.infer_dtype(cells, skipna=True) == "integer" else cells).to_numpy()
+
+    def metadata_numeric(
+        self, column: str, selector: Selector | None = None, method: Literal["label", "onehot"] = "label", include_augmented: bool = True,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        """A metadata column as numbers, and how to read them.
+
+        "label" gives the values of a column of numbers, or the place of each value in the sorted ones. "onehot" gives
+        one column for each value. The values are those of the whole column, whatever the selected rows.
         """
-        sources_info: list[dict[str, Any]] = []
-        any_nan = False
+        if method not in ("label", "onehot"):
+            raise ValueError(f"Unknown method: {method}. Use 'label' or 'onehot'")
+        whole = self.metadata_column(column, include_augmented=False)
+        cells = self.metadata_column(column, selector, include_augmented)
+        if method == "label" and whole.dtype.kind in "iuf":
+            return cells.astype(float), {"method": "numeric", "dtype": str(whole.dtype)}
+        classes = np.unique(whole)
+        places = np.searchsorted(classes, cells)
+        return places.astype(float) if method == "label" else np.eye(len(classes))[places], {"method": method, "classes": classes.tolist()}
 
-        for src_idx, source in enumerate(self._features.sources):
-            arr = source._storage.array  # 3D: (samples, processings, features)
-            n_samples = arr.shape[0]
-            n_features = arr.shape[2] if arr.ndim == 3 else (arr.shape[1] if arr.ndim == 2 else 0)
+    def _metadata_cells(self, column: str) -> pd.Series:
+        if self._metadata.empty:
+            raise ValueError("No metadata available")
+        if column not in self._metadata:
+            raise ValueError(f"Column {column!r} not found. Available: {self.metadata_columns}")
+        return self._metadata[column]
 
-            if arr.size == 0:
-                sources_info.append({
-                    "source": src_idx,
-                    "nan_cells": 0,
-                    "nan_samples": 0,
-                    "nan_features": 0,
-                    "total_samples": n_samples,
-                    "total_features": n_features,
-                })
-                continue
+    @property
+    def metadata_columns(self) -> list[str]:
+        """The names of the metadata columns."""
+        return list(self._metadata.columns)
 
-            nan_mask = np.isnan(arr)
-            nan_cells = int(nan_mask.sum())
+    # Tags: marks that the user puts on rows. A run does not read them.
 
-            # A sample has NaN if any cell across all processings and features is NaN
-            nan_samples = int(nan_mask.any(axis=(1, 2)).sum()) if arr.ndim == 3 else int(nan_mask.any(axis=1).sum())
+    @property
+    def tags(self) -> list[str]:
+        """The names of the tags."""
+        return list(self._tags)
 
-            # A feature has NaN if any cell across all samples and processings is NaN
-            nan_features = int(nan_mask.any(axis=(0, 1)).sum()) if arr.ndim == 3 else int(nan_mask.any(axis=0).sum())
+    def set_tag(self, name: str, indices: Sequence[Any], values: Any) -> None:
+        """Mark the rows with these sample ids, with one value or one for each row. The other rows of a new tag have None."""
+        if name in self._metadata or name in self._rows:
+            raise ValueError(f"The dataset already has a column {name!r}")
+        rows = self._places(indices)
+        given = [values] * len(rows) if isinstance(values, (str, bytes)) or np.ndim(values) == 0 else list(values)
+        if len(given) != len(rows):
+            raise ValueError(f"{len(rows)} rows and {len(given)} values of the tag {name!r}")
+        cells = self._tags.setdefault(name, [None] * len(self._rows))
+        for row, value in zip(rows, given, strict=True):
+            cells[row] = value
 
-            if nan_cells > 0:
-                any_nan = True
+    def get_tag(self, name: str, selector: Selector | None = None) -> np.ndarray:
+        """The values of a tag on the selected rows."""
+        if name not in self._tags:
+            raise ValueError(f"Unknown tag {name!r}. Available: {self.tags}")
+        return np.array([value for value, kept in zip(self._tags[name], self._matches(selector), strict=True) if kept])
 
-            sources_info.append({
-                "source": src_idx,
-                "nan_cells": nan_cells,
-                "nan_samples": nan_samples,
-                "nan_features": nan_features,
-                "total_samples": n_samples,
-                "total_features": n_features,
-            })
+    # What the rows share
 
-        # Check targets
-        y_nan = 0
-        y_arr = self._targets._data.get("numeric")
-        if y_arr is not None and y_arr.size > 0:
-            try:
-                y_nan = int(np.isnan(y_arr).sum())
-                if y_nan > 0:
-                    any_nan = True
-            except (TypeError, ValueError):
-                pass
-
-        return {
-            "sources": sources_info,
-            "y_nan": y_nan,
-            "has_nan": any_nan,
-        }
-
-    # ========== Aggregation Settings ==========
+    def set_folds(self, folds_iterable: Iterable[tuple[Any, Any]]) -> None:
+        """Give the folds of the cross-validation, as pairs of sample ids: those of the training, then those of the validation."""
+        self.folds = list(folds_iterable)
 
     @property
     def identity_columns(self) -> dict[str, str]:
-        """Return the declared IO identity roles and their resolved metadata columns."""
-        return self._identity_columns.copy()
+        """The metadata columns with an identity: `sample_id`, `observation_id`, `group_id` and `repetition_id`."""
+        return dict(self._identity)
 
-    def set_identity_columns(
-        self, *, sample_id: str | None = None, observation_id: str | None = None,
-        group_id: str | None = None, repetition_id: str | None = None,
-    ) -> None:
-        """Bind identity roles to existing metadata columns after materialization."""
+    def set_identity_columns(self, *, sample_id: str | None = None, observation_id: str | None = None, group_id: str | None = None, repetition_id: str | None = None) -> None:
+        """Say which metadata columns name the specimen, the row, the group and the scan of each row."""
         roles = {"sample_id": sample_id, "observation_id": observation_id, "group_id": group_id, "repetition_id": repetition_id}
-        columns = {role: column for role, column in roles.items() if column is not None}
-        for role, column in columns.items():
-            if not isinstance(column, str) or not column or column not in self.metadata_columns:
+        for role, column in roles.items():
+            if column is not None and column not in self._metadata:
                 raise ValueError(f"Unknown metadata column {column!r} for identity role {role}")
-        self._identity_columns = columns
+        self._identity = {role: column for role, column in roles.items() if column is not None}
 
     @property
     def groups_column(self) -> str | None:
-        """The metadata column of the groups that every fold keeps whole: the ``groups`` given with arrays, or the ``group_id`` of an IO specification."""
-        return self._groups_column or self._identity_columns.get("group_id")
+        """The metadata column of the groups that every fold keeps whole: the `groups` given with arrays, or the `group_id`."""
+        return self._groups_column or self._identity.get("group_id")
+
+    def set_independent_unit_ids(self, column: str | None) -> None:
+        """Name the metadata column whose rows count once in the scores, as in `nirs4all_io.MultimodalDataset`. `set_repetition` only keeps rows together."""
+        if column is not None and column not in self._metadata:
+            raise ValueError(f"Unknown metadata column {column!r} for the independent units. Available: {self.metadata_columns}")
+        self.independent_unit_ids = column
 
     @property
     def specimen_column(self) -> str | None:
-        """The declared ``sample_id`` column when it names specimens, which can have several scans, and not rows.
-
-        Names that are unique in each partition name rows: numbers can restart in the test file.
-        """
-        column = self._identity_columns.get("sample_id")
-        if column is None or column == self._identity_columns.get("observation_id"):
+        """The declared `sample_id` column when it names specimens, which can have several scans, and not rows."""
+        column = self._identity.get("sample_id")
+        if column is None or column == self._identity.get("observation_id"):
             return None
-        if "observation_id" in self._identity_columns:
-            return column
-        for partition in self._indexer.uniques("partition"):
-            names = self.metadata_column(column, {"partition": partition}, include_augmented=False).tolist()
-            if len(set(names)) < len(names):
-                return column
-        return None
+        rows = pd.DataFrame({"part": self._rows["partition"], "name": self._metadata[column]}).iloc[: len(self._metadata)]
+        return column if "observation_id" in self._identity or rows.duplicated().any() else None
 
     @property
     def repetition(self) -> str | None:
-        """
-        Get the column name identifying sample repetitions.
-
-        Repetition is a fundamental NIRS concept: multiple spectral measurements
-        of the same physical sample. This column is used for:
-        - Automatic grouping in cross-validation splits (prevent data leakage)
-        - Score aggregation (combine predictions per physical sample)
-
-        Returns:
-            Column name (metadata column), or None if not set.
-
-        Example:
-            >>> dataset.repetition
-            'Sample_ID'  # Splits will automatically group by this column
-        """
-        if self._repetition is not None:
-            return self._repetition
-        # A scan label (repetition_id) identifies a measurement within a specimen.
-        # Only the specimen key may bind multiple observation rows together.
-        return self.specimen_column
+        """The metadata column that names the sample of each scan. The folds keep the scans of a sample together."""
+        return self._repetition or self.specimen_column
 
     def set_repetition(self, column: str | None) -> None:
-        """
-        Set the column name identifying sample repetitions.
-
-        When set, cross-validation splits will automatically group by this column
-        to prevent data leakage (same physical sample in train and validation).
-
-        Args:
-            column: Metadata column name identifying repetitions (e.g., 'Sample_ID'),
-                   or None to disable repetition grouping.
-
-        Example:
-            >>> dataset.set_repetition('Sample_ID')
-        """
-        if column is not None and column not in self.metadata_columns and self._metadata.num_rows > 0:
-            from nirs4all.core.logging import get_logger
-            logger = get_logger(__name__)
-            logger.warning(
-                    f"Repetition column '{column}' not found in metadata. "
-                    f"Available columns: {self.metadata_columns}"
-                )
+        """Name the metadata column whose equal values are scans of one sample."""
+        if column is not None and len(self._metadata) and column not in self._metadata:
+            logger.warning(f"Repetition column '{column}' not found in metadata. Available columns: {self.metadata_columns}")
         self._repetition = column
 
     @property
     def repetition_groups(self) -> dict[Any, list[int]]:
-        """
-        Get sample groups by repetition column.
-
-        Returns a mapping from each unique repetition value (sample ID) to
-        the list of row indices that share that value (repetitions).
-
-        Returns:
-            Dict mapping group keys (sample IDs) to lists of row indices.
-            Empty dict if no repetition column is set.
-
-        Example:
-            >>> dataset.set_repetition('Sample_ID')
-            >>> groups = dataset.repetition_groups
-            >>> # {'sample_001': [0, 1, 2, 3], 'sample_002': [4, 5, 6, 7], ...}
-        """
-        if not self._repetition:
+        """The row numbers of each sample of the repetition column."""
+        if self._repetition is None:
             return {}
-        return self._get_sample_groups(self._repetition)
+        groups: dict[Any, list[int]] = {}
+        for row, name in enumerate(self.metadata_column(self._repetition, include_augmented=False).tolist()):
+            groups.setdefault(name, []).append(row)
+        return groups
 
     @property
     def repetition_stats(self) -> dict[str, Any]:
-        """
-        Get statistics about repetition counts.
-
-        Provides summary statistics about how many repetitions (spectral
-        measurements) exist per unique sample.
-
-        Returns:
-            Dict with keys:
-                - n_groups: Number of unique samples
-                - min: Minimum repetitions per sample
-                - max: Maximum repetitions per sample
-                - mean: Average repetitions per sample
-                - std: Standard deviation of repetition counts
-                - is_variable: True if samples have different numbers of repetitions
-            Empty dict with zeros if no repetition column is set.
-
-        Example:
-            >>> stats = dataset.repetition_stats
-            >>> print(f"{stats['n_groups']} samples with {stats['mean']:.1f} reps each")
-            >>> if stats['is_variable']:
-            ...     print(f"Warning: variable counts ({stats['min']}-{stats['max']})")
-        """
-        if not self._repetition:
-            return {
-                "n_groups": 0,
-                "min": 0,
-                "max": 0,
-                "mean": 0.0,
-                "std": 0.0,
-                "is_variable": False
-            }
-
-        groups = self.repetition_groups
-        if not groups:
-            return {
-                "n_groups": 0,
-                "min": 0,
-                "max": 0,
-                "mean": 0.0,
-                "std": 0.0,
-                "is_variable": False
-            }
-
-        counts = [len(v) for v in groups.values()]
-        return {
-            "n_groups": len(groups),
-            "min": min(counts),
-            "max": max(counts),
-            "mean": float(np.mean(counts)),
-            "std": float(np.std(counts)),
-            "is_variable": len(set(counts)) > 1
-        }
-
-    @property
-    def aggregate(self) -> str | None:
-        """
-        Get the aggregation setting for sample-level prediction aggregation.
-
-        Returns:
-            - None: No aggregation
-            - 'y': Aggregate by target values (y_true)
-            - str: Aggregate by specified metadata column name
-
-        Example:
-            >>> dataset.aggregate
-            'sample_id'  # Predictions will be aggregated by sample_id column
-        """
-        if self._aggregate_by_y:
-            return 'y'
-        return self._aggregate_column
+        """The number of samples of the repetition column, and how many scans they have."""
+        counts = [len(rows) for rows in self.repetition_groups.values()]
+        known = counts or [0]
+        return {"n_groups": len(counts), "min": min(known), "max": max(known), "mean": float(np.mean(known)), "std": float(np.std(known)), "is_variable": len(set(counts)) > 1}
 
     def set_aggregate(self, value: str | bool | None) -> None:
-        """
-        Set the aggregation behavior for sample-level prediction aggregation.
-
-        When set, predictions from multiple spectra of the same biological sample
-        (as identified by the aggregation key) will be aggregated automatically
-        during scoring and reporting.
-
-        Args:
-            value: Aggregation setting
-                - None: No aggregation (default behavior)
-                - True: Aggregate by y_true values (target grouping)
-                - str: Aggregate by specified metadata column (e.g., 'sample_id', 'ID')
-
-        Example:
-            >>> dataset.set_aggregate('sample_id')  # Aggregate by sample_id metadata column
-            >>> dataset.set_aggregate(True)  # Aggregate by y values
-            >>> dataset.set_aggregate(None)  # Disable aggregation
-        """
-        if value is True:
-            self._aggregate_by_y = True
-            self._aggregate_column = None
-        elif isinstance(value, str):
-            self._aggregate_by_y = False
-            self._aggregate_column = value
-        else:
-            self._aggregate_by_y = False
-            self._aggregate_column = None
-
-    @property
-    def aggregate_method(self) -> str | None:
-        """
-        Get the aggregation method for sample-level prediction aggregation.
-
-        Returns:
-            str: Aggregation method ('mean', 'median', or 'vote')
-
-        Example:
-            >>> dataset.aggregate_method
-            'mean'  # Predictions will be averaged within groups
-        """
-        return self._aggregate_method
+        """Join the predictions of the rows with the same value in a metadata column. True joins those with the same target."""
+        self.aggregate = "y" if value is True else value or None
 
     def set_aggregate_method(self, value: str | None) -> None:
-        """
-        Set the aggregation method for sample-level prediction aggregation.
-
-        Args:
-            value: Aggregation method
-                - None: Use default method (mean for regression, vote for classification)
-                - 'mean': Average predictions within each group
-                - 'median': Median prediction within each group
-                - 'vote': Majority voting for classification
-
-        Example:
-            >>> dataset.set_aggregate_method('median')
-        """
-        if value is not None:
-            valid_methods = ('mean', 'median', 'vote')
-            if value not in valid_methods:
-                raise ValueError(f"Invalid aggregation method: {value}. Must be one of {valid_methods}")
-        self._aggregate_method = value
-
-    @property
-    def aggregate_exclude_outliers(self) -> bool:
-        """
-        Get whether outliers are left out before the aggregation.
-
-        Returns:
-            bool: True if outliers should be excluded before aggregation
-        """
-        return self._aggregate_exclude_outliers
+        """Join the predictions with "mean", "median" or "vote"."""
+        if value not in (None, "mean", "median", "vote"):
+            raise ValueError(f"Invalid aggregation method: {value}. Must be one of ('mean', 'median', 'vote')")
+        self.aggregate_method = value
 
     def set_aggregate_exclude_outliers(self, value: bool, threshold: float = 0.95) -> None:
-        """
-        Enable or disable the exclusion of outliers before the aggregation.
+        """Leave outliers out before the predictions are joined. The scores know the threshold 0.95 only."""
+        if value and threshold != 0.95:
+            raise ValueError(f"The threshold {threshold} is not supported: the scores per sample always use 0.95")
+        self.aggregate_exclude_outliers = value
 
-        In each sample with more than two scans, leaves out the predictions with a
-        modified z-score (median and MAD) above 3.5. Not for classes.
+    # Rows that go together
 
-        Args:
-            value: True to enable outlier exclusion, False to disable
-            threshold: Level from 0 to 1. The scores per sample always use 0.95, the limit 3.5.
-
-        Example:
-            >>> dataset.set_aggregate_exclude_outliers(True, threshold=0.95)
-        """
-        self._aggregate_exclude_outliers = value
-        self._aggregate_outlier_threshold = threshold
-
-    @property
-    def aggregate_outlier_threshold(self) -> float:
-        """
-        Get the stored threshold of the outlier exclusion.
-
-        Returns:
-            float: Level from 0 to 1. The scores per sample always use 0.95, the limit 3.5.
-        """
-        return self._aggregate_outlier_threshold
-
-    # ========== Repetition Transformation Methods ==========
-
-    def _get_sample_groups(self, column: str) -> dict[Any, list[int]]:
-        """Get sample groups by a metadata column or target values.
-
-        Groups samples by the unique values in the specified column, returning
-        a mapping from each unique value to the list of row indices that share
-        that value.
-
-        Args:
-            column: Column name to group by. Special values:
-                - "y": Group by target values (y_true)
-                - Any other string: Metadata column name
-
-        Returns:
-            Dict mapping group keys (sample IDs) to lists of row indices.
-
-        Raises:
-            ValueError: If column is "y" but no targets exist, or if column
-                not found in metadata.
-
-        Example:
-            >>> groups = dataset._get_sample_groups("Sample_ID")
-            >>> # {'sample_001': [0, 1, 2, 3], 'sample_002': [4, 5, 6, 7], ...}
-        """
-        from collections import defaultdict
-
-        if column.lower() == "y":
-            # Group by target values
-            if self._targets.num_samples == 0:
-                raise ValueError(
-                    "Cannot group by 'y': no target values available. "
-                    "Add targets first using add_targets(). [Error: REP-E003]"
-                )
-            y = self._targets.get_targets("numeric")
-            if y is None or len(y) == 0:
-                raise ValueError(
-                    "Cannot group by 'y': no target values available. "
-                    "Add targets first using add_targets(). [Error: REP-E003]"
-                )
-            values = y
-        else:
-            if column not in self.metadata_columns:
-                raise ValueError(
-                    f"Column '{column}' not found in metadata. "
-                    f"Available columns: {self.metadata_columns}. [Error: REP-E001]"
-                )
-            values = self.metadata_column(column)
-
-        groups: dict[Any, list[int]] = defaultdict(list)
-        for index, value in enumerate(values):
-            key = tuple(value) if hasattr(value, "__iter__") and not isinstance(value, str) else value
-            groups[key].append(index)
-        return dict(groups)
-
-    def features_sources(self) -> int:
-        """Get number of feature sources."""
-        return self._feature_accessor.num_sources
-
-    def is_multi_source(self) -> bool:
-        """Check if dataset has multiple feature sources."""
-        return self._feature_accessor.is_multi_source
-
-    # ========== Content Hashing ==========
-
-    def _invalidate_content_hash(self) -> None:
-        """Invalidate the cached content hash after a feature mutation."""
-        self._content_hash_cache = None
-
-    def content_hash(self, source_index: int | None = None) -> str:
-        """Compute a deterministic content hash of the feature data.
-
-        The hash covers the raw array bytes of the requested source(s).
-        Results are cached per-instance and automatically invalidated
-        whenever features are mutated.
-
-        Args:
-            source_index: If given, hash only that source's features.
-                If ``None`` (default), hash all sources concatenated.
-
-        Returns:
-            64-character SHA-256 hex digest, identical in every environment.
-        """
-        if source_index is not None:
-            return _sha256([self._features.sources[source_index]._storage.array])
-        if self._content_hash_cache is None:
-            self._content_hash_cache = _sha256(source._storage.array for source in self._features.sources)
-        return self._content_hash_cache
-
-    # ========== PRIMARY API: Target Methods ==========
-
-    def add_targets(self, y: np.ndarray) -> None:
-        """Add target samples to the dataset."""
-        before = self._targets.num_samples
-        self._target_accessor.add_targets(y)
-        self._warn_about_earlier_samples("targets", before, self._targets.num_samples)
-
-    def add_processed_targets(self,
-                              processing_name: str,
-                              targets: np.ndarray,
-                              ancestor_processing: str = "numeric",
-                              transformer: TransformerMixin | None = None) -> None:
-        """Add processed target version (e.g., scaled, encoded)."""
-        self._target_accessor.add_processed_targets(processing_name, targets, ancestor_processing, transformer)
-
-    @property
-    def task_type(self) -> TaskType | None:
-        """Get the detected task type."""
-        return self._target_accessor.task_type
-
-    def set_task_type(self, task_type: str | TaskType, forced: bool = True) -> None:
-        """Set the task type explicitly.
-
-        Args:
-            task_type: Task type as a string or TaskType enum. Accepted strings (see
-                ``TASK_NAMES``): 'regression'/'reg', 'binary'/'binary_classification',
-                'multiclass'/'multiclass_classification', and the generic
-                'classification'/'clf' (binary vs multiclass is resolved from the targets).
-            forced: If True, prevents auto-detection from overriding this value
-                   in subsequent y_processing steps (e.g., after MinMaxScaler). Default True.
-
-        Raises:
-            ValueError: If ``task_type`` is a string that is not a recognized alias.
-        """
-        if isinstance(task_type, str):
-            resolved = TASK_NAMES.get(task_type.lower())
-            if resolved is None:
-                raise ValueError(
-                    f"Unknown task_type {task_type!r}. Valid values: 'regression', "
-                    f"'binary_classification', 'multiclass_classification', 'classification', "
-                    f"'binary', 'multiclass' (or a TaskType enum)."
-                )
-            if resolved == "_any_classification":
-                # 'classification' is ambiguous: keep the subtype already detected from the
-                # targets, falling back to multiclass when targets look continuous.
-                detected = self._targets.task_type
-                task_type = detected if detected is not None and detected.is_classification else TaskType.MULTICLASS_CLASSIFICATION
-            else:
-                task_type = TaskType(resolved)
-        self._targets.set_task_type(task_type, forced)
-
-    @property
-    def num_classes(self) -> int:
-        """Get the number of unique classes for classification tasks."""
-        return self._target_accessor.num_classes
-
-    @property
-    def is_regression(self) -> bool:
-        """Check if dataset is for regression task."""
-        task_type = self._target_accessor.task_type
-        return task_type == TaskType.REGRESSION if task_type else False
-
-    @property
-    def is_classification(self) -> bool:
-        """Check if dataset is for classification task."""
-        task_type = self._target_accessor.task_type
-        return task_type.is_classification if task_type else False
-
-    # ========== PRIMARY API: Metadata Methods ==========
-
-    def add_metadata(self,
-                     data: np.ndarray | Any,
-                     headers: list[str] | None = None) -> None:
-        """
-        Add metadata rows (aligns with add_samples call order).
-
-        Args:
-            data: Metadata as 2D array (n_samples, n_cols) or DataFrame
-            headers: Column names (required if data is ndarray)
-        """
-        before = self._metadata.num_rows
-        self._metadata_accessor.add_metadata(data, headers)
-        self._warn_about_earlier_samples("metadata", before, self._metadata.num_rows)
-
-    def _partition_samples(self) -> dict[str, np.ndarray]:
-        return {name: self._indexer.x_indices({"partition": name}, include_augmented=False, include_excluded=True) for name in self._indexer.uniques("partition")}
+    def _parts(self) -> dict[str, np.ndarray]:
+        """The rows of each partition, without the copies."""
+        rows = self._rows[~self._copies()]
+        return {str(name): part.index.to_numpy() for name, part in rows.groupby("partition", sort=False)}
 
     def _warn_about_earlier_samples(self, name: str, before: int, rows: int) -> None:
         """Say where rows go when samples of an earlier partition had none left to them."""
-        partitions = {part: ids for part, ids in self._partition_samples().items() if len(ids)}
-        paired = [part for part, ids in partitions.items() if before and (ids == before).any()]
-        last = max(partitions, key=lambda part: partitions[part].max()) if paired else ""
-        if paired and paired[0] != last and rows <= partitions[last].min():
-            warnings.warn(f"The {rows - before} rows of {name} belong to the partition {paired[0]!r}, which had samples without {name}, and not to {last!r}, the last samples added. Add the rows of each partition in the order of the samples.", stacklevel=3)
+        partitions = self._parts()
+        paired = next((part for part, ids in partitions.items() if before and before in ids), None)
+        last = max(partitions, key=lambda part: partitions[part].max()) if paired else None
+        if last is not None and paired != last and rows <= partitions[last].min():
+            warnings.warn(f"The {rows - before} rows of {name} belong to the partition {paired!r}, which had samples without {name}, and not to {last!r}, the last samples added. Add the rows of each partition in the order of the samples.", stacklevel=3)
 
     def check_row_counts(self) -> None:
         """Refuse targets or metadata that cannot be paired with the samples. A partition can have none at all."""
-        partitions = sorted((ids for ids in self._partition_samples().values() if len(ids)), key=min)
-        for name, rows in (("targets", self._targets.num_samples), ("metadata", self._metadata.num_rows)):
+        partitions = self._parts().values()
+        for name, rows in (("targets", 0 if self._raw is None else len(self._raw)), ("metadata", len(self._metadata))):
             if rows > sum(map(len, partitions)) or any((ids < rows).any() and (ids >= rows).any() for ids in partitions):
                 sizes = " + ".join(str(len(ids)) for ids in partitions)
                 raise ValueError(f"The {name} have {rows} rows for {sizes} samples. Row i of the {name} belongs to sample i: add one row for each sample, in the same order.")
 
-    def metadata(self,
-                 selector: Selector | None = None,
-                 columns: list[str] | None = None,
-                 include_augmented: bool = True):
-        """
-        Get metadata as DataFrame.
-
-        Args:
-            selector: Filter selector (e.g., {"partition": "train"})
-            columns: Specific columns to return (None = all)
-            include_augmented: If True, include augmented versions of selected samples.
-                             Default True.
-
-        Returns:
-            Polars DataFrame with metadata
-        """
-        return self._metadata_accessor.get(selector, columns, include_augmented)
-
-    def metadata_column(self,
-                        column: str,
-                        selector: Selector | None = None,
-                        include_augmented: bool = True) -> np.ndarray:
-        """
-        Get single metadata column as array.
-
-        Args:
-            column: Column name
-            selector: Filter selector (e.g., {"partition": "train"})
-            include_augmented: If True, include augmented versions of selected samples.
-                             Default True.
-
-        Returns:
-            Numpy array of column values
-        """
-        return self._metadata_accessor.column(column, selector, include_augmented)
-
-    def metadata_numeric(self,
-                         column: str,
-                         selector: Selector | None = None,
-                         method: Literal["label", "onehot"] = "label",
-                         include_augmented: bool = True) -> tuple[np.ndarray, dict]:
-        """
-        Get numeric encoding of metadata column.
-
-        Args:
-            column: Column name
-            selector: Filter selector (e.g., {"partition": "train"})
-            method: "label" for label encoding or "onehot" for one-hot encoding
-            include_augmented: If True, include augmented versions of selected samples.
-                             Default True.
-
-        Returns:
-            Tuple of (numeric_array, encoding_info)
-        """
-        return self._metadata_accessor.to_numeric(column, selector, method, include_augmented)
-
-    def update_metadata(self,
-                        column: str,
-                        values: list | np.ndarray,
-                        selector: Selector | None = None,
-                        include_augmented: bool = True) -> None:
-        """
-        Update metadata values for selected samples.
-
-        Args:
-            column: Column name
-            values: New values
-            selector: Filter selector (None = all samples)
-            include_augmented: If True, include augmented versions of selected samples.
-                             Default True.
-        """
-        self._metadata_accessor.update_metadata(column, values, selector, include_augmented)
-
-    def add_metadata_column(self,
-                            column: str,
-                            values: list | np.ndarray) -> None:
-        """
-        Add new metadata column.
-
-        Args:
-            column: Column name
-            values: Column values (must match number of samples)
-        """
-        self._metadata_accessor.add_column(column, values)
-
-    @property
-    def metadata_columns(self) -> list[str]:
-        """Get list of metadata column names."""
-        return self._metadata_accessor.columns
-
-    # ========== Cross-Validation Folds ==========
-
-    # ========== Cross-Validation Folds ==========
-
-    @property
-    def folds(self) -> list[tuple[list[int], list[int]]]:
-        """Get cross-validation folds."""
-        return self._folds
-
-    def set_folds(self, folds_iterable) -> None:
-        """Set cross-validation folds from an iterable of (train_idx, val_idx) tuples."""
-        self._folds = list(folds_iterable)
-
-    # ========== Index and Size Properties ==========
-
-    def index_column(self, col: str, filter: dict[str, Any] | None = None) -> list[int]:
-        """Get values from index column."""
-        if filter is None:
-            filter = {}
-        return self._indexer.get_column_values(col, filter)
-
-    @property
-    def num_features(self) -> list[int] | int:
-        """Get number of features per source."""
-        return self._feature_accessor.num_features
-
-    @property
-    def num_samples(self) -> int:
-        """Get total number of samples."""
-        return self._feature_accessor.num_samples
-
-    @property
-    def n_sources(self) -> int:
-        """Get number of feature sources."""
-        return self._feature_accessor.num_sources
-
-    def describe(self) -> dict[str, Any]:
-        """One-call structural summary for UIs, catalogs and APIs.
-
-        Returns plain JSON-friendly values (enum values as strings) so callers
-        do not need to poke individual accessors and normalize enums
-        themselves.
-
-        Returns:
-            Dict with ``num_samples``, ``num_features``, ``n_sources``,
-            ``task_type`` (string value or ``None``), ``signal_types``
-            (string values), ``metadata_columns``, ``num_targets`` and
-            ``has_targets``.
-        """
-        task = self.task_type
-        num_targets = self._target_accessor._block.num_targets
-        return {
-            "num_samples": self.num_samples,
-            "num_features": self.num_features,
-            "n_sources": self.n_sources,
-            "task_type": (str(task.value) if task is not None else None),
-            "signal_types": [str(st.value) for st in (self.signal_types or [])],
-            "metadata_columns": list(self.metadata_columns or []),
-            "num_targets": num_targets,
-            "has_targets": num_targets > 0,
-        }
-
-    # ========== Tag Operations ==========
-
-    def add_tag(self, name: str, dtype: str = "bool") -> None:
-        """
-        Add a new tag column to the dataset.
-
-        Tags are dynamic columns stored in the indexer that can be used for
-        sample classification, filtering, and branching (e.g., outlier flags,
-        cluster IDs, quality scores).
-
-        Args:
-            name: Name for the tag column. Must not conflict with core columns
-                  (sample, partition, group, etc.)
-            dtype: Data type for the tag. Supported: "bool", "str", "int", "float"
-
-        Raises:
-            ValueError: If name conflicts with existing columns or dtype is invalid.
-
-        Example:
-            >>> dataset.add_tag("is_outlier", "bool")
-            >>> dataset.add_tag("cluster_id", "int")
-            >>> dataset.add_tag("quality_score", "float")
-        """
-        self._indexer._store.add_tag_column(name, dtype)
-
-    def set_tag(
-        self,
-        name: str,
-        indices: list[int] | np.ndarray,
-        values: Any | list[Any]
-    ) -> None:
-        """
-        Set tag values for specific sample indices.
-
-        Args:
-            name: Name of the tag column.
-            indices: Sample indices to update.
-            values: Value(s) to set. Single value is applied to all indices,
-                   list must match length of indices.
-
-        Raises:
-            ValueError: If tag doesn't exist or values length mismatch.
-
-        Example:
-            >>> # Mark samples as outliers
-            >>> dataset.set_tag("is_outlier", [0, 1, 2], True)
-            >>> # Assign cluster IDs
-            >>> dataset.set_tag("cluster_id", [0, 1, 2], [1, 1, 2])
-        """
-        indices_list = indices.tolist() if isinstance(indices, np.ndarray) else list(indices)
-        self._indexer._store.set_tags(indices_list, name, values)
-
-    def get_tag(
-        self,
-        name: str,
-        selector: Selector | None = None
-    ) -> np.ndarray:
-        """
-        Get tag values for samples, optionally filtered by selector.
-
-        Args:
-            name: Name of the tag column.
-            selector: Optional filter criteria (partition, group, etc.)
-
-        Returns:
-            np.ndarray: Array of tag values for matching samples.
-
-        Raises:
-            ValueError: If tag doesn't exist.
-
-        Example:
-            >>> # Get all outlier flags
-            >>> outliers = dataset.get_tag("is_outlier")
-            >>> # Get outlier flags for train partition only
-            >>> train_outliers = dataset.get_tag("is_outlier", {"partition": "train"})
-        """
-        condition = None
-        if selector:
-            condition = self._indexer._query_builder.build(dict(selector), exclude_columns=["processings"])
-
-        values = self._indexer._store.get_tags(name, condition)
-        return np.array(values)
-
-    @property
-    def tags(self) -> list[str]:
-        """
-        Get list of all tag column names.
-
-        Returns:
-            List of tag column names.
-
-        Example:
-            >>> print(dataset.tags)  # ['is_outlier', 'cluster_id']
-        """
-        return self._indexer._store.get_tag_column_names()
-
-    def tag_info(self) -> dict[str, dict[str, Any]]:
-        """
-        Get metadata about all tag columns.
-
-        Returns:
-            Dict mapping tag name to info dict containing:
-            - dtype: Data type of the tag
-            - non_null_count: Number of non-null values
-            - unique_values: List of unique values (for small cardinality)
-
-        Example:
-            >>> info = dataset.tag_info()
-            >>> print(info["is_outlier"])
-            >>> # {'dtype': 'bool', 'non_null_count': 50, 'unique_values': [True, False]}
-        """
-        result = {}
-        for tag_name in self._indexer._store.get_tag_column_names():
-            dtype = self._indexer._store.get_tag_dtype(tag_name)
-            values = self._indexer._store.get_tags(tag_name)
-
-            # Count non-null values
-            non_null_count = sum(1 for v in values if v is not None)
-
-            # Get unique values (limit to prevent memory issues)
-            unique_vals = list({v for v in values if v is not None})
-            if len(unique_vals) > 100:
-                unique_vals = unique_vals[:100]  # Truncate for large cardinality
-
-            result[tag_name] = {
-                "dtype": str(dtype),
-                "non_null_count": non_null_count,
-                "total_count": len(values),
-                "unique_values": unique_vals,
-            }
-
-        return result
-
-    def remove_tag(self, name: str) -> None:
-        """
-        Remove a tag column from the dataset.
-
-        Args:
-            name: Name of the tag column to remove.
-
-        Raises:
-            ValueError: If tag doesn't exist.
-
-        Example:
-            >>> dataset.remove_tag("is_outlier")
-        """
-        self._indexer._store.remove_tag_column(name)
-
-    def has_tag(self, name: str) -> bool:
-        """
-        Check if a tag column exists.
-
-        Args:
-            name: Name of the tag column.
-
-        Returns:
-            True if tag exists.
-        """
-        return self._indexer._store.has_tag_column(name)
-
-    # ========== String Representations ==========
-
-    def __str__(self):
-        """Return readable dataset summary."""
-        txt = f"[Dataset] {self.name}"
-        if self._target_accessor.task_type:
-            txt += f" ({self._target_accessor.task_type})"
-        txt += "\n" + str(self._features)
-        txt += "\n" + str(self._targets)
-        txt += "\n" + str(self._indexer)
-        if self._metadata.num_rows > 0:
-            txt += f"\n{str(self._metadata)}"
-        if self._folds:
-            txt += f"\nFolds: {[(len(train), len(val)) for train, val in self._folds]}"
-        return txt
+    def __str__(self) -> str:
+        lines = [f"[Dataset] {self.name}" + (f" ({self.task_type})" if self.task_type else "")]
+        lines.append(f"Samples: {self.num_samples} ({', '.join(f'{part}: {len(rows)}' for part, rows in self._parts().items())}; {int(self._copies().sum())} copies)")
+        for source, x in enumerate(self._x):
+            unit = f" in {self._units[source]}" if self._units[source] in ("nm", "cm-1") else ""
+            lines.append(f"Source {source}: {x.shape[1]} columns{unit}, {self.signal_type(source).value}")
+        lines.append(f"Targets: {0 if self._raw is None else self._raw.shape[1]}")
+        lines.append(f"Metadata: {', '.join(self.metadata_columns) or 'none'}")
+        return "\n".join([*lines, *([f"Folds: {[(len(train), len(rows)) for train, rows in self.folds]}"] if self.folds else [])])
 
     def print_summary(self) -> None:
-        """
-        Print a comprehensive summary of the dataset.
+        """Write what the dataset holds."""
+        for line in str(self).splitlines():
+            logger.info(line)
 
-        Shows counts, dimensions, number of sources, target versions, etc.
-        """
-        logger.info("=== SpectroDataset Summary ===")
 
-        # Task type
-        task_type = self._target_accessor.task_type
-        if task_type:
-            logger.info(f"Task Type: {task_type}")
-        else:
-            logger.info("Task Type: Not detected (no targets added yet)")
-
-        # Features summary
-        if self._features.sources:
-            total_samples = self._feature_accessor.num_samples
-            n_sources = self._feature_accessor.num_sources
-            logger.info(f"Features: {total_samples} samples, {n_sources} source(s)")
-            logger.info(f"Features: {self._feature_accessor.num_features}, processings: {self._features.num_processings}")
-            logger.info(f"Processing IDs: {self._features.preprocessing_str}")
-
-            # Signal types per source
-            signal_types_str = []
-            for src in range(n_sources):
-                sig_type = self.signal_type(src)
-                forced_marker = "*" if self._signal_type_forced[src] else ""
-                signal_types_str.append(f"{sig_type.value}{forced_marker}")
-            logger.info(f"Signal types: [{', '.join(signal_types_str)}] (* = user-specified)")
-        else:
-            logger.info("Features: No data")
-
-        # Metadata summary
-        if self._metadata.num_rows > 0:
-            logger.info(f"Metadata: {self._metadata.num_rows} rows, {len(self._metadata.columns)} columns")
-            logger.info(f"Columns: {self._metadata.columns}")
-        else:
-            logger.info("Metadata: None")
+def _column(cells: pd.Series) -> pd.Series:
+    """One kind of cells for a column: numbers, truth values, dates or text. A missing text is None. Numbers beside a text are text."""
+    if cells.dtype.kind in "biufMm":
+        return cells
+    cells = cells.astype(object)
+    kind = pd.api.types.infer_dtype(cells, skipna=True)
+    if kind in ("mixed", "mixed-integer"):
+        cells = cells.map(str, na_action="ignore").astype(object)
+    elif kind in ("floating", "mixed-integer-float") or kind == "integer" and cells.notna().all():
+        return pd.to_numeric(cells)
+    elif kind == "boolean" and cells.notna().all():
+        return cells.astype(bool)
+    elif kind in ("datetime", "datetime64"):
+        return pd.to_datetime(cells)
+    return cells.where(cells.notna(), None)
