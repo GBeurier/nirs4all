@@ -413,8 +413,8 @@ def _sources(data: SpectroDataset, parts: list[str], order: np.ndarray) -> tuple
 def source_bands(data: SpectroDataset, *, new_rows: bool = False) -> list[dict[str, Any]]:
     """The sources of a dataset without their values: the positions of their columns and the unit, or their names.
 
-    The unit of a file that declares none is an assumption of the loader. `new_rows` leave it out: the model has the
-    unit of its training.
+    A file that declares no unit is read as cm-1, so a unit of the training may be a guess. The numbers of `new_rows`
+    are compared alone, without their unit.
     """
     from nirs4all.data.bands import dataset_bands
 
@@ -434,7 +434,7 @@ def source_bands(data: SpectroDataset, *, new_rows: bool = False) -> list[dict[s
             coordinates = []
         if coordinates and unit in ("nm", "cm-1") and data.header_unit_recorded(number):
             bands["axis_coordinates"] = {"feature": coordinates}
-            bands["axis_units"] = {} if new_rows and source._header_mgr.header_unit_assumed else {"feature": unit}
+            bands["axis_units"] = {} if new_rows else {"feature": unit}
         elif known and known[number]["names"] and all(headers) and len(set(headers)) == width:
             bands["feature_names"] = [str(header) for header in headers]
     return described
