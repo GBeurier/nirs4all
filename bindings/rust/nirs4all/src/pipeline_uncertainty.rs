@@ -59,7 +59,10 @@ impl ModelCalibration {
     ) -> Result<Value, String> {
         let mut options = calibration.options.clone();
         let mut pipeline = FittedPipeline::open(model, library, run_id)?;
-        calibration.apply(&self.rows(model, &mut pipeline, &mut options, run_id)?)
+        let rows = self.rows(model, &mut pipeline, &mut options, run_id)?;
+        let mut answer = calibration.apply(&rows)?;
+        answer["warnings"] = json!(rows.warnings);
+        Ok(answer)
     }
 
     fn rows(
@@ -162,6 +165,9 @@ pub(crate) struct Points {
     /// Every target of the dataset without them.
     #[serde(default)]
     pub target_names: Option<Vec<String>>,
+    /// What the user has to know about the rows.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
 }
 
 impl Points {
@@ -177,6 +183,7 @@ impl Points {
         let signed = &pipeline.package().template.campaign.metadata;
         let signed = signed.get("raw_source_schema").unwrap_or(&Value::Null);
         let rows = new_rows(config, signed, dataset)?;
+        let warnings = rows.warnings.clone();
         let answer = pipeline.answer(rows, run_id)?;
         let source = config["source_id"].as_str().unwrap_or_default();
         let scans = config["repetitions"].as_u64().map(|count| count as usize);
@@ -194,6 +201,7 @@ impl Points {
         let block = &output["predictions"][0];
         let mut points = Self {
             target_names: Some(names(&block["target_names"])),
+            warnings,
             ..Self::default()
         };
         points.sample_ids = names(&block["sample_ids"]);
@@ -247,6 +255,7 @@ impl Points {
         options.classes.clone_from(&self.classes);
         let labelled = Labelled::of(record)?;
         let (mut at, mut rows) = (Vec::new(), ConformalRows::default());
+        rows.warnings.clone_from(&self.warnings);
         let mut seen = Vec::new();
         for (place, (name, values)) in self.sample_ids.iter().zip(&self.values).enumerate() {
             let row = labelled.place.get(name.as_str()).copied();
@@ -317,6 +326,7 @@ impl Observed {
         let groups = rows.groups.iter();
         Self {
             rows: ConformalRows {
+                warnings: Vec::new(),
                 sample_ids: part(&rows.sample_ids, at),
                 predictions: part(&rows.predictions, at),
                 truth: rows.truth.as_ref().map(|cells| part(cells, at)),

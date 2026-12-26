@@ -588,10 +588,28 @@ fn target_scores(outcome: &Value, labels: &Labels, target: usize, width: usize, 
 
 /// The selected score and the reported OOF metrics must be what the OOF
 /// predictions and the declared labels give, computed here from their definitions.
-fn check_scores(outcome: &Value, labels: &Labels, spec: &Value, checks: &mut Checks) {
+/// One prediction for each unit: the mean over its rows, which have one label.
+fn by_unit(outcome: &Value, data: &Value, column: &str) -> Value {
+    let units = strings(&data["dataset"][column]);
+    let unit_of: BTreeMap<String, String> = strings(&data["dataset"]["sample_ids"]).into_iter().zip(units).collect();
+    let block = &average_block(outcome).unwrap_or(&Value::Null)["predictions"];
+    let mut rows: BTreeMap<&str, (String, Vec<f64>)> = BTreeMap::new();
+    for (id, value) in unit_list(&block["unit_ids"]).into_iter().zip(numbers(&block["values"])) {
+        if let (Some(unit), Some(value)) = (unit_of.get(&id), value) {
+            rows.entry(unit).or_insert((id, Vec::new())).1.push(value);
+        }
+    }
+    let ids: Vec<Value> = rows.values().map(|(id, _)| json!({"level": "sample", "id": id})).collect();
+    let means: Vec<[f64; 1]> = rows.values().map(|(_, values)| [values.iter().sum::<f64>() / values.len() as f64]).collect();
+    let predictions = json!({"fold_id": "avg", "producer_node": block["producer_node"], "target_names": block["target_names"], "unit_ids": ids, "values": means});
+    json!({"oof_averages": [{"predictions": predictions}]})
+}
+
+fn check_scores(outcome: &Value, data: &Value, labels: &Labels, spec: &Value, checks: &mut Checks) {
     let atol = spec["atol"].as_f64().unwrap_or(0.0);
     let names = strings(&average_block(outcome).unwrap_or(&Value::Null)["predictions"]["target_names"]);
-    let Some(scores) = oof_scores(outcome, labels, &names, spec["kind"] == "classification") else {
+    let units = spec["by"].as_str().map(|column| by_unit(outcome, data, column));
+    let Some(scores) = oof_scores(units.as_ref().unwrap_or(outcome), labels, &names, spec["kind"] == "classification") else {
         push(checks, "scores.computable", false, "OOF rows do not match the declared labels");
         return;
     };
@@ -600,6 +618,7 @@ fn check_scores(outcome: &Value, labels: &Labels, spec: &Value, checks: &mut Che
     let node = &average_block(outcome).unwrap_or(&Value::Null)["predictions"]["producer_node"];
     let report = outcome["score_set"]["reports"].as_array().into_iter().flatten().find(|r| {
         r["partition"] == "validation" && r["fold_id"] == "avg" && r["producer_node"] == *node
+            && (units.is_none() || r["level"] == "group")
             && (&r["variant_id"] == variant || r["variant_id"].is_null())
     });
     for (name, want) in &scores {
@@ -1241,7 +1260,7 @@ fn check_outcome(outcome: &Value, anchor: &Value, data: &Value, labels: &Labels,
         check_oof(outcome, anchor, labels, &part, spec, checks);
     }
     if let Some(spec) = wanted("scores") {
-        check_scores(outcome, labels, spec, checks);
+        check_scores(outcome, data, labels, spec, checks);
     }
     if let Some(spec) = wanted("probabilities") {
         let block = average_block(outcome).unwrap_or(&Value::Null);

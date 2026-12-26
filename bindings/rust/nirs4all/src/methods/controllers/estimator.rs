@@ -2559,7 +2559,8 @@ impl MethodsEstimatorController {
                     || Ok(whole.fit.clone()),
                     |index| target_column(&whole.fit, index),
                 )?;
-                let (every, target) = FittedTarget::fit(&context, &steps, &every, self.kept(task))?;
+                let rows = (&every, &whole.layout);
+                let (every, target) = FittedTarget::fit(&context, &steps, rows, self.kept(task))?;
                 let own = fit.sample_ids.iter().collect::<BTreeSet<_>>();
                 let learned = every.map(|every| {
                     let keep = every.sample_ids.iter().map(|id| own.contains(id));
@@ -2569,7 +2570,7 @@ impl MethodsEstimatorController {
                 (learned, target)
             }
             (Phase::FitCv | Phase::Refit, _) => {
-                FittedTarget::fit(&context, &steps, fit, self.kept(task))?
+                FittedTarget::fit(&context, &steps, (fit, &features.layout), self.kept(task))?
             }
             _ => (None, self.hydrated_target(task, &context, &steps)?),
         };

@@ -5,6 +5,8 @@ use crate::methods::FacetMethodsReplayOutcome;
 use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_owner_native::*;
 
+#[path = "recipe_archive_bands_tests.rs"]
+mod bands;
 #[path = "recipe_archive_sources_tests.rs"]
 mod sources;
 
@@ -518,7 +520,8 @@ fn another_schema_or_a_changed_member_is_refused() {
     let mut other = data.clone();
     other["dataset"]["sources"][0]["feature_names"][0] = json!("g0");
     let error = replayed(&archive, &other).unwrap_err();
-    assert!(error.contains("schema"), "{error}");
+    let text = "the source `spectra` lacks 1 band(s) of the training data: f0";
+    assert!(error.contains(text), "{error}");
     let linear = run_steps(
         json!([{"method_id": "models.regularized.ridge", "role": "regressor"}]),
         json!([{}]),

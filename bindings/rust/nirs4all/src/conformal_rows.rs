@@ -16,6 +16,9 @@ pub const PREDICTION_CALIBRATION_SCHEMA: &str = "nirs4all.conformal.v1";
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ConformalRows {
+    /// What the user has to know about the rows that the model read.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
     /// Measured sample. Repeated scans of one sample repeat its name.
     pub sample_ids: Vec<String>,
     /// One number per target, or one probability per class.
@@ -311,6 +314,7 @@ pub fn calibrate_predictions(
         warnings.push("nobody could check whether the calibration samples trained this model. If they did, the intervals can cover far fewer new samples than requested".into());
         ("active", "not checked".into())
     };
+    warnings.extend(rows.warnings.iter().cloned());
     Ok(PredictionCalibration {
         schema: PREDICTION_CALIBRATION_SCHEMA.into(),
         options,

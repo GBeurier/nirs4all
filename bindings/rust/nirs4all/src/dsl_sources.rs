@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use dag_ml_core::NumericMatrix;
+use nirs4all_io_core::bands::{self, take_training_bands, unchecked_bands};
 use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -225,18 +226,82 @@ impl AsRead {
     }
 }
 
-pub(crate) fn as_read(config: &Value, dataset: &Value) -> Result<AsRead, String> {
+/// The schema that the training of `config` had for `source`, the `only` one of its dataset or not.
+fn trained_schema<'a>(
+    config: &'a Value,
+    signed: &'a Value,
+    source: &Value,
+    only: bool,
+) -> Option<&'a Value> {
+    let schema = match (config["sources"].as_array(), config["repetitions"].as_u64()) {
+        // The scans of the only source all have its bands.
+        (Some(trained), Some(count)) if trained.len() as u64 == count => {
+            trained.first().filter(|_| only)
+        }
+        (Some(trained), _) => trained.iter().find(|s| s["name"] == source["name"]),
+        (None, _) => Some(signed).filter(|_| only || source["name"] == config["source_id"]),
+    };
+    schema.filter(|schema| !schema.is_null())
+}
+
+/// The columns of each source of `given` that hold the bands of a training, in its order, and
+/// the warnings. The training is a `model`, or the sources `trained` of a dataset. The sources
+/// need no values: `name`, `axes`, `shape`, `feature_names`, `axis_units`, `axis_coordinates`.
+pub fn training_columns(request: &Value) -> Result<Value, String> {
+    let given = request["given"].as_array();
+    let given = given.ok_or("`given` is a list of sources")?;
+    let model = request.get("model");
+    let config = match model {
+        Some(model) => model["config"].clone(),
+        None => json!({"sources": request["trained"]}),
+    };
+    let campaign = model.map(|model| &model["package"]["template"]["campaign"]);
+    let signed = campaign.map_or(&Value::Null, |c| &c["metadata"]["raw_source_schema"]);
+    let (mut columns, mut warnings) = (Vec::new(), Vec::new());
+    for source in given {
+        let schema = trained_schema(&config, signed, source, given.len() == 1);
+        // A source that the model does not read keeps its columns.
+        let read = bands::training_columns(source, schema.unwrap_or(source))?;
+        columns.push(read.0);
+        warnings.extend(read.1);
+    }
+    Ok(json!({"columns": columns, "warnings": warnings}))
+}
+
+/// `dataset`, normalized, whose sources have the bands of the training of `config`, and what the
+/// user has to know. `signed` is the schema of the only source that the model reads.
+pub(crate) fn with_training_bands(
+    config: &Value,
+    signed: &Value,
+    dataset: &Value,
+) -> Result<(Value, Vec<String>), String> {
+    let mut record = io::normalize_dataset(dataset)?;
+    let sources = record["dataset"]["sources"].as_array_mut();
+    let sources = sources.ok_or("the dataset has no source")?;
+    let only = sources.len() == 1;
+    let mut warnings = Vec::new();
+    for source in sources {
+        if let Some(schema) = trained_schema(config, signed, source, only) {
+            warnings.extend(take_training_bands(source, schema)?);
+        }
+    }
+    Ok((record, warnings))
+}
+
+/// The sources of `dataset` that the model of `config` reads, with the bands of its training.
+/// `signed` is the schema of its only source.
+pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result<AsRead, String> {
+    let (mut record, mut warnings) = with_training_bands(config, signed, dataset)?;
     let count = config["repetitions"].as_u64().map(|count| count as usize);
     let source_id = config["source_id"].as_str().unwrap_or_default();
-    let reshaped = match count {
-        Some(_) => one_row_per_sample(dataset, &config["pipeline"]["dsl"], source_id, count)?,
-        None => None,
-    };
-    let warnings = reshaped.as_ref().map(|new| new.warnings.clone());
-    let mut warnings = warnings.unwrap_or_default();
+    if count.is_some() {
+        let dsl = &config["pipeline"]["dsl"];
+        if let Some(reshaped) = one_row_per_sample(&record, dsl, source_id, count)? {
+            warnings.extend(reshaped.warnings);
+            record = io::normalize_dataset(&reshaped.record)?;
+        }
+    }
     let presence = config["presence"] == true;
-    let dataset = reshaped.as_ref().map_or(dataset, |new| &new.record);
-    let mut record = io::normalize_dataset(dataset)?;
     let given = record["dataset"]["sources"].take();
     let given = given.as_array().ok_or("the dataset has no source")?;
     let find = |name: &Value| given.iter().find(|source| source["name"] == *name);
@@ -251,6 +316,8 @@ pub(crate) fn as_read(config: &Value, dataset: &Value) -> Result<AsRead, String>
                 )
             })?;
             io::source_width(source)?;
+            let mut source = source.clone();
+            warnings.extend(take_training_bands(&mut source, schema)?);
             let shape = |of: &Value| {
                 let lengths = of.as_array().into_iter().flatten().skip(1);
                 lengths.cloned().collect::<Vec<_>>()
@@ -268,12 +335,12 @@ pub(crate) fn as_read(config: &Value, dataset: &Value) -> Result<AsRead, String>
                     text(&expected)
                 ));
             }
-            if io::is_table(source) && !io::is_table(schema) {
+            if io::is_table(&source) && !io::is_table(schema) {
                 return Err(format!(
                     "the source {name} has words or empty cells; the model was trained on numbers"
                 ));
             }
-            sources.push(source.clone());
+            sources.push(source);
         }
     } else {
         let name = &config["source_id"];
@@ -319,9 +386,11 @@ fn same_variables(record: &Value, name: &str, schema: &Value) -> Result<(), Stri
     Ok(())
 }
 
-/// The rows of one matrix for the model of `config`, when it reads one source.
+/// The rows of one matrix for the model of `config`, when it reads one source. A matrix has no
+/// names, so a warning says when the model has bands, `signed`, that nobody can check.
 pub(crate) fn matrix_rows(
     config: &Value,
+    signed: &Value,
     sample_ids: Vec<String>,
     x: NumericMatrix,
     metadata: Value,
@@ -338,18 +407,19 @@ pub(crate) fn matrix_rows(
             json!(names.collect::<Vec<_>>())
         ));
     }
+    let source = config["source_id"].as_str().unwrap_or_default();
     Ok(NewRows {
         sample_ids,
         x,
         metadata,
-        warnings: Vec::new(),
+        warnings: Vec::from_iter(unchecked_bands(source, signed)),
         columns: Columns::default(),
     })
 }
 
 /// The rows of `dataset` for the model of `config`. `signed` is the schema of its only source.
 pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Result<NewRows, String> {
-    let read = as_read(config, dataset)?;
+    let read = as_read(config, signed, dataset)?;
     let joined = read.joined()?;
     let sources = read.record["dataset"]["sources"].as_array();
     let sources = sources.ok_or("the dataset has no source")?;

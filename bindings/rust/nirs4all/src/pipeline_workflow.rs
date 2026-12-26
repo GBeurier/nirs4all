@@ -26,6 +26,8 @@ pub(crate) mod dsl_sources;
 pub(crate) mod dsl_task;
 #[path = "dsl_transfer.rs"]
 mod dsl_transfer;
+#[path = "dsl_units.rs"]
+mod dsl_units;
 #[path = "dsl_unplaced_rows.rs"]
 pub(crate) mod dsl_unplaced_rows;
 #[path = "dsl_validation_rows.rs"]
@@ -324,9 +326,15 @@ fn provider_training_request(
 ) -> Result<TrainingRequest, String> {
     let facts = provider_linear_facts(dataset, provider)?;
     let mut recipe = recipe.clone();
+    if recipe.has_model() {
+        dsl_units::weigh_recipe(library, provider, &mut recipe.steps)?;
+    }
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let recipe = &recipe;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, recipe, &manifests)?;
+    if recipe.has_model() {
+        dsl_units::count_once(&mut request, provider)?;
+    }
     if recipe.splitter().is_some() {
         prepare_operation(&mut request, provider, library, None)?;
     }
@@ -425,9 +433,11 @@ pub(crate) fn fit_unscored_pipeline(
             recipe.steps.remove(0);
         }
     }
+    dsl_units::weigh_recipe(library, &provider, &mut recipe.steps)?;
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let mut request =
         crate::methods_contracts::lower_pipeline(&facts, &recipe, &manifests, retrain.is_some())?;
+    dsl_units::count_once(&mut request, &provider)?;
     request.campaign.split_invocation = None;
     let schema = crate::n4a_owner_portable::raw_source_schema(&dataset, source_id)?;
     let names = match prediction_names {
@@ -740,8 +750,14 @@ fn execute_native(
     .with_unused_operands(&unused)
     .with_folds(record.get("folds"))?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
+    if recipe.has_model() {
+        dsl_units::weigh_recipe(library, &provider, &mut recipe.steps)?;
+    }
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, &recipe, &manifests)?;
+    if recipe.has_model() {
+        dsl_units::count_once(&mut request, &provider)?;
+    }
     #[cfg(target_arch = "wasm32")]
     crate::bridge::browser_options(&mut request, facts.declared_folds.is_empty())?;
     let names: Option<Vec<String>> = record
@@ -876,9 +892,9 @@ fn read_rows(
         ));
     }
     let config = &record["model"]["config"];
+    let campaign = &record["model"]["package"]["template"]["campaign"];
+    let signed = &campaign["metadata"]["raw_source_schema"];
     if from_dataset {
-        let campaign = &record["model"]["package"]["template"]["campaign"];
-        let signed = &campaign["metadata"]["raw_source_schema"];
         dsl_sources::new_rows(config, signed, &record["dataset"])
     } else {
         let sample_ids = Vec::deserialize(&record["sample_ids"]).map_err(|e| e.to_string())?;
@@ -886,7 +902,8 @@ fn read_rows(
             Some(x) => x,
             None => dsl_sources::read_matrix(&record["x"])?,
         };
-        dsl_sources::matrix_rows(config, sample_ids, x, metadata.cloned().unwrap_or_default())
+        let metadata = metadata.cloned().unwrap_or_default();
+        dsl_sources::matrix_rows(config, signed, sample_ids, x, metadata)
     }
 }
 

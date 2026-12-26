@@ -221,6 +221,8 @@ struct Operators<'a> {
     seen: NativePipelineRecipe,
     /// A step on the target came before.
     target_step: bool,
+    /// A unit has several training rows and counts once: a step that learns needs weights.
+    weigh_units: bool,
 }
 
 impl<'a> Operators<'a> {
@@ -235,6 +237,7 @@ impl<'a> Operators<'a> {
                 candidates: Vec::new(),
             },
             target_step: false,
+            weigh_units: false,
         }
     }
 
@@ -380,6 +383,9 @@ impl<'a> Operators<'a> {
             params: std::mem::take(params),
         };
         step.params.remove("method_id");
+        if self.weigh_units {
+            super::dsl_units::weigh_step(self.catalog.method(method_id)?, &mut step)?;
+        }
         let mut single = NativePipelineRecipe {
             steps: vec![step],
             candidates: vec![BTreeMap::new()],
@@ -524,6 +530,7 @@ fn check_augmentations(
     graph: &GraphSpec,
     catalog: &Catalog,
     facts: &NativeLinearPipelineFacts,
+    weigh_units: bool,
 ) -> Result<Vec<String>, RunError> {
     let mut warnings = Vec::new();
     for node in &graph.nodes {
@@ -541,6 +548,12 @@ fn check_augmentations(
             if !alone && method.makes_targets() {
                 return Err(refused(&format!("`{id}` mixes the targets of two rows; use it alone in its step and without `balance`")).into());
             }
+            if weigh_units && method.makes_targets() {
+                return Err(refused(&format!("`{id}` mixes the targets of two rows, which can be of two independent units, and each unit counts once: use an augmenter that changes the spectra only")).into());
+            }
+        }
+        if weigh_units && step.balance.is_some() {
+            return Err(refused("`balance` makes copies so that some rows count more, and each independent unit counts once, whatever its copies: use `count`, or leave `independent_unit_ids` out").into());
         }
         let regression = catalog.task == TrainingTask::Regression;
         match step.balance.as_deref() {
@@ -909,7 +922,7 @@ fn fit_dsl_fields(
             Some(repetitions) => &mut repetitions.record,
             None => given.to_mut(),
         };
-        let (points, told) = cut.points(record, &unplaced.training)?;
+        let (points, told) = cut.points(record, &unplaced.training, input.aggregate.is_none())?;
         cut_targets(record, &points)?;
         cut_points = Some(points);
         notices.extend(told);
@@ -975,6 +988,7 @@ fn fit_dsl_fields(
         if let (true, [target]) = (chosen.nearest_class, targets) {
             operators.classes = provider.class_numbers(target);
         }
+        operators.weigh_units = units.is_none() && super::dsl_units::weigh_fits(provider);
         let mut data = data_facts(facts, task, targets)?;
         if joined.len() > 1 {
             data.joined_sources.clone_from(&joined);
@@ -1059,8 +1073,17 @@ fn fit_dsl_fields(
             warnings.push(format!("The training rows have one class of `{name}`, `{only}`: the model predicts it for every row, and the scores compare nothing"));
         }
     }
-    warnings.extend(check_augmentations(&request.graph, &catalog, &facts)?);
+    warnings.extend(check_augmentations(
+        &request.graph,
+        &catalog,
+        &facts,
+        operators.weigh_units,
+    )?);
     check_probabilities(&request, &catalog)?;
+    // `aggregate` asks for the scores by unit beside a training that counts every row.
+    if units.is_none() {
+        super::dsl_units::count_once(&mut request, &provider)?;
+    }
     // A recipe without one of these steps keeps its request and its fingerprint.
     for kind in [
         NodeKind::Tag,

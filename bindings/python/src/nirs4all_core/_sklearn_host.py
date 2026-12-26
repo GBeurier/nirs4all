@@ -241,6 +241,7 @@ class SklearnHost:
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
+        capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
         # A target that it cuts has classes, with the same points in every fold.
         capabilities += ["discretizer"] if "KBinsDiscretizer" in bases else []
         # Their `warm_start` goes on from the weights of the last fit.
@@ -391,6 +392,16 @@ def _role(operator: Any) -> str | None:
         if known or (says and declares(operator)):
             return role
     return "model"
+
+
+def _is_stateless(found: Any) -> bool:
+    """Whether the operator says that its fit learns nothing: the tag ``requires_fit`` of scikit-learn is false."""
+    from sklearn.utils import get_tags
+
+    try:
+        return not get_tags(found() if isinstance(found, type) else found).requires_fit
+    except Exception:  # noqa: BLE001 A class with a required parameter, or without tags, says nothing.
+        return False
 
 
 def _wavelengths(axis: tuple[str, list[float]] | None) -> Any:
