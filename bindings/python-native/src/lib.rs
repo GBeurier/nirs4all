@@ -10,6 +10,7 @@
 #![allow(clippy::useless_conversion)] // PyO3's exported-function wrapper converts PyErr to itself.
 
 mod host;
+mod generation;
 mod methods;
 mod onnx_linear;
 #[cfg(all(target_os = "linux", target_endian = "little"))]
@@ -1761,6 +1762,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         validate_training_predictions_json,
         module
     )?)?;
+    generation::register(module)?;
     module.add_function(wrap_pyfunction!(publish_directory_noreplace, module)?)?;
     module.add_function(wrap_pyfunction!(produce_n4a_native_with_view, module)?)?;
     module.add_function(wrap_pyfunction!(retrain_n4a_native_with_view, module)?)?;

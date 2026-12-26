@@ -37,6 +37,17 @@
   and the guarantee is marked `invalidated`. The calibration can be written in the `.n4a`
   of its model, which gives the training samples that it records. See
   [prediction intervals](docs/SCIENTIFIC_GUARANTEES.md#prediction-intervals).
+
+- The generators of a recipe have one expansion, that of DAG-ML, for every caller.
+  `nirs4all_core.generator` in Python gives `expand_spec`, `expand_spec_iter`,
+  `count_combinations`, `resolve_presets` and `recipe_keywords`. A class or an instance in
+  the recipe comes back as it is. Rust has the same functions in `nirs4all::generation`,
+  and the archive command has `recipe-expand` and `recipe-keywords`, the words of the
+  recipe language with a text for each.
+- A generator that draws at random without a seed uses the `root_seed` of the recipe, or
+  else the seed 0. The training request records the seed, and the run says so in its
+  `warnings`. Such a recipe was refused. The `warnings` also name each member of `_mutex_`,
+  `_requires_` or `_exclude_` that matches no choice of its generator.
 - Native projects can publish and reopen complete snapshots across hosts.
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for
