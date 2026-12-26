@@ -100,30 +100,21 @@ result.export(
 - `chain_id`: Chain with a final model saved in the workspace
 - `source`: Final prediction row, for a run with independent `by_source` outputs
 
-### Store-Level Export
+### Export from a Workspace
 
-For advanced export operations, use `WorkspaceStore` directly:
+A workspace keeps the model of each run. Write it, or the recipe of the run, without the result object:
 
 ```python
 import json
 from pathlib import Path
 
-from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.workspace import open_workspace
 
-with WorkspaceStore.open_readonly(workspace_path) as store:
-    # Copy the fitted model of a chain
-    store.export_chain(chain_id, Path("model.n4a"))
-
-    # Write the pipeline configuration as JSON
-    config = store.get_pipeline(pipeline_id)["expanded_config"]
-    Path("config.json").write_text(json.dumps(config))
-
-    # Write the run metadata as JSON
-    detail = store.run_detail(run_id)
-    Path("run_summary.json").write_text(json.dumps(detail, default=str))
-
-    # Write the scores of one dataset as Parquet
-    store.query_predictions(dataset_name="wheat").write_parquet("results.parquet")
+with open_workspace(workspace_path) as workspace:
+    workspace.export_model(run_id, "model.n4a")
+    workspace.save_recipe("wheat", from_run=run_id)
+    Path("recipe.json").write_text(json.dumps(workspace.recipe("wheat")["pipeline"]))
+    workspace.predictions(run_id).to_dataframe().to_csv("scores.csv")
 ```
 
 ## Using Exported Bundles
@@ -185,14 +176,14 @@ with BundleLoader("exports/model.n4a") as loader:
 
 ## Export Sources
 
-Export works from `RunResult` or directly from `WorkspaceStore`:
+Export works from `RunResult` or from the workspace of the run:
 
 ```python
 # From RunResult (most common)
 result.export("model.n4a")
 
-# From store chain ID
-store.export_chain("chain_abc123", Path("model.n4a"))
+# From an open workspace
+workspace.export_model(run_id, "model.n4a")
 
 # Predict from a current host bundle
 preds = nirs4all.predict("exports/model.n4a", data)

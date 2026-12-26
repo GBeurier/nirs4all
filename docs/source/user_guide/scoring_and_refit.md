@@ -307,7 +307,7 @@ print(table[["model_name", "cv_score", "cv_fold_mean", "test_score"]])
 
 In a row, `partitions` has every metric on the training, validation and test rows, with the
 number, mean, median, range and standard deviation of the true values. `result.predictions` and
-`Predictions.from_workspace(...)` have the same `report()`.
+`open_workspace(...).predictions()` have the same `report()`.
 
 ---
 

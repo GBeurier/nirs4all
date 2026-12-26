@@ -28,8 +28,7 @@ was opened. If another process stores a run, open a new handle to see it.
 ## Publish and inspect a run
 
 This example trains a Ridge model with three validation folds and a separate
-held-out partition. Retention makes the selected Python fit available after
-the result closes.
+held-out partition.
 
 ```python
 import numpy as np
@@ -37,33 +36,22 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.workspace.store import WorkspaceStore
+from nirs4all.workspace import open_workspace
 
 x = np.random.default_rng(42).normal(size=(30, 4)).astype(np.float32)
 y = (2 * x[:, 0] + np.sin(x[:, 1])).astype(np.float32)
 
-with nirs4all.run(
-    [KFold(3), Ridge()],
-    (x, y, {"train": 24}),
-    engine="dag-ml",
-    workspace_path="trial",
-    save_artifacts=True,
-    save_charts=False,
-    verbose=0,
-) as result:
-    chain_id = result.best["chain_id"]
+nirs4all.run([KFold(3), Ridge()], (x, y, {"train": 24}), name="ridge", workspace_path="trial", save_charts=False, verbose=0)
 
-with WorkspaceStore.open_readonly("trial") as workspace:
-    ranked = workspace.query_top_chains(metric="rmse", n=10)
-    outputs = workspace.get_chain_predictions(chain_id, partition="test", fold_id="final")
+with open_workspace("trial") as workspace:
+    for run in workspace.find_runs():
+        print(run["name"], run["status"], run["completed_at"])
+    ranked = workspace.predictions().top(10)
 ```
 
-The ranking uses recorded validation selection evidence. A row can expose a
-descriptive mean of fold validation scores separately from the selection
-score. Held-out scores describe generalization and do not choose a winner.
-Filter to a single compatible dataset, validation cohort and metric when
-comparing runs. See the [storage reference](../reference/storage.md) for
-prediction lookup and typed label access.
+The ranking uses validation scores. Held-out scores describe generalization and
+do not choose a winner. Compare runs on one dataset and one metric. See the
+[workspace reference](../reference/storage.md) for every method.
 
 After a run, the command line ranks the models and lists the predictions:
 
@@ -72,29 +60,19 @@ nirs4all workspace-best --workspace trial --metric rmse --count 10
 nirs4all workspace-predictions --workspace trial
 ```
 
-## Retain, export and replay
+## Export and predict
 
-Use `save_artifacts=False` for report-only publication where supported. Choose
-`save_artifacts=True` to retain a supported fitted closure. Retained Python
-chains and report-only outputs can both be inspected without loading model
-state. Only a chain with replayable fitted state can export that state:
+A stored run keeps its final model. Write it to a `.n4a` file, then predict:
 
 ```python
-with WorkspaceStore.open_readonly("trial") as workspace:
-    workspace.export_chain(chain_id, "ridge.n4a")
+with open_workspace("trial") as workspace:
+    workspace.export_model(ranked[0]["run_id"], "ridge.n4a")
 
-prediction = nirs4all.predict(
-    chain_id=chain_id,
-    data=x[24:],
-    workspace_path="trial",
-    trust_host_state=True,
-    verbose=0,
-)
+prediction = nirs4all.predict("ridge.n4a", x[24:])
 ```
 
-Set `trust_host_state=True` only for a trusted Python publisher. Replay loads
-the recorded fitted state and may execute Python code. A Core reader can
-inspect or copy a verified archive without hydrating that state.
+A model of scikit-learn or Torch is a Python object, and loading it can run code:
+open only files that you trust.
 
 ## Back up a project
 
@@ -102,22 +80,20 @@ Use Core's read-only backup for a consistent directory copy, or export a
 whole-project `.n4w` archive for transport.
 
 ```python
-from nirs4all_core import import_workspace, native_workspace, open_workspace
+from nirs4all.workspace import import_workspace, open_workspace
 
-native_workspace("trial", "backup", read_only=True, destination="trial-backup")
 with open_workspace("trial") as workspace:
+    workspace.backup("trial-backup")
     workspace.export("trial.n4w")
 with import_workspace("trial.n4w", "trial-restored") as restored:
     restored_runs = restored.runs()
 ```
 
-Core also provides explicit run removal by workspace identity, revision and
-run ID. It unlists that run from the active project and reserves its ID.
-See [Core run removal](../reference/storage.md#core-run-removal) for the
-operation's scope.
+`remove_run(run_id)` removes a run, and `merge(path)` copies the runs of another
+workspace. See [Merge, remove, copy](../reference/storage.md#merge-remove-copy).
 
 ## Next steps
 
 - [Pipeline workflow](pipeline_workflow.md)
 - [Native workspaces and retained fits](../reference/workspace.md)
-- [Storage API reference](../reference/storage.md)
+- [Workspace API reference](../reference/storage.md)

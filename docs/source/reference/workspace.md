@@ -409,11 +409,11 @@ groups the report by observed target value. These views do not change the
 selection metric or the independent units declared to DAG-ML.
 
 ```python
-from nirs4all.workspace.store import WorkspaceStore
+from nirs4all.workspace import open_workspace
 
-with WorkspaceStore.open_readonly("sensor-project") as store:
-    runs = store.list_runs()
-    chains = store.query_chain_summaries(run_id=run_id)
+with open_workspace("sensor-project") as workspace:
+    runs = workspace.find_runs()
+    scores = workspace.score_summaries(run_id)
 ```
 
 `nirs4all workspace-inspect --workspace PATH` reports the workspace ID, the
@@ -430,7 +430,7 @@ These reads use stored results without training or tuning.
 
 ### Recover original class labels
 
-The workspace and portable Parquet export retain each prediction ID.
+The workspace retains each prediction ID.
 For a native classifier the stored points are numeric IDs. The recorded
 class axis preserves the original strings or signed 64-bit integers,
 including integers outside the exact range of a double. Read decisions
@@ -449,7 +449,6 @@ with Predictions.from_workspace("classifier-project") as table:
             print("Fitted probability columns", axis["label_names"])
 ```
 
-The same calls work with `Predictions.from_parquet("cohort.parquet")`.
 A class first observed on held-out data never adds a probability column.
 The label reader refuses missing arrays, fractional points and IDs outside
 the recorded vocabulary.
@@ -713,6 +712,6 @@ Read the retained blocks with their masks for those targets.
 
 ## See Also
 
-- [Storage API](./storage.md) - WorkspaceStore API reference
+- [Workspace API](./storage.md) - The methods of an open workspace
 - [Pipeline Syntax](/reference/pipeline_syntax) - Pipeline configuration
 - [CLI Reference](/reference/cli) - Command-line interface

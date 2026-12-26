@@ -120,7 +120,7 @@ workspace/
     objects/              # results, predictions and models, stored by content
 ```
 
-Do not edit or read these files directly. Use `WorkspaceStore` from Python, or `open_workspace` from Core in any supported language. No export file is written until you call `export()`. The {doc}`workspace reference </reference/workspace>` describes the queries.
+Do not edit or read these files directly. Use `nirs4all.workspace.open_workspace` in Python, or the function of the same name in the other languages. No export file is written until you call `export()`. The {doc}`workspace reference </reference/storage>` describes the methods.
 
 Version 1.10 and older used another format (`store.sqlite` with `arrays/` and `artifacts/`). See {doc}`/migration/python_1_11`.
 

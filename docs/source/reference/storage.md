@@ -1,89 +1,98 @@
-# Storage API Reference
+# Workspace API Reference
 
-## Native Core projects
+A workspace is a folder that keeps runs, their predictions, their models and named recipes. The
+program of Core writes and reads it, so Python, R, Octave, JavaScript and the command line open the
+same folder. `nirs4all.workspace.Workspace` is the Python class over it.
 
-Supported SDK runs publish experiment evidence to a Core project directory.
-The Core catalog and its content-addressed objects define the stored runs,
-prediction arrays, score links, and optional fitted state. Train and publish
-through `nirs4all.run(..., workspace_path=...)`. See [Workspaces](workspace.md)
-for supported training and replay profiles.
+```python
+from nirs4all.workspace import create_workspace, open_workspace
+
+create_workspace("trial").close()            # nirs4all.run(..., workspace_path="trial") creates it too
+with open_workspace("trial") as workspace:
+    for run in workspace.find_runs():
+        print(run["name"], run["status"], run["completed_at"])
+```
+
+A handle reads the revision that was current when it was opened, also while another process writes.
+After a write by another process, a read raises `revision_conflict`: open the workspace again.
+`open_workspace(path, snapshot=True)` keeps reading its first revision.
 
 ## Read runs and predictions
 
-Use `WorkspaceStore.open_readonly(path)` as a context manager. The handle
-reads the revision that was current when it was opened, also while another
-process writes. Open a fresh handle to see the new revision. A run with
-status `incomplete` belongs to a pipeline in which a later model failed, was
-stopped (also by a kill of the process) or still runs, and
-its `error` gives the reason. Its own scores and model are complete. Inspection keeps retained model
-bytes inert.
-
-A run is stored when its training ends. If it fails before its first result is
-stored, `list_runs()` shows it with status `failed`, its recipe and the last
-line of its error, and the exception is raised as usual. Such a run has no
-scores and no predictions. A recipe that is refused because `run` does not
-support it, for example with an unknown step keyword, and a cancelled run are
-not listed. Several runs can also share one entry. Open a group and close it
-yourself:
-
 ```python
-import nirs4all
-from nirs4all.workspace.store import WorkspaceStore
-
-with WorkspaceStore("trial") as workspace:
-    group = workspace.begin_run("wheat", config={}, datasets=[])
-try:
-    nirs4all.run(pipeline, dataset, workspace_path="trial", store_run_id=group)
-except Exception as error:
-    with WorkspaceStore("trial") as workspace:
-        workspace.fail_run(group, str(error))  # list_runs() shows it as "failed".
-    raise
-with WorkspaceStore("trial") as workspace:
-    workspace.complete_run(group, {})
+with open_workspace("trial") as workspace:
+    predictions = workspace.predictions()                    # every finished run, or predictions(run_id)
+    best = predictions.top(5)                                # ranked by the validation score of the runs
+    table = predictions.report()                             # one row for each model, with its scores
+    rows = predictions.filter_predictions(partition="test", fold_id="final")
+    frame = predictions.to_dataframe()                       # metadata and scores, for pandas
 ```
 
-```python
-from nirs4all.workspace.store import WorkspaceStore
-
-with WorkspaceStore.open_readonly("trial") as workspace:
-    runs = workspace.list_runs()
-    summaries = workspace.query_chain_summaries(metric="rmse")
-    ranked = workspace.query_top_chains(metric="rmse", n=10)
-    measurements = list(workspace.iter_prediction_records(dataset_name=None))
-```
-
-| Reader | Returned evidence |
+| Method | Answer |
 | --- | --- |
-| `list_runs()`, `get_run(run_id)` | SDK run history and metadata. `list_runs()` always has the columns `run_id`, `name`, `config`, `datasets`, `status`, `created_at`, `completed_at`, `summary`, `error` and `project_id`. |
-| `list_pipelines(run_id=...)`, `get_chain(chain_id)` | Pipeline and chain presentation for the selected run or chain. |
-| `query_chain_summaries(...)`, `count_chain_summaries(...)` | Per-output summaries without selecting a winner. |
-| `query_top_chains(metric=..., n=..., offset=...)` | Chains ranked by the mean of their validation fold scores, or by `score_column`. Missing scores come last. A list with several datasets gives a warning, because their raw errors are not comparable. |
-| `top_predictions(n, metric=..., group_by=...)` | Prediction rows with the best score, of one partition. |
-| `query_predictions(...)`, `get_chain_predictions(chain_id, partition=..., fold_id=...)` | Projection of prediction records with IDs and reporting scopes. |
-| `iter_prediction_records(...)` | Stored measurements. Use `measurements_only=False` to include linked unscored outputs. Display aliases are excluded. |
-| `get_prediction(prediction_id, load_arrays=True)` | One prediction with its ordered sample IDs and arrays, or `None` if absent. |
-| `list_projects()`, `get_project(name)` | Project labels of the runs. |
-| `get_pipeline_log(pipeline_id)`, `get_run_log_summary(run_id)` | Recorded events and their counts. `nirs4all.run` records no event, so the log of its pipelines is empty. |
-| `replay_chain(chain_id, X, trust_host_state=True)` | Predictions of the retained final model for new rows. |
+| `find_runs(dataset=None)` | The runs by date: `run_id`, `name`, `status`, `started_at`, `completed_at`, `datasets`, `models` and `metrics`. A run that failed has the status `failed` and its `error`, and no prediction. |
+| `predictions(*run_ids)` | The scored rows of these runs, or of all of them, to rank, filter and report together. See [Predictions](predictions_api.md). |
+| `query_predictions(run_id)` | The rows of one run as Core stores them. |
+| `score_summaries(run_id)` | The mean of the folds and the final scores of each variant. |
+| `experiment(run_id)` | The results, the scores and the saved model of one run. |
+| `session(run_id)` | A session that predicts with the model of one run, for the models of Methods. |
 
-In a text filter, `%` stands for any text: `query_predictions(model_class="%Ridge")`.
+The ranking uses validation scores. Scores of a test partition describe the chosen model and never
+choose it. Compare runs on one dataset and one metric.
 
-The ranking uses `cv_val_score`, the mean of the validation fold scores. Training
-selects on `selection_val_score`, which is the pooled out-of-fold score when
-there is one. The two can give a different order: use
-`score_column="selection_val_score"` for the order that training uses. A top result requires comparable
-validation evidence for the selected metric, dataset and cohort. Checkpoint
-and unranked outputs remain available for inspection where they were stored.
+## Use a stored model
 
-`load_arrays=False` gives metadata without array fields on the returned
-record. A `Predictions.from_workspace(path)` table is detached from the
-reader after construction. For typed classification rows, use
-`Predictions.classification_labels(row, "y_true")` and the corresponding
-`"y_pred"` access to recover the original text or integer labels. Probability
-columns keep the fitted vocabulary's order. A held-out truth-only label
-does not create another probability column. Portable Parquet exports retain
-the physical sample metadata and typed label evidence. See [Portable
-formats and public interfaces](public_interfaces.md).
+```python
+with open_workspace("trial") as workspace:
+    run_id = workspace.predictions().top(1)[0]["run_id"]
+    workspace.export_model(run_id, "best.n4a")
+
+prediction = nirs4all.predict("best.n4a", new_spectra)
+```
+
+Another language predicts with this file when the model comes from Methods. A model of scikit-learn
+or Torch needs Python: open only the files of people you trust, because loading it can run code.
+
+## Named recipes
+
+A recipe has a name in the workspace, with an optional category, tags and a description.
+
+```python
+with open_workspace("trial") as workspace:
+    workspace.save_recipe("snv-pls", [{"class": "n4m:preprocessing.scatter.snv"},
+                                      {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 8}}}],
+                          category="regression", tags=["nir"], description="The starting point of the lab")
+    workspace.save_recipe("best", from_run=run_id)           # the recipe of a stored run
+    names = [recipe["recipe_id"] for recipe in workspace.find_recipes(tags=["nir"])]
+    recipe = workspace.recipe("snv-pls")["pipeline"]         # nirs4all_core.run_pipeline(data, recipe)
+    workspace.remove_recipe("best")
+```
+
+`find_recipes` selects by `category`, by `tags` (one of them is enough) and by `text` in the name, the
+description or the tags. `save_recipe` refuses a name that has another recipe: give `replace=True`.
+
+## Merge, remove, copy
+
+```python
+with open_workspace("trial") as workspace:
+    receipt = workspace.merge("trial-of-a-colleague")        # {"copied": {...}, "left_out": [...]}
+    workspace.remove_run(run_id)
+    workspace.backup("trial-small")                          # a copy without the files of removed runs
+    workspace.export("trial.n4w")                            # one file for another computer
+```
+
+`merge` copies the runs, recipes and records that the workspace does not have. An entry with the same
+name and another content stays out, and `left_out` says why. A removed run leaves the lists at once.
+Its files stay for the readers that are still open, so only the copy is smaller.
+`import_workspace("trial.n4w", "restored")` opens the file again.
+
+## Other languages and the command line
+
+The commands have the same words: `nirs4all workspace-runs`, `workspace-best`,
+`workspace-predictions`, `workspace-recipes`, `workspace-export-model`, `workspace-merge`,
+`workspace-remove-run`, `workspace-backup` and others. See [the command line](cli.md). Every operation is also
+in `nirs4all_core.native_workspace(path, operation, **fields)`, and in the function of the same name in
+the other languages.
 
 ## Publish and load standalone predictions
 
@@ -97,76 +106,7 @@ locator alone does not supply replay inputs or verify a model.
 Use `nirs4all.load_workspace_predict_result(path, prediction_id)` for a
 specific standalone prediction or saved evaluation. The plural loader
 `nirs4all.load_workspace_predict_results(path, dataset_name=...)` reads
-point-bearing results at one revision. Use the store's descriptive reads
-for score-only rows.
-
-## Query with SQL, export and merge
-
-`Predictions(store=store).query(sql)` runs a read-only SQLite query on a copy
-of the metadata. The tables are `runs`, `pipelines`, `chains`, `predictions`,
-`artifacts`, `logs`, `projects`, `conformal_results`, `tuning_results`,
-`robustness_results` and `v_chain_summary`.
-
-```python
-from nirs4all.data import Predictions
-from nirs4all.workspace.store import WorkspaceStore
-
-with WorkspaceStore("trial") as store:
-    table = Predictions(store=store)
-    counts = table.query("SELECT dataset_name, COUNT(*) AS n FROM predictions GROUP BY dataset_name")
-    store.export_predictions_parquet("scores.parquet", dataset_name="wheat")
-    table.remove_dataset("wheat", dry_run=True)
-
-report = Predictions.merge_stores(["trial", "other"], "merged")
-```
-
-`export_run(run_id, path)` writes the history of a run as YAML, and
-`export_pipeline_config(pipeline_id, path)` its recipe as JSON.
-
-`merge_stores` copies complete runs with their scores and models. Two rows
-with the same dataset, recipe, model, fold and partition are in conflict.
-`on_conflict` keeps the better validation score (`"keep_best"`), the row of
-the target (`"keep_existing"`) or the incoming row (`"overwrite"`).
-
-## Retention and transport
-
-Choose fitted state retention at training time with `save_artifacts`.
-For a supported retained Python chain, `WorkspaceStore.export_chain(chain_id,
-"model.n4a")` copies the verified archive without executing it.
-`export_run_archive(run_id, "run.n4a")` copies the archive of a whole run. It
-needs the ID of a run: for a group, the error names the runs of the group.
-Opening the archive or project for trusted replay requires a compatible runtime
-and publisher trust. Core `backup` copies a verified project to a directory.
-Core `open_workspace(path).export(destination)` writes a whole-project
-`.n4w`; `nirs4all_core.import_workspace(archive, destination)` restores it to
-a fresh directory. See the [workspace introduction](../concepts/workspace_intro.md)
-for examples.
-
-### Removal
-
-`WorkspaceStore.delete_run(run_id)` removes a run, or a closed group with its
-runs, and returns the number of removed rows. `Predictions.remove_dataset(name)`
-removes the predictions of a dataset, `remove_bottom(fraction)` the worst ones
-and `WorkspaceStore.delete_prediction(prediction_id)` a single one. With
-`dry_run=True`, the two calls of `Predictions` report what they would
-remove and remove nothing. A calibration,
-robustness report or tuning result that names what you remove is no longer listed
-or loaded, but its record stays in the project and in its backups. The files stay in the project for
-readers that are still open, so the disk space is not freed. A Core `backup` copies only the
-files that the project still uses:
-
-```python
-from nirs4all_core import native_workspace
-
-native_workspace("trial", "backup", read_only=True, destination="trial-small")
-```
-
-The lower-level `nirs4all_core.native_workspace(path, "remove_run", ...)`
-operation accepts an exact Core `run_id`, `workspace_id` and
-`expected_revision`. It removes that run from the active catalog, reserves
-its ID, and retains immutable objects for earlier readers. It does not
-reclaim object-store disk space. SDK ranking and query operations leave the
-project unchanged.
+point-bearing results at one revision.
 
 ## See Also
 
