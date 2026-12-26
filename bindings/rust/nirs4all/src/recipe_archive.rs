@@ -130,9 +130,13 @@ fn winning_recipe(
             steps => Some(steps),
         };
         let last = steps.and_then(|steps| steps.as_array_mut()?.last_mut());
-        let last = last.filter(|step| step.get("model").is_some() && model.get("model").is_some());
+        // A trained recipe ends in its model, which can be an operator without the key `model`.
+        let is_model = |step: &Value| {
+            step.is_string() || ["model", "class"].iter().any(|key| step.get(key).is_some())
+        };
+        let last = last.filter(|step| is_model(step) && model.get("model").is_some());
         *last.ok_or(
-            "new_model replaces the last step of the recipe: write both as `{\"model\": ...}`",
+            "new_model replaces the model at the end of the recipe: write it as `{\"model\": ...}`",
         )? = model.clone();
         recipe.tuning = None;
     } else if recipe.tuning.is_some()

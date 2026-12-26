@@ -47,6 +47,10 @@
   the refusal names the operator and its library. Another major version of the library gives
   a warning. In Python: `export("model.n4a")` of a run, `NativePipeline.load(path, host=...)`,
   and `host=` in `predict_n4a_native`, `retrain_n4a_native` and `Workspace.session`.
+- In Python, a step that is an object of `n4m` with `predict` is a model, as in
+  `[KFold(3), PLSRegression(3)]`. `chart` takes a `RunResult`, and
+  the charts of a run show its test rows. A transfer also replaces a
+  last model that is written without the key `model`.
 - `retrain_n4a_native` of Python has `mode` and `new_model`. A transfer also takes the model
   of a recipe run, with the operators of a host: it keeps the transformers and the steps on
   the target of the winner. In Rust, `RetrainMode::Transfer` holds `new_model` as JSON, a

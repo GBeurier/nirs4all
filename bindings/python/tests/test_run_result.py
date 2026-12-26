@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import Predictions, RunResult, native_workspace, open_experiment, run_pipeline, run_pipelines
+from nirs4all_core import Predictions, RunResult, chart, native_workspace, open_experiment, run_pipeline, run_pipelines
 
 RIDGE = "n4m:models.regularized.ridge"
 
@@ -52,6 +52,19 @@ class RunResultTest(unittest.TestCase):
         dsl = [{"model": {"class": RIDGE, "params": {"alpha": {"_or_": [100.0, 0.1]}}}}]
         recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"root_seed": 5, "pipeline": dsl}}
         cls.result = RunResult(run_pipeline(data(), recipe, run_id="run:names"))
+
+    def test_a_chart_of_the_result_shows_its_test_rows(self):
+        """The points of each partition come from one model, that of a fold."""
+        (panel,) = chart("observed_predicted", result=self.result)["panels"]
+        points = {series["color"]["category"]: sorted(series["y"]) for series in panel["series"]}
+
+        def models(partition, category):
+            rows = self.result.filter_predictions(partition=partition)
+            return {(row["variant_id"], row["fold_id"]) for row in rows if sorted(row["y_pred"].ravel().tolist()) == points[category]}
+
+        self.assertEqual(len(points["test"]), 4)
+        self.assertEqual(len(models("test", "test")), 1)
+        self.assertEqual(models("test", "test"), models("val", "validation"))
 
     def test_the_best_model_and_its_scores(self):
         result = self.result

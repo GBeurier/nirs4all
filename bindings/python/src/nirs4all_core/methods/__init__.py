@@ -1,5 +1,6 @@
 """Methods bindings and host controllers, loaded on first use."""
 from types import ModuleType
+from typing import Any
 
 from .._upstreams import require_upstream
 
@@ -43,7 +44,7 @@ def module() -> ModuleType:
     return require_upstream("methods")
 
 
-def __getattr__(name: str) -> object:
+def __getattr__(name: str) -> Any:
     if name in __all__:
         from importlib import import_module
 

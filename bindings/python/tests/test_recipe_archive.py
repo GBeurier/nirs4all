@@ -186,6 +186,19 @@ def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model)
     assert not np.allclose(answer["replay"]["outputs"][0]["prediction"]["values"], block["values"])
 
 
+def test_a_transfer_replaces_a_model_written_without_its_key(tmp_path):
+    """`[StandardScaler(), Ridge()]` ends in its model too."""
+    from hashlib import sha256
+    from pathlib import Path
+
+    archive = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost()).export(tmp_path / "bare.n4a").read_bytes()
+    made = retrain_n4a_native(
+        archive, record=json.dumps(RECORD).encode(), run_id="run:bare", container_id="bare", mode="transfer", new_model={"model": Ridge(alpha=9.0)},
+        methods_library_path=LIBRARY, methods_library_sha256=sha256(Path(LIBRARY).read_bytes()).hexdigest(), host=SklearnHost(),
+    )
+    assert b'"alpha":9.0' in made["archive_bytes"] or b'"alpha": 9.0' in made["archive_bytes"]
+
+
 def test_a_transfer_names_what_it_cannot_keep(tmp_path):
     from hashlib import sha256
     from pathlib import Path
@@ -197,7 +210,7 @@ def test_a_transfer_names_what_it_cannot_keep(tmp_path):
     for index, (steps, new_model, text) in enumerate([
         ([StandardScaler(), search], None, "this recipe searches them"),
         (stack, None, "several that learn from each other"),
-        ([StandardScaler(), {"model": Ridge()}], StandardScaler(), "new_model replaces the last step"),
+        ([StandardScaler(), {"model": Ridge()}], StandardScaler(), "new_model replaces the model at the end"),
     ]):
         archive = run_pipeline(RECORD, steps, host=SklearnHost()).export(tmp_path / f"{index}.n4a").read_bytes()
         with pytest.raises(ValueError, match=text):
