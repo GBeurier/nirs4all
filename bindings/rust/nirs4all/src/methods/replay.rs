@@ -6,21 +6,22 @@
 //! execution.  It deliberately has no Python, callback or host-artifact path.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::methods::{
     methods_native_controller_ids, register_methods, register_methods_for_graph,
-    validate_methods_bundle_controls, MethodsDatasetOperands, MethodsNativeRegressionController,
-    MethodsOperandBindings, MethodsRuntime, JOINED_SOURCES, METHODS_BROWSER_CONTROLLER,
-    METHODS_FEATURE_JOIN_CONTROLLER, METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS,
-    N4M_TARGET_CONTROLLER,
+    validate_methods_bundle_controls, FeatureStore, MethodsDatasetOperands,
+    MethodsNativeRegressionController, MethodsOperandBindings, MethodsRuntime, JOINED_SOURCES,
+    METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER,
+    METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
 };
 use dag_ml_core::data::{
     data_binding_requirement_key, ExternalDataPlanEnvelope, InMemoryDataProvider,
 };
 use dag_ml_core::replay::{
-    execute_loaded_portable_refit_replay_v3, execute_loaded_predictor_replay,
-    LoadedPortableRefitReplayInputV3, LoadedPredictorReplayInput, PortableRefitReplayOutcomeV3,
-    TrainingReplayOutcome, TrainingReplayRequest,
+    execute_loaded_portable_refit_replay_v3, LoadedPortableRefitReplayInputV3, OpenPredictor,
+    PortableRefitReplayOutcomeV3, PredictorAnswer, PredictorBatch, TrainingReplayOutcome,
+    TrainingReplayRequest,
 };
 use dag_ml_core::runtime::{
     DataMaterializationRequest, DataViewRequest, NumericMatrix, NumericView, NumericViewData,
@@ -70,6 +71,146 @@ pub struct MethodsPortableRefitReplayInputV3<'a> {
     pub diagnostics: BTreeMap<String, serde_json::Value>,
 }
 
+/// A Package V2 predictor of Methods that is opened once and answers for any number of
+/// batches. It owns its controllers and the states that they hold.
+pub(crate) struct MethodsPredictor {
+    opened: OpenPredictor<Arc<LoadedPredictor<HandleRef>>, Arc<RuntimeControllerRegistry>>,
+    store: FeatureStore,
+    /// What the host says of the states that it loads.
+    warnings: Vec<String>,
+}
+
+/// The current rows of a prediction, under the data requirements of a package.
+pub(crate) struct MethodsCohort {
+    pub request: TrainingReplayRequest,
+    pub envelopes: BTreeMap<String, ExternalDataPlanEnvelope>,
+    pub inputs: BTreeMap<String, Arc<NumericView>>,
+}
+
+impl MethodsPredictor {
+    pub(crate) fn open(
+        package: PortablePredictorPackage,
+        runtime: MethodsRuntime,
+        run_id: &RunId,
+    ) -> Result<Self> {
+        let predictor = LoadedPredictor::new(package, BTreeMap::new())?;
+        let package = predictor.package();
+        validate_methods_bundle_controls(&package.execution_bundle)?;
+        let states = &package.execution_bundle.refit_artifacts;
+        let warnings = crate::methods::host::admit_host_states(states)?;
+        let mut native_controllers = methods_native_controller_ids();
+        // The join copies the columns of its branches, and the fusion adds two
+        // predictions; they have no fitted state. The model holds the states of the
+        // steps on its target.
+        native_controllers.push(ControllerId::new(N4M_TARGET_CONTROLLER)?);
+        native_controllers.push(ControllerId::new(METHODS_FEATURE_JOIN_CONTROLLER)?);
+        for id in N4M_TAG_CONTROLLERS {
+            native_controllers.push(ControllerId::new(id)?);
+        }
+        native_controllers.push(ControllerId::new(METHODS_RESIDUAL_FUSION_CONTROLLER)?);
+        native_controllers.push(ControllerId::new(METHODS_BROWSER_CONTROLLER)?);
+        if package
+            .effective_plan
+            .node_plans
+            .values()
+            .any(|node| !native_controllers.contains(&node.controller_id))
+        {
+            return Err(DagMlError::RuntimeValidation(
+                "callback-free Methods package replay requires every executable node to use a registered native Methods controller"
+                    .to_string(),
+            ));
+        }
+        let mut controllers = RuntimeControllerRegistry::new();
+        controllers.register(Box::new(MethodsNativeRegressionController::browser_replay(
+            runtime.clone(),
+        )))?;
+        let mut operands = MethodsOperandBindings::new();
+        if let Some(sources) = package.template.campaign.metadata.get(JOINED_SOURCES) {
+            let data = Arc::new(MethodsDatasetOperands {
+                sources: serde_json::from_value(sources.clone())?,
+                ..MethodsDatasetOperands::default()
+            });
+            let requirements = &package.execution_bundle.data_requirements;
+            operands.extend(requirements.iter().map(|r| (r.key(), data.clone())));
+        }
+        let store = register_methods_for_graph(
+            &mut controllers,
+            runtime,
+            operands,
+            Some(&package.effective_plan.graph_plan.graph),
+        )?;
+        let opened = OpenPredictor::open(
+            Arc::new(predictor),
+            Arc::new(controllers),
+            Phase::Predict,
+            run_id,
+        )?;
+        Ok(Self {
+            opened,
+            store,
+            warnings: warnings.into_iter().collect(),
+        })
+    }
+
+    pub(crate) fn package(&self) -> &PortablePredictorPackage {
+        self.opened.package()
+    }
+
+    pub(crate) fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    pub(crate) fn predict(
+        &mut self,
+        cohort: MethodsCohort,
+        run_id: RunId,
+    ) -> Result<PredictorAnswer> {
+        self.on_rows(cohort, run_id, |opened, batch| opened.predict(batch))
+    }
+
+    /// The answer as a signed record, for a caller that keeps it.
+    pub(crate) fn replay(
+        &mut self,
+        cohort: MethodsCohort,
+        run_id: RunId,
+        outcome_id: String,
+        mut warnings: Vec<String>,
+        diagnostics: BTreeMap<String, serde_json::Value>,
+    ) -> Result<TrainingReplayOutcome> {
+        warnings.extend(self.warnings.iter().cloned());
+        self.on_rows(cohort, run_id, |opened, batch| {
+            opened.replay(batch, outcome_id, warnings, diagnostics)
+        })
+    }
+
+    fn on_rows<T>(
+        &mut self,
+        cohort: MethodsCohort,
+        run_id: RunId,
+        answer: impl FnOnce(
+            &mut OpenPredictor<Arc<LoadedPredictor<HandleRef>>, Arc<RuntimeControllerRegistry>>,
+            &PredictorBatch<'_>,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        // The bindings of one recipe share one source, thus the same relations.
+        let mut rows = Vec::new();
+        for envelope in cohort.envelopes.values() {
+            let test = envelope.predict_cohort.as_ref();
+            let relations = test.map(|test| &test.relations);
+            rows.extend(relations.or(envelope.coordinator_relations.as_ref()));
+        }
+        self.store.bind_rows(&rows)?;
+        let provider = MethodsPortableReplayProvider::new(cohort.envelopes.clone(), cohort.inputs)?;
+        let batch = PredictorBatch {
+            request: &cohort.request,
+            run_id,
+            data_provider: &provider,
+            data_envelopes: &cohort.envelopes,
+        };
+        answer(&mut self.opened, &batch)
+    }
+}
+
 /// Execute one Methods-only PREDICT replay without a host callback.
 ///
 /// The native controller and every hydrated N4MM handle are invocation-local;
@@ -77,84 +218,31 @@ pub struct MethodsPortableRefitReplayInputV3<'a> {
 pub fn execute_loaded_methods_predictor_replay(
     input: MethodsPortablePredictorReplayInput<'_>,
 ) -> Result<TrainingReplayOutcome> {
-    input.package.validate()?;
-    validate_methods_bundle_controls(&input.package.execution_bundle)?;
     input.request.validate()?;
     if input.request.phase != Phase::Predict {
         return Err(DagMlError::RuntimeValidation(
             "callback-free Methods package replay supports PREDICT only".to_string(),
         ));
     }
-    let mut warnings = input.warnings;
-    let states = &input.package.execution_bundle.refit_artifacts;
-    warnings.extend(crate::methods::host::admit_host_states(states)?);
-    let mut native_controllers = methods_native_controller_ids();
-    // The join copies the columns of its branches, and the fusion adds two
-    // predictions; they have no fitted state. The model holds the states of the
-    // steps on its target.
-    native_controllers.push(ControllerId::new(N4M_TARGET_CONTROLLER)?);
-    native_controllers.push(ControllerId::new(METHODS_FEATURE_JOIN_CONTROLLER)?);
-    for id in N4M_TAG_CONTROLLERS {
-        native_controllers.push(ControllerId::new(id)?);
-    }
-    native_controllers.push(ControllerId::new(METHODS_RESIDUAL_FUSION_CONTROLLER)?);
-    native_controllers.push(ControllerId::new(METHODS_BROWSER_CONTROLLER)?);
-    if input
-        .package
-        .effective_plan
-        .node_plans
-        .values()
-        .any(|node| !native_controllers.contains(&node.controller_id))
-    {
-        return Err(DagMlError::RuntimeValidation(
-            "callback-free Methods package replay requires every executable node to use a registered native Methods controller"
-                .to_string(),
-        ));
-    }
-    let provider = MethodsPortableReplayProvider::new(
-        input.data_envelopes.clone(),
-        input.methods_inputs.clone(),
+    let mut predictor =
+        MethodsPredictor::open(input.package.clone(), input.runtime, &input.run_id)?;
+    let inputs = input.methods_inputs.iter();
+    let cohort = MethodsCohort {
+        request: input.request.clone(),
+        envelopes: input.data_envelopes.clone(),
+        inputs: inputs
+            .map(|(key, rows)| (key.clone(), Arc::new(rows.clone())))
+            .collect(),
+    };
+    let outcome = predictor.replay(
+        cohort,
+        input.run_id,
+        input.outcome_id,
+        input.warnings,
+        input.diagnostics,
     )?;
-    let mut controllers = RuntimeControllerRegistry::new();
-    controllers.register(Box::new(MethodsNativeRegressionController::browser_replay(
-        input.runtime.clone(),
-    )))?;
-    let metadata = &input.package.template.campaign.metadata;
-    let mut operands = MethodsOperandBindings::new();
-    if let Some(sources) = metadata.get(JOINED_SOURCES) {
-        let data = std::sync::Arc::new(MethodsDatasetOperands {
-            sources: serde_json::from_value(sources.clone())?,
-            ..MethodsDatasetOperands::default()
-        });
-        let keys = input.data_envelopes.keys();
-        operands.extend(keys.map(|key| (key.clone(), data.clone())));
-    }
-    let store = register_methods_for_graph(
-        &mut controllers,
-        input.runtime,
-        operands,
-        Some(&input.package.effective_plan.graph_plan.graph),
-    )?;
-    // The bindings of one recipe share one source, thus the same relations.
-    let mut rows = Vec::new();
-    for envelope in input.data_envelopes.values() {
-        let test = envelope.predict_cohort.as_ref();
-        let relations = test.map(|test| &test.relations);
-        rows.extend(relations.or(envelope.coordinator_relations.as_ref()));
-    }
-    store.bind_rows(&rows)?;
-    let predictor = LoadedPredictor::new(input.package.clone(), BTreeMap::new())?;
-    execute_loaded_predictor_replay(LoadedPredictorReplayInput {
-        predictor: &predictor,
-        request: input.request,
-        outcome_id: input.outcome_id,
-        run_id: input.run_id,
-        controllers: &controllers,
-        data_provider: &provider,
-        data_envelopes: input.data_envelopes,
-        warnings,
-        diagnostics: input.diagnostics,
-    })
+    predictor.opened.close()?;
+    Ok(outcome)
 }
 
 /// Execute one Methods-only Package V3 full-refit PREDICT replay.
@@ -176,9 +264,12 @@ pub fn execute_loaded_methods_portable_refit_replay_v3(
             "callback-free Methods Package V3 replay supports PREDICT only".to_string(),
         ));
     }
+    let inputs = input.methods_inputs.iter();
     let provider = MethodsPortableReplayProvider::new(
         input.data_envelopes.clone(),
-        input.methods_inputs.clone(),
+        inputs
+            .map(|(key, rows)| (key.clone(), Arc::new(rows.clone())))
+            .collect(),
     )?;
     let mut controllers = input.supplemental_controllers;
     register_methods(&mut controllers, input.runtime)?;
@@ -205,14 +296,14 @@ pub fn execute_loaded_methods_portable_refit_replay_v3(
 
 pub(crate) struct MethodsPortableReplayProvider {
     inner: InMemoryDataProvider,
-    inputs: BTreeMap<String, NumericView>,
+    inputs: BTreeMap<String, Arc<NumericView>>,
     cohort_sample_ids: BTreeMap<String, Vec<SampleId>>,
 }
 
 impl MethodsPortableReplayProvider {
     pub(crate) fn new(
         envelopes: BTreeMap<String, ExternalDataPlanEnvelope>,
-        inputs: BTreeMap<String, NumericView>,
+        inputs: BTreeMap<String, Arc<NumericView>>,
     ) -> Result<Self> {
         let mut inner = InMemoryDataProvider::new(ControllerId::new(
             "controller:dagml.methods.portable-replay-provider",
@@ -239,8 +330,13 @@ impl MethodsPortableReplayProvider {
                 cohort_sample_ids.insert(key, ids);
             }
         }
+        let mut checked: Option<&Arc<NumericView>> = None;
         for (key, dataset) in &inputs {
-            dataset.validate(&format!("native Methods replay input `{key}`"), false)?;
+            // The nodes that read one source share its matrix.
+            if checked.is_none_or(|seen| !Arc::ptr_eq(seen, dataset)) {
+                dataset.validate(&format!("native Methods replay input `{key}`"), false)?;
+                checked = Some(dataset);
+            }
         }
         Ok(Self {
             inner,
@@ -249,42 +345,29 @@ impl MethodsPortableReplayProvider {
         })
     }
 
-    fn dataset_for_view(dataset: &NumericView, sample_ids: &[SampleId]) -> Result<NumericView> {
+    /// The position in `dataset` of each requested sample, or none for its rows in their order.
+    fn positions(dataset: &NumericView, sample_ids: &[SampleId]) -> Result<Option<Vec<usize>>> {
+        if dataset.sample_ids == sample_ids {
+            return Ok(None);
+        }
         let index_by_id = dataset
             .sample_ids
             .iter()
             .enumerate()
             .map(|(index, sample_id)| (sample_id, index))
             .collect::<BTreeMap<_, _>>();
-        let indices = sample_ids
+        sample_ids
             .iter()
             .map(|sample_id| index_by_id.get(sample_id).copied().ok_or_else(|| {
                 DagMlError::RuntimeValidation(format!(
                     "native Methods replay view requests sample `{sample_id}` absent from its attested input"
                 ))
             }))
-            .collect::<Result<Vec<_>>>()?;
-        let select = |matrix: &NumericMatrix| NumericMatrix {
-            values: indices
-                .iter()
-                .flat_map(|index| {
-                    let start = index * matrix.cols;
-                    matrix.values[start..start + matrix.cols].iter().copied()
-                })
-                .collect(),
-            rows: indices.len(),
-            cols: matrix.cols,
-        };
-        Ok(NumericView {
-            y_validity_masks: None,
-            sample_ids: sample_ids.to_vec(),
-            x: select(&dataset.x),
-            y: None,
-            target_names: dataset.target_names.clone(),
-        })
+            .collect::<Result<Vec<_>>>()
+            .map(Some)
     }
 
-    fn data_for(&self, request: &NumericViewRequest) -> Result<NumericViewData> {
+    fn rows_for(&self, request: &NumericViewRequest) -> Result<(&NumericView, Option<Vec<usize>>)> {
         request.validate()?;
         if request.phase != Phase::Predict {
             return Err(DagMlError::RuntimeValidation(
@@ -304,10 +387,7 @@ impl MethodsPortableReplayProvider {
                 ))
             })?,
         };
-        Ok(NumericViewData {
-            fit: Self::dataset_for_view(dataset, ids)?,
-            prediction: None,
-        })
+        Ok((dataset, Self::positions(dataset, ids)?))
     }
 }
 
@@ -333,11 +413,40 @@ impl RuntimeDataProvider for MethodsPortableReplayProvider {
     }
 
     fn preflight_numeric_view(&self, request: &NumericViewRequest) -> Result<()> {
-        self.data_for(request).map(|_| ())
+        self.rows_for(request).map(|_| ())
     }
 
     fn numeric_view(&self, request: &NumericViewRequest) -> Result<NumericViewData> {
-        self.data_for(request)
+        let (dataset, positions) = self.rows_for(request)?;
+        let (sample_ids, x) = match positions {
+            None => (dataset.sample_ids.clone(), dataset.x.clone()),
+            Some(positions) => {
+                let cols = dataset.x.cols;
+                let rows = positions.iter();
+                let values = rows.clone().flat_map(|row| {
+                    dataset.x.values[row * cols..(row + 1) * cols]
+                        .iter()
+                        .copied()
+                });
+                let x = NumericMatrix {
+                    values: values.collect(),
+                    rows: positions.len(),
+                    cols,
+                };
+                let sample_ids = rows.map(|row| dataset.sample_ids[*row].clone());
+                (sample_ids.collect(), x)
+            }
+        };
+        Ok(NumericViewData {
+            fit: NumericView {
+                y_validity_masks: None,
+                sample_ids,
+                x,
+                y: None,
+                target_names: dataset.target_names.clone(),
+            },
+            prediction: None,
+        })
     }
 }
 
@@ -402,7 +511,7 @@ mod cohort_identity_tests {
         };
         let provider = MethodsPortableReplayProvider::new(
             BTreeMap::from([(key.clone(), envelope)]),
-            BTreeMap::from([(key, dataset)]),
+            BTreeMap::from([(key, Arc::new(dataset))]),
         )
         .unwrap();
         let request = NumericViewRequest {
@@ -432,8 +541,8 @@ mod cohort_identity_tests {
     #[test]
     fn predict_fallback_refuses_foreign_replacement_of_required_cohort_id() {
         let (mut provider, request) = fixture();
-        provider.inputs.get_mut("model:base.x").unwrap().sample_ids[2] =
-            SampleId::new("predict.foreign").unwrap();
+        let rows = provider.inputs.get_mut("model:base.x").unwrap();
+        Arc::get_mut(rows).unwrap().sample_ids[2] = SampleId::new("predict.foreign").unwrap();
         let error = provider
             .preflight_numeric_view(&request)
             .unwrap_err()
@@ -450,7 +559,7 @@ mod cohort_identity_tests {
             ["sample:two", "sample:one"].map(|id| SampleId::new(id).unwrap())
         );
         assert_eq!(expected.x.values, vec![8.0, 3.0]);
-        let dataset = provider.inputs.get_mut("model:base.x").unwrap();
+        let dataset = Arc::get_mut(provider.inputs.get_mut("model:base.x").unwrap()).unwrap();
         dataset.sample_ids.reverse();
         dataset.x.values.reverse();
         assert_eq!(provider.numeric_view(&request).unwrap().fit, expected);

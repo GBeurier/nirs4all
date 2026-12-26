@@ -193,6 +193,12 @@ impl SharedState {
         self.row_branch(task).is_some()
     }
 
+    /// The labels of the current rows.
+    pub(super) fn row_labels(&self) -> Result<Arc<RowLabels>> {
+        let labels = self.row_labels.read();
+        Ok(labels.map_err(|_| lock_poisoned("row branch"))?.clone())
+    }
+
     fn row_branch(&self, task: &NodeTask) -> Option<&RowBranch> {
         self.row_branches.as_ref()?.get(&task.node_plan.node_id)
     }
@@ -217,12 +223,12 @@ impl SharedState {
             let reason = "cannot follow a training augmentation";
             return Err(branch.key.invalid(reason.into()));
         }
+        let labels = self.row_labels()?;
         let takes = |id: &SampleId| match (&branch.key, &features.rows) {
             (RowKey::Kept(kept), RowUse::Marked(marks)) => Ok(marks[id] == *kept),
             (RowKey::Kept(_), _) => Err(invalid("needs the marks of its filter".into())),
             (RowKey::Value { column, value }, _) => {
-                let labels = self.row_labels.get().and_then(|labels| labels.get(column));
-                let label = labels.and_then(|labels| labels.get(id));
+                let label = labels.get(column).and_then(|labels| labels.get(id));
                 let lost = || invalid_by(column, format!("has no relation for the row `{id}`"));
                 Ok(label.ok_or_else(lost)?.as_ref() == Some(value))
             }
@@ -320,7 +326,7 @@ impl SharedState {
 
 impl FeatureStore {
     /// Give the branches by metadata the relations of every row of the run,
-    /// before the first fit or prediction.
+    /// before the first fit or before each prediction.
     pub(crate) fn bind_rows(&self, relations: &[&SampleRelationSet]) -> Result<()> {
         if let Some(branches) = &self.0.row_branches {
             let mut labels = row_labels(branches, relations)?;
@@ -334,8 +340,8 @@ impl FeatureStore {
                 });
                 labels.insert(column.clone(), rows.collect());
             }
-            let bound = self.0.row_labels.set(labels);
-            bound.map_err(|_| lock_poisoned("row branch"))?;
+            let bound = self.0.row_labels.write();
+            *bound.map_err(|_| lock_poisoned("row branch"))? = Arc::new(labels);
         }
         Ok(())
     }

@@ -2998,20 +2998,36 @@ impl ResultsReader {
     }
 }
 
+/// Predict new rows with a stored pipeline. Its `x` is a list of rows, or `{"matrix": number}`
+/// for one of `matrices`, as rows of float64.
 #[pyfunction]
-#[pyo3(signature = (request, library, run_id, hosts=Vec::new()))]
+#[pyo3(signature = (request, library, run_id, hosts=Vec::new(), matrices=Vec::new()))]
 fn predict_pipeline_json(
     py: Python<'_>,
     request: &str,
     library: &str,
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
+    matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
 ) -> PyResult<String> {
-    let record = parse_strict_json(request, "pipeline prediction")?;
+    let invalid = pyo3::exceptions::PyValueError::new_err::<&str>;
+    let record: serde_json::Value = parse_strict_json(request, "pipeline prediction")?;
+    let mut given = None;
+    if let Some(number) = record["x"]["matrix"].as_u64() {
+        let matrix = matrices.get(number as usize);
+        let matrix = matrix.ok_or_else(|| invalid("the request names an absent matrix"))?;
+        let [rows, cols] = *matrix.shape() else {
+            return Err(invalid("a matrix has rows and columns"));
+        };
+        let values = matrix.to_vec(py)?;
+        given = Some(dag_ml_core::NumericMatrix { values, rows, cols });
+    }
     let output = crate::host::run_with(py, hosts, || {
-        let answer =
-            nirs4all::pipeline_workflow::predict_pipeline(&record, library.as_ref(), run_id);
-        Ok(answer?)
+        use nirs4all::pipeline_workflow::{predict_pipeline, predict_pipeline_matrix};
+        Ok(match given {
+            Some(x) => predict_pipeline_matrix(&record, x, library.as_ref(), run_id)?,
+            None => predict_pipeline(&record, library.as_ref(), run_id)?,
+        })
     })?;
     serialize_json(&output)
 }

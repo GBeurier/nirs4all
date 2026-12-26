@@ -240,9 +240,12 @@ mod facet_methods {
                 )))
             }
             (_, _, Some(package), FacetPredictRequest::InitialRefit { output_ids }) => {
+                let datasets = cohort.datasets.into_iter();
                 let provider = crate::methods::MethodsPortableReplayProvider::new(
                     envelopes.clone(),
-                    cohort.datasets,
+                    datasets
+                        .map(|(key, rows)| (key, std::sync::Arc::new(rows)))
+                        .collect(),
                 )?;
                 let mut controllers = RuntimeControllerRegistry::new();
                 let plan = &package.effective_plan;

@@ -2,6 +2,18 @@
 
 ## [0.11.0] - Unreleased
 
+- A stored model is checked and opened once, and then predicts any number of batches.
+  `predict_pipeline`, `explain_pipeline`, the robustness modes and the calibration of a
+  model use this one path, so an explanation no longer opens the model for each batch. The
+  numbers are the same. The answer of `predict_pipeline` and `pipeline-predict` holds
+  `phase`, `run_id`, `source_training_outcome`, `outputs`, `lineage`, `warnings` and, when
+  the model has them, the intervals, probabilities and class names. It is no longer a signed
+  record, so it has no identities, counts and fingerprint of its rows, and
+  `calibrate_workflow_replay_json` refuses it. `conformal_pipeline`,
+  or `calibrate_pipeline` in Python, calibrates a pipeline. The prediction of a saved
+  experiment is still signed.
+- `NativePipeline.predict` gives a NumPy matrix to Core as it is, without JSON text. In Rust,
+  `predict_pipeline_matrix` takes a matrix that is already in memory.
 - `explain_pipeline`, the command `pipeline-explain` and `NativePipeline.explain` in Python,
   Octave and Node.js give the SHAP values of the predictions of any model, native or of a host
   language, or of a `.n4a` file. Methods computes them. A pipeline whose steps are all affine
