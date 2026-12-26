@@ -79,6 +79,8 @@ def run_on_core(
     if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
     search = None
+    if any(isinstance(data, DataProvider) and data._generate_view is not None for data in datasets):
+        raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold: remove `generate_view`.")
     datasets = [data.materialize() if isinstance(data, DataProvider) else data for data in datasets]
     pipelines = [read_recipe(pipeline) for pipeline in pipelines]
     if tuning is not None:
@@ -365,8 +367,6 @@ def _words(datasets: Sequence[Any]) -> str:
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
 
-    if getattr(data, "_generated_view_store", None) is not None:
-        raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold.")
     for name, source in data.sources.items():
         if isinstance(source, RaggedSeriesSource):
             raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths. "
