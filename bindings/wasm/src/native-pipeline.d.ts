@@ -1,5 +1,5 @@
-import type { BrowserOperands, BrowserStackRecipe, PipelineFold } from './browser-native-pipeline.js';
-export type { PipelineFold };
+import type { BrowserOperands, BrowserStackRecipe, PipelineAggregate, PipelineFold } from './browser-native-pipeline.js';
+export type { PipelineAggregate, PipelineFold };
 
 export interface NativePipelineStep { method_id: string; role: 'transformer' | 'selector' | 'regressor' | 'classifier'; params?: Record<string, unknown>; }
 export interface NativePipelineRecipe { steps: NativePipelineStep[]; candidates: Record<string, unknown>[]; }
@@ -31,9 +31,11 @@ export class NativePipeline {
   toNativeJSON(): string;
   /** `metadata` gives the text columns that a branch by metadata reads. */
   predict(X: ArrayLike<number>[], options?: NativePipelineOptions & {sampleIds?: string[]; metadata?: Record<string, string[]>}): Promise<unknown>;
+  /** A dataset holds the rows with their sources, names and metadata. A model that reads several sources needs it. */
+  predict(dataset: object, options?: NativePipelineOptions): Promise<unknown>;
   export(path: string): Promise<string>;
   retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;
 }
 /** `searchCheckpoint` names a file that keeps the finished trials of `tuning`. A run that finds this file continues its search. */
-export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | DslTrainingRecipe | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands; folds?: PipelineFold[]; searchCheckpoint?: string }): Promise<NativePipeline>;
+export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | DslTrainingRecipe | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands; folds?: PipelineFold[]; searchCheckpoint?: string; aggregate?: PipelineAggregate }): Promise<NativePipeline>;

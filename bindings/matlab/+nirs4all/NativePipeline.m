@@ -16,12 +16,16 @@ classdef NativePipeline
     end
     methods (Static)
         function self = fit(recipe, dataset, varargin)
+            %FIT Train a recipe. Without 'sourceId', a recipe in the DAG-ML DSL reads every
+            %   source of the dataset. The other recipes read one source, and need its name
+            %   when the dataset has several. The struct 'aggregate' (column, method,
+            %   exclude_outliers) adds scores by sample to a recipe in the DAG-ML DSL.
             p = inputParser;
             addParameter(p, 'operands', []);
             addParameter(p, 'predictionNames', {});
-            addParameter(p, 'folds', []);
             addParameter(p, 'searchCheckpoint', '');
-            addParameter(p, 'sourceId', 'spectra'); addParameter(p, 'cli', '');
+            addParameter(p, 'folds', []); addParameter(p, 'aggregate', []);
+            addParameter(p, 'sourceId', ''); addParameter(p, 'cli', '');
             addParameter(p, 'methodsLibrary', getenv('N4M_LIBRARY_PATH'));
             parse(p, varargin{:}); options = p.Results;
             if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIB_PATH'); end
@@ -46,6 +50,9 @@ classdef NativePipeline
             if ~isempty(options.searchCheckpoint)
                 record = [record ',"search_checkpoint":' jsonencode(options.searchCheckpoint)];
             end
+            if ~isempty(options.aggregate)
+                record = [record ',"aggregate":' jsonencode(options.aggregate)];
+            end
             record = [record '}'];
             [~, id] = fileparts(tempname());
             flags = struct('source_id', options.sourceId, 'methods_library', options.methodsLibrary, 'run_id', ['run:matlab:pipeline:' id]);
@@ -69,13 +76,23 @@ classdef NativePipeline
         function [result, nativeJson] = predict(self, X, varargin)
             %PREDICT Predict new rows. The option 'metadata' gives the columns that a
             %   branch by metadata reads: a struct with one cell array of text for each column.
+            %   The option 'dataset' gives the rows with their sources, names and metadata,
+            %   with [] for X. A model that reads several sources needs it.
             p = inputParser; addParameter(p, 'sampleIds', {}); addParameter(p, 'metadata', []);
+            addParameter(p, 'dataset', []);
             addParameter(p, 'methodsLibrary', self.methodsLibrary);
             parse(p, varargin{:}); options = p.Results;
             if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIBRARY_PATH'); end
             if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIB_PATH'); end
-            if isempty(options.sampleIds), options.sampleIds = arrayfun(@(i) sprintf('predict:%d', i), 0:size(X,1)-1, 'UniformOutput', false); end
-            record = ['{"model":' self.nativeJson ',"x":' nirs4all.featuresJSON(X) ',"sample_ids":' nirs4all.sampleIdsJSON(options.sampleIds)];
+            if ~isempty(options.dataset)
+                if ~isempty(X) || ~isempty(options.sampleIds) || ~isempty(options.metadata)
+                    error('nirs4all:Pipeline', 'dataset holds the rows, the sample names and the metadata');
+                end
+                record = ['{"model":' self.nativeJson ',"dataset":' nirs4all.datasetJSON(options.dataset)];
+            else
+                if isempty(options.sampleIds), options.sampleIds = arrayfun(@(i) sprintf('predict:%d', i), 0:size(X,1)-1, 'UniformOutput', false); end
+                record = ['{"model":' self.nativeJson ',"x":' nirs4all.featuresJSON(X) ',"sample_ids":' nirs4all.sampleIdsJSON(options.sampleIds)];
+            end
             if ~isempty(options.metadata)
                 record = [record ',"metadata":' nirs4all.nativeObjectJSON(options.metadata)];
             end

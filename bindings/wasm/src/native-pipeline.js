@@ -9,8 +9,18 @@ export class NativePipeline {
   // Preserve exact uint64 fingerprints/seed declarations by transporting native
   // JSON bytes. Parsed presentation views are never reserialized as a package.
   toNativeJSON() { return this.#nativeJson; }
+  /** `X` holds the rows of one source. A dataset record holds the rows with their sources,
+   * names and metadata; a model that reads several sources needs it. */
   async predict(X, options = {}) {
     const merged = { ...this.#options, ...options };
+    if (!Array.isArray(X)) {
+      if (options.sampleIds !== undefined || options.metadata !== undefined)
+        throw new TypeError('A dataset holds the sample names and the metadata');
+      const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
+      const rows = io.dataset(typeof X?.toJSON === 'function' ? X.toJSON() : X).toJSON();
+      const record = `{"model":${this.#nativeJson},"dataset":${exactJson(rows)}}`;
+      return JSON.parse(await invoke('pipeline-predict', record, merged, { methods_library: library(merged), run_id: `run:predict:${crypto.randomUUID()}` }));
+    }
     const ids = options.sampleIds ?? X.map((_, i) => `predict:${i}`);
     const metadata = options.metadata === undefined ? '' : `,"metadata":${JSON.stringify(options.metadata)}`;
     const record = `{"model":${this.#nativeJson},"x":${exactJson(X)},"sample_ids":${JSON.stringify(ids)}${metadata}}`;
@@ -33,6 +43,8 @@ export class NativePipeline {
     return new NativePipeline(await invoke('pipeline-load', nativeJson, options), options);
   }
 }
+/** Without `sourceId`, a recipe in the DAG-ML DSL reads every source of the dataset. The other
+ * recipes read one source, and need its name when the dataset has several. */
 export async function runPipeline(value, recipe, options = {}) {
   const isStack = recipe != null && Object.hasOwn(recipe, 'stack');
   if (isStack && (recipe.stack == null || Object.keys(recipe).length !== 1)) {
@@ -44,10 +56,11 @@ export async function runPipeline(value, recipe, options = {}) {
   if (options.operands !== undefined) request.operands = options.operands;
   if (options.folds !== undefined) request.folds = options.folds;
   if (options.searchCheckpoint !== undefined) request.search_checkpoint = options.searchCheckpoint;
+  if (options.aggregate !== undefined) request.aggregate = options.aggregate;
   // A rounded integer would train another recipe; dataset cells are real numbers.
   const payload = exactJson(request, true).slice(0, -1) + ',"dataset":' + exactJson(record) + '}';
   const native = await invoke('pipeline-run', payload, options, {
-    source_id: options.sourceId ?? 'spectra', methods_library: library(options), run_id: options.runId ?? `run:pipeline:${crypto.randomUUID()}`,
+    source_id: options.sourceId ?? '', methods_library: library(options), run_id: options.runId ?? `run:pipeline:${crypto.randomUUID()}`,
   });
   return new NativePipeline(native, options);
 }

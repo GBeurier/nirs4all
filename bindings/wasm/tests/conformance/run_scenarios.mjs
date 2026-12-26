@@ -290,7 +290,8 @@ async function observe(plan, recipe, work) {
   }
   let replay = 'null';
   if (plan.operations.includes('predict')) {
-    replay = encode(await model.predict(query.x, { sampleIds: query.sample_ids, metadata: query.metadata }));
+    replay = encode(await (plan.query_record ? model.predict(JSON.parse(read(plan.query_record)))
+      : model.predict(query.x, { sampleIds: query.sample_ids, metadata: query.metadata })));
   }
   return { fit, replay, retrain };
 }
@@ -310,7 +311,10 @@ async function browserPipeline(plan, request, options, query) {
     retrain = (await model.retrain(record(plan.retrain_data), { methods, ...(operands ? { operands } : {}) })).export();
   }
   let replay = 'null';
-  if (plan.operations.includes('predict')) replay = encode(await model.predict(queryRecord(record(plan.data), query), { methods }));
+  if (plan.operations.includes('predict')) {
+    const rows = plan.query_record ? record(plan.query_record) : queryRecord(record(plan.data), query);
+    replay = encode(await model.predict(rows, { methods }));
+  }
   return { fit, replay, retrain };
 }
 

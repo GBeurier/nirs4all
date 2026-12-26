@@ -29,7 +29,8 @@ class Predictions:
 
     One row is one model of one variant on one fold and one partition: `train`,
     `val` or `test`. `fold_id` is a fold, `avg` or `w_avg` for the averages over
-    folds, or `final` for the refitted model.
+    folds, or `final` for the refitted model. A run with `aggregate` has a second row
+    with one prediction for each sample: its `fold_id` ends in `_agg`.
     """
 
     def __init__(self, results: Mapping[str, Any], cli: str | Path | None = None) -> None:
@@ -58,6 +59,7 @@ class Predictions:
         ascending: bool | None = None,
         group_by: str | Sequence[str] = (),
         stack_inputs: bool = False,
+        aggregated: bool = False,
         load_arrays: bool = True,
         **filters: str,
     ) -> list[dict[str, Any]]:
@@ -66,6 +68,7 @@ class Predictions:
         `score_scope` is `cv` for one row per model (its average over the folds), `folds`
         for the single folds, or `refit` for the refitted models. The direction comes
         from the metric. With `group_by`, `n` rows for each value of these fields.
+        `aggregated` ranks the scores by sample of a run with `aggregate`.
         """
         return self._ask(
             "top",
@@ -76,6 +79,7 @@ class Predictions:
             ascending=ascending,
             group_by=[group_by] if isinstance(group_by, str) else list(group_by),
             stack_inputs=stack_inputs,
+            aggregated=aggregated,
             arrays=load_arrays,
             filters=filters,
         )

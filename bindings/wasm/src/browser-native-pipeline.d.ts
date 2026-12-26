@@ -70,11 +70,21 @@ export interface PipelineFold {
   train_sample_ids: string[];
   validation_sample_ids: string[];
 }
+/** Scores by sample beside the scores by row, for repeated measurements. */
+export interface PipelineAggregate {
+  /** The metadata column that names the sample of each row; else `independent_unit_ids`. */
+  column?: string;
+  method?: 'mean' | 'median' | 'vote';
+  /** Leave out the predictions far from the others of their sample. */
+  exclude_outliers?: boolean;
+}
 export interface BrowserRuntimeOptions {
+  /** The one source to read. Without it, a recipe in the DAG-ML DSL reads every source. */
   sourceId?: string;
   seed?: number;
   /** The number of default folds, or the folds of a pipeline as a list. */
   folds?: number | PipelineFold[];
+  aggregate?: PipelineAggregate;
   runId?: string;
   dagMl?: unknown;
   methods?: unknown;
@@ -106,7 +116,8 @@ export interface BrowserOperation {
   }>;
 }
 export declare class BrowserNativePipeline {
-  readonly config: { source_id: string } & ({ pipeline: BrowserNativeRecipe } | { stack: BrowserStackRecipe });
+  /** `sources` holds the schema of each source, when the pipeline reads several. */
+  readonly config: { source_id: string; sources?: Record<string, unknown>[] } & ({ pipeline: BrowserNativeRecipe } | { stack: BrowserStackRecipe });
   readonly outcome: Record<string, unknown>;
   export(): string;
   predict(value: BrowserNativeDatasetRecord, options?: BrowserRuntimeOptions): Promise<Record<string, unknown>>;

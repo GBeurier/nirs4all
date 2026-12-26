@@ -330,7 +330,9 @@ if any(strcmp(plan.operations, 'retrain'))
     retrained = model.retrain(fileread(plan.retrain_data), options{:});
     retrain = retrained.nativeJson;
 end
-if any(strcmp(plan.operations, 'predict'))
+if any(strcmp(plan.operations, 'predict')) && ~isempty(optional(plan, 'query_record'))
+    [~, replay] = model.predict([], 'dataset', fileread(plan.query_record));
+elseif any(strcmp(plan.operations, 'predict'))
     query = nirs4all.fromNativeJSON(fileread(plan.query));
     metadata = {};
     if isfield(query, 'metadata'), metadata = {'metadata', query.metadata}; end

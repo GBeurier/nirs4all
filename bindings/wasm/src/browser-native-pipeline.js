@@ -29,7 +29,7 @@ export async function executeBrowserMethods(operation, request, options) {
 }
 
 export async function runBrowserPipeline(value, options = {}) {
-  const { pipeline, stack, operands, predictionNames, sourceId = 'spectra', seed = 91, folds = 2, [formerOutcome]: former = '' } = options;
+  const { pipeline, stack, operands, aggregate, predictionNames, seed = 91, folds = 2, [formerOutcome]: former = '' } = options;
   const list = Array.isArray(folds) ? folds : undefined;
   if (!Number.isSafeInteger(seed) || seed < 0 || (!list && (!Number.isSafeInteger(folds) || folds < 2)))
     throw new TypeError('Safe nonnegative seed and at least two folds required');
@@ -38,7 +38,10 @@ export async function runBrowserPipeline(value, options = {}) {
     throw new TypeError('Training augmentation observer must be a function');
   const io = await ioPeer(options);
   const dataset = value.toJSON?.() ?? value;
-  const schema = io.publicSourceSchema(dataset, sourceId);
+  // A recipe in the DAG-ML DSL reads every source of the dataset, without a name.
+  const [first, ...others] = dataset.dataset.sources;
+  const sourceId = options.sourceId ?? (others.length ? '' : first.name);
+  const schema = sourceId ? io.publicSourceSchema(dataset, sourceId) : undefined;
   if (
     dataset.dataset.task_type === 'classification' &&
     dataset.dataset.y?.values.flat().some((y) => typeof y === 'number' && (!Number.isSafeInteger(y) || Math.fround(y) !== y))
@@ -46,9 +49,9 @@ export async function runBrowserPipeline(value, options = {}) {
     throw new TypeError('Classification IDs must be exactly representable integers before storage conversion');
   // The IO measurements are binary64. Recipe integer tokens and keyed
   // metadata use BigInt when the value cannot round-trip through Number.
-  const config = exactJson({ pipeline, stack, operands, folds: list, prediction_names: predictionNames }, true);
+  const config = exactJson({ pipeline, stack, operands, folds: list, aggregate, prediction_names: predictionNames }, true);
   const request = config.slice(0, -1) + former + ',"dataset":' + exactJson(dataset) + '}';
-  const text = await executeBrowserMethods('train', request, { ...options, schema });
+  const text = await executeBrowserMethods('train', request, { ...options, sourceId, schema });
   if (JSON.parse(text).schema === 'nirs4all.native-operation.v1') return parseExact(text);
   const model = await loadBrowserPipeline(text);
   for (const warning of model.outcome.warnings) console.warn(warning);
@@ -102,9 +105,13 @@ export async function predictBrowserPipeline(model, value, options = {}) {
   if (!models.has(model)) throw new TypeError('Expected a BrowserNativePipeline');
   const [io, native] = await Promise.all([ioPeer(options), loadArchiveV2Native()]);
   const { text, fragments } = models.get(model);
-  const { source_id } = model.config,
-    ds = io.dataset(value),
-    dense = ds.toMatrixRegression(source_id);
+  const { source_id, sources } = model.config,
+    ds = io.dataset(value);
+  if (sources) {
+    const request = '{"model":' + text + ',"dataset":' + exactJson(ds.toJSON()) + '}';
+    return JSON.parse(await executeBrowserMethods('predict', request, options));
+  }
+  const dense = ds.toMatrixRegression(source_id);
   if (dense.y !== null || !dense.partitions.every((p) => p === 'predict'))
     throw new TypeError('Prediction requires target-free predict rows');
   const schema = JSON.parse(fragments.package_json).template.campaign.metadata.raw_source_schema;

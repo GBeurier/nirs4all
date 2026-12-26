@@ -720,6 +720,6 @@ export { NativePipeline, runPipeline } from "./native-pipeline.js";
 
 export { NativeMultimodal, runMultimodal } from "./native-multimodal.js";
 
-export type { NativePipelineStep, NativePipelineRecipe, NativePipelineOptions, NativeStackRecipe, NativeStackRequest, PipelineFold } from "./native-pipeline.js";
+export type { NativePipelineStep, NativePipelineRecipe, NativePipelineOptions, NativeStackRecipe, NativeStackRequest, PipelineAggregate, PipelineFold } from "./native-pipeline.js";
 export type { NativeSourcePolicy } from "./native-multimodal.js";
 export type { BrowserNativeDatasetRecord, BrowserNativeStep, BrowserNativeRecipe, BrowserNativePipelineOptions } from "./browser-native-pipeline.js";

@@ -157,7 +157,11 @@ impl Scenario<'_> {
         if !self.plan["folds"].is_null() {
             request["folds"] = self.input("folds")?["folds"].take();
         }
-        let fit = run_pipeline(&request, SOURCE, self.library, RUN)?;
+        let fit = run_pipeline(&request, "", self.library, RUN)?;
+        if !self.plan["query_record"].is_null() {
+            let query = json!({"dataset": self.input("query_record")?});
+            return self.replay(fit, "pipeline", query, predict_pipeline);
+        }
         let rows = self.input("query")?;
         let mut query = json!({"x": rows["x"], "sample_ids": rows["sample_ids"]});
         if !rows["metadata"].is_null() {

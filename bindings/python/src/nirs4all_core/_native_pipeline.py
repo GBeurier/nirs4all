@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from ._dataset import dataset
+from ._dataset import dataset as _dataset
 from ._workflow import _invoke
 
 
@@ -68,23 +68,35 @@ class NativePipeline:
 
     def predict(
         self,
-        x: Any,
+        x: Any = None,
         *,
+        dataset: Any = None,
         sample_ids: Any = None,
         metadata: Mapping[str, Sequence[str]] | None = None,
         methods_library_path: str | Path | None = None,
         cli: str | Path | None = None,
     ) -> dict[str, Any]:
-        """Predict new rows. `metadata` gives the text columns that a branch by metadata reads."""
-        rows = x.tolist() if hasattr(x, "tolist") else x
-        ids = (
-            list(sample_ids)
-            if sample_ids is not None
-            else [f"predict:{i}" for i in range(len(rows))]
-        )
-        record = {"model": self.to_dict(), "x": rows, "sample_ids": ids}
-        if metadata is not None:
-            record["metadata"] = {name: list(metadata[name]) for name in metadata}
+        """Predict new rows. `metadata` gives the text columns that a branch by metadata reads.
+
+        `dataset` gives the rows with their sources, names and metadata. A model that reads
+        several sources needs it.
+        """
+        if (x is None) == (dataset is None):
+            raise ValueError("Provide either x or dataset")
+        if dataset is not None:
+            if sample_ids is not None or metadata is not None:
+                raise ValueError("dataset holds the sample names and the metadata")
+            record = {"model": self.to_dict(), "dataset": _dataset(dataset).to_dict()}
+        else:
+            rows = x.tolist() if hasattr(x, "tolist") else x
+            ids = (
+                list(sample_ids)
+                if sample_ids is not None
+                else [f"predict:{i}" for i in range(len(rows))]
+            )
+            record = {"model": self.to_dict(), "x": rows, "sample_ids": ids}
+            if metadata is not None:
+                record["metadata"] = {name: list(metadata[name]) for name in metadata}
         if self._hosts:
             from ._native import predict_pipeline_json
 
@@ -167,7 +179,8 @@ def run_pipeline(
     operands: Mapping[str, Any] | None = None,
     folds: Sequence[Mapping[str, Any]] | None = None,
     search_checkpoint: str | Path | None = None,
-    source_id: str = "spectra",
+    aggregate: Mapping[str, Any] | None = None,
+    source_id: str | None = None,
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
     cli: str | Path | None = None,
@@ -185,6 +198,16 @@ def run_pipeline(
     counts these rows.
     ``search_checkpoint`` names a file that keeps the finished trials of ``tuning``. A
     run that finds this file continues its search.
+
+    ``aggregate`` adds scores by sample to a recipe in the DAG-ML DSL, for repeated
+    measurements: ``column`` is the metadata column that names the sample of each row,
+    ``method`` is ``mean``, ``median`` or ``vote``, and ``exclude_outliers`` leaves out the
+    predictions far from the others of their sample.
+
+    A recipe in the DAG-ML DSL reads every source of the data: each step prepares each
+    source alone, until a merge or the model joins them. ``source_id`` names the one
+    source to read. The other recipes read one source, and need its name when the data
+    has several.
 
     Default folds and splitters see the training rows in the order of the dataset.
     A ``dag-ml.pipeline-dsl.v1`` recipe predicts and scores the rows of the ``test``
@@ -204,7 +227,7 @@ def run_pipeline(
         raise ValueError("Provide exactly one pipeline or stack recipe")
     library = _library(methods_library_path)
     hosts = _hosts(host)
-    request: dict[str, Any] = {"dataset": dataset(data).to_dict()}
+    request: dict[str, Any] = {"dataset": _dataset(data).to_dict()}
     if stack is not None:
         request["stack"] = dict(stack)
     else:
@@ -218,19 +241,21 @@ def run_pipeline(
         request["folds"] = [dict(fold) for fold in folds]
     if search_checkpoint is not None:
         request["search_checkpoint"] = str(Path(search_checkpoint).resolve())
+    if aggregate is not None:
+        request["aggregate"] = dict(aggregate)
     if _retrain_of is not None:
         request["retrain_of"] = _retrain_of
     if hosts:
         from ._native import run_pipeline_json
 
         run_id = run_id or "run:pipeline:" + uuid4().hex
-        record = json.loads(run_pipeline_json(json.dumps(request), source_id, library, run_id, hosts))
+        record = json.loads(run_pipeline_json(json.dumps(request), source_id or "", library, run_id, hosts))
         return NativePipeline(record, cli, library, hosts)
     record = _invoke(
         cli,
         "pipeline-run",
         request,
-        source_id=source_id,
+        source_id=source_id or "",
         methods_library=library,
         run_id=run_id or "run:pipeline:" + uuid4().hex,
     )
