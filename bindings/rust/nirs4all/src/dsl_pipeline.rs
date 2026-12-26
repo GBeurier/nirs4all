@@ -62,6 +62,9 @@ struct Input {
     search_checkpoint: Option<Value>,
     /// Scores by sample beside the scores by row.
     aggregate: Option<Aggregate>,
+    /// The metadata column with the sample of each row, whose names are the `origin_ids`. The
+    /// training rows without a name stay in one part of each fold.
+    repetition: Option<String>,
     /// Whether the results name the charts of the recipe, which the host draws.
     #[serde(default)]
     charts: bool,
@@ -890,6 +893,13 @@ fn fit_dsl_fields(
         let declared = nirs4all_io_core::public_dataset::declare_groups(record, &groups);
         warnings.extend(declared.map_err(|reason| format!("`group_by`: {reason}"))?);
     }
+    let samples = input.repetition.iter().filter(|_| groups.is_empty());
+    let samples = samples.cloned().collect::<Vec<_>>();
+    let ungrouped = given["dataset"]["groups"].is_null();
+    let unnamed = super::dsl_groups::join_unnamed_samples(given.to_mut(), &samples)?;
+    let joined = ungrouped && unnamed.is_some();
+    let groups = if joined { samples } else { groups };
+    warnings.extend(unnamed);
     if let Some(transfer) = &transfer {
         warnings.extend(transfer.warnings.clone());
     }
