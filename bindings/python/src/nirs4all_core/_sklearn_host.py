@@ -254,6 +254,8 @@ class SklearnHost:
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
+            if getattr(found, "takes_sample_weights", True) is False:  # An object that holds a part without weights.
+                inputs.pop("sample_weight", None)
             inputs |= {"y": "required"} if role in ("regressor", "classifier", "model") else {}
             if role == "sample_filter" and (y := inspect.signature(cls.get_mask).parameters.get("y")):
                 inputs["y"] = "required" if y.default is y.empty else "optional"
