@@ -218,7 +218,7 @@ mod pls_controller {
     };
     use dag_ml_core::{
         ArtifactId, ControllerId, DagMlError, LineageId, Phase, PredictionBlock, PredictionLevel,
-        PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result,
+        PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, StateBytes,
     };
     use n4m::{Config, Context, MatrixRef, Model};
 
@@ -232,11 +232,11 @@ mod pls_controller {
         next_handle: AtomicU64,
         /// Refit export is a one-shot transfer into the bundle.  It is never
         /// consulted by replay and is removed immediately by the scheduler.
-        exported_n4mm_by_artifact: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
+        exported_n4mm_by_artifact: Mutex<BTreeMap<ArtifactId, StateBytes>>,
         /// Replay hydration creates fresh process-local handles from durable
         /// bundle bytes.  These entries are keyed by invocation-local handle,
         /// not an artifact id or a prior-controller handle map.
-        hydrated_n4mm_by_handle: Mutex<BTreeMap<u64, Vec<u8>>>,
+        hydrated_n4mm_by_handle: Mutex<BTreeMap<u64, StateBytes>>,
     }
 
     impl MethodsPlsController {
@@ -537,7 +537,7 @@ mod pls_controller {
             &self.id
         }
 
-        fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<Vec<u8>>> {
+        fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<StateBytes>> {
             Ok(self
                 .exported_n4mm_by_artifact
                 .lock()
@@ -552,7 +552,7 @@ mod pls_controller {
         fn hydrate_artifact_payload(
             &self,
             request: &dag_ml_core::runtime::ArtifactMaterializationRequest,
-            payload: &[u8],
+            payload: &StateBytes,
         ) -> Result<HandleRef> {
             self.runtime.ensure_n4mm_compatible(&request.artifact)?;
             if request.artifact.controller_id != self.id
@@ -564,7 +564,7 @@ mod pls_controller {
                     request.artifact.id
                 )));
             }
-            if format!("{:x}", Sha256::digest(payload))
+            if payload.sha256()
                 != request
                     .artifact
                     .content_fingerprint
@@ -603,7 +603,7 @@ mod pls_controller {
                         "portable Methods PLS hydrated N4MM lock poisoned".to_string(),
                     )
                 })?
-                .insert(handle.handle, payload.to_vec());
+                .insert(handle.handle, payload.clone());
             Ok(handle)
         }
 
@@ -686,7 +686,7 @@ mod pls_controller {
                                     "portable Methods PLS N4MM sidecar lock poisoned".to_string(),
                                 )
                             })?
-                            .insert(id.clone(), bytes.clone());
+                            .insert(id.clone(), StateBytes::from(bytes.clone()));
                         Some((
                             ArtifactRef {
                                 id,
@@ -779,8 +779,8 @@ mod pls_controller {
         id: ControllerId,
         runtime: MethodsRuntime,
         next_handle: AtomicU64,
-        exported_n4mm_by_artifact: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
-        hydrated_n4mm_by_handle: Mutex<BTreeMap<u64, Vec<u8>>>,
+        exported_n4mm_by_artifact: Mutex<BTreeMap<ArtifactId, StateBytes>>,
+        hydrated_n4mm_by_handle: Mutex<BTreeMap<u64, StateBytes>>,
     }
 
     struct RidgePredictionOutput {
@@ -1003,7 +1003,7 @@ mod pls_controller {
             &self.id
         }
 
-        fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<Vec<u8>>> {
+        fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<StateBytes>> {
             Ok(self
                 .exported_n4mm_by_artifact
                 .lock()
@@ -1018,13 +1018,13 @@ mod pls_controller {
         fn hydrate_artifact_payload(
             &self,
             request: &dag_ml_core::runtime::ArtifactMaterializationRequest,
-            payload: &[u8],
+            payload: &StateBytes,
         ) -> Result<HandleRef> {
             self.runtime.ensure_n4mm_compatible(&request.artifact)?;
             if request.artifact.controller_id != self.id
                 || request.artifact.kind != "n4m_model"
                 || request.artifact.backend != Some(ArtifactBackend::Raw)
-                || format!("{:x}", Sha256::digest(payload))
+                || payload.sha256()
                     != request
                         .artifact
                         .content_fingerprint
@@ -1064,7 +1064,7 @@ mod pls_controller {
                         "portable Methods Ridge hydrated N4MM lock poisoned".to_string(),
                     )
                 })?
-                .insert(handle.handle, payload.to_vec());
+                .insert(handle.handle, payload.clone());
             Ok(handle)
         }
 
@@ -1220,7 +1220,7 @@ mod pls_controller {
                                 "portable Methods Ridge N4MM sidecar lock poisoned".to_string(),
                             )
                         })?
-                        .insert(id.clone(), bytes.clone());
+                        .insert(id.clone(), StateBytes::from(bytes.clone()));
                     let artifact = ArtifactRef {
                         id,
                         kind: "n4m_model".to_string(),

@@ -7,12 +7,16 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ._native_pipeline import NativePipeline
 from ._run_result import RunResult
 
 
 def _record(value: Any) -> Any:
     if isinstance(value, RunResult):
         return _record(value.pipeline)
+    if isinstance(value, NativePipeline) and "results" in value._record:
+        # A chart reads no fitted state.
+        return {key: value._record[key] for key in ("config", "training_outcome", "results")}
     if hasattr(value, "to_dict"):
         return value.to_dict()
     return getattr(value, "view", value)

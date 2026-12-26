@@ -2,11 +2,12 @@
 //! answer is the pair of the JSON fields and the block.
 use std::sync::{Arc, Mutex, PoisonError};
 
-use dag_ml_core::NumericMatrix;
+use dag_ml_core::{NumericMatrix, StateBytes};
 use nirs4all::methods::host::{with_hosts, Host, HostAnswer, HostCall, HostError};
 use nirs4all::runs::{watch, RunError, RunEvent, RunWatcher};
 use pyo3::prelude::*;
-use pyo3::types::{PyByteArray, PyBytes};
+use pyo3::pybacked::PyBackedBytes;
+use pyo3::types::{PyByteArray, PyBytes, PyDict};
 
 pyo3::create_exception!(
     nirs4all_core,
@@ -53,7 +54,25 @@ impl PythonHost {
     }
 }
 
-type HostFrame = (String, Option<Vec<u8>>);
+type HostFrame = (String, Option<PyBackedBytes>);
+
+/// The JSON of an answer, and the fitted states that its records name, by their SHA-256.
+pub(crate) type Answer<'py> = (String, Bound<'py, PyDict>);
+
+/// The answer of `run`. `states` are the fitted states of the records in its request.
+pub(crate) fn beside<'py>(
+    py: Python<'py>,
+    states: Vec<PyBackedBytes>,
+    run: impl FnOnce() -> PyResult<String>,
+) -> PyResult<Answer<'py>> {
+    let states = states.into_iter().map(StateBytes::from_owner).collect();
+    let (answer, made) = nirs4all::run_states::beside(states, run);
+    let states = PyDict::new(py);
+    for (sha256, state) in made {
+        states.set_item(sha256, PyBytes::new(py, &state))?;
+    }
+    Ok((answer?, states))
+}
 
 impl Host for PythonHost {
     fn language(&self) -> &str {
@@ -78,7 +97,8 @@ impl Host for PythonHost {
                 }
             })
         })?;
-        HostAnswer::from_frame(&answer.0, answer.1.as_deref().unwrap_or_default())
+        let block = answer.1.map(StateBytes::from_owner);
+        HostAnswer::from_frame(&answer.0, block.unwrap_or_else(|| Vec::new().into()))
     }
 
     /// Python computes one call at a time, so each worker needs a host of its own.

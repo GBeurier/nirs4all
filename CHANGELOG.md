@@ -2,6 +2,17 @@
 
 ## [0.11.0] - Unreleased
 
+- A fitted state stays bytes from the controller to the archive. The record of a run has version 2:
+  its field `states` has each state once, in base64, where the outcome and the package repeated it
+  as lists of numbers. Rust and Python keep the bytes beside the JSON (`run_states::beside`, the
+  parameter `states` of the native functions of Python), and a `.n4a` file has them only as binary
+  members. Runs, exports, saves and predictions with a large model take a fraction of the time, of
+  the memory and of the disk. Files of 1.10 still predict and retrain. See "The fitted states of a
+  record" in `docs/native_pipeline_contract.md`.
+- A stack can read new rows with the models of the folds: `"test_aggregation"` in its merge is
+  `mean`, `weighted_mean` or `best_fold`. The `.n4a` file holds these models, predicts with them,
+  and names the fold of each one in its inventory. See "Stacks and final models" in
+  `docs/native_pipeline_contract.md`.
 - A fitted model records the code of the operators that are in no library, such as a class of your
   script. When this code changed since the training, a prediction gives a warning that names the
   operator. Before, only another major version of a library gave one.

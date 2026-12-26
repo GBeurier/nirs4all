@@ -433,7 +433,7 @@ impl MethodsEstimatorController {
                 if !marks_new_rows {
                     estimator.leave_unread();
                 }
-                if task.phase == Phase::Refit && stores {
+                if task.stores_model() && stores {
                     artifact = Some(self.refit_artifact(task, &context, &estimator, method)?);
                 }
                 Some(estimator)

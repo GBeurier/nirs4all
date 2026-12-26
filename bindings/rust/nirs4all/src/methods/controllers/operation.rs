@@ -226,7 +226,7 @@ impl FeatureStore {
                                 .filter(|(k, _)| info.param(k).is_some())
                                 .collect::<BTreeMap<_, _>>();
                             steps.push(json!({"class":node.operator,"params":params}));
-                            states.push(payloads[&artifact.id].as_slice());
+                            states.push(&*payloads[&artifact.id]);
                         }
                         Some(
                             crate::n4m_roles::N4mRolePipeline::from_refit_states(

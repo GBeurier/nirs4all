@@ -1273,13 +1273,14 @@ fn fit_dsl_fields(
     // Each refitted pipeline is a complete record, which predicts and exports by itself.
     let record = |training: &TrainingOutcome, package: String| -> Result<Value, String> {
         let package = (top_k > 0).then(|| predictor_package(training, package));
-        Ok(json!({
-            "schema": DSL_PIPELINE_SCHEMA,
-            "schema_version": 1,
-            "config": config,
-            "training_outcome": training,
-            "package": package.transpose()?,
-        }))
+        let (config, package) = (config.clone(), package.transpose()?);
+        let package = package.as_ref();
+        Ok(crate::run_states::trained_record(
+            DSL_PIPELINE_SCHEMA,
+            config,
+            training,
+            package,
+        ))
     };
     let mut run = record(&training, format!("package:{run_id}"))?;
     run["results"] = json!(results);

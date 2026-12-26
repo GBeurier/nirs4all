@@ -1648,6 +1648,7 @@ mod tests {
             .unwrap()
             .export_n4mm()
             .unwrap();
+        let payload = dag_ml_core::StateBytes::from(payload);
         let controller = MethodsPlsController::new(runtime);
         let controller_id = controller.controller_id().clone();
         let descriptor =
@@ -1884,7 +1885,7 @@ mod tests {
             pls_min_minor,
         );
         let handle = pls_controller
-            .hydrate_artifact_payload(&good_pls, &pls_payload)
+            .hydrate_artifact_payload(&good_pls, &pls_payload.clone().into())
             .unwrap();
         pls_controller
             .release_hydrated_artifact_payload(&handle)
@@ -1896,7 +1897,7 @@ mod tests {
         let wrong_dimensions_request =
             request_for(pls_id, &pls_payload, wrong_dimensions, pls_min_minor);
         assert!(pls_controller
-            .hydrate_artifact_payload(&wrong_dimensions_request, &pls_payload)
+            .hydrate_artifact_payload(&wrong_dimensions_request, &pls_payload.clone().into())
             .unwrap_err()
             .to_string()
             .contains("does not match its inspected predictor descriptor"));
@@ -1909,7 +1910,7 @@ mod tests {
             METHODS_IMPORTED_LINEAR_N4MM_MIN_ABI_MINOR,
         );
         let ridge_handle = ridge_controller
-            .hydrate_artifact_payload(&good_ridge, &affine_payload)
+            .hydrate_artifact_payload(&good_ridge, &affine_payload.clone().into())
             .unwrap();
         ridge_controller
             .release_hydrated_artifact_payload(&ridge_handle)

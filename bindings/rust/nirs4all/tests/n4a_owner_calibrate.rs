@@ -56,12 +56,14 @@ fn calibration_child(directory: &Path, selected: bool) {
     );
     assert_eq!(result.container.manifest().links, source.manifest().links);
     let expected = dag_ml_core::build_training_artifact_facets_from_bytes(
-        root(&result.container, "result"),
-        root(&result.container, "model"),
+        &serde_json::to_vec(&support::outcome(&result.container)).unwrap(),
+        &serde_json::to_vec(&package(&result.container)).unwrap(),
     )
     .unwrap();
     expected.validate().unwrap();
-    assert_eq!(members(&result.container), expected.members);
+    let expected_members = expected.members.iter();
+    let expected_members = expected_members.map(|(path, bytes)| (path.clone(), bytes.to_vec()));
+    assert_eq!(members(&result.container), expected_members.collect());
     assert_eq!(
         json!(result.container.manifest().artifacts),
         json!(expected.graph.artifacts)

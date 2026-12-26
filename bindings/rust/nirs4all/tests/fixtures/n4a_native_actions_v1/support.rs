@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use dag_ml_core::artifact_facets::*;
-use dag_ml_core::PortablePredictorPackage;
+use dag_ml_core::{PortablePredictorPackage, StateBytes, StatesBeside, TrainingOutcome};
 use nirs4all::n4a::*;
 use nirs4all::n4a_owner_native::*;
 use nirs4all::pipeline_workflow::NativePipelineRecipe;
@@ -130,8 +130,18 @@ pub fn action<'a>(
     }
 }
 pub fn package(container: &OwnedN4a) -> PortablePredictorPackage {
-    let bytes = root(container, "model");
-    PortablePredictorPackage::from_json(std::str::from_utf8(bytes).unwrap()).unwrap()
+    let json = std::str::from_utf8(root(container, "model")).unwrap();
+    PortablePredictorPackage::from_json_beside(json, &beside(&members(container))).unwrap()
+}
+pub fn outcome(container: &OwnedN4a) -> TrainingOutcome {
+    let json = std::str::from_utf8(root(container, "result")).unwrap();
+    TrainingOutcome::from_json_beside(json, &beside(&members(container))).unwrap()
+}
+/// The fitted states, which the JSON members name.
+pub fn beside(members: &BTreeMap<String, Vec<u8>>) -> StatesBeside {
+    let states = members.iter().filter(|(path, _)| path.ends_with(".bin"));
+    let states = states.map(|(_, bytes)| StateBytes::from(bytes.clone()));
+    states.map(|state| (state.sha256().into(), state)).collect()
 }
 pub fn root<'a>(container: &'a OwnedN4a, id: &str) -> &'a [u8] {
     let artifact = container
@@ -153,10 +163,13 @@ pub fn states(container: &OwnedN4a) -> BTreeMap<String, String> {
         .find(|a| a.id == "model")
         .unwrap();
     let facet: ArtifactFacet = serde_json::from_value(json!(artifact)).unwrap();
-    let proof = validate_owner_facet_bytes(&facet.content_type, root(container, "model"))
-        .unwrap()
-        .unwrap();
     let members = members(container);
+    let states = beside(&members);
+    let root = root(container, "model");
+    let proof = validate_owner_facet_beside(&facet.content_type, root, &states);
+    let proof = proof.unwrap().unwrap();
+    let members = members.into_iter();
+    let members = members.map(|(path, bytes)| (path, bytes.into())).collect();
     validate_facet_members(&facet, &proof, &members)
         .unwrap()
         .into_iter()

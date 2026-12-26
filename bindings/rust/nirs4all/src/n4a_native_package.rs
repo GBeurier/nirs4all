@@ -3,6 +3,7 @@
 //! DAG owns scientific closure and ABI requirements. This separate operation
 //! profile never changes the closed canonical IO/Ridge action admission.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +13,7 @@ use crate::methods_contracts::{
 };
 use dag_ml_core::{
     ArtifactFacetExport, ArtifactFacetGraph, FacetRefusal, FacetResult, PortablePredictorPackage,
-    PortableRefitPackageV3,
+    PortableRefitPackageV3, StateBytes,
 };
 use serde_json::{json, Value};
 
@@ -63,7 +64,7 @@ pub struct LoadedNativePackage {
     receipt: N4aReceipt,
     entrypoint: N4aEntrypoint,
     closure: NativePackageClosure,
-    members: BTreeMap<String, Vec<u8>>,
+    members: BTreeMap<String, StateBytes>,
     working_bytes: u64,
 }
 impl LoadedNativePackage {
@@ -78,7 +79,7 @@ impl LoadedNativePackage {
     pub fn manifest(&self) -> &N4aManifest {
         &self.manifest
     }
-    pub fn members(&self) -> &BTreeMap<String, Vec<u8>> {
+    pub fn members(&self) -> &BTreeMap<String, StateBytes> {
         &self.members
     }
     pub fn entrypoint(&self) -> &N4aEntrypoint {
@@ -91,7 +92,7 @@ impl LoadedNativePackage {
         self.closure.runtime_requirements()
     }
     pub fn member(&self, path: &str) -> Result<&[u8], N4aError> {
-        self.members.get(path).map(Vec::as_slice).ok_or_else(|| {
+        self.members.get(path).map(|bytes| &**bytes).ok_or_else(|| {
             refusal(format!(
                 "member `{path}` is outside the selected native closure"
             ))
@@ -109,21 +110,20 @@ impl LoadedNativePackage {
             .refit_package()
             .ok_or_else(|| refusal("selected root is not Package3"))
     }
-    pub fn portable_predictor_package(&self) -> Result<&[u8], N4aError> {
+    /// The complete JSON of the package, with its fitted states.
+    pub fn portable_predictor_package(&self) -> Result<Cow<'_, [u8]>, N4aError> {
         self.predictor_package()?;
-        Ok(self.closure.root().original_bytes())
+        self.closure.root().complete_json().map_err(owner_error)
     }
-    pub fn portable_refit_package(&self) -> Result<&[u8], N4aError> {
+    pub fn portable_refit_package(&self) -> Result<Cow<'_, [u8]>, N4aError> {
         self.refit_package()?;
-        Ok(self.closure.root().original_bytes())
+        self.closure.root().complete_json().map_err(owner_error)
     }
-    pub fn training_outcome_bytes(&self) -> Result<&[u8], N4aError> {
-        self.closure
-            .evidence()
-            .map(|proof| proof.original_bytes())
-            .ok_or_else(|| {
-                refusal("selected child package has no complete parent/training outcome")
-            })
+    pub fn training_outcome_bytes(&self) -> Result<Cow<'_, [u8]>, N4aError> {
+        let evidence = self.closure.evidence().ok_or_else(|| {
+            refusal("selected child package has no complete parent/training outcome")
+        })?;
+        evidence.complete_json().map_err(owner_error)
     }
     pub fn training_outcome(&self) -> Result<&dag_ml_core::TrainingOutcome, N4aError> {
         self.closure
@@ -181,11 +181,11 @@ impl LoadedNativePackage {
 struct Source<'a, C> {
     container: &'a C,
     ledger: RefCell<Ledger>,
-    members: RefCell<BTreeMap<String, Vec<u8>>>,
+    members: RefCell<BTreeMap<String, StateBytes>>,
 }
 impl<C: N4aMemberBytes> FacetMemberSource for Source<'_, C> {
-    fn read_member(&self, path: &str) -> FacetResult<Vec<u8>> {
-        let read = || -> Result<Vec<u8>, N4aError> {
+    fn read_member(&self, path: &str) -> FacetResult<StateBytes> {
+        let read = || -> Result<StateBytes, N4aError> {
             let mut members = self.members.borrow_mut();
             if !members.contains_key(path) {
                 let location = self
@@ -199,13 +199,9 @@ impl<C: N4aMemberBytes> FacetMemberSource for Source<'_, C> {
                     std::borrow::Cow::Owned(bytes) => bytes,
                     std::borrow::Cow::Borrowed(bytes) => try_copy(bytes)?,
                 };
-                members.insert(path.to_owned(), bytes);
+                members.insert(path.to_owned(), bytes.into());
             }
-            // DAG's neutral source API owns its input. Charge the handed-over
-            // copy as well; owner-internal allocations remain owner-managed.
-            let bytes = &members[path];
-            self.ledger.borrow_mut().charge(bytes.len() as u64)?;
-            try_copy(bytes)
+            Ok(members[path].clone())
         };
         read().map_err(|error| FacetRefusal::InvalidStructure {
             detail: error.to_string(),
@@ -541,7 +537,7 @@ pub fn calibration_update<C: N4aMemberBytes>(
     outcome: &[u8],
     package: &[u8],
     container_id: &str,
-) -> Result<(N4aManifest, BTreeMap<String, Vec<u8>>), N4aError> {
+) -> Result<(N4aManifest, BTreeMap<String, StateBytes>), N4aError> {
     before.require_operation("calibrate-external")?;
     if before.receipt != *base.metadata().receipt()
         || before.manifest != *base.metadata().manifest()
@@ -576,7 +572,7 @@ pub fn calibration_update<C: N4aMemberBytes>(
         return Err(refusal("calibration changed fitted-state bytes"));
     }
     for state in before.closure.state_members() {
-        if fresh.members.get(&state.member_path).map(Vec::as_slice)
+        if fresh.members.get(&state.member_path).map(|bytes| &**bytes)
             != Some(before.member(&state.member_path)?)
         {
             return Err(refusal(

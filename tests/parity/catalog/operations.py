@@ -332,11 +332,11 @@ def check_stack():
             "operands": request["operands"],
         },
     )
-    for key in ["raw_artifact_payloads", "scores"]:
-        assert (
-            before["package"]["execution_bundle"][key]
-            == after["package"]["execution_bundle"][key]
-        )
+    assert before["states"] == after["states"]
+    assert (
+        before["package"]["execution_bundle"]["scores"]
+        == after["package"]["execution_bundle"]["scores"]
+    )
     assert (
         before["training_outcome"]["oof_averages"]
         == after["training_outcome"]["oof_averages"]

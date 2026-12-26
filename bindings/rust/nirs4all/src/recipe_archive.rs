@@ -5,12 +5,10 @@ use std::borrow::Cow;
 use super::*;
 use crate::n4a::{write_n4a_owned, N4aMember, N4aMemberBytes, N4aMemberInput, N4aWriteRequest};
 use crate::n4a_native_package::read_native_package;
-use crate::native_pipeline_contract::{validate_pipeline, DSL_PIPELINE_SCHEMA};
+use crate::native_pipeline_contract::{validate_parts, validate_run, DSL_PIPELINE_SCHEMA};
 use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
 use crate::pipeline_workflow::run_pipeline;
-use dag_ml_core::{
-    DslTrainingRecipe, GraphSpec, NodeKind, PortablePredictorPackage, DSL_TRAINING_RECIPE_SCHEMA,
-};
+use dag_ml_core::{DslTrainingRecipe, GraphSpec, NodeKind, StateBytes, DSL_TRAINING_RECIPE_SCHEMA};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -26,8 +24,7 @@ fn facets(record: &Value) -> ActionResult<(TrainingOutcome, ArtifactFacetExport)
             "only the run of a DAG-ML recipe has this archive; n4a-produce writes the one of `steps` with `candidates`",
         ));
     }
-    let package: PortablePredictorPackage = validate_pipeline(record).map_err(untrained)?;
-    let outcome = TrainingOutcome::deserialize(&record["training_outcome"]).map_err(untrained)?;
+    let (outcome, package) = validate_run(record).map_err(untrained)?;
     let facets = build_training_artifact_facets(&outcome, &package)?;
     Ok((outcome, facets))
 }
@@ -100,8 +97,9 @@ pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Value> {
         StoredRecipe::Linear(_) => recipe,
     };
     let (_, source_id) = recipe.bindings(campaign)?;
-    let record = recipe.record(package, archive.training_outcome()?, source_id);
-    validate_pipeline(&record).map_err(untrained)?;
+    let outcome = archive.training_outcome()?;
+    let record = recipe.record(package, outcome, source_id);
+    validate_parts(&record, outcome, package).map_err(untrained)?;
     Ok(record)
 }
 
@@ -175,7 +173,8 @@ fn kept_states(stored: &StoredTraining, graph: &GraphSpec) -> Result<UnscoredRet
             (NodeKind::Transform, _) => kept.entry(new.id.clone()).or_default().push(state.clone()),
             (_, Some(step)) => {
                 let states = kept.entry(new.id.clone()).or_default();
-                states.resize(states.len().max(step + 1), Vec::new());
+                let none = StateBytes::from(Vec::new());
+                states.resize(states.len().max(step + 1), none);
                 states[step] = state.clone();
             }
             _ => {}
