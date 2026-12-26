@@ -446,12 +446,19 @@ fn another_schema_or_a_changed_member_is_refused() {
 
 #[test]
 fn a_second_save_replaces_the_experiment_and_no_other_folder() {
-    let mut record = hosted(&toy("toy"), json!([SNV, LINE]), &data(), json!({})).unwrap();
+    let run = |run_id: &str| {
+        let request = json!({"dataset": data(), "pipeline":
+            {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [SNV, LINE]}});
+        with_toys(&[&toy("toy")], || {
+            run_pipeline(&request, "spectra", &library(), run_id)
+        })
+        .unwrap()
+    };
     let folder = tempfile::tempdir().unwrap();
     let place = folder.path().join("experiment");
     let save = |record: &Value, place: &std::path::Path| crate::results::save_run(record, place);
-    save(&record, &place).unwrap();
-    record["results"]["manifest"]["run_id"] = json!("second");
+    save(&run("first"), &place).unwrap();
+    let record = run("second");
     let saved = save(&record, &place).unwrap();
     assert!(saved.model_archive.unwrap().is_file());
     let index = std::fs::read_to_string(place.join("experiment.json")).unwrap();
