@@ -4,8 +4,9 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::methods::host::{
-    host_session, Host, HostAction, HostAnswer, HostCall, HostError, HostRows, HostSession,
-    HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
+    host_session, operator_params, Host, HostAction, HostAnswer, HostCall, HostError, HostRows,
+    HostSession, HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND,
+    HOST_SEED_PARAM,
 };
 
 /// Whether an artifact holds the state of an estimator, native or of a host.
@@ -54,16 +55,7 @@ impl HostNode {
         if info.kind.as_deref() != Some(HOST_METHOD_KIND) {
             return Ok(None);
         }
-        let mut params = params.clone();
-        for reserved in [
-            ESTIMATOR_METHOD_PARAM,
-            METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
-            METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
-            "native_target_index",
-            COMBINED_FILTERS_PARAM,
-        ] {
-            params.remove(reserved);
-        }
+        let mut params = operator_params(params);
         if let Some(seed) = params.remove(HOST_SEED_PARAM) {
             task.seed = seed.as_u64();
         }

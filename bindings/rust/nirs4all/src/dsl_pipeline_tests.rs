@@ -263,6 +263,16 @@ fn a_declared_refit_scope_is_followed_or_refused() {
     let declared = train(split(&holdout, json!("holdout_train"))).unwrap();
     assert_eq!(refit(&declared), (folds, fitted, fold_train));
     assert_eq!(predict(&declared), predict(&undeclared));
+    // A list of one fold says the same beside `folds`.
+    let plan = &undeclared["training_outcome"]["effective_plan"];
+    let steps = json!([{"model": {"class": RIDGE, "params": {"alpha": 0.5}}}]);
+    let listed = json!({"folds": plan["fold_set"]["folds"], "refit_scope": "holdout_train"});
+    let listed = run_with(steps.clone(), &data, listed).unwrap();
+    assert_eq!(refit(&listed), refit(&undeclared));
+    assert_eq!(predict(&listed), predict(&undeclared));
+    assert_eq!(oof(&listed), oof(&undeclared));
+    let error = run_with(steps, &data, json!({"refit_scope": "holdout_train"})).unwrap_err();
+    assert!(error.contains("belongs beside `folds`"), "{error}");
 
     let full = split(&holdout, json!("full_train"));
     for refused in [

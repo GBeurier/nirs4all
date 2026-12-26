@@ -31,6 +31,8 @@ pub(crate) struct RunFacts<'a> {
     pub feature_count: usize,
     /// The refits of the pipelines ranked second, third and so on.
     pub others: &'a [TrainingOutcome],
+    /// The metadata columns of the dataset, with one value for each row.
+    pub metadata: &'a Value,
     /// Test rows without a prediction, with the reason for each sample.
     pub failed_rows: &'a BTreeMap<String, String>,
     /// Class names by class number, empty when the numbers are the classes.
@@ -341,6 +343,8 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         let steps = steps.filter(|id| *id != node && before.contains(id));
         let mut model = operator(node).unwrap_or_else(|| json!({"name": node}));
         model["steps"] = steps.filter_map(operator).collect();
+        let own = graph.nodes.iter().find(|other| other.id == *node);
+        model["branch"] = own.map_or(Value::Null, |own| json!(own.metadata.get("dsl_branch")));
         // A base model of a stack is not a pipeline to compare with the others.
         model["feeds_model"] = json!(graph.edges.iter().any(|e| e.source.node_id == *node));
         found.insert(node.to_string(), model);
@@ -523,6 +527,7 @@ pub(crate) fn run_results(
                 "group": column(|row| row.group_id.as_ref().map(ToString::to_string)),
                 "repetition": column(|row| row.origin_sample_id.as_ref()
                     .filter(|origin| **origin != row.sample_id).map(ToString::to_string)),
+                "metadata": facts.metadata,
             },
         },
     });

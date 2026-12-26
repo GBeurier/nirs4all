@@ -208,6 +208,12 @@ impl Host for Toy {
             .push(serde_json::to_value(call).unwrap());
         let mut answer = HostAnswer::default();
         match call.action {
+            HostAction::Describe if call.params.get("slope") == Some(&json!("steep")) => {
+                return Err(HostError {
+                    message: "TypeError: slope is a number".into(),
+                    refused: true,
+                })
+            }
             HostAction::Describe => {
                 let library = Some(format!("toy-lib {}", self.version));
                 answer.operator = operator(call.operator).map(|value| HostOperator {
@@ -780,6 +786,26 @@ fn an_operator_that_no_library_has_is_refused() {
     let toy = toy("toy");
     let error = hosted(&toy, json!(["lib.Absent"]), &data, json!({})).unwrap_err();
     assert!(error.contains("the `toy` host does not have it"), "{error}");
+}
+
+/// Every operator of every pipeline is made before the first fit.
+#[test]
+fn a_wrong_choice_is_refused_before_any_fit() {
+    let data = data();
+    let steep = json!({"class": "lib.Line", "params": {"slope": "steep"}});
+    for (choice, message) in [
+        (
+            steep,
+            "`toy:lib.Line` refuses its parameters: TypeError: slope is a number",
+        ),
+        (json!("lib.Absent"), "the `toy` host does not have it"),
+    ] {
+        let toy = toy("toy");
+        let steps = json!([{"model": {"_or_": ["lib.Line", choice]}}]);
+        let error = hosted(&toy, steps, &data, json!({})).unwrap_err();
+        assert!(error.contains(message), "{error}");
+        assert!(calls(&toy, "fit").is_empty());
+    }
 }
 
 /// The host proposes; Core fits, scores and chooses.

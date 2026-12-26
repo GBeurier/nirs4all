@@ -37,7 +37,8 @@ pub trait Host: Send + Sync {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HostAction {
-    /// Answers `operator`, or nothing when the host does not have it.
+    /// Answers `operator`, or nothing when the host does not have it. With a role in the task,
+    /// the host also makes the operator of this step with its parameters, or refuses them.
     Describe,
     /// Answers `handle`, and `classes` for a classifier.
     Fit,
@@ -76,7 +77,8 @@ pub struct HostTask {
     pub phase: String,
     pub variant_id: Option<String>,
     pub fold_id: Option<String>,
-    /// What the step does, for an operator that has several roles. Absent for `Describe`.
+    /// What the step does, for an operator that has several roles. Absent when `Describe` asks
+    /// for an operator without a step.
     pub role: Option<&'static str>,
     /// For an operator that draws and whose seed the user left empty: from the seed of the
     /// run and the place of the step, below 2^31 so that each language can use it.
@@ -371,6 +373,52 @@ pub(crate) fn host_method(
             library: described.library,
         }
     }))
+}
+
+/// The parameters of a step that its operator reads.
+pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    use crate::methods::{
+        METHODS_ESTIMATOR_FIT_INPUTS_PARAM, METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
+    };
+    let mut params = params.clone();
+    for reserved in [
+        dag_ml_core::ESTIMATOR_METHOD_PARAM,
+        METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
+        METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
+        "native_target_index",
+        dag_ml_core::COMBINED_FILTERS_PARAM,
+    ] {
+        params.remove(reserved);
+    }
+    params
+}
+
+/// Before any fit: the host of `reference` makes the operator of a step, or refuses its parameters.
+pub(crate) fn admit_operator(
+    reference: &str,
+    role: &'static str,
+    params: &BTreeMap<String, Value>,
+) -> Result<(), String> {
+    let session = host_session();
+    let Some(host) = session.as_ref().and_then(|session| session.host(reference)) else {
+        return Ok(());
+    };
+    let call = HostCall {
+        action: HostAction::Describe,
+        operator: &reference[host.language().len() + 1..],
+        params: &operator_params(params),
+        task: &HostTask {
+            role: Some(role),
+            ..HostTask::default()
+        },
+        handle: None,
+        rows: HostRows::default(),
+        state: None,
+    };
+    let answer = host.call(&call);
+    let refused =
+        |error: HostError| format!("`{reference}` refuses its parameters: {}", error.message);
+    answer.map(drop).map_err(refused)
 }
 
 /// Before a prediction: refuse a fitted state whose operator this session does not have, and
