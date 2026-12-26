@@ -24,13 +24,13 @@ def test_repeated_channels_cv_and_export_match_independent_oracle(tmp_path, monk
         chains = [[], [StandardScaler()], [RobustScaler()]]
         if action != "extend":
             chains.append([StandardScaler(), RobustScaler()])
+        if action == "replace":
+            chains = chains[2:]
         train_blocks, predicted_blocks = [], []
-        for index, chain in enumerate(chains):
-            if action != "replace" or index >= 2:
-                chain.append(MinMaxScaler())
-            fitted = make_pipeline(*chain).fit(train) if chain else None
-            train_blocks.append(fitted.transform(train) if fitted is not None else train)
-            predicted_blocks.append(fitted.transform(prediction) if fitted is not None else prediction)
+        for chain in chains:
+            fitted = make_pipeline(*chain, MinMaxScaler()).fit(train)
+            train_blocks.append(fitted.transform(train))
+            predicted_blocks.append(fitted.transform(prediction))
         return np.hstack(train_blocks), np.hstack(predicted_blocks)
 
     errors = []

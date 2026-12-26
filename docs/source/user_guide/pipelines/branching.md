@@ -176,7 +176,7 @@ branches = sorted({row["branch_name"] for row in result.filter() if row.get("bra
 # ['derivative', 'msc_detrend', 'snv_pca']
 ```
 
-The branches of a list are named `choice0`, `choice1` and so on.
+The branches of a list are named `branch_0`, `branch_1` and so on.
 
 ## Key Behaviors
 

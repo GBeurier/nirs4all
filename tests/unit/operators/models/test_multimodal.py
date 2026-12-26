@@ -5,7 +5,7 @@ import pytest
 from sklearn.base import clone
 from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
 
@@ -21,6 +21,12 @@ def test_the_model_learns_from_the_columns_of_all_sources():
     classifier = MultimodalClassifier({"nir": StandardScaler(), "vis": None}, LogisticRegression()).fit(X, classes)
     assert list(classifier.classes_) == ["high", "low"]
     np.testing.assert_array_equal(classifier.classes_[classifier.predict_proba(X).argmax(axis=1)], classifier.predict(X))
+
+
+def test_a_transform_with_a_sparse_result_gives_its_values():
+    rows = {"nir": X["nir"], "site": np.resize(["north", "south", "west"], (30, 1))}
+    predictions = [MultimodalRegressor({"nir": None, "site": OneHotEncoder(sparse_output=sparse)}, Ridge()).fit(rows, Y).predict(rows) for sparse in (True, False)]
+    np.testing.assert_array_equal(*predictions)
 
 
 def test_a_search_sets_the_parameters_of_a_source():

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, load_model, transfer
+from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, transfer
 from nirs4all_io import MultimodalDataset, dataset_item, metadata_cells, metadata_column
 
 from nirs4all.data import DatasetConfigs
@@ -48,14 +48,8 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
 def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     _refuse(options)
-    if not _is_matrix(data):
-        # The sources go to the steps that read them, by their names, and their columns by their bands.
-        record = dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)
-        names = {"sample_ids": record["dataset"]["sample_ids"]}
-        answer = model.predict(dataset=record)
-    else:
-        rows, names = _rows(data)
-        answer = model.predict(rows, **names)
+    given, names = _given(data)
+    answer = model.predict(**given)
     (block,) = answer["outputs"][0]["predictions"]
     if "sample_ids" in names and len(block["sample_ids"]) < len(names["sample_ids"]):  # `rep_to_sources` and `rep_to_pp` join the scans of a sample.
         names = {"sample_ids": block["sample_ids"]}
@@ -71,6 +65,22 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
         y_proba=np.asarray(scores["values"]) if scores else None,
         class_names=answer["class_labels"] if scores else None,
     )
+
+
+def transform(model: NativePipeline | FittedModel, data: Any, step: str | None) -> list[StepRows]:
+    """New rows after the fitted steps, for `nirs4all.transform`."""
+    given, _ = _given(data)
+    return model.transform(step=step, **given)
+
+
+def _given(data: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """New rows as a model of Core takes them, and their names when the user gave some."""
+    if _is_matrix(data):
+        rows, names = _rows(data)
+        return {"x": rows, **names}, names
+    # The sources go to the steps that read them, by their names, and their columns by their bands.
+    record = dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)
+    return {"dataset": record}, {"sample_ids": record["dataset"]["sample_ids"]}
 
 
 def _is_matrix(data: Any) -> bool:

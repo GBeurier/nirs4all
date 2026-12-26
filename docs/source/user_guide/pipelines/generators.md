@@ -403,6 +403,18 @@ pipeline = [
 print(count_combinations(pipeline))  # 16
 ```
 
+To read what a recipe generates before a run, ask what each variant changes from the first one:
+
+```python
+from nirs4all_core.generator import describe_variants
+
+told = describe_variants([MinMaxScaler(), {"model": Ridge, "alpha": {"_or_": [0.1, 1, 10]}}])
+told["first"]     # ['MinMaxScaler()', 'Ridge(alpha=0.1)']
+told["variants"]  # [[], ['step 2 (Ridge): alpha 1, was 0.1'], ['step 2 (Ridge): alpha 10, was 0.1']]
+```
+
+`nirs4all recipe-variants --input pipeline.yaml` gives the same for a recipe file.
+
 ---
 
 ## When a Variant Fails

@@ -3,7 +3,7 @@
 Train a calibration model on spectra, read its errors, save it and predict new spectra. Install nirs4all first: see
 {doc}`installation`.
 
-The data are the files `sample_data/regression` of the
+The data are the files that `sample_data/regression.yaml` describes, in the
 [examples folder](https://github.com/GBeurier/nirs4all/tree/main/examples): 191 spectra with a measured value, of which
 60 are test rows. Run the script in this folder, or give the path of your own data.
 

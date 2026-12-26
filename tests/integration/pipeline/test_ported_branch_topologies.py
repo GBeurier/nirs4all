@@ -50,18 +50,18 @@ def _ridge(*transforms: Any) -> Pipeline:
 # id: (splitter, steps after the splitter, [(name or name tokens, independent model)]).
 SUPPORTED: dict[str, tuple[Any, list[Any], list[tuple[Any, Pipeline]]]] = {
     "listed": (_shuffle(), [{"branch": [[STD], [MINMAX]]}, RIDGE], [
-        ("choice0", _ridge(StandardScaler())), ("choice1", _ridge(MinMaxScaler()))]),
+        ("branch_0", _ridge(StandardScaler())), ("branch_1", _ridge(MinMaxScaler()))]),
     "listed-instances": (_shuffle(), [{"branch": [[StandardScaler()], [MinMaxScaler()]]}, RIDGE], [
-        ("choice0", _ridge(StandardScaler())), ("choice1", _ridge(MinMaxScaler()))]),
+        ("branch_0", _ridge(StandardScaler())), ("branch_1", _ridge(MinMaxScaler()))]),
     "named": (_shuffle(), [{"branch": {"z_standard": [STD], "a_minmax": [MINMAX]}}, RIDGE], [
         ("z_standard", _ridge(StandardScaler())), ("a_minmax", _ridge(MinMaxScaler()))]),
     "same-operator": (_shuffle(), [{"branch": [[STD], [STD]]}, RIDGE], [
-        ("choice0", _ridge(StandardScaler())), ("choice1", _ridge(StandardScaler()))]),
-    "single": (_shuffle(), [{"branch": [[STD]]}, RIDGE], [("choice0", _ridge(StandardScaler()))]),
+        ("branch_0", _ridge(StandardScaler())), ("branch_1", _ridge(StandardScaler()))]),
+    "single": (_shuffle(), [{"branch": [[STD]]}, RIDGE], [("branch_0", _ridge(StandardScaler()))]),
     "three": (_shuffle(), [{"branch": [[STD], [MINMAX], [ROBUST]]}, RIDGE], [
-        ("choice0", _ridge(StandardScaler())), ("choice1", _ridge(MinMaxScaler())), ("choice2", _ridge(RobustScaler()))]),
+        ("branch_0", _ridge(StandardScaler())), ("branch_1", _ridge(MinMaxScaler())), ("branch_2", _ridge(RobustScaler()))]),
     "multi-step": (_shuffle(), [{"branch": [[STD, WIDE], [MINMAX]]}, RIDGE], [
-        ("choice0", _ridge(StandardScaler(), PCA(6))), ("choice1", _ridge(MinMaxScaler()))]),
+        ("branch_0", _ridge(StandardScaler(), PCA(6))), ("branch_1", _ridge(MinMaxScaler()))]),
     "models-in-branches": (_shuffle(), [{"branch": {"ridge": [STD, RIDGE], "pls": [STD, {"model": PLSRegression(5)}]}}], [
         ("ridge", _ridge(StandardScaler())), ("pls", make_pipeline(StandardScaler(), PLSRegression(5)))]),
 }

@@ -121,6 +121,7 @@ RECIPES: dict[str, tuple[list[Any], dict[str, Any]]] = {
                                   {"before": _same, "after": lambda: make_pipeline(make_union(_snv(), StandardScaler()), _pls())}),
     "branches before the copies": ([*BRANCH, _copies(), Seen(), FOLDS, {"model": _pls()}], {"before": lambda: make_union(_snv(), StandardScaler()), "after": _pls}),
     "excluded rows get no copy": ([EXCLUDE, _copies(), Seen(), FOLDS, {"model": _pls()}], {"before": _same, "after": _pls, "exclude": True}),
+    "copies leave with their excluded rows": ([_copies(), EXCLUDE, Seen(), FOLDS, {"model": _pls()}], {"before": _same, "after": _pls, "exclude": True}),
     "a scaler learns from the copies": ([_copies(), Seen(), StandardScaler(), FOLDS, {"model": Ridge()}], {"before": _same, "after": lambda: make_pipeline(StandardScaler(), Ridge())}),
 }
 
@@ -193,8 +194,3 @@ def test_the_copies_of_resampled_rows() -> None:
 
     expected = _scores((x[:16], y[:16], x[16:], y[16:]), resampled, Ridge, folds=KFold(2))
     assert (result.cv_best_score, result.best_rmse) == pytest.approx(expected, abs=1e-8)
-
-
-def test_a_filter_after_the_copies_is_refused() -> None:
-    with pytest.raises(UnsupportedRecipe, match="write it before the augmentation"):
-        nirs4all.run([_copies(), EXCLUDE, FOLDS, {"model": _pls()}], dataset_path("regression"), save_charts=False, verbose=0)

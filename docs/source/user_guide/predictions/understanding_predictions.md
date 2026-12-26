@@ -28,7 +28,7 @@ for row in result.predictions.filter_predictions():
 | --- | --- |
 | `fold0`, `fold1`, ... | The model of one fold. It learned from the training rows of this fold only, and so did the steps before it |
 | `avg` | The predictions of the folds together. On `val`, each row comes from the fold that left it out |
-| `w_avg` | The same, where the better folds weigh more |
+| `w_avg` | The same, where the better folds weigh more. On the test and training rows, `row["weights"]` gives the weight of each fold |
 | `fold0_agg`, `avg_agg`, ... | The same with one prediction for each physical sample, when the scans of a sample are joined |
 | `final` | The model that learned from all training rows. `export` and `predict` use it |
 

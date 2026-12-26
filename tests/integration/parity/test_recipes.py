@@ -35,6 +35,9 @@ CHANGED = {
     "sample_augmentation_gaussian": "the noise comes from the generator of Methods",
     "sample_augmentation_chained": "the noise comes from the generator of Methods",
     "sample_augmentation_after_savgol": "the noise comes from the generator of Methods",
+    "feature_augmentation_replace_three_views": "1.10 kept the raw spectra beside the three views; Core equals scikit-learn on the views alone",
+    "multi_source_sources_concat_then_rf": "a forest splits other values with numbers of 64 bits; Core equals scikit-learn",
+    "generator_finetune_params_optuna": "a forest splits other values with numbers of 64 bits, so the search meets other scores",
     "generator_sample_log_uniform_alpha": "1.10 drew the parameters without a seed",
     "generator_sample_seeded_alpha": "Core equals Ridge of scikit-learn with the drawn alpha of 0.004256, to 1e-9; no drawn alpha gives the numbers of 1.10",
 }

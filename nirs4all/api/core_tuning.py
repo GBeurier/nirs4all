@@ -1,6 +1,6 @@
 """The option `tuning` of `nirs4all.run`: a search of Core over the parameters and the choices of the steps.
 
-DAG-ML reads the names of `space`, and Core joins the rows of `score_data` and keeps the file of the trials. This
+DAG-ML reads the names of `space`, and Core joins the rows of `score_data` and `calibration_data` and keeps the file of the trials. This
 module gives them the steps, the arrays and the options of the user.
 """
 
@@ -17,7 +17,7 @@ from nirs4all_io import dataset_item
 from nirs4all.data.inputs import array_rows, read_dataset
 
 #: The options that the recipe language has under the same name.
-SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "direction", "n_trials", "phases", "force_params", "space")
+SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "coverage", "direction", "n_trials", "phases", "force_params", "space")
 #: The options of the file of the trials.
 STUDY = ("storage", "study_name", "resume")
 #: What a group of rows can have, in the order of a tuple.
@@ -44,10 +44,10 @@ class Tuning:
         self._callback = given.pop("progress_callback", None)
         if self._callback is not None and not callable(self._callback):
             raise TypeError("`progress_callback` of `tuning` must be a function.")
-        _known(given, {*SEARCH, *STUDY, "score_data"}, "tuning")
+        _known(given, {*SEARCH, *STUDY, "score_data", "calibration_data"}, "tuning")
         self.steps = _named(pipeline)
         self.options = {key: given[key] for key in SEARCH if key in given}
-        parts = {"train": data, **({"score": given["score_data"]} if "score_data" in given else {})}
+        parts = {"train": data} | {part: given[f"{part}_data"] for part in ("score", "calibration") if given.get(f"{part}_data") is not None}
         self.rows = _records(parts) if len(parts) > 1 or _is_rows(data) else None
         if given.get("resume") and "storage" not in given:
             raise ValueError("`resume` needs `storage`, the folder of the trials to continue.")
@@ -90,7 +90,7 @@ def _rows(part: str, data: Any, as_written: bool = False) -> dict[str, Any]:
     The targets of a dataset for a regression are numbers, or `as_written`."""
     from .core_run import item_of
 
-    place = {"train": "dataset", "score": "tuning.score_data"}[part]
+    place = {"train": "dataset", "score": "tuning.score_data", "calibration": "tuning.calibration_data"}[part]
     if part == "train" and (not _is_rows(data) or isinstance(data, tuple) and len(data) == 3 and isinstance(data[2], Mapping)):
         return item_of(data)
     if isinstance(data, (tuple, list)):
@@ -125,9 +125,9 @@ def _rows(part: str, data: Any, as_written: bool = False) -> dict[str, Any]:
 
 
 def _records(given: dict[str, Any]) -> dict[str, Any]:
-    """The rows of the training and of the score, as an item of Core."""
+    """The rows of the training, of the score and of the calibration, as an item of Core."""
     item = _rows("train", given["train"])
-    if "score" not in given:
-        return item
     targets = item["dataset"]["dataset"]["y"]
-    return {**item, "score_data": _rows("score", given["score"], targets is not None and targets["dtype"].startswith("<U"))["dataset"]}
+    as_written = targets is not None and targets["dtype"].startswith("<U")
+    others = {f"{part}_data": _rows(part, rows, as_written)["dataset"] for part, rows in given.items() if part != "train"}
+    return {**item, **others}

@@ -17,12 +17,14 @@ names. A refused command prints the reason and ends with the status 1.
 
 ```bash
 nirs4all recipe-check --input pipeline.yaml
+nirs4all recipe-variants --input pipeline.yaml --count 20
 nirs4all dataset-check --input dataset.yaml
 nirs4all dataset-diff --input dataset.yaml --other new.yaml
 ```
 
 `recipe-check` gives the number of steps and variants. It creates no operator, so only the run finds
-an unknown class or parameter. `dataset-check` shows how the file is read, the files that are missing
+an unknown class or parameter. `recipe-variants` lists the variants of a recipe with generators, and says
+what each one changes from the first, such as `step 2 (Ridge): alpha 10, was 1`. `dataset-check` shows how the file is read, the files that are missing
 and the keys that nothing uses. `dataset-diff` lists the places where two files are read differently, such as
 `sources[0].params.delimiter`.
 

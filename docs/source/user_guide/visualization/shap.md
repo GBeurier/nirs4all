@@ -58,13 +58,31 @@ wavelengths hold nearly the same information, so with more than 20 columns it hi
 | `output` | the first | A target or a class, by its name or its number |
 | `feature_names` | those of the data | Names of the columns |
 
-After SNV or a derivative, a hidden region makes a step in the spectrum. The explanation then takes longer, and
-neighbouring regions can have large values of opposite signs: read them together. `baseline="interpolate"` is much
-faster there.
+### Large values after SNV or a derivative
 
-A sampled method predicts rows x `n_samples` x groups x 20 times. With the default options, a row of 1000
-columns takes about 17 seconds. For a first look, explain a few rows, with a smaller `n_samples` and wider
-groups.
+A sampled method replaces the hidden columns by those of a background row. This makes a step at the two ends of the
+hidden region, and SNV or a derivative turns the step into a large signal that no real spectrum has. The model then
+answers far from its usual range. For a target between 0 and 80 and SNV, a derivative and PLS, the model gave -101 to 149
+for such spectra. The values of one row still add up to its prediction exactly, but neighbouring regions can have large
+values of opposite signs, larger than the target itself. The values are those of the definition of Shapley for this
+question; the question is about spectra that do not exist. A warning gives the two ranges when they differ much.
+
+Read neighbouring regions together, and compare several settings before you name a region. With `group_width=100` in
+place of 20, the largest value after SNV and a derivative was divided by two to four on two simulated datasets; after SNV
+alone it did not go down. `baseline="interpolate"` draws a line across the hidden region and makes no step. It halved the
+values on one dataset and nearly doubled them on the other, because SNV divides by the standard deviation of a spectrum
+that is then almost flat.
+
+### Time
+
+`permutation` predicts rows x background rows x (2 x `n_permutations` x (groups - 1) + 1) spectra. Ten rows of 2151
+columns make 108 groups and, with these ten rows as the background, 214,100 predictions: 16 seconds for SNV, a derivative
+and PLS.
+The time follows each of these numbers. For a first look, explain a few rows, with `n_samples=20`,
+`group_width=50`, or a baseline that is one spectrum (`"mean"` or `"interpolate"`): there is then one background row.
+
+A recipe whose steps are all affine (a derivative, a scaler, PLS, Ridge) needs no sampling. Its values are the slope of
+each column multiplied by its distance to the background mean, and take a tenth of a second.
 
 The background is part of the question. To ask why test rows differ from the training rows, give
 both and name them:

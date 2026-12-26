@@ -310,6 +310,29 @@ result = nirs4all.run(pipeline=[
 ], dataset="data/")
 ```
 
+## Choose the parameters by the prediction intervals
+
+`run(tuning=...)` can score its trials by the intervals of `nirs4all.calibrate`, and not by the error:
+
+```python
+result = nirs4all.run([Ridge()], (X_train, y_train), tuning={
+    "space": {"model.alpha": ("float_log", 1e-3, 1e3)},
+    "n_trials": 30,
+    "metric": "conformal_mean_width",
+    "coverage": 0.9,
+    "calibration_data": {"X": X_calibration, "y": y_calibration},
+    "score_data": {"X": X_score, "y": y_score},
+})
+```
+
+Each trial learns from the training rows, takes the width of its intervals from `calibration_data`, and
+measures them on `score_data`. No model learns from these two groups of rows, the final one included. The metrics are
+`conformal_mean_width`, `conformal_median_width`, `conformal_interval_score`, `conformal_abs_coverage_gap`,
+`conformal_missed_rate` and `conformal_observed_coverage`. A coverage of 0.9 needs 9 calibration samples or more. The scans of
+one sample, or the samples of one group, belong to one part.
+
+The search chose the final model with these rows. Give other rows to `nirs4all.calibrate` for its intervals.
+
 ## Combining with Preprocessing Search
 
 Combine `feature_augmentation` with hyperparameter tuning to find the best preprocessing + hyperparameter combination:
