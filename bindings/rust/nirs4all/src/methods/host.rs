@@ -76,6 +76,8 @@ pub struct HostTask {
     pub phase: String,
     pub variant_id: Option<String>,
     pub fold_id: Option<String>,
+    /// What the step does, for an operator that has several roles. Absent for `Describe`.
+    pub role: Option<&'static str>,
     /// For an operator that draws and whose seed the user left empty: from the seed of the
     /// run and the place of the step, below 2^31 so that each language can use it.
     pub seed: Option<u64>,
@@ -169,11 +171,13 @@ impl HostAnswer {
 #[serde(deny_unknown_fields)]
 pub struct HostOperator {
     /// `transformer`, `augmenter`, `sample_filter`, `regressor`, `classifier` or `splitter`.
+    /// A model that learns numbers or classes, as a network, has both: the task of the
+    /// dataset chooses.
     /// An augmenter changes copies of the training rows: `Fit` on the originals of the fit,
     /// then `Transform` for each copy number, with its own seed.
     pub roles: Vec<N4mRole>,
-    /// `inverse_transform`, `column_aligned`, and `nested_parameters` for an operator made of
-    /// named operators: `ridge__alpha` is a parameter of the one named `ridge`.
+    /// `inverse_transform`, `column_aligned`, and `open_params` for an operator that reads
+    /// parameters which it cannot list, so that a search may name any of them.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required` or `optional`, for `y`, `sample_weight` and `groups`.

@@ -19,7 +19,8 @@ const CENTER: &str = "toy:lib.Center";
 /// `lib.Shift` adds its seed to each cell of its copies, `lib.Low` keeps the rows whose
 /// first cell is below the mean, `lib.Root` is a square root and `lib.LowTarget` those whose target is,
 /// `lib.Noise` predicts its seed, `lib.Nearest` is a classifier with the nearest class
-/// mean, `lib.Halves` splits in two, `lib.Broken` refuses.
+/// mean, `lib.Net` is one of these two after its role, `lib.Halves` splits in two,
+/// `lib.Broken` refuses.
 struct Toy {
     language: &'static str,
     /// Version of `toy-lib`; 3 does not read an older state.
@@ -62,6 +63,12 @@ fn operator(name: &str) -> Option<Value> {
             json!(["predict_proba"]),
             json!({"y": "required"}),
         ),
+        "lib.Net" => {
+            return Some(json!({
+                "roles": ["regressor", "classifier"], "capabilities": ["open_params"],
+                "inputs": {"y": "required"},
+            }))
+        }
         "lib.Halves" => ("splitter", json!([]), json!({"x": "none", "y": "optional"})),
         _ => return None,
     };
@@ -69,6 +76,16 @@ fn operator(name: &str) -> Option<Value> {
         "roles": [role], "capabilities": capabilities, "inputs": inputs,
         "params": [{"name": "slope", "type": "any", "default": 1}],
     }))
+}
+
+/// The operator that does the work of a call.
+fn acting<'a>(call: &HostCall<'a>) -> &'a str {
+    match (call.operator, call.task.role) {
+        ("lib.Net", Some("classifier")) => "lib.Nearest",
+        ("lib.Net", Some("regressor")) => "lib.Line",
+        ("lib.Net", role) => panic!("{role:?}"),
+        (operator, _) => operator,
+    }
 }
 
 fn mean(values: impl Iterator<Item = f64> + Clone) -> f64 {
@@ -83,7 +100,7 @@ impl Toy {
     fn fit(&self, call: &HostCall<'_>) -> Result<HostAnswer, HostError> {
         let x = call.rows.x.unwrap();
         let mut answer = HostAnswer::default();
-        let model = match call.operator {
+        let model = match acting(call) {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
             "lib.Root" => vec![],
             "lib.Low" => vec![mean(column(x, 0))],
@@ -138,7 +155,7 @@ impl Toy {
             self.models.lock().unwrap()[&call.handle.unwrap()].clone(),
         );
         let low = |v: f64| f64::from(u8::from(v < model[0]));
-        let (cols, values) = match (call.operator, call.action) {
+        let (cols, values) = match (acting(call), call.action) {
             ("lib.Shift", _) => (x.cols, x.values.iter().map(|v| v + model[0]).collect()),
             ("lib.Root", _) => (x.cols, x.values.iter().map(|v| v.sqrt()).collect()),
             ("lib.Low", _) => (1, column(x, 0).map(low).collect()),
@@ -658,6 +675,30 @@ fn host_classifiers_take_the_places_of_a_merge() {
         let later = later(&[&toy], &record).unwrap();
         assert!([3., 7.].contains(&later));
     }
+}
+
+#[test]
+fn the_task_of_the_dataset_gives_the_role_of_a_network() {
+    let (mut data, line) = (data(), toy("toy"));
+    let net = toy("toy");
+    let record = hosted(&net, json!([{"model": "lib.Net"}]), &data, json!({})).unwrap();
+    let expected = hosted(&line, json!([LINE]), &data, json!({})).unwrap();
+    close(&record, &expected);
+    // The loaded model keeps its role.
+    assert_eq!(later(&[&net], &record), later(&[&line], &expected));
+    // The operator lists no parameter, and a search names one.
+    let recipe = json!([{"model": "lib.Net", "finetune_params":
+        {"sampler": "grid", "model_params": {"slope": [0.5, 1.0]}}}]);
+    let record = hosted(&toy("toy"), recipe, &data, json!({})).unwrap();
+    let last = &record["results"]["manifest"]["run"]["searches"][3];
+    assert_eq!(last["params"], json!({"slope": 1.0}));
+
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["y"] = json!({"dtype": "int64", "shape": [12],
+        "values": (0..12).map(|row| if row % 4 < 2 { 3 } else { 7 }).collect::<Vec<_>>()});
+    let record = hosted(&toy("toy"), json!([{"model": "lib.Net"}]), &data, json!({})).unwrap();
+    let expected = hosted(&toy("toy"), json!(["lib.Nearest"]), &data, json!({})).unwrap();
+    close(&record, &expected);
 }
 
 #[test]

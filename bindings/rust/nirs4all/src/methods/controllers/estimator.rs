@@ -802,12 +802,13 @@ impl NodeMethod {
         )
         .and_then(|mut method| {
             let params = &task.node_plan.params;
-            method.host = HostNode::new(&method.info, params, HostTask::of(task))?;
+            method.host = HostNode::new(&method.info, params, HostTask::of(task, role))?;
             if !method.combined.is_empty() {
                 let others = CombinedFilters::of(params)?.into_iter();
                 let others = others.flat_map(|others| others.filters);
                 for (filter, other) in method.combined.iter_mut().zip(others) {
-                    filter.host = HostNode::new(&filter.info, &other.params, HostTask::of(task))?;
+                    filter.host =
+                        HostNode::new(&filter.info, &other.params, HostTask::of(task, role))?;
                 }
             }
             Ok(method)
@@ -1353,7 +1354,7 @@ impl StepAugmenter {
                 mixes: false,
                 // Core does not know if it reads the other rows.
                 together: true,
-                host: Some((HostTask::of(task), params)),
+                host: Some((HostTask::of(task, N4mRole::Augmenter), params)),
             });
         }
         // A target-mixing augmenter (Mixup) mixes `y` too: only appended
@@ -2734,6 +2735,7 @@ impl RuntimeController for MethodsEstimatorController {
         let scope = HostTask {
             node_id: task.split_id.clone(),
             phase: Phase::Plan.as_str().into(),
+            role: Some(N4mRole::Splitter.as_str()),
             ..HostTask::default()
         };
         if let Some(host) = HostNode::new(&method, &task.params, scope)? {

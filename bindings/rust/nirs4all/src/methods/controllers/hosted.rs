@@ -22,12 +22,13 @@ pub(crate) fn fitted_method_id(artifact: &ArtifactRef) -> Option<&str> {
 }
 
 impl HostTask {
-    pub(super) fn of(task: &NodeTask) -> Self {
+    pub(super) fn of(task: &NodeTask, role: N4mRole) -> Self {
         Self {
             node_id: task.node_plan.node_id.to_string(),
             phase: task.phase.as_str().into(),
             variant_id: task.variant_id.as_ref().map(ToString::to_string),
             fold_id: task.fold_id.as_ref().map(ToString::to_string),
+            role: Some(role.as_str()),
             seed: task.seed,
         }
     }
