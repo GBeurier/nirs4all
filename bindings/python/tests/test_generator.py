@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from nirs4all_core.generator import (
     count_combinations,
+    describe_variants,
     expand_spec,
     expand_spec_iter,
     expand_spec_with_choices,
@@ -119,3 +120,18 @@ def test_presets_warnings_and_keywords_come_from_dag_ml():
     assert "'x' not in choices" in recipe_warnings({"_or_": ["a", "b"], "_mutex_": [["x", "a"]]})[0]
     words = {word["name"]: word for word in recipe_keywords()}
     assert words["_or_"]["place"] == "generator" and words["_or_"]["text"]
+
+
+def test_the_variants_are_told_in_words() -> None:
+    class Scale:
+        def __repr__(self) -> str:
+            return "Scale(copy=True)"
+
+    class Ridge:
+        pass
+
+    told = describe_variants([{"_or_": [Scale(), None]}, {"model": Ridge, "alpha": {"_or_": [0.1, 1.0]}}])
+    assert told["first"] == ["Scale(copy=True)", "Ridge(alpha=0.1)"]
+    alpha, scale = "step 2 (Ridge): alpha 1.0, was 0.1", "step 1: no step, was Scale(copy=True)"
+    assert told["variants"] == [[], [alpha], [scale], [scale, alpha]]
+    assert len(describe_variants({"_range_": [1, 50]}, seed=9, sample_size=4)["variants"]) == 4

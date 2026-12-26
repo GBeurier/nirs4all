@@ -57,7 +57,8 @@ const shaped = (row) => {
 };
 
 /** Read the scored rows of a run or of several: `top`, `best`, `query`, `report`, `models`,
- * `notes`, `validate` or `classes` (those of the final model, in the order of its probabilities). */
+ * `notes`, `validate`, `classes` (those of the final model, in the order of its probabilities) or
+ * `steps` (its steps before the models, with their operators and parameters). */
 export async function pipelineResults(object, name = 'top', request = {}) {
   const asked = { ...request, name };
   if (typeof asked.group_by === 'string') asked.group_by = [asked.group_by];
@@ -68,7 +69,7 @@ export async function pipelineResults(object, name = 'top', request = {}) {
   if (name === 'classes') return rows[0].classes;
   if (name === 'notes' || name === 'validate') return rows[0];
   if (name === 'models') return rows.map((entry) => ({ ...entry, cv_entry: shaped(entry.cv_entry), final_entry: shaped(entry.final_entry) }));
-  return rows.map(shaped);
+  return name === 'steps' ? rows : rows.map(shaped);
 }
 
 /** The final model of the pipeline that a row of `pipelineResults` names. `row` is also one of
@@ -111,6 +112,17 @@ async function rowsOf(X, options) {
     return { dataset: await recordOf(X, options) };
   }
   return { x: exactJson(X), sample_ids: json(options.sampleIds ?? X.map((_, row) => `predict:${row}`)), metadata: json(options.metadata) };
+}
+
+/** New rows after the fitted steps of a model, given as for `pipelineExplain`: `tables` has the
+ * rows as each model of the pipeline reads them, or, with `step`, the name or the `node` of one of
+ * `pipelineResults(run, 'steps')`, as this step gives them. A table has `sample_ids`, `values`, and
+ * the names and the wavelengths of its columns in `sources`. */
+export async function pipelineTransform(model, X, options = {}) {
+  const stored = model instanceof FittedModel ? model.toBytes() : model;
+  const { text } = await audit('pipeline-transform', stored, { ...await rowsOf(X, options), step: json(options.step) },
+    stored === model ? options : { ...model.options, ...options });
+  return warned(text);
 }
 
 /** SHAP values of the predictions of a run or of its `.n4a` file, in a `nirs4all.explanation.v1`
@@ -195,11 +207,12 @@ export async function trainingColumns(data, trained, options = {}) {
 }
 
 /** The recipes that the generators of `recipe` stand for, without a run. `start` and `stop` are
- * places from 0, the last one left out. */
+ * places from 0, the last one left out. `changes` adds in words the steps of the `first` one, and
+ * the `changes` of each variant from it. */
 export async function expandRecipe(recipe, options = {}) {
-  const { seed, sample, start, stop } = options;
+  const { seed, sample, start, stop, changes } = options;
   const { text } = await ask('recipe-expand', { template: json(recipe), recipe: 'true', seed: json(seed), sample: json(sample),
-    start: json(start), stop: json(stop) }, options);
+    start: json(start), stop: json(stop), changes: json(changes) }, options);
   return warned(text);
 }
 

@@ -639,4 +639,15 @@ fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
         replayed(&made.container, &folded).unwrap().0,
         replayed(&expected, &folded).unwrap().0
     );
+
+    let ids = whole["dataset"]["sample_ids"].as_array().unwrap();
+    let tuning = json!({"sampler": "grid", "space": {"alpha": [0.125, 800.0]}, "coverage": 0.6,
+        "metric": "conformal_mean_width", "score_sample_ids": ids[..3],
+        "calibration_sample_ids": ids[3..6]});
+    let request = json!({"dataset": whole, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
+        "dsl": [SCALE, ridge()], "tuning": tuning}});
+    let run = run_pipeline(&request, "spectra", &library(), "dsl-test").unwrap();
+    let error = again(&sealed(&run), &folded, RetrainMode::Full).err();
+    let error = format!("{error:?}");
+    assert!(error.contains("with the mode `transfer`"), "{error}");
 }

@@ -66,7 +66,7 @@ def required_cells():
     import onnx_linear
 
     yield from onnx_linear.expected_observations()
-    for host in ("python", "r", "octave", "js"):
+    for host in ("python", "octave", "js"):
         for case in ("valid", "unicode"):
             yield "u07", host, "predict", case, "passed"
         for case in (

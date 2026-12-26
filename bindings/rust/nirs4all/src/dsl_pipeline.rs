@@ -70,6 +70,8 @@ struct Input {
     charts: bool,
     /// The name of the dataset in the results, when it is not its own.
     dataset_name: Option<String>,
+    /// The numbers that the rows have in the results, when the user left rows out of the record.
+    row_numbers: Option<Vec<usize>>,
 }
 
 /// The task of a dataset that declares none, as the models of the recipe decided it.
@@ -852,7 +854,12 @@ fn fit_dsl_fields(
     purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
     let mut warnings = Vec::new();
-    let joined = super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+    let mut joined = super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+    let unlabelled = &joined.as_ref().unwrap_or(dataset)["dataset"];
+    if let Some((groups, warning)) = nirs4all_io_core::dataset_rows::complete_groups(unlabelled) {
+        warnings.extend(warning);
+        joined.get_or_insert_with(|| dataset.clone())["dataset"]["groups"] = groups;
+    }
     let dataset = joined.as_ref().unwrap_or(dataset);
     let written = dataset;
     let mut manifest = methods_manifest(library)?;
@@ -1457,6 +1464,15 @@ fn fit_dsl_fields(
         .into_iter()
         .flatten();
     let mut sample_ids = named.filter_map(Value::as_str).collect::<Vec<_>>();
+    if let Some(numbers) = input.row_numbers.filter(|_| !sample_ids.is_empty()) {
+        // The rows of `score_data` and `test_data` follow those of the dataset.
+        let next = numbers.iter().max().map_or(0, |last| last + 1);
+        let more = sample_ids.len().saturating_sub(numbers.len());
+        let named = std::mem::replace(&mut sample_ids, vec![""; next + more]);
+        for (number, name) in numbers.into_iter().chain(next..).zip(named) {
+            sample_ids[number] = name;
+        }
+    }
     if sample_ids.is_empty() {
         let rows = provider.dataset_rows().records.iter();
         sample_ids.extend(rows.map(|row| row.sample_id.as_str()));

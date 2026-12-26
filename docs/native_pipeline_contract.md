@@ -1,6 +1,6 @@
 # Native pipeline JSON contract
 
-Python `run_pipeline`, R `nirs4all_run_pipeline`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
+Python `run_pipeline`, R `nirs4all_run`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
 
 The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Integer classes outside exact f32 integer representation are refused by IO rather than rounded. Classes can also be [given by name](#classes-given-by-name).
 
@@ -227,8 +227,17 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   parameter of the model, as `alpha`. The results keep the written name.
 - `score_sample_ids` in `tuning` names the training rows that score the trials. No model
   learns from them, the final one included, and a notice of the run gives their number.
+- `metric` in `tuning` can be a measure of the prediction intervals: `conformal_mean_width`,
+  `conformal_median_width`, `conformal_mean_interval_score` (also `conformal_interval_score`),
+  `conformal_abs_coverage_gap`, `conformal_missed_rate` or `conformal_observed_coverage`. It needs
+  `score_sample_ids`, and `calibration_sample_ids` with other training rows. Each trial predicts the
+  calibration rows, takes from them the half width for `coverage` (0.9), measures the intervals on
+  the score rows, and drops this calibrator. No model learns from the calibration rows, and they
+  are in no score. The results keep the ordinary metrics. For intervals on new rows, calibrate the
+  final model with `pipeline-calibrate` and other rows.
 - `score_data` beside `pipeline` is a dataset with these rows, when they are not in the first
-  one, and `test_data` is a dataset with test rows. Both have the sources of the first dataset
+  one, `calibration_data` is the same for `calibration_sample_ids`, and `test_data` is a
+  dataset with test rows. They have the sources of the first dataset
   and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
   only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
 - A retrain searches again on the new rows, with the same seed.
@@ -343,8 +352,7 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
   accepted and not read. A recipe without this branch needs no metadata. In the SDKs it
   is the argument `metadata` of the prediction:
   - Python: `model.predict(X, sample_ids=ids, metadata={"site": [...]})`
-  - R: `nirs4all_pipeline_predict(model, X, ids, metadata = list(site = ...))`, or a
-    data frame
+  - R: `nirs4all_predict(model, nirs4all_dataset(X, sample_ids = ids, metadata = table))`
   - Octave: `model.predict(X, 'sampleIds', ids, 'metadata', struct('site', {{...}}))`
   - JavaScript: `model.predict(X, {sampleIds, metadata: {site: [...]}})`. In a web page,
     the prediction dataset carries its `metadata`.
@@ -481,8 +489,8 @@ The recipe is the same as for classes given as integers. The prediction holds th
 
 - Python: `model = core.run_pipeline(data, recipe)`, then
   `model.predict(X, sample_ids=ids)["labels"]`
-- R: `model <- nirs4all_run_pipeline(data, recipe)`, then
-  `nirs4all_pipeline_predict(model, X, ids)$labels`. The classes can be a factor; the order
+- R: `result <- nirs4all_run(recipe, data)`, then
+  `nirs4all_predict(result, X, ids)$y_pred`. The classes can be a factor; the order
   of its levels is not used.
 - Octave: `model = nirs4all.runPipeline(data, recipe);`, then
   `result = model.predict(X, 'sampleIds', ids); result.labels`
@@ -643,6 +651,8 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 | `{"name": "top", "n": 5}` | The best rows by the validation score |
 | `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
 | `{"name": "report"}` | The table of the models |
+| `{"name": "compare", "rows": [{"branch_name": "snv"}, {"branch_name": "msc"}]}` | For each pair of rows: their scores on the samples that both predict, `difference` (first minus second), `better`, `n_rows` and `n_units`, the number of independent samples |
+| `{"name": "summary", "by": ["branch_name"], "metrics": ["rmse"]}` | For each group of rows: `count`, `mean`, `sd` (population), `min` and `max` of the scores over the single folds, and its `rank` |
 | `{"name": "models"}` | Each model name, with its best score in cross-validation and its refitted model |
 | `{"name": "validate"}` | Whether the predictions and scores hold a NaN or miss, and where |
 | `{"name": "classes"}` | `classes` of the final model, names or numbers, in the order of its probabilities. A regression has none |
@@ -652,7 +662,14 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 on a finished run too: they answer the rows by sample, with the scores of DAG-ML on them. A row
 also has `branch_name` (for a branch by metadata, the group), `params` (those of its model, as
 written), `best_params` (those that the search of its fold chose), `preprocessings`, `n_samples` and
-`n_features`, and `query` filters by `branch_name`.
+`n_features`, and `query` filters by `branch_name`. `weights` of a `w_avg` row on the train or the
+test rows gives the part of each fold, from its validation score. The other rows have none: on
+the validation rows, one model predicts each row, so `w_avg` is `avg`.
+
+In `compare`, each of `rows` has the filters of `query` and must name one row. Without `fold_id` it
+is the average over the folds, or the final model when `partition` is `test`. `metric` is the
+selection metric by default. A score on all common samples together can differ from the mean of
+the scores of the folds. The answer has no confidence interval.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
 `rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
@@ -997,7 +1014,7 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 | Host | Call |
 | --- | --- |
 | Python | `run_pipeline(dataset, recipe, folds=folds)` |
-| R | `nirs4all_run_pipeline(dataset, recipe, folds = folds)` |
+| R | `nirs4all_run(recipe, nirs4all_dataset(X, y, folds = folds))` |
 | MATLAB/Octave | `nirs4all.runPipeline(dataset, recipe, 'folds', folds)` |
 | Node | `runPipeline(dataset, recipe, { folds })` |
 | Browser | `runBrowserPipeline(dataset, { pipeline: recipe, folds })` |
@@ -1051,6 +1068,30 @@ recipe-specific fit inputs as `operands=` in Python or `{ operands }` in
 Node's options. Retraining takes fresh operands when the recipe needs them.
 Both façades refuse requests that supply a stack together with a linear
 pipeline. The Core CLI validates the stack recipe and its fit inputs.
+
+## Rows after the steps of a model
+
+`transform_pipeline` gives new rows after the fitted steps of a stored model. It makes the ordinary
+prediction, in which each step notes the rows that it gives.
+
+```python
+[spectra] = model.transform(X, step="snv")
+```
+
+In JavaScript it is `pipelineTransform(model, X, { step: 'snv' })`, in Octave
+`nirs4all.pipelineTransform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
+or `--archive`, and the rows as `pipeline-predict`, with `step`. Without `step`, the answer has the rows as
+each model of the pipeline reads them.
+
+- `tables` has one table for a plain pipeline, one for each model of a stack, and one for each branch or
+  source that has the step. A table has `node`, `name`, `branch`, `sample_ids` in the order of the request,
+  and `values`.
+- `sources` describes the columns, which stand side by side: `name`, `columns`, `feature_names`, `unit` and
+  `coordinates`. They are null for columns that the steps made, such as the scores of a PCA, and `name` is
+  null for the predictions that the last model of a stack reads.
+- `step` is a name, or the `node` of a step. The request `{"name": "steps"}` of `results-read` lists the
+  steps before the models, with their operators and parameters. A name of steps that follow each other in one
+  chain is refused: give the `node`. A step on the target gives no rows.
 
 ## Explain a model
 

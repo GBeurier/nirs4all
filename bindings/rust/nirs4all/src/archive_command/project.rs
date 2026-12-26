@@ -28,6 +28,11 @@ const COMMANDS: [(&str, &[&str], &str); 23] = [
         "Show a recipe or a step in JSON or YAML as JSON",
     ),
     (
+        "recipe-variants",
+        &["input", "seed", "count", "output"],
+        "List the variants of a recipe, with what each one changes from the first",
+    ),
+    (
         "dataset-check",
         &["input", "output"],
         "Check a dataset file in JSON or YAML, or a folder, and show how it is read",
@@ -158,7 +163,7 @@ const COMMANDS: [(&str, &[&str], &str); 23] = [
 ];
 
 /// Commands of the other modules that a person uses too.
-const OTHERS: [(&str, &str); 22] = [
+const OTHERS: [(&str, &str); 23] = [
     ("pipeline-run", "Run a recipe on a dataset"),
     ("pipeline-predict", "Predict with the record of a run"),
     ("pipeline-retrain", "Fit the recipe of a run on new data"),
@@ -187,6 +192,10 @@ const OTHERS: [(&str, &str); 22] = [
         "Explain the predictions of a model by its columns",
     ),
     (
+        "pipeline-transform",
+        "Give new rows after the fitted steps of a model",
+    ),
+    (
         "transfer-choice",
         "Rank the steps that bring the rows of another instrument close",
     ),
@@ -211,6 +220,7 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
         "help" => return emit_bytes(values, help().as_bytes()),
         "recipe-check" => check_recipe(Path::new(required(values, "input")?))?,
         "recipe-read" => document(Path::new(required(values, "input")?))?,
+        "recipe-variants" => list_variants(values)?,
         "dataset-check" => check_dataset(Path::new(required(values, "input")?))?,
         "dataset-diff" => {
             let read = |name| check_dataset(Path::new(required(values, name)?));
@@ -284,18 +294,46 @@ fn document(path: &Path) -> Result<Value> {
     Ok(read.map_err(|error| named(&error))?)
 }
 
-fn check_recipe(path: &Path) -> Result<Value> {
+/// The steps of a recipe file.
+fn written_steps(path: &Path) -> Result<Value> {
     let mut recipe = document(path)?;
-    let steps = match &mut recipe {
-        Value::Array(_) => recipe,
-        Value::Object(fields) => ["pipeline", "steps", "dsl"]
+    match &mut recipe {
+        Value::Array(_) => Ok(recipe),
+        Value::Object(fields) => Ok(["pipeline", "steps", "dsl"]
             .iter()
             .find_map(|name| fields.remove(*name))
-            .ok_or("the recipe has no list `pipeline`")?,
-        _ => {
-            return Err("a recipe is a list of steps, or a mapping with the list `pipeline`".into())
-        }
+            .ok_or("the recipe has no list `pipeline`")?),
+        _ => Err("a recipe is a list of steps, or a mapping with the list `pipeline`".into()),
+    }
+}
+
+/// The first `count` variants, all of them by default.
+fn list_variants(values: &Values) -> Result<Value> {
+    let number = |key| -> Result<Option<u64>> {
+        let given = text(values, key)?.map(|text| {
+            let read = text.parse::<u64>();
+            read.map_err(|_| format!("--{key} is a whole number, and not `{text}`"))
+        });
+        Ok(given.transpose()?)
     };
+    let steps = written_steps(Path::new(required(values, "input")?))?;
+    let request = json!({"template": steps, "recipe": true, "changes": true,
+        "seed": number("seed")?, "stop": number("count")?});
+    let mut page: Value = serde_json::from_str(&expand_recipe_json(&request.to_string())?)?;
+    let variants = page["variants"].as_array_mut().into_iter().flatten();
+    let variants = variants.map(|one| {
+        let number = one["index"].as_u64().map(|index| index + 1);
+        json!({"variant": number, "changes": one["changes"].take()})
+    });
+    let variants = variants.collect::<Vec<_>>();
+    Ok(
+        json!({"total_count": page["total_count"], "first": page["first"], "variants": variants,
+        "warnings": page["warnings"]}),
+    )
+}
+
+fn check_recipe(path: &Path) -> Result<Value> {
+    let steps = written_steps(path)?;
     let Some(count) = steps.as_array().map(Vec::len).filter(|count| *count > 0) else {
         return Err("`pipeline` must be a list with at least one step".into());
     };
@@ -718,6 +756,19 @@ mod tests {
         );
         assert_eq!(report, json!({"steps": 2, "variants": 2, "warnings": []}));
         assert_eq!(check(&format!("[{scatter}, {model}]")).unwrap(), report);
+        let two = Path::new("2");
+        for count in [vec![], vec![("count", two)]] {
+            let options = [vec![("input", path.as_path())], count].concat();
+            let list = run("recipe-variants", &options).unwrap();
+            assert_eq!(
+                list["first"],
+                json!(["snv", "pls_regression(n_components=2)"])
+            );
+            assert_eq!(
+                list["variants"],
+                json!([{"variant": 1, "changes": []}, {"variant": 2, "changes": ["step 1: no step, was snv"]}])
+            );
+        }
         let report = check(&format!(
             "[{{auto_transfer_preproc: {{top_k: 2}}}}, {model}]"
         ));
