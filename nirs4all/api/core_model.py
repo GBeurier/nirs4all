@@ -53,8 +53,6 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
         # The sources go to the steps that read them, by their names, and their columns by their bands.
         record = dict(data) if isinstance(data, Mapping) else record_of(data)
         names = {"sample_ids": record["dataset"]["sample_ids"]}
-        if isinstance(model, FittedModel):  # It reads this partition.
-            record["dataset"] = {**record["dataset"], "partitions": {"dtype": "<U7", "shape": [len(names["sample_ids"])], "values": ["predict"] * len(names["sample_ids"])}}
         answer = model.predict(dataset=record)
     else:
         rows, names = _rows(data)
