@@ -273,6 +273,34 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     assert_eq!((top.len(), &top[0]["fold_id"]), (1, &json!("final_agg")));
     assert_eq!(best(json!({"name": "report"})).len(), 1);
 
+    // A run without `aggregate` gives the same rows when a question asks for them.
+    let finished = |request: Value| crate::read_results(&plain["results"], &request);
+    let by = json!({"column": "leaf", "method": "median"});
+    let all = json!({"name": "query", "arrays": true, "aggregate": by});
+    let nameless = |mut rows: Vec<Value>| {
+        rows.iter_mut().for_each(|row| row["run_id"] = Value::Null);
+        rows
+    };
+    let expected = nameless(best(json!({"name": "query", "arrays": true})));
+    assert!(nameless(finished(all).unwrap()) == expected);
+    let asked = finished(json!({"name": "top", "aggregate": by, "scope": "refit"})).unwrap();
+    assert_eq!(asked[0]["fold_id"], "final_agg");
+    let error = finished(json!({"name": "top", "aggregate": {"column": "tree"}})).unwrap_err();
+    assert!(
+        error.contains("no `tree`. Its metadata columns: leaf"),
+        "{error}"
+    );
+    let chart = json!({"chart": "observed_predicted", "result": plain,
+        "options": {"by_sample": by, "partition": "val", "scope": "average"}});
+    let chart = crate::charts::describe(&serde_json::from_value(chart).unwrap()).unwrap();
+    let points = serde_json::to_value(chart).unwrap()["panels"][0]["series"].clone();
+    let points = points
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["kind"] == "points");
+    assert_eq!(points.unwrap()["x"].as_array().unwrap().len(), 10);
+
     let refused = |aggregate: Value, text: &str| {
         let mut data = data.clone();
         data["dataset"]["metadata"]["note"] = json!(vec![Value::Null; 36]);

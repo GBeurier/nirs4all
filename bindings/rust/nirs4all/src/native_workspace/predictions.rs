@@ -151,7 +151,7 @@ impl Query {
             let first = if run_index == start_run { start_row } else { 0 };
             let rows = std::mem::take(&mut view.predictions);
             for (row_index, prediction) in rows.into_iter().enumerate().skip(first) {
-                if !self.filters.matches(&prediction) {
+                if !self.filters.matches(&view, &prediction) {
                     continue;
                 }
                 // Look ahead one matching block so an exhausted page has no cursor.
