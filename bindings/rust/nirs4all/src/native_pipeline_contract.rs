@@ -20,10 +20,10 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
         "training_outcome",
         "package",
     ];
-    if record
-        .as_object()
-        .is_none_or(|o| o.len() != keys.len() || keys.iter().any(|k| !o.contains_key(*k)))
-        || (!stack && !dsl && record["schema"] != "nirs4all.native-pipeline.v1")
+    if record.as_object().is_none_or(|o| {
+        o.len() != keys.len() + usize::from(dsl && o.contains_key("results"))
+            || keys.iter().any(|k| !o.contains_key(*k))
+    }) || (!stack && !dsl && record["schema"] != "nirs4all.native-pipeline.v1")
         || record["schema_version"] != 1
     {
         return Err("unsupported native pipeline envelope, or one of a later version".into());

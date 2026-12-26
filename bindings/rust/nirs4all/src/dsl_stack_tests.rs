@@ -329,7 +329,9 @@ fn no_held_out_row_of_a_stack_changes_its_own_prediction() {
     let mut test = data.clone();
     for row in (0..40).filter(|row| fold(*row).is_none()) {
         test["dataset"]["y"]["values"][row] = json!(-70.0);
-        test["dataset"]["sources"][0]["array"]["values"][row] = json!(vec![9.0; 28]);
+        test["dataset"]["sources"][0]["array"]["values"][row] = json!((0..28)
+            .map(|channel| 9.0 * channel as f64)
+            .collect::<Vec<_>>());
     }
     let other = run(stack(pls(2)), &test).unwrap();
     assert_eq!(held_out(&other), before);

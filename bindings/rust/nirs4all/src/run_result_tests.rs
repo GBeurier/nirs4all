@@ -1,0 +1,176 @@
+//! Numbers by hand: every score is computed again here from the rows beside it.
+use super::*;
+use crate::pipeline_workflow::run_pipeline;
+use crate::test_fixture::dense_training_record;
+
+const RIDGE: &str = "n4m:models.regularized.ridge";
+pub(crate) const SCALE: &str = "n4m:preprocessing.scaling.standard_scale";
+pub(crate) const TEST: [usize; 3] = [2, 5, 11];
+
+/// Twelve rows, nine for training in three folds and three for the test.
+pub(crate) fn data() -> Value {
+    let mut data = dense_training_record();
+    for row in 0..12 {
+        if TEST.contains(&row) {
+            data["dataset"]["partitions"]["values"][row] = json!("test");
+        }
+    }
+    data
+}
+
+pub(crate) fn ridges() -> Value {
+    json!([{"class": SCALE}, {"model": {"class": RIDGE, "params": {"alpha": {"_or_": [0.1, 100.0]}}}}])
+}
+
+pub(crate) fn run(dsl: Value, data: &Value) -> Value {
+    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
+    let row = |i: usize| (!TEST.contains(&i)).then_some(i % 3);
+    let fold = |fold: usize| {
+        let ids = |own: bool| (0..12).filter(move |i| row(*i).is_some_and(|f| (f == fold) == own));
+        let name = |i| format!("s{i}");
+        json!({"fold_id": format!("f{fold}"), "train_sample_ids": ids(false).map(name).collect::<Vec<_>>(),
+            "validation_sample_ids": ids(true).map(name).collect::<Vec<_>>()})
+    };
+    let record = json!({"dataset": data, "pipeline": recipe, "folds": [fold(0), fold(1), fold(2)]});
+    run_pipeline(&record, "spectra", library.as_ref(), "run:result-test").unwrap()
+}
+
+/// The stored rows with these values.
+fn rows(results: &Value, wanted: Value) -> Vec<Value> {
+    let rows = results["predictions"].as_array().unwrap().iter();
+    let wanted = wanted.as_object().unwrap();
+    let found = rows.filter(|row| wanted.iter().all(|(name, value)| row[name] == *value));
+    found.cloned().collect()
+}
+
+pub(crate) fn numbers(value: &Value) -> Vec<f64> {
+    serde_json::from_value(value.clone()).unwrap()
+}
+
+pub(crate) fn rmse(row: &Value) -> f64 {
+    let (truth, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
+    let squares = truth.iter().zip(&predicted).map(|(t, p)| (t - p).powi(2));
+    (squares.sum::<f64>() / truth.len() as f64).sqrt()
+}
+
+/// Write the three files of the owner's format, which checks every row, and read them.
+pub(crate) fn stored(results: &Value) -> Value {
+    let view = NativeResultsView {
+        manifest: results["manifest"].clone(),
+        score_set: results["score_set"].clone(),
+        predictions: serde_json::from_value(results["predictions"].clone()).unwrap(),
+    };
+    let folder = tempfile::tempdir().unwrap();
+    dag_ml_results::write_native_results(
+        folder.path(),
+        view.manifest.clone(),
+        view.score_set.clone(),
+        view.predictions.clone(),
+    )
+    .unwrap();
+    let read = dag_ml_results::read_native_results(folder.path()).unwrap();
+    assert_eq!(read, view);
+    serde_json::to_value(read).unwrap()
+}
+
+#[test]
+fn every_row_holds_the_samples_of_its_fold_and_partition_and_their_score() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let y = numbers(&data["dataset"]["y"]["values"]);
+    let record = run(ridges(), &data);
+    let results = stored(&record["results"]);
+    let all = rows(&results, json!({}));
+    let mut seen = BTreeSet::new();
+    for row in &all {
+        let partition = row["partition"].as_str().unwrap();
+        let fold = row["fold_id"].as_str().unwrap();
+        let samples = numbers(&row["sample_indices"]);
+        let expected = (0..12).filter(|row| match partition {
+            "test" => TEST.contains(row),
+            _ if TEST.contains(row) => false,
+            "val" => !fold.starts_with('f') || fold == format!("f{}", row % 3),
+            _ => fold == "final" || !fold.starts_with('f') || fold != format!("f{}", row % 3),
+        });
+        // The samples are in the order of the dataset.
+        let found = samples.iter().map(|s| *s as usize).collect::<Vec<_>>();
+        assert_eq!(found, expected.collect::<Vec<_>>(), "{partition} {fold}");
+        let ids = found.iter().map(|row| json!(format!("s{row}")));
+        assert_eq!(row["sample_ids"], ids.collect::<Value>());
+        for (sample, truth) in samples.iter().zip(numbers(&row["y_true"])) {
+            assert_eq!(truth, y[*sample as usize]);
+        }
+        let score = row["scores"][partition]["rmse"].as_f64().unwrap();
+        assert!((score - rmse(row)).abs() < 1e-12, "{partition} {fold}");
+        assert_eq!(row[format!("{partition}_score")], json!(score));
+        seen.insert((
+            row["variant_id"].to_string(),
+            partition.to_owned(),
+            fold.to_owned(),
+        ));
+    }
+    // The selected variant: 3 folds, 2 averages and the refit, on 3 partitions without a
+    // validation of the refit. The other one: its validation rows.
+    assert_eq!((all.len(), seen.len()), (17 + 5, 17 + 5));
+    // The average on the validation rows is the rows of the folds.
+    let selected =
+        json!({"variant_id": results["manifest"]["selected_variant_id"], "partition": "val"});
+    let joined = |folds: fn(&str) -> bool| {
+        let rows = rows(&results, selected.clone()).into_iter();
+        let rows = rows.filter(|row| folds(row["fold_id"].as_str().unwrap()));
+        rows.flat_map(|row| {
+            let samples = numbers(&row["sample_indices"])
+                .into_iter()
+                .map(|v| v as usize);
+            samples.zip(numbers(&row["y_pred"])).collect::<Vec<_>>()
+        })
+        .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(joined(|fold| fold == "avg"), joined(|fold| fold.len() == 2));
+    // The refitted model shows the CV score that selected it, and no validation row.
+    let refit = rows(&results, json!({"fold_id": "final"}));
+    let average = &rows(
+        &results,
+        json!({"fold_id": "avg", "partition": "val",
+        "variant_id": results["manifest"]["selected_variant_id"]}),
+    )[0];
+    assert_eq!(refit.len(), 2);
+    assert!(refit
+        .iter()
+        .all(|row| row["val_score"] == average["val_score"]));
+    assert_eq!(refit[0]["model_name"], "ridge");
+    let models = results["manifest"]["run"]["models"].as_object().unwrap();
+    assert!(models
+        .values()
+        .all(|model| model["steps"][0]["operator"] == SCALE));
+}
+
+#[test]
+fn a_run_says_its_random_state_who_set_it_and_the_seed_of_each_step() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let noise =
+        json!({"class": "n4m:augmentation.noise.gaussian_noise", "params": {"sigma": 0.01}});
+    let steps = json!([{"sample_augmentation": {"transformers": [noise], "count": 1}},
+        {"model": {"class": RIDGE, "params": {"alpha": 0.1}}}]);
+    let given = json!({"root_seed": 17, "pipeline": steps});
+    for (dsl, seed, set_by, notices) in [(steps, 91, "core", 1), (given, 17, "user", 0)] {
+        let record = run(dsl, &data());
+        let state = &record["results"]["manifest"]["run"];
+        assert_eq!(state["random_state"]["seed"], seed);
+        assert_eq!(state["random_state"]["set_by"], set_by);
+        assert_eq!(state["notices"].as_array().unwrap().len(), notices);
+        let row = &rows(&record["results"], json!({"fold_id": "final"}))[0];
+        let model = row["score_links"]["train"]["report"]["producer_node"].as_str();
+        let model = &state["models"][model.unwrap()];
+        assert_eq!(model["steps"][0]["seed"], seed);
+        // The stored model has the same entry.
+        let campaign = &record["package"]["effective_plan"]["campaign"];
+        assert_eq!(campaign["metadata"]["random_state"], state["random_state"]);
+        assert_eq!(campaign["root_seed"], seed);
+    }
+}

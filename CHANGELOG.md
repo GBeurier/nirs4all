@@ -7,6 +7,15 @@
   A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can
   draw it with its own library. By default Core draws it as SVG with kuva. Use the command
   `chart`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in Python.
+
+- A recipe run returns `results`, in the results format of DAG-ML: one row for each
+  variant, model, fold and partition (`train`, `val`, `test`), the averages over folds and
+  the refitted model, with samples, targets, predictions, class probabilities and the
+  scores of DAG-ML. The rows of the `test` partition are now predicted and scored in the
+  run; no fit and no selection reads them.
+- A recipe run records its random state in the signed plan of its model and in `results`:
+  the seed, who set it (`user` or `core`) and the seed of each step. When the recipe gives
+  none, Core sets one and a notice says so.
 - A classification target may hold text: `"y": {"dtype": "<U6", "values": ["low", "high"]}`.
   The class numbers follow the names of the training rows in code point order. The model
   file keeps the names in `class_labels` of its output binding. A prediction adds `labels`,

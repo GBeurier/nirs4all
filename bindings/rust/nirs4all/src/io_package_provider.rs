@@ -181,6 +181,7 @@ pub struct DatasetPackageMethodsProvider {
     pub(crate) operands: Arc<MethodsDatasetOperands>,
     external_envelope: ExternalDataPlanEnvelope,
     pub(crate) relations: SampleRelationSet,
+    dataset_rows: SampleRelationSet,
     /// Declared rows and operands that training does not use, for the outcome.
     warnings: Vec<String>,
     source_id: String,
@@ -188,6 +189,8 @@ pub struct DatasetPackageMethodsProvider {
     /// The folds that the request lists by sample ID.
     listed_folds: Vec<FoldAssignment>,
     target_masks: Option<BTreeMap<String, Vec<bool>>>,
+    /// The masks of the rows outside the training scope.
+    other_masks: BTreeMap<String, Vec<bool>>,
     /// The class names that IO gave to the codes of each target, for text classes only.
     categories: Vec<Vec<String>>,
     handles: Mutex<ProviderHandles>,
@@ -362,6 +365,8 @@ impl DatasetPackageMethodsProvider {
                 ));
             }
         }
+        let dataset_rows = relations.clone();
+        let mut other_masks = BTreeMap::new();
         let mut target_masks = None;
         let mut warnings = package.warnings.clone();
         for audit in &package.audits {
@@ -446,7 +451,11 @@ impl DatasetPackageMethodsProvider {
                     .iter()
                     .map(|record| record.sample_id.as_str())
                     .collect();
-                masks.retain(|id, _| train_ids.contains(id.as_str()));
+                let (train, other) = std::mem::take(masks)
+                    .into_iter()
+                    .partition(|(id, _)| train_ids.contains(id.as_str()));
+                *masks = train;
+                other_masks = other;
             }
         }
         let relation_fingerprint = relations.fingerprint().map_err(|error| error.to_string())?;
@@ -474,16 +483,57 @@ impl DatasetPackageMethodsProvider {
             operands: Arc::new(operands),
             external_envelope,
             relations,
+            dataset_rows,
             warnings,
             source_id: source_id.to_string(),
             declares_folds: !package.folds.is_empty(),
             listed_folds: Vec::new(),
             target_masks,
+            other_masks,
             categories,
             handles: Mutex::new(ProviderHandles::default()),
             #[cfg(test)]
             training_views: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Let the models of the folds and the final model predict the `test` rows, for
+    /// their scores only: no fit and no selection reads them. Rows with a hidden
+    /// target stay out.
+    pub(crate) fn with_test_rows(mut self) -> Result<Self, String> {
+        let tagged = |tag: &str| tag == "partition:test";
+        let mut rows = self.dataset_rows.clone();
+        rows.records
+            .retain(|row| row.tags.iter().any(|tag| tagged(tag)));
+        let hidden = |row: &SampleRelation| {
+            let mask = self.other_masks.get(row.sample_id.as_str());
+            mask.is_some_and(|mask| mask.contains(&false))
+        };
+        if rows.records.is_empty() || rows.records.iter().any(hidden) {
+            return Ok(self);
+        }
+        let cohort = dag_ml_core::PredictCohort::from_relations(
+            dag_ml_core::PredictCohortRole::ExternalTest,
+            rows,
+            self.provider.target_names().to_vec(),
+            self.external_envelope
+                .data_content_fingerprint
+                .clone()
+                .ok_or("the dataset has no content fingerprint")?,
+            self.external_envelope.target_content_fingerprint.clone(),
+        )
+        .map_err(|error| error.to_string())?;
+        if let Some(masks) = &mut self.target_masks {
+            masks.append(&mut self.other_masks);
+        }
+        self.external_envelope.schema_version = 2;
+        self.external_envelope.predict_cohort = Some(cohort);
+        self.external_envelope
+            .validate()
+            .map_err(|error| error.to_string())?;
+        self.warnings
+            .retain(|warning| !warning.ends_with("rows of the `test` partition"));
+        Ok(self)
     }
 
     /// Report operands that no step reads. The run ignores them.
@@ -574,6 +624,22 @@ impl DatasetPackageMethodsProvider {
 
     pub fn source_id(&self) -> &str {
         &self.source_id
+    }
+
+    /// Every row of the dataset, in its order. Training reads [`Self::relations`].
+    pub(crate) fn dataset_rows(&self) -> &SampleRelationSet {
+        &self.dataset_rows
+    }
+
+    pub(crate) fn feature_count(&self) -> usize {
+        self.operands.feature_ids.len()
+    }
+
+    /// The names of all classes of one target, by class number.
+    pub(crate) fn categories(&self, target: &str) -> Option<&[String]> {
+        let mut names = self.provider.target_names().iter();
+        let column = names.position(|name| name == target)?;
+        Some(&self.categories[column])
     }
 
     /// The names of the training classes of each target, by class number. Empty when
@@ -1271,6 +1337,12 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
     fn materialize(&self, request: &DataMaterializationRequest) -> dag_ml_core::Result<HandleRef> {
         self.validate_binding(&request.binding)
             .map_err(dag_ml_core::DagMlError::RuntimeValidation)?;
+        let cohort = &request.predict_cohort;
+        if cohort.is_some() && *cohort != self.external_envelope.predict_cohort {
+            return Err(dag_ml_core::DagMlError::RuntimeValidation(
+                "the request reads other rows than the test rows of the dataset".into(),
+            ));
+        }
         let io_request = CoordinatorDataMaterializationRequest {
             run_id: request.run_id.to_string(),
             node_id: request.node_id.to_string(),
@@ -1286,17 +1358,8 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
             source_ids: vec![IoSourceId::new(&self.source_id)
                 .map_err(|error| dag_ml_core::DagMlError::RuntimeValidation(error.to_string()))?],
             require_relations: request.binding.require_relations,
-            predict_cohort: request
-                .predict_cohort
-                .as_ref()
-                .map(|cohort| {
-                    serde_json::to_value(cohort)
-                        .and_then(serde_json::from_value)
-                        .map_err(|error| {
-                            dag_ml_core::DagMlError::RuntimeValidation(error.to_string())
-                        })
-                })
-                .transpose()?,
+            // The IO provider holds every row of the dataset. The cohort is checked above.
+            predict_cohort: None,
         };
         let record = self
             .provider
@@ -1437,6 +1500,15 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
                 .map(|r| r.sample_id.clone())
                 .collect(),
         ))
+    }
+
+    fn cv_test_cohort(
+        &self,
+        binding: &DataBinding,
+    ) -> dag_ml_core::Result<Option<dag_ml_core::PredictCohort>> {
+        self.validate_binding(binding)
+            .map_err(dag_ml_core::DagMlError::RuntimeValidation)?;
+        Ok(self.external_envelope.predict_cohort.clone())
     }
 
     fn coordinator_relations(

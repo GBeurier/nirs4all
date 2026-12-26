@@ -79,6 +79,7 @@ pub mod result_projection;
 pub mod results;
 pub mod robustness;
 pub mod robustness_json;
+mod run_result;
 #[cfg(test)]
 mod test_fixture;
 pub mod tuning;

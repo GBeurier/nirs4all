@@ -114,6 +114,35 @@ impl Catalog {
             .ok_or_else(|| format!("unknown native method {method_id}"))
     }
 
+    /// The seed that a step receives: its own, or the default of its method.
+    fn seed(&self, params: &BTreeMap<String, Value>) -> Option<Value> {
+        if let Ok(Some(step)) = SampleAugmentation::of(params) {
+            return Some(json!(step.seed));
+        }
+        let given = ["seed", "random_state", "host_seed"];
+        given
+            .iter()
+            .find_map(|name| params.get(*name).cloned())
+            .or_else(|| {
+                let method = self.method(params.get("method_id")?.as_str()?).ok()?;
+                method.param("seed")?.default.clone()
+            })
+    }
+
+    /// The seed of the run, who set it, and the seed of each step that has one.
+    fn random_state(&self, request: &TrainingRequest, dsl: &Value) -> Value {
+        let nodes = request.graph.nodes.iter();
+        let steps = nodes.map(|node| (node.id.to_string(), self.seed(&node.params)));
+        let split = request.campaign.split_invocation.iter();
+        let split = split.map(|split| ("split".into(), self.seed(&split.params)));
+        let steps = steps.chain(split).filter(|(_, seed)| seed.is_some());
+        json!({
+            "seed": request.campaign.root_seed,
+            "set_by": if dsl["root_seed"].is_null() { "core" } else { "user" },
+            "steps": steps.collect::<BTreeMap<_, _>>(),
+        })
+    }
+
     /// The role of a method where the DSL places it. A method has at most one
     /// role for each kind of node. A `tag` step holds a sample filter, and a step on the
     /// target a transformer.
@@ -445,7 +474,8 @@ pub(super) fn run_dsl_pipeline(
             true,
             operands,
         )?
-        .with_folds(input.folds.as_ref())?;
+        .with_folds(input.folds.as_ref())?
+        .with_test_rows()?;
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
@@ -526,6 +556,10 @@ pub(super) fn run_dsl_pipeline(
         .campaign
         .metadata
         .insert("native_pipeline_target_names".into(), json!(names));
+    request.campaign.metadata.insert(
+        crate::run_result::RANDOM_STATE.into(),
+        catalog.random_state(&request, &dsl),
+    );
     #[cfg(target_arch = "wasm32")]
     {
         let automatic = facts.declared_folds.is_empty() && !needs_split(&request);
@@ -568,12 +602,29 @@ pub(super) fn run_dsl_pipeline(
             None => Ok(training),
         },
     )?;
+    let class_names = training
+        .outputs
+        .first()
+        .map(|output| &output.binding.target_names);
+    let class_names = class_names.and_then(|names| provider.categories(names.first()?));
+    let results = crate::run_result::run_results(
+        &training,
+        &crate::run_result::RunFacts {
+            dataset: &dataset.name,
+            task_type: &dataset.task_type,
+            graph: &request.graph,
+            rows: provider.dataset_rows(),
+            feature_count: provider.feature_count(),
+            class_names: class_names.unwrap_or_default(),
+        },
+    )?;
     Ok(json!({
         "schema": DSL_PIPELINE_SCHEMA,
         "schema_version": 1,
         "config": {"source_id": source_id, "pipeline": input.pipeline},
         "training_outcome": training,
         "package": package,
+        "results": results,
     }))
 }
 
