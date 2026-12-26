@@ -25,6 +25,12 @@ from nirs4all.pipeline.config.component_serialization import deserialize_compone
 HOST = "python"
 
 
+def conformal_columns(rows):
+    """Arguments of `calibrate_predictions` and `apply_calibration` for the rows of a scenario."""
+    columns = {name: rows[name] for name in ("sample_ids", "unit_ids", "origin_ids", "augmented", "groups") if name in rows}
+    return {"y_pred": rows["predictions"], "y_true": rows.get("truth"), **columns}
+
+
 def host_run(plan: dict, work: Path) -> dict:
     """Give the recipe to `nirs4all.run`, then to `nirs4all.retrain` when the scenario asks for it.
 
@@ -235,6 +241,12 @@ def observe(plan: dict, work: Path) -> dict:
             recipe = work / "recipe.json"
             recipe.write_text(json.dumps(plan["recipe"]))
         observation["fit"] = nirs4all_core.run_portable_pipeline(Path(recipe), json.loads(data_text))
+        return observation
+    if route == "conformal-rows":
+        data = json.loads(data_text)
+        calibration = nirs4all_core.calibrate_predictions(**conformal_columns(data["calibration"]), **plan["recipe"])
+        observation["fit"] = calibration
+        observation["replay"] = nirs4all_core.apply_calibration(calibration, **conformal_columns(data["query"]))
         return observation
     if route == "native-conformal":
         options = plan["recipe"]
