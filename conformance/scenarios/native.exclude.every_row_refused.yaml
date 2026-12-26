@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.exclude.every_row_refused
+title: "A filter that removes every training row is refused"
+families: [T04, T07]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/test_dagml_cli_runner.py::test_resolve_exclude_all_excluded_guard_keeps_one"
+  adaptation: "SDK 1.10.0 kept one row. Core stops instead."
+route: native
+data: data/native_spectra_40x28.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - exclude: {class: "n4m:filters.y_outlier", params: {method: zscore, threshold: 1.0e-9}}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+expect:
+  outcome: {refused: "removed every training row"}

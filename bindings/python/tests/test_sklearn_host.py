@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import NativePipeline, SklearnHost, run_pipeline, write_recipe
+from nirs4all_core import NativePipeline, RunResult, SklearnHost, run_pipeline, write_recipe
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
@@ -81,13 +81,26 @@ def received(result, operator):
     ([{"model": RandomForestRegressor(n_estimators=5, random_state=7)}], lambda: RandomForestRegressor(n_estimators=5, random_state=7)),
 ])
 def test_a_recipe_gives_the_numbers_of_scikit_learn(steps, model):
-    before = [repr(step) for step in steps]
+    before, fitted = [repr(step) for step in steps], lambda: [name for step in steps for name in dir(step) if name.endswith("_") and name[0] != "_"]
+    own = fitted()
     result = run_pipeline(RECORD, steps, host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(model), rtol=0, atol=1e-9)
     np.testing.assert_allclose(predicted(result, X), np.ravel(model().fit(X, Y).predict(X)), rtol=0, atol=1e-9)
     again = result.retrain(RECORD)
     np.testing.assert_allclose(predicted(again, X), predicted(result, X), rtol=0, atol=1e-9)
-    assert before == [repr(step) for step in steps]
+    # The objects of the caller stay unfitted.
+    assert before == [repr(step) for step in steps] and own == fitted()
+
+
+def test_a_retrain_on_other_rows_leaves_the_first_model_as_it_was():
+    result = run_pipeline(RECORD, [StandardScaler(), Ridge(alpha=0.25)], host=SklearnHost())
+    before, other = predicted(result, X), copy.deepcopy(RECORD)
+    values = other["dataset"]["y"]["values"]
+    values[:12] = [value * 2 + 1 for value in values[:12]]
+    again = result.retrain(other)
+    expected = make_pipeline(StandardScaler(), Ridge(alpha=0.25)).fit(X, 2 * Y + 1).predict(X)
+    np.testing.assert_allclose(predicted(again, X), expected, rtol=0, atol=1e-9)
+    np.testing.assert_array_equal(predicted(result, X), before)
 
 
 class PlainRidge:
@@ -210,6 +223,19 @@ def test_a_classifier_gives_its_probabilities():
     np.testing.assert_allclose(block["values"], model.predict_proba(X), rtol=0, atol=1e-12)
 
 
+def test_a_fold_model_gives_no_probability_to_a_class_that_it_never_saw():
+    """The rows r0, r5 and r10 have the class 2, and one fold holds them all out."""
+    record, held = copy.deepcopy(CLASSES), [0, 5, 10, 1]
+    record["fold_ids"] = ["f0" if row in held else f"f{1 + row % 2}" for row in range(12)] + [None] * 2
+    y = np.asarray(record["dataset"]["y"]["values"])[:12]
+    result = run_pipeline(record, [LogisticRegression()], host=SklearnHost())
+    row, = RunResult(result).predictions.filter_predictions(fold_id="fold0", partition="val")
+    train = np.setdiff1d(np.arange(12), held)
+    expected = LogisticRegression().fit(X[train], y[train]).predict_proba(X[sorted(held)])
+    places = np.asarray(row["sample_indices"])
+    np.testing.assert_allclose(np.asarray(row["y_proba"])[np.argsort(places)], np.column_stack([np.zeros(4), expected]), rtol=0, atol=1e-9)
+
+
 @pytest.mark.parametrize("names", [["no", "yes"], ["b", "c", "a"], [0, 1, 2, 3]], ids=["two", "three", "four"])
 def test_a_stack_of_classifiers_equals_that_of_scikit_learn(names):
     """The last model learns from every probability, and with two classes from that of the second one."""
@@ -276,6 +302,18 @@ class Broken(RegressorMixin, BaseEstimator):
 
     def predict(self, X):
         return X[:, 0]
+
+
+class BrokenNoise(GlobalNoise):
+    def transform(self, X):
+        raise RuntimeError("no transform")
+
+
+def test_a_run_that_fails_puts_the_global_generator_back():
+    np.random.seed(123)
+    with pytest.raises(ValueError, match="no transform"):
+        run_pipeline(RECORD, [BrokenNoise(), Ridge()], host=SklearnHost())
+    assert np.random.rand() == np.random.RandomState(123).rand()
 
 
 def test_an_error_of_the_library_keeps_its_text():
