@@ -225,6 +225,34 @@ def test_a_search_changes_the_layers_and_the_training():
     assert search["params"]["width"] in (2, 4) and search["params"]["lr"] in (0.001, 0.05)
 
 
+BATCHES: list[int] = []
+
+
+class Counted(torch.nn.BatchNorm1d):
+    """Keeps the number of rows of each batch that it learned from."""
+
+    def forward(self, x):
+        answer = super().forward(x)
+        if self.training:
+            BATCHES.append(len(x))
+        return answer
+
+
+@framework("pytorch")
+def normalized(input_shape, params):
+    return torch.nn.Sequential(torch.nn.Flatten(), torch.nn.Linear(int(np.prod(input_shape)), 3), Counted(3), torch.nn.Linear(3, 1))
+
+
+@pytest.mark.parametrize(("size", "batches"), [(15, [16]), (5, [5, 5, 6]), (7, [7, 7, 2])])
+def test_a_last_batch_of_one_row_joins_the_batch_before_it(size, batches):
+    """Batch normalization of PyTorch refuses a batch of one row. Each fold has 16 training rows."""
+    BATCHES.clear()
+    assert np.isfinite(predicted(run([{"model": normalized, "params": {"epochs": 1, "batch_size": size}}]))).all()
+    assert BATCHES[: len(batches)] == batches
+    with pytest.raises(ValueError, match="Set 'batch_size' in train_params to 2 or more"):
+        run([{"model": normalized, "params": {"epochs": 1, "batch_size": 1}}])
+
+
 def test_a_saved_network_predicts_and_retrains_in_another_process(tmp_path):
     for name, model in {"factory": line, "object": torch.nn.Sequential(torch.nn.Linear(6, 3), torch.nn.BatchNorm1d(3), torch.nn.Linear(3, 1))}.items():
         result = run([StandardScaler(), {"model": model, "params": {"epochs": 4}}])

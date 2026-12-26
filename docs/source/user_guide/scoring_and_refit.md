@@ -148,9 +148,9 @@ once in the pooled validation rows (`avg` and `w_avg`). For a model that gives
 only class labels, the classes vote. Inspect the individual
 fold rows for each occurrence and its probabilities, when available.
 
-Supported classification metrics: `balanced_accuracy`, `accuracy`, `f1_score`,
-`precision`, `recall`, `roc_auc`, `cohen_kappa`, `matthews_corrcoef`,
-`jaccard`.
+The scores of a classification run are `balanced_accuracy`, `accuracy` and `f1`.
+`nirs4all_core.classification_diagnostics` computes the others from the
+predictions, as `roc_auc` and `cohen_kappa`: see {doc}`/reference/metrics`.
 
 ---
 

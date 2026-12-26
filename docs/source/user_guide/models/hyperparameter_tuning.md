@@ -59,7 +59,7 @@ print(f"Best score: {result.best_score:.4f}")
         "sampler": "tpe",            # Search method
         "approach": "grouped",       # "grouped" (default) or "single"
         "verbose": 1,                # Logging verbosity (0, 1, or 2)
-        "eval_mode": "mean",         # For grouped: "mean" (default), "best", "robust_best"
+        "eval_mode": "mean",         # For grouped: "mean" (default) or "best"
         "seed": 42,                  # Reproducible optimization
         "metric": "rmse",           # Metric to optimize (auto-infers direction)
         "pruner": "median",          # Prune unpromising trials
@@ -186,7 +186,7 @@ Supported metrics and auto-inferred directions:
 Each outer fold has its own search, on its training rows. One more search, on all the training rows, chooses the
 parameters of the final model. The outer score therefore includes the choice of the parameters.
 
-`eval_mode` ranks a trial. `"mean"` (the default) takes the mean of its fold scores. `"best"` and `"robust_best"` take its
+`eval_mode` ranks a trial. `"mean"` (the default) takes the mean of its fold scores. `"best"` takes its
 best single fold, so a trial that is good on one easy fold can win. One aberrant spectrum can make a whole
 fold bad and so decide the mean. Remove such spectra first with [`exclude`](../data/sample_filtering.md).
 
