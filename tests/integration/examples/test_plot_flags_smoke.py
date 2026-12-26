@@ -112,4 +112,4 @@ def test_example_plot_flags_generate_charts(flag: str, tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stderr or result.stdout
-    assert list((tmp_path / "figures").glob("*.png"))
+    assert list((tmp_path / "charts").rglob("*.png"))

@@ -225,9 +225,6 @@ def _optimize_pipeline_spec(pipeline: Any) -> Any:
             model_count = 0
             slim_steps = []
             for step in optimized:
-                if isinstance(step, str) and "chart" in step.lower():
-                    # Visualization steps are useful for tutorials but expensive for CI.
-                    continue
                 if _looks_like_model_step(step):
                     model_count += 1
                     if model_count > 2:

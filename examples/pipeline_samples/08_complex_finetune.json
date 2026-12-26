@@ -5,13 +5,25 @@
     {
       "class": "sklearn.preprocessing.MinMaxScaler",
       "params": {
-        "feature_range": {"tuple": [0.1, 0.9]}
+        "feature_range": {
+          "tuple": [
+            0.1,
+            0.9
+          ]
+        }
       }
     },
     {
       "y_processing": {
         "class": "sklearn.preprocessing.MinMaxScaler",
-        "params": {"feature_range": {"tuple": [0.1, 0.9]}}
+        "params": {
+          "feature_range": {
+            "tuple": [
+              0.1,
+              0.9
+            ]
+          }
+        }
       }
     },
     {
@@ -23,151 +35,202 @@
       }
     },
     {
-      "model": {
-        "class": "sklearn.cross_decomposition.PLSRegression"
-      },
-      "name": "PLS-GridTuned",
-      "finetune_params": {
-        "seed": 42,
-        "n_trials": 15,
-        "eval_mode": "mean",
-        "sampler": "grid",
-        "verbose": 0,
-        "model_params": {
-          "n_components": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
-        }
-      }
-    },
-    {
-      "model": {
-        "class": "sklearn.ensemble.RandomForestRegressor",
-        "params": {
-          "random_state": 42
-        }
-      },
-      "name": "RF-RandomTuned",
-      "finetune_params": {
-        "seed": 42,
-        "n_trials": 20,
-        "eval_mode": "mean",
-        "sampler": "random",
-        "verbose": 0,
-        "model_params": {
-          "n_estimators": {
-            "type": "int",
-            "low": 20,
-            "high": 200
+      "_or_": [
+        {
+          "model": {
+            "class": "sklearn.cross_decomposition.PLSRegression"
           },
-          "max_depth": {
-            "type": "int",
-            "low": 3,
-            "high": 15
-          },
-          "min_samples_split": {
-            "type": "int",
-            "low": 2,
-            "high": 20
-          },
-          "min_samples_leaf": {
-            "type": "int",
-            "low": 1,
-            "high": 10
-          }
-        }
-      }
-    },
-    {
-      "model": {
-        "class": "sklearn.ensemble.GradientBoostingRegressor",
-        "params": {
-          "random_state": 42
-        }
-      },
-      "name": "GBR-TPETuned",
-      "finetune_params": {
-        "seed": 42,
-        "n_trials": 30,
-        "eval_mode": "mean",
-        "sampler": "tpe",
-        "metric": "rmse",
-        "verbose": 0,
-        "model_params": {
-          "n_estimators": [50, 100, 150, 200],
-          "max_depth": [3, 5, 7, 10],
-          "learning_rate": {
-            "type": "float",
-            "low": 0.01,
-            "high": 0.3,
-            "log": true
-          },
-          "subsample": {
-            "type": "float",
-            "low": 0.6,
-            "high": 1.0
-          }
-        }
-      }
-    },
-    {
-      "model": {
-        "class": "sklearn.linear_model.ElasticNet"
-      },
-      "name": "ElasticNet-Tuned",
-      "finetune_params": {
-        "seed": 42,
-        "n_trials": 25,
-        "eval_mode": "mean",
-        "sampler": "random",
-        "model_params": {
-          "alpha": {
-            "type": "float",
-            "low": 0.0001,
-            "high": 10.0,
-            "log": true
-          },
-          "l1_ratio": {
-            "type": "float",
-            "low": 0.0,
-            "high": 1.0
-          }
-        }
-      }
-    },
-    {
-      "_comment": "Neural network with train_params tuning - requires TensorFlow",
-      "model": {
-        "function": "nirs4all.operators.models.tensorflow.nicon.customizable_nicon"
-      },
-      "name": "NICON-Tuned",
-      "finetune_params": {
-        "seed": 42,
-        "n_trials": 10,
-        "sampler": "tpe",
-        "verbose": 0,
-        "model_params": {
-          "filters1": [8, 16, 32],
-          "filters2": [8, 16, 32],
-          "filters3": [8, 16, 32],
-          "dropout_rate": {
-            "type": "float",
-            "low": 0.1,
-            "high": 0.5
+          "name": "PLS-GridTuned",
+          "finetune_params": {
+            "seed": 42,
+            "n_trials": 15,
+            "eval_mode": "mean",
+            "sampler": "grid",
+            "verbose": 0,
+            "model_params": {
+              "n_components": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20
+              ]
+            }
           }
         },
-        "train_params": {
-          "epochs": {
-            "type": "int",
-            "low": 5,
-            "high": 50
+        {
+          "model": {
+            "class": "sklearn.ensemble.RandomForestRegressor",
+            "params": {
+              "random_state": 42
+            }
           },
-          "batch_size": [16, 32, 64]
+          "name": "RF-RandomTuned",
+          "finetune_params": {
+            "seed": 42,
+            "n_trials": 20,
+            "eval_mode": "mean",
+            "sampler": "random",
+            "verbose": 0,
+            "model_params": {
+              "n_estimators": {
+                "type": "int",
+                "low": 20,
+                "high": 200
+              },
+              "max_depth": {
+                "type": "int",
+                "low": 3,
+                "high": 15
+              },
+              "min_samples_split": {
+                "type": "int",
+                "low": 2,
+                "high": 20
+              },
+              "min_samples_leaf": {
+                "type": "int",
+                "low": 1,
+                "high": 10
+              }
+            }
+          }
+        },
+        {
+          "model": {
+            "class": "sklearn.ensemble.GradientBoostingRegressor",
+            "params": {
+              "random_state": 42
+            }
+          },
+          "name": "GBR-TPETuned",
+          "finetune_params": {
+            "seed": 42,
+            "n_trials": 30,
+            "eval_mode": "mean",
+            "sampler": "tpe",
+            "metric": "rmse",
+            "verbose": 0,
+            "model_params": {
+              "n_estimators": [
+                50,
+                100,
+                150,
+                200
+              ],
+              "max_depth": [
+                3,
+                5,
+                7,
+                10
+              ],
+              "learning_rate": {
+                "type": "float",
+                "low": 0.01,
+                "high": 0.3,
+                "log": true
+              },
+              "subsample": {
+                "type": "float",
+                "low": 0.6,
+                "high": 1.0
+              }
+            }
+          }
+        },
+        {
+          "model": {
+            "class": "sklearn.linear_model.ElasticNet"
+          },
+          "name": "ElasticNet-Tuned",
+          "finetune_params": {
+            "seed": 42,
+            "n_trials": 25,
+            "eval_mode": "mean",
+            "sampler": "random",
+            "model_params": {
+              "alpha": {
+                "type": "float",
+                "low": 0.0001,
+                "high": 10.0,
+                "log": true
+              },
+              "l1_ratio": {
+                "type": "float",
+                "low": 0.0,
+                "high": 1.0
+              }
+            }
+          }
+        },
+        {
+          "_comment": "Neural network with train_params tuning - requires TensorFlow",
+          "model": {
+            "function": "nirs4all.operators.models.tensorflow.nicon.customizable_nicon"
+          },
+          "name": "NICON-Tuned",
+          "finetune_params": {
+            "seed": 42,
+            "n_trials": 10,
+            "sampler": "tpe",
+            "verbose": 0,
+            "model_params": {
+              "filters1": [
+                8,
+                16,
+                32
+              ],
+              "filters2": [
+                8,
+                16,
+                32
+              ],
+              "filters3": [
+                8,
+                16,
+                32
+              ],
+              "dropout_rate": {
+                "type": "float",
+                "low": 0.1,
+                "high": 0.5
+              }
+            },
+            "train_params": {
+              "epochs": {
+                "type": "int",
+                "low": 5,
+                "high": 50
+              },
+              "batch_size": [
+                16,
+                32,
+                64
+              ]
+            }
+          },
+          "train_params": {
+            "epochs": 100,
+            "batch_size": 32,
+            "verbose": 0
+          }
         }
-      },
-      "train_params": {
-        "epochs": 100,
-        "batch_size": 32,
-        "verbose": 0
-      }
+      ]
     }
   ]
 }

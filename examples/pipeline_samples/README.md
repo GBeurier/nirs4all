@@ -7,29 +7,26 @@ language reads the recipe and does not run them.
 
 | Sample | What to check |
 | --- | --- |
-| [01](01_basic_regression.yaml) | Compare a fixed PLS model with an integer grid on three shuffled folds. The trial budget covers a subset of the grid. |
+| [01](01_basic_regression.yaml) | Tune the number of components of a PLS model with an integer grid on three shuffled folds. The trial budget covers a subset of the grid. |
 | [02](02_feature_augmentation.json) | Generate alternative views with `_or_`, `pick` and `count`. |
 | [03](03_sample_augmentation.yaml) | Augment training samples while keeping original validation rows. |
 | [04](04_branching_basic.json) | Train several estimators along named preprocessing branches. |
-| [05](05_stacking_merge.yaml) | Stack within each branch. Join one PLS, two forest and all three Ridge branch predictions with the PLS branch features. Compare two terminal learners on identical folds. |
+| [05](05_stacking_merge.yaml) | Join one PLS, two forest and both Ridge predictions with the PLS branch features. Compare two terminal learners on identical folds. |
 | [06](06_generator_syntax.json) | Sample two preprocessing choices and compare 17 estimator settings per choice. |
 | [07](07_concat_transform.yaml) | Concatenate transformed views along the feature axis. |
-| [08](08_complex_finetune.json) | Tune classical estimators and NICON using grid, random and TPE searches. The sigmoid network uses a scaled response. Requires TensorFlow. |
+| [08](08_complex_finetune.json) | Compare tuned classical estimators and a tuned NICON, one choice of `_or_` each, using grid, random and TPE searches. The sigmoid network uses a scaled response. Requires TensorFlow. |
 | [09](09_filters_splits.yaml) | Apply fold-local sample filters and retain validation identities. Use the commented SPXY option to replace KFold. |
-| [10](10_complete_all_features.json) | Run two protocols, one with SPXY and sample augmentation and one with nested stacking and tuning. |
+| [10](10_complete_all_features.json) | Run two protocols, one with SPXY and sample augmentation and one with selective stacking of four branches. |
 
 ## Split and fit scope
 
-Put a split before preprocessing to design it on the original spectra.
-Put it after SNV to design it on normalized spectra. A split between
-SNV and a scaler sees SNV alone. A fitted transform used for split design
-is fitted again on each training fold when preparing model inputs.
-SPXY intentionally uses calibration targets as well as spectra for split
+Splitters that read the spectra, such as Kennard-Stone and SPXY, come first
+in the recipe and see the original spectra. SPXY intentionally uses calibration targets as well as spectra for split
 design. Keep the external test partition separate.
 
 In sample 09, either YOutlierFilter or SpectralQualityFilter can exclude
-a training row. Both models retain the same validation IDs through
-`keep_in_oof: true`.
+a training row. Both models keep the same validation rows, because a filter
+leaves rows out of the training only.
 
 In sample 10, the first protocol holds out 20% with SPXY before adding
 two augmented rows per training sample. The second uses three folds.
