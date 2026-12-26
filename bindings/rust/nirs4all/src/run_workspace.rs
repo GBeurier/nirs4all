@@ -1,0 +1,73 @@
+//! Keep a run in the workspace that its option `workspace` names: a finished run with its
+//! results and its model, a failed one with its error.
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::native_workspace::{self, CATALOG, SCHEMA};
+use crate::runs::RunError;
+
+fn call(root: &Path, operation: Value) -> Result<Value, String> {
+    let request = json!({"schema": SCHEMA, "operation": operation});
+    let answer = native_workspace::execute(root, &request.to_string(), None);
+    answer.map_err(|error| format!("the workspace {}: {error}", root.display()))
+}
+
+/// Create the workspace when the folder has none.
+pub(crate) fn ensure(root: &Path) -> Result<(), String> {
+    if root.join(CATALOG).is_file() {
+        return Ok(());
+    }
+    let parent = root.parent().filter(|path| !path.as_os_str().is_empty());
+    std::fs::create_dir_all(parent.unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+    let operation = json!({
+        "name": "create", "project_id": "workspace", "allow_existing_directory": true
+    });
+    call(root, operation).map(drop)
+}
+
+fn save(root: &Path, record: &Value) -> Result<(), String> {
+    let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let saved = crate::results::save_run(record, folder.path().join("run"))?;
+    let operation = json!({"name": "import_experiment", "artifact": saved.path});
+    call(root, operation).map(drop)
+}
+
+/// Call `run`, one recipe on one dataset. A run that the caller stopped, or that this
+/// version cannot run, is no failed run.
+pub(crate) fn kept(
+    run_id: &str,
+    recipe: &Value,
+    dataset: &Value,
+    run: impl FnOnce() -> Result<Value, RunError>,
+) -> Result<Value, RunError> {
+    let Some(root) = crate::run_options::workspace() else {
+        return run();
+    };
+    ensure(&root)?;
+    let started = crate::clock::now();
+    let mut error = match run() {
+        Ok(record) => {
+            save(&root, &record).map_err(|error| format!("the run is not saved: {error}"))?;
+            return Ok(record);
+        }
+        Err(error) => error,
+    };
+    if !error.unsupported && !crate::run_watch::is_stopped() {
+        let mut failed = json!({
+            "name": "record_failed_run", "run_id": run_id, "error": error.message,
+            "dataset": dataset["dataset"]["name"], "recipe": recipe["dsl"]["id"],
+            "started_at": started, "completed_at": crate::clock::now(),
+        });
+        let fields = failed.as_object_mut().expect("a mapping");
+        fields.retain(|_, value| !value.is_null());
+        if let Err(refusal) = call(&root, failed) {
+            error.message += &format!(". The failed run is not recorded: {refusal}");
+        }
+    }
+    Err(error)
+}
+
+#[cfg(test)]
+#[path = "run_workspace_tests.rs"]
+mod tests;

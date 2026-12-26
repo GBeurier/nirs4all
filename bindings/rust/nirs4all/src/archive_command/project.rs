@@ -1,5 +1,7 @@
 //! The commands for a person at a terminal: check a recipe or a dataset before a run, and
-//! read the runs of a workspace. Nothing here fits a model.
+//! read or change a workspace. Nothing here fits a model.
+#[path = "workspace_change.rs"]
+mod change;
 use super::*;
 use crate::generation::{count_recipe, expand_recipe_json};
 use crate::native_workspace::{self, CATALOG, SCHEMA};
@@ -11,7 +13,7 @@ use std::collections::BTreeSet;
 type Values = BTreeMap<String, OsString>;
 
 /// The name, the options and the purpose of each command.
-const COMMANDS: [(&str, &[&str], &str); 11] = [
+const COMMANDS: [(&str, &[&str], &str); 20] = [
     ("help", &["output"], "Show this text"),
     (
         "recipe-check",
@@ -36,7 +38,7 @@ const COMMANDS: [(&str, &[&str], &str); 11] = [
     (
         "workspace-runs",
         &["workspace", "dataset", "output"],
-        "List the runs with their datasets, models and metric",
+        "List the runs with their name, status, dates, datasets, models and metric",
     ),
     (
         "workspace-best",
@@ -78,6 +80,61 @@ const COMMANDS: [(&str, &[&str], &str); 11] = [
         "workspace-record",
         &["workspace", "profile", "record-id", "output"],
         "Show one of these records",
+    ),
+    (
+        "workspace-recipes",
+        &["workspace", "category", "tag", "text", "output"],
+        "List the named recipes",
+    ),
+    (
+        "workspace-recipe",
+        &["workspace", "recipe-id", "output"],
+        "Show a named recipe",
+    ),
+    (
+        "workspace-recipe-save",
+        &[
+            "workspace",
+            "recipe-id",
+            "input",
+            "from-run",
+            "category",
+            "description",
+            "tags",
+            "replace",
+            "output",
+        ],
+        "Save a recipe in JSON or YAML, or the recipe of a run, under a name",
+    ),
+    (
+        "workspace-recipe-remove",
+        &["workspace", "recipe-id", "output"],
+        "Remove a named recipe",
+    ),
+    (
+        "workspace-export-model",
+        &["workspace", "run-id", "destination", "output"],
+        "Write the model of a run to a new .n4a file",
+    ),
+    (
+        "workspace-import",
+        &["workspace", "input", "output"],
+        "Add a saved run, the folder that pipeline-save writes",
+    ),
+    (
+        "workspace-remove-run",
+        &["workspace", "run-id", "output"],
+        "Remove a run and its results",
+    ),
+    (
+        "workspace-merge",
+        &["workspace", "input", "output"],
+        "Copy the entries of another workspace that this one does not have",
+    ),
+    (
+        "workspace-backup",
+        &["workspace", "destination", "output"],
+        "Copy a workspace to a new folder, without the files of removed runs",
     ),
 ];
 
@@ -134,7 +191,8 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
                 "workspace-predictions" => workspace.predictions(values)?,
                 "workspace-statistics" => workspace.statistics(values)?,
                 "workspace-records" => workspace.records(values)?,
-                _ => workspace.record(values)?,
+                "workspace-record" => workspace.record(values)?,
+                _ => workspace.change(command, values)?,
             }
         }
     };
@@ -334,7 +392,15 @@ impl<'a> Workspace<'a> {
     fn inspect(&self) -> Value {
         let mut result = self.receipt.clone();
         let mut counts = json!({});
-        for kind in ["datasets", "recipes", "runs", "predictions", "records"] {
+        let kinds = [
+            "datasets",
+            "recipes",
+            "runs",
+            "failed_runs",
+            "predictions",
+            "records",
+        ];
+        for kind in kinds {
             counts[kind] = self.entries(kind).count().into();
         }
         result["result"] = counts;
@@ -363,19 +429,7 @@ impl<'a> Workspace<'a> {
     }
 
     fn runs(&self, values: &Values) -> Result<Value> {
-        let runs = self.experiments(values, json!({}))?.into_iter();
-        let runs = runs.map(|(id, results, rows)| {
-            let each = |field: &str| -> BTreeSet<&str> {
-                rows.iter().filter_map(|row| row[field].as_str()).collect()
-            };
-            json!({
-                "run_id": id, "datasets": each("dataset"), "models": each("model_name"),
-                "task_types": each("task_type"), "metrics": each("metric"),
-                "variants": each("variant_id").len(),
-                "selected_variant": results["manifest"]["selected_variant_id"],
-            })
-        });
-        Ok(runs.collect())
+        self.read(json!({"name": "find_runs", "dataset": text(values, "dataset")?}))
     }
 
     fn best(&self, values: &Values) -> Result<Value> {

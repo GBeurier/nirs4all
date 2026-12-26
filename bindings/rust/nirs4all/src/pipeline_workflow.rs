@@ -490,7 +490,8 @@ fn predictor_package(
 /// dataset, see [`crate::runs`].
 ///
 /// `n_jobs` is the number of workers of the cross-validation, and `checkpoint` the file that
-/// keeps its finished folds: a run that stopped goes on from there. Neither changes a score.
+/// keeps its finished folds: a run that stopped goes on from there. `workspace` is the folder
+/// of a workspace, which keeps each run, also a failed one. None changes a score.
 pub fn run_pipeline(
     record: &Value,
     source_id: &str,
@@ -509,6 +510,10 @@ fn run_record(
     if record.get("pipelines").is_some() {
         return crate::runs::run_pairs(record, source_id, library, run_id);
     }
+    let dsl = dsl_pipeline::is_dsl_recipe(record);
+    if !dsl && record.get("workspace").is_some_and(|path| !path.is_null()) {
+        return Err("`workspace` keeps the runs of a recipe in the DAG-ML DSL".into());
+    }
     if record.get("stack").is_some() {
         return Ok(run_stack(
             record,
@@ -517,7 +522,7 @@ fn run_record(
             run_id,
         )?);
     }
-    if dsl_pipeline::is_dsl_recipe(record) {
+    if dsl {
         return dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id);
     }
     let source_id = &named_source(record, source_id)?;

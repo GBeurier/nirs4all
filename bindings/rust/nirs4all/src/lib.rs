@@ -16,6 +16,7 @@ mod archive_storage;
 mod archive_view;
 mod capability_profiles_data;
 pub mod charts;
+mod clock;
 pub mod conformal;
 pub mod conformal_json;
 pub mod conformal_rows;
@@ -86,6 +87,8 @@ pub mod robustness_json;
 mod run_options;
 mod run_result;
 mod run_watch;
+#[cfg(not(target_arch = "wasm32"))]
+mod run_workspace;
 pub mod runs;
 #[cfg(test)]
 mod test_fixture;

@@ -23,6 +23,17 @@
   Python and JavaScript, `runs::watch` in Rust and `--progress stderr` on the command line
   give each finished task. An error of this function, or Ctrl-C in Python, stops the run,
   which then has no result. A host implements `Host::worker` to give each worker its own.
+- `workspace` in the record of a run names a folder. Core creates the workspace and keeps each
+  run with its results and its model, or with its error when it fails. The results of a run
+  have its recipe and the dates `started_at` and `completed_at`. `find_runs` and the command
+  `workspace-runs` show the name, the status and the dates, and list a failed run as `failed`.
+- A workspace keeps named recipes. `save_recipe` takes any recipe of the DSL, or the recipe of
+  a stored run with `from_run`, with a category, a description and tags. `find_recipes`,
+  `read_recipe` and `remove_recipe` complete it. New operations of a workspace: `merge` copies
+  what another workspace has, `export_model` writes the `.n4a` file of a run, and
+  `record_failed_run` lists a run that ended with an error. `remove_run` takes a failed run
+  too. Each one has a command `workspace-...`, beside `workspace-import` and
+  `workspace-backup`.
 - `run_pipeline` in Rust returns `RunError`: `unsupported` tells a recipe that this version does
   not run yet from a recipe that is wrong. Python raises `UnsupportedRecipe`, a `ValueError`,
   for the first kind.

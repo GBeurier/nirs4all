@@ -26,13 +26,22 @@ Every command takes `--workspace DIR`.
 | Command | What it does |
 | --- | --- |
 | `workspace-create` | Creates an empty workspace. The folder can hold other files. |
-| `workspace-inspect` | Gives the identity and the revision, and counts the runs, recipes, datasets, predictions and records. |
-| `workspace-runs` | Lists the runs with their datasets, models, metric, number of variants and selected variant. |
+| `workspace-inspect` | Gives the identity and the revision, and counts the runs, failed runs, recipes, datasets, predictions and records. |
+| `workspace-runs` | Lists the runs by date with their name, status (`finished` or `failed`), dates, datasets, models, metric, number of variants and selected variant, or their error. |
 | `workspace-best` | Ranks the models of all runs. |
 | `workspace-predictions` | Lists the predictions with their scores, without their values. Options: `--run-id`, `--dataset`, `--model`, `--partition`, `--fold`. |
 | `workspace-statistics` | Counts the models of each dataset and gives the mean, lowest and highest score. |
 | `workspace-records` | Lists the saved tuning, conformal and robustness results. `--profile` keeps one kind. |
 | `workspace-record` | Shows one of them: `--profile` and `--record-id`. |
+| `workspace-recipes` | Lists the named recipes. Options: `--category`, `--tag`, `--text`. |
+| `workspace-recipe` | Shows the recipe `--recipe-id`. |
+| `workspace-recipe-save` | Saves a recipe as `--recipe-id`: the file `--input` in JSON or YAML, or the recipe of the run `--from-run`. Options: `--category`, `--description`, `--tags a,b`, `--replace true`. |
+| `workspace-recipe-remove` | Removes the recipe `--recipe-id`. |
+| `workspace-export-model` | Writes the model of the run `--run-id` to the new file `--destination`, a `.n4a` file. |
+| `workspace-import` | Adds the saved run of the folder `--input`, which `pipeline-save` writes. |
+| `workspace-remove-run` | Removes the run `--run-id`. A backup then has no file of this run. |
+| `workspace-merge` | Copies what the workspace `--input` has and this one does not. |
+| `workspace-backup` | Copies the workspace to the new folder `--destination`. |
 
 `workspace-best` uses the cross-validation score of each model. DAG-ML knows if a high or a
 low value is good. `--count` rows are given for each dataset, because the scores of two

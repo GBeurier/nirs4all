@@ -1,0 +1,142 @@
+use super::*;
+use crate::pipeline_workflow::run_pipeline;
+use crate::run_result::tests::{data, SCALE};
+use std::ffi::OsString;
+use std::sync::Arc;
+
+fn recipe(id: &str, components: u32) -> Value {
+    let class = "n4m:models.pls.pls_regression";
+    let model = json!({"class": class, "params": {"n_components": components}});
+    json!({"schema": "dag-ml.pipeline-dsl.v1",
+        "dsl": {"id": id, "pipeline": [{"class": SCALE}, {"model": model}]}})
+}
+
+fn run(record: &Value, run_id: &str) -> Result<Value, RunError> {
+    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    run_pipeline(record, "spectra", library.as_ref(), run_id)
+}
+
+fn command(root: &Path, name: &str, options: &[(&str, &str)]) -> Result<Value, String> {
+    let folder = tempfile::tempdir().unwrap();
+    let output = folder.path().join("output.json");
+    let mut args: Vec<OsString> = vec![name.into(), "--workspace".into(), root.into()];
+    args.extend(["--output".into(), output.clone().into()]);
+    for (option, value) in options {
+        args.extend([format!("--{option}").into(), OsString::from(value)]);
+    }
+    crate::archive_command::execute_archive_command(args).map_err(|error| error.to_string())?;
+    Ok(serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap())
+}
+
+#[test]
+fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("new").join("project");
+    let mut request = json!({"datasets": [{"dataset": data()}],
+        "pipelines": [recipe("good", 2), recipe("bad", 500)], "workspace": root});
+    let error = run(&request, "run:pair").unwrap_err();
+    assert!(!error.unsupported, "{error}");
+
+    let runs = command(&root, "workspace-runs", &[]).unwrap();
+    let shown = |field: &str| {
+        let runs = runs.as_array().unwrap().iter();
+        runs.map(|run| run[field].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(shown("run_id"), ["run:pair.1", "run:pair.2"]);
+    assert_eq!(shown("name"), ["good", "bad"]);
+    assert_eq!(shown("status"), ["finished", "failed"]);
+    for run in runs.as_array().unwrap() {
+        let date = |field: &str| run[field].as_str().unwrap().to_owned();
+        assert!(date("started_at") <= date("completed_at"));
+        assert!(date("completed_at").ends_with('Z'));
+        assert_eq!(run["datasets"], runs[0]["datasets"]);
+    }
+    assert!(error.message.ends_with(runs[1]["error"].as_str().unwrap()));
+    // A failed run is in no ranking.
+    let best = command(&root, "workspace-best", &[]).unwrap();
+    assert_eq!(best.as_array().unwrap().len(), 1);
+    let counted = command(&root, "workspace-inspect", &[]).unwrap()["result"].take();
+    assert_eq!(
+        (&counted["runs"], &counted["failed_runs"]),
+        (&json!(1), &json!(1))
+    );
+
+    // The recipe of the run, under a name, gives the same scores again.
+    let label = [
+        ("recipe-id", "best"),
+        ("from-run", "run:pair.1"),
+        ("tags", "pls, kept"),
+    ];
+    command(&root, "workspace-recipe-save", &label).unwrap();
+    let found = command(&root, "workspace-recipes", &[("tag", "kept")]).unwrap();
+    assert_eq!(
+        found,
+        json!([{"recipe_id": "best", "from_run": "run:pair.1",
+        "tags": ["pls", "kept"]}])
+    );
+    let saved = command(&root, "workspace-recipe", &[("recipe-id", "best")]).unwrap();
+    let again = json!({"dataset": data(), "pipeline": saved["pipeline"]});
+    let again = run(&again, "run:again").unwrap();
+    let query = json!({"name": "query", "run_id": "run:pair.1", "arrays": false});
+    let stored = call(&root, query).unwrap()["result"].take();
+    let reports = |results: &Value| results["score_set"]["reports"].clone();
+    assert_eq!(reports(&stored), reports(&again["results"]));
+
+    let model = temp.path().join("model.n4a");
+    let named = |id| [("run-id", id), ("destination", model.to_str().unwrap())];
+    assert!(command(&root, "workspace-export-model", &named("run:pair.2")).is_err());
+    command(&root, "workspace-export-model", &named("run:pair.1")).unwrap();
+    let archive = crate::n4a_native_package::load_native_predictor_package(&model).unwrap();
+    assert_eq!(
+        archive.training_outcome().unwrap().run_id.as_str(),
+        "run:pair.1"
+    );
+
+    // The run fails again, then it finishes: the catalog shows the last state only.
+    request = json!({"dataset": data(), "pipeline": recipe("bad", 500), "workspace": root});
+    run(&request, "run:pair.2").unwrap_err();
+    let count = |command: &Value| command.as_array().unwrap().len();
+    assert_eq!(count(&command(&root, "workspace-runs", &[]).unwrap()), 2);
+    request["pipeline"] = recipe("bad", 1);
+    run(&request, "run:pair.2").unwrap();
+    let runs = command(&root, "workspace-runs", &[]).unwrap();
+    assert_eq!(count(&runs), 2);
+    assert_eq!(runs[1]["status"], "finished");
+    for left in [1, 0] {
+        let id = format!("run:pair.{}", 2 - left);
+        command(&root, "workspace-remove-run", &[("run-id", &id)]).unwrap();
+        assert_eq!(count(&command(&root, "workspace-runs", &[]).unwrap()), left);
+    }
+    assert!(command(&root, "workspace-remove-run", &[("run-id", "other")]).is_err());
+}
+
+#[test]
+fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let request = json!({"dataset": data(), "pipeline": recipe("one", 2), "workspace": root});
+    let watcher = crate::runs::RunWatcher {
+        on_task: Arc::new(|_| ()),
+        stop: Arc::new(|| true),
+    };
+    let error = crate::runs::watch(watcher, || run(&request, "run:one")).unwrap_err();
+    assert!(error.stopped, "{error}");
+    let mut two_splits = request;
+    let split = json!({"split": "n4m:splitters.kennard_stone"});
+    let model = two_splits["pipeline"]["dsl"]["pipeline"][1].take();
+    two_splits["pipeline"]["dsl"] = json!([split, split, model]);
+    let error = run(&two_splits, "run:two").unwrap_err();
+    assert!(error.unsupported, "{error}");
+    assert_eq!(command(&root, "workspace-runs", &[]).unwrap(), json!([]));
+    let stack = json!({"stack": {}, "dataset": data(), "workspace": root});
+    assert!(run(&stack, "run:three")
+        .unwrap_err()
+        .message
+        .contains("DAG-ML DSL"));
+}
