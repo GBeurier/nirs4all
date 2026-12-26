@@ -262,7 +262,6 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | A relative path in a JSON or YAML file started at the folder where Python runs | It starts at the folder of the JSON or YAML file |
 | The first array of an `.npz` or `.mat` file that holds several | Name it with `key` or `variable` |
 | `.tar.bz2` and `.csv.bz2` files | Decompress them with `bunzip2`, or save as `.csv.gz` or `.zip` |
-| `h5py` was installed with nirs4all | Install `h5py` to read MATLAB files of version 7.3 |
 | `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
 | `folds` in a configuration was refused | The run uses these folds |
 | Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `wavelengths_nm()` and the steps that need wavelengths ask for `header_unit` |

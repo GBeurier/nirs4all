@@ -158,7 +158,7 @@ models require independent inner folds and are refused on this route.
 |--------|-----------|-------|
 | CSV | `.csv` | Most common; configurable delimiter |
 | Excel | `.xlsx`, `.xls` | The first sheet, or the one that `sheet_name` names |
-| MATLAB | `.mat` | Name the array with `variable` when the file holds several. Install `h5py` to read files of version 7.3 |
+| MATLAB | `.mat` | Name the array with `variable` when the file holds several |
 | NumPy | `.npy`, `.npz` | Name the array with `key` when an `.npz` file holds several |
 | Parquet | `.parquet` | Columnar format, efficient for large data |
 | Compressed | `.csv.gz`, `.csv.xz`, `.zip`, `.tar`, `.tar.gz`, `.tar.xz` | Name the file with `member` when an archive holds several. Decompress `.bz2` files first |
