@@ -82,7 +82,10 @@ const COMMANDS: [(&str, &[&str], &str); 11] = [
 ];
 
 /// Commands of the other modules that a person uses too.
-const OTHERS: [(&str, &str); 14] = [
+const OTHERS: [(&str, &str); 17] = [
+    ("pipeline-run", "Run a recipe on a dataset"),
+    ("pipeline-predict", "Predict with the record of a run"),
+    ("pipeline-retrain", "Fit the recipe of a run on new data"),
     ("recipe-keywords", "List the words that a recipe can hold"),
     ("generate", "Generate the variants of a set of choices"),
     ("workflow-run", "Compare PLS models and save the best one"),
