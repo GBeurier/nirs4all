@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- A search can choose the steps of a scikit-learn `Pipeline`, and the parameters of the chosen
+  ones with `when`: `est` as `PLSRegression()` or `Ridge()`, and `est__alpha` for `Ridge` only. A
+  parameter whose condition is not met keeps the default of its operator.
 - Each model that a recipe writes has a final model and a test score: models one after the other,
   in the branches of a branch without a merge, or in each source. They are the `other_refits` of a
   run. The variants of a choice have one for the best variant, or for the `top_k` best pipelines.

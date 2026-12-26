@@ -11,10 +11,11 @@ import pytest
 pytest.importorskip("sklearn")
 from nirs4all_core import RunResult, SklearnHost, run_pipeline
 from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
@@ -117,7 +118,8 @@ class Weighted(RegressorMixin, BaseEstimator):
 def test_a_dictionary_and_the_parameters_of_the_trials_and_of_the_final_model():
     options = {"sampler": "grid", "model_params": {"settings": {"alpha": [0.1, 5.0]}}, "train_params": {"rounds": 2, "verbose": 0}}
     pipeline, searches = searched(Weighted({"alpha": 1.0, "fit_intercept": True}), options, refit_params={"rounds": 3})
-    check(searches, lambda settings__alpha: Weighted({"alpha": settings__alpha, "fit_intercept": True}, 2))
+    check(searches, lambda settings__alpha, rounds=1: Weighted({"alpha": settings__alpha, "fit_intercept": True}, rounds))
+    assert all(trial["params"]["rounds"] == 2 for search in searches for trial in search["trials"])
     final = Weighted({"alpha": searches[-1]["params"]["settings__alpha"], "fit_intercept": True}, 3).fit(X, Y)
     predicted = np.ravel(pipeline.predict(X)["outputs"][0]["predictions"][0]["values"])
     np.testing.assert_allclose(predicted, final.predict(X), rtol=0, atol=1e-9)
@@ -204,6 +206,30 @@ def test_a_search_chooses_a_step_and_its_parameters(engine):
         assert trial["score"] == pytest.approx(score(make_pipeline(scaler(), model) if scaler else model, FOLDS), abs=1e-10)
     assert len(seen) == 3
     assert search["score"] == min(trial["score"] for trial in search["trials"])
+
+
+@pytest.mark.parametrize("engine", ["n4m", "optuna"])
+def test_a_search_chooses_the_steps_of_a_pipeline(engine):
+    if engine == "optuna":
+        pytest.importorskip("optuna")
+    space = {
+        "scale": {"type": "categorical", "options": {"standard": StandardScaler(), "minmax": MinMaxScaler()}},
+        "est": {"type": "categorical", "options": {"pls": PLSRegression(), "ridge": Ridge()}},
+        "est__n_components": {"type": "int", "min": 1, "max": 3, "when": {"est": "pls"}},
+        "est__alpha": {"type": "float_log", "min": 1e-4, "max": 1e2, "when": {"est": "ridge"}},
+    }
+    made = {f"python:{cls.__module__.partition('._')[0]}.{cls.__name__}": cls for cls in (StandardScaler, MinMaxScaler, PLSRegression, Ridge)}
+
+    def by_hand(scale, est, **params):
+        own = {key.removeprefix("est__"): item for key, item in params.items()}
+        return Pipeline([("scale", made[scale["class"]]()), ("est", made[est["class"]](**own))])
+
+    model = Pipeline([("scale", StandardScaler()), ("est", PLSRegression())])
+    pipeline, searches = searched(model, {"engine": engine, "n_trials": 16, "sampler": "random", "seed": 3, "model_params": space})
+    check(searches, by_hand)
+    assert len({(trial["params"]["scale"]["class"], trial["params"]["est"]["class"]) for trial in searches[-1]["trials"]}) == 4
+    predicted = np.ravel(pipeline.predict(X)["outputs"][0]["predictions"][0]["values"])
+    np.testing.assert_allclose(predicted, np.ravel(by_hand(**searches[-1]["params"]).fit(X, Y).predict(X)), rtol=0, atol=1e-9)
 
 
 FITS = []

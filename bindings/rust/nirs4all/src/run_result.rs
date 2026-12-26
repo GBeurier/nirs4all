@@ -392,7 +392,10 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         let given = node.metadata.get("dsl_name").and_then(Value::as_str);
         let short = reference.rsplit(['.', ':']).next().map(str::to_owned);
         let name = given.map(str::to_owned).or(short);
-        Some(json!({"name": name, "operator": reference, "params": node.params, "seed": seed}))
+        let params = node.params.iter();
+        let params = params.filter(|(_, value)| **value != crate::methods::host::not_given());
+        let params = params.collect::<BTreeMap<_, _>>();
+        Some(json!({"name": name, "operator": reference, "params": params, "seed": seed}))
     };
     let mut found = Map::new();
     for key in reports.keys() {
