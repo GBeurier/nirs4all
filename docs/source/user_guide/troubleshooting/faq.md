@@ -38,7 +38,7 @@ No. nirs4all works with scikit-learn only. Deep learning frameworks are optional
 ### What file formats are supported?
 
 - CSV (`.csv`)
-- Excel (`.xlsx`)
+- Excel (`.xlsx`, `.xls`)
 - MATLAB (`.mat`)
 - NumPy (`.npy`, `.npz`)
 - Parquet (`.parquet`)

@@ -26,7 +26,10 @@ result of one of them, such as `result.per_dataset["wheat"]`.
 | `confusion_matrix` | Observed rows and predicted columns, for classification |
 | `score_heatmap` | One score for each pair of models, datasets, steps, folds, ... |
 | `score_distribution` | A histogram of the scores, with their mean and median |
-| `spectra`, `folds`, `targets` | A dataset: see [Charts of a dataset](#charts-of-a-dataset) |
+| `candlestick` | The range, the quartiles and the mean of the scores of each model, or of each value of `x` |
+| `branch_summary` | A table of the scores of each branch |
+| `pipeline_diagram` | The steps, branches, merges and models of the run, with their rows, columns and scores |
+| `spectra`, `spectral_distribution`, `folds`, `targets`, `exclusion_chart` | A dataset: see [Charts of a dataset](#charts-of-a-dataset) |
 
 ## Save, show or change a chart
 
@@ -51,7 +54,7 @@ A notebook shows the picture of Core when a cell ends with `drawn`.
 | `k` | The number of models | 5 |
 | `dataset`, `model` | Show one dataset or one model | All |
 | `bins` | The number of bars of a histogram | 20 |
-| `x`, `y` | The axes of a heatmap: `"dataset"`, `"model"`, `"steps"`, `"config"`, `"variant"`, `"fold"`, `"partition"` | `"model"`, `"dataset"` |
+| `x`, `y` | The axes of a heatmap: `"dataset"`, `"model"`, `"steps"`, `"config"`, `"variant"`, `"fold"`, `"partition"`, `"branch"`. `candlestick` uses `x` only | `"model"`, `"dataset"` |
 | `aggregate` | How a cell of a heatmap joins its scores: `"mean"`, `"median"`, `"best"`, `"worst"` | `"mean"` |
 
 An unknown option is refused, with the list of the known ones.
@@ -73,11 +76,32 @@ chart("score_heatmap", result, x="model", y="fold", scope="cv")
 
 # The scores of all folds
 chart("score_distribution", result, metric="r2", scope="cv")
+
+# The spread of the fold scores of each model
+chart("candlestick", result, scope="cv", partition="val")
 ```
 
 ![Scores by fold](../../assets/score_heatmap.png)
 
 ![Distribution of the scores](../../assets/score_distribution.png)
+
+![Spread of the scores](../../assets/candlestick.png)
+
+## The diagram of a run
+
+```python
+chart("pipeline_diagram", result).save("pipeline.svg")
+chart("branch_summary", result, scope="cv", partition="val")
+```
+
+Each box is a step of the pipeline that won. It has the rows and columns that leave the step in the final fit, and a
+model has its scores.
+
+![Diagram of a pipeline with two branches](../../assets/run_diagram.png)
+
+![Summary of the branches](../../assets/branch_summary.png)
+
+## Classes
 
 For classification, the axes have the classes of the dataset, such as `clay` and `sand`:
 
@@ -106,10 +130,13 @@ from nirs4all.data import DatasetConfigs
 dataset = DatasetConfigs("sample_data/regression.yaml").get_dataset_at(0)
 chart("spectra", dataset=dataset, partition="train").save("spectra.svg")
 chart("targets", dataset=dataset).save("targets.svg")
+chart("spectral_distribution", dataset=dataset).save("distribution.svg")
 ```
 
-`folds` needs a dataset with folds. To see the folds of a run, use the `fold_chart` step:
-{doc}`in_pipeline_charts`.
+`folds` needs a dataset with folds. To see the folds of a run, the rows that it removed or its copies, write a chart
+step in the recipe: {doc}`in_pipeline_charts`.
+
+![Range, quartiles and mean of the spectra](../../assets/spectral_distribution.png)
 
 ## Your own chart
 

@@ -118,8 +118,8 @@ def run_on_core(
     for notice in result.notices:
         logger.info(notice)
     result.artifacts_path = workspace
-    for position, run in enumerate(runs):  # Every recipe on the first dataset, then on the next one.
-        _draw(run, records[position // len(recipes)]["dataset"], workspace, visible)
+    for run in runs:
+        _draw(run, workspace, visible)
     return result
 
 
@@ -128,22 +128,13 @@ def _folder(run: NativePipeline) -> str:
     return str(run._record["results"]["manifest"]["run_id"]).replace(":", "-")
 
 
-def _draw(run: NativePipeline, record: dict[str, Any], workspace: Path | None, visible: bool) -> None:
+def _draw(run: NativePipeline, workspace: Path | None, visible: bool) -> None:
     """Draw the chart steps of a recipe in `charts/<run>/` of the workspace, and in windows when they are visible."""
-    from nirs4all_core import chart
-
-    from nirs4all.data.core_record import _array
     from nirs4all.visualization.core_charts import Chart
     from nirs4all.visualization.display import keep_or_close_figures
 
-    for number, step in enumerate(run._record["results"]["manifest"]["run"].get("charts", []), start=1):
-        keyword, column = step["keyword"], step["column"]
-        shown = {**record, "dataset": {**record["dataset"], "sources": [
-            {**source, "array": {**source["array"], "values": np.asarray(source["array"]["values"]).tolist()}} for source in record["dataset"]["sources"]]}}
-        if column is not None:  # This metadata column gives the colours.
-            inner = shown["dataset"]
-            shown = {**record, "dataset": {**inner, "y": _array([[str(value)] for value in inner["metadata"][column]]), "target_names": [column], "task_type": "classification", "target_mask": None}}
-        picture = Chart(chart(step["chart"], run, shown))
+    for number, step in enumerate(run._record.get("charts", []), start=1):
+        keyword, picture = step["keyword"], Chart(step["description"])
         file = None if workspace is None else Path(workspace) / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
         if visible or "3d" in keyword:  # Core has no drawing in three dimensions.
             figure = picture.figure(projection="3d" if "3d" in keyword else None)
