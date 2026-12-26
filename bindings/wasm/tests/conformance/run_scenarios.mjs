@@ -303,8 +303,8 @@ async function browserPipeline(plan, request, options, query) {
   let model = await core.runBrowserPipeline(record(plan.data), {
     methods, ...options, ...(plan.route === 'native-stack' ? recipe : { pipeline: recipe }),
   });
-  const fit = model.export();
-  if (plan.operations.includes('export')) model = await core.loadBrowserPipeline(fit);
+  const fit = model.toNativeJSON();
+  if (plan.operations.includes('export')) model = await core.loadBrowserPipeline(model.export());
   let retrain = 'null';
   if (plan.operations.includes('retrain')) {
     const { operands } = options;
