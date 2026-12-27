@@ -246,6 +246,12 @@ fn select_entry<'a>(
         }
         entry
     };
+    let requirement = entry.requirements.as_ref();
+    if requirement.is_some_and(|requirement| requirement.artifact_id == "training-data") {
+        return Err(refusal(
+            "this file keeps the rows of its training: `n4a-predict` reads it, or write it without them (`embed_training_record: false`)",
+        ));
+    }
     if !entry.input_artifacts.is_empty()
         || entry
             .requirements

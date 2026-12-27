@@ -388,6 +388,8 @@
 - `calibrate` and `robustness` compare the numbers of rows without names in one dataset only. On another dataset whose
   rows have no names, R, Octave, JavaScript and Rust said that every calibration row trained the model. The overlap is now
   "not checked", and names of the user are still compared. `same_names` says that the rows are those of the training.
+- A file that keeps the rows of its training, as `n4a-retrain` writes it, says why `predict` does not open it: the
+  message names `n4a-predict` and `embed_training_record`.
 - Python: an object inside the parameters of an operator, written as `{"class": ..., "params": ...}`, refuses another
   key beside them. It had no effect.
 - The notice of the seeds is one sentence, and the only one: a draw of the recipe without a seed has no notice of its
