@@ -1426,7 +1426,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 .map(|target| &target["model"])
                 .chain(runs)
                 .chain([&result])
-                .map(|model| &model["training_outcome"]["warnings"])
+                .flat_map(|model| {
+                    let results = &model["results"]["manifest"]["run"];
+                    [&model["training_outcome"]["warnings"], &results["warnings"]]
+                })
                 .chain([&result["warnings"]])
                 .filter_map(Value::as_array)
                 .flatten()
