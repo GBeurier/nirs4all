@@ -29,7 +29,5 @@ expect:
     fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
     numeric_atol: 0.0
 hosts:
-  r:
-    pending: {failing: [workspace.own], gap: "The launcher of R does not read the operation `workspace` yet"}
   browser:
     pending: {refused: "A page has no folder", gap: "A workspace is a folder on a disk"}
