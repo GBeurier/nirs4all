@@ -16,7 +16,7 @@ def save_record(path: str | Path, profile: str, result: Mapping[str, Any], *, re
     """Add a result to a workspace, which is made when it does not exist, and return its identifier."""
     if not (Path(path) / "catalog.sqlite").exists():
         create_workspace(path).close()
-    key = record_id or str(uuid4())
+    key = str(uuid4()) if record_id is None else record_id
     payload = json.dumps({"name": name, "metadata": dict(metadata or {}), "result": dict(result)}, sort_keys=True, allow_nan=False)
     native_workspace(path, "append_record", profile=profile, record_id=key, fingerprint=sha256(payload.encode()).hexdigest(), payload_json=payload)
     return key
