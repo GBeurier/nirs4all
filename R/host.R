@@ -220,6 +220,22 @@
       found[, as.character(model$classes), drop = FALSE]
     }
     switch(call$action,
+      render = {
+        draw <- if (call$operator == "nirs4all::saved_renderer") .nirs4all_open_object(call$params$object, renderer = TRUE) else
+          .nirs4all_host_function(call$operator)
+        if (is.null(draw)) stop("this R has no function `", call$operator, "`")
+        picture <- draw(call$params$chart)
+        if (inherits(picture, "ggplot")) {
+          file <- tempfile(fileext = paste0(".", call$params$format))
+          device <- if (call$params$format == "svg") grDevices::svg else call$params$format
+          ggplot2::ggsave(file, picture, device = device, width = 8, height = 5)
+          picture <- list(format = call$params$format, content = readBin(file, "raw", file.size(file)))
+        }
+        bytes <- picture$content
+        if (is.character(bytes)) bytes <- charToRaw(enc2utf8(bytes))
+        if (!is.raw(bytes)) stop("give a list with format and content, or a ggplot")
+        list(fields = list(result = picture$format), block = bytes)
+      },
       describe = {
         made <- if (!is.null(call$task$role)) .nirs4all_host_controller(call)
         list(fields = list(operator = .nirs4all_host_describe(call$operator, made)))

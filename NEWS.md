@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+A chart step or `nirs4all_chart()` can give `renderer` a function of the chart description or the name of a host operator.
+
 An R controller can ask for the spectral axis at fit time and for sample names, groups and metadata
 at fit and prediction time. A transformation that asks for a seed alone no longer receives the target.
 

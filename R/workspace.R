@@ -183,6 +183,7 @@ nirs4all_open_experiment <- function(path) {
 #' @param result The result of [nirs4all_run()] or an experiment, for a chart of the scores.
 #' @param dataset A dataset, for a chart of the data; or the name of the one to show.
 #' @param file The picture to write: `.png`, `.svg` or another format of Core.
+#' @param renderer A host operator name or a function of one description returning a ggplot or a list with `format` and `content`.
 #' @param ... The options of the chart.
 #' @return The path of the picture, or without `file` the description of the chart: its numbers, for your own drawing.
 #' @examples
@@ -193,9 +194,14 @@ nirs4all_open_experiment <- function(path) {
 #' nirs4all_chart("observed_predicted", result, file = tempfile(fileext = ".png"))
 #' }
 #' @export
-nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...) {
-  if (is.list(name)) request <- if (is.null(attr(name, "native_json"))) .nirs4all_json(name) else attr(name, "native_json") else {
+nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ..., renderer = NULL) {
+  renderer <- .nirs4all_write(renderer, "renderer")
+  if (is.list(name)) {
+    if (!is.null(renderer)) name$renderer <- renderer
+    request <- if (!is.null(renderer) || is.null(attr(name, "native_json"))) .nirs4all_json(name) else attr(name, "native_json")
+  } else {
     options <- list(...)
+    options$renderer <- renderer
     if (.nirs4all_is_path(dataset) && !file.exists(dataset) && !startsWith(trimws(dataset), "{")) {
       options$dataset <- dataset
       dataset <- NULL
@@ -220,7 +226,8 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...
   dir.create(folder, recursive = TRUE, showWarnings = FALSE)
   vapply(seq_along(answer$charts), function(i) {
     step <- answer$charts[[i]]
-    .nirs4all_picture(.nirs4all_json(step$description), file.path(folder, sprintf("%02d_%s.png", i, step$keyword)))
+    path <- file.path(folder, sprintf("%02d_%s.png", i, step$keyword))
+    .nirs4all_call("chart", list(destination = path), step$description)
   }, "")
 }
 
