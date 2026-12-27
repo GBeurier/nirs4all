@@ -73,6 +73,7 @@ def test_partitions_of_a_folder_and_of_arrays(tmp_path):
     for dataset in (DatasetConfigs(str(tmp_path)).get_dataset_at(0), DatasetConfigs(arrays).get_dataset_at(0), DatasetConfigs.from_io(split).get_dataset_at(0)):
         np.testing.assert_allclose(dataset.x({"partition": "test"}), x[8:])
         np.testing.assert_allclose(dataset.y({"partition": "train"}).ravel(), y[:8])
+        assert dataset.metadata().empty and dataset.metadata_columns == []
 
 
 def test_a_list_gives_several_datasets_and_from_io_reads_it_as_one(tmp_path, files):
