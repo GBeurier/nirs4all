@@ -264,6 +264,8 @@
   block, without a word. `fit_inputs: {"blocks": [...]}` still gives other blocks.
 - `variation_scope` of `sample_augmentation` applies to every augmenter, also to one without this parameter, such as
   a linear drift, and to an operator of a host library. The step was refused, even with `sample`.
+- An operator of a host library that writes its own `variation_scope` keeps it. The step decided, or its absence: a
+  Python `Shift(variation_scope="sample")` made one draw for all the rows.
 - A transform of several blocks, such as OnPLS, that reads each source alone now says to write
   `{"merge": {"sources": "concat"}}` before it.
 - A transfer on a file of several sources predicts. It stopped with `facet mismatch`.
