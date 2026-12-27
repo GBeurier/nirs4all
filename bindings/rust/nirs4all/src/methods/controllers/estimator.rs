@@ -1675,25 +1675,39 @@ impl StepAugmenter {
             return Err(invalid("mixes targets of target-missing rows".into()));
         }
         let on_wavelengths = features.layout.for_augmenter(info, declared);
-        let (layout, falls) = match &on_wavelengths {
-            Some((layout, falls)) => (layout, *falls),
-            None => (&features.layout, false),
+        let (layout, order) = match &on_wavelengths {
+            Some((layout, order)) => (layout, order.as_ref()),
+            None => (&features.layout, None),
         };
-        let turned = falls.then(|| with_features(rows, reversed_columns(rows.x.clone())));
-        let rows = turned.as_ref().unwrap_or(rows);
+        let sorted = order.map(|order| with_features(rows, columns_at(&rows.x, order)));
+        let rows = sorted.as_ref().unwrap_or(rows);
         let result = layout.invoke(info, declared, rows, task.into(), None, |inputs| {
             operator_clock(|| roles::run_procedure(context, method_id, Some(&native), inputs))
                 .map_err(|error| native_error("augmentation", error))
         })?;
         let x = result.double_matrix("X").map(owned);
         let x = x.map_err(|error| native_error("augmentation_result", error))?;
-        Ok((if falls { reversed_columns(x) } else { x }, result))
+        let Some(order) = order else {
+            return Ok((x, result));
+        };
+        let mut back = vec![0; order.len()];
+        for (at, place) in order.iter().enumerate() {
+            back[*place] = at;
+        }
+        Ok((columns_at(&x, &back), result))
     }
 }
 
-fn reversed_columns(mut x: NumericMatrix) -> NumericMatrix {
-    x.values.chunks_mut(x.cols).for_each(<[f64]>::reverse);
-    x
+/// The columns at these places, in this order.
+fn columns_at(x: &NumericMatrix, places: &[usize]) -> NumericMatrix {
+    let rows = x.values.chunks(x.cols);
+    NumericMatrix {
+        values: rows
+            .flat_map(|row| places.iter().map(|place| row[*place]))
+            .collect(),
+        rows: x.rows,
+        cols: x.cols,
+    }
 }
 
 /// Native controller for one n4m role; see the module documentation.
