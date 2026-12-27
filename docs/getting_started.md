@@ -25,8 +25,6 @@ upstream is installed. Check what is reachable in your environment:
 ```python
 import nirs4all_core as n4core
 
-# {'dag_ml': False, 'dag_ml_data': False, 'formats': False,
-#  'io': False, 'datasets': False, 'methods': False}
 print(n4core.available_upstreams())
 
 # A serializable status table with the resolved candidate and role per upstream
@@ -70,8 +68,8 @@ definition = n4core.load_pipeline_definition(
     {
         "name": "snv-pls",
         "pipeline": [
-            {"class": "nirs4all.operators.splitters.KennardStoneSplitter", "params": {"test_size": 0.25}},
-            {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
+            {"class": "n4m.KennardStone", "params": {"test_size": 0.25}},
+            {"class": "n4m.SNV"},
             {
                 "model": {
                     "class": "sklearn.cross_decomposition.PLSRegression",

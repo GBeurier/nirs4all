@@ -31,6 +31,8 @@ The value can be the `executable` of an installation that Core prepared
 host of the caller:
 
 ```python
+from nirs4all_core import HostProgram, SklearnHost, run_pipeline
+
 run_pipeline(data, recipe, host=[SklearnHost(), HostProgram("r", "/usr/bin/Rscript")])
 ```
 

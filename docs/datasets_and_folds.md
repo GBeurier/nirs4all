@@ -112,6 +112,8 @@ pipeline:
 ```
 
 ```python
+import nirs4all
+
 nirs4all.run([{"split": "kfold", "params": {"n_splits": 5, "shuffle": True}, "group_by": "plot"},
               {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 5}}}], data)
 ```

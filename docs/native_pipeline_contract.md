@@ -1128,15 +1128,14 @@ pipeline. The Core CLI validates the stack recipe and its fit inputs.
 
 ## Rows after the steps of a model
 
-`transform_pipeline` gives new rows after the fitted steps of a stored model. It makes the ordinary
-prediction, in which each step notes the rows that it gives.
+`transform` returns the rows after a fitted step. Here the model uses `StandardScaler`.
 
 ```python
-[spectra] = model.transform(X, step="snv")
+[spectra] = model.transform(X, step="StandardScaler")
 ```
 
-In JavaScript it is `await transform(model, X, 'snv')`, in Octave
-`nirs4all.transform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
+In JavaScript it is `await transform(model, X, 'StandardScaler')`, in Octave
+`nirs4all.transform(model, X, 'StandardScaler')`, and on the command line `pipeline-transform` takes `model`,
 or `--archive`, and the rows as `pipeline-predict`, with `step`. Without `step`, the answer has the rows as
 each model of the pipeline reads them.
 
@@ -1152,7 +1151,7 @@ each model of the pipeline reads them.
 
 ## Explain a model
 
-`explain_pipeline` says how much each group of columns moves the prediction of a model, for
+`explain` says how much each group of columns moves the prediction of a model, for
 each row: SHAP values, or those of LIME or occlusion. Methods computes them (`diagnostics.explain`) from the predictions of the
 complete pipeline, so every model has them, native or of a host language.
 
@@ -1161,8 +1160,8 @@ model = core.run_pipeline(data, recipe)
 record = model.explain(X, group_width=10)
 ```
 
-In JavaScript it is `model.explain(X, { explain: { group_width: 10 } })`, in Octave
-`model.explain(X, 'explain', struct('group_width', 10))`, and in Rust and on the command line
+In JavaScript it is `await explain(model, X, { groupWidth: 10 })`, in Octave
+`nirs4all.explain(model, X, 'groupWidth', 10)`, and in Rust and on the command line
 `pipeline-explain` takes `model` and the rows as `pipeline-predict`, with `options`. The option
 `--archive model.n4a` replaces `model`.
 
