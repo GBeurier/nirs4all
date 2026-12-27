@@ -1,7 +1,7 @@
 //! Scores by sample: DAG-ML gives one prediction for the scans of each sample, beside the
 //! scored rows. This module reads which rows are of one sample.
 use dag_ml_results::{AggregationUnits, RowReduction};
-use nirs4all_io_core::public_dataset::{metadata_text, samples_without_target};
+use nirs4all_io_core::public_dataset::metadata_text;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -45,9 +45,6 @@ impl Aggregate {
         let raw = &record["dataset"];
         if raw["task_type"] == "classification" && self.method == RowReduction::Median {
             return invalid("classes have no median; write the method `vote` or `mean`".into());
-        }
-        if !samples_without_target(raw).is_empty() {
-            return invalid("a row has no value for a target; the score of a sample needs the targets of all its rows".into());
         }
         let (by, cells) = match &self.column {
             None => ("independent_unit_ids", &raw["independent_unit_ids"]),

@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: columns.too_many_refused
+title: "More components than columns are refused before the first fit"
+families: [T03, T07]
+origin:
+  kind: definition
+  ref: "14 rows of 3 columns have no 5 components"
+route: native
+data: data/native_dense_14x3.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 5}}}
+expect:
+  outcome: {refused: "no pipeline of the recipe can be fitted: the step `models.pls.pls_regression` receives 3 columns, and n_components upper bound is 3; got 5"}

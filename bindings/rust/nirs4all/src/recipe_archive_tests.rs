@@ -388,6 +388,65 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             other.contains("These folds belong to the first data"),
             "{other}"
         );
+        // Other samples in the same number, by their names or by their groups.
+        let mut named = old.clone();
+        let names = Vec::from_iter((0..count).map(|row| format!("leaf {row}")));
+        named["origin_ids"] = json!(names);
+        named["dataset"]["sample_ids"] = json!(names);
+        named["dataset"]["sources"][0]["sample_ids"] = json!(names);
+        let mut others = named.clone();
+        let names = Vec::from_iter((0..count).map(|row| format!("root {row}")));
+        others["origin_ids"] = json!(names);
+        others["dataset"]["sample_ids"] = json!(names);
+        others["dataset"]["sources"][0]["sample_ids"] = json!(names);
+        let grouped = |name: &str| {
+            let mut rows = old.clone();
+            let groups = Vec::from_iter((0..count).map(|row| format!("{name}{}", row % 4)));
+            rows["dataset"]["groups"] = json!({"dtype": "<U3", "shape": [count], "values": groups});
+            rows
+        };
+        let steps =
+            json!([{"split": split}, SCALE, {"model": {"class": "n4m:models.regularized.ridge"}}]);
+        for (first, second) in [(&named, &others), (&grouped("a"), &grouped("b"))] {
+            let run = run(steps.clone(), first).unwrap();
+            let again = |rows| {
+                let made = retrain_pipeline(&run, rows, None, &library(), "folds-again").unwrap();
+                made["training_outcome"]["warnings"].to_string()
+            };
+            let told = [
+                again(second),
+                retrain(&sealed(&run), second, RetrainMode::Full)
+                    .warnings
+                    .join(" "),
+            ];
+            for told in told {
+                assert!(told.contains("the dataset has other samples"), "{told}");
+            }
+            assert!(!again(first).contains("These folds belong"));
+        }
+        // The same samples in another order of the rows, and one known name among others.
+        let first = run(steps, &named).unwrap();
+        let mut one = others.clone();
+        let mut turned = named.clone();
+        for (rows, last) in [(&mut one, 0), (&mut turned, count - 1)] {
+            let mut names = rows["dataset"]["sample_ids"].as_array().unwrap().clone();
+            names[0] = json!("leaf 0");
+            if last > 0 {
+                names.rotate_left(1);
+            }
+            for place in [
+                "/origin_ids",
+                "/dataset/sample_ids",
+                "/dataset/sources/0/sample_ids",
+            ] {
+                *rows.pointer_mut(place).unwrap() = json!(names);
+            }
+        }
+        for (rows, reason) in [(&one, "other samples than"), (&turned, "in another order")] {
+            let made = retrain_pipeline(&first, rows, None, &library(), "folds-again").unwrap();
+            let told = made["training_outcome"]["warnings"].to_string();
+            assert!(told.contains(reason), "{told}");
+        }
         let same = retrain(&archive, &old, RetrainMode::Full)
             .warnings
             .join(" ");
@@ -733,4 +792,30 @@ fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
     let error = again(&sealed(&run), &folded, RetrainMode::Full).err();
     let error = format!("{error:?}");
     assert!(error.contains("with the mode `transfer`"), "{error}");
+}
+
+/// New rows without names have their numbers from 1, in the answer of a run and of its file.
+#[test]
+fn new_rows_without_names_are_numbered() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let record = run(json!([RIDGE]), &data()).unwrap();
+    let archive = sealed(&record);
+    let x = &data()["dataset"]["sources"][0]["array"]["values"];
+    let rows = json!({"x": [x[0], x[1]]});
+    let mut asked = rows.clone();
+    asked["model"] = record.clone();
+    let shown = transform_rows(&archive, rows.clone(), &library(), "run:rows").unwrap();
+    assert_eq!(
+        shown["tables"][0]["sample_ids"],
+        json!(["predict:1", "predict:2"])
+    );
+    for answer in [
+        predict_pipeline(&asked, &library(), "rows").unwrap(),
+        predict_rows(&archive, &rows, &library(), "run:rows").unwrap(),
+    ] {
+        let ids = &answer["outputs"][0]["predictions"][0]["sample_ids"];
+        assert_eq!(*ids, json!(["predict:1", "predict:2"]));
+    }
 }

@@ -701,6 +701,10 @@ def c_targets_exchanged(o):
     values[0], values[1] = values[1], values[0]
 
 
+def c_columns_of_the_other_source(o):
+    o["fit"]["steps"][1]["reads"]["columns"] = 20
+
+
 def c_names_lost(o):
     o["fit"]["dataset"]["dataset"]["metadata"] = {}
 
@@ -870,6 +874,7 @@ CONTROLS = [
     ("dataset.one_table", "Column of numbers left out without a word", c_word_column_lost, ["dataset.features", "dataset.values", "dataset.warnings"]),
     ("dataset.one_table", "Two targets exchanged", c_targets_exchanged, ["dataset.targets"]),
     ("dataset.one_table", "Names of the samples lost", c_names_lost, ["dataset.metadata"]),
+    ("columns.sources", "A source with the columns of the other one", c_columns_of_the_other_source, ["columns.steps"]),
     ("native.multimodal.absent_source", "Rows without the source dropped from the fit", c_rows_without_source_dropped, ["response/replay.values"]),
 ]
 

@@ -1,6 +1,7 @@
 //! The rows of a dataset record, as DAG-ML reads them to decide on its folds. DAG-ML decides, and
 //! IO writes the record.
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
@@ -8,6 +9,7 @@ use dag_ml_core::{
     FoldAssignment, FoldSet, HeldOutRows, UnplacedRows, ValidationRows,
 };
 use nirs4all_io_core::fold_rows::{declared_folds, hold_out, leave_out_folds};
+use nirs4all_io_core::public_dataset::is_row_number;
 use nirs4all_io_core::training_record::{leave_out_partition, partitions, rename_partition};
 #[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_crate::materialize::{fold_file_format, parse_fold_file};
@@ -142,18 +144,23 @@ fn folds_of_file(path: &str) -> Result<Option<DslListedFolds>, String> {
 }
 
 /// The recipe of a model file for the rows of a new training. Listed folds name the rows of the first
-/// one: they leave when the new model has no folds, and also when they name other rows than
-/// `rows` or when their file is gone, with a warning. The new rows then get folds of their own.
+/// one, whose fold set is `first`: they leave when the new model has no folds, and also when they
+/// name other rows than `rows` or when their file is gone, with a warning. The new rows then get
+/// folds of their own.
 pub(crate) fn recipe_for_rows(
     recipe: &Value,
     rows: &Value,
+    first: &Value,
     with_folds: bool,
 ) -> Result<(Value, Option<String>), String> {
     let written = DslTrainingRecipe::deserialize(recipe).map_err(|e| e.to_string())?;
     let split = written.host_needs().map_err(|e| e.to_string())?.split;
     let known = match listed_folds_of(split.as_ref()) {
         Ok(None) => return Ok((recipe.clone(), None)),
-        Ok(Some(mut folds)) => folds.keep_known_rows(&rows_of(rows, &[])).map(|_| ()),
+        Ok(Some(mut folds)) => {
+            let known = folds.keep_known_rows(&rows_of(rows, &[]));
+            known.and_then(|_| check_same_samples(&folds, first, rows))
+        }
         Err(reason) => Err(reason),
     };
     if with_folds && known.is_ok() {
@@ -166,6 +173,70 @@ pub(crate) fn recipe_for_rows(
         )
     });
     Ok((json!(left), warning))
+}
+
+/// Refuse rows whose samples are not where the listed folds had them in the training whose fold set is
+/// `first`: a fold lists numbers of rows, and the same samples can have another order. A sample is known
+/// by its name or by its group. The number of a row is no name.
+fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> Result<(), String> {
+    let text = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        value => value.to_string(),
+    };
+    let named = |name: &Value| {
+        let name = Some(name).filter(|name| !name.is_null()).map(text);
+        name.filter(|name| !is_row_number(name))
+    };
+    let groups = &first["sample_groups"];
+    let names = |ids: &Value| {
+        let ids = ids.as_array().into_iter().flatten();
+        let both = ids.flat_map(|id| [id, &groups[id.as_str().unwrap_or_default()]]);
+        both.filter_map(named).collect::<BTreeSet<_>>()
+    };
+    let all = names(&first["sample_ids"]);
+    let folds = first["folds"].as_array().map_or(&[][..], Vec::as_slice);
+    // One fold can also keep test rows apart: the training then has folds of its own.
+    let places = match (listed.0.as_slice(), folds.len()) {
+        (listed, count) if listed.len() == count => {
+            let folds = folds
+                .iter()
+                .map(|fold| names(&fold["validation_sample_ids"]));
+            listed.iter().map(|(_, held)| held).zip(folds).collect()
+        }
+        ([(train, _)], _) => vec![(train, all.clone())],
+        _ => Vec::new(),
+    };
+    let data = &rows["dataset"];
+    let columns = [
+        &data["sample_ids"],
+        &data["groups"]["values"],
+        &rows["origin_ids"],
+    ];
+    let (mut same, mut moved, mut other) = (0, 0, BTreeSet::new());
+    for (numbers, held) in &places {
+        for number in *numbers {
+            let row = usize::try_from(*number).unwrap_or(usize::MAX);
+            let now = columns.iter().filter_map(|column| named(&column[row]));
+            let now = now.collect::<Vec<_>>();
+            match now.first() {
+                None => {}
+                Some(_) if now.iter().any(|name| held.contains(name)) => same += 1,
+                Some(_) if now.iter().any(|name| all.contains(name)) => moved += 1,
+                Some(name) => _ = other.insert(name.clone()),
+            }
+        }
+    }
+    if moved > 0 {
+        return Err("the dataset has the samples of the listed folds in another order, and these folds are numbers of rows".into());
+    }
+    if all.is_empty() || other.len() <= same {
+        return Ok(());
+    }
+    let shown = Vec::from_iter(other.iter().take(5).map(String::as_str)).join(", ");
+    let more = if other.len() > 5 { ", ..." } else { "" };
+    Err(format!(
+        "the dataset has other samples than those that the listed folds were written for ({shown}{more})"
+    ))
 }
 
 /// The folds that the splitter step of the recipe declares, in a file or in a list.

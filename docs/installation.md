@@ -111,9 +111,8 @@ install.packages(
 )
 ```
 
-It is a pure-R facade over the `n4m` R binding for methods-backed execution,
-with `jsonlite` and `yaml` for portable pipeline files. Other R integrations
-remain optional; see `nirs4all-r` for current dependency and controller details.
+Set `NIRS4ALL_CORE_CLI` and `N4M_LIBRARY_PATH` as for Node.js. The packages of the R models,
+such as `ranger`, are optional; see `nirs4all-r`.
 
 ## MATLAB / Octave
 

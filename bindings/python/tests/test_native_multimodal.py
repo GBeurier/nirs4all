@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import NativeMultimodal, _native, native_workspace, run_multimodal, run_pipeline
+from nirs4all_core import NativeMultimodal, _native, chart, native_workspace, run_multimodal, run_pipeline
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from test_workflow_native import fixture
@@ -165,11 +165,21 @@ class NativeMultimodalTest(unittest.TestCase):
         data, policies, pipeline, *_ = ragged_fixture()
         model = run_multimodal(data, pipeline, policies).to_dict()["target_models"][0]["model"]
         outcome = model["training_outcome"]
+        # A record has its fitted states once. The two files that a workspace imports have their own.
+        states = {
+            entry["artifact"]["id"]: model["states"][entry["artifact"]["content_fingerprint"]]
+            for entry in outcome["execution_bundle"]["refit_artifacts"]
+        }
+        self.assertEqual(len(states), 2)
+        for part in (outcome, model["package"]):
+            part["execution_bundle"]["raw_artifact_payloads"] = states
         text = json.dumps(outcome)
-        with self.assertRaisesRegex(ValueError, "cannot represent masked targets"):
-            _native.project_training_predictions_json(text, "fixture", "regression")
-        with self.assertRaisesRegex(ValueError, "cannot represent masked targets"):
-            _native.validate_training_predictions_json(text, "[]")
+        rows = json.loads(_native.project_training_predictions_json(text, "fixture", "regression"))
+        _native.validate_training_predictions_json(text, json.dumps(rows))
+        truth = dict(zip(data["origin_ids"], (row[0] for row in data["dataset"]["y"]["values"])))
+        measured = [truth[sample] for sample in rows[0]["sample_ids"]]
+        self.assertEqual(rows[0]["y_true_mask"], [value is not None for value in measured])
+        self.assertEqual(rows[0]["y_true"], [value or 0.0 for value in measured])
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -196,6 +206,18 @@ class NativeMultimodalTest(unittest.TestCase):
             self.assertEqual(view["blocks"], outcome["oof_averages"] + outcome.get("ensemble_averages", []))
             mask = view["blocks"][0]["y_true"]["validity_masks"]
             self.assertEqual(mask.count([False]), 3)
+
+    def test_the_charts_show_the_measured_targets_only(self):
+        data, _, pipeline, *_ = ragged_fixture()
+        data["dataset"]["sources"].pop()
+        pipeline["steps"][-1]["fit_inputs"] = {"y": {"target": "protein"}}
+        model = run_pipeline(data, pipeline)
+        measured = [row[0] for row in data["dataset"]["y"]["values"] if row[0] is not None]
+        self.assertEqual(len(measured), 9)
+        panel, = chart("observed_predicted", result=model)["panels"]
+        train, validation = [series for series in panel["series"] if series["kind"] == "points"]
+        for points in (train, validation):
+            np.testing.assert_allclose(sorted(points["x"]), sorted(measured), rtol=1e-12)
 
     def test_ragged_missing_modality_partial_multiy_and_independent_cold_oracles(self):
         data, policies, pipeline, x, y, mask = ragged_fixture()

@@ -200,12 +200,9 @@ class NativePipeline:
             if sample_ids is not None or metadata is not None:
                 raise ValueError("dataset holds the sample names and the metadata")
             return {"model": self._record, "dataset": _record(dataset)}
-        ids = (
-            list(sample_ids)
-            if sample_ids is not None
-            else [f"predict:{i}" for i in range(len(x))]
-        )
-        record = {"model": self._record, "x": x, "sample_ids": ids}
+        record = {"model": self._record, "x": x}
+        if sample_ids is not None:
+            record["sample_ids"] = list(sample_ids)
         if metadata is not None:
             record["metadata"] = {name: list(metadata[name]) for name in metadata}
         return record
@@ -249,6 +246,8 @@ class NativePipeline:
         former = self._record.get("schema") == "nirs4all.native-pipeline.v1"
         # A base model of a stack answers again from the complete recipe.
         former = former or bool((self._record.get("package") or {}).get("run_output_bindings"))
+        # The folds that a recipe lists name the rows of this run.
+        former = former or "dsl" in (config.get("pipeline") or {})
         return run_pipeline(
             data,
             config.get("pipeline"),
@@ -318,6 +317,7 @@ def run_pipelines(
     datasets: Sequence[Mapping[str, Any]],
     pipelines: Sequence[Any],
     *,
+    options: Mapping[str, Any] | None = None,
     source_id: str = "",
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
@@ -335,6 +335,8 @@ def run_pipelines(
     ``test_data``, as `run_pipeline` takes them. ``row_numbers`` gives the numbers of its rows in the
     ``sample_indices`` of the results, when the record leaves rows of the user out. The answer has the runs of the first dataset first.
     A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
+    ``options`` holds what a recipe can also have at its root: ``name``, ``random_state``, ``refit``, ``selection`` and
+    ``tuning``, in the place of those of the recipe.
     ``source_id``, ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
     ``results_path`` names a folder that gets one experiment for each run, with its scores, its
@@ -349,6 +351,7 @@ def run_pipelines(
     request = {
         "datasets": [{name: _record(value) if name in ("dataset", "score_data", "calibration_data", "test_data") else value for name, value in item.items()} for item in datasets],
         "pipelines": [_recipe(pipeline, hosts) for pipeline in pipelines],
+        **_recipe({name: value for name, value in (options or {}).items() if value is not None}, hosts),
         **_run_options(n_jobs, checkpoint, workspace, results_path),
     }
     library, run_id = _library(methods_library_path), run_id or "run:pipeline:" + uuid4().hex
@@ -382,10 +385,8 @@ def _record(data: Any) -> dict[str, Any]:
     return dict(_dataset(data).to_dict())
 
 
-def _recipe(pipeline: Any, hosts: Sequence[Any]) -> dict[str, Any]:
-    if not isinstance(pipeline, Mapping):
-        pipeline = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": list(pipeline)}
-    return dict(pipeline) if not hosts else hosts[0].recipe(pipeline)
+def _recipe(pipeline: Any, hosts: Sequence[Any]) -> Any:
+    return hosts[0].recipe(pipeline) if hosts else dict(pipeline) if isinstance(pipeline, Mapping) else list(pipeline)
 
 
 def run_pipeline(

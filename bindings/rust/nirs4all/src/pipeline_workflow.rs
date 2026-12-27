@@ -3,6 +3,8 @@
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_aggregation.rs"]
 pub(crate) mod dsl_aggregation;
+#[path = "dsl_columns.rs"]
+mod dsl_columns;
 #[path = "dsl_cut_target.rs"]
 pub(crate) mod dsl_cut_target;
 #[path = "dsl_metadata_filter.rs"]
@@ -11,6 +13,7 @@ mod dsl_metadata_filter;
 mod dsl_more_rows;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
+pub use dsl_pipeline::pipeline_columns;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
 #[path = "dsl_roles.rs"]
@@ -70,6 +73,7 @@ pub use crate::native_pipeline_contract::{
 
 use crate::run_options::{with_options, RUN_OPTIONS};
 use crate::runs::RunError;
+use crate::written_recipe::{is_native, RECIPE_OPTIONS};
 
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::{bind_reference_source, listed_folds};
@@ -635,13 +639,17 @@ fn run_record(
     if record.get("pipelines").is_some() {
         return crate::runs::run_pairs(record, source_id, library, run_id);
     }
-    let dsl = dsl_pipeline::is_dsl_recipe(record);
+    let dsl = record.get("stack").is_none() && !is_native(&record["pipeline"]);
     for name in ["workspace", "results_path"] {
         if !dsl && record.get(name).is_some_and(|path| !path.is_null()) {
             return Err(format!("`{name}` keeps the runs of a recipe in the DAG-ML DSL").into());
         }
     }
-    if record.get("stack").is_some() {
+    if !dsl {
+        let recipe = record.get("stack").unwrap_or(&record["pipeline"]);
+        crate::written_recipe::read(recipe, record)?;
+    }
+    if record.get("stack").is_some() || record["pipeline"].get("bases").is_some() {
         return Ok(run_stack(
             record,
             &named_source(record, source_id)?,
@@ -660,6 +668,45 @@ fn run_record(
     Ok(run_pipeline_with_contract(
         record, source_id, library, run_id, None,
     )?)
+}
+
+/// Refuse a field that a recipe with `candidates` or `bases` does not read. The dataset says
+/// `repetition` for every recipe, and with it the `aggregate` of the same column.
+fn check_fields(record: &Value, known: &[&str]) -> Result<(), String> {
+    let fields = record.as_object().ok_or("a run is an object")?;
+    let recipes = ["pipeline", "stack"];
+    if !fields.contains_key("dataset")
+        || recipes
+            .iter()
+            .filter(|name| fields.contains_key(**name))
+            .count()
+            != 1
+    {
+        return Err("a run has a `dataset`, and a `pipeline` or a `stack`".into());
+    }
+    let of_every_run = ["dataset", "charts", "repetition"];
+    let is_known = |name: &str| {
+        let lists: [&[&str]; 5] = [
+            &of_every_run,
+            &recipes,
+            known,
+            &RUN_OPTIONS,
+            &RECIPE_OPTIONS,
+        ];
+        lists.iter().any(|list| list.contains(&name))
+            || name == "aggregate"
+                && record["repetition"].is_string()
+                && fields[name]["column"] == record["repetition"]
+    };
+    match fields
+        .iter()
+        .find(|(name, value)| !value.is_null() && !is_known(name))
+    {
+        None => Ok(()),
+        Some((name, _)) => Err(format!(
+            "`{name}` is for a recipe that is a list of steps: this one has `candidates` or `bases`"
+        )),
+    }
 }
 
 /// The source of a recipe that reads one.
@@ -703,7 +750,8 @@ pub(crate) fn retrain_pipeline(
     }
     // Release 1.10 wrote this schema. A stack takes no method with a changed default.
     let former = model["schema"] == "nirs4all.native-pipeline.v1";
-    if former || crate::read_run::inner_output(model).is_some() {
+    let lists_steps = key == "pipeline" && !is_native(&config[key]);
+    if former || lists_steps || crate::read_run::inner_output(model).is_some() {
         retrain["retrain_of"] = model.clone();
     }
     let source = config["source_id"].as_str();
@@ -729,23 +777,10 @@ fn execute_native(
     run_id: &str,
     contract: Option<&Value>,
 ) -> Result<NativePipelineRun, String> {
-    if record.as_object().is_none_or(|o| {
-        o.len()
-            != 2 + usize::from(o.contains_key("operands"))
-                + usize::from(o.contains_key("prediction_names"))
-                + usize::from(o.contains_key("folds"))
-                + usize::from(o.contains_key("retrain_of"))
-                + RUN_OPTIONS
-                    .iter()
-                    .filter(|name| o.contains_key(**name))
-                    .count()
-            || !o.contains_key("dataset")
-            || !o.contains_key("pipeline")
-    }) {
-        return Err(
-            "pipeline-run requires dataset and pipeline, with optional operands and folds".into(),
-        );
-    }
+    check_fields(
+        record,
+        &["operands", "prediction_names", "folds", "retrain_of"],
+    )?;
     let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
     if let Some(run) = record.get("retrain_of") {
@@ -930,20 +965,17 @@ fn read_rows(
     x: Option<dag_ml_core::NumericMatrix>,
 ) -> Result<dsl_sources::NewRows, String> {
     let from_dataset = record.get("dataset").is_some();
-    let keys = match from_dataset {
+    let known = match from_dataset {
         true => &["model", "dataset"][..],
-        false => &["model", "sample_ids", "x"],
+        false => &["model", "x", "sample_ids", "metadata"],
     };
-    let metadata = record.get("metadata");
-    let count = keys.len() + usize::from(metadata.is_some() && !from_dataset);
-    let given = |key: &&&str| record.get(**key).is_some();
-    let count = count + optional.iter().filter(given).count();
-    if record
-        .as_object()
-        .is_none_or(|o| o.len() != count || keys.iter().any(|k| !o.contains_key(*k)))
-    {
+    if record.as_object().is_none_or(|fields| {
+        let is_known = |name: &str| known.contains(&name) || optional.contains(&name);
+        known[..2].iter().any(|name| !fields.contains_key(*name))
+            || !fields.keys().all(|name| is_known(name))
+    }) {
         return Err(format!(
-            "{command} requires model and dataset, or model, sample_ids and x, and then accepts metadata"
+            "{command} requires model and dataset, or model and x, and then accepts sample_ids and metadata"
         ));
     }
     let config = &record["model"]["config"];
@@ -959,12 +991,13 @@ fn read_rows(
     if from_dataset {
         dsl_sources::new_rows(config, signed, &record["dataset"])
     } else {
-        let sample_ids = Vec::deserialize(&record["sample_ids"]).map_err(|e| e.to_string())?;
         let x = match x {
             Some(x) => x,
             None => dsl_sources::read_matrix(&record["x"])?,
         };
-        let metadata = metadata.cloned().unwrap_or_default();
+        let sample_ids = dsl_sources::names_of_new_rows(&record["sample_ids"], x.rows);
+        let sample_ids = Vec::deserialize(&sample_ids).map_err(|e| e.to_string())?;
+        let metadata = record.get("metadata").cloned().unwrap_or_default();
         dsl_sources::matrix_rows(config, signed, sample_ids, x, metadata)
     }
 }

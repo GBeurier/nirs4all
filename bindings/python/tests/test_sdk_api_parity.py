@@ -26,12 +26,12 @@ def cells(column: int):
 
 
 def names(column: int) -> set[str]:
-    """The functions of a language: the names in backticks that are not options."""
+    """The functions of a language: the names in backticks that are not options or suffixes of files."""
     found = set()
     for cell in cells(column):
         parts = cell.split("`")
         for before, name in zip(parts[::2], parts[1::2], strict=False):
-            if not OPTION.search(before):
+            if not (OPTION.search(before) or name.startswith(".")):
                 found.add(re.split(r"[(.]\.*(?=[(.]|$)|\(", name)[0].rstrip("."))
     return found
 

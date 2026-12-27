@@ -180,7 +180,7 @@ def test_classes_seeds_and_refusals_of_r():
     assert found and found <= known
     with pytest.raises((RuntimeError, ValueError), match="glmnet.* refuses its parameters: .*lambda"):
         run_pipeline(RECORD, [{"model": {"class": "r:glmnet::glmnet"}}])
-    with pytest.raises((RuntimeError, ValueError), match="gives no nirs4all_controller"):
+    with pytest.raises((RuntimeError, ValueError), match="r:stats::sd cannot be used as a Model step"):
         run_pipeline(RECORD, [{"model": {"class": "r:stats::sd", "params": {"x": [1, 2]}}}])
 
 

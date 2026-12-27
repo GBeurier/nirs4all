@@ -15,7 +15,7 @@ from ._step_rows import StepRows, step_rows
 
 
 class FittedModel:
-    """A model of one fit, without folds and scores, such as the one of `transfer`. Its archive is all that it has."""
+    """A model of one fit, without folds and scores, such as a transfer. Its archive is all that it has."""
 
     def __init__(self, archive: bytes, methods_library_path: str | Path | None = None, host: Any = None) -> None:
         self._archive, self._methods_library_path, self._hosts = archive, methods_library_path, _hosts(host)
@@ -64,8 +64,9 @@ class FittedModel:
             raise ValueError("Provide either x or dataset")
         if dataset is not None:
             return {"dataset": _record(dataset)}
-        ids = [f"predict:{row}" for row in range(len(x))] if sample_ids is None else [str(name) for name in sample_ids]
-        rows = {"x": _cells(x), "sample_ids": ids}
+        rows = {"x": _cells(x)}
+        if sample_ids is not None:
+            rows["sample_ids"] = [str(name) for name in sample_ids]
         if metadata is not None:
             rows["metadata"] = {name: list(cells) for name, cells in metadata.items()}
         return rows
@@ -76,7 +77,7 @@ class FittedModel:
 
     def retrain(self, data: Any) -> FittedModel:
         """Fit every step again, once, on all the rows of `data`."""
-        return _trained(self, data, "full", None, self._methods_library_path, self._hosts)
+        return retrain_model(self, data)
 
 
 def load_model(path: str | Path, *, methods_library_path: str | Path | None = None, host: Any = None) -> NativePipeline | FittedModel | None:
@@ -89,19 +90,17 @@ def load_model(path: str | Path, *, methods_library_path: str | Path | None = No
     return FittedModel(Path(path).read_bytes(), methods_library_path, host) if kind == "fit" else None
 
 
-def transfer(
-    model: NativePipeline | FittedModel, data: Any, new_model: Any = None, *, methods_library_path: str | Path | None = None, host: Any = None
+def retrain_model(
+    model: NativePipeline | FittedModel, data: Any, mode: str = "full", new_model: Any = None, *, methods_library_path: str | Path | None = None, host: Any = None
 ) -> FittedModel:
-    """Keep the fitted steps of `model`, and fit its last model, or `new_model`, once on all the rows of `data`.
+    """Fit a model again, once, on all the rows of `data`.
 
-    `new_model` is an operator, or a step such as ``{"model": ...}``.
+    ``full`` fits every step. ``transfer`` keeps the fitted steps before the last model and fits this model, or
+    `new_model`, an operator or a step such as ``{"model": ...}``.
     """
-    return _trained(model, data, "transfer", new_model, methods_library_path or model._methods_library_path, _hosts(host) or model._hosts)
-
-
-def _trained(model: NativePipeline | FittedModel, data: Any, mode: str, new_model: Any, library: str | Path | None, hosts: list[Any]) -> FittedModel:
     from ._native import retrain_model_archive
 
+    library, hosts = methods_library_path or model._methods_library_path, _hosts(host) or model._hosts
     states: list[bytes] = []
     source = model._archive if isinstance(model, FittedModel) else _states.dumps(model._record, states)
     if new_model is not None:

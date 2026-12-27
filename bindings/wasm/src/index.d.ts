@@ -37,6 +37,14 @@ export interface ExpandOptions { seed?: number; sample?: number; start?: number;
 export function expandRecipe(recipe: Recipe, options?: ExpandOptions): Promise<Answer>;
 export function generateVariants(recipe: unknown, options?: ExpandOptions): Promise<unknown[]>;
 export function getKeywordRegistry(): Promise<Answer[]>;
+/** `unknown` has no number. */
+export interface StepColumns { form: 'exact' | 'at_most' | 'unknown'; columns?: number }
+export interface PipelineColumns extends Answer {
+  steps: { step: number; kind: string; operators: string[]; reads: StepColumns; gives: StepColumns; branch?: string;
+    sources?: string[]; variants?: number[]; refusal?: string }[];
+  variants: Answer[][] | null; refusal: string | null;
+}
+export function pipelineColumns(recipe: Recipe, data: Data | number | Record<string, number>, options?: { sourceId?: string }): Promise<PipelineColumns>;
 
 export interface Tuning {
   /** Receives the finished trials after each new one. `false` stops the search. */

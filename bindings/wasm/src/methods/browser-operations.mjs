@@ -188,6 +188,15 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
+// Under a preset Methods reads a value equal to the default of the method as absent.
+function namedValues(info, params) {
+  const given = Object.fromEntries(params);
+  const byDefault = (name, value) =>
+    JSON.stringify(info.params.find((param) => param.name === name)?.default) === JSON.stringify(value);
+  if (given.preset === undefined || byDefault('preset', given.preset)) return given;
+  return Object.fromEntries(params.filter(([name, value]) => !byDefault(name, value)));
+}
+
 // The synchronous callback handles Methods objects only. Core owns the task,
 // selected rows, projection and state lifetime. DAG owns every phase and fold.
 export function bindOperations(methods, native, options, inspectState) {
@@ -245,6 +254,7 @@ export function bindOperations(methods, native, options, inspectState) {
       return found && Object.entries(found).map(([name, value]) => ({ name, value }));
     },
     indices: (model) => JSON.stringify(model.selectedIndices()),
+    outputColumns: (id, params, columns) => JSON.stringify(create(id, params).outputColumns(columns)),
     id: (model) => model.methodId,
     import: (bytes) => {
       const model = methods.NativeEstimator.fromN4me(bytes);
@@ -255,7 +265,7 @@ export function bindOperations(methods, native, options, inspectState) {
     capabilities: (model) =>
       String(inspectState(methods, payloads.get(model), catalog.get(model.methodId), {}).bits),
     check: (model, id, params) =>
-      inspectState(methods, payloads.get(model), catalog.get(id), Object.fromEntries(parseExact(params))),
+      inspectState(methods, payloads.get(model), catalog.get(id), namedValues(catalog.get(id), parseExact(params))),
     formerDefaults: (token, bytes) => exactJson(nameFormerDefaults(methods, parseExact(token), bytes)),
     rolePipeline: (steps) => methods.RolePipeline.fromSteps(parseExact(steps)),
     roleFit: (pipeline, x, { y, labels, ...inputs }, featureNames) => {

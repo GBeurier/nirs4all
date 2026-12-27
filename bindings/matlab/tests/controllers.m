@@ -38,6 +38,13 @@ tuned = nirs4all.run({folds, search}, struct('X', X, 'y', y), quiet{:}, 'randomS
 best = nirs4all.results(tuned, 'best'); assert(~isempty(best.final.best_params));
 refused(@() nirs4all.run({folds, ridge('beta', 1)}, struct('X', X, 'y', y), quiet{:}), 'beta');
 refused(@() nirs4all.run({folds, struct('model', nirs4all.operator('no_such_model'))}, struct('X', X, 'y', y), quiet{:}), 'does not have it');
+
+% A transformation says how many columns it gives, and the run gives them.
+steps = {nirs4all.operator('first_columns', 'count', 3), range, ridge()};
+said = nirs4all.pipelineColumns(steps, struct('X', X, 'y', y)); gives = cellfun(@(step) step.gives, said.steps(1:2), 'UniformOutput', false);
+assert(isequal(gives{1}, struct('form', 'exact', 'columns', 3)) && isequal(gives{2}, struct('form', 'unknown')));
+made = nirs4all.run([{folds} steps], struct('X', X, 'y', y), quiet{:}, 'randomState', 1);
+assert(isequal(struct2cell(made.run.shapes), {[20; 3]; [20; 3]}));
 refused(@() nirs4all.controller('predict', @(s, x) x), 'needs fit');
 fprintf('controllers: targets, weights, classes, seeds, search and file of the models of Octave.\n');
 end

@@ -34,6 +34,7 @@ The request has `input` or `matrices`:
 | `target` | The column of the target, when `input` is one table |
 | `metadata` | Beside `target`, the columns of the table that are metadata: a name or a list. A configuration writes `metadata_columns` beside `target_column` |
 | `base_dir` | The folder of the relative paths of a configuration |
+| `signal_type` | What the spectra measure, in place of what the files say: `absorbance`, `reflectance`, `reflectance%`, `transmittance`, `transmittance%`, `log(1/R)`, `log(1/T)` or `kubelka-munk`. Another name is refused |
 | `matrices` | One matrix for each source, row after row. `null` is a missing value |
 | `rows` | What you say about the rows: `name`, `sources` (`name`, `headers`, `unit`), `sample_ids`, `targets` (one list for each column), `target_names`, `task_type`, `metadata`, `groups` (a column name, or one value for each row), `repetition`, `independent_unit_ids`, `partitions`, `folds` and `aggregate`. With `input`, they replace what the files say |
 | `operands` | The other inputs of the steps, by name |

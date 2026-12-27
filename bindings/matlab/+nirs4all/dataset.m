@@ -23,8 +23,9 @@ function data = dataset(X, y, varargin)
 %     featureNames  the names of the columns, in place of wavelengths; targetNames those of the targets
 %     taskType      'regression' or 'classification', when the type of y does not say it
 %     folds         your folds: structs with fold_id, train_sample_ids and validation_sample_ids
-%     aggregate     struct('column', name, 'method', method): also score the joined predictions of the rows
-%                   with the same value in this column
+%     aggregate     the name of a column, or struct('column', name, 'method', method): also score the joined
+%                   predictions of the rows with the same value in this column. Without repetition, the folds
+%                   keep these rows together too
 %     operands      other inputs of the steps, by name, as the recipe language describes them
 %     name          the name of the dataset in the results. By default that of the file
 if nargin < 2, y = []; end

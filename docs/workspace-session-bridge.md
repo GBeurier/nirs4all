@@ -59,7 +59,7 @@ report for fold-local target definitions. With no CV metrics the basis is
 `none`. REFIT measurements appear in `final_scores`. These descriptive
 scores never determine the winner. Unlinked experiments refuse this query.
 The R call `nirs4all_workspace(workspace, "query_score_summaries", run_id = run_id)` and the
-MATLAB/Octave method `scoreSummaries` make the same read.
+MATLAB/Octave call `nirs4all.workspace(path, 'query_score_summaries', 'runId', run_id)` make the same read.
 
 `record(profile, record_id)` returns a verified envelope or `None`.
 `records(profile, offset=0, limit=None)` reads the newest records first.
