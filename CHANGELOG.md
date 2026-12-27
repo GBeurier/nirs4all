@@ -5,6 +5,15 @@
 - `merge: all` after branches that hold only a model gives the next step the columns of each branch, then the
   predictions, as nirs4all 1.10.0 does. The columns came once, or three times with a step between the
   merge and the model. These recipes give other numbers.
+- A recipe names the usual folds by a word: `{"split": "kfold", "params": {"n_splits": 5}}`. The words are
+  `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. They need
+  no library and work in every language. See `docs/datasets_and_folds.md`.
+- The command `dataset-read` gives the dataset of a run from a file, a folder, a configuration, or the
+  arrays of a host with what it says about their rows.
+- `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
+  `--stop FILE`, which stops the run when this file exists.
+- The end to end scripts `consume_repository_descriptor.py` and `run_multimodal_roundtrip.py` no longer
+  run R: the scenarios `portable.*` compare R with the other languages.
 - The execution profiles name the functions of the R SDK 0.12, which calls the command line for
   everything. `generate_capability_profiles.py` no longer writes a file in `nirs4all-r`, and its options
   `--r-root`, `--no-r` and `--require-r` are gone.
@@ -22,6 +31,10 @@
   the copies of `sample_augmentation` and of `copy_of`, which train and are not scored.
 - Python: `save_recipe` writes the objects of a recipe in words, as a run does, or names the step
   that has no words. `{"model": {"_or_": [...]}}` takes operators that stand for several steps.
+- A dataset whose sources measured a sample another number of times has `repetitions`, which says how IO joins the scans:
+  `mean`, `median`, `combinations`, `columns` or `rows`. A run, a prediction and a new training take it, in every language.
+- A method without sample weights, such as a PLS, learns from a dataset with `independent_unit_ids` when every unit
+  has the same number of training rows. It was always refused.
 - A stack of one model for each source runs when some samples lack a source, with
   `missing_source_policy: zero_with_indicator`. Each model learns from the samples that have its source.
 - `exclude`, `tag` and a branch by filter, tag or metadata can follow an augmentation: a copy follows the
@@ -61,8 +74,16 @@
   `predict` and the file of the run use the model with the best validation score.
 - One model for each group trains when a fold has no training row of a group: the other rows give
   the scores, the group has its final model, and a warning gives the number of rows that no fold
-  predicts. A recipe scored on fewer rows than another one on the same dataset is not ranked:
-  `rank_warning` of the rows of a ranking names it.
+  predicts.
+- Recipes that do not predict the same training rows are compared on the rows that all of them
+  predict, in the choice of a run and in the ranking of several runs. Each score still counts every
+  row of its recipe, and a notice gives the number of compared rows. A recipe leaves the comparison
+  when fewer than half of the rows of the fullest recipe are common: `rank_warning` names it.
+- A source of series of different lengths is read by `n4m:utilities.ragged_summary`, as the first
+  step of a recipe or of the steps of this source. New rows and the model file go through the same
+  summary. Another first step is refused with its name.
+- `pipeline-model` gives a base model of a stack too. It keeps the complete recipe, predicts as the
+  base model does inside the run, and has its own `.n4a` file, which trains the complete recipe again.
 - `models` of a result gives the final model of each model name, not only that of the best one.
 - `repetition` beside a dataset names the metadata column with the sample of each row. The training
   rows without a name in it can be scans of one sample: they stay together in each fold, and a

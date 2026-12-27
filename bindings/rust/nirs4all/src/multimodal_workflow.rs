@@ -1,6 +1,8 @@
 //! Product transport composes Methods source encoders, IO assembly and DAG target models.
+use crate::pipeline_workflow::dsl_series::{summary, SUMMARY};
 use crate::pipeline_workflow::dsl_sources::{read_matrix, Columns, NewRows};
 use crate::pipeline_workflow::{validate_pipeline, FittedPipeline, NativePipelineRecipe};
+use nirs4all_io_core::series::PackedSeries;
 use nirs4all_io_crate::core::public_dataset as io;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -77,64 +79,11 @@ fn projections(
             if source["source_kind"] != "ragged_series" {
                 return Err("ragged_summary requires a native ragged_series source".into());
             }
-            let x: Vec<Vec<f64>> = serde_json::from_value(source["array"]["values"].clone())
-                .map_err(|e| e.to_string())?;
-            let channels = source["array"]["shape"][1]
-                .as_u64()
-                .ok_or("Missing ragged channel width")? as usize;
-            let values = x.iter().flatten().copied().collect::<Vec<_>>();
-            let context = n4m::Context::new().map_err(|e| e.to_string())?;
-            let mut params = n4m::roles::Params::new(&context, "utilities.ragged_summary")
-                .map_err(|e| e.to_string())?;
-            params
-                .set(
-                    "offsets",
-                    &n4m::roles::ParamValue::IntArray(
-                        serde_json::from_value(source["offsets"]["values"].clone())
-                            .map_err(|e| e.to_string())?,
-                    ),
-                )
-                .map_err(|e| e.to_string())?;
-            let presence: Vec<bool> =
-                serde_json::from_value(source["presence_mask"]["values"].clone())
-                    .map_err(|e| e.to_string())?;
-            params
-                .set(
-                    "presence",
-                    &n4m::roles::ParamValue::IntArray(
-                        presence.iter().map(|value| i64::from(*value)).collect(),
-                    ),
-                )
-                .map_err(|e| e.to_string())?;
-            params
-                .set(
-                    "missing_policy",
-                    &n4m::roles::ParamValue::Enum(policy.missing_policy.clone()),
-                )
-                .map_err(|e| e.to_string())?;
-            if !source["time_coordinates"].is_null() {
-                params
-                    .set(
-                        "time_coordinates",
-                        &n4m::roles::ParamValue::DoubleArray(
-                            serde_json::from_value(source["time_coordinates"]["values"].clone())
-                                .map_err(|e| e.to_string())?,
-                        ),
-                    )
-                    .map_err(|e| e.to_string())?;
-            }
-            let matrix =
-                n4m::MatrixRef::row_major(&values, x.len(), channels).map_err(|e| e.to_string())?;
-            let result = n4m::roles::run_procedure(
-                &context,
-                "utilities.ragged_summary",
-                Some(&params),
-                &n4m::roles::FitInputs::new(matrix),
-            )
-            .map_err(|e| e.to_string())?;
-            let output = result
-                .double_matrix("features")
-                .map_err(|e| e.to_string())?;
+            let series = PackedSeries::of(source)?;
+            let channels = series.channels.len();
+            let step =
+                json!({"class": SUMMARY, "params": {"missing_policy": policy.missing_policy}});
+            let output = summary(&series, &step)?;
             let names = (0..channels)
                 .flat_map(|i| {
                     ["mean", "std", "min", "max"].map(move |stat| format!("channel{i}:{stat}"))

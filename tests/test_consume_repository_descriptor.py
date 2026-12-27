@@ -1,8 +1,6 @@
 import copy
 import json
-import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -130,21 +128,6 @@ class RepositoryDescriptorConsumerTests(unittest.TestCase):
         right["preprocessing"][0]["state"][0] = 2
         self.assertEqual(consumer._strict_prediction_comparison(left, right)["status"], "failed")
 
-    def test_find_rscript_honors_environment_override(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            configured = Path(tmp) / "r toolchain" / "Rscript"
-            configured.parent.mkdir(parents=True)
-            configured.write_text("#!/bin/sh\n", encoding="utf-8")
-            with (
-                mock.patch.dict(
-                    os.environ,
-                    {"NIRS4ALL_RSCRIPT": str(configured)},
-                    clear=False,
-                ),
-                mock.patch.object(consumer.shutil, "which", return_value=None),
-            ):
-                self.assertEqual(consumer._find_rscript(), configured.resolve())
-
     def test_consume_records_passed_runtime_execution_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             artifacts_dir = Path(tmp)
@@ -179,11 +162,6 @@ class RepositoryDescriptorConsumerTests(unittest.TestCase):
                 ),
                 mock.patch.object(
                     consumer,
-                    "_run_r_execution",
-                    return_value=_runtime("nirs4all-r", [1.25, 2.25]),
-                ),
-                mock.patch.object(
-                    consumer,
                     "_run_javascript_wasm_execution",
                     return_value=_runtime("bindings/wasm", [1.25, 2.25]),
                 ),
@@ -197,15 +175,15 @@ class RepositoryDescriptorConsumerTests(unittest.TestCase):
         self.assertEqual(result["execution"]["comparison"]["status"], "passed")
         self.assertEqual(
             sorted(result["execution"]["comparisons"]),
-            ["python_vs_r", "python_vs_wasm", "r_vs_wasm"],
+            ["python_vs_wasm"],
         )
         self.assertEqual(
             [item["status"] for item in result["execution"]["runtime_results"]],
-            ["passed", "passed", "passed"],
+            ["passed", "passed"],
         )
         self.assertEqual(
             [item["surface"] for item in result["execution"]["runtime_results"]],
-            ["bindings/python", "nirs4all-r", "bindings/wasm"],
+            ["bindings/python", "bindings/wasm"],
         )
         self.assertNotIn("known_followups", result)
 
@@ -218,17 +196,12 @@ class RepositoryDescriptorConsumerTests(unittest.TestCase):
         self.assertEqual(comparison["status"], "failed")
         self.assertGreater(comparison["prediction_abs_max"], consumer.EXECUTION_TOLERANCE)
 
-    def test_runtime_execution_requires_python_r_and_wasm_evidence(self) -> None:
+    def test_runtime_execution_requires_python_and_wasm_evidence(self) -> None:
         with (
             mock.patch.object(
                 consumer,
                 "_run_python_execution",
                 return_value=_runtime("bindings/python", [1.25, 2.25]),
-            ),
-            mock.patch.object(
-                consumer,
-                "_run_r_execution",
-                return_value=_runtime("nirs4all-r", [1.25, 2.25]),
             ),
             mock.patch.object(
                 consumer,
@@ -242,70 +215,6 @@ class RepositoryDescriptorConsumerTests(unittest.TestCase):
     def test_runtime_execution_requires_provider_execution_dataset(self) -> None:
         with self.assertRaisesRegex(AssertionError, "provider execution dataset"):
             consumer._runtime_execution(FIXTURE, {"repository": {"pipeline_id": "portable-methods"}})
-
-    def test_prepare_r_execution_library_installs_methods_and_r_product_with_preserved_libs(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            artifacts_dir = root / "artifacts"
-            r_bin = root / "r" / "bin"
-            methods_root = root / "nirs4all-methods"
-            methods_r = methods_root / "bindings" / "r" / "n4m"
-            generated = methods_root / "build" / "dev-release" / "generated"
-            methods_lib_dir = methods_root / "build" / "dev-release" / "cpp" / "src"
-            include_dir = methods_root / "cpp" / "include"
-            for path in (artifacts_dir, r_bin, methods_r, generated, methods_lib_dir, include_dir):
-                path.mkdir(parents=True)
-            rscript = r_bin / "Rscript"
-            r_cmd = r_bin / "R"
-            rscript.write_text("#!/bin/sh\n", encoding="utf-8")
-            r_cmd.write_text("#!/bin/sh\n", encoding="utf-8")
-            methods_lib = methods_lib_dir / "libn4m.so"
-            methods_lib.write_text("", encoding="utf-8")
-            r_product = root / "nirs4all-r"
-            r_product.mkdir()
-
-            commands: list[list[str]] = []
-
-            def fake_run(*args, **kwargs):
-                command = args[0]
-                env = kwargs["env"]
-                commands.append(command)
-                self.assertEqual(command[0], str(r_cmd))
-                self.assertEqual(env["N4M_R_LINK_PREBUILT"], "1")
-                self.assertEqual(env["N4M_LIB_DIR"], str(methods_lib_dir))
-                self.assertEqual(env["N4M_GENERATED_DIR"], str(generated))
-                self.assertEqual(env["N4M_INCLUDE_DIR"], str(include_dir))
-                self.assertEqual(env["R_MAKEVARS_USER"], str(artifacts_dir / "r-Makevars"))
-                self.assertEqual(env["NIRS4ALL_CORE_R_PARITY_LIB"], str(artifacts_dir / "_r-lib"))
-                self.assertEqual(env["R_LIBS"].split(os.pathsep)[:2], [str(artifacts_dir / "_r-lib"), "/opt/site-r-lib"])
-                self.assertEqual(
-                    env["R_LIBS_USER"].split(os.pathsep)[:2],
-                    [str(artifacts_dir / "_r-lib"), "/home/runner/R/library"],
-                )
-                self.assertEqual(env["LD_LIBRARY_PATH"].split(os.pathsep)[0], str(methods_lib_dir))
-                return subprocess.CompletedProcess(command, 0, "", "")
-
-            with (
-                mock.patch.object(consumer.subprocess, "run", side_effect=fake_run),
-                mock.patch.dict(
-                    os.environ,
-                    {
-                        "NIRS4ALL_METHODS_ROOT": str(methods_root),
-                        "NIRS4ALL_R_ROOT": str(r_product),
-                        "R_LIBS": "/opt/site-r-lib",
-                        "R_LIBS_USER": "/home/runner/R/library",
-                        "LD_LIBRARY_PATH": "/usr/lib",
-                    },
-                    clear=False,
-                ),
-            ):
-                r_lib, error = consumer._prepare_r_execution_library(artifacts_dir, rscript)
-
-        self.assertIsNone(error)
-        self.assertEqual(r_lib, artifacts_dir / "_r-lib")
-        self.assertEqual(len(commands), 2)
-        self.assertIn(str(methods_r), commands[0])
-        self.assertIn(str(r_product), commands[1])
 
 
 if __name__ == "__main__":

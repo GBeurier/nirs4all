@@ -216,43 +216,6 @@ def _methods_lib_path(workspace_root: Path) -> Path | None:
     return None
 
 
-def _prepend_path_env(env: dict[str, str], key: str, value: Path) -> None:
-    current = env.get(key)
-    env[key] = str(value) + (os.pathsep + current if current else "")
-
-
-def _prepend_r_library_env(env: dict[str, str], library: Path) -> None:
-    """Prefer the scenario library without hiding preinstalled R imports."""
-    _prepend_path_env(env, "R_LIBS", library)
-    if env.get("R_LIBS_USER"):
-        _prepend_path_env(env, "R_LIBS_USER", library)
-
-
-def _prepend_methods_lib_env(env: dict[str, str], lib_dir: Path) -> None:
-    for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "PATH"):
-        _prepend_path_env(env, key, lib_dir)
-
-
-def _prepend_r_toolchain_env(env: dict[str, str], rscript: str) -> None:
-    r_bin = Path(rscript).resolve().parent
-    if r_bin.is_dir():
-        _prepend_path_env(env, "PATH", r_bin)
-
-
-def _write_r_makevars(artifacts_dir: Path) -> Path:
-    makevars = artifacts_dir / "r-Makevars"
-    makevars.write_text(
-        "CC=gcc\n"
-        "CXX=g++\n"
-        "CXX11=g++\n"
-        "CXX14=g++\n"
-        "CXX17=g++\n"
-        "CXX17STD=-std=gnu++17\n",
-        encoding="utf-8",
-    )
-    return makevars
-
-
 def _prediction_frame(runtime: str, dataset: dict[str, Any], actual: dict[str, Any]) -> pd.DataFrame:
     test_indices = _as_int_list(actual["split"]["testIndices"])
     selected = actual["selected"]
@@ -393,174 +356,6 @@ def _run_python_core(
     except Exception as exc:
         return _blocked(runtime, str(exc), blocked_json)
     return _record_runtime_success(runtime, actual, dataset, oracle, artifacts_dir, artifacts_dir / "python-core-predictions.parquet", output_json)
-
-
-def _rscript_executable() -> str | None:
-    configured = os.environ.get("NIRS4ALL_RSCRIPT")
-    if configured:
-        candidate = Path(configured).expanduser()
-        if candidate.is_file():
-            return str(candidate.resolve())
-    found = shutil.which("Rscript")
-    return found if found else None
-
-
-def _r_executable(rscript: str) -> Path | None:
-    paired = Path(rscript).with_name("R")
-    if paired.exists():
-        return paired
-    found = shutil.which("R")
-    return Path(found) if found else None
-
-
-def _prepare_r_library(workspace_root: Path, core_root: Path, artifacts_dir: Path, rscript: str) -> tuple[Path | None, str | None]:
-    r_cmd = _r_executable(rscript)
-    if r_cmd is None:
-        return None, "R is not available on PATH or next to Rscript."
-    methods_root = _methods_root(workspace_root)
-    methods_r = methods_root / "bindings" / "r" / "n4m"
-    generated_dir = methods_root / "build" / "dev-release" / "generated"
-    include_dir = methods_root / "cpp" / "include"
-    if not methods_r.is_dir():
-        return None, f"nirs4all-methods R binding not found at {methods_r}"
-    methods_lib = _methods_lib_path(workspace_root)
-    if methods_lib is None:
-        return None, f"libn4m dev-release build not found under {methods_root / 'build' / 'dev-release' / 'cpp' / 'src'}"
-    methods_lib_dir = methods_lib.parent
-    r_lib = artifacts_dir / "_r-lib"
-    r_lib.mkdir(parents=True, exist_ok=True)
-    makevars = _write_r_makevars(artifacts_dir)
-    env = os.environ.copy()
-    env.update(
-        {
-            "N4M_R_LINK_PREBUILT": "1",
-            "N4M_LIB_DIR": str(methods_lib_dir),
-            "N4M_GENERATED_DIR": str(generated_dir),
-            "N4M_INCLUDE_DIR": str(include_dir),
-            "R_MAKEVARS_USER": str(makevars),
-            "NIRS4ALL_CORE_R_PARITY_LIB": str(r_lib),
-        }
-    )
-    _prepend_r_library_env(env, r_lib)
-    _prepend_methods_lib_env(env, methods_lib_dir)
-    _prepend_r_toolchain_env(env, rscript)
-    commands = [
-        [
-            str(r_cmd),
-            "CMD",
-            "INSTALL",
-            "--preclean",
-            f"--library={r_lib}",
-            "--no-multiarch",
-            "--no-staged-install",
-            str(methods_r),
-        ],
-        [str(r_cmd), "CMD", "INSTALL", f"--library={r_lib}", str(Path(os.environ.get("NIRS4ALL_R_ROOT", workspace_root / "nirs4all-r")))],
-    ]
-    for command in commands:
-        completed = subprocess.run(
-            command,
-            cwd=core_root,
-            env=env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
-        if completed.returncode != 0:
-            return None, (
-                f"R package install failed with exit {completed.returncode}: "
-                f"{completed.stderr.strip() or completed.stdout.strip()}"
-            )
-    return r_lib, None
-
-
-def _run_r(
-    workspace_root: Path,
-    core_root: Path,
-    artifacts_dir: Path,
-    pipeline_path: Path,
-    dataset_path: Path,
-    dataset: dict[str, Any],
-    oracle: dict[str, Any],
-) -> dict[str, Any]:
-    runtime = "r"
-    rscript = _rscript_executable()
-    blocked_json = artifacts_dir / "r-predictions.blocked.json"
-    _unlink_outputs(blocked_json, artifacts_dir / "r-result.json", artifacts_dir / "r-predictions.json", artifacts_dir / "r-predictions.parquet")
-    if not rscript:
-        return _blocked(
-            runtime,
-            "Rscript is not available via NIRS4ALL_RSCRIPT or PATH.",
-            blocked_json,
-        )
-    r_lib, setup_error = _prepare_r_library(workspace_root, core_root, artifacts_dir, rscript)
-    if setup_error is not None:
-        return _blocked(runtime, setup_error, blocked_json)
-
-    output_json = artifacts_dir / "r-result.json"
-    script_path = artifacts_dir / "run-r-roundtrip.R"
-    script_path.write_text(
-        """
-args <- commandArgs(trailingOnly = TRUE)
-pipeline_path <- args[[1]]
-dataset_path <- args[[2]]
-output_path <- args[[3]]
-
-if (!requireNamespace("jsonlite", quietly = TRUE)) {
-  stop("jsonlite R package is not installed", call. = FALSE)
-}
-if (!requireNamespace("n4m", quietly = TRUE)) {
-  stop("n4m R package is not installed; strict R execution requires the nirs4all-methods R binding", call. = FALSE)
-}
-expected_n4m_lib <- Sys.getenv("NIRS4ALL_CORE_R_PARITY_LIB")
-if (nzchar(expected_n4m_lib)) {
-  expected_n4m_lib <- normalizePath(expected_n4m_lib, winslash = "/", mustWork = TRUE)
-  actual_n4m_lib <- normalizePath(find.package("n4m"), winslash = "/", mustWork = TRUE)
-  if (!startsWith(actual_n4m_lib, expected_n4m_lib)) {
-    stop(sprintf("n4m loaded from %s instead of scenario R library %s", actual_n4m_lib, expected_n4m_lib), call. = FALSE)
-  }
-}
-
-if (!requireNamespace("nirs4all", quietly = TRUE)) {
-  stop("nirs4all R package from nirs4all-r is not installed", call. = FALSE)
-}
-run_portable <- nirs4all::nirs4all_run_portable_pipeline
-binding_source <- "installed-package"
-
-payload <- jsonlite::fromJSON(dataset_path, simplifyVector = FALSE)
-actual <- run_portable(pipeline_path, payload$portable_view)
-actual$binding_source <- binding_source
-jsonlite::write_json(actual, output_path, auto_unbox = TRUE, digits = 16)
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
-    env = os.environ.copy()
-    if r_lib is not None:
-        _prepend_r_library_env(env, r_lib)
-        env["NIRS4ALL_CORE_R_PARITY_LIB"] = str(r_lib)
-    _prepend_r_toolchain_env(env, rscript)
-    methods_lib_dir = _methods_root(workspace_root) / "build" / "dev-release" / "cpp" / "src"
-    if methods_lib_dir.is_dir():
-        _prepend_methods_lib_env(env, methods_lib_dir)
-    completed = subprocess.run(
-        [rscript, "--vanilla", str(script_path), str(pipeline_path), str(dataset_path), str(output_json)],
-        cwd=artifacts_dir,
-        env=env,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
-    )
-    if completed.returncode != 0:
-        return _blocked(
-            runtime,
-            f"R execution failed with exit {completed.returncode}: {completed.stderr.strip() or completed.stdout.strip()}",
-            blocked_json,
-        )
-    actual = _load_json(output_json)
-    return _record_runtime_success(runtime, actual, dataset, oracle, artifacts_dir, artifacts_dir / "r-predictions.parquet", artifacts_dir / "r-predictions.json")
 
 
 def _node_executable() -> str | None:
@@ -840,7 +635,6 @@ def main(argv: list[str] | None = None) -> int:
 
     runtime_results = [
         _run_python_core(workspace_root, core_root, artifacts_dir, pipeline_path, dataset, oracle),
-        _run_r(workspace_root, core_root, artifacts_dir, pipeline_path, dataset_path, dataset, oracle),
         _run_wasm(workspace_root, core_root, artifacts_dir, pipeline_path, dataset_path, dataset, oracle),
     ]
     wasm_result = next((result for result in runtime_results if result.get("runtime") == "javascript_wasm"), None)
@@ -853,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
             artifacts_dir / "web-core-import.json",
         )
 
-    required_runtimes = {"r", "javascript_wasm"}
+    required_runtimes = {"javascript_wasm"}
     blockers = [result for result in runtime_results if result["status"] == "blocked" and result["runtime"] in required_runtimes]
     failures = [result for result in runtime_results if result["status"] == "failed"]
     if web_core_import["status"] == "failed":
@@ -878,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
         "web_core_import": web_core_import,
         "decisions": [
             "The client-side nirs4all-core JavaScript/WASM runtime imports the same multimodal pipeline and dataset artifacts and records web-core-import.json; the full Studio shell is not exercised by this scenario.",
-            "R and JavaScript/WASM receive the explicit fused dense matrix view from the multimodal dataset contract.",
+            "JavaScript/WASM receives the explicit fused dense matrix view from the multimodal dataset contract.",
             "Runtime blockers are recorded as JSON artifacts; prediction files are written only after actual execution.",
         ],
     }

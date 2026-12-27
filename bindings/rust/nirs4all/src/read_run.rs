@@ -1,5 +1,6 @@
 //! What a host reads in the answer of `pipeline-run`, whose text it keeps as it is: the results
 //! of one or several runs, and the final model of one row of them.
+use dag_ml_core::{without_states, NodeId};
 use serde_json::{json, Value};
 
 use crate::results_read::read_results;
@@ -93,7 +94,7 @@ pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
 
 /// The record of the final model of the pipeline that `row` of the results names. Without a
 /// row, the run of the best model, with its other refitted pipelines. A row with a `run_id` alone
-/// names a run.
+/// names a run. A model whose predictions another one reads keeps the complete recipe.
 pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String> {
     let runs = records(answer);
     if let (None, [run]) = (row, runs.as_slice()) {
@@ -121,13 +122,30 @@ pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String>
         .as_object_mut()
         .and_then(|run| run.remove("other_refits"));
     let others = others.as_ref().and_then(Value::as_array);
-    let mut models = std::iter::once(&first).chain(others.into_iter().flatten());
-    let model = models.find(|model| {
-        let outcome = &model["training_outcome"];
+    let named = wanted["model_id"].as_str().unwrap_or_default();
+    let facts = &first["results"]["manifest"]["run"]["models"][named];
+    // The model of a group comes with those of the other groups.
+    let node = facts["group_of"].as_str().unwrap_or(named);
+    let models = std::iter::once(&first).chain(others.into_iter().flatten());
+    let models = models.filter(|model| {
         !model["package"].is_null()
-            && outcome["selected_variant_id"] == wanted["variant_id"]
-            && outcome["outputs"][0]["binding"]["node_id"] == wanted["model_id"]
+            && model["training_outcome"]["selected_variant_id"] == wanted["variant_id"]
     });
+    let last =
+        |model: &Value| model["training_outcome"]["outputs"][0]["binding"]["node_id"] == node;
+    let models = models.collect::<Vec<_>>();
+    if facts["feeds_model"] == true && !models.iter().any(|model| last(model)) {
+        // The last model of the row is another one, which reads the predictions of this one.
+        let has_node = |model: &&Value| {
+            let graph = &model["package"]["template"]["graph"];
+            let mut nodes = graph["nodes"].as_array().into_iter().flatten();
+            nodes.any(|other| other["id"] == node)
+        };
+        if let Some(model) = models.iter().copied().find(has_node) {
+            return with_output(model, node);
+        }
+    }
+    let model = models.into_iter().find(|model| last(model));
     model.cloned().ok_or_else(|| {
         let name = wanted["model_name"].as_str().unwrap_or("the model");
         format!(
@@ -135,6 +153,24 @@ pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String>
              and several with `\"refit\": {{\"top_k\": 3}}`."
         )
     })
+}
+
+/// The model that answers in the record `model`, when another model of its recipe is the last one.
+pub(crate) fn inner_output(model: &Value) -> Option<&str> {
+    let package = &model["package"];
+    let inner = package["run_output_bindings"].as_array()?.first();
+    inner.and(package["output_bindings"][0]["node_id"].as_str())
+}
+
+/// The record `model` with the answer of its model `node`, for new rows and in its file.
+pub(crate) fn with_output(model: &Value, node: &str) -> Result<Value, String> {
+    let (_, package) = crate::run_states::trained(model)?;
+    let node = NodeId::new(node).map_err(|error| error.to_string())?;
+    let package = package.with_output(&node);
+    let package = package.map_err(|error| error.to_string())?;
+    let mut model = model.clone();
+    model["package"] = without_states(|| json!(package));
+    Ok(model)
 }
 
 #[cfg(test)]

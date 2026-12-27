@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use dag_ml_core::{
     data_binding_requirement_key, BundleDataRequirement, ConformalCalibrationTruth, ControllerId,
     DataBinding, DataMaterializationRequest, DataProviderViewSpec, DataViewRequest,
-    EntityUnitLevel, ExternalDataPlanEnvelope, FoldAssignment, FoldId, FoldSet, HandleKind,
-    HandleRef, NumericMatrix, NumericView, NumericViewData, NumericViewRequest, Phase,
+    EntityUnitLevel, ExternalDataPlanEnvelope, FoldAssignment, FoldId, FoldPartitionMode, FoldSet,
+    HandleKind, HandleRef, NumericMatrix, NumericView, NumericViewData, NumericViewRequest, Phase,
     RuntimeDataProvider, SampleId, SampleRelation, SampleRelationSet, TrainingDataIdentity,
     TrainingReplayOutcome,
 };
@@ -29,6 +29,14 @@ use dag_ml_data_crate::{
 use dag_ml_data_provider_crate::DagMlDataProvider;
 use nirs4all_io_core::materialize::PayloadBlock;
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
+
+/// The folds that a request lists, each in the form of a DAG-ML `FoldAssignment`.
+pub(crate) fn listed_folds(
+    folds: Option<&serde_json::Value>,
+) -> Result<Option<Vec<FoldAssignment>>, String> {
+    let folds = folds.map(serde::Deserialize::deserialize).transpose();
+    folds.map_err(|e: serde_json::Error| format!("folds: {e}"))
+}
 
 /// How many rows without a prediction a warning names.
 const UNPLACED_ROWS_SHOWN: usize = 5;
@@ -772,18 +780,24 @@ impl DatasetPackageMethodsProvider {
         !self.left_out.is_empty() || !self.operands.copies.is_empty()
     }
 
-    /// Train on the folds that the request lists, each in the form of a DAG-ML
-    /// `FoldAssignment`. A row may be validated several times or never. A row that
-    /// no fold names leaves the training cohort.
-    pub(crate) fn with_folds(mut self, folds: Option<&serde_json::Value>) -> Result<Self, String> {
+    /// Train on the folds that the request lists. A row may be validated several times or
+    /// never. A row that no fold names leaves the training cohort.
+    pub(crate) fn with_folds(mut self, folds: Option<Vec<FoldAssignment>>) -> Result<Self, String> {
         let Some(folds) = folds else {
             return Ok(self);
         };
         if self.declares_folds {
             return Err("the folds are given twice: in `folds` and in the dataset".into());
         }
-        let set = serde_json::json!({"id": "request:folds", "sample_ids": [], "folds": folds, "partition_mode": "resampled"});
-        let mut set: FoldSet = serde_json::from_value(set).map_err(|e| format!("folds: {e}"))?;
+        let mut set = FoldSet {
+            id: "request:folds".into(),
+            sample_ids: Vec::new(),
+            folds,
+            sample_groups: BTreeMap::new(),
+            partition_mode: FoldPartitionMode::Resampled,
+            train_exclusion: Default::default(),
+            target_missing_sample_ids: Vec::new(),
+        };
         if set.folds.is_empty() {
             return Err("`folds` lists no folds".into());
         }
@@ -933,7 +947,7 @@ impl DatasetPackageMethodsProvider {
         let classes = rows.sample_ids.into_iter().enumerate().map(|(row, id)| {
             if masks.as_ref().is_some_and(|masks| !masks[row][column]) {
                 return Err(format!(
-                    "`{id}` has no class; a stack of classifiers needs it"
+                    "`{id}` has no class; a stack of classifiers and `stratified_kfold` need it"
                 ));
             }
             let code = y.values[row * y.cols + column];

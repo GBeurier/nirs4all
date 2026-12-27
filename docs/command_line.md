@@ -20,6 +20,7 @@ nirs4all help
 | `recipe-expand`, `generate` | Give the variants themselves. `"changes": true` in the request of `recipe-expand` adds the same words. |
 | `recipe-keywords` | Lists the words that a recipe can hold. |
 | `dataset-check --input dataset.yaml` | Shows how IO reads a dataset file or a folder, the files that are missing and the keys that nothing reads. |
+| `dataset-read --input request.json` | Reads files, a folder, a configuration or arrays as the dataset of a run: see [Datasets and folds](datasets_and_folds.md). `--record` writes the record in its own file. |
 | `dataset-diff --input a.yaml --other b.yaml` | Lists the places where IO reads two dataset files differently, such as `sources[0].params.delimiter`. |
 
 ## Runs of a workspace

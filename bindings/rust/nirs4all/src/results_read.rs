@@ -12,11 +12,14 @@ use serde_json::{json, Map, Value};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
 use crate::run_result::{shown_name, HELD_OUT, REFIT, TARGET_CLASS_NAMES};
-use dag_ml_core::UNPREDICTED_ROWS;
+use dag_ml_core::{UNCOMPARED_ROWS, UNPREDICTED_ROWS};
 
 #[path = "results_compare.rs"]
 mod results_compare;
 use results_compare::{Comparison, Summary};
+#[path = "results_common_rows.rs"]
+mod results_common_rows;
+use results_common_rows::Compared;
 
 /// The fields of a row whose size grows with its samples.
 pub(crate) const ARRAYS: [&str; 7] = [
@@ -581,37 +584,6 @@ fn unpredicted(view: &NativeResultsView) -> u64 {
     rows.as_u64().unwrap_or_default()
 }
 
-/// Leave out the runs that have a score for fewer rows than another run on the same dataset,
-/// and name them.
-fn leave_unranked_out(
-    rows: &mut Vec<(&NativeResultsView, &NativePredictionRow)>,
-) -> Option<String> {
-    let mut least = BTreeMap::new();
-    for (view, row) in &*rows {
-        let count = least.entry(row.dataset.clone()).or_insert(u64::MAX);
-        *count = unpredicted(view).min(*count);
-    }
-    let mut named = BTreeSet::new();
-    rows.retain(|(view, row)| {
-        let count = unpredicted(view);
-        let ranked = count == least[&row.dataset];
-        if !ranked {
-            let recipe = view.manifest["run"]["pipeline"]
-                .as_str()
-                .unwrap_or_default();
-            let s = if count == 1 { "" } else { "s" };
-            named.insert(format!(
-                "`{recipe}` ({}) has no prediction for {count} training row{s} in \
-                 cross-validation: its score does not compare with those of the ranked recipes",
-                row.model_name
-            ));
-        }
-        ranked
-    });
-    let named = Vec::from_iter(named);
-    (!named.is_empty()).then(|| format!("Not ranked: {}", named.join("; ")))
-}
-
 /// What to tell when recipes with folds and recipes without them are ranked by scores of
 /// different rows.
 fn other_rows(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String> {
@@ -670,11 +642,16 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         });
         rows.extend(own.map(|row| (view, row)));
     }
-    let of_folds = ranking.partition == "val";
-    let warning = of_folds.then(|| leave_unranked_out(&mut rows)).flatten();
+    // The scores of single folds always read different rows.
+    let of_folds = ranking.partition == "val" && ranking.scope != RankScope::Folds;
+    let mut compared = of_folds.then(|| Compared::of(&rows)).transpose()?;
+    let mut rows = rows.into_iter().enumerate().collect::<Vec<_>>();
+    if let Some(compared) = &compared {
+        rows.retain(|(place, _)| !compared.left_out[*place]);
+    }
     let metrics: BTreeSet<_> = rows
         .iter()
-        .map(|(view, _)| selection_metric(view))
+        .map(|(_, (view, _))| selection_metric(view))
         .collect();
     if ranking.metric.is_none() && metrics.len() > 1 {
         return Err(format!(
@@ -695,7 +672,7 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         .or(direction.map(|objective| objective == MetricObjective::Minimize))
         .ok_or_else(|| format!("the metric `{asked}` has no direction; give `ascending`"))?;
     let score = |row: &NativePredictionRow| row.scores.get(&ranking.partition)?.get(name)?.as_f64();
-    if rows.iter().all(|(_, row)| score(row).is_none()) {
+    if rows.iter().all(|(_, (_, row))| score(row).is_none()) {
         let kind = known.and_then(|metric| metric.native_selection);
         let reason = match kind {
             Some(kind) if kind.needs_probabilities() => {
@@ -708,7 +685,15 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
             ranking.partition
         ));
     }
-    let datasets = rows.iter().map(|(_, row)| &row.dataset);
+    let mut order = BTreeMap::new();
+    for (place, found) in &rows {
+        let score = match &compared {
+            Some(compared) => compared.score(*place, *found, name)?,
+            None => score(found.1),
+        };
+        order.insert(*place, score);
+    }
+    let datasets = rows.iter().map(|(_, (_, row))| &row.dataset);
     let datasets = datasets.collect::<BTreeSet<_>>().len();
     let apart = ranking.group_by.iter().any(|field| field == "dataset");
     let mixed = datasets > 1 && !apart && direction == Some(MetricObjective::Minimize);
@@ -718,22 +703,28 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
              rank inside each one with `group_by` `dataset`"
         )
     });
-    let apart = (ranking.partition == "val").then(|| other_rows(&rows));
+    let found = rows.iter().map(|(_, found)| *found).collect::<Vec<_>>();
+    let apart = (ranking.partition == "val").then(|| other_rows(&found));
     let apart = apart.flatten();
     let folds_first = apart.is_some();
     let notice = notice.or(apart);
-    let notice = notice.or_else(|| (ranking.scope == RankScope::Cv).then(|| uneven(&rows))?);
+    let warning = compared
+        .as_mut()
+        .and_then(|compared| compared.warning.take());
+    let common = compared.and_then(|compared| compared.notice);
+    let notice = notice.or(common);
+    let notice = notice.or_else(|| (ranking.scope == RankScope::Cv).then(|| uneven(&found))?);
     // A stable sort keeps the order of the run between equal scores.
-    rows.sort_by(|left, right| {
-        let scores = compare(ascending, score(left.1), score(right.1));
+    rows.sort_by(|(left, (first, _)), (right, (second, _))| {
+        let scores = compare(ascending, order[left], order[right]);
         match folds_first {
-            true => held_out(left.0).cmp(&held_out(right.0)).then(scores),
+            true => held_out(first).cmp(&held_out(second)).then(scores),
             false => scores,
         }
     });
     let mut seen = BTreeMap::<Vec<String>, usize>::new();
     let mut best = Vec::new();
-    for (view, row) in rows {
+    for (_, (view, row)) in rows {
         let mut value = shown(view, row, ranking.arrays)?;
         let mut group = Vec::new();
         for field in &ranking.group_by {
@@ -773,22 +764,52 @@ fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, Str
         if !metrics.contains(&metric) {
             metrics.push(metric);
         }
-        rows.extend(report_rows(view, naming)?);
+        rows.extend(
+            report_rows(view, naming)?
+                .into_iter()
+                .map(|row| (view, row)),
+        );
     }
     let minimizes = |metric: &str| {
         let objective = describe_score_metric(metric).and_then(|metric| metric.objective);
         objective != Some(MetricObjective::Maximize)
     };
-    let place = |row: &Value| metrics.iter().position(|metric| row["metric"] == *metric);
-    let score = |row: &Value| row["cv_score"].as_f64();
-    let held = |row: &Value| row["held_out"].as_bool();
-    rows.sort_by(|left, right| {
-        let ascending = minimizes(left["metric"].as_str().unwrap_or_default());
-        let scores = compare(ascending, score(left), score(right));
-        let rows = held(left).cmp(&held(right));
-        place(left).cmp(&place(right)).then(rows).then(scores)
+    // The averages over the folds that give the order. A pipeline that its run did not rank has
+    // none.
+    let ranked = rows.iter().map(|(view, line)| {
+        let mut own = candidates(view, RankScope::Cv, false).into_iter();
+        let own = own.find(|row| {
+            line["variant_id"] == row.variant_id && line["model_id"].as_str() == node(row)
+        });
+        own.map(|row| (*view, row))
     });
-    Ok(rows)
+    let ranked = ranked.collect::<Vec<_>>();
+    let found = ranked.iter().copied().flatten().collect::<Vec<_>>();
+    let compared = Compared::of(&found)?;
+    let mut places = 0..found.len();
+    let mut keyed = Vec::with_capacity(rows.len());
+    for ((_, line), ranked) in rows.into_iter().zip(ranked) {
+        let metric = line["metric"].as_str().unwrap_or_default().to_string();
+        let mut key = (true, line["cv_score"].as_f64());
+        if let Some((found, place)) = ranked.and_then(|found| Some((found, places.next()?))) {
+            key = match compared.left_out[place] {
+                true => (true, key.1),
+                false => (false, compared.score(place, found, &metric)?.or(key.1)),
+            };
+        }
+        keyed.push((key, metric, line));
+    }
+    keyed.sort_by(
+        |((left_out, score), metric, line), ((other_out, other), name, second)| {
+            let place = |metric: &str| metrics.iter().position(|one| *one == metric);
+            let held = |line: &Value| line["held_out"].as_bool();
+            let scores = compare(minimizes(metric), *score, *other);
+            let order = place(metric).cmp(&place(name));
+            let order = order.then(held(line).cmp(&held(second)));
+            order.then(left_out.cmp(other_out)).then(scores)
+        },
+    );
+    Ok(keyed.into_iter().map(|(_, _, line)| line).collect())
 }
 
 fn report_rows(view: &NativeResultsView, naming: Naming) -> Result<Vec<Value>, String> {

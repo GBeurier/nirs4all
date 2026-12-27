@@ -310,6 +310,10 @@ pub(super) fn retrain(
         request.run_id,
     )
     .map_err(untrained)?;
+    let run = match &stored.inner_output {
+        Some(node) => crate::read_run::with_output(&run, node.as_str()).map_err(untrained)?,
+        None => run,
+    };
     let (outcome, facets) = facets(&run)?;
     let container = seal_model_facets(
         request.record,

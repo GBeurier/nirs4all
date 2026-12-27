@@ -162,47 +162,109 @@ fn the_recipes_with_folds_rank_before_a_score_of_held_out_rows() {
     assert!(ranked[0].get("rank_notice").is_none());
 }
 
-/// The model of a group that no fold can fit leaves the hard rows of the group out of the score.
+/// A run whose model has these errors on the first samples, with its final model.
+fn run_with_errors(recipe: &str, missing: usize, errors: &[f64]) -> Value {
+    let ids = (0..errors.len()).map(|row| format!("s{row}"));
+    let squares = errors.iter().map(|error| error * error).sum::<f64>();
+    let mut row = average_row(recipe, Some((squares / errors.len() as f64).sqrt()));
+    row["sample_ids"] = ids.collect();
+    row["score_links"] = json!({"val": {"purpose": "measurement", "report": {
+        "producer_node": recipe, "producer_port": "oof", "partition": "validation",
+        "fold_id": "avg", "variant_id": recipe, "level": "sample",
+    }}});
+    row["sample_indices"] = (0..errors.len()).collect();
+    row["y_true"] = json!(vec![0.0; errors.len()]);
+    row["y_pred"] = json!(errors);
+    for shape in ["y_true_shape", "y_pred_shape"] {
+        row[shape] = json!([errors.len(), 1]);
+    }
+    let mut last = average_row(recipe, row["val_score"].as_f64());
+    last["fold_id"] = json!("final");
+    last["partition"] = json!("test");
+    last["score_links"] = row["score_links"].clone();
+    let mut run = json!({"metric": "rmse", "pipeline": recipe});
+    if missing > 0 {
+        run["unpredicted_rows"] = json!(missing);
+    }
+    json!({"manifest": {"run": run}, "score_set": {}, "predictions": [row, last]})
+}
+
+/// The two last rows are hard, and the models of the groups do not predict them. On the six
+/// others the plain model has an error of 0.1, and the models of the groups 0.2.
 #[test]
-fn a_run_or_a_variant_scored_on_fewer_rows_is_not_ranked() {
-    let result = |recipe: &str, missing: Option<u64>, score: f64| {
-        let mut run = json!({"metric": "rmse", "pipeline": recipe});
-        if let Some(missing) = missing {
-            run["unpredicted_rows"] = json!(missing);
-        }
-        json!({"manifest": {"run": run}, "score_set": {}, "predictions": [average_row("Ridge", Some(score))]})
+fn runs_are_ranked_on_the_rows_that_all_of_them_predict() {
+    let groups = run_with_errors("groups", 2, &[0.2; 6]);
+    let plain = run_with_errors("plain", 0, &[0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 4.0, 4.0]);
+    let names = |rows: &[Value]| {
+        let names = rows.iter().map(|row| row["model_name"].as_str().unwrap());
+        names.map(String::from).collect::<Vec<_>>()
     };
-    let groups = result("groups", Some(16), 0.2);
-    let both = json!([groups, result("plain", None, 1.9)]);
-    let ranked = ask(&both, json!({"name": "top"})).unwrap();
-    assert_eq!(ranked.len(), 1);
-    assert_eq!(ranked[0]["rank_score"], 1.9);
+    let expected = ((6.0 * 0.01 + 2.0 * 16.0) / 8.0_f64).sqrt();
+    for both in [json!([groups, plain]), json!([plain, groups])] {
+        let ranked = ask(&both, json!({"name": "top"})).unwrap();
+        assert_eq!(names(&ranked), ["plain", "groups"]);
+        // Each score counts all the rows of its recipe.
+        assert!((ranked[0]["rank_score"].as_f64().unwrap() - expected).abs() < 1e-12);
+        assert_eq!(ranked[1]["rank_score"].as_f64().unwrap(), 0.2);
+        let notice = ranked[0]["rank_notice"].as_str().unwrap();
+        assert!(
+            notice.contains("the 6 rows that all of them predict"),
+            "{notice}"
+        );
+        assert!(ranked[0].get("rank_warning").is_none());
+        // The final models have the same order.
+        let last = ask(&both, json!({"name": "top", "scope": "refit"})).unwrap();
+        assert_eq!(names(&last), ["plain", "groups"]);
+        let notes = ask(&both, json!({"name": "notes"})).unwrap();
+        assert_eq!(notes[0], json!({"warnings": [], "notices": [notice]}));
+    }
+    // Alone, or beside a run that misses the same rows, nothing changes.
+    let alike = json!([groups, run_with_errors("others", 2, &[0.1; 6])]);
+    let ranked = ask(&alike, json!({"name": "top"})).unwrap();
+    assert_eq!(names(&ranked), ["others", "groups"]);
+    assert!(ranked[0].get("rank_notice").is_none());
+    let mut bare = json!([groups, plain]);
+    bare[0]["predictions"][0]["arrays_present"] = json!(false);
+    let refused = ask(&bare, json!({"name": "top"})).unwrap_err();
+    assert!(
+        refused.contains("read the results with their arrays"),
+        "{refused}"
+    );
+}
+
+/// Three rows of eight are fewer than half: this run leaves, and the two others keep six rows.
+#[test]
+fn a_run_with_too_few_common_rows_is_not_ranked() {
+    let few = run_with_errors("few", 5, &[0.0; 3]);
+    let groups = run_with_errors("groups", 2, &[0.2; 6]);
+    let plain = run_with_errors("plain", 0, &[0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 4.0, 4.0]);
+    let all = json!([few, groups, plain]);
+    let ranked = ask(&all, json!({"name": "top"})).unwrap();
+    let names = ranked.iter().map(|row| row["model_name"].as_str().unwrap());
+    assert_eq!(names.collect::<Vec<_>>(), ["plain", "groups"]);
     let warning = ranked[0]["rank_warning"].as_str().unwrap();
     assert!(
-        warning.starts_with("Not ranked: `groups` (Ridge) has no prediction for 16 training rows"),
+        warning.starts_with("Not ranked: `few` (few) has no prediction for 5 training rows"),
         "{warning}"
     );
-    assert!(ranked[0].get("rank_notice").is_none());
-    let best = ask(&both, json!({"name": "best"})).unwrap();
-    assert_eq!(best[0]["cv"]["rank_score"], 1.9);
-    let notes = ask(&both, json!({"name": "notes"})).unwrap();
-    assert_eq!(notes[0]["warnings"], json!([warning]));
-    // Alone, or beside a run that misses as many rows, it ranks.
-    let alike = json!([groups, result("others", Some(16), 0.1)]);
-    let ranked = ask(&alike, json!({"name": "top"})).unwrap();
-    assert_eq!(ranked.len(), 2);
-    assert!(ranked[0].get("rank_warning").is_none());
+    let notice = ranked[0]["rank_notice"].as_str().unwrap();
+    assert!(notice.contains("the 6 rows"), "{notice}");
+    let best = ask(&all, json!({"name": "best"})).unwrap();
+    assert_eq!(best[0]["cv"]["model_name"], "plain");
+    assert_eq!(best[0]["final"]["model_name"], "plain");
+}
 
-    // Inside a run, the training said which variants it did not rank.
-    let mut run = result("choice", None, 0.2);
-    run["predictions"][0]["variant_id"] = json!("variant:groups");
-    let mut plain = average_row("Ridge", Some(1.9));
-    plain["variant_id"] = json!("variant:plain");
-    run["predictions"].as_array_mut().unwrap().push(plain);
-    run["score_set"] = json!({"failed_variants": [{"variant_id": "variant:groups"}]});
+/// Inside a run, the training said which variants it did not rank.
+#[test]
+fn a_variant_that_its_run_did_not_rank_stays_out_of_the_table() {
+    let mut run = run_with_errors("groups", 0, &[0.2; 3]);
+    let mut plain = run_with_errors("plain", 0, &[1.9; 8]);
+    let rows = plain["predictions"].as_array_mut().unwrap().drain(..);
+    run["predictions"].as_array_mut().unwrap().extend(rows);
+    run["score_set"] = json!({"failed_variants": [{"variant_id": "groups"}]});
     let ranked = ask(&run, json!({"name": "top"})).unwrap();
     assert_eq!(ranked.len(), 1);
-    assert_eq!(ranked[0]["variant_id"], "variant:plain");
+    assert_eq!(ranked[0]["variant_id"], "plain");
 }
 
 /// An error of one dataset says nothing of the error of another one, whose target has its

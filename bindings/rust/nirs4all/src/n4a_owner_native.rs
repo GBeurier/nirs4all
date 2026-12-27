@@ -122,6 +122,10 @@ fn prepare(
     request: &NativeActionRequest<'_>,
     calibrating: bool,
 ) -> ActionResult<Prepared> {
+    let NativeRuntime {
+        library,
+        expected_sha256,
+    } = request.runtime;
     prepare_action(
         container,
         &ActionInput {
@@ -131,6 +135,10 @@ fn prepare(
             partition: request.partition,
             schema_policy: request.schema_policy,
             memory_budget: request.memory_budget,
+            runtime: &|| {
+                configure_attested_methods_runtime(library, expected_sha256)?;
+                Ok(())
+            },
         },
         if calibrating {
             PrepareMode::Calibrate(validate_independent_record)
