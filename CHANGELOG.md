@@ -15,6 +15,12 @@
   names, so new rows without names are no longer refused as rows that calibrated.
 - `partition` of `calibrate_pipeline` and `pipeline_robustness` can be `{"samples": names}`, the names of the rows to
   use: Core then sees the whole dataset and compares it. `same_names`, which only Python gave, is removed.
+- A calibration refuses a sample, a unit or a group whose name has a space before or after it, when it is made and when
+  it is applied: `"c1 "` passed as a new sample beside the calibration sample `c1`.
+- `explain` refuses an option that its method does not read: `n_permutations` is for `permutation` (and `auto`),
+  `n_coalitions` for `kernel` and `lime`. It refuses an empty `group_ranges`, and a `seed` of 2^53 or more, which
+  JavaScript and R cannot write.
+- `RunResult.searches` and `tuning_best_params` give copies: a change of the answer changed the result itself.
 - A calibration pairs targets without names, `y0` and `y1`, by their place with those of a file.
 - **The JavaScript and MATLAB/Octave packages are thin forms of Core.** They have the functions of Python and
   R under the same names. They give the data to Core, and run your own models. In JavaScript the recipe now
