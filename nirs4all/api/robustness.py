@@ -76,7 +76,7 @@ def robustness(
     if training is not None or mode == "structural_refit":
         raise ValueError("structural_refit fits a recipe again: give the result of nirs4all_core.run_pipeline, not a model without its recipe")
     ask = predictor(model)
-    cohorts = [labelled_rows(data, selector)] + ([] if cohort is None else [labelled_rows(cohort, unnamed="calibration")])
+    cohorts = [labelled_rows(data, selector)] + ([] if cohort is None else [labelled_rows(cohort)])
     unchanged = [ask(rows, rows.X) for rows in cohorts]
     for rows, result in zip(cohorts, unchanged, strict=True):
         rows.learn_task(result)

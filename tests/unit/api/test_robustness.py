@@ -62,6 +62,14 @@ def test_an_estimator_on_changed_rows_with_slices_and_intervals(data):
     assert table["rmse"][0] == score(report["reference"])
 
 
+def test_an_estimator_scores_only_the_selected_arrays(data):
+    X, y = data
+    model = Ridge().fit(X[:30], y[:30])
+    rows = {"X": X[30:], "y": y[30:], "metadata": {"site": ["north", "south"] * 15}}
+    report = nirs4all.robustness(model, rows, selector={"site": "south"})
+    assert score(report["reference"]) == pytest.approx(rmse(y[31::2], model.predict(X[31::2])))
+
+
 def test_a_model_with_two_targets(data):
     X, y = data
     targets = np.column_stack([y, 2 * y + X[:, 0]])

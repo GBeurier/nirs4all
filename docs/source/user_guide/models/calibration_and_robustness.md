@@ -33,7 +33,9 @@ print(nirs4all.conformal_metrics(intervals, y[150:])[1]["unit_coverage"])
 
 The model is a result of `run`, a `.n4a` file, or a fitted estimator. For a
 model of a workspace, write its file first: `open_workspace("ws").export_model(run_id, "model.n4a")`. The rows are `(X, y, sample_ids, metadata)`, a dictionary with these names, or a
-dataset with a `selector` such as `{"partition": "test"}`.
+dataset. Both `calibrate` and `robustness` select rows before prediction. For example, with a `site`
+column in the metadata of a tuple or dictionary, `selector={"site": "north"}` uses only the northern rows.
+For a dataset with partitions, `selector={"partition": "test"}` uses only the test rows.
 
 A coverage of 0.9 means that the intervals hold the measured value of 90 % of the new samples, on
 average over the possible calibration sets. This is true when three conditions hold:
