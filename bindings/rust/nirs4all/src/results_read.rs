@@ -561,9 +561,6 @@ fn shown(
         fields.insert("refit_context".into(), Value::Null);
     }
     fields.insert("model_id".into(), json!(node(row)));
-    if row.refit_context.is_empty() {
-        fields.insert("refit_context".into(), Value::Null);
-    }
     let made = model(view, row);
     fields.insert("preprocessings".into(), made["preprocessings"].clone());
     fields.insert("steps".into(), made["steps"].clone());
