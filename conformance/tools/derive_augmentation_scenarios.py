@@ -227,7 +227,7 @@ def main() -> None:
     }, pls(2))
 
     # Kennard-Stone of the training rows, then two copies before the SNV.
-    x, y, ids, _, parts = spectra(load("portable_dense_40x28"))
+    x, _, _, _, parts = spectra(load("portable_dense_40x28"))
     train = [i for i in range(40) if parts[i] == "train"]
     chosen = [train[k] for k in kennard_stone(x[train], len(train) - math.ceil(0.3 * len(train)))]
     split = Case(load("native_spectra_no_folds"), query, [[i for i in train if i not in chosen]])

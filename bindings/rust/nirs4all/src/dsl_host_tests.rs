@@ -1512,6 +1512,11 @@ fn a_grid_searches_the_parameters_of_a_host_model() {
     let recipe = json!([{"model": "lib.Line", "refit_params": {"slope": 2.0},
         "finetune_params": {"sampler": "grid", "model_params": {"slope": [0.5, 1.0]}}}]);
     let host = toy("toy");
+    let mut wrong = recipe.clone();
+    wrong[0]["train_params"] = json!({"slpoe": 2.0});
+    let error = hosted(&host, wrong, &data, json!({})).unwrap_err();
+    assert!(error.contains("slpoe"), "{error}");
+    assert!(calls(&host, "fit").is_empty());
     let record = hosted(&host, recipe, &data, json!({})).unwrap();
     let last = &record["results"]["manifest"]["run"]["searches"][3];
     assert_eq!(last["params"], json!({"slope": 1.0}));

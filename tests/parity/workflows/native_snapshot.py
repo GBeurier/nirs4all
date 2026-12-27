@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -248,7 +247,6 @@ def calibrated_subcase(root, env, rscript, octave, node):
     with save_workspace([experiment], directory / "project", cli=runtime["cli"]) as project:
         native_rows = project.query_predictions(run_id)
         assert native_rows == rows
-        workspace_id, revision = project.workspace_id, project.revision
         assert project.export(archive) == archive
     with (
         import_workspace(archive, directory / "restored", cli=runtime["cli"]) as restored,

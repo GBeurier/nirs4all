@@ -401,6 +401,15 @@ class Recorder(RegressorMixin, BaseEstimator):
         return np.full(len(X), self.mean_)
 
 
+def test_a_search_returns_nonfinite_parameters_as_numbers():
+    params = {"rate": [np.nan], "batch": [np.inf], "epochs": [-np.inf]}
+    pipeline, _ = searched(Recorder(), {"sampler": "grid", "model_params": params})
+    result = RunResult(pipeline)
+    for chosen in (result.best["best_params"], result.tuning_best_params):
+        assert np.isnan(chosen["rate"])
+        assert chosen["batch"] == np.inf and chosen["epochs"] == -np.inf
+
+
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])
 def test_the_values_of_a_trial_reach_the_fits(engine):
     pytest.importorskip("optuna")

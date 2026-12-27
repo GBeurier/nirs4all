@@ -279,10 +279,7 @@ fn methods_dataset_from_json(
 }
 
 #[cfg(feature = "methods-dynamic")]
-fn hash_reader(
-    mut reader: impl Read,
-    label: &str,
-) -> Result<(String, Vec<u8>), NativeMethodsReplayError> {
+fn read_library(mut reader: impl Read, label: &str) -> Result<Vec<u8>, NativeMethodsReplayError> {
     let mut bytes = Vec::new();
     reader
         .by_ref()
@@ -294,8 +291,7 @@ fn hash_reader(
             "{label} exceeds the {MAX_ATTESTED_METHODS_LIBRARY_BYTES} byte limit"
         )));
     }
-    let sha256 = format!("{:x}", Sha256::digest(&bytes));
-    Ok((sha256, bytes))
+    Ok(bytes)
 }
 
 fn attest_methods_library(
@@ -417,7 +413,8 @@ pub(crate) fn read_methods_library_identity(
                 "libn4m identity changed while opening the attested file",
             ));
         }
-        let (actual, bytes) = hash_reader(file, "attested libn4m")?;
+        let bytes = read_library(file, "attested libn4m")?;
+        let actual = format!("{:x}", Sha256::digest(&bytes));
         if let Ok(mut hashed) = HASHED_METHODS_LIBRARY.lock() {
             *hashed = Some((read, actual.clone()));
         }
@@ -523,12 +520,12 @@ fn write_attested_methods_snapshot(
         })?;
     }
 
-    let (snapshot_sha256, _) = hash_reader(
+    let written = read_library(
         File::open(&snapshot_path)
             .map_err(|error| replay_error(format!("cannot reopen libn4m snapshot: {error}")))?,
         "private libn4m snapshot",
     )?;
-    if snapshot_sha256 != attested.sha256 {
+    if written != attested.bytes {
         return Err(replay_error(
             "private libn4m snapshot does not match the attested source bytes",
         ));

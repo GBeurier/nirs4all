@@ -829,6 +829,8 @@ fn a_saved_run_predicts_from_the_workspace() {
     let unnamed = with_toys(&[&host], || call(without_names)).unwrap();
     assert_eq!(unnamed["y_pred"], answer["y_pred"]);
     assert_eq!(unnamed["sample_ids"][1], "predict:2");
+    assert_eq!(unnamed["row_identity"]["numbered_rows"][0], "predict:1");
+    assert_eq!(answer["row_identity"]["numbered_rows"], json!([]));
     let expected = in_the_run(&record);
     for (id, row) in answer["sample_ids"]
         .as_array()

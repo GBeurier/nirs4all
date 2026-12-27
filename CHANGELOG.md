@@ -4,6 +4,12 @@
 
 - Octave and Node.js controllers can split rows, filter them and make training copies. They receive row metadata and the spectral axis.
   Recipes can also name Octave functions and classes, JavaScript functions and models of ml.js.
+- Workspace predictions and each target of a multimodal prediction now say which rows were numbered, so calibration can tell them from named samples.
+- `best_params` returns NaN and infinities as numbers in Python, R, Octave and JavaScript.
+- A search checks the parameter names declared by a host before the first fit, including those in `train_params`.
+- The notice about an axis without a unit names only the selected source.
+- A run hashes the Methods library once and checks the private copy against the original bytes.
+
 - A name given after a matrix prediction counts as a name in calibration, even when it is `predict:3`.
 - An `exclude` on metadata leaves the rows of `score_data` and `calibration_data` intact.
 

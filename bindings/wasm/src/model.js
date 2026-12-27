@@ -222,6 +222,7 @@ async function stored(space) {
 function scored(row) {
   if (!row || typeof row !== 'object') return row;
   const made = { ...row };
+  if (made.best_params) made.best_params = numbers(made.best_params);
   if (made.y_true && made.y_true_mask) made.y_true = made.y_true.map((value, place) => (made.y_true_mask[place] ? value : null));
   for (const name of ['y_true', 'y_pred', 'y_proba']) {
     const [rows, width] = made[`${name}_shape`] ?? [];
@@ -229,6 +230,15 @@ function scored(row) {
       made[name] = Array.from({ length: rows }, (_, one) => made[name].slice(one * width, (one + 1) * width));
   }
   return made;
+}
+
+function numbers(value) {
+  if (Array.isArray(value)) return value.map(numbers);
+  if (!value || typeof value !== 'object') return value;
+  const entries = Object.entries(value);
+  if (entries.length === 1 && ['nan', 'inf', '-inf'].includes(value.float))
+    return { nan: NaN, inf: Infinity, '-inf': -Infinity }[value.float];
+  return Object.fromEntries(entries.map(([name, item]) => [name, numbers(item)]));
 }
 
 /** The model of one row of the results: a row of `results`, or the name of a run. By default it is

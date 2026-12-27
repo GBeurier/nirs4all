@@ -275,6 +275,7 @@ pub fn predict_multimodal(record: &Value, library: &Path, run_id: &str) -> Resul
         warnings: Vec::new(),
         columns: Columns::default(),
     };
+    let identity = crate::conformal_rows::RowIdentity::of_dataset(&input);
     let mut results = Vec::new();
     for (index, entry) in model["target_models"]
         .as_array()
@@ -284,7 +285,8 @@ pub fn predict_multimodal(record: &Value, library: &Path, run_id: &str) -> Resul
     {
         let run_id = format!("{run_id}:target:{index}");
         let mut model = FittedPipeline::open(&entry["model"], library, &run_id)?;
-        let replay = model.answer(rows.clone(), &run_id)?;
+        let mut replay = model.answer(rows.clone(), &run_id)?;
+        identity.write_to(&mut replay);
         results.push(json!({"target_name":entry["target_name"],"replay":replay}));
     }
     Ok(json!({"target_results":results,"prediction_projection_provenance":provenance}))

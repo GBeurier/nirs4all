@@ -432,7 +432,7 @@ def weighted_pls(root: Path, core: Path) -> None:
     record, operands = case["dataset"], case["operands"]
     write_data(root / "data/weighted_pls_10x2.json", record)
     write_data(root / "data/weighted_pls_10x2.query.json", case["query"])
-    ids, x, y, train, folds = native_case(record)
+    ids, x, y, _, folds = native_case(record)
     origins = dict(zip(ids, record["origin_ids"], strict=True))
     folds = np.asarray(folds, dtype=object)
     is_train = np.asarray(record["dataset"]["partitions"]["values"]) == "train"

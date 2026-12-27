@@ -856,3 +856,23 @@ fn a_merge_reads_the_sources_of_every_branch() {
         .iter()
         .any(|(id, value)| (value - rows[id]).abs() > 1e-4));
 }
+
+#[test]
+fn the_axis_notice_names_only_the_source_that_the_step_reads() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = two();
+    let sources = &mut data["dataset"]["sources"];
+    sources[0]["name"] = json!("a");
+    sources[0]["feature_names"] = json!(["900", "902", "904"]);
+    sources[1]["name"] = json!("a/z");
+    sources[1]["feature_names"] = json!(["900", "902", "904", "906"]);
+    let step = json!({"class": "n4m:preprocessing.resampling.resampler", "params": {"target_wavelengths": [901.0, 903.0]}});
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [step, ridge()]});
+    let record = json!({"dataset": data, "pipeline": recipe});
+    let run = run_pipeline(&record, "a", &library(), "sources-test").unwrap();
+    let notices = run["results"]["manifest"]["run"]["notices"].to_string();
+    assert!(notices.contains("source `a` has no unit"), "{notices}");
+    assert!(!notices.contains("source `a/z` has no unit"), "{notices}");
+}
