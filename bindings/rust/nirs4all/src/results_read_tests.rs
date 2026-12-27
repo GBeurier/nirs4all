@@ -798,3 +798,89 @@ fn a_saved_run_is_listed_queried_and_removed() {
         .unwrap()
         .is_empty());
 }
+
+/// The sums of the squares and the means of the folds choose two models here. The expected
+/// numbers are those of `Ridge` and `KFold(3)` of scikit-learn on the same rows.
+#[test]
+fn the_folds_of_two_runs_are_summed_up_apart_and_do_not_choose_the_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let targets = [
+        6.5, -11.5, -13.5, -3.5, -10.5, -5.5, 3.5, 10.5, 2.5, 3.5, 11.5, 7.5,
+    ];
+    let experiment = |first: f64, run_id: &str| {
+        let mut data = crate::test_fixture::dense_training_record();
+        let x = (0..12)
+            .map(|row| [f64::from(row) - 6.0])
+            .collect::<Vec<_>>();
+        data["dataset"]["sources"][0]["array"] =
+            json!({"dtype": "float64", "shape": [12, 1], "values": x});
+        let mut y = targets;
+        y[0] = first;
+        data["dataset"]["y"]["values"] = json!(y);
+        // `KFold(3)`: each third of the rows is held out once.
+        let held = |fold: usize| move |row: &usize| row / 4 == fold;
+        let rows = |fold, own: bool| {
+            (0..12)
+                .filter(move |row| held(fold)(row) == own)
+                .collect::<Vec<_>>()
+        };
+        let folds =
+            [0, 1, 2].map(|fold| json!({"train": rows(fold, false), "val": rows(fold, true)}));
+        let model = |alpha: f64| json!([{"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": alpha, "scale_x": false}}}]);
+        let steps = json!([{"split": {"folds": folds}}, {"branch": {"light": model(0.2), "strong": model(45.0)}}]);
+        let record = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        crate::pipeline_workflow::run_pipeline(&record, "spectra", library.as_ref(), run_id)
+            .unwrap()["results"]
+            .take()
+    };
+    let named = |rows: &[Value], field: &str| -> Vec<String> {
+        rows.iter()
+            .map(|row| row[field].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let close =
+        |found: f64, expected: f64| assert!((found - expected).abs() < 1e-9, "{found} {expected}");
+    let results = stored(&experiment(6.5, "run:first"));
+    let pooled = ask(&results, json!({"name": "top"})).unwrap();
+    assert_eq!(named(&pooled, "branch_name"), ["strong", "light"]);
+    for (row, expected) in pooled.iter().zip([7.299506695997571, 7.687155396793591]) {
+        close(row["rank_score"].as_f64().unwrap(), expected);
+    }
+    let folds = ask(&results, json!({"name": "summary"})).unwrap();
+    assert_eq!(named(&folds, "branch_name"), ["light", "strong"]);
+    for (row, expected) in folds.iter().zip([6.870668263731427, 7.214545991818306]) {
+        close(row["scores"]["rmse"]["mean"].as_f64().unwrap(), expected);
+    }
+    // The second run has the same names, and another target in its first row.
+    let both = json!([results, stored(&experiment(11.5, "run:second"))]);
+    let folds = ask(
+        &both,
+        json!({"name": "summary", "by": ["run_id", "branch_name"]}),
+    )
+    .unwrap();
+    let expected = [
+        ("run:first", "light", 6.870668263731427),
+        ("run:first", "strong", 7.214545991818306),
+        ("run:second", "strong", 8.138903375437696),
+        ("run:second", "light", 8.15840185018352),
+    ];
+    assert_eq!(folds.len(), 4);
+    for (row, (run, branch, mean)) in folds.iter().zip(expected) {
+        assert_eq!(
+            (&row["run_id"], &row["branch_name"], &row["count"]),
+            (&json!(run), &json!(branch), &json!(3))
+        );
+        close(row["scores"]["rmse"]["mean"].as_f64().unwrap(), mean);
+    }
+}
+
+#[test]
+fn no_results_have_no_best_rows() {
+    assert_eq!(
+        ask(&json!([]), json!({"name": "top", "n": 5})).unwrap(),
+        Vec::<Value>::new()
+    );
+}

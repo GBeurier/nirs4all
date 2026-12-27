@@ -91,12 +91,13 @@ fn close_oof(left: &Value, right: &Value) {
 }
 
 /// The intervals come from the training rows of each fit, and all of them reach one size.
+/// The target 3 is on the first cut of the final model, and belongs to the interval below.
 #[test]
 fn a_numeric_target_is_balanced_by_intervals() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let targets = [0.0, 0.2, 0.3, 0.9, 1.1, 1.4, 1.5, 2.0, 2.2, 5.0, 5.0, 9.0];
+    let targets = [0.0, 0.2, 0.3, 0.9, 1.1, 1.4, 1.5, 2.0, 3.0, 5.0, 5.0, 9.0];
     let mut data = data();
     let shape = data["dataset"]["y"]["shape"].as_array().unwrap().len();
     data["dataset"]["y"]["values"] = targets
@@ -131,7 +132,7 @@ fn a_numeric_target_is_balanced_by_intervals() {
             let row = |id: &String| ids.iter().position(|one| one == id).unwrap();
             let own = rows.iter().map(|id| targets[row(id)]).collect::<Vec<_>>();
             let edges = edges(&own, strategy == "quantile");
-            let interval = |y: f64| edges.iter().filter(|edge| **edge <= y).count();
+            let interval = |y: f64| edges.iter().filter(|edge| **edge < y).count();
             let mut sizes = BTreeMap::<usize, usize>::new();
             let mut shares = BTreeMap::<(usize, String), usize>::new();
             for id in &rows {

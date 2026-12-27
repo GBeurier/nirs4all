@@ -550,3 +550,23 @@ fn a_distribution_has_the_folds_of_the_run_and_a_chart_the_copies_before_it() {
         &scale(&before, &trains),
     );
 }
+
+/// A unit says nothing about columns such as `fat` and `ash`.
+#[test]
+fn names_that_are_no_bands_are_drawn_by_their_places() {
+    let mut data = crate::test_fixture::dense_training_record();
+    let source = &mut data["dataset"]["sources"][0];
+    source["feature_names"] = json!(["a", "b", "c", "d", "e", "f", "g"]);
+    source["axis_units"] = json!({"wavelength": "nm"});
+    let drawn = |data: &Value| {
+        let chart = described("spectra", &Value::Null, Some(data), json!({}));
+        let Marks::Lines { x, .. } = &chart.panels[0].series[0].marks else {
+            panic!("no lines");
+        };
+        (x.clone(), chart.panels[0].x.unit.clone())
+    };
+    assert_eq!(drawn(&data), ((0..7).map(f64::from).collect(), None));
+    let bands = [1000.0, 1010.0, 1020.0, 1030.0, 1040.0, 1050.0, 1060.0];
+    data["dataset"]["sources"][0]["axis_coordinates"] = json!({"wavelength": bands});
+    assert_eq!(drawn(&data), (bands.to_vec(), Some("nm".into())));
+}
