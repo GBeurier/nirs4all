@@ -106,7 +106,10 @@ class Workspace:
         return deepcopy(self._catalog["runs"])
 
     def find_runs(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        """Return the runs by date: name, `status` (`finished` or `failed`), dates, datasets, models and metrics."""
+        """Return the runs by date: name, `status` (`finished` or `failed`), dates, datasets, models and metrics.
+
+        A failed run has its `error`, and the finished `trials` of its search with `tuning`.
+        """
         return self._read("find_runs", dataset=dataset)["result"]
 
     def predictions(self, *run_ids: str) -> Predictions:

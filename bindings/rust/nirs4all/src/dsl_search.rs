@@ -12,7 +12,7 @@ use dag_ml_core::{
     DagMlError, DslTrainingRecipe, DslTuningDomain, DslTuningEngine, DslTuningOptions,
     DslTuningRangeKind, ExecutionPlan, HostHpoCheckpoint, HostHpoProgress, HostHpoProposalSource,
     HostHpoSearchStatus, KeptTrials, MetricObjective, NodeId, RuntimeControllerRegistry, ScopeHost,
-    SearchCheckpoint, StructureSearch, StructureSearchOutcome, STRUCTURE_PARAMETER,
+    SearchCheckpoint, StructureSearch, StructureSearchOutcome, TrialNames, STRUCTURE_PARAMETER,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -59,6 +59,7 @@ struct Progress<'a> {
     file: Option<CheckpointFile<'a>>,
     /// The number of trials that the caller knows.
     told: usize,
+    names: TrialNames,
 }
 
 impl HostHpoProgress for Progress<'_> {
@@ -70,6 +71,7 @@ impl HostHpoProgress for Progress<'_> {
         if let Some(file) = &self.file {
             file.write(checkpoint)?;
         }
+        crate::run_workspace::keep_trials(&checkpoint.trials, &self.names);
         let known = std::mem::replace(&mut self.told, checkpoint.trials.len());
         match known == self.told || crate::run_watch::tell_trials(checkpoint) {
             true => Ok(true),
@@ -313,7 +315,8 @@ pub(super) fn search(
         let finished = file.as_ref().map(CheckpointFile::read).transpose()?;
         let finished = finished.flatten();
         let told = finished.as_ref().map_or(0, |found| found.trials.len());
-        let mut progress = Progress { file, told };
+        let names = search.trial_names();
+        let mut progress = Progress { file, told, names };
         let checkpoint = SearchCheckpoint {
             finished,
             progress: &mut progress,

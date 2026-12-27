@@ -2,6 +2,15 @@
 
 ## [0.11.0] - Unreleased
 
+- **No common best model among recipes that cut the target into other classes**, as two and three quantiles, on one dataset: `best`
+  refuses, as for recipes with other metrics, and a notice says it. It compared their accuracies. `top` lists them all.
+- `y_processing` with more classes in `n_bins` than the repeated values of the target leave is refused. A recipe that asked for three
+  classes gave a model of two.
+- A workspace keeps the trials of `tuning` when all of them or the final fit fail: `trials` of the failed run in `find_runs`.
+- Python: a `RuntimeError` of a model, as those of Torch, makes its trial or its variant fail, and the others go on. It
+  stopped the run, except in R.
+- Python: a search with Optuna leaves the logging level of Optuna as it was.
+- `refit_context` of a row of the cross-validation is null, as in 1.10, and not an empty text.
 - **`predict` accepts one matrix with the columns of all the sources of a model side by side**, in the order of its
   sources. Core cuts it when the matrix has no source name and has exactly the columns of the training.
 - **Every variant has the training and test rows of its folds**, with their scores, as `train_score` and `test_score`. Only
