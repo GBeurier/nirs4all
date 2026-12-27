@@ -249,12 +249,16 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
       task = c("regression", "classification"), multi_output = TRUE)
   })
 
+# Several outputs are a matrix from version 3 of xgboost, and before it one vector, row after row. The version that
+# predicts decides, which may not be the one that trained.
+.nirs4all_xgboost_rows <- function(found, rows) if (is.matrix(found)) unname(found) else matrix(found, rows, byrow = TRUE)
+
 .nirs4all_xgboost <- list(
   defaults = list(nrounds = 100), reserved = c("params", "data", "objective", "num_class", "evals", "watchlist"), open = TRUE,
   make = function(given) {
     values <- function(model, X) {
       booster <- xgboost::xgb.load.raw(model$booster)
-      matrix(stats::predict(booster, xgboost::xgb.DMatrix(X)), nrow(X), byrow = !model$columns)
+      .nirs4all_xgboost_rows(stats::predict(booster, xgboost::xgb.DMatrix(X)), nrow(X))
     }
     probabilities <- function(model, X) {
       found <- values(model, X)
@@ -270,9 +274,7 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
         if (length(classes) > 2L) params$num_class <- length(classes)
         rows <- xgboost::xgb.DMatrix(X, label = if (is.null(classes)) y else as.integer(y) - 1L, weight = weights)
         booster <- do.call(xgboost::xgb.train, c(list(params = params, data = rows, verbose = 0L), given[of_library]))
-        list(booster = xgboost::xgb.save.raw(booster), classes = classes,
-             # Before version 3, several outputs come as one vector, row after row.
-             columns = utils::packageVersion("xgboost") >= "3.0")
+        list(booster = xgboost::xgb.save.raw(booster), classes = classes)
       },
       predict = function(model, X) {
         if (is.null(model$classes)) return(values(model, X))
