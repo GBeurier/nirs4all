@@ -76,6 +76,13 @@ test_that("a transfer keeps the fitted steps, and a model of one fit is read fro
   unlink(file)
   expect_identical(nirs4all_trained_on(best, text("train")), TRUE)
   expect_identical(nirs4all_trained_on(best, text("calibration")), FALSE)
+  prediction <- structure(list(), native_json = '{"cut_points":[[10,20]]}')
+  cut <- nirs4all_scoring_targets(prediction, c(5, 10, NA, 30), c(TRUE, TRUE, TRUE, FALSE))
+  expect_equal(cut$values, c(0, 1, NA, NA))
+  expect_identical(cut$validity_mask, c(TRUE, TRUE, FALSE, FALSE))
+  expect_identical(cut$task_type, "multiclass_classification")
+  expect_error(nirs4all_scoring_targets(prediction, 5, NA), "true or false")
+  expect_null(nirs4all_scoring_targets(suppressWarnings(nirs4all_predict(best, X, ids)), X[, 1L]))
   for (trained in list(best, text("train")))
     expect_warning(expect_identical(nirs4all_training_columns(trained, text("wide"))[[1L]],
                                     unlist(wanted$columns_from_zero) + 1L), "1500", fixed = TRUE)

@@ -18,7 +18,7 @@
 | See its variants | `nirs4all_expand_recipe()`, `nirs4all_generate_variants()`, `nirs4all_get_keyword_registry()` |
 | Read the scores | `nirs4all_results()`, `nirs4all_chart()` |
 | Use a model | `nirs4all_model()`, `nirs4all_predict()`, `nirs4all_transform()`, `nirs4all_export()`, `nirs4all_load_model()`, `nirs4all_inspect_n4a()` |
-| Understand it | `nirs4all_explain()`, `nirs4all_trained_on()`, `nirs4all_training_columns()` |
+| Understand it | `nirs4all_explain()`, `nirs4all_trained_on()`, `nirs4all_training_columns()`, `nirs4all_scoring_targets()` |
 | Intervals | `nirs4all_calibrate()`, `nirs4all_predict_calibrated()`, `nirs4all_conformal_metrics()` |
 | Robustness | `nirs4all_robustness()`, `nirs4all_robustness_report()`, `nirs4all_change_spectra()` |
 | Keep the work | `nirs4all_workspace()`, `nirs4all_open_workspace()`, `nirs4all_save_experiment()` |
