@@ -47,7 +47,7 @@ Compare multiple models in one run:
 
 ```python
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 
 result = nirs4all.run([
     ShuffleSplit(n_splits=3, random_state=42),
@@ -183,6 +183,7 @@ from `nirs4all.operators.models.jax.nicon`. Use the run-and-reopen pattern
 above with `(X, y)` as the dataset and a fresh project path.
 
 ```python
+import numpy as np
 from nirs4all.operators.models.tensorflow.nicon import customizable_decon
 
 X = rng.uniform(0, 1, (12, 128)).astype(np.float32)
@@ -301,7 +302,7 @@ pipeline = [
 result = nirs4all.run(pipeline, dataset)
 
 # Quick access
-result.best_score        # Best model's primary metric (RMSE for regression)
+result.best_score        # Test score, NaN without test rows
 result.best              # Best prediction entry (dict)
 result.num_predictions   # Total number of prediction entries
 
@@ -467,14 +468,14 @@ Target scaling is automatically inverted when making predictions, so metrics are
 ### Export for Production
 
 ```python
-# Export best model
+# Export the classifier fitted above
 result.export("my_model.n4a")
 ```
 
 ### Load and Use
 
 ```python
-predictions = nirs4all.predict("my_model.n4a", X_new)
+predictions = nirs4all.predict("my_model.n4a", X_new)  # Same columns as the classification data
 y_pred = predictions.y_pred
 ```
 
@@ -602,7 +603,7 @@ print("\n🏆 Top 5 Models:")
 for i, pred in enumerate(result.top(n=5), 1):
     print(f"   {i}. {pred['model_name']}: RMSE={pred['scores']['val']['rmse']:.4f}, R²={pred['scores']['val']['r2']:.4f}")
 
-# Export best model
+# Export the classifier fitted above
 result.export("best_model.n4a")
 print("\n✅ Best model exported to best_model.n4a")
 ```
@@ -616,7 +617,7 @@ print("\n✅ Best model exported to best_model.n4a")
 
 ```{seealso}
 **Related Examples:**
-- [U01: Hello World](../../../examples/user/01_getting_started/U01_hello_world.py) - Your first training pipeline
-- [U02: Basic Regression](../../../examples/user/01_getting_started/U02_basic_regression.py) - Training with preprocessing and visualization
-- [U01: Multi-Model](../../../examples/user/04_models/U01_multi_model.py) - Compare multiple models in one run
+- [U01: Hello World](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U01_hello_world.py) - Your first training pipeline
+- [U02: Basic Regression](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U02_basic_regression.py) - Training with preprocessing and visualization
+- [U01: Multi-Model](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U01_multi_model.py) - Compare multiple models in one run
 ```

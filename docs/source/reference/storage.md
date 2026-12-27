@@ -5,17 +5,17 @@ program of Core writes and reads it, so Python, R, Octave, JavaScript and the co
 same folder. `nirs4all.workspace.Workspace` is the Python class over it.
 
 ```python
-from nirs4all.workspace import create_workspace, open_workspace
+import nirs4all
+from nirs4all.workspace import open_workspace
 
-create_workspace("trial").close()            # nirs4all.run(..., workspace_path="trial") creates it too
+nirs4all.run(pipeline, data, workspace_path="trial")  # creates the workspace
 with open_workspace("trial") as workspace:
     for run in workspace.find_runs():
         print(run["name"], run["status"], run["completed_at"])
 ```
 
-A handle reads the revision that was current when it was opened, also while another process writes.
 After a write by another process, a read raises `revision_conflict`: open the workspace again.
-`open_workspace(path, snapshot=True)` keeps reading its first revision.
+`open_workspace(path, snapshot=True)` keeps reading its first revision until a run is removed.
 
 ## Read runs and predictions
 

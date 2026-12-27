@@ -32,6 +32,7 @@ The order matters! Apply scatter correction before derivatives, and smoothing be
 ## Quick Example
 
 ```python
+from sklearn.cross_decomposition import PLSRegression
 from n4m import roles
 from sklearn.preprocessing import StandardScaler
 
@@ -138,7 +139,7 @@ from n4m import roles
 pipeline = [
     roles.MSC(),                           # 1. Scatter correction first
     roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp"), # 2. Smoothing
-    FirstDerivative(),               # 3. Derivative last
+    roles.FirstDerivative(),               # 3. Derivative last
 ]
 
 # ✅ CORRECT: SavGol with built-in derivative
@@ -170,7 +171,7 @@ pipeline = [
 
 # ❌ WRONG: Derivative before scatter correction
 pipeline = [
-    FirstDerivative(),  # Amplifies scatter artifacts
+    roles.FirstDerivative(),  # Amplifies scatter artifacts
     roles.MSC(),
 ]
 ```
@@ -266,7 +267,7 @@ These SciPy functions are used internally by NIRS4ALL transformers:
 
 ```{seealso}
 **Related Examples:**
-- [U01: Preprocessing Basics](../../../examples/user/03_preprocessing/U01_preprocessing_basics.py) - SNV, MSC, derivatives, smoothing, wavelets
-- [U02: Feature Augmentation](../../../examples/user/03_preprocessing/U02_feature_augmentation.py) - Explore preprocessing combinations
-- [U02: Basic Regression](../../../examples/user/01_getting_started/U02_basic_regression.py) - Preprocessing in action
+- [U01: Preprocessing Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U01_preprocessing_basics.py) - SNV, MSC, derivatives, smoothing, wavelets
+- [U02: Feature Augmentation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U02_feature_augmentation.py) - Explore preprocessing combinations
+- [U02: Basic Regression](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U02_basic_regression.py) - Preprocessing in action
 ```

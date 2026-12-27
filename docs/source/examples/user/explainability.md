@@ -209,6 +209,9 @@ shap.plots.waterfall(shap_values[0])
 ### Feature Names for Spectral Data
 
 ```python
+import numpy as np
+from sklearn.cross_decomposition import PLSRegression
+
 # Create meaningful feature names
 wavelengths = np.linspace(1000, 2500, X.shape[1])
 feature_names = [f"{w:.0f}nm" for w in wavelengths]
@@ -262,7 +265,7 @@ X_selected, selected_idx = select_top_features(X, shap_values, n_features=50)
 # Train on selected features
 result_selected = nirs4all.run(
     pipeline=[PLSRegression(n_components=10)],
-    dataset=(X_selected, y, {"train": 160}),
+    dataset=(X_selected, y, {"train": int(0.8 * len(y))}),
     name="SelectedFeatures"
 )
 ```

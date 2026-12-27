@@ -63,23 +63,23 @@ Quick reference for NIR preprocessing selection by model type.
 
 ### Minimal Robust (3 steps)
 ```python
+from n4m import roles
+from sklearn.preprocessing import RobustScaler, StandardScaler
 [roles.SNV(), roles.SavitzkyGolay(window_length=15, polyorder=3, deriv=1, mode="interp"), StandardScaler()]
 ```
 
 ### Standard (4 steps)
 ```python
-from n4m import roles
-[roles.MSC(), roles.SavitzkyGolay(window_length=17, polyorder=3, mode="interp"), FirstDerivative(), RobustScaler()]
+[roles.MSC(), roles.SavitzkyGolay(window_length=17, polyorder=3, mode="interp"), roles.FirstDerivative(), RobustScaler()]
 ```
 
 ### Multi-view (for deep learning)
 ```python
-from n4m import roles
 [
     {"branch": [
         [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
-        [roles.MSC(), FirstDerivative()],
-        [roles.SNV(), SecondDerivative()],
+        [roles.MSC(), roles.FirstDerivative()],
+        [roles.SNV(), roles.SecondDerivative()],
     ]},
     {"merge": "features"}
 ]

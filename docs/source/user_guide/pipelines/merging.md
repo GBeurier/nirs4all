@@ -26,6 +26,11 @@ folds. `run` refuses a second branch after a merge.
 ## Feature Merging
 
 ```python
+from sklearn.preprocessing import StandardScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.linear_model import Ridge
+from sklearn.ensemble import RandomForestRegressor
 from n4m import roles
 from n4m.roles import FirstDerivative
 
@@ -261,7 +266,7 @@ described them:
 
 ```{seealso}
 **Related Examples:**
-- [D03: Merge Basics](../../../examples/developer/01_advanced_pipelines/D03_merge_basics.py) - Feature and prediction merging strategies
-- [D04: Merge Sources](../../../examples/developer/01_advanced_pipelines/D04_merge_sources.py) - Multi-source branching and merging
-- [D01: Branching Basics](../../../examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Branching that leads to merging
+- [D03: Merge Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D03_merge_basics.py) - Feature and prediction merging strategies
+- [D04: Merge Sources](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D04_merge_sources.py) - Multi-source branching and merging
+- [D01: Branching Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Branching that leads to merging
 ```

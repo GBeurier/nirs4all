@@ -149,6 +149,10 @@ NorrisWilliams(gap=5, segment=5, derivative_order=1)
 Common combinations for NIRS data:
 
 ```python
+import nirs4all
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold, ShuffleSplit
 from n4m import roles
 # Combination 1: Scatter + Derivative
 pipeline = [
@@ -446,7 +450,7 @@ Use feature augmentation to find the best combination:
 pipeline = [
     {
         "feature_augmentation": {
-            "_or_": [roles.SNV, MSC, Detrend, FirstDerivative, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+            "_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
             "pick": (1, 3),  # Try 1, 2, or 3 methods
             "count": 10         # Generate 10 random combinations
         }

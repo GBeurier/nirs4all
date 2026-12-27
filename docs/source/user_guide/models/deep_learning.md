@@ -317,19 +317,15 @@ Attention-based architecture:
 ```python
 import tensorflow as tf
 
-# List available GPUs
+# Configure the GPU before the first TensorFlow fit in a fresh process.
 gpus = tf.config.list_physical_devices('GPU')
 print(f"GPUs available: {gpus}")
 
-# Enable memory growth (recommended)
-for gpu in gpus:
-    tf.config.experimental.set_memory_growth(gpu, True)
-
-# Limit GPU memory (optional)
-tf.config.set_logical_device_configuration(
-    gpus[0],
-    [tf.config.LogicalDeviceConfiguration(memory_limit=4096)]  # 4GB
-)
+# For growth instead of a limit, use tf.config.experimental.set_memory_growth(gpu, True) per GPU.
+if gpus:
+    tf.config.set_logical_device_configuration(
+        gpus[0], [tf.config.LogicalDeviceConfiguration(memory_limit=4096)]
+    )
 ```
 
 ### PyTorch
@@ -339,7 +335,8 @@ import torch
 
 # Check GPU availability
 print(f"CUDA available: {torch.cuda.is_available()}")
-print(f"Device: {torch.cuda.get_device_name(0)}")
+if torch.cuda.is_available():
+    print(torch.cuda.get_device_name(0))
 
 # Set device
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -350,11 +347,9 @@ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 ```python
 import jax
 
-# Check available devices
-print(f"Devices: {jax.devices()}")
-
-# Force CPU if needed
-jax.config.update('jax_platform_name', 'cpu')
+# For CPU only, uncomment this before starting JAX.
+# jax.config.update("jax_platforms", "cpu")
+print(jax.devices())
 ```
 
 ## Comparing Deep Learning with Traditional Models
@@ -474,7 +469,7 @@ pip install tensorflow[and-cuda]
 
 ```{seealso}
 **Related Examples:**
-- [D01: PyTorch Models](../../../examples/developer/03_deep_learning/D01_pytorch_models.py) - PyTorch integration with @framework
-- [D02: JAX Models](../../../examples/developer/03_deep_learning/D02_jax_models.py) - JAX/Flax integration with JIT
-- [D03: TensorFlow Models](../../../examples/developer/03_deep_learning/D03_tensorflow_models.py) - TensorFlow/Keras models
+- [D01: PyTorch Models](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/03_deep_learning/D01_pytorch_models.py) - PyTorch integration with @framework
+- [D02: JAX Models](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/03_deep_learning/D02_jax_models.py) - JAX/Flax integration with JIT
+- [D03: TensorFlow Models](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/03_deep_learning/D03_tensorflow_models.py) - TensorFlow/Keras models
 ```

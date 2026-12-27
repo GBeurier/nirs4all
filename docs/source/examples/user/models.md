@@ -52,9 +52,15 @@ Different models have different strengths:
 List multiple models in the pipeline—each is trained and evaluated:
 
 ```python
+import nirs4all
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import Ridge
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import ElasticNet, Lasso, Ridge
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.model_selection import RepeatedKFold, ShuffleSplit
+from n4m.roles import Detrend, FirstDerivative, MSC
+from nirs4all.visualization import chart
 
 pipeline = [
     roles.SNV(),
@@ -63,7 +69,6 @@ pipeline = [
 
     ShuffleSplit(n_splits=3, random_state=42),
 
-    # Multiple models - each is evaluated
     {"model": PLSRegression(n_components=10)},
     {"model": Ridge(alpha=1.0)},
     {"model": RandomForestRegressor(n_estimators=100)},
@@ -88,7 +93,6 @@ pipeline = [
     roles.SNV(),
     ShuffleSplit(n_splits=3, random_state=42),
 
-    # Generate variants for each model
     {"_or_": [
         {"model": PLSRegression(n_components=10)},
         {"model": Ridge(alpha=1.0)},
@@ -112,7 +116,6 @@ pipeline = [
 
     ShuffleSplit(n_splits=3, random_state=42),
 
-    # Multiple models
     {"model": PLSRegression(n_components=10)},
     {"model": Ridge(alpha=1.0)},
     {"model": RandomForestRegressor(n_estimators=50)},

@@ -48,6 +48,10 @@ shows the best performers.
 The most common generator. It creates one variant per alternative:
 
 ```python
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
+from sklearn.linear_model import Ridge
+from sklearn.ensemble import RandomForestRegressor
 from n4m import roles
 pipeline = [
     {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend()]},

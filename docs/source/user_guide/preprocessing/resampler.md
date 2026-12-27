@@ -42,6 +42,9 @@ each fold and carry the fitted axis into subsequent operations at full precision
 ### Example 1: Downsampling for Faster Processing
 
 ```python
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import ShuffleSplit
 from n4m import roles
 import numpy as np
 

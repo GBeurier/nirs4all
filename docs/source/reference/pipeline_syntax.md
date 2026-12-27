@@ -41,6 +41,14 @@ nirs4all accepts **multiple syntaxes** for maximum flexibility:
 These four steps are the same step:
 
 ```python
+import nirs4all
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.linear_model import Ridge
+from sklearn.ensemble import RandomForestRegressor
+from n4m import roles
+
 StandardScaler                                  # Class
 StandardScaler()                                # Instance
 "sklearn.preprocessing.StandardScaler"          # Path of the class
@@ -220,7 +228,7 @@ pipeline = [
 ```python
 pipeline = [
     {"y_processing": MinMaxScaler},  # Target variable scaling
-    {"feature_augmentation": Detrend}  # Feature engineering
+    {"feature_augmentation": roles.Detrend}  # Feature engineering
 ]
 ```
 
@@ -500,9 +508,9 @@ Generators allow automatic creation of **multiple pipeline variations** for expe
 **Syntax**: Dict with `_or_` key containing a list of choices.
 
 ```python
-preprocessing_options = [
-    Detrend, FirstDerivative, Gaussian, roles.SNV
-]
+from n4m.roles import Detrend, FirstDerivative, Gaussian
+
+preprocessing_options = [Detrend, FirstDerivative, Gaussian, roles.SNV]
 
 pipeline = [
     {"_or_": preprocessing_options}  # Creates 4 pipelines (one per choice)
@@ -1041,7 +1049,6 @@ pipeline = [
 ### Example 5: Complex Generator
 
 ```python
-from n4m import roles
 from n4m import roles
 
 pipeline = [

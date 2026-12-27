@@ -28,7 +28,8 @@ import nirs4all
 from n4m import roles
 from nirs4all.visualization import chart
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
+from sklearn.linear_model import ElasticNet, Ridge
+from sklearn.model_selection import KFold, ShuffleSplit
 
 result = nirs4all.run(
     pipeline=[
@@ -347,7 +348,7 @@ Use this when the next model should learn from branch predictions rather than br
 `nirs4all.run()` returns a `RunResult`.
 
 ```python
-result = nirs4all.run(pipeline, dataset)
+result = nirs4all.run([KFold(3), PLSRegression(8), Ridge()], dataset)
 ```
 
 ### 6.1 Most useful properties
@@ -417,9 +418,8 @@ pd.DataFrame({"y_true": best["y_true"].ravel(), "y_pred": best["y_pred"].ravel()
 bundle_path = result.export("best_model.n4a")
 print(bundle_path)
 
-# With refit={"top_k": 3} in run, each of the three best pipelines has a final model.
-top3 = result.top(3, rank_metric="rmse")
-result.export("runner_up.n4a", source=top3[1])
+# Both models have a final fit.
+result.export("runner_up.n4a", source=result.top(2)[1])
 ```
 
 ### 6.5 Predict later from the bundle

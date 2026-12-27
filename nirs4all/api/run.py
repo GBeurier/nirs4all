@@ -83,7 +83,11 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
         FileNotFoundError: A file does not exist.
 
     Example:
-        >>> result = nirs4all.run([SNV(), ShuffleSplit(n_splits=3), PLSRegression(10)], "sample_data/regression.yaml")
+        >>> import nirs4all
+        >>> from n4m import roles
+        >>> from sklearn.cross_decomposition import PLSRegression
+        >>> from sklearn.model_selection import ShuffleSplit
+        >>> result = nirs4all.run([roles.SNV(), ShuffleSplit(n_splits=3), PLSRegression(10)], "sample_data/regression.yaml")
         >>> print(result.best_rmse)
         >>> result.export("model.n4a")
     """

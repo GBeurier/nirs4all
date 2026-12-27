@@ -42,14 +42,14 @@ from n4m import roles
 {"branch": [
     [roles.SNV()],              # Branch 0
     [roles.MSC()],              # Branch 1
-    [FirstDerivative()],  # Branch 2
+    [roles.FirstDerivative()],  # Branch 2
 ]}
 
 # Dict syntax: Named branches
 {"branch": {
     "snv": [roles.SNV()],
     "msc": [roles.MSC()],
-    "derivative": [FirstDerivative()],
+    "derivative": [roles.FirstDerivative()],
 }}
 ```
 
@@ -72,6 +72,13 @@ from n4m import roles
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D03_merge_basics.py)
 
 ```python
+import nirs4all
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.linear_model import Ridge
+from sklearn.ensemble import RandomForestRegressor
+
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
 
@@ -100,7 +107,7 @@ pipeline = [
 pipeline = [
     # Per-source preprocessing
     {"branch": {"by_source": True, "steps": {
-        "source_0": [roles.SNV(), FirstDerivative()],
+        "source_0": [roles.SNV(), roles.FirstDerivative()],
         "source_1": [StandardScaler()],
     }}},
 

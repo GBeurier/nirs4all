@@ -331,6 +331,6 @@ Supply fractional values by default, or set `is_percent=True` for percent inputs
 
 ```{seealso}
 **Related Examples:**
-- [U04: Signal Conversion](../../../examples/user/03_preprocessing/U04_signal_conversion.py) - Signal type detection and conversion operators
-- [U01: Flexible Inputs](../../../examples/user/02_data_handling/U01_flexible_inputs.py) - Data loading with signal type handling
+- [U04: Signal Conversion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U04_signal_conversion.py) - Signal type detection and conversion operators
+- [U01: Flexible Inputs](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U01_flexible_inputs.py) - Data loading with signal type handling
 ```

@@ -36,7 +36,10 @@ Cross-validation is driven by a **splitter** step in the pipeline. The
 splitter defines how many folds to create and how to assign samples.
 
 ```python
-from sklearn.model_selection import ShuffleSplit
+import nirs4all
+from sklearn.cross_decomposition import PLSRegression
+from n4m import roles
+from sklearn.model_selection import KFold, ShuffleSplit
 
 pipeline = [
     roles.SNV(),
