@@ -247,7 +247,8 @@ dataset = DatasetConfigs({
 | `"index"` | Numeric indices | `1, 2, 3, ...` |
 
 Without `header_unit`, the unit is unknown: `dataset.header_unit(0)` is `None`. A step that needs wavelengths, such as
-`Resampler`, asks for `header_unit`.
+`ToAtr`, asks for `header_unit`. `Resampler` reads the numbers in the names of the columns, and the run says so: its
+grid is then in the same unit.
 
 ### Bands of Several Files
 

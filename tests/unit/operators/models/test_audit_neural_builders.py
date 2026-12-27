@@ -2,6 +2,8 @@
 
 import pytest
 
+from nirs4all.utils import is_available
+
 
 def test_torch_pooling_matches_declared_tokens():
     torch = pytest.importorskip("torch")
@@ -41,3 +43,31 @@ def test_jax_identity_activation_and_unknown_names():
     assert get_activation(None)(marker) is marker
     with pytest.raises(ValueError, match="Unknown activation"):
         get_activation("misspelled")
+
+
+@pytest.mark.tensorflow
+@pytest.mark.skipif(not is_available("tensorflow"), reason="TensorFlow not available")
+def test_the_keras_networks_have_an_output_for_each_class_and_the_shape_of_the_spectra():
+    from nirs4all.operators.models.tensorflow import generic
+    from nirs4all.operators.models.tensorflow.nicon import decon_Sep_classification
+
+    network = decon_Sep_classification((256, 1), num_classes=3)
+    assert network.output_shape == (None, 3) and network.layers[-1].activation.__name__ == "softmax"
+    for build, shape in ((generic.inception1D, (256, 1)), (generic.SEResNet_model, (512, 1))):
+        assert build(shape, {}).input_shape == (None, *shape)
+
+
+@pytest.mark.jax
+@pytest.mark.skipif(not is_available("jax"), reason="JAX not available")
+@pytest.mark.parametrize("classes", [2, 3])
+def test_the_jax_classifiers_end_in_logits(classes):
+    """The host of a run applies the sigmoid or the softmax: a second one would give other probabilities."""
+    from flax import linen as nn
+
+    from nirs4all.operators.models.jax import nicon
+
+    names = [name for name, build in vars(nicon).items() if name.endswith("_classification") and callable(build)]
+    assert len(names) == 10
+    for name in names:
+        last = getattr(nicon, name)((256, 1), num_classes=classes).layers[-1]
+        assert isinstance(last, nn.Dense) and last.features == (1 if classes == 2 else classes), name

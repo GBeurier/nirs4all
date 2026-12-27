@@ -66,6 +66,8 @@ class MetadataFilter(SampleFilter):
         if self.column not in metadata:
             raise KeyError(f"Column '{self.column}' not found in metadata. Available: {list(metadata)}")
         cells = np.asarray(metadata[self.column])
+        if len(cells) != len(X):
+            raise ValueError(f"The metadata column '{self.column}' has {len(cells)} values for {len(X)} rows")
         if self.condition is not None:
             keep = np.array([self._meets_condition(cell) for cell in cells], dtype=bool)
         elif self.values_to_exclude is not None:
