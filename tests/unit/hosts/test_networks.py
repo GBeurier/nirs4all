@@ -25,6 +25,7 @@ from sklearn.metrics import r2_score  # noqa: E402
 from sklearn.model_selection import KFold  # noqa: E402
 from sklearn.preprocessing import StandardScaler  # noqa: E402
 
+from nirs4all.hosts import pytorch  # noqa: E402
 from nirs4all.hosts.networks import Network, NetworkHost  # noqa: E402
 from nirs4all.hosts.pytorch import TorchHost  # noqa: E402
 from nirs4all.operators.models.residual import ResidualModel  # noqa: E402
@@ -469,3 +470,12 @@ def test_a_stack_of_sources_gives_one_channel_to_each():
     recipe = [{"merge": {"sources": "stack"}}, KFold(2), {"model": by_source, "train_params": {"epochs": 1, "lr": 0.0}}]
     result = nirs4all.run(recipe, data, save_artifacts=False)
     assert result.cv_best_score == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize("device, asked", [("cpu", 0), (None, 1)])
+def test_a_named_device_asks_for_no_gpu(monkeypatch, device, asked):
+    calls = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: bool(calls.append(1)))
+    network = pytorch.train(torch.nn.Linear(6, 1), (X.astype(np.float32), Y.astype(np.float32)[:, None]), None, classes=None, lr=0.01, epochs=1, device=device)
+    assert next(network.parameters()).device.type == "cpu"
+    assert len(calls) == asked
