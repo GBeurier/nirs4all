@@ -1,0 +1,7 @@
+{
+ "name": "leaves",
+ "train_x": "x.csv",
+ "train_y": "y.csv",
+ "train_group": "scans.csv",
+ "aggregate": "leaf"
+}

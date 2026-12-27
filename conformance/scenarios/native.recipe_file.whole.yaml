@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.recipe_file.whole
+title: "A recipe file with `name`, `random_state`, `refit`, `generation` and `tuning` beside its steps runs as it is"
+families: [T04, T07]
+origin:
+  kind: new
+  ref: "native.tune.topology, written as a user writes a file, without its final model"
+route: native
+data: data/composition_batches_12x3.record.json
+recipe_file: data/recipe.whole.yaml
+operations: [fit]
+# The search of native.tune.topology. A host that loses `tuning` compares the four pipelines with the default
+# parameters, and one that loses `refit` fits a final model.
+expect:
+  outcome: run
+  anchor: anchors/native.tune.topology.json
+  search: {atol: 1.0e-10}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

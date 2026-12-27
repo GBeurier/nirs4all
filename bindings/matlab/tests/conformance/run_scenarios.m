@@ -111,6 +111,7 @@ end
 function data = rows_of(path)
 source = json(path); data = struct('X', source.x, 'y', source.y, 'sampleIds', {source.sample_ids}); n = numel(source.sample_ids);
 if isfield(source, 'metadata'), data.metadata = source.metadata; end
+if isfield(source, 'aggregate'), data.aggregate = source.aggregate; end
 if isfield(source, 'train_rows'), data.partition = [repmat({'train'}, 1, source.train_rows) repmat({'test'}, 1, n - source.train_rows)]; end
 end
 
@@ -231,6 +232,7 @@ elseif any(strcmp(plan.route, {'native', 'native-stack'}))
     if given(plan, 'folds'), more = [more {'folds', getfield(json(plan.folds), 'folds')}]; end %#ok<GFLD>
     if asks(plan, 'workspace'), saved = {'workspacePath', own}; end
     if given(plan, 'dataset_files'), data = plan.dataset_files; end
+    if given(plan, 'recipe_file'), recipe = plan.recipe_file; end
     data = nirs4all.dataset(data, [], more{:}); model = nirs4all.run(recipe, data, 'saveCharts', false, saved{:});
     if given(plan, 'dataset_files'), dataset = data.record; end
 else
