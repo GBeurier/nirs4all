@@ -6,32 +6,30 @@
 <img src="_static/nirs4all_logo.png" width="300" alt="NIRS4ALL Logo">
 </div>
 
-The common user and developer guide follows the same workflow in Python, R, JavaScript/WASM, MATLAB/Octave, Rust and the CLI: load data, compare recipes, select and refit a model, save fitted state, and predict.
-
-Start with a task and choose a supported language and runtime profile. The {doc}`interface matrix <guide/interfaces>` identifies each product's capabilities and the qualified directions for transferring fitted models.
+The guide shows the same work in Python, R, JavaScript and Octave: load data, compare recipes, choose and train a model, save it, and predict. {doc}`guide/start` runs a first model in your language.
 
 ::::{grid} 2
 :gutter: 3
 
-:::{grid-item-card} Common user and developer guide
+:::{grid-item-card} Guide
 :link: guide/index
 :link-type: doc
 
-Chapters 0–13: installation, data, pipelines, evaluation, results, deployment, methods, language interfaces and contribution.
+Installation, data, pipelines, evaluation, results, saved models, and the functions of each language.
 :::
 
-:::{grid-item-card} Complete tutorials
+:::{grid-item-card} Tutorials
 :link: guide/tutorials
 :link-type: doc
 
-Run the same documented workflow in Python, R, Node/WASM, MATLAB/Octave and the CLI.
+Go from a baseline to stacking, several sources, a search and intervals, one step at a time.
 :::
 
-:::{grid-item-card} Interfaces and portability
+:::{grid-item-card} Languages and packages
 :link: guide/interfaces
 :link-type: doc
 
-Find the package for your language and see which analyses and saved models it supports.
+Install the package of your language, and see which steps run in every language.
 :::
 
 :::{grid-item-card} Legacy — Python

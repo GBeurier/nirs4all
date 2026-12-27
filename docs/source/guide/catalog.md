@@ -4,36 +4,18 @@
 
 A preprocessor changes what the model sees. A model changes the relation you try to learn. A smooth spectrum or a low training error is not, by itself, evidence of better future predictions.
 
-Choose an operator by its role in the workflow: preprocessing, feature selection, splitting, filtering, augmentation, prediction, optimization or diagnosis. Then check the host/runtime, parameter types and artifact profile for that operator.
-
 | Role | Reference | Questions to answer |
 |---|---|---|
-| Spectral preprocessing | {doc}`/reference/transforms` | Required axis, wavelength spacing, learned state and numerical convention |
-| Regression/classification | {doc}`/reference/models` | Task, target shape, scale assumptions and serialization |
-| Native Methods catalog | [Methods catalog](https://github.com/GBeurier/nirs4all-methods/tree/main/catalog) | Exact native ID, parameters, supported binding and ABI |
-| Splitters | {doc}`/reference/splitters` | Unit of independence, stratification, groups and determinism |
-| Filters/selection | {doc}`/reference/filters` | Fit scope, row/feature removal and leakage policy |
-| Augmentation | {doc}`/reference/augmentations` | Training-only scope, origin identities and stochastic seed |
-| Search | {doc}`/reference/generator_keywords` | Expansion or adaptive optimization, constraints and resume |
-| Diagnostics/intervals | {doc}`evaluation` | Complete predictor versus branch, calibration evidence and audit purpose |
+| Preprocessing of spectra | {doc}`/reference/transforms` | Does it learn from the rows? Does it need evenly spaced wavelengths? |
+| Regression and classification | {doc}`/reference/models` | One or several targets? Does it need scaled features? |
+| Folds | {doc}`/reference/splitters` | What is the independent unit? |
+| Filters and selection | {doc}`/reference/filters` | Which rows or columns leave the training? |
+| Augmentation | {doc}`/reference/augmentations` | Is the change plausible for this instrument? |
+| Choices and searches | {doc}`/reference/generator_keywords` | How many candidates? |
 
-The {doc}`operator catalog </reference/operator_catalog>` and {doc}`node reference </reference/nodes/index>` provide categorized discovery. They are not a guarantee that every operator can execute in every language. A Methods binding exposing a kernel does not automatically expose it through a nirs4all task facade.
+The methods of `n4m` run in every language: the [catalog of Methods](https://github.com/GBeurier/nirs4all-methods/tree/main/catalog) lists their names and parameters. In Python, the {doc}`operator catalog </reference/operator_catalog>` also has those of the Python libraries.
 
-Detailed parsing, numerical and orchestration references belong to their upstream projects: [Formats](https://github.com/GBeurier/nirs4all-formats), [IO](https://github.com/GBeurier/nirs4all-io), [Methods](https://github.com/GBeurier/nirs4all-methods), [DAG-ML](https://github.com/GBeurier/dag-ml) and [DAG-ML-Data](https://github.com/GBeurier/dag-ml-data). This guide explains how those components participate in a complete user workflow.
-
-## Understand what a method changes
-
-An **operator** implements a numerical operation. A **node** places it in the
-workflow. nirs4all chooses the rows that it learns from, and saves its fitted state.
-For example, `roles.SNV()` is an operator used as a preprocessing node; wrapping a
-noise operator in `sample_augmentation` gives it training-only semantics.
-Moving the same operator into another container can change the resulting
-dataset, even when its numerical formula stays the same.
-
-
-The decision sequence is question → operation → orchestration → capability
-check → evaluation → fitted export. A list of available class names answers
-only the second of these questions.
+An **operator** is a computation, and a **node** gives it a place in the recipe. The place counts: the same noise is a preprocessing as a step, and makes new training rows inside `sample_augmentation`.
 
 ## Learn preprocessing by observing its effect
 
@@ -60,10 +42,7 @@ Evaluate them as alternatives before chaining all of them.
 | Many irrelevant channels | CARS, MCUVE, sparse/interval PLS | Selection stability across training folds |
 | Sensor grids differ | Physical resampling and documented cropping | Grid overlap, extrapolation and coordinate units |
 
-Read {doc}`/reference/transforms` for the operator families, fit-state rules,
-parameter interpretation and a complete executable transformation example.
-The tracked `U01_preprocessing_basics.py`, `U04_signal_conversion.py`,
-`U05_orthogonalization.py` and `U06_wavelet_denoise.py` explore these decisions.
+{doc}`/reference/transforms` has the families, their parameters and an example that runs. {doc}`/examples/user/preprocessing` compares them.
 
 ## Choose model complexity by evidence
 
@@ -93,10 +72,8 @@ folds, then score the selected complete predictor on independent test data.
 | Stacking/late fusion | Source-specific predictors make complementary errors | The final model must learn from out-of-fold predictions |
 | Neural models | Enough data justify representation learning | Dependency, device, stochasticity and fitted-artifact profile |
 
-Follow {doc}`/reference/models` and `U04_pls_variants.py` for model parameters;
-`U07_aom_panoply.py` demonstrates adaptive families. Classification needs class
-outputs and appropriate metrics; a regressor thresholded after selection is
-not automatically a calibrated classifier.
+{doc}`/reference/models` has the parameters, and {doc}`/examples/user/models` runs the families. For classes, use a
+classifier and its metrics, not a regression with a threshold.
 
 ## Augmentation is an assumption about future measurements
 
@@ -111,8 +88,7 @@ wavelength drift, missing detector band or optical path length. Choose its
 magnitude in the units used by the input. A perturbation that destroys the
 target relationship creates mislabeled training data. Augment training rows
 after their independent origins have been separated from validation; compare
-against an unaugmented baseline using identical folds. See
-{doc}`/reference/augmentations` and `U03_sample_augmentation.py`.
+against an unaugmented baseline using identical folds. See {doc}`/reference/augmentations`.
 
 ## Estimate a search before running it
 
@@ -128,10 +104,7 @@ paths within a recipe. This distinction determines both the computational
 budget and what gets exported. Start with a small reproducible grid and a
 simple baseline. Introduce adaptive optimization, structural search and
 ensembles only when the prior experiment identifies a reason to do so.
-The {doc}`pipelines` chapter and {doc}`/reference/nodes/generators` explain
-composition, constraints, seeds and why a search definition is not fitted state.
-
-These figures use explicit teaching values to illustrate numerical changes, observation counts and search arithmetic. The capacity curve is illustrative, not a measured benchmark.
+{doc}`pipelines` and {doc}`/reference/nodes/generators` explain the words.
 
 ## Open a worked node before choosing its parameters
 

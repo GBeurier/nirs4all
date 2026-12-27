@@ -1,87 +1,41 @@
 # 8. Save a predictor and use it on new observations
 
-**Your goal:** close the training process, reload the complete predictor and obtain new estimates without training again.
+**Your goal:** close the program that trained the model, reload the model and predict, without training again.
 
-Imagine standardization learned training mean 4 and scale 1.633 for one feature. New value 8 must still become about 2.449 using those saved numbers. Re-estimating a mean from the prediction batch would change the recipe's meaning. Save the transformations together with the regression model.
+Imagine that a standardization learned a mean of 4 and a spread of 1.633 for one feature. A new value of 8 must become 2.449 with these numbers. A mean of the new rows would change the meaning of the recipe. So the file of a model holds the fitted steps together with the model.
 
 ```{figure} /assets/guide/deployment.svg
 :alt: Export preserves learned preprocessing and model state; a fresh consumer loads it and predicts new raw observations without fitting.
 
-**Save learned state, then reuse it.** The recipe specifies operations and settings. The fitted predictor also contains means, scales, selected variables and coefficients. New data enter that frozen predictor in the same raw feature/source order.
+**Save what was learned, then use it.** The recipe gives the steps and their settings. The model file also holds the means, scales, selected variables and coefficients.
 ```
 
-## Step 1 · Choose the artifact you need
+## Choose what to keep
 
-| Artifact | Holds | Use when |
+| File | Holds | Use it to |
 |---|---|---|
-| Recipe JSON/YAML | Ordered steps and settings | You want to train another model |
-| Native pipeline JSON | Recipe, result and learned role-node state | You will reload the finite recipe from {doc}`start` |
-| Model archive `.n4a` | Complete supported fitted predictor and input schema | You will deploy a supported archive profile |
-| Workflow export | Workflow choices, outcome and model transport | You will continue that product's workflow |
-| Native Core workspace archive `.n4w` | One project revision, its catalog and retained objects | You will relocate the project with its recorded experiment evidence |
-| Host model bundle | Python/R/JS library-specific state | Your consumer has the compatible host libraries |
+| Recipe, `.json` or `.yaml` | The steps and their settings | Train another model |
+| Model, `.n4a` | The fitted steps, the final model, the recipe and the scores of the run | Predict, explain, retrain |
+| Workspace, a folder | All the runs, their predictions and their models | Compare runs: {doc}`results` |
+| Workspace in one file, `.n4w` | The same | Move the work: {doc}`interop` |
 
-The producing API defines the artifact. Pick the fitted model archive for
-standalone deployment. Use the {doc}`workspace relocation exercise <interop>`
-to pack a native project and reopen it in a new directory.
+## Reload and predict
 
-## Step 2 · Close the producer and reload
-
-Run {doc}`start` first. Then start a new process with only the exported model, `predict.json` and the installed runtime available. The JSON/YAML tabs below show an example prediction-input shape; the language tabs use the real two-row download.
+Step 4 of {doc}`start` reloads `model.n4a` in each language and predicts the file `new.json`. You can also give a matrix, with a name for each row:
 
 ::::{tab-set}
 :sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-```json
-{
-  "x": [
-    [
-      0.1,
-      0.2,
-      0.3,
-      0.4,
-      0.5,
-      0.6,
-      0.7
-    ]
-  ],
-  "sample_ids": [
-    "new:0"
-  ]
-}
-```
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-```yaml
-x:
-  - [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
-sample_ids: ["new:0"]
-```
-
-:::
 
 :::{tab-item} Python
 :sync: python
 
 ```python
-import json
-from pathlib import Path
-from nirs4all_core import NativePipeline
+import nirs4all
+import pandas as pd
 
-model = NativePipeline.load("ridge.native.json")
-fresh = json.loads(Path("predict.json").read_text())
-output = model.predict(fresh["x"], sample_ids=fresh["sample_ids"])
-block = output["outputs"][0]["predictions"][0]
-assert block["sample_ids"] == fresh["sample_ids"]
-assert {event["phase"] for event in output["lineage"]} == {"PREDICT"}
-print(block)
+new = pd.read_csv("new.csv")
+prediction = nirs4all.predict("model.n4a", new.iloc[:, 2:].to_numpy(), sample_ids=list(new["sample_id"]))
+print(prediction.sample_ids, prediction.y_pred)
 ```
 
 :::
@@ -91,11 +45,9 @@ print(block)
 
 ```r
 library(nirs4all)
-model <- nirs4all_pipeline_load("ridge.native.json")
-fresh <- jsonlite::fromJSON("predict.json")
-output <- nirs4all_pipeline_predict(model, fresh$x,
-                                   sample_ids = fresh$sample_ids)
-print(output$outputs[[1]]$predictions[[1]])
+
+new <- read.csv("new.csv", check.names = FALSE)
+nirs4all_predict("model.n4a", as.matrix(new[, -(1:2)]), sample_ids = new$sample_id)
 ```
 
 :::
@@ -104,107 +56,59 @@ print(output$outputs[[1]]$predictions[[1]])
 :sync: matlab
 
 ```matlab
-model = nirs4all.NativePipeline.load('ridge.native.json');
-fresh = jsondecode(fileread('predict.json'));
-output = model.predict(fresh.x, 'sampleIds', fresh.sample_ids);
-disp(output.outputs);
+rows = strsplit(strtrim(fileread('new.csv')), "\n"); rows = cellfun(@(row) strsplit(row, ','), rows(2:end), 'UniformOutput', false);
+names = cellfun(@(row) row{1}, rows, 'UniformOutput', false);
+X = cell2mat(cellfun(@(row) str2double(row(3:end)), rows(:), 'UniformOutput', false));
+prediction = nirs4all.predict('model.n4a', X, 'sampleIds', names);
+[prediction.sample_ids(:), num2cell(prediction.y_pred)]
 ```
 
 :::
 
-:::{tab-item} WASM / JavaScript
+:::{tab-item} JavaScript
 :sync: javascript
 
 ```javascript
-import {loadBrowserPipeline} from 'nirs4all';
-import {dataset} from '@nirs4all/io-wasm/public-dataset';
+import { readFile } from 'node:fs/promises';
+import { predict } from 'nirs4all';
 
-const model = await loadBrowserPipeline(localStorage.getItem('ridge-model'));
-const training = await (await fetch('./dataset.json')).json();
-const fresh = await (await fetch('./predict.json')).json();
-// Preserve the trained wavelength/source declarations, replace sample values.
-const input = structuredClone(dataset(training).toJSON());
-input.origin_ids = [...fresh.sample_ids];
-input.fold_ids = fresh.sample_ids.map(() => null);
-input.dataset.sample_ids = [...fresh.sample_ids];
-input.dataset.y = null;
-input.dataset.groups = null;
-input.dataset.partitions = {dtype: '<U7', shape: [fresh.x.length],
-  values: fresh.sample_ids.map(() => 'predict')};
-const source = input.dataset.sources[0];
-source.sample_ids = [...fresh.sample_ids];
-source.array.shape[0] = fresh.x.length;
-source.array.values = fresh.x;
-const output = await model.predict(input);
-console.log(output.outputs[0].predictions[0]);
+const rows = (await readFile('new.csv', 'utf8')).trim().split('\n').slice(1).map((line) => line.split(','));
+const prediction = await predict('model.n4a', rows.map((row) => row.slice(2).map(Number)), { sampleIds: rows.map((row) => row[0]) });
+console.log(prediction.sample_ids, prediction.y_pred);
 ```
 
 :::
 
 ::::
 
-**Expected result:** two predicted rows with exactly the requested IDs. The Python assertion verifies prediction-only lineage. Confirm the same property with the documented consumer when deploying another host; executing only Python does not verify an R or browser installation.
+**Expected result:** the six values of {doc}`start`, beside their names.
 
-The WASM tab preserves the trained source declaration and replaces observation values/IDs for this complete single-source fixture. For a richer multimodal prediction cohort, build an IO dataset with the same source declarations and explicit presence masks.
+Give the **raw** spectra: the file applies its own preprocessing. Spectra that already went through SNV would go through it twice.
 
-## Step 3 · Compare prediction values and identities
+## Check the new rows
 
-1. Save a reference prediction from the original fitted model on the same raw new inputs.
-2. Reload in the intended consumer and predict those inputs.
-3. Compare every target value using an appropriate stated numerical tolerance.
-4. Compare sample IDs, target names, shape and order exactly.
-5. Confirm no fitting or hyperparameter search occurs during replay.
+| Keep the same | A mistake |
+|---|---|
+| Number, order and meaning of the features | Wavelengths sorted the other way |
+| Unit and coordinates | Wavenumbers in place of nanometres |
+| Names of the sources | A table given in place of the spectra |
+| Known categories | The name of an instrument that the training never saw |
 
-An array with correct numbers attached to the wrong samples is still a wrong result. For multimodal data, join each input source by sample ID before prediction.
+With a file, or with the column names of R, Core puts the wavelengths in the order of the training, and warns when the names differ. A plain matrix has no names: Core reads its columns by position, and says so in a warning. Another number of features is refused.
 
-## Step 4 · Check input compatibility
+## Use the model in another language
 
-| Saved expectation | New data must preserve | Example of a mismatch |
+A model of `n4m` steps predicts in every language, also in a web page. A step of a Python or R library needs a program of this language, with the library: {doc}`/user_guide/pipelines/other_languages`. To check a transfer, predict the same rows in both places. Compare the names exactly, and the values within a tolerance that you choose.
+
+{doc}`/user_guide/predictions/exporting_models` also shows how to write the model of another candidate, or of a stored run.
+
+## Find the cause of a problem
+
+| What you see | Look at | Then |
 |---|---|---|
-| Ordered features | Same meaning and order | Wavelength columns sorted differently |
-| Physical coordinates | Same coordinates and units | Nanometres replaced by wavenumbers |
-| Sources | Same names and representations | Image tensor substituted for a spectrum |
-| Shape | Same non-sample dimensions | Image channel count changes |
-| Categories | Supported vocabulary/unknown-category policy | An unseen instrument name |
-| Targets | Trained names and order, without inference labels | Targets silently reversed |
+| A method or a program is missing | {doc}`interfaces` | Install the same series of Core and Methods |
+| The number or the names of the features differ | The columns of the training and of the new rows | Restore the columns of the training |
+| The file is refused | Where the file comes from | Export the model again. Do not edit the file |
+| Values beside the wrong samples | The names given with the rows | Give the names, and join by name |
 
-Supply **raw** measurements when the saved predictor already owns preprocessing. Feeding SNV-corrected measurements into a predictor that applies SNV again changes the input.
-
-## Does my model cross languages?
-
-Native numerical methods have supported portable state profiles. Host-specific Python, R or JavaScript models usually need their original libraries. The shared recipe in {doc}`languages` is the starting example.
-
-CPU → browser prediction, browser → CPU prediction, retraining and new calibration are separate operations. Demonstrating one does not automatically demonstrate another. Use the exact text loader for native packages in JavaScript so large signed integers are not rounded during parse/re-encoding.
-
-```{dropdown} Advanced: calibration in a browser of a model from the CPU
-
-A supported CPU Archive V2 with C-native Methods
-state can be loaded by the browser consumer. The `methods.pls` replay profile
-also supports browser conformal calibration from real calibration inputs. Calibration predicts with the frozen model and fits a
-calibrator; it does not refit the predictor. Use disjoint calibration and test
-cohorts with explicit IDs.
-
-Generic N4ME operator replay and this bounded calibration profile have
-separate qualification evidence. Neither implies support for arbitrary host
-weights, every optimizer, every operator or every cross-language archive path.
-
-For the native PLS-LDA classification profile, the independent reference uses
-sklearn PLS scores followed by NumPy class statistics and pooled covariance
-normalized by `(n - k)` (observations minus classes). It is not exact parity
-with sklearn LDA's SVD solver. This profile does not expose `predict_proba`.
-Class identity, masks and predictions require their own classification checks;
-regression parity alone does not qualify them.
-```
-
-## Diagnose a deployment problem
-
-| Symptom | First check | Next action |
-|---|---|---|
-| Missing method/runtime | Installed packages and method version | Use the supported runtime cohort |
-| Wrong feature count/order | Trained source schema versus new input | Restore original feature meaning and order |
-| Duplicate/misaligned IDs | IDs across the new sources | Join by IDs and reject duplicates |
-| Artifact validation failure | Original exported bytes and loader | Restore export; avoid manual signed-metadata edits |
-| Fits occur while predicting | Model state and operation being called | Load the fitted model and call prediction |
-| Wrong output associations | Prediction IDs and target order | Retain identities while writing the output |
-
-**Checkpoint:** close the producer, reload in your intended language, and reproduce predictions on raw new data. Continue to {doc}`catalog` to choose richer transforms and models for a scientific reason.
+**Checkpoint:** close the program, reload the model in your language, and find the same predictions. Continue to {doc}`catalog`.
