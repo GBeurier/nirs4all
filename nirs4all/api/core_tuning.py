@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import dataset_item
+from nirs4all_io import dataset_item, row_names
 
 from nirs4all.data.inputs import array_rows, read_dataset
 
@@ -87,11 +87,14 @@ def _record(place: str, data: Any, as_written: bool) -> dict[str, Any]:
     if "dataset" in data:
         _known(data, SELECTION, place)
         dataset, selector = read_dataset(data["dataset"]), dict(data["selector"])
-        columns, sources = data.get("metadata_columns") or [], dataset.declared()[0]["sources"]
+        columns, declared, measured = data.get("metadata_columns") or [], dataset.declared()[0], {"include_augmented": False}
+        sources, (names, named) = declared["sources"], row_names(declared)
+        own = dict(zip(dataset.index_column("sample"), names, strict=False))  # A copy has no name here.
         data = {
-            "X": dataset.x(selector, concat_source=False), "y": dataset.y({**selector, "y": "raw" if as_written or dataset.is_classification else "numeric"}),
-            **{name: dataset.metadata_column(data[column], selector) for name, column in (("sample_ids", "sample_id_column"), ("groups", "group_column")) if data.get(column) is not None},
-            **({"metadata": dataset.metadata(selector, columns=[columns] if isinstance(columns, str) else list(columns))} if columns else {}),
+            "X": dataset.x(selector, concat_source=False, **measured), "y": dataset.y({**selector, "y": "raw" if as_written or dataset.is_classification else "numeric"}, **measured),
+            **({"sample_ids": [own[sample] for sample in dataset.index_column("sample", selector) if sample in own]} if named else {}),
+            **{name: dataset.metadata_column(data[column], selector, **measured) for name, column in (("sample_ids", "sample_id_column"), ("groups", "group_column")) if data.get(column) is not None},
+            **({"metadata": dataset.metadata(selector, columns=[columns] if isinstance(columns, str) else list(columns), **measured)} if columns else {}),
             **{name: data[name] for name in ("sample_ids", "groups", "metadata") if data.get(name) is not None},
         }
     _known(data, set(ROWS), place)
