@@ -1,7 +1,7 @@
 //! Project auxiliary data only after the scheduler, filters and target masks
 //! have fixed the fit matrix. Feature handles retain identities, never fold indices.
 use super::*;
-use crate::methods::host::HostRows;
+use crate::methods::host::{HostRows, LABELLED_ROWS};
 use crate::methods::{
     AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, RowOperand,
     SourceColumns,
@@ -799,15 +799,32 @@ impl Layout {
     }
 
     /// The metadata columns that have a cell for each of these rows.
-    pub fn host_metadata<'a>(&'a self, rows: &NumericView) -> BTreeMap<&'a str, Vec<&'a Value>> {
+    pub fn host_metadata<'a>(
+        &'a self,
+        sample_ids: &[SampleId],
+    ) -> BTreeMap<&'a str, Vec<&'a Value>> {
         let of_rows = |column: &'a BTreeMap<String, Value>| {
-            let values = rows.sample_ids.iter().map(|id| self.get(column, id));
+            let values = sample_ids.iter().map(|id| self.get(column, id));
             values.collect::<Result<Vec<_>>>().ok()
         };
+        // The names of IO itself say nothing to an operator.
         let metadata = self.data.metadata.iter();
+        let metadata =
+            metadata.filter(|(name, _)| !nirs4all_io_core::public_dataset::is_reserved(name));
         let metadata =
             metadata.filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)));
         metadata.collect()
+    }
+
+    /// The groups of these rows, when each one has its own.
+    pub fn group_names(&self, sample_ids: &[SampleId]) -> Option<Vec<&str>> {
+        let groups = &self.data.groups;
+        let names = sample_ids
+            .iter()
+            .map(|id| Some(self.get(groups, id).ok()?.as_str()));
+        names
+            .collect::<Option<Vec<_>>>()
+            .filter(|names| !names.is_empty())
     }
 
     /// The rows of a fit or of a split for the host, with what the dataset knows of them.
@@ -839,10 +856,13 @@ impl Layout {
             sample_ids: &rows.sample_ids,
             target_names: &rows.target_names,
             groups,
+            group_names: (method.capabilities.contains(LABELLED_ROWS))
+                .then(|| self.group_names(&rows.sample_ids))
+                .flatten(),
             sample_weight: weights
                 .map(|spec| self.numbers(spec, rows, true))
                 .transpose()?,
-            metadata: self.host_metadata(rows),
+            metadata: self.host_metadata(&rows.sample_ids),
             axis: axis.ok().filter(|(unit, _)| !unit.is_empty()).map(
                 |(unit, values)| match in_unit(&values, unit, "nm") {
                     Some(values) => ("nm".to_owned(), values),

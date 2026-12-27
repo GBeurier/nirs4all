@@ -117,6 +117,7 @@ impl FittedPipeline {
         let rows = MatrixRows {
             sample_ids: rows.sample_ids,
             units: rows.units,
+            groups: rows.groups,
             x: rows.x,
             metadata: Some(&metadata).filter(|metadata| !metadata.is_null()),
             target_names: target_names.map_err(|e| e.to_string())?,

@@ -298,6 +298,8 @@ pub(crate) struct NewRows {
     pub sample_ids: Vec<String>,
     /// The independent unit of each row, when the dataset names them.
     pub units: Option<Vec<String>>,
+    /// The group of each row, when the dataset names them.
+    pub groups: Option<Vec<String>>,
     pub x: NumericMatrix,
     pub metadata: Value,
     pub warnings: Vec<String>,
@@ -662,6 +664,7 @@ pub(crate) fn matrix_rows(
     Ok(NewRows {
         sample_ids,
         units: None,
+        groups: None,
         x,
         metadata,
         warnings: Vec::from_iter(unchecked_bands(source, signed)),
@@ -692,6 +695,7 @@ pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Resul
         start += io::source_width(source)? + usize::from(read.presence);
     }
     let raw = &joined["dataset"];
+    let groups = raw["groups"]["values"].as_array();
     let names = raw["sources"][0]["feature_names"]
         .as_array()
         .into_iter()
@@ -719,6 +723,7 @@ pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Resul
             .map_err(|e: serde_json::Error| e.to_string())?,
         units: Deserialize::deserialize(&raw["independent_unit_ids"])
             .map_err(|e: serde_json::Error| e.to_string())?,
+        groups: groups.and_then(|groups| groups.iter().map(io::metadata_text).collect()),
         x: read_matrix(&raw["sources"][0]["array"]["values"])?,
         metadata: raw["metadata"].clone(),
         warnings: read.warnings,

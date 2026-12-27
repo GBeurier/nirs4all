@@ -152,6 +152,7 @@ impl Model<'_> {
         let rows = NewRows {
             sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
             units: None,
+            groups: None,
             x,
             metadata: match metadata.is_empty() {
                 true => Value::Null,

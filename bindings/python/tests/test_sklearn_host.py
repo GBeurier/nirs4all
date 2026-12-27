@@ -4,6 +4,7 @@
 import copy
 import json
 import os
+import re
 from enum import IntEnum
 from pathlib import Path
 
@@ -211,6 +212,47 @@ def test_a_class_of_n4m_is_written_by_its_name():
     assert write_recipe([kennard], refuse) == [{"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}]
     with pytest.raises(UnsupportedRecipe, match="n4m.roles"):
         write_recipe([type("Local", (), {"__module__": "n4m.somewhere"})], refuse)
+
+
+SHORT_NAMES = {
+    "SNV": "preprocessing.scatter.snv", "SavitzkyGolay": "preprocessing.derivatives.savitzky_golay", "PLS": "models.pls.pls_regression",
+    "PLSRegression": "models.pls.pls_regression", "SimplePLS": "models.pls.pls_fit_simple", "LSNV": "preprocessing.scatter.local_snv",
+    "CorrelationWeightedSNV": "preprocessing.scatter.correlation_weighted_snv", "RNV": "preprocessing.scatter.robust_snv",
+    "AreaNormalization": "preprocessing.scatter.area_normalization", "Detrend": "preprocessing.baselines.detrend", "MSC": "preprocessing.scatter.msc",
+    "EMSC": "preprocessing.scatter.emsc", "SPA": "selection.spa", "RidgePLS": "models.regularized.ridge_pls", "RobustPLS": "models.regularized.robust_pls",
+    "CPPLS": "models.pls.cppls", "SparseSIMPLS": "models.sparse.sparse_simpls", "ECR": "models.specialized.ecr",
+    "ContinuumRegression": "models.regularized.continuum_regression", "MIRPLS": "models.multiblock.mir_pls",
+    "FusedSparsePLS": "models.sparse.fused_sparse_pls", "BaggingPLS": "models.ensembles.bagging_pls", "BoostingPLS": "models.ensembles.boosting_pls",
+    "RandomSubspacePLS": "models.ensembles.random_subspace_pls", "NPLS": "models.specialized.tensor_pls", "MBPLS": "models.multiblock.mb_pls",
+    "KennardStone": "splitters.kennard_stone", "SPXY": "splitters.spxy", "SparsePLSDA": "models.sparse.sparse_pls_da",
+    "AomChainScores": "aom_pop.aom_chain_scores", "LinearRidgeGrid": "aom_pop.linear_ridge_grid",
+    "ComponentwiseBoosting": "models.ensembles.componentwise_boosting", "MBPLSStandardizedSIMPLS": "models.multiblock.mb_pls_standardized_simpls",
+    "KernelRosipalTrejo": "models.pls.kernel_rosipal_trejo", "AxisUnitConversion": "preprocessing.resampling.axis_unit_conversion",
+    "FromKubelkaMunk": "preprocessing.signal_conversion.from_kubelka_munk", "EnplsFs": "selection.enpls_fs",
+    "ReflectanceFromReferences": "preprocessing.signal_conversion.reflectance_from_references", "IntervalSelect": "selection.interval_select",
+    "SpliceCorrection": "preprocessing.signal_conversion.splice_correction", "SwpaPLS": "selection.swpa_pls",
+}
+
+
+@pytest.mark.parametrize("name", SHORT_NAMES)
+def test_a_short_name_of_n4m_stands_for_its_method(name):
+    def outcome(operator):
+        model = SHORT_NAMES[name].startswith("models.") or name == "LinearRidgeGrid"
+        recipe = [{"model": operator}] if model else [operator, {"model": Ridge()}]
+        try:
+            result = run_pipeline(RECORD, recipe if name in ("KennardStone", "SPXY") else [{"split": KFold(3)}, *recipe], host=SklearnHost())
+            return result.outcome["oof_averages"]
+        except (RuntimeError, ValueError) as error:  # Some need another input, such as the reference spectra.
+            return str(error)
+
+    assert outcome(f"n4m.{name}") == outcome(f"n4m:{SHORT_NAMES[name]}")
+
+
+def test_the_groups_of_bands_are_a_parameter_of_the_short_name():
+    model = {"class": "n4m.GroupSparsePLS", "params": {"n_components": 1, "group_assignment": [0, 0, 1]}}
+    written = {"model": {"class": "n4m:models.sparse.group_sparse_pls", "params": {"n_components": 1}}, "fit_inputs": {"feature_groups": [0, 0, 1]}}
+    short, full = (run_pipeline(RECORD, [KFold(3), step], host=SklearnHost()) for step in ({"model": model}, written))
+    np.testing.assert_array_equal(held_out(short), held_out(full))
 
 
 def test_a_tuple_of_two_numbers_is_a_range_and_the_choices_of_a_search_are_values():
@@ -932,6 +974,31 @@ class Named(RegressorMixin, BaseEstimator):
 def test_a_model_receives_the_names_and_the_groups_of_its_rows():
     result = run_pipeline(RECORD, [Named()], host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
+
+
+class Labelled(Named):
+    """A model that reads the groups and the metadata of the rows that it predicts."""
+
+    def predict(self, X, groups=None, metadata=None):
+        assert [{"lot": name.removeprefix("lot ")} for name in groups] == [{"lot": str(row["lot"])} for row in metadata]
+        assert not {"group_id", "origin_id"} & set(metadata[0])
+        return self.model_.predict(X)
+
+
+def test_a_prediction_receives_the_groups_and_the_metadata_of_its_rows():
+    record = json.loads(json.dumps(RECORD))
+    lots = [*(row % 3 for row in range(12)), 12, 13]
+    record["dataset"]["groups"] = {"dtype": "<U8", "shape": [14], "values": [f"lot {lot}" for lot in lots]}
+    record["dataset"]["metadata"] = {"lot": lots}
+    result = run_pipeline(record, [Labelled()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
+    # New rows have their own names.
+    later = json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record)))
+    lots = list(range(20, 34))
+    later["dataset"]["groups"]["values"] = [f"lot {lot}" for lot in lots]
+    later["dataset"]["metadata"] = {"lot": lots}
+    values = result.predict(dataset=later)["outputs"][0]["predictions"][0]["values"]
+    np.testing.assert_allclose(np.ravel(values)[:12], Ridge().fit(X, Y).predict(X).ravel(), rtol=0, atol=1e-9)
 
 
 def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():

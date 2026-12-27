@@ -255,6 +255,7 @@ class SklearnHost:
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
         capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
+        capabilities += ["labelled_rows"] if role in ("regressor", "classifier", "model") and _reads_labels(found) else []
         # A target that it cuts has classes, with the same points in every fold.
         capabilities += ["discretizer"] if "KBinsDiscretizer" in bases else []
         # Their `warm_start` goes on from the weights of the last fit.
@@ -454,18 +455,31 @@ def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
     return groups
 
 
-def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
-    """The names of the samples and, in a fit, the groups, when the call has an argument for them. A `Pipeline` predicts with its last step."""
-    import numpy as np
-
+def _taken(operator: Any, action: str) -> Mapping[str, Any]:
+    """The arguments of a call. A `Pipeline` predicts with its last step."""
     while action.startswith("predict") and isinstance(getattr(operator, "steps", None), list):
         operator = operator.steps[-1][1]
-    takes = inspect.signature(getattr(operator, action)).parameters
+    return inspect.signature(getattr(operator, action)).parameters
+
+
+def _reads_labels(operator: Any) -> bool:
+    """Whether its predictions have an argument for the groups or the metadata of their rows."""
+    return any({"groups", "metadata"} & set(_taken(operator, action)) for action in ("predict", "predict_proba") if hasattr(operator, action))
+
+
+def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
+    """The names of the samples, the groups and the metadata, as one mapping for each row, when the call has an argument for them."""
+    import numpy as np
+
+    takes = _taken(operator, action)
     given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes else {}
+    groups = rows.get("group_names") or rows.get("groups")
     if action == "fit" and _splits_by_group(operator):
         given["groups"] = _groups(operator, rows)
-    elif action == "fit" and "groups" in takes and rows["groups"] is not None:
-        given["groups"] = np.asarray(rows["groups"])
+    elif "groups" in takes and groups is not None:
+        given["groups"] = np.asarray(groups)
+    if "metadata" in takes and (columns := rows.get("metadata")):
+        given["metadata"] = [dict(zip(columns, cells, strict=True)) for cells in zip(*columns.values(), strict=True)]
     return given
 
 

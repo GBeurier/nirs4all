@@ -52,6 +52,8 @@ pub(super) struct HostNode {
     seeded: AtomicBool,
     /// What the columns of its rows are, when they are not one matrix.
     pub(super) read: OnceLock<Layout>,
+    /// Where the groups and the metadata of its rows are, when its predictions read them.
+    pub(super) labels: OnceLock<Layout>,
 }
 
 impl HostNode {
@@ -84,6 +86,7 @@ impl HostNode {
             task,
             seeded: AtomicBool::new(false),
             read: OnceLock::new(),
+            labels: OnceLock::new(),
         })))
     }
 
@@ -297,9 +300,12 @@ impl HostState {
         x: &NumericMatrix,
         sample_ids: &[SampleId],
     ) -> Result<Option<NumericMatrix>> {
+        let labels = self.node.labels.get();
         let rows = HostRows {
             x: Some(x),
             sample_ids,
+            group_names: labels.and_then(|layout| layout.group_names(sample_ids)),
+            metadata: labels.map_or_else(BTreeMap::new, |layout| layout.host_metadata(sample_ids)),
             ..HostRows::default()
         };
         let answer = self.node.call(action, Some(self.handle), rows, None)?;
@@ -419,7 +425,7 @@ impl Fitted {
             x: Some(x),
             y,
             sample_ids,
-            metadata: layout.host_metadata(rows),
+            metadata: layout.host_metadata(sample_ids),
             ..HostRows::default()
         };
         let answer = state

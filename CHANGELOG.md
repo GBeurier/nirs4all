@@ -2,6 +2,23 @@
 
 ## [0.11.0] - Unreleased
 
+- **`predict` accepts one matrix with the columns of all the sources of a model side by side**, in the order of its
+  sources. Core cuts it when the matrix has no source name and has exactly the columns of the training.
+- **Every variant has the training and test rows of its folds**, with their scores, as `train_score` and `test_score`. Only
+  the chosen one had them. They are information: no selection reads them.
+- The final model shows the values of its own fit in `params` when `refit_params` changes them.
+- `retrain` takes `random_state`, the seed of the new run. A transfer draws nothing and refuses it.
+- A name of n4m in a recipe, as `n4m.SNV` or `n4m.GroupSparsePLS`, stands for its method in every language: one table of Core
+  has the names. An unknown name is refused with the form `n4m:<method id>`.
+- A trial that its model ends with `optuna.TrialPruned` counts as pruned. It stopped the run.
+- **`storage`, `study_name` and `resume` of `finetune_params`** keep the trials of the search of each fold and of the final
+  model in a folder, for every engine, as those of `tuning` do. Optuna databases are refused.
+- A search with the `study_name` of a study that exists and without `resume` is refused, for `tuning` too. It deleted the
+  trials of the study. `resume` of a study that does not exist starts it, with a notice. In a call with several
+  recipes or datasets, each pair has its own trials.
+- `verbose` of `train_params` and `finetune_params` reaches a network again. The other models have no such option.
+- The predictions of a host operator with the capability `labelled_rows` receive the groups and the metadata of their
+  rows. In Python it is a model whose `predict` has an argument `groups` or `metadata`, one mapping for each row.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the

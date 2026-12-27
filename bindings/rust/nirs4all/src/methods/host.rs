@@ -28,6 +28,7 @@ use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 pub const HOST_ESTIMATOR_ARTIFACT_KIND: &str = "host_estimator";
 /// An operator whose training is watched by some of its rows.
 pub(crate) const WATCHED_TRAINING: &str = "watched_training";
+pub(crate) const LABELLED_ROWS: &str = "labelled_rows";
 /// `kind` of a host operator beside the methods of Methods.
 pub(crate) const HOST_METHOD_KIND: &str = "host";
 /// Seed of the run, that Core writes for a host splitter.
@@ -120,7 +121,8 @@ pub struct HostCall<'a> {
 
 /// Rows of one call, borrowed from the store of Core. The JSON fields hold the shapes of
 /// `x` and `y`; their values are blocks. All but `x` and `sample_ids` is for `Fit`,
-/// `Split` and `Mask`, and only when the dataset has it.
+/// `Split` and `Mask`, and only when the dataset has it. A prediction has the names of the
+/// groups and the metadata too, for an operator with `labelled_rows`.
 #[derive(Default, Serialize)]
 pub struct HostRows<'a> {
     #[serde(serialize_with = "shape")]
@@ -130,6 +132,9 @@ pub struct HostRows<'a> {
     pub sample_ids: &'a [SampleId],
     pub target_names: &'a [String],
     pub groups: Option<Vec<i64>>,
+    /// The groups under the names of the dataset, for an operator with `labelled_rows`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_names: Option<Vec<&'a str>>,
     pub sample_weight: Option<Vec<f64>>,
     pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
     /// Unit and position of each column. Wavelengths and wavenumbers are in nm.
@@ -239,6 +244,7 @@ pub struct HostOperator {
     /// `validation_split` and `patience`, and the default of the parameter `validation_split`
     /// is the part of a fit without them. `reads_sources`: the operator takes each source
     /// apart, in the form that it has. `stateless`: a fit learns nothing from the rows.
+    /// `labelled_rows`: the predictions read the groups or the metadata of their rows.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required`, `optional` or `none`, for `x`, `y`, `sample_weight`, `groups` and
@@ -388,6 +394,19 @@ impl HostSession {
             );
         }
         Ok(operators.into())
+    }
+
+    /// Whether a prediction of this graph reads the groups or the metadata of its rows.
+    pub(crate) fn reads_labels(&self, graph: &GraphSpec) -> Result<bool, String> {
+        let ids = graph.nodes.iter();
+        let ids = ids.filter_map(|node| node.params.get(dag_ml_core::ESTIMATOR_METHOD_PARAM));
+        for id in ids.filter_map(Value::as_str) {
+            let method = host_method(self, id)?;
+            if method.is_some_and(|method| method.capabilities.contains(LABELLED_ROWS)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Why no host runs this reference.
