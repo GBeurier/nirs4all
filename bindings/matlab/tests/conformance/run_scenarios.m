@@ -180,9 +180,10 @@ if strcmp(plan.route, 'conformal-rows')
     source = json(plan.data); o = jsondecode(recipe); options = named(source.calibration);
     if isfield(source.calibration, 'augmented'), options = [options {'augmented', source.calibration.augmented}]; end
     names = {'coverages', 'coverages'; 'multi_target_policy', 'multiTargetPolicy'; 'small_sample_policy', 'smallSamplePolicy'; ...
-        'unit', 'unit'; 'group_by', 'groupBy'; 'classes', 'classes'; 'training_unit_ids', 'trainingUnitIds'};
+        'unit', 'unit'; 'group_by', 'groupBy'; 'classes', 'classes'};
     for i = 1:size(names, 1), if isfield(o, names{i, 1}) && ~isempty(o.(names{i, 1})), options = [options {names{i, 2}, o.(names{i, 1})}]; end, end %#ok<AGROW>
     if isfield(o, 'training_ids'), options = [options {'trainingIds', cells(o.training_ids)}]; end
+    if isfield(o, 'training_unit_ids'), options = [options {'trainingUnitIds', cells(o.training_unit_ids)}]; end
     calibration = nirs4all.calibratePredictions(truth(source.calibration), source.calibration.predictions, source.calibration.sample_ids, options{:});
     options = named(source.query); if isfield(source.query, 'truth'), options = [options {'yTrue', truth(source.query)}]; end
     fit = owner(calibration); replay = owner(nirs4all.applyCalibration(calibration, source.query.predictions, source.query.sample_ids, options{:}));

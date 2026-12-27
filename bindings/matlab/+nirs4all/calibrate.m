@@ -7,7 +7,7 @@ function calibration = calibrate(model, data, varargin)
 %   calibration, when MODEL is a file.
 %   nirs4all.predictCalibrated and nirs4all.applyCalibration use the result.
 o = nirs4all.internal.options(struct('coverages', 0.9, 'unit', '', 'groupBy', {{}}, 'multiTargetPolicy', 'marginal', 'smallSamplePolicy', ...
-    'error', 'trainingUnitIds', {{}}, 'partition', '', 'archive', ''), varargin);
+    'error', 'trainingUnitIds', [], 'partition', '', 'archive', ''), varargin);
 text = nirs4all.internal.calibrationOptions('coverages', o.coverages, 'unit', o.unit, 'groupBy', o.groupBy, 'multiTargetPolicy', ...
     o.multiTargetPolicy, 'smallSamplePolicy', o.smallSamplePolicy, 'trainingUnitIds', o.trainingUnitIds);
 if isempty(o.archive), model = nirs4all.internal.asModel(model); end
