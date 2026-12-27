@@ -691,7 +691,9 @@ fn check_fields(record: &Value, known: &[&str]) -> Result<(), String> {
             &RECIPE_OPTIONS,
         ];
         lists.iter().any(|list| list.contains(&name))
-            || name == "aggregate" && fields[name]["column"] == record["repetition"]
+            || name == "aggregate"
+                && record["repetition"].is_string()
+                && fields[name]["column"] == record["repetition"]
     };
     match fields
         .iter()

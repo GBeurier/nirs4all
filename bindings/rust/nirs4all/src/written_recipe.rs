@@ -3,7 +3,7 @@
 //! A user writes a list of steps, or an object with this list under `pipeline` or `steps`. The
 //! object can also have `name`, `description`, `random_state`, `refit`, `selection`, `tuning` and
 //! `generation`. A run can give some of them beside the recipe, in the place of those of the
-//! recipe. The record has the steps under `dsl`.
+//! recipe, and `tuning` option by option. The record has the steps under `dsl`.
 use serde_json::{json, Map, Value};
 
 /// What a request can give beside its recipe.
@@ -47,20 +47,24 @@ pub(crate) fn place(written: WrittenRecipe, fields: &mut Map<String, Value>) -> 
     }
 }
 
-/// Whether an option says something: `refit: true` is what a run does without it.
-fn is_given(name: &str, value: &Value) -> bool {
-    !(value.is_null() || value == "" || name == "refit" && *value == true)
+fn says_something(value: &Value) -> bool {
+    !(value.is_null() || value == "")
+}
+
+/// `refit: true` is what a run does without the option.
+fn is_default(name: &str, value: &Value) -> bool {
+    name == "refit" && *value == true
 }
 
 /// Read `recipe` with the [`RECIPE_OPTIONS`] of `request`.
 pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, String> {
     let given = RECIPE_OPTIONS.iter().filter_map(|name| {
-        let value = request.get(name).filter(|value| is_given(name, value))?;
+        let value = request.get(name).filter(|value| says_something(value))?;
         Some((*name, value.clone()))
     });
     let given = given.collect::<Vec<_>>();
     if is_native(recipe) {
-        if let Some((name, _)) = given.first() {
+        if let Some((name, _)) = given.iter().find(|(name, value)| !is_default(name, value)) {
             return Err(format!(
                 "`{name}` is for a recipe that is a list of steps: this one has `candidates` or `bases`"
             ));
@@ -85,6 +89,12 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
             name => (&mut record, name),
         };
         let place = place.as_object_mut().ok_or(NO_STEPS)?;
+        if let (Some(Value::Object(before)), "tuning", Value::Object(over)) =
+            (place.get_mut(key), key, &value)
+        {
+            before.extend(over.clone());
+            continue;
+        }
         match place.get(key).filter(|before| !before.is_null()) {
             Some(before) if of_the_recipe && *before != value => {
                 return Err(format!(
@@ -96,7 +106,7 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
     }
     let study = take_study(&mut record["tuning"])?;
     let fields = record.as_object_mut().ok_or(NO_STEPS)?;
-    fields.retain(|name, value| name == "dsl" || !value.is_null());
+    fields.retain(|name, value| name == "dsl" || !(value.is_null() || is_default(name, value)));
     Ok(WrittenRecipe { record, study })
 }
 
@@ -167,7 +177,7 @@ fn record_of(recipe: &Value, given: &mut Vec<(&str, Value)>) -> Result<Value, St
         }
     }
     for name in ["name", "random_state"] {
-        if let Some(value) = root.remove(name).filter(|value| is_given(name, value)) {
+        if let Some(value) = root.remove(name).filter(says_something) {
             given.push((name, value));
         }
     }

@@ -336,7 +336,7 @@ def run_pipelines(
     ``sample_indices`` of the results, when the record leaves rows of the user out. The answer has the runs of the first dataset first.
     A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
     ``options`` holds what a recipe can also have at its root: ``name``, ``random_state``, ``refit``, ``selection`` and
-    ``tuning``. An option that a recipe has with another value is refused.
+    ``tuning``, in the place of those of the recipe.
     ``source_id``, ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
     ``results_path`` names a folder that gets one experiment for each run, with its scores, its

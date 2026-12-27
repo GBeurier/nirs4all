@@ -187,6 +187,47 @@ fn the_model_keeps_its_number_of_scans() {
     assert!(error.contains("must be the first step"), "{error}");
 }
 
+/// The second half of the rows joins the three scans of each leaf by their median. The target value
+/// of `unknown` scans is missing.
+fn check_scores_by_leaf(rows: &[Value], unknown: usize) {
+    let numbers = |cells: &Value| serde_json::from_value::<Vec<f64>>(cells.clone()).unwrap();
+    let (own, joined) = rows.split_at(rows.len() / 2);
+    let mut without = BTreeSet::new();
+    for (row, by_sample) in own.iter().zip(joined) {
+        let fold = format!("{}_agg", row["fold_id"].as_str().unwrap());
+        assert_eq!(by_sample["fold_id"], json!(fold));
+        let (y, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
+        let mut leaves = BTreeMap::<&str, Vec<f64>>::new();
+        // The scans of a leaf have one target value, where it is known.
+        let mut known = BTreeMap::new();
+        for (i, id) in row["sample_ids"].as_array().unwrap().iter().enumerate() {
+            let leaf = id.as_str().unwrap().split('#').next().unwrap();
+            leaves.entry(leaf).or_default().push(predicted[i]);
+            match row["y_true_mask"][i] == false {
+                true => drop(without.insert(id.to_string())),
+                false => drop(known.insert(leaf, y[i])),
+            }
+        }
+        let mut squares = 0.0;
+        let ids = by_sample["sample_ids"].as_array().unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            let id = id.as_str().unwrap();
+            let scans = leaves.get_mut(id).unwrap();
+            scans.sort_by(f64::total_cmp);
+            assert_eq!(scans.len(), 3);
+            let median = scans[1];
+            assert!((numbers(&by_sample["y_pred"])[i] - median).abs() < 1e-12);
+            squares += (median - known[id]).powi(2);
+        }
+        assert_eq!(ids.len(), leaves.len());
+        let rmse = (squares / leaves.len() as f64).sqrt();
+        let partition = by_sample["partition"].as_str().unwrap();
+        let score = by_sample["scores"][partition]["rmse"].as_f64().unwrap();
+        assert!((score - rmse).abs() < 1e-12, "{score} {rmse}");
+    }
+    assert_eq!(without.len(), unknown);
+}
+
 /// The scans stay rows, and `aggregate` gives the scores of the samples beside theirs.
 #[test]
 fn the_scores_by_sample_stand_beside_those_by_row() {
@@ -212,35 +253,13 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     let rows = results["predictions"].as_array().unwrap();
     let own = plain["results"]["predictions"].as_array().unwrap();
     assert_eq!(&rows[..own.len()], &own[..]);
-    assert_eq!(rows.len(), 2 * own.len());
-    let numbers = |cells: &Value| serde_json::from_value::<Vec<f64>>(cells.clone()).unwrap();
-    for (row, by_sample) in own.iter().zip(&rows[own.len()..]) {
-        let fold = format!("{}_agg", row["fold_id"].as_str().unwrap());
-        assert_eq!(by_sample["fold_id"], json!(fold));
-        let (y, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
-        let mut leaves = BTreeMap::<&str, Vec<(f64, f64)>>::new();
-        for (i, id) in row["sample_ids"].as_array().unwrap().iter().enumerate() {
-            let leaf = id.as_str().unwrap().split('#').next().unwrap();
-            leaves.entry(leaf).or_default().push((predicted[i], y[i]));
-        }
-        let mut squares = 0.0;
-        for (i, id) in by_sample["sample_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-        {
-            let scans = leaves.get_mut(id.as_str().unwrap()).unwrap();
-            assert_eq!(scans.len(), 3);
-            scans.sort_by(|a, b| a.0.total_cmp(&b.0));
-            assert_eq!(numbers(&by_sample["y_pred"])[i], scans[1].0);
-            squares += (scans[1].0 - scans[1].1).powi(2);
-        }
-        let rmse = (squares / leaves.len() as f64).sqrt();
-        let partition = by_sample["partition"].as_str().unwrap();
-        let score = by_sample["scores"][partition]["rmse"].as_f64().unwrap();
-        assert!((score - rmse).abs() < 1e-12, "{score} {rmse}");
-    }
+    check_scores_by_leaf(rows, 0);
+    // One scan has no target value: the score of its leaf reads the two others.
+    let mut partial = data.clone();
+    partial["dataset"]["y"]["values"][0] = Value::Null;
+    partial["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": [36], "values": (0..36).map(|row| row != 0).collect::<Vec<_>>()});
+    let partial = run(json!({"column": "leaf", "method": "median"}), &partial).unwrap();
+    check_scores_by_leaf(partial["results"]["predictions"].as_array().unwrap(), 1);
     // The scans of a leaf on both sides of a split make its score too good.
     let told = |data: &Value| {
         let record = run(json!({"column": "leaf"}), data).unwrap();

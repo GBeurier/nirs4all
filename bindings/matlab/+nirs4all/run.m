@@ -10,7 +10,8 @@ function result = run(pipeline, dataset, varargin)
 %   Options:
 %     name           a name for the recipe in the results
 %     randomState    the seed. By default the one of the recipe, or one that Core sets: see result.run
-%     refit          true, false for no final model, or struct('top_k', 3) for the three best variants
+%     refit          true, false for no final model, or struct('top_k', 3) for the three best variants. By default
+%                    what the recipe says, or true
 %     selection      the score that chooses the variant, as struct('metric', 'r2')
 %     tuning         a search of the parameters of named steps, with space, metric, n_trials and its other
 %                    options. storage, a folder, keeps the trials, and resume = true goes on with them.
@@ -38,7 +39,7 @@ function result = run(pipeline, dataset, varargin)
 %         struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 3))};
 %     result = nirs4all.run(recipe, struct('X', X, 'y', y));
 %     found = nirs4all.predict(result, X(1:3, :)); found.y_pred
-o = nirs4all.internal.options(struct('name', '', 'randomState', [], 'refit', true, 'selection', [], 'tuning', [], 'nJobs', [], ...
+o = nirs4all.internal.options(struct('name', '', 'randomState', [], 'refit', 'of the recipe', 'selection', [], 'tuning', [], 'nJobs', [], ...
     'checkpoint', '', 'saveArtifacts', true, 'workspacePath', '', 'saveCharts', true, 'resultsPath', '', ...
     'testData', [], 'sourceId', '', 'predictionNames', {{}}, 'progress', []), varargin);
 follow = struct(); if ~isempty(o.progress), follow.task = o.progress; end
@@ -54,8 +55,9 @@ if ~isempty(o.tuning)
 end
 recipes = {pipeline}; if isempty(o.tuning) && areRecipes(pipeline), recipes = pipeline; end
 datasets = {dataset}; if iscell(dataset), datasets = dataset; end
-texts = cellfun(@nirs4all.internal.recipeText, recipes(:).', 'UniformOutput', false); if isempty(o.refit), o.refit = false; end
-beside = {'name', jsonencode(char(o.name)), 'random_state', nirs4all.internal.optional(o.randomState), 'refit', nirs4all.internal.toJSON(o.refit), ...
+texts = cellfun(@nirs4all.internal.recipeText, recipes(:).', 'UniformOutput', false); refit = '';
+if isempty(o.refit), refit = 'false'; elseif ~isequal(o.refit, 'of the recipe'), refit = nirs4all.internal.toJSON(o.refit); end
+beside = {'name', jsonencode(char(o.name)), 'random_state', nirs4all.internal.optional(o.randomState), 'refit', refit, ...
     'selection', nirs4all.internal.optional(o.selection), 'tuning', nirs4all.internal.optional(o.tuning)};
 workspace = '';
 if o.saveArtifacts, workspace = o.workspacePath; if isempty(workspace), workspace = nirs4all.getActiveWorkspace(); end, end
