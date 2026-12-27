@@ -1,0 +1,22 @@
+{
+ "name": "catalog",
+ "task_type": "regression",
+ "train_x": "train.npz",
+ "train_x_params": {
+  "key": "X"
+ },
+ "train_y": "train.npz",
+ "train_y_params": {
+  "key": "y"
+ },
+ "train_group": "train_ids.csv",
+ "test_x": "test.mat",
+ "test_x_params": {
+  "variable": "X"
+ },
+ "test_y": "test.mat",
+ "test_y_params": {
+  "variable": "y"
+ },
+ "test_group": "test_ids.csv"
+}

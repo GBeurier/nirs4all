@@ -647,6 +647,22 @@ fn check_scores(outcome: &Value, data: &Value, labels: &Labels, spec: &Value, ch
     }
 }
 
+/// The record that the host read from files has the rows of `data`, bit for bit.
+fn check_dataset(read: &Value, data: &Value, checks: &mut Checks) {
+    let (read, data) = (&read["dataset"], &data["dataset"]);
+    for (name, field) in [("sample_ids", &["sample_ids"][..]), ("partitions", &["partitions", "values"])] {
+        let of = |record: &Value| strings(field.iter().fold(record, |value, key| &value[key]));
+        push(checks, &format!("dataset.{name}"), !of(read).is_empty() && of(read) == of(data), format!("{:?}", of(read)));
+    }
+    let bits = |array: &Value| -> Vec<Option<u64>> { flat(&array["values"]).into_iter().map(|v| v.map(f64::to_bits)).collect() };
+    let same = |a: &Value, b: &Value| a["shape"] == b["shape"] && !bits(a).contains(&None) && bits(a) == bits(b);
+    push(checks, "dataset.targets", same(&read["y"], &data["y"]), short(&read["y"]["values"]));
+    let sources = |record: &Value| record["sources"].as_array().cloned().unwrap_or_default();
+    let (found, want) = (sources(read), sources(data));
+    let ok = found.len() == want.len() && found.iter().zip(&want).all(|(a, b)| same(&a["array"], &b["array"]));
+    push(checks, "dataset.sources", ok, format!("{} sources", found.len()));
+}
+
 /// Class values of the observed training labels, in increasing order.
 fn vocabulary(labels: &Labels, part: &Partition) -> Vec<f64> {
     let mut classes: Vec<f64> = part.train.iter().filter_map(|id| *labels.get(id)?.first()?).collect();
@@ -1402,6 +1418,9 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             let anchor = native_anchor(anchor, &input(&scenario["query"]));
             let outcome = training_outcome(&observation["fit"]);
             check_outcome(outcome, &anchor, &data, &labels(&data, None), expect, checks);
+            if expect.get("dataset").is_some() {
+                check_dataset(&observation["dataset"], &data, checks);
+            }
             if expect.get("replay").is_some() {
                 check_replay(&observation["replay"], &anchor, &vocabulary(&labels(&data, None), &partition(&data)), &expect["replay"], checks);
                 check_names(outcome, &observation["replay"], &data, None, checks);
@@ -1546,6 +1565,8 @@ fn plan(scenario_path: &Path) -> Value {
         "operations": scenario["operations"],
         "recipe": scenario["recipe"],
         "data": absolute("data"),
+        // A dataset configuration whose files the host reads in place of `data`.
+        "dataset_files": absolute("dataset_files"),
         "query": absolute("query"),
         // Optional inputs: operands, retraining data and an unchanged recipe file
         // (JSON or YAML) passed by path.

@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use nirs4all::dataset_read::read_dataset;
 use nirs4all::io::core::public_dataset::dense_dataset_package;
 use nirs4all::methods::configure_methods_runtime_for_source;
 use nirs4all::methods::host::with_hosts;
@@ -122,6 +123,16 @@ impl Scenario<'_> {
         path.map_or(Ok(Value::Null), |path| read(Path::new(path)))
     }
 
+    /// The dataset record, read from the files of the scenario when it has some.
+    fn dataset(&self) -> Result<Value> {
+        let files = &self.plan["dataset_files"];
+        if files.is_null() {
+            return self.input("data");
+        }
+        let (mut item, _) = read_dataset(json!({"input": files}))?;
+        Ok(item["dataset"].take())
+    }
+
     fn file(&self, suffix: &str) -> PathBuf {
         self.work.join(format!("{HOST}.{suffix}"))
     }
@@ -157,7 +168,7 @@ impl Scenario<'_> {
     }
 
     fn native(&self, recipe: &str) -> Result<Observed> {
-        let mut request = json!({"dataset": self.input("data")?, (recipe): self.plan["recipe"]});
+        let mut request = json!({"dataset": self.dataset()?, (recipe): self.plan["recipe"]});
         if !self.plan["operands"].is_null() {
             request["operands"] = self.input("operands")?;
         }
@@ -586,9 +597,12 @@ fn main() -> Result<()> {
             Ok(observed) => ("ok", String::new(), observed),
             Err(refusal) => ("refused", refusal.to_string(), Observed::default()),
         };
-        let observation = json!({"schema": "nirs4all.test-observation.v0", "scenario": plan["id"],
+        let mut observation = json!({"schema": "nirs4all.test-observation.v0", "scenario": plan["id"],
             "host": HOST, "versions": {"nirs4all": env!("CARGO_PKG_VERSION")}, "status": status,
             "message": message, "fit": fit, "replay": replay, "retrain": retrain});
+        if status == "ok" && !plan["dataset_files"].is_null() {
+            observation["dataset"] = scenario.dataset()?;
+        }
         std::fs::write(scenario.file("observation.json"), observation.to_string())?;
     }
     Ok(())

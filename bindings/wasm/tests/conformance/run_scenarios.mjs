@@ -9,6 +9,7 @@
 // Start it with run.sh. NODE_CLIENT is the folder whose node_modules holds
 // nirs4all, @nirs4all/methods and dag-ml-wasm. The Core CLI and the Methods
 // library come from their usual environment variables.
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -205,6 +206,13 @@ async function savedOperation(name, plan, work) {
   };
 }
 
+/** The record that the command `dataset-read` makes of the files of a scenario. */
+function recordOfFiles(plan, work) {
+  const request = join(work, `${host}.request.json`);
+  writeFileSync(request, JSON.stringify({ input: plan.dataset_files }));
+  return JSON.parse(execFileSync(process.env.NIRS4ALL_CORE_CLI, ['dataset-read', '--input', request], { encoding: 'utf8' })).dataset;
+}
+
 async function observe(plan, recipe, work) {
   if (plan.route === 'archive') return savedFile(plan, work);
   if (plan.route === 'fold-cv') return foldCv(plan);
@@ -277,11 +285,13 @@ async function observe(plan, recipe, work) {
   if (plan.folds) options.folds = JSON.parse(read(plan.folds)).folds;
   const shared = plan.operations.includes('workspace');
   if (host === 'browser') {
+    if (plan.dataset_files) throw new Error('a web page has no files');
     if (shared) throw new Error('a web page has no workspace folder');
     return browserPipeline(plan, request, options, query);
   }
   if (shared) options.workspace = join(work, `${host}.workspace`);
-  let model = await core.runPipeline(JSON.parse(read(plan.data)), request, options);
+  const dataset = plan.dataset_files ? recordOfFiles(plan, work) : undefined;
+  let model = await core.runPipeline(dataset ?? JSON.parse(read(plan.data)), request, options);
   const fit = model.toNativeJSON();
   if (shared) {
     await core.nativeWorkspace(options.workspace, { name: 'save_recipe', recipe_id: 'shared', pipeline: recipe }, { readOnly: false });
@@ -304,7 +314,7 @@ async function observe(plan, recipe, work) {
     replay = encode(await (plan.query_record ? model.predict(JSON.parse(read(plan.query_record)))
       : model.predict(query.x, { sampleIds: query.sample_ids, metadata: query.metadata })));
   }
-  return { fit, replay, retrain };
+  return { fit, replay, retrain, dataset: dataset && encode(dataset) };
 }
 
 /** What a workspace holds, whichever language wrote it: its catalog, its run and its recipe. */
@@ -364,6 +374,6 @@ for (const work of readdirSync(output).sort().map(id => join(output, id))) {
   const observation = `{"schema":"nirs4all.test-observation.v0","scenario":${JSON.stringify(plan.id)}`
     + `,"host":${JSON.stringify(host)},"versions":${JSON.stringify({ nirs4all: version, node: process.version })}`
     + `,"status":${JSON.stringify(result.status)},"message":${JSON.stringify(result.message)}`
-    + `,"fit":${result.fit},"replay":${result.replay},"retrain":${result.retrain ?? 'null'}}`;
+    + `,"fit":${result.fit},"replay":${result.replay},"retrain":${result.retrain ?? 'null'}${result.dataset ? `,"dataset":${result.dataset}` : ''}}`;
   writeFileSync(join(work, `${host}.observation.json`), observation);
 }

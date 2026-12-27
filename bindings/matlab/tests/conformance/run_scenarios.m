@@ -226,13 +226,21 @@ replay = nirs4all.nativeJSON(block(reshape(cellstr(predicted.sampleIds), 1, []),
     true(1, numel(predicted.values))));
 end
 
+function text = dataset_text(plan)
+% The dataset, read from the files of the scenario when it has some.
+files = optional(plan, 'dataset_files');
+if isempty(files), text = fileread(plan.data); return; end
+[~, answer] = nirs4all.workflowCli('', 'dataset-read', jsonencode(struct('input', files)), struct());
+text = raw_member(answer, 'dataset');
+end
+
 function [fit, replay, retrain] = observe(plan, plan_text, work, host)
 if strcmp(plan.route, 'archive')
     fit = saved_file(plan, work, host); replay = 'null'; retrain = 'null';
     return
 end
 recipe = raw_member(plan_text, 'recipe');
-data_text = fileread(plan.data);
+data_text = dataset_text(plan);
 replay = 'null'; retrain = 'null';
 options = {};
 if ~isempty(optional(plan, 'operands'))
@@ -377,14 +385,15 @@ for path = sort(glob(fullfile(output, '*', 'plan.json'))).'
     work = fileparts(path{1});
     plan_text = fileread(path{1});
     plan = jsondecode(plan_text);
-    status = 'ok'; message = '';
+    status = 'ok'; message = ''; dataset = '';
     try
         [fit, replay, retrain] = observe(plan, plan_text, work, host);
+        if ~isempty(optional(plan, 'dataset_files')), dataset = [',"dataset":' dataset_text(plan)]; end
     catch err  % A public API refusal is an observation.
         status = 'refused'; message = err.message; fit = 'null'; replay = 'null'; retrain = 'null';
     end
     observation = ['{"schema":"nirs4all.test-observation.v0","scenario":' jsonencode(plan.id) ...
         ',"host":' jsonencode(host) ',"versions":' versions ',"status":' jsonencode(status) ...
-        ',"message":' jsonencode(message) ',"fit":' fit ',"replay":' replay ',"retrain":' retrain '}'];
+        ',"message":' jsonencode(message) ',"fit":' fit ',"replay":' replay ',"retrain":' retrain dataset '}'];
     write_text(fullfile(work, [host '.observation.json']), observation);
 end

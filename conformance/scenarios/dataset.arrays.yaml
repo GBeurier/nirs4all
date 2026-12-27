@@ -1,0 +1,37 @@
+schema: nirs4all.test-scenario.v0
+id: dataset.arrays
+title: "A dataset from the arrays of a NumPy file and of a MATLAB file"
+families: [T01]
+origin:
+  kind: new
+  ref: "native.ridge.candidates, with its dataset in files: a .npz (training rows) and a .mat (test rows), each with X and y"
+route: native
+# The host reads the files of `dataset_files`. `data` has the same rows, for the verifier.
+data: data/native_dense_14x3.json
+dataset_files: data/arrays/dataset.json
+folds: data/arrays/folds.json
+query: data/native_dense_14x3.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: true}}
+  candidates:
+    - {alpha: 0.25}
+    - {alpha: 4.0}
+    - {alpha: 16.0}
+# X of the .npz is stored by columns, y has one dimension there and is a column in the .mat.
+expect:
+  outcome: run
+  anchor: anchors/native.ridge.candidates.json
+  dataset: {}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  fit_scope: {folds: listed}
+  replay: {atol: 1.0e-12}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
+hosts:
+  browser:
+    pending: {refused: "a web page has no files", gap: "The WebAssembly engine of Core takes arrays; the browser package of IO reads the bytes of such files"}

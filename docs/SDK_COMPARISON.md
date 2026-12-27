@@ -13,7 +13,7 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>268</strong> of 268</td><td><strong>262</strong> of 268</td><td><strong>259</strong> of 268</td><td><strong>260</strong> of 268</td><td><strong>259</strong> of 268</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>269</strong> of 269</td><td><strong>263</strong> of 269</td><td><strong>260</strong> of 269</td><td><strong>261</strong> of 269</td><td><strong>260</strong> of 269</td></tr>
 <tr><td>Pending scenario</td><td>0</td><td>6</td><td>9</td><td>8</td><td>9</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>343</strong> of 346</td><td><strong>345</strong> of 346</td><td><strong>346</strong> of 346</td><td><strong>334</strong> of 346</td><td><strong>346</strong> of 346</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>337</td><td>339</td><td>340</td><td>340</td><td>340</td></tr>
@@ -170,6 +170,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Family</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
+<tr><td><a href="#scenarios-dataset">dataset</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-host-languages">host.languages</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-host-residual">host.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
 <tr><td><a href="#scenarios-host-sklearn">host.sklearn</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td></tr>
@@ -217,6 +218,20 @@ The number of scenarios that each host passes. A family is the first part of the
 </tbody>
 </table>
 </div>
+
+<details>
+<summary>dataset: 1 scenario</summary>
+<div id="scenarios-dataset">
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/dataset.arrays.yaml">dataset.arrays</a><br>A dataset from the arrays of a NumPy file and of a MATLAB file</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</details>
 
 <details>
 <summary>host.languages: 1 scenario</summary>
