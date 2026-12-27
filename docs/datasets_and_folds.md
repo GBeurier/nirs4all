@@ -42,7 +42,7 @@ The answer has `dataset`, a record that every command reads, and beside it the m
 `warnings` says what the reading left out. `--record record.json` writes the record in its own file.
 
 A `.npz` or `.mat` file with several arrays needs the name of the one to read: `key` for `.npz`, `variable`
-for `.mat`.
+for `.mat`. An array holds numbers or texts, as the names of classes.
 
 ```json
 {"input": {"train_x": "wheat.npz", "train_x_params": {"key": "X"},
