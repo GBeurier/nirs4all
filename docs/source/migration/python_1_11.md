@@ -357,6 +357,7 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | --- | --- |
 | A relative path in a JSON or YAML file started at the folder where Python runs | It starts at the folder of the JSON or YAML file |
 | The first array of an `.npz` or `.mat` file that holds several | Name it with `key` or `variable` |
+| Text in a `.npy` or `.npz` file, as the names of classes | Write it in a CSV file, or give the array itself |
 | `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
 | `folds` in a configuration was refused | The run uses these folds |
 | Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `wavelengths_nm()` and the steps that need wavelengths ask for `header_unit` |
