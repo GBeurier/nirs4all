@@ -238,6 +238,9 @@ def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
     if route == "dataset":
         return read_file(plan)
+    if route == "columns":
+        fit = nirs4all_core.pipeline_columns(plan["recipe"]["columns"], plan["recipe"]["pipeline"])
+        return {"status": "ok", "message": "", "fit": fit, "replay": None}
     if route == "archive":
         return saved_file(plan, work)
     if route == "fold-cv":

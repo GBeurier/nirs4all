@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `row["weights"]` gives the weight of each fold in the average `w_avg`.
 - `describe_variants(recipe)` of `nirs4all_core.generator`, and `nirs4all recipe-variants`, say what each variant
   of a recipe changes from the first one, without a run.
+- `nirs4all_core.pipeline_columns(20, recipe, host=nirs4all_core.SklearnHost())` gives the number of columns after each
+  step, without a run. `run` refuses a recipe before the first fit when each of its variants asks for more components
+  than it has columns.
 ### Recipes and messages
 
 - `finetune_params` on a `MetaModel` searches the parameters of its model in each fold.
