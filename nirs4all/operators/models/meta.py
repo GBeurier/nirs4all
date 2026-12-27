@@ -107,24 +107,22 @@ class MetaModel(BaseEstimator):
         closes = before[-1] if before and isinstance(before[-1], Mapping) else {}
         if "branch" in closes and config.branch_scope == BranchScope.CURRENT_ONLY:
             raise ValueError("this MetaModel follows a branch and reads only its own branch; write it at the end of each branch, or give branch_scope=BranchScope.ALL_BRANCHES")
-        merged = "prediction" in str(closes.get("merge", ""))
-        entry = self._source_entry(before, config)
-        if merged and entry != {"select": "all"} and closes["merge"] not in ("predictions", {"predictions": "all"}):
-            raise ValueError("this merge already chooses the models; leave source_models, selector and use_proba out of the MetaModel")
-        if not (merged and entry == {"select": "all"}):
-            before = before[:-1] if merged else before
-            before = [*before, {"merge": "predictions" if entry == {"select": "all"} else {"predictions": [entry]}}]
+        closes, before = (dict(closes), before[:-1]) if "prediction" in str(closes.get("merge", "")) else ({"merge": "predictions"}, before)
+        entry = self._source_entry(config)
+        if closes["merge"] in ("predictions", {"predictions": "all"}):
+            closes["merge"] = {"predictions": [entry]}
+        elif entry != {"select": {"previous": {}}}:
+            raise ValueError("this merge already chooses the models; leave source_models, selector, use_proba and allow_meta_sources out of the MetaModel")
         if config.test_aggregation is not None:
-            merge = before[-1]["merge"]
-            read = dict(merge) if isinstance(merge, Mapping) else {"predictions": "all"}
-            before = [*before[:-1], {**before[-1], "merge": {**read, "test_aggregation": config.test_aggregation.value}}]
+            read = closes["merge"] if isinstance(closes["merge"], Mapping) else {"predictions": "all"}
+            closes["merge"] = {**read, "test_aggregation": config.test_aggregation.value}
         model = Ridge() if self.model is None else self.model
-        return [*before, {"name": self.name or f"MetaModel_{type(model).__name__}", **step, "model": model}]
+        return [*before, closes, {"name": self.name or f"MetaModel_{type(model).__name__}", **step, "model": model}]
 
-    def _source_entry(self, before: list[Any], config: StackingConfig) -> dict[str, Any]:
-        """The models that the merge reads."""
-        named, stacked = _named_models(before)
+    def _source_entry(self, config: StackingConfig) -> dict[str, Any]:
+        """The models that the merge reads. DAG-ML finds the names and the classes in each pipeline."""
         selector, sources = self.selector, self.source_models
+        stacks = {} if config.allow_meta_sources else {"stacks": False}
         entry: dict[str, Any] = {}
         if isinstance(selector, TopKByMetricSelector):
             order = {} if selector.ascending is None else {"ascending": selector.ascending}
@@ -134,37 +132,11 @@ class MetaModel(BaseEstimator):
         elif isinstance(selector, DiversitySelector):
             entry["select"] = {"per_class": {"top_k": selector.max_per_class}}
         elif isinstance(selector, ExplicitModelSelector):
-            entry["select"] = [name for name in selector.model_names if selector.strict or name in named]
+            entry["select"] = selector.model_names if selector.strict else {"names": selector.model_names, "strict": False}
         elif isinstance(selector, AllPreviousModelsSelector):
-            entry["select"] = [name for name, model in named.items() if type(model).__name__ not in selector.exclude_classnames]
+            entry["select"] = {"previous": {"exclude_classes": sorted(selector.exclude_classnames), **stacks}}
         elif selector is not None:
             raise ValueError(f"{type(selector).__name__} has no recipe text; name the models in source_models")
-        elif sources != "all":
-            entry["select"] = list(sources)
-        elif stacked:
-            # A plain merge reads only the models after the last stack.
-            entry["select"] = [name for name in named if config.allow_meta_sources or name not in stacked]
         else:
-            entry["select"] = "all"
+            entry["select"] = {"previous": stacks} if sources == "all" else list(sources)
         return entry | ({"proba": True} if self.use_proba else {})
-
-
-def _named_models(steps: list[Any]) -> tuple[dict[str, Any], set[str]]:
-    """The models of these steps by name, and the names of those that learn from a merge."""
-    named: dict[str, Any] = {}
-    stacked: set[str] = set()
-    after_merge = False
-    for step in steps:
-        fields = step if isinstance(step, Mapping) else {"model": step}
-        branches = fields.get("branch", [])
-        for branch in branches.values() if isinstance(branches, Mapping) else branches:
-            inner, inner_stacked = _named_models(branch if isinstance(branch, list) else [branch])
-            named |= inner
-            stacked |= inner_stacked
-        model = fields.get("model")
-        if hasattr(model, "predict"):
-            name = str(fields.get("name") or type(model).__name__)
-            named[name] = model
-            stacked |= {name} if after_merge else set()
-        after_merge = "prediction" in str(fields.get("merge", ""))
-    return named, stacked
