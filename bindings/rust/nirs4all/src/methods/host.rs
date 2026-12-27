@@ -276,19 +276,20 @@ pub struct HostColumns {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum HostColumnsForm {
+    /// Every fit that works gives this number, whatever its rows and its columns are. A recipe
+    /// that needs more is refused before its first fit.
     Exact,
+    /// Some rows or some columns give fewer.
     AtMost,
 }
 
 impl HostColumns {
-    /// The answer for these columns and training rows. An operator that is asked for more than
-    /// it receives, as more components, often gives fewer: the number is then the largest one.
-    pub(crate) fn of(self, columns: usize, rows: Option<usize>) -> ColumnCount {
+    /// The answer for these columns, as the host declares it.
+    pub(crate) fn of(self, columns: usize) -> ColumnCount {
         let given = self.columns.unwrap_or(columns);
-        let received = given <= columns && rows.is_none_or(|rows| given <= rows);
-        match self.form == HostColumnsForm::Exact && (self.columns.is_none() || received) {
-            true => ColumnCount::Exact(given),
-            false => ColumnCount::AtMost(given),
+        match self.form {
+            HostColumnsForm::Exact => ColumnCount::Exact(given),
+            HostColumnsForm::AtMost => ColumnCount::AtMost(given),
         }
     }
 }

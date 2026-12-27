@@ -7,8 +7,8 @@ use crate::methods_contracts::N4mManifest;
 use crate::runs::RunError;
 use dag_ml_core::{
     node_columns, refused_everywhere, step_columns, ColumnAnswer, ColumnCount, ColumnFacts,
-    DslChartPlace, GraphSpec, NodeColumns, NodeId, NodeKind, NodeSpec, TrainingTask,
-    DSL_SURVIVORS_METADATA_KEY, ESTIMATOR_METHOD_PARAM,
+    DslNodeSteps, GraphSpec, NodeColumns, NodeId, NodeKind, NodeSpec, TrainingTask,
+    ESTIMATOR_METHOD_PARAM,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,13 +42,7 @@ impl ColumnRules {
         self.hosts.extend(declared);
     }
 
-    fn answer(
-        &self,
-        node: &NodeSpec,
-        columns: usize,
-        manifest: &N4mManifest,
-        rows: Option<usize>,
-    ) -> ColumnAnswer {
+    fn answer(&self, node: &NodeSpec, columns: usize, manifest: &N4mManifest) -> ColumnAnswer {
         let operator = node.params.get(ESTIMATOR_METHOD_PARAM);
         let Some(operator) = operator.and_then(Value::as_str) else {
             return Ok(ColumnCount::Unknown);
@@ -63,13 +57,8 @@ impl ColumnRules {
             return Ok(ColumnCount::Unknown);
         };
         if method.kind.as_deref() == Some(HOST_METHOD_KIND) {
-            // The rows of one group of a branch are not counted here.
-            let rows = match node.metadata.contains_key("dsl_branch_view_plan") {
-                true => Some(0),
-                false => rows,
-            };
             let declared = self.hosts.get(&key(operator, &node.params));
-            return Ok(declared.map_or(ColumnCount::Unknown, |one| one.of(columns, rows)));
+            return Ok(declared.map_or(ColumnCount::Unknown, |one| one.of(columns)));
         }
         method.output_columns(&operator_params(&node.params), columns)
     }
@@ -82,21 +71,18 @@ pub(super) struct RecipeColumns<'a> {
 }
 
 impl<'a> RecipeColumns<'a> {
-    /// `rows` is the number of training rows, when there is a dataset.
     pub(super) fn of(
         graph: &'a GraphSpec,
         rules: &ColumnRules,
         manifest: &N4mManifest,
         facts: &ColumnFacts,
-        rows: Option<usize>,
     ) -> Result<Self, String> {
         // The variants of a choice repeat their steps.
         let mut known = BTreeMap::<(String, usize), ColumnAnswer>::new();
         let mut rule = |node: &NodeSpec, columns: usize| {
-            let view = node.metadata.contains_key("dsl_branch_view_plan");
-            let step = json!([node.kind, node.params, view]).to_string();
+            let step = json!([node.kind, node.params]).to_string();
             let answer = known.entry((step, columns));
-            let ask = || rules.answer(node, columns, manifest, rows);
+            let ask = || rules.answer(node, columns, manifest);
             answer.or_insert_with(ask).clone()
         };
         let nodes = node_columns(graph, facts, &mut rule).map_err(|e| e.to_string())?;
@@ -129,19 +115,19 @@ impl<'a> RecipeColumns<'a> {
         }
     }
 
-    /// The answer of the command `pipeline-columns`.
+    /// The answer of the command `pipeline-columns`. `places` has the place of each step in the
+    /// recipe, and `variants` the choices of each pipeline.
     pub(super) fn answer(
         &self,
-        steps: &[usize],
-        places: &[Vec<DslChartPlace>],
-        campaign: &BTreeMap<String, Value>,
+        places: &[usize],
+        steps: &DslNodeSteps,
+        variants: &Value,
     ) -> Result<Value, String> {
-        let steps = step_columns(self.graph, &self.nodes, steps, places);
-        let survivors = campaign.get(DSL_SURVIVORS_METADATA_KEY);
+        let steps = step_columns(self.graph, &self.nodes, places, steps);
         Ok(json!({
             "schema": "nirs4all.pipeline-columns.v1",
             "steps": steps,
-            "variants": survivors.map(|record| &record["choices"]),
+            "variants": variants,
             "refusal": self.refusal()?,
         }))
     }
@@ -177,38 +163,17 @@ pub(super) fn facts(
     }
 }
 
-/// A dataset with this number of columns, or with these sources, for a recipe that has none.
-/// Its two classes are the target of a regressor or of a classifier.
-pub(super) fn dataset_of(columns: &Value) -> Result<Value, String> {
-    const ROWS: usize = 4;
+/// The sources of the field `columns`, which is a number, or the number of each source.
+pub(super) fn sources_of(columns: &Value) -> Result<Vec<(String, usize)>, String> {
     let refused = || {
         format!("`columns` is a number of columns, or an object with the number of each source, and it is {columns}")
     };
     let one = json!({ "x": columns });
     let sources = columns.as_object().or(one.as_object());
     let sources = sources.filter(|sources| !sources.is_empty());
-    let ids = (0..ROWS).map(|row| format!("row{row}")).collect::<Vec<_>>();
     let sources = sources.ok_or_else(refused)?.iter().map(|(name, columns)| {
         let columns = columns.as_u64().filter(|columns| *columns > 0);
-        let columns = columns.ok_or_else(refused)? as usize;
-        let values = vec![vec![0.0; columns]; ROWS];
-        Ok::<_, String>(json!({
-            "name": name, "sample_ids": ids, "representation_id": "tabular_numeric",
-            "axes": ["sample", "feature"], "feature_names": null, "axis_units": {},
-            "axis_coordinates": {},
-            "array": {"dtype": "float64", "shape": [ROWS, columns], "values": values},
-        }))
+        Ok((name.clone(), columns.ok_or_else(refused)? as usize))
     });
-    let sources = sources.collect::<Result<Vec<_>, _>>()?;
-    let y = (0..ROWS).map(|row| (row % 2) as f64).collect::<Vec<_>>();
-    Ok(json!({
-        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
-        "fold_ids": vec![Value::Null; ROWS],
-        "dataset": {
-            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "columns",
-            "sample_ids": ids, "sources": sources, "groups": null,
-            "y": {"dtype": "float64", "shape": [ROWS], "values": y},
-            "partitions": {"dtype": "<U5", "shape": [ROWS], "values": vec!["train"; ROWS]},
-        },
-    }))
+    sources.collect()
 }
