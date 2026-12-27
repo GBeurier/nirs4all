@@ -2,6 +2,20 @@
 
 ## [0.11.0] - Unreleased
 
+Train with a recipe in every language. Search trials now use the mean of the fold scores.
+Robustness reports include `sample_ids`, `point_predictions` and `intervals` for the reference and each scenario.
+
+| Removed from Python Core | Use instead | Program commands |
+| --- | --- | --- |
+| `run`, `Workflow` | `run_pipeline`, `NativePipeline` | `workflow-run` → `pipeline-run` |
+| `predict`, `retrain` | `model.predict`, `model.retrain` | `workflow-predict` → `pipeline-predict`, repeat `pipeline-run` to retrain |
+| `export`, `load` | `model.export`, `load_model` | `workflow-load` → `pipeline-load`, write with `pipeline-export` |
+| `tune`, `TuningResult` | `run_pipeline` with `tuning` in the recipe | `tuning-run` → `pipeline-run` |
+| `resume_tuning`, `load_tuning` | `search_checkpoint` with `storage` and `resume` for trials, `load_model` for a saved model | `tuning-load` → `pipeline-load` for the model |
+| `calibrate`, `CalibratedWorkflow`, `export_calibrated` | `calibrate_pipeline` with `archive` | `conformal-calibrate` → `conformal-pipeline` |
+| `load_calibrated`, `predict_calibrated`, `conformal_metrics` | `predict_intervals` on the file with labelled rows, or `apply_calibration` | `conformal-load`, `conformal-predict`, `conformal-metrics` → `conformal-pipeline` or `conformal-predictions` |
+| `robustness` | `pipeline_robustness` or `robustness_report` | `robustness` → `robustness-pipeline` or `robustness-predictions` |
+
 - Use `n4a-inspect` and `n4a-read` in place of `inspect` and `read-member`, and `results-read` for run directories. Replay verified packages with the loaded replay functions. In Python, use `open_native_package(path).view()` for the package view and `predict_methods_archive_v2_matrix(experiment.model_archive, ...)` for matrix predictions.
 - In R and Node.js, `role-apply` returns the class labels stored by a Python classifier.
 - Chart steps and chart commands accept a host operator as `renderer`. Core calls it only when drawing the picture.

@@ -2,6 +2,7 @@
 
 import copy
 import json
+import math
 import os
 import subprocess
 import sys
@@ -15,7 +16,17 @@ from nirs4all_core import NativePipeline, run_pipeline
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-from test_workflow_native import fixture
+
+
+def fixture(prefix=""):
+    x = [[math.sin((r + 1) * (c + 1) * 0.13) + r * 0.11 + c * 0.2 for c in range(7)] for r in range(12)]
+    ids = [f"{prefix}s{i}" for i in range(12)]
+    return {"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids, "fold_ids": [None] * 12,
+            "dataset": {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "workflow-fixture", "sample_ids": ids,
+                        "sources": [{"name": "spectra", "sample_ids": ids, "representation_id": "signal_1d", "axes": ["sample", "wavelength"],
+                                     "feature_names": None, "axis_units": {}, "axis_coordinates": {}, "array": {"dtype": "float64", "shape": [12, 7], "values": x}}],
+                        "y": {"dtype": "float64", "shape": [12], "values": [2 * row[0] - row[2] + i * 0.13 for i, row in enumerate(x)]},
+                        "groups": None, "partitions": {"dtype": "<U5", "shape": [12], "values": ["train"] * 12}}}
 
 
 def recipe():
@@ -34,6 +45,40 @@ def recipe():
         ],
         "candidates": [{"alpha": 0.1}, {"alpha": 1.0}],
     }
+
+
+def pls_recipe():
+    return {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
+        {"model": {"class": "n4m:models.pls.pls_regression",
+                   "params": {"solver": "nipals", "scale_x": True, "scale_y": True, "n_components": {"_or_": [1, 2]}}}},
+    ]}
+
+
+def saved_run(path, run_id, data=None):
+    """The signed training rows of a recipe, for the native results reader."""
+    import hashlib
+
+    import dag_ml
+    from nirs4all_core import _native
+
+    model = run_pipeline(data or fixture(), pls_recipe(), run_id=run_id)
+    archive = model.export(path / "model.n4a")
+    record = model.to_dict()
+    outcome = record["training_outcome"]
+    bundle = outcome["execution_bundle"]
+    bundle["raw_artifact_payloads"] = {
+        item["artifact"]["id"]: record["states"][item["artifact"]["content_fingerprint"]]
+        for item in bundle["refit_artifacts"]
+    }
+    rows = json.loads(_native.project_training_predictions_json(json.dumps(outcome), "fixture", "regression"))
+    manifest = record["results"]["manifest"]
+    del manifest["run"], manifest["score_links"]
+    scores = outcome["score_set"]
+    manifest["score_set_hash"] = hashlib.sha256(json.dumps(scores, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    directory = path / "results"
+    directory.mkdir()
+    dag_ml.write_native_results_v2(directory, manifest, scores, rows)
+    return directory, archive
 
 
 @unittest.skipUnless(

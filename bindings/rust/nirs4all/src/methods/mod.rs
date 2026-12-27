@@ -16,7 +16,6 @@ pub mod host_process;
 mod linkage;
 pub mod replay;
 pub use replay::*;
-pub mod robustness;
 mod runtime_config;
 pub use runtime_config::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeLinkage};
 #[cfg(test)]

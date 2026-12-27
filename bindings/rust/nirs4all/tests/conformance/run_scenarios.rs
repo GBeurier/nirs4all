@@ -10,19 +10,13 @@
 
 use std::path::{Path, PathBuf};
 
+use nirs4all::conformal;
 use nirs4all::dataset_read::read_dataset;
-use nirs4all::io::core::public_dataset::dense_dataset_package;
 use nirs4all::methods::configure_methods_runtime_for_source;
 use nirs4all::methods::host::with_hosts;
 use nirs4all::multimodal_workflow::{predict_multimodal, run_multimodal};
-use nirs4all::n4a_native_package::load_native_predictor_package;
 use nirs4all::pipeline_workflow::{pipeline_columns, predict_pipeline, run_pipeline};
-use nirs4all::predict_methods_archive_v2_matrix_conformal_presentation_v2 as predict_calibrated;
 use nirs4all::results::open_experiment_results;
-use nirs4all::{conformal, tuning, DenseRegressionPreprocessing, LoadedNativePackage};
-use nirs4all::{
-    predict_tuning_archive_v2_matrix, MethodsArchiveMatrixPredictRequest as MatrixRequest,
-};
 use nirs4all::{ClassLabel, N4mRolePipeline, RolePredictions, RoleTarget};
 use serde_json::{json, Value};
 use support::{command, read, typed, Result};
@@ -417,95 +411,41 @@ impl Scenario<'_> {
         )
     }
 
-    /// The prediction request of an archive for the rows of the query.
-    fn matrix_request(&self, archive: &LoadedNativePackage) -> Result<MatrixRequest> {
-        let query = self.input("query")?;
-        let attested = nirs4all::methods_runtime_attestation()?;
-        let output = &archive.predictor_package()?.output_bindings[0];
-        Ok(MatrixRequest {
-            sample_ids: typed(&query["sample_ids"])?,
-            x: typed(&query["x"])?,
-            expected_target_names: output.target_names.clone(),
-            methods_library_path: self.library.into(),
-            methods_library_sha256: attested.runtime.library_sha256,
-            request_id: "predict:conformance".into(),
-            outcome_id: "outcome:conformance:predict".into(),
-            run_id: nirs4all::dag_ml::RunId::new(RUN)?,
-            warnings: Vec::new(),
-            diagnostics: Default::default(),
-        })
-    }
-
-    fn tune(&self) -> Result<Observed> {
-        let recipe = &self.plan["recipe"];
-        let path = self.file("n4a");
-        let outcome = tuning::run_dense_tuning(tuning::DenseTuningRequest {
-            dataset: &dense_dataset_package(&self.input("data")?, SOURCE)?,
-            source_id: SOURCE,
-            trials: typed(&recipe["trials"])?,
-            seed: typed(&recipe["seed"])?,
-            sampler: typed(&json!("random"))?, // the default of the other SDKs
-            metric: typed(&recipe["metric"])?,
-            methods_library_path: self.library,
-            checkpoint_archive: None,
-            archive_path: &path,
-            run_id: RUN,
-        })?;
-        let mut replay = Value::Null;
-        if self.runs("predict") {
-            let archive = load_native_predictor_package(&path)?;
-            let request = self.matrix_request(&archive)?;
-            replay = json!(predict_tuning_archive_v2_matrix(&archive, request)?);
-        }
-        Ok([json!(outcome.training), replay, Value::Null])
-    }
-
     fn conformal(&self) -> Result<Observed> {
         let recipe = &self.plan["recipe"];
         let (model, calibrated) = (self.file("n4a"), self.file("calibrated.n4a"));
-        nirs4all::run_dense_regression_workflow(nirs4all::DenseRegressionWorkflowRequest {
-            dataset: &dense_dataset_package(&self.input("data")?, SOURCE)?,
-            source_id: SOURCE,
-            components: &typed::<Vec<u32>>(&recipe["components"])?,
-            preprocessing: match recipe["preprocessing"].as_str() {
-                Some("raw") => DenseRegressionPreprocessing::Raw,
-                Some("snv_savgol") => DenseRegressionPreprocessing::SnvSavitzkyGolay,
-                other => return Err(format!("unknown preprocessing {other:?}").into()),
-            },
-            methods_library_path: self.library,
-            archive_path: &model,
-            run_id: RUN,
-        })?;
-        let receipt = conformal::calibrate_archive(conformal::CalibrateArchiveRequest {
-            model_archive: &model,
-            calibration_record: &self.input("calibration")?,
-            source_id: Some(SOURCE),
-            methods_library_path: self.library,
-            archive_path: &calibrated,
-            run_id: RUN,
-            coverages: typed(&recipe["coverages"])?,
-            small_sample_policy: typed(&recipe["small_sample_policy"])?,
-        })?;
+        let request = json!({"dataset": self.dataset()?, "pipeline": recipe["pipeline"]});
+        let run = run_pipeline(&request, "", self.library, RUN)?;
+        command("pipeline-export", &run, &json!({"destination": model}))?;
+        let options = json!({"coverages": recipe["coverages"], "small_sample_policy": recipe["small_sample_policy"]});
+        let mut flags = json!({"archive": model, "destination": calibrated, "methods-library": self.library, "run-id": RUN});
+        let data = json!({"dataset": self.input("calibration")?, "options": options});
+        let receipt = command("conformal-pipeline", &data, &flags)?;
         let mut fit = json!({"calibration": receipt});
         if self.runs("predict") {
-            let archive = load_native_predictor_package(&calibrated)?;
-            let request = self.matrix_request(&archive)?;
-            fit["prediction"] = json!(predict_calibrated(&archive, request)?);
+            flags = json!({"archive": calibrated, "methods-library": self.library, "run-id": RUN});
+            let query = json!({"dataset": self.input("query_record")?});
+            fit["prediction"] = command("conformal-pipeline", &query, &flags)?;
         }
         if self.runs("metrics") {
             let query = self.input("query")?;
+            let prediction = &fit["prediction"];
             let labels: Vec<f64> = typed(&query["y"])?;
-            let values: Vec<_> = labels.into_iter().map(|label| [label]).collect();
-            let calibration = fit["calibration"]["calibration"].to_string();
-            let intervals = fit["prediction"]["interval_block"].to_string();
+            let truth: Vec<_> = labels.into_iter().map(|label| [label]).collect();
+            let rows = json!({"truth": truth, "sample_ids": prediction["sample_ids"], "predictions": prediction["predictions"]});
             let metrics = |ids: &[String]| {
-                let truth = json!({"sample_ids": ids, "values": values}).to_string();
-                nirs4all::conformal_json::conformal_metrics_json(&calibration, &intervals, &truth)
+                let request = json!({"rows": rows, "given_ids": ids});
+                command(
+                    "conformal-predictions",
+                    &request,
+                    &json!({"archive": calibrated}),
+                )
             };
             let mut ids: Vec<String> = typed(&query["sample_ids"])?;
-            fit["metrics"] = serde_json::from_str(&metrics(&ids)?)?;
+            fit["metrics"] = metrics(&ids)?;
             ids.reverse();
-            let reversed = metrics(&ids).map_or_else(|refusal| refusal, |_| "accepted".into());
+            let reversed =
+                metrics(&ids).map_or_else(|error| error.to_string(), |_| "accepted".into());
             fit["reversed_truth_refusal"] = json!(reversed);
         }
         Ok([fit, Value::Null, Value::Null])
@@ -535,7 +475,6 @@ impl Scenario<'_> {
             "native" => self.native("pipeline"),
             "native-stack" => self.native("stack"),
             "native-multimodal" => self.multimodal(),
-            "native-tune" => self.tune(),
             "native-conformal" => self.conformal(),
             "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),

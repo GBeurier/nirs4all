@@ -35,7 +35,7 @@ have the same defaults in a Core recipe, in `nirs4all.run` and in `nirs4all_run`
 | --- | --- | --- | --- | --- |
 | Any pipeline with the models of the language | `nirs4all.run` | `nirs4all_run`, with a step made by `nirs4all_controller`, `nirs4all_operator` or `nirs4all_torch` | `run` with a `controller`, or with `octave:` in the model step | `run` with a `controller`, and in Node.js with `javascript:` in the model step |
 | Pipeline of Methods operators, with folds, selection and refit | `core.run_pipeline` | `nirs4all_run` | `run` | `run` |
-| SNV, Savitzky-Golay and PLS, with a search on components | `core.run` | `nirs4all_run`, with these three steps in the recipe | `run` | `run` |
+| SNV, Savitzky-Golay and PLS, with a search on components | `core.run_pipeline` | `nirs4all_run`, with these three steps in the recipe | `run` | `run` |
 | Portable JSON or YAML recipe, with one split or none | `core.run_portable_pipeline` | `nirs4all_run`, with the path or the text of the recipe | `command('portable-pipeline-run', ...)` | `command('portable-pipeline-run', ...)` |
 | Read a table, a folder or a configuration as a dataset | `nirs4all.run` with its path | `nirs4all_dataset`, `nirs4all_run` with its path | `dataset`, `run` with its path | `dataset`, `run` with its path in Node.js |
 | Follow a run, task by task | `nirs4all.run` with `progress` | `nirs4all_run` with `progress` | `run` with `progress` (not in MATLAB) | `run` with `progress` |
@@ -46,9 +46,6 @@ Limits of the shared functions:
 - `run_pipeline` takes an ordered list of Methods steps and a list of candidate
   parameters for the final model. Branches, merges and `_or_` alternatives need a
   recipe with the schema `dag-ml.pipeline-dsl.v1`.
-- `run` takes one complete numeric source and one regression target. It compares 2 to
-  32 numbers of components on two folds (more in JavaScript), on the raw spectra or after SNV and
-  Savitzky-Golay.
 - `run_multimodal` takes explicit rules for missing sources and one model per
   target.
 - In R, MATLAB/Octave and Node.js these functions call the Core command line
@@ -89,9 +86,9 @@ Limits of the shared functions:
 
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
-| Predict with the result of `run` | `nirs4all.predict`, `core.predict` | `nirs4all_predict` | `predict` | `predict` |
+| Predict with the result of `run` | `nirs4all.predict` | `nirs4all_predict` | `predict` | `predict` |
 | Predict with the result of `run_pipeline` | `core.NativePipeline.predict` | `nirs4all_predict` | `predict` | `predict` |
-| Retrain a complete recipe on new data | `nirs4all.retrain`, `core.retrain` | `nirs4all_retrain` | `retrain` | `retrain` |
+| Retrain a complete recipe on new data | `nirs4all.retrain`, `core.NativePipeline.retrain` | `nirs4all_retrain` | `retrain` | `retrain` |
 | Keep the fitted preprocessing and fit the model on new data | `core.retrain_model`, `nirs4all.retrain` with `mode="transfer"` | `nirs4all_retrain` with `mode = "transfer"` | `retrain` with `'mode', 'transfer'` | `retrain` with `mode: 'transfer'` |
 
 ## Tune
@@ -100,16 +97,14 @@ Limits of the shared functions:
 | --- | --- | --- | --- | --- |
 | Search the pipelines and the parameters of their models | `nirs4all.run` with `tuning`, `core.run_pipeline` with `tuning` in the recipe | `nirs4all_run` with `tuning` | `run` with `tuning` in the recipe | `run` with `tuning` |
 | Search the parameters inside each training fold | `nirs4all.run` with `finetune_params`, `core.run_pipeline` with `finetune_params` in the model step | `nirs4all_run` with `finetune_params` in the model step | `run` with `finetune_params` in the model step | `run` with `finetune_params` in the model step |
-| Native search | `core.tune` | `nirs4all_run` with `tuning` | `command('tuning-run', ...)` | `command('tuning-run', ...)` in Node.js |
-| Resume a study | `core.resume_tuning` | `nirs4all_run` with `tuning = list(storage = , resume = TRUE)` | `command('tuning-run', ...)` with the stored study | `command('tuning-run', ...)` with the stored study in Node.js |
+| Resume a study | `core.run_pipeline` with `search_checkpoint={"storage": path, "resume": True}` | `nirs4all_run` with `storage` and `resume = TRUE` in `tuning` | `run` with `storage` and `resume` in `tuning` | `run` with `storage` and `resume` in `tuning` in Node.js |
 | Make a list of parameter combinations | `core.generate` | `nirs4all_generate_variants` | `generateVariants` | `generateVariants` |
 
 A search takes Methods operators and the operators of the host language. See
 [Search pipelines and parameters](native_pipeline_contract.md#search-pipelines-and-parameters).
 The search with `engine: optuna` is in Python only.
 
-The native search has a fixed content: a PLS model with one to three components and
-its scaling, at most 256 trials. It is the same in all languages.
+Each trial scores the validation rows of each fold and takes the mean of those scores.
 
 ## Stack
 
@@ -127,13 +122,13 @@ The Methods stack has one target and a linear second-level model.
 | Intervals or class sets for any predictions | `core.calibrate_predictions`, `core.apply_calibration`; `nirs4all.calibrate`, `nirs4all.predict_calibrated` for intervals | `nirs4all_calibrate_predictions`, `nirs4all_apply_calibration` | `calibratePredictions`, `applyCalibration` | `calibratePredictions`, `applyCalibration` |
 | Calibrate a model from `run_pipeline` on new labelled rows | `core.calibrate_pipeline` | `nirs4all_calibrate` | `calibrate` | `calibrate` |
 | Intervals or class sets of its predictions | `core.predict_intervals` | `nirs4all_predict_calibrated` | `predictCalibrated` | `predictCalibrated` |
-| Intervals for a model from `run` | `core.calibrate`, `core.predict_calibrated` | `nirs4all_calibrate`, `nirs4all_predict_calibrated` | `calibrate`, `predictCalibrated` | `calibrate`, `predictCalibrated` |
 | Coverage and width of the intervals | `nirs4all.conformal_metrics` | `nirs4all_conformal_metrics` | `conformalMetrics` | `conformalMetrics` |
 | Groups with their own intervals | `core.calibrate_predictions(group_by=...)`, `nirs4all.calibrate` with groups | `nirs4all_calibrate_predictions` with `groups` | `calibratePredictions` with `group_by` | `calibratePredictions` with `group_by` |
 | Robustness of a model from `run_pipeline`: noise, offset, slope, scale, shift, other augmentations | `core.pipeline_robustness`, `nirs4all.robustness` | `nirs4all_robustness` | `robustness` | `robustness` |
 | Change the spectra for a model outside a recipe | `core.change_spectra` | `nirs4all_change_spectra` | `changeSpectra` | `changeSpectra` |
 | Robustness of any predictions | `core.robustness_report`, `nirs4all.robustness` | `nirs4all_robustness_report` | `robustnessReport` | `robustnessReport` |
-| Robustness to noise of a model from `run` | `core.robustness` | `nirs4all_robustness` | `robustness` | `robustness` |
+
+The reference and each scenario include `sample_ids`, `point_predictions` and `intervals`.
 
 Calibration of the standard `.n4a` archive (`calibrate_n4a_native`) exists in Rust
 only.

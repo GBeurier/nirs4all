@@ -66,6 +66,10 @@ def test_each_mode_against_numpy_and_sklearn(cohorts, step, host, mode):
             limit = radius(np.abs(cal_y - fitted.predict(change(cal_x, 0.4))), 0.8)
         assert case["scenario"]["id"] == f"{kind}:0.4"
         check(case["metrics"], new_y, points)
+        assert case["sample_ids"] == [f"n{i}" for i in range(len(points))]
+        np.testing.assert_allclose(case["point_predictions"], points[:, None], atol=1e-9)
+        [band] = case["intervals"]
+        np.testing.assert_allclose([row[0]["lower"] for row in band["cells"]], points - limit, atol=1e-9)
         [level] = case["conformal"]["results"]
         covered = np.abs(new_y - points) <= limit
         assert level["n_covered_units"] == covered.sum()

@@ -539,6 +539,9 @@ fn class_sets_keep_their_promise_with_a_model_that_is_too_sure() {
     );
 }
 
+#[path = "../src/test_fixture.rs"]
+mod test_fixture;
+
 #[test]
 fn a_file_keeps_the_calibration_with_its_model() {
     use nirs4all::conformal::conformal_archive_request;
@@ -546,37 +549,15 @@ fn a_file_keeps_the_calibration_with_its_model() {
     let library = std::fs::canonicalize(library).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = |name: &str| directory.path().join(name);
-    let ids = (0..12).map(|i| format!("t{i:02}")).collect::<Vec<_>>();
-    let x = (0..12)
-        .map(|row| {
-            (0..7)
-                .map(|col| (((row + 1) * (col + 1)) as f64 * 0.13).sin() + row as f64 * 0.11)
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let y = x
-        .iter()
-        .map(|row| 2.0 * row[0] - row[2])
-        .collect::<Vec<_>>();
-    let record = json!({"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids, "fold_ids": vec![Value::Null; 12],
-        "dataset": {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows", "sample_ids": ids,
-            "sources": [{"name": "spectra", "sample_ids": ids, "representation_id": "signal_1d", "axes": ["sample", "wavelength"],
-                "feature_names": null, "axis_units": {}, "axis_coordinates": {}, "array": {"dtype": "float64", "shape": [12, 7], "values": x}}],
-            "y": {"dtype": "float64", "shape": [12], "values": y}, "groups": null,
-            "partitions": {"dtype": "<U5", "shape": [12], "values": vec!["train"; 12]}}});
-    nirs4all::run_dense_regression_workflow(nirs4all::DenseRegressionWorkflowRequest {
-        dataset: &nirs4all_io_crate::core::public_dataset::dense_dataset_package(
-            &record, "spectra",
-        )
-        .unwrap(),
-        source_id: "spectra",
-        components: &[1, 2],
-        preprocessing: nirs4all::DenseRegressionPreprocessing::Raw,
-        methods_library_path: &library,
-        archive_path: &path("model.n4a"),
-        run_id: "run:rust:rows",
-    })
-    .unwrap();
+    let request = json!({"dataset":test_fixture::dense_training_record(),
+    "pipeline":{"schema":"dag-ml.pipeline-dsl.v1","dsl":[
+        {"model":{"class":"n4m:models.pls.pls_regression","params":{"n_components":1}}}
+    ]}});
+    let run =
+        nirs4all::pipeline_workflow::run_pipeline(&request, "spectra", &library, "run:rust:rows")
+            .unwrap();
+    let model = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
+    std::fs::write(path("model.n4a"), model.archive_bytes()).unwrap();
     let keep = |rows: Value, source: &str, target: &str| {
         let request = json!({"rows": rows, "options": options(json!([0.5]))}).to_string();
         conformal_archive_request(
@@ -610,14 +591,18 @@ fn a_file_keeps_the_calibration_with_its_model() {
     // The file names its own training samples: the caller does not need to give them.
     let known = with(
         scans(),
-        json!({"sample_ids": ["t03", "t03", "b", "b", "c", "c"]}),
+        json!({"sample_ids": ["s3", "s3", "b", "b", "c", "c"]}),
     );
     let known = keep(known, "model.n4a", "known.n4a").unwrap();
     assert_eq!(known["guarantee"], "invalidated");
     assert_eq!(read("known.n4a").unwrap()["guarantee"], "invalidated");
 
     // The model still predicts from the new file.
-    let archive =
-        nirs4all::n4a_native_package::load_native_predictor_package(&path("calibrated.n4a"));
-    assert!(archive.is_ok(), "{:?}", archive.err());
+    let bytes = std::fs::read(path("calibrated.n4a")).unwrap();
+    let archive = nirs4all::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
+    let rows = json!({"x":[[1.,2.,3.,1.,2.,3.,1.]],"sample_ids":["fresh"]});
+    let predict = |file| {
+        nirs4all::n4a_owner_native::predict_rows(file, &rows, &library, "run:predict").unwrap()
+    };
+    assert_eq!(predict(&archive)["outputs"], predict(&model)["outputs"]);
 }

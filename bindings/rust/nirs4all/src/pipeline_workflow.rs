@@ -77,12 +77,12 @@ use crate::run_options::{with_options, RUN_OPTIONS};
 use crate::runs::RunError;
 use crate::written_recipe::{is_native, RECIPE_OPTIONS};
 
-use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::{bind_reference_source, listed_folds};
 use crate::n4a_owner_portable::{
     canonical_export_training_request, check_training_retention, provider_linear_facts,
     UnscoredRetrain, CLASS_LABELS_METADATA, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
 };
+use crate::{DatasetPackage, DatasetPackageMethodsProvider};
 
 /// Execute a ranked selection pipeline from its JSON recipe, using the
 /// registered host controller for the owner fits. DAG validates and schedules
@@ -553,7 +553,7 @@ fn execute_ranked_training(
     let bundle = dag_ml_core::BundleId::new(format!("bundle:{run_id}"));
     let ids = (outcome.as_str(), run, bundle.map_err(|e| e.to_string())?);
     let mut artifacts = dag_ml_core::InMemoryArtifactStore::new();
-    crate::io_training::execute_ranked_training(
+    crate::package_training::execute_ranked_training(
         provider,
         request,
         ids,

@@ -252,7 +252,7 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
 /// absent final target block stays absent rather than being reconstructed.
 pub fn write_training_results(
     outcome: &dag_ml_core::TrainingOutcome,
-    dataset: &crate::io_training::DatasetPackage,
+    dataset: &crate::DatasetPackage,
     source_id: &str,
     directory: impl AsRef<Path>,
 ) -> Result<NativeResultsView, String> {

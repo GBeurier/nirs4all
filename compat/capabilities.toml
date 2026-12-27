@@ -61,7 +61,7 @@ operations = ["compile", "fit", "predict", "import", "export", "produce", "inspe
 statuses = ["supported", "unsupported"]
 limits = [
   "Metadata contract only: it names operations, entrypoints and content types; it is not numerical certification or a release gate.",
-  "Content schema versions (for example nirs4all.calibrated.v1), container schemas (nirs4all.n4a.container.v1, archive V2), profile ids and versions, Methods ABI and wire formats, recipe language and package releases are independent compatibility dimensions. The workflow and conformal profiles transfer their own JSON envelopes or Archive V2 bytes; the canonical V1 container is declared only by native-n4a-canonical.",
+  "Content schemas such as nirs4all.conformal.v1, container schemas, profile versions, Methods ABI and wire formats, recipe language and package releases have independent versions.",
   "Supported means the entrypoint exists in the host source. Source support and executed qualification are separate statements; no entry here is parity, numerical certification or release approval.",
   "Scoring types and context are owned by DAG-ML and numerical kernels by Methods; Core transports and presents them.",
 ]
@@ -177,33 +177,13 @@ title = "Native conformal calibration"
 surfaces = ["python", "javascript_wasm", "rust", "matlab_octave"]
 dependencies = ["dag_ml", "methods"]
 content_types = [
-  { schema = "nirs4all.calibrated.v1", owner = "nirs4all-core", carried_in = "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1" },
+  { schema = "nirs4all.conformal.v1", owner = "nirs4all-core", carried_in = "Recipe calibration JSON or conformal/calibration.json in a .n4a file" },
 ]
 limits = [
-  "DAG-ML owns calibration, interval calculation and scoring types (ADR-20); Core transports and presents. Hosts must not reimplement conformal quantiles.",
-  "Import and export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1; the calibration lives in the DAG-ML PortablePredictorPackage.conformal_calibration field, which DAG-ML owns. nirs4all.calibrated.v1 is a Core wrapper emitted only on the listed routes; no DAG-ML validator exists under that schema id.",
-  "Rust has no public import or export entrypoint in this profile. The canonical V1 container is a separate profile, native-n4a-canonical; this profile transfers its own wrapper JSON and the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1 only.",
+  "DAG-ML computes the radii, intervals and scores. Core binds calibration to the fitted model.",
+  "Use the calibrated file directly for prediction. Export writes the calibration with the model.",
 ]
-# Exact content per operation and route; every schema id and field below is checked against the producers.
-content_routes = [
-  { operation = "fit", surface = "rust", route = "public_return", entrypoint = "calibrate_archive", carries = "wrapper_json", schema = "nirs4all.calibrated.v1", fields = ["calibration", "calibration_replay", "archive_sha256", "model_archive", "training_outcome"] },
-  { operation = "fit", surface = "rust", route = "archive_transfer", entrypoint = "calibrate_archive", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "rust_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "fit", surface = "python", route = "cli_response", entrypoint = "calibrate", carries = "wrapper_json", cli_command = "conformal-calibrate", schema = "nirs4all.calibrated.v1", fields = ["calibration", "calibration_replay", "archive_sha256", "model_archive", "training_outcome"] },
-  { operation = "fit", surface = "python", route = "public_return", entrypoint = "calibrate", carries = "host_object", fields = ["archive", "calibration"] },
-  { operation = "fit", surface = "python", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "fit", surface = "matlab_octave", route = "public_return", entrypoint = "calibrate", carries = "host_object", fields = ["calibration", "calibrators"] },
-  { operation = "fit", surface = "matlab_octave", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "fit", surface = "javascript_wasm", route = "public_return", entrypoint = "calibrate", carries = "host_object", fields = ["calibration", "calibrators"] },
-  { operation = "fit", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "import", surface = "python", route = "cli_response", entrypoint = "load_calibrated", carries = "wrapper_json", cli_command = "conformal-load", schema = "nirs4all.calibrated.v1", fields = ["calibration"] },
-  { operation = "import", surface = "python", route = "public_return", entrypoint = "load_calibrated", carries = "host_object", fields = ["archive", "calibration"] },
-  { operation = "import", surface = "python", route = "archive_transfer", entrypoint = "load_calibrated", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "reads_file_validated_by_cli", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "import", surface = "matlab_octave", route = "archive_transfer", entrypoint = "applyCalibration", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "reads_file_validated_by_cli", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "import", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "applyCalibration", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "reads_file_validated_by_cli", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "export", surface = "python", route = "archive_transfer", entrypoint = "export_calibrated", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "file_copy", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "export", surface = "matlab_octave", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "export", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-]
+content_routes = []
 
 [execution_profile.runtime_requirements]
 python = [
@@ -228,25 +208,25 @@ rust = { status = "unsupported", reason = "calibration has no compile phase; DAG
 matlab_octave = { status = "unsupported", reason = "calibration has no compile phase; DAG-ML owns planning" }
 
 [execution_profile.operations.fit]
-python = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
+python = { status = "supported", entrypoints = [{ symbol = "calibrate_pipeline", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/wasm/src/audit.js" }] }
-rust = { status = "supported", entrypoints = [{ symbol = "calibrate_archive", source = "bindings/rust/nirs4all/src/conformal.rs" }] }
+rust = { status = "supported", entrypoints = [{ symbol = "conformal_pipeline", source = "bindings/rust/nirs4all/src/pipeline_uncertainty.rs" }] }
 matlab_octave = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/matlab/+nirs4all/calibrate.m" }] }
 
 [execution_profile.operations.predict]
-python = { status = "supported", entrypoints = [{ symbol = "predict_calibrated", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
+python = { status = "supported", entrypoints = [{ symbol = "predict_intervals", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "predictCalibrated", source = "bindings/wasm/src/audit.js" }] }
-rust = { status = "supported", entrypoints = [{ symbol = "calibrated_prediction_json", source = "bindings/rust/nirs4all/src/conformal_json.rs" }] }
+rust = { status = "supported", entrypoints = [{ symbol = "conformal_pipeline", source = "bindings/rust/nirs4all/src/pipeline_uncertainty.rs" }] }
 matlab_octave = { status = "supported", entrypoints = [{ symbol = "predictCalibrated", source = "bindings/matlab/+nirs4all/predictCalibrated.m" }] }
 
 [execution_profile.operations.import]
-python = { status = "supported", entrypoints = [{ symbol = "load_calibrated", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
+python = { status = "supported", entrypoints = [{ symbol = "apply_calibration", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "applyCalibration", source = "bindings/wasm/src/audit.js" }] }
 rust = { status = "unsupported", reason = "no public Rust load entrypoint is claimed for calibrated archives" }
 matlab_octave = { status = "supported", entrypoints = [{ symbol = "applyCalibration", source = "bindings/matlab/+nirs4all/applyCalibration.m" }] }
 
 [execution_profile.operations.export]
-python = { status = "supported", entrypoints = [{ symbol = "export_calibrated", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
+python = { status = "supported", entrypoints = [{ symbol = "calibrate_pipeline", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/wasm/src/audit.js" }] }
 rust = { status = "unsupported", reason = "no public Rust export entrypoint is claimed for calibrated archives" }
 matlab_octave = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/matlab/+nirs4all/calibrate.m" }] }

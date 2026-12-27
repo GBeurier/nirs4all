@@ -27,7 +27,6 @@ python tests/parity/workflows/qualify.py --example standalone_workspace
 python tests/parity/workflows/qualify.py --example score_links
 python tests/parity/workflows/qualify.py --example stacking
 python tests/parity/workflows/qualify.py --example weighted_pls
-python tests/parity/workflows/qualify.py --example conformal
 python tests/parity/workflows/qualify.py --example portable_selection
 for client in sdk python r octave js; do
     python tests/parity/workflows/qualify.py --example portable_selection --client "$client" || exit 1
@@ -59,17 +58,9 @@ Python fits the shared dense PLS fixture once, saves a native experiment and
 packs and unpacks the whole project as `.n4w`. The installed Python, R and
 Octave handles query the same restored project. Node reads the exact
 archive members through `openWorkspace` and replays with Methods WASM.
-All four readers check the same five prediction rows and replay 12 fresh
+All four readers check the same prediction rows and replay 12 fresh
 samples in explicit order against the original native model's predictions.
-The Node test rejects a corrupted member and disables Methods FIT during
-replay. A separate calibrated snapshot reuses the fitted model with a
-synthetic calibration cohort and checks the installed Python, R, Octave and
-Node/WASM handles against `predict_calibrated`. The two coverages, 0.8 and 0.999,
-exercise finite bounds and the unbounded small-sample policy on the same
-ordered input. Each host checks the tagged interval cells and their row and
-target alignment, including absence of bounds on unbounded cells. Node obtains
-the conformal presentation from the native WASM bridge and also checks the
-model archive and calibration identities against the Core oracle.
+Node also checks that a corrupted experiment member is refused.
 A missing client fails the gate. Evidence is written to
 `native-snapshot.json` and `native-snapshot.log`.
 
@@ -148,9 +139,8 @@ CUDA_VISIBLE_DEVICES='' "$PYTHON" -I tests/parity/workflows/native_snapshot.py /
 
 This case needs the native workspace handles in Python Core, the R SDK
 and the installed Core Octave package. Use a matching Core CLI with
-`pack`, `unpack` and calibrated `predict_matrix`, the Methods library
-selected by `N4M_LIBRARY_PATH`, and the installed DAG Python writer
-`write_native_results_v2` for the calibrated experiment closure. These are
+`pack`, `unpack` and `predict_matrix`, and the Methods library selected by
+`N4M_LIBRARY_PATH`. These are
 the same clients and libraries selected by `installed.sh`. The case runs
 locally with no runtime downloads. Its WASM check runs in Node.
 
@@ -335,65 +325,13 @@ would select ten. JSON and YAML each contribute one observation per host
 for this single scientific scenario. This check covers validation and
 selection with no archive replay claim.
 
-## Native HPO with pooled OOF R²
+## Search and split conformal prediction
 
-Run `python tests/parity/workflows/qualify.py --example tuning_r2` with the
-installed SDK and Core Python packages, native Core CLI and Methods library,
-and the R, Node and Octave clients. These hosts invoke the native CLI.
-The scenario exercises the bounded public
-PLS tuning profile with four trials at seed 91. It uses the checked-in
-12-spectrum dense fixture. The two alternating folds over canonical sample
-IDs each fit PLS on six training spectra.
-
-The expected proposal sequence pins the native sampler at this seed.
-Starting with these proposals, an independent calculation with NumPy,
-SciPy and sklearn applies row SNV and
-Savitzky–Golay smoothing, fits each candidate independently in both folds,
-and scores the pooled out-of-fold predictions. The four trial scores are
-0.9486783985607619, 0.9486783985607619, 0.9494844150840375 and
-0.9198371463771471. All clients must report trial 2 as the R² maximum,
-with three components and scaling enabled. The repeated proposal retains its
-own identity. The check compares fold prediction values and fit populations
-and replays the full-data refit on two perturbed, target-free spectra with
-explicit IDs. Absolute numerical tolerance is 2e-10. The negative case marks
-one training row as Test and requires the profile's explicit partition
-refusal before archive publication.
-
-This case uses the fixed native PLS search space. Structural HPO, optimizer
-resumption and browser execution are outside this profile.
-
-## Split conformal prediction
-
-[The shared test](conformal.py) fits a native PLS model on the synthetic
-dense fixture. It changes spectral shape and specimen IDs for calibration
-and again for evaluation. Targets are constructed from frozen predictions
-with known signed errors. The test checks finite-sample quantiles, both
-interval endpoints, empirical coverage, signed coverage gap, mean and median
-width and the Winkler interval score. The errors include misses on both
-sides at each coverage level. All five clients repeat the checks after
-the same permutation of spectra, identities and truth.
-
-Core Python, R, Octave and Node with WASM reopen the calibrated archive
-and receive only spectra and IDs for prediction. Scoring must reject a
-reversal of the truth IDs alone. The Python SDK calibrates the replayed
-point arrays without reopening the archive, checks the truth IDs and rejects
-the same reversal. It also verifies that positional scoring agrees when the
-order is correct.
-
-A separate small-sample check evaluates coverages 0.8 and 0.999 together
-on the same permuted rows. The 12 calibration residual magnitudes range
-from 1/8 through 12/8. The finite-sample rank at 0.8 is 11, so the band
-extends 11/8 on either side of the point. The rank at 0.999 is 13, so the
-band is unbounded. Python SDK calibration uses its built-in unbounded
-rule and checks signed infinite endpoints and exact point values. Core
-calibration explicitly selects `small_sample_policy="unbounded"`.
-Core CLI, Core Python, R, Octave and Node with WASM reopen
-the moved archive, check sample and target identities and the calibration
-fingerprint, and compare the point predictions and finite endpoints.
-Their unbounded cells carry the unbounded tag without numeric endpoints.
-The 20 finite-metric and truth-ID observations and the six small-sample
-prediction observations give 26 required cells. The synthetic errors
-verify the calculation.
+The [shared scenarios](../../../conformance/scenarios) cover these recipes.
+`native.tune.pls_r2` and `native.tune.heldout` check the mean fold score,
+refit and test exclusion. The five `native.conformal.*` cases check ordered
+and permuted cohorts, truth identities, interval scores, finite rank limits
+and unbounded intervals.
 
 ## Linked score reports in a closed Ridge experiment
 
@@ -513,33 +451,22 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-426 observations, including the expected refusals. It checks that a missing
+356 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
 | --- | --- | --- |
-| U07 | Two target labels for prediction and nine malformed envelopes refused on load by Python, Octave and JS | 33 |
-| U07 | Grouped grid selection via the installed Python SDK and direct Core Python controller | 2 |
-| Ragged regression | Python, R, Octave and Node fit. Octave, Node and Go query the initial Python and R runs | 10 |
-| Ragged regression | Four hosts replay each of the four exports on the original rows and four unseen samples with irregular timing and an absent signal | 32 |
-| Ragged regression | Core workspace replay of the R run on both cohorts | 2 |
-| Ragged regression | Each of the four hosts explicitly retrains all four exports | 16 |
-| Masked classification | The same four fit, six query, 34 replay and 16 explicit retraining cases | 60 |
-| Regression observations | Two targets queried by four readers | 8 |
-| Classification observations | Binary and three-class targets queried by four readers from a model-free backup | 8 |
-| Fit scope | Four hosts check masked labels on two tasks and held-out rows on regression | 12 |
-| Repeated observations | Four hosts fit six pairs of visits and refuse a shared origin crossing a fold or the test boundary | 12 |
-| Target-specific refit | Four hosts and the Python SDK multimodal facade select different winners for two targets, reload their exports and predict four unseen samples | 5 |
-| Kennard-Stone | Five clients verify four split designs and one validation-label intervention | 25 |
-| SPXY | Five clients verify split geometry and fitted predictions before and after standardization and between SNV and standardization | 15 |
-| Portable sweep | Five clients each select and score the same candidate bank from JSON and YAML inputs | 10 |
-| Bounded native HPO | Six clients verify pooled OOF R² maximization, replay the full refit and refuse a Test row | 12 |
-| Split conformal | Five clients verify metrics and refuse reversed truth IDs in two orders. Six clients predict finite and unbounded bands together on the permuted rows | 26 |
-| Linked Ridge experiment | Core CLI, Python, Node, Go, R and Octave query one backed-up SDK run and preserve its score links | 6 |
-| Nested OOF regression stack | Six hosts fit, cold-predict and repeat after changing retained Test labels. Core CLI also retrains after changing their spectra and labels | 19 |
-| Identity-weighted PLS | Six hosts fit and replay positive, zero and origin-fallback weights, and refuse missing and negative weights | 48 |
-| ONNX linear | SDK export, Node write, two directed predictions and two refused feature orders for each of two fitted models | 12 |
-| Standalone workspace | R, Octave and Go append the shared prediction fixture. R, Octave, Go and Node list, read and verify its backup. R appends a host record, and Core Python, R and Node read it and check two absent lookups from a backup | 25 |
+| U07 | Prediction, loading checks and grouped grid selection | 13 |
+| Ragged regression | Fit, query, replay, retrain and check the training rows | 93 |
+| Masked classification | Fit, query, replay, retrain and check the training rows | 77 |
+| Kennard-Stone | Split designs and a validation-label intervention | 25 |
+| SPXY | Split geometry and predictions with different preprocessing orders | 15 |
+| Portable sweep | Select and score candidates from JSON and YAML | 10 |
+| Linked Ridge experiment | Read a backup and verify the score links | 17 |
+| Nested OOF regression stack | Fit, replay, change test labels and retrain | 19 |
+| Identity-weighted PLS | Fit, replay and refuse missing and negative weights | 48 |
+| ONNX linear | Export and predict across hosts, including refused feature orders | 14 |
+| Standalone workspace | Append, read and verify records and predictions | 25 |
 
 For the grouped regression case, each specimen has two nonadjacent visits.
 The comparator checks declared folds, fitted origins, sample identities and target

@@ -978,28 +978,28 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
         let rank = ((n as f64 + 1.0) * c - 1e-9).ceil() as u64;
         (rank, (rank as usize <= n).then(|| residuals[rank as usize - 1]))
     };
-    let receipt = if fit["calibration"].get("calibration").is_some() { &fit["calibration"]["calibration"] } else { &fit["calibration"] };
-    let quantiles = receipt["quantiles"].as_array().cloned().unwrap_or_default();
+    let receipt = &fit["calibration"];
+    let quantiles = &receipt["calibrators"][0]["[]"]["radii"];
+    push(checks, "conformal.calibration_ids", strings(&receipt["sample_ids"]) == cal_ids, format!("{n} samples"));
     let (ids, truth) = (strings(&query["sample_ids"]), numbers(&query["y"]));
     let prediction = &fit["prediction"];
     let points: Vec<Option<f64>> = ids.iter().map(|id| anchor["points"].get(id).and_then(number)).collect();
     push(
         checks,
         "conformal.prediction_ids",
-        strings(&prediction["sample_ids"]) == ids && strings(&prediction["interval_block"]["sample_ids"]) == ids,
+        strings(&prediction["sample_ids"]) == ids,
         format!("{} rows", ids.len()),
     );
-    let diff = max_abs(&numbers(&prediction["point_prediction"]["values"]), &points);
+    let diff = max_abs(&numbers(&prediction["predictions"]), &points);
     push(checks, "conformal.points", diff.is_some_and(|d| d <= atol), format!("max abs {diff:?}, atol {atol}"));
-    let intervals = prediction["interval_block"]["intervals"].as_array().cloned().unwrap_or_default();
-    let metrics = fit["metrics"]["coverages"].as_array().cloned().unwrap_or_default();
+    let intervals = prediction["results"].as_array().cloned().unwrap_or_default();
+    let metrics = fit["metrics"]["results"].as_array().cloned().unwrap_or_default();
     for (index, c) in coverages.iter().enumerate() {
         let Some(c) = *c else { continue };
         let (rank, band) = radius(c);
         let q = quantiles.get(index).unwrap_or(&Value::Null);
-        let bound = first(&q["radii"]);
-        let quantile_ok = number(&q["coverage"]) == Some(c)
-            && q["rank"].as_u64() == Some(rank)
+        let bound = q;
+        let quantile_ok = number(&receipt["options"]["coverages"][index]) == Some(c)
             && match band {
                 Some(r) => bound["status"] == "finite" && number(&bound["value"]).is_some_and(|v| (v - r).abs() <= atol),
                 None => bound["status"] == "unbounded",
@@ -1037,8 +1037,8 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
             let penalty = errors.iter().map(|e| (e - r).max(0.0)).sum::<f64>() / count;
             let want = [covered, covered - c, 2.0 * r, 2.0 * r, 2.0 * r + 2.0 * penalty / (1.0 - c)];
             let entry = metrics.get(index).unwrap_or(&Value::Null);
-            let row = first(&entry["metrics"]);
-            let got: Vec<Option<f64>> = ["empirical_coverage", "coverage_gap", "mean_width", "median_width", "interval_score"]
+            let row = &entry["row_metrics"];
+            let got: Vec<Option<f64>> = ["observed_coverage", "coverage_gap", "mean_width", "median_width", "mean_interval_score"]
                 .iter()
                 .map(|k| number(&row[*k]))
                 .collect();
@@ -1046,7 +1046,7 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
             push(
                 checks,
                 &format!("conformal.metrics[{c}]"),
-                number(&entry["coverage"]) == Some(c) && row["measurement_status"] == "finite" && diff.is_some_and(|d| d <= atol),
+                number(&entry["coverage"]) == Some(c) && diff.is_some_and(|d| d <= atol),
                 format!("max abs {diff:?}, atol {atol}"),
             );
         }
@@ -1457,7 +1457,7 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
     let samples = &scenario["sample_rows"];
     let mut data = input(if samples.is_null() { &scenario["data"] } else { samples });
     match scenario["route"].as_str() {
-        Some("native") | Some("native-stack") | Some("native-tune") => {
+        Some("native") | Some("native-stack") => {
             data["listed_folds"] = input(&scenario["folds"])["folds"].clone();
             let anchor = native_anchor(anchor, &input(&scenario["query"]));
             let outcome = training_outcome(&observation["fit"]);
@@ -1503,9 +1503,9 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
         }
         Some("native-conformal") => {
             let fit = &observation["fit"];
-            out.insert("points".into(), fit["prediction"]["point_prediction"]["values"].clone());
-            out.insert("intervals".into(), fit["prediction"]["interval_block"]["intervals"].clone());
-            out.insert("metrics".into(), fit["metrics"]["coverages"].clone());
+            out.insert("points".into(), fit["prediction"]["predictions"].clone());
+            out.insert("intervals".into(), fit["prediction"]["results"].clone());
+            out.insert("metrics".into(), fit["metrics"]["results"].clone());
         }
         // The names of the dataset and of its file in the warnings belong to the host.
         Some("dataset") => {

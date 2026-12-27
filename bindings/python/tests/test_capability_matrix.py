@@ -128,10 +128,10 @@ EXPECTED_SYMBOLS = {
     ),
     ("native-workflow", "import"): ("NativePipeline.load", "loadModel", None, "loadModel"),
     ("native-workflow", "export"): ("NativePipeline.export", "export", None, "export"),
-    ("native-conformal", "fit"): ("calibrate", "calibrate", "calibrate_archive", "calibrate"),
-    ("native-conformal", "predict"): ("predict_calibrated", "predictCalibrated", "calibrated_prediction_json", "predictCalibrated"),
-    ("native-conformal", "import"): ("load_calibrated", "applyCalibration", None, "applyCalibration"),
-    ("native-conformal", "export"): ("export_calibrated", "calibrate", None, "calibrate"),
+    ("native-conformal", "fit"): ("calibrate_pipeline", "calibrate", "conformal_pipeline", "calibrate"),
+    ("native-conformal", "predict"): ("predict_intervals", "predictCalibrated", "conformal_pipeline", "predictCalibrated"),
+    ("native-conformal", "import"): ("apply_calibration", "applyCalibration", None, "applyCalibration"),
+    ("native-conformal", "export"): ("calibrate_pipeline", "calibrate", None, "calibrate"),
     (NATIVE_PACKAGE, "predict"): ("predict_methods_archive_v2_matrix", "replayMethodsArchiveV2", "predict_methods_archive_v2_matrix", None),
     (NATIVE_PACKAGE, "import"): (("open_native_package", "read_archive_v2_payloads"), "readPortableArchiveV2", "read_native_package", None),
     (NATIVE_PACKAGE, "export"): (
@@ -283,39 +283,12 @@ EXPECTED_CONTENT_TYPES = {
     ],
     "native-conformal": [
         {
-            "schema": "nirs4all.calibrated.v1",
+            "schema": "nirs4all.conformal.v1",
             "owner": "nirs4all-core",
-            "carried_in": (
-                "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust "
-                "calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, "
-                "MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) "
-                "carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
-            ),
+            "carried_in": "Recipe calibration JSON or conformal/calibration.json in a .n4a file",
         },
     ],
 }
-_S = "nirs4all.calibrated.v1"
-_WRAPPER_FIELDS = ("calibration", "calibration_replay", "archive_sha256", "model_archive", "training_outcome")
-# (operation, surface, route, carries, schema id or None, fields or None): the complete per-route content table.
-EXPECTED_ROUTES = [
-    ("fit", "rust", "public_return", "wrapper_json", _S, _WRAPPER_FIELDS),
-    ("fit", "rust", "archive_transfer", "native_archive_v2", None, None),
-    ("fit", "python", "cli_response", "wrapper_json", _S, _WRAPPER_FIELDS),
-    ("fit", "python", "public_return", "host_object", None, ("archive", "calibration")),
-    ("fit", "python", "archive_transfer", "native_archive_v2", None, None),
-    ("fit", "matlab_octave", "public_return", "host_object", None, ("calibration", "calibrators")),
-    ("fit", "matlab_octave", "archive_transfer", "native_archive_v2", None, None),
-    ("fit", "javascript_wasm", "public_return", "host_object", None, ("calibration", "calibrators")),
-    ("fit", "javascript_wasm", "archive_transfer", "native_archive_v2", None, None),
-    ("import", "python", "cli_response", "wrapper_json", _S, ("calibration",)),
-    ("import", "python", "public_return", "host_object", None, ("archive", "calibration")),
-    ("import", "python", "archive_transfer", "native_archive_v2", None, None),
-    ("import", "matlab_octave", "archive_transfer", "native_archive_v2", None, None),
-    ("import", "javascript_wasm", "archive_transfer", "native_archive_v2", None, None),
-    ("export", "python", "archive_transfer", "native_archive_v2", None, None),
-    ("export", "matlab_octave", "archive_transfer", "native_archive_v2", None, None),
-    ("export", "javascript_wasm", "archive_transfer", "native_archive_v2", None, None),
-]
 EXPECTED_MANIFEST_KEYS = {"schema", "aggregate", "runtime_surfaces", "execution_profiles"}
 REMOVED_PUBLIC_NAMES = (
     "runtime_contracts",
@@ -549,7 +522,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
         conformal = _profile(payload, "native-conformal")
         self.assertIn("dag_ml", conformal["dependencies"])
         self.assertEqual(
-            [item["schema"] for item in conformal["content_types"]], ["nirs4all.calibrated.v1"]
+            [item["schema"] for item in conformal["content_types"]], ["nirs4all.conformal.v1"]
         )
 
     def test_exact_operation_declarations_and_entrypoints(self) -> None:
@@ -581,69 +554,12 @@ class ExecutionProfileContentTests(unittest.TestCase):
         self.assertEqual(_profile(payload, CANONICAL)["content_routes"], [])
         self.assertEqual(_profile(payload, STORAGE)["content_routes"], [])
         self.assertEqual(_profile(payload, ONNX_LINEAR)["content_routes"], [])
-        routes = _profile(payload, "native-conformal")["content_routes"]
-        actual = [
-            (r["operation"], r["surface"], r["route"], r["carries"], r.get("schema"), tuple(r["fields"]) if "fields" in r else None)
-            for r in routes
-        ]
-        self.assertEqual(actual, EXPECTED_ROUTES)
-        for route in routes:
-            if route["route"] == "archive_transfer":
-                self.assertEqual(route["archive_schema_version"], 2)
-                self.assertEqual(route["transport"], "native-methods-package@1")
-                self.assertEqual(route["calibration_in_archive"], "PortablePredictorPackage.conformal_calibration")
-                self.assertNotIn("schema", route)
-        # JS/WASM never carries the wrapper schema id; no route invents one.
-        self.assertFalse([r for r in routes if r["surface"] == "javascript_wasm" and "schema" in r])
-        self.assertEqual({r["schema"] for r in routes if "schema" in r}, {_S})
+        self.assertEqual(_profile(payload, "native-conformal")["content_routes"], [])
 
-    def test_route_declarations_match_the_producer_sources(self) -> None:
-        routes = _profile(_owner_payload(), "native-conformal")["content_routes"]
-
-        def fields(surface: str, operation: str, route: str) -> set[str]:
-            row = next(r for r in routes if (r["surface"], r["operation"], r["route"]) == (surface, operation, route))
-            return set(row["fields"])
-
-        # Rust calibrate_archive: the exact wrapper keys.
-        conformal = _read(ROOT / "bindings/rust/nirs4all/src/conformal.rs")
-        block = re.search(r'json!\(\{"schema": "nirs4all\.calibrated\.v1",(.*?)\}\),?\s*$', conformal, re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(block)
-        self.assertEqual(set(re.findall(r'"(\w+)"\s*:', block.group(1))), fields("rust", "fit", "public_return"))
-        self.assertIn("calibrate_attached_training_replay_with_derived_context", conformal)
-
-        # CLI: conformal-calibrate forwards that result; conformal-load emits only {schema, calibration}.
-        command = _read(ROOT / "bindings/rust/nirs4all/src/archive_command.rs")
-        calibrate = re.search(r"fn conformal_calibrate\b.*?\n}\n", command, re.DOTALL).group(0)
-        self.assertIn("crate::conformal::calibrate_archive_selected(", calibrate)
-        self.assertIn("emit_json(values, &result)", calibrate)
-        load = re.search(r'if command == "conformal-load" \{(.*?)\n    \}\n', command, re.DOTALL).group(1)
-        self.assertEqual(set(re.findall(r'"(\w+)"\s*:', re.search(r"json!\(\{(.*?)\}\)", load, re.DOTALL).group(1))), {"schema"} | fields("python", "import", "cli_response"))
-        # Trust boundary: Core opens the selected native closure (Core V1 container) and requires a Package V2 root.
-        self.assertIn("selected_native_archive(", load)
-        self.assertIn("archive.predictor_package()?", load)
-        selected = re.search(r"fn selected_native_archive\b.*?\n}\n", command, re.DOTALL).group(0)
-        self.assertIn("open_native_package(", selected)
-        self.assertIn("archive.predictor_package()?;", selected)
-        self.assertIn(".conformal_calibration", load)
-        self.assertEqual(fields("python", "fit", "cli_response"), fields("rust", "fit", "public_return"))
-        # Package schema 2 (DAG-ML predictor package) is independent of the Core V1 container schema:
-        # the native package reports the root content version and refuses any root that is not Package2.
-        package = _read(ROOT / "bindings/rust/nirs4all/src/n4a_native_package.rs")
-        self.assertRegex(package, r"pub fn schema_version\(&self\) -> u32 \{\s*self\.package_version\s*\}")
-        self.assertIn("let package_version = closure.root().content_type().version;", package)
-        self.assertRegex(package, r"(?s)pub fn predictor_package\(&self\).*?\.predictor_package\(\)\s*\.ok_or_else\(\|\| refusal\(\"selected root is not Package2\"\)\)")
-
-        # Python: host object has no schema id; export copies archive bytes; load/fit go through the CLI.
-        source = _read(ROOT / "bindings/python/src/nirs4all_core/_conformal.py")
-        self.assertNotIn("calibrated.v1", source)
-        tree = ast.parse(source)
-        workflow = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "CalibratedWorkflow")
-        self.assertEqual({n.target.id for n in workflow.body if isinstance(n, ast.AnnAssign)}, fields("python", "fit", "public_return"))
-        self.assertIn('_invoke(cli, "conformal-calibrate"', source)
-        self.assertIn('_invoke(cli, "conformal-load"', source)
-        export = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "export_calibrated")
-        self.assertIn("copyfileobj", ast.unparse(export))
-        self.assertIn("model.archive.open", ast.unparse(export))
+    def test_recipe_calibration_schema_matches_the_producer(self) -> None:
+        source = _read(ROOT / "bindings/rust/nirs4all/src/conformal_rows.rs")
+        self.assertIn('PREDICTION_CALIBRATION_SCHEMA: &str = "nirs4all.conformal.v1"', source)
+        self.assertIn('CALIBRATION_MEMBER: &str = "conformal/calibration.json"', source)
 
     def test_generator_required_targets_fail_instead_of_counting_fewer_targets(self) -> None:
         import subprocess

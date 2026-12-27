@@ -635,8 +635,7 @@ class N4aNativeFileTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        from test_native_pipeline import recipe
-        from test_workflow_native import fixture
+        from test_native_pipeline import fixture, recipe
 
         data = fixture()
         cls.training_record = json.dumps(data).encode()

@@ -3,13 +3,8 @@ id: native.conformal.split_ordered
 title: Split conformal at coverages 0.6 and 0.8, Winkler score, ordered test cohort
 families: [T15]
 origin:
-  kind: catalogue
-  ref: nirs4all-core/tests/parity/workflows/conformal.py (metrics ordered)
-  adaptation: >-
-    The driver trains once in Core Python and lets R, Octave and Node consume the
-    calibrated archive. Here every host fits the same native workflow, calibrates
-    and predicts through its own public API. Calibration labels are the stored
-    base-model points plus the driver's known residuals.
+  kind: definition
+  ref: tools/derive_workflow_scenarios.py (independent PLS refit and known residuals)
 route: native-conformal
 data: data/workflow_dense_12x7.json
 calibration: data/conformal_calibration_12x7.json
@@ -17,8 +12,12 @@ query: data/conformal_query_ordered.json
 query_record: data/conformal_query_ordered.record.json
 operations: [fit, calibrate, predict, metrics]
 recipe:
-  components: [1, 2]
-  preprocessing: snv_savgol
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - {class: "n4m:preprocessing.scatter.snv", params: {ddof: 0}}
+      - {class: "n4m:preprocessing.derivatives.savitzky_golay", params: {window_length: 5, polyorder: 2, deriv: 0, mode: interp}}
+      - model: {class: "n4m:models.pls.pls_regression", params: {solver: nipals, scale_x: true, scale_y: true, n_components: {_or_: [1, 2]}}}
   coverages: [0.6, 0.8]
   small_sample_policy: error
 # Misses on both sides at both levels; reversing the truth IDs alone must be refused.
@@ -28,7 +27,7 @@ expect:
   conformal:
     atol: 1.0e-10
     metrics: true
-    reversed_truth_refusal: "identities"
+    reversed_truth_refusal: "must match the names of the predictions"
   cross_host:
     fields: []
     numeric_atol: 0.0

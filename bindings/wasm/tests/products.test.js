@@ -168,7 +168,7 @@ test('exactly the native profiles are supported, with version 1 and their conten
     { schema: 'nirs4all.native-pipeline.v1', owner: 'nirs4all-core', carried_in: 'native pipeline JSON envelope' },
   ]);
   assert.deepEqual(profileById(profiles, 'native-conformal').content_types, [
-    { schema: 'nirs4all.calibrated.v1', owner: 'nirs4all-core', carried_in: 'Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1' },
+    { schema: 'nirs4all.conformal.v1', owner: 'nirs4all-core', carried_in: 'Recipe calibration JSON or conformal/calibration.json in a .n4a file' },
   ]);
   assert.ok(profileById(profiles, 'native-conformal').dependencies.includes('dag_ml'));
   // No retired scope can be reached through the public surface.
@@ -254,29 +254,10 @@ test('execution profiles are returned as independent copies of frozen data', () 
   assert.deepEqual(capabilityManifest().runtimeSurfaces, SURFACES);
 });
 
-test('content is declared per route: JS/WASM never carries the wrapper schema id', () => {
+test('the recipe and calibration formats are shared across hosts', () => {
   const profiles = executionProfiles();
-  assert.deepEqual(profileById(profiles, 'native-workflow').content_routes, []);
-  const routes = profileById(profiles, 'native-conformal').content_routes;
-  assert.equal(routes.length, 17);
-  const wasm = routes.filter((route) => route.surface === 'javascript_wasm');
-  assert.deepEqual(wasm.map((route) => [route.operation, route.route, route.carries]), [
-    ['fit', 'public_return', 'host_object'], ['fit', 'archive_transfer', 'native_archive_v2'],
-    ['import', 'archive_transfer', 'native_archive_v2'], ['export', 'archive_transfer', 'native_archive_v2'],
-  ]);
-  assert.ok(wasm.every((route) => route.schema === undefined));
-  assert.deepEqual(wasm.find((route) => route.route === 'public_return').fields, ['calibration', 'calibrators']);
-  for (const route of routes.filter((item) => item.route === 'archive_transfer')) {
-    assert.equal(route.archive_schema_version, 2);
-    assert.equal(route.calibration_in_archive, 'PortablePredictorPackage.conformal_calibration');
-    assert.equal(route.schema, undefined);
-  }
-  assert.deepEqual([...new Set(routes.filter((route) => route.schema).map((route) => route.schema))], ['nirs4all.calibrated.v1']);
-  // Every route names a supported public entrypoint of its operation and surface.
-  for (const route of routes) {
-    const cell = profileById(profiles, 'native-conformal').operations[route.operation][route.surface];
-    assert.equal(cell.status, 'supported');
-    assert.ok(cell.entrypoints.some((entry) => entry.symbol === route.entrypoint), JSON.stringify(route));
+  for (const id of ['native-workflow', 'native-conformal']) {
+    assert.deepEqual(profileById(profiles, id).content_routes, []);
   }
 });
 

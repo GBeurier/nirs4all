@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 
-from ._workflow import _invoke
+from ._native_pipeline import _invoke
 
 
 def _cells(values: Any) -> Any:

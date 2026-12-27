@@ -14,8 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nirs4all_core._results import open_experiment, save_experiment
-from nirs4all_core._workflow import run
-from test_workflow_native import fixture
+from test_native_pipeline import saved_run
 
 
 @unittest.skipUnless(importlib.util.find_spec("dag_ml") and importlib.util.find_spec("nirs4all_core._native"),
@@ -65,9 +64,7 @@ class ExperimentTest(unittest.TestCase):
 
     def _trained(self) -> tuple[Path, Path]:
         """The result files and the model of one run."""
-        native, archive = self.root / "trained", self.root / "trained.n4a"
-        run(fixture(), archive=archive, results_directory=native, run_id="run:trained")
-        return native, archive
+        return saved_run(self.root / "trained", "run:trained")
 
     def test_reopen_preserves_native_scores_and_sample_identities(self) -> None:
         experiment = save_experiment(

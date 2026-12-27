@@ -529,7 +529,7 @@ def test_related_rows_without_folds_stay_together():
         assert len(fold_sides(outcome)) == 2 and shared_units(outcome, ids, units) == 0
 
 
-@pytest.mark.parametrize("route", ["splitter", "group splitter", "dense"])
+@pytest.mark.parametrize("route", ["splitter", "group splitter"])
 @pytest.mark.parametrize("relation", ["units", "origins"])
 def test_groups_do_not_hide_repeated_units(route, relation):
     """Every declared group is alone, so only the unit or origin joins the replicates."""
@@ -543,12 +543,8 @@ def test_groups_do_not_hide_repeated_units(route, relation):
         recipe["steps"].insert(0, {"method_id": "splitters.spxy_g_fold", "role": "splitter",
                                    "params": {"n_splits": 3}, "fit_inputs": {"groups": {"relations": True}}})
     crossing = f"leaks {'independent unit' if relation == 'units' else 'origin sample'} `u"
-    message = "independent samples" if route == "dense" else crossing
-    with pytest.raises(RuntimeError, match=message):
-        if route == "dense":
-            core.run(data, components=[1, 2], preprocessing="raw")
-        else:
-            core.run_pipeline(data, recipe)
+    with pytest.raises(RuntimeError, match=crossing):
+        core.run_pipeline(data, recipe)
 
 
 @pytest.mark.parametrize("relation", ["units", "origins"])
@@ -803,40 +799,50 @@ def test_stack_meta_model_sees_only_nested_oof(related):
             assert sorted(rows) == outside and close(np.ravel(block["values"]), fit(train)(x[rows]))
 
 
-# Dense workflow, archive, calibration and tuning ----------------------------
+# PLS recipes, calibration and tuning ----------------------------
 
 
-def dense_fit(x, y, components, preprocessing, scale=True):
-    prepare = (lambda a: a) if preprocessing == "raw" else (lambda a: savgol(snv(a)))
-    predict = pls(prepare(x), y, components, scale)
-    return lambda a: predict(prepare(a))
-
-
-def interleaved(ids):
-    return [f"f{k % 2}" for k in range(len(ids))]
-
-
-def dense_results(x, y, ids, settings, preprocessing):
-    return [cross_validate(x, y, interleaved(ids), lambda rows, s=s: dense_fit(x[rows], y[rows], s[0], preprocessing, s[1]))
-            for s in settings]
+def pls_steps(preprocessing, **params):
+    steps = [] if preprocessing == "raw" else [
+        {"class": "n4m:preprocessing.scatter.snv", "params": {"ddof": 0}},
+        {"class": "n4m:preprocessing.derivatives.savitzky_golay",
+         "params": {"window_length": 5, "polyorder": 2, "deriv": 0, "mode": "interp"}},
+    ]
+    steps.append({"model": {"class": "n4m:models.pls.pls_regression",
+                            "params": {"solver": "nipals", "scale_y": True, **params}}})
+    return steps
 
 
 @pytest.mark.parametrize(("seed", "preprocessing"), [(11, "raw"), (12, "snv_savgol")])
-def test_dense_archive_calibration_and_retraining(tmp_path, seed, preprocessing):
+def test_pls_archive_calibration_and_retraining(tmp_path, seed, preprocessing):
     x, y, ids, _ = small_case(seed, p=9)
     components = [3, 1, 2]
-    model = core.run(record(x, y, ids), components=components, preprocessing=preprocessing, archive=tmp_path / "m.n4a")
-    outcome = model.outcome["training_outcome"]
-    expected = [rmse(y, oof) for oof, _ in dense_results(x, y, ids, [(c, True) for c in components], preprocessing)]
+    steps = pls_steps(preprocessing, scale_x=True, n_components={"_or_": components})
+    prepare = (lambda a: a) if preprocessing == "raw" else (lambda a: savgol(snv(a)))
+
+    def scores(x, y):
+        features = prepare(x)
+        folds = [f"f{k % 2}" for k in range(len(y))]
+        return [rmse(y, cross_validate(features, y, folds, lambda rows: pls(features[rows], y[rows], n))[0])
+                for n in components]
+
+    recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}
+    model = core.run_pipeline(record(x, y, ids), recipe)
+    outcome = model.outcome
+    expected = scores(x, y)
     best = components[int(np.argmin(expected))]
     assert close(cv_rmse(outcome), expected, 1e-8) and components[winner(outcome)] == best
-    refit = dense_fit(x, y, best, preprocessing)
+    fit = pls(prepare(x), y, best)
+
+    def refit(rows):
+        return fit(prepare(rows))
+
     assert close(flat_replay(model, x, ids), refit(x), 1e-8)
 
-    core.export(model, tmp_path / "export")
+    archive = model.export(tmp_path / "model.n4a")
     code = ("import json,sys,nirs4all_core as c;q=json.load(sys.stdin);"
-            "print(json.dumps(c.load(sys.argv[1]).predict(q['x'],sample_ids=q['ids'])['outputs'][0]['predictions'][0]['values']))")
-    fresh = subprocess.run([sys.executable, "-c", code, str(tmp_path / "export")], check=True, text=True,
+            "print(json.dumps(c.load_model(sys.argv[1]).predict(q['x'],sample_ids=q['ids'])['outputs'][0]['predictions'][0]['values']))")
+    fresh = subprocess.run([sys.executable, "-c", code, str(archive)], check=True, text=True,
                            input=json.dumps({"x": x.tolist(), "ids": ids}), capture_output=True).stdout
     assert np.array_equal(np.ravel(json.loads(fresh)), flat_replay(model, x, ids))
 
@@ -844,16 +850,14 @@ def test_dense_archive_calibration_and_retraining(tmp_path, seed, preprocessing)
     xc, yc = r.normal(size=(13, 9)).cumsum(1), r.normal(size=13)
     coverages, cohort = [0.5, 0.8, 0.95], [f"c{i}" for i in r.permutation(13)]
     with pytest.raises(RuntimeError):  # rank 14 of 13 has no finite radius
-        core.calibrate(model, record(xc, yc, cohort), coverages=coverages, archive=tmp_path / "e.n4a")
-    with pytest.raises(RuntimeError):  # a training sample cannot calibrate
-        core.calibrate(model, record(xc, yc, [ids[0], *cohort[1:]]), coverages=[0.5], archive=tmp_path / "o.n4a")
-    calibrated = core.calibrate(model, record(xc, yc, cohort), coverages=coverages,
+        core.calibrate_pipeline(model, record(xc, yc, cohort), coverages=coverages)
+    with pytest.warns(UserWarning, match="intervals are infinite"):
+        core.calibrate_pipeline(archive, record(xc, yc, cohort), coverages=coverages,
                                 small_sample_policy="unbounded", archive=tmp_path / "c.n4a")
     residuals, xt, yt = np.sort(np.abs(yc - refit(xc))), r.normal(size=(8, 9)).cumsum(1), r.normal(size=8) * 3
     test_ids = [f"t{i}" for i in range(8)]
-    prediction = core.load_calibrated(tmp_path / "c.n4a").predict(xt, sample_ids=test_ids)
-    measured = core.conformal_metrics(calibrated, prediction, yt, sample_ids=test_ids)["coverages"]
-    for coverage, block, metric in zip(coverages, prediction["interval_block"]["intervals"], measured, strict=True):
+    prediction = core.predict_intervals(tmp_path / "c.n4a", record(xt, yt, test_ids))
+    for coverage, block in zip(coverages, prediction["results"], strict=True):
         cells = [row[0] for row in block["cells"]]
         rank = math.ceil(14 * Fraction(str(coverage)))
         if rank > 13:
@@ -861,31 +865,51 @@ def test_dense_archive_calibration_and_retraining(tmp_path, seed, preprocessing)
             continue
         low, high = np.array([[c["lower"], c["upper"]] for c in cells]).T
         assert close(low, refit(xt) - residuals[rank - 1], 1e-8) and close(high, refit(xt) + residuals[rank - 1], 1e-8)
-        assert metric["metrics"][0]["empirical_coverage"] == np.mean((low <= yt) & (yt <= high))
+        assert block["row_metrics"]["observed_coverage"] == np.mean((low <= yt) & (yt <= high))
 
     x2, y2 = r.normal(size=(18, 9)).cumsum(1), r.normal(size=18)
     new_ids = [f"n{i:02d}" for i in range(18)]
-    again = model.retrain(record(x2, y2, new_ids), archive=tmp_path / "r.n4a")
-    results = dense_results(x2, y2, new_ids, [(c, True) for c in components], preprocessing)
-    best = components[int(np.argmin([rmse(y2, oof) for oof, _ in results]))]  # selection runs again
-    assert close(flat_replay(again, x, ids), dense_fit(x2, y2, best, preprocessing)(x), 1e-8)
+    again = model.retrain(record(x2, y2, new_ids))
+    best = components[int(np.argmin(scores(x2, y2)))]  # selection runs again
+    assert close(flat_replay(again, x, ids), pls(prepare(x2), y2, best)(prepare(x)), 1e-8)
 
 
 @pytest.mark.parametrize(("metric", "sampler"), [("rmse", "random"), ("r2", "tpe")])
 def test_tuning_scores_winner_and_resume(tmp_path, metric, sampler):
     x, y, ids, _ = small_case(21, p=9)
-    options = {"seed": 4, "sampler": sampler, "metric": metric}
-    study = core.tune(record(x, y, ids), trials=5, archive=tmp_path / "a.n4a", **options)
-    trials = [t["trial"] for t in study.trials()]
-    settings = [(int(t["parameters"]["n_components"]["value"]), bool(t["parameters"]["scale"]["value"])) for t in trials]
-    results = dense_results(x, y, ids, settings, "snv_savgol")
-    expected = [scores(y, oof)[metric] for oof, _ in results]
-    assert close([t["score"] for t in trials], expected, 1e-8)
-    best = int(np.argmax(expected) if metric == "r2" else np.argmin(expected))
-    assert close(flat_replay(study, x, ids), results[best][1], 1e-8)
-    part = core.tune(record(x, y, ids), trials=2, archive=tmp_path / "b.n4a", **options)
-    whole = part.resume(record(x, y, ids), trials=5, archive=tmp_path / "c.n4a")
-    assert [(t["trial"]["parameters"], t["trial"]["score"]) for t in whole.trials()] == [(t["parameters"], t["score"]) for t in trials]
+    from sklearn.metrics import r2_score, root_mean_squared_error
+    from sklearn.model_selection import PredefinedSplit
+
+    data = record(x, y, ids)
+    steps = pls_steps("snv_savgol")
+    options = {"seed": 91, "sampler": sampler, "metric": metric, "direction": "maximize" if metric == "r2" else "minimize",
+               "space": {"model.n_components": {"type": "int", "low": 1, "high": 3}, "model.scale_x": [False, True]}}
+
+    def run(count, checkpoint=None):
+        recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps, "tuning": dict(options, n_trials=count)}
+        return core.run_pipeline(data, recipe, search_checkpoint=checkpoint)
+
+    def history(model):
+        return [(trial["params"], trial["score"]) for trial in model.outcome["variant_records"]]
+
+    study = run(5)
+    score = r2_score if metric == "r2" else root_mean_squared_error
+    folds = PredefinedSplit(np.arange(len(y)) % 2)
+    features = savgol(snv(x))
+    for params, actual in history(study):
+        estimator = PLSRegression(params["model.n_components"], scale=params["model.scale_x"])
+        expected = [score(y[test], estimator.fit(features[train], y[train]).predict(features[test])) for train, test in folds.split()]
+        assert actual == pytest.approx(np.mean(expected), abs=1e-10)
+    best = (max if metric == "r2" else min)(history(study), key=lambda trial: trial[1])[0]
+    refit = pls(features, y, best["model.n_components"], best["model.scale_x"])
+    assert close(flat_replay(study, x, ids), refit(features), 1e-8)
+    storage = str(tmp_path / "study.json")
+    part = run(2, {"storage": storage})
+    resumed = run(5, {"storage": storage, "resume": True})
+    assert history(part) == history(study)[:2]
+    assert history(resumed) == history(study)
+    assert resumed.outcome["execution_bundle"]["refit_artifacts"] == study.outcome["execution_bundle"]["refit_artifacts"]
+    assert np.array_equal(flat_replay(resumed, x, ids), flat_replay(study, x, ids))
 
 
 # Portable pipelines ---------------------------------------------------------

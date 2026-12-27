@@ -17,7 +17,6 @@ use crate::conformal_rows::{
 use crate::n4a::{
     open_owned_n4a_bytes, write_n4a_update, N4aMemberInput, N4aMemoryBudget, OwnedN4a,
 };
-use crate::n4a_native_package::read_native_package;
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::pipeline_workflow::dsl_cut_target::scoring_targets;
 use crate::pipeline_workflow::dsl_sources::training_columns;
@@ -235,14 +234,6 @@ fn execute(
             }
             None => conformal_rows::conformal_request(request)?,
         },
-        "conformal-load" => {
-            let archive = archive.ok_or("conformal-load reads the bytes of a file")?;
-            let archive = read_native_package(&archive, None).map_err(text)?;
-            let package = archive.predictor_package().map_err(text)?;
-            let calibration = package.conformal_calibration.as_ref();
-            let calibration = calibration.ok_or("archive has no calibrator")?;
-            json!({"schema": "nirs4all.calibrated.v1", "calibration": calibration})
-        }
         "robustness-report" => json!({"rows": robustness_page::rows(&input)?}),
         "robustness-datasets" => pipeline_robustness::robustness_datasets(request, library)?,
         "robustness-predictions" => pipeline_robustness::robustness_predictions(request, library)?,

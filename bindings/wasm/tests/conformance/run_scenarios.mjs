@@ -137,13 +137,6 @@ async function observe(plan, recipe, work) {
     return { fit: owner(calibration), replay: owner(await n4a.applyCalibration(calibration, query.predictions, query.sample_ids, { ...names(query), yTrue: query.truth })) };
   }
   if (route === 'native-conformal') return conformal(plan, recipe, work, asks);
-  if (route === 'native-tune') {
-    const archive = join(work, `${host}.n4a`), { trials, seed, metric } = recipe;
-    const fit = owner(await n4a.command('tuning-run', { ...library(), archive, sourceId: 'spectra', runId: 'run:tuning', sampler: 'random', trials: encode(trials), seed: encode(seed), metric }, read(plan.data)));
-    if (!asks('predict')) return { fit };
-    const { x, sample_ids } = exact(read(plan.query));
-    return { fit, replay: owner(await n4a.command('workflow-predict', { ...library(), archive, runId: 'run:predict' }, { x, sample_ids })) };
-  }
   const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
   let model, data;
   if (route === 'native-multimodal') model = await n4a.runMultimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
@@ -167,21 +160,17 @@ async function observe(plan, recipe, work) {
   return answer;
 }
 
-async function conformal(plan, { preprocessing, components, coverages, small_sample_policy: smallSamplePolicy }, work, asks) {
-  const model = join(work, `${host}.n4a`), archive = join(work, `${host}.calibrated.n4a`);
-  await n4a.command('workflow-run', { ...library(), archive: model, sourceId: 'spectra', runId: 'run:workflow', preprocessing, components: encode(components),
-    resultsDirectory: join(work, `${host}.results`) }, read(plan.data));
-  const receipt = await n4a.command('conformal-calibrate', { ...library(), archive: model, destination: archive, sourceId: 'spectra', runId: 'run:calibrate',
-    coverages: encode(coverages), smallSamplePolicy: encode(smallSamplePolicy) }, read(plan.calibration));
+async function conformal(plan, { pipeline, coverages, small_sample_policy: smallSamplePolicy }, work, asks) {
+  const model = await n4a.run(pipeline, await n4a.dataset(read(plan.data)), { saveArtifacts: false, saveCharts: false });
+  const file = await n4a.export(model, join(work, `${host}.n4a`)), archive = join(work, `${host}.calibrated.n4a`);
+  const receipt = await n4a.calibrate(file, read(plan.calibration), { coverages: JSON.parse(encode(coverages)), smallSamplePolicy, archive });
   const fit = { calibration: owner(receipt) };
   if (!asks('predict')) return { fit };
-  const { x, sample_ids, y } = exact(read(plan.query));
-  const loaded = n4a.nativeJSON(await n4a.command('conformal-load', { archive }));
-  const prediction = await n4a.command('conformal-predict', { ...library(), archive, runId: 'run:predict' }, { x, sample_ids });
+  const prediction = await n4a.command('conformal-pipeline', { ...library(), archive, runId: 'run:predict' }, { dataset: exact(read(plan.query_record)) });
   fit.prediction = owner(prediction);
   if (asks('metrics')) {
-    const measure = (ids) => n4a.command('conformal-metrics', {}, { calibration_json: loaded, prediction_json: n4a.nativeJSON(prediction),
-      truth: { sample_ids: ids, values: y.map((value) => [value].flat()) } });
+    const { sample_ids, y } = json(plan.query);
+    const measure = (givenIds) => n4a.applyCalibration(archive, prediction.predictions, prediction.sample_ids, { givenIds, yTrue: y });
     fit.metrics = owner(await measure(sample_ids));
     fit.reversed_truth_refusal = await measure([...sample_ids].reverse()).then(() => 'accepted', (error) => error.message);
   }

@@ -198,10 +198,8 @@ file-relative path, so a host mounts one module only.
 **Request.** DAG assembles the linear training request:
 `dag_ml_core::native_pipeline_training_request(&facts, &recipe, &manifests)`.
 Core supplies IO facts and the host's controller manifests, and re-exports the
-recipe types from DAG. The historical V2 PLS request stays in `io_training.rs`
-until its callers migrate. `request_transition.rs` compares the moved request
-with the pre-move source on three fold paths and both target selections. The
-pre-move copy is test-only and is deleted with the transition.
+recipe types from DAG. `request_transition.rs` checks fold provenance,
+row order, masks and the exclusion of held-out rows.
 
 With an invalid recipe or a non-train relation in the supplied training facts
 (not the full record) and a broken runtime, the

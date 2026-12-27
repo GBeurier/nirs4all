@@ -53,7 +53,7 @@ NOTES = [
 STEP_KEYWORDS: dict[str, tuple[str, ...]] = {
     "branch": ("by_source", "by_metadata", "by_tag", "by_filter"), "merge": ("features", "predictions", "sources", "concat"),
     **dict.fromkeys(("split", "exclude", "tag", "y_processing", "sample_augmentation", "feature_augmentation", "concat_transform",
-                     "rep_to_sources", "rep_to_pp", "model", "finetune_params", "residual", "_or_", "_range_", "_log_range_", "_grid_",
+                     "rep_to_sources", "rep_to_pp", "model", "tuning", "finetune_params", "residual", "_or_", "_range_", "_log_range_", "_grid_",
                      "_zip_", "_cartesian_", "_chain_", "_sample_", "pick", "arrange", "count"), ()),
 }
 

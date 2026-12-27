@@ -78,7 +78,7 @@ def _check_winner(view: dict[str, Any], winner_variant_id: str) -> None:
 
 def _check_archive(directory: Path) -> None:
     """Core compares the model with the results: run, winner, scores and predictions."""
-    from ._workflow import _invoke
+    from ._native_pipeline import _invoke
 
     try:
         _invoke(None, "experiment-open", None, input=directory)

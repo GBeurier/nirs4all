@@ -308,12 +308,20 @@ impl Audit {
         let targets = points.targets(record);
         let read = |at: &[usize]| {
             let seen = seen.take(at);
-            let mut result = json!({"n_samples": at.len(), "metrics": metrics(&seen, &targets, &points.classes)?});
+            let mut intervals = Vec::new();
+            let mut result = json!({"n_samples": at.len(), "metrics": metrics(&seen, &targets, &points.classes)?,
+                "sample_ids": seen.rows.sample_ids, "point_predictions": seen.rows.predictions});
             if let Some(calibration) = calibration {
                 let mut applied = calibration.apply(&seen.rows)?;
-                for result in applied["results"].as_array_mut().into_iter().flatten() {
-                    let result = result.as_object_mut();
-                    result.map(|result| (result.remove("cells"), result.remove("sets")));
+                for level in applied["results"].as_array_mut().into_iter().flatten() {
+                    if let Some(cells) = level
+                        .as_object_mut()
+                        .and_then(|level| level.remove("cells"))
+                    {
+                        intervals.push(json!({
+                            "columns": level["columns"], "coverage": level["coverage"], "cells": cells
+                        }));
+                    }
                 }
                 let guarantee = match shifted {
                     true => json!("invalidated"),
@@ -322,6 +330,7 @@ impl Audit {
                 result["conformal"] = json!({"results": applied["results"], "guarantee": guarantee,
                     "training_overlap": applied["training_overlap"]});
             }
+            result["intervals"] = Value::Array(intervals);
             Ok::<_, String>(result)
         };
         let mut result = read(&every)?;

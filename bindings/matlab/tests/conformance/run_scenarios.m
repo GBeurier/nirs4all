@@ -195,39 +195,27 @@ if strcmp(plan.route, 'conformal-rows')
     fit = owner(calibration); replay = owner(nirs4all.applyCalibration(calibration, source.query.predictions, source.query.sample_ids, options{:}));
     return
 end
-if any(strcmp(plan.route, {'native-conformal', 'native-tune'}))
-    archive = fullfile(work, 'octave.n4a'); flags = library_only(); flags.source_id = 'spectra'; flags.archive = archive; named = '';
-    if given(plan, 'query'), named = read(plan.query); query = object('x', member(named, 'x'), 'sample_ids', member(named, 'sample_ids')); end
-    using = struct('archive', archive, 'methods_library', methods_library(), 'run_id', 'run:predict');
-end
 if strcmp(plan.route, 'native-conformal')
-    flags.run_id = 'run:workflow'; flags.preprocessing = jsondecode(member(recipe, 'preprocessing'));
-    flags.components = member(recipe, 'components'); flags.results_directory = fullfile(work, 'octave.results');
-    nirs4all.command('workflow-run', flags, data);
-    using.archive = fullfile(work, 'octave.calibrated.n4a'); 
-    receipt = nirs4all.command('conformal-calibrate', struct('archive', archive, 'destination', using.archive, 'source_id', 'spectra', ...
-        'methods_library', methods_library(), 'run_id', 'run:calibrate', 'coverages', member(recipe, 'coverages'), ...
-        'small_sample_policy', member(recipe, 'small_sample_policy')), read(plan.calibration));
+    model = nirs4all.run(member(recipe, 'pipeline'), nirs4all.dataset(data), 'saveCharts', false, 'saveArtifacts', false);
+    file = nirs4all.export(model, fullfile(work, 'octave.n4a')); options = jsondecode(recipe);
+    archive = fullfile(work, 'octave.calibrated.n4a');
+    receipt = nirs4all.calibrate(file, read(plan.calibration), 'coverages', options.coverages, ...
+        'smallSamplePolicy', options.small_sample_policy, 'archive', archive);
     fit = {'calibration', owner(receipt)};
     if asks(plan, 'predict')
-        loaded = owner(nirs4all.command('conformal-load', struct('archive', using.archive)));
-        prediction = owner(nirs4all.command('conformal-predict', using, query)); fit = [fit {'prediction', prediction}];
+        using = struct('archive', archive, 'methods_library', methods_library(), 'run_id', 'run:predict');
+        prediction = nirs4all.command('conformal-pipeline', using, object('dataset', read(plan.query_record)));
+        fit = [fit {'prediction', owner(prediction)}];
         if asks(plan, 'metrics')
-            values = json(plan.query); measured = nirs4all.internal.matrixJSON(values.y(:));
-            measure = @(ids) nirs4all.command('conformal-metrics', struct(), object('calibration_json', jsonencode(loaded), ...
-                'prediction_json', jsonencode(prediction), 'truth', object('sample_ids', nirs4all.internal.list(ids), 'values', measured)));
+            values = json(plan.query);
+            measure = @(ids) nirs4all.applyCalibration(archive, prediction.predictions, prediction.sample_ids, ...
+                'yTrue', values.y(:), 'givenIds', ids);
             fit = [fit {'metrics', owner(measure(values.sample_ids))}]; reversed = 'accepted';
             try, measure(flipud(values.sample_ids(:))); catch err, reversed = err.message; end
             fit = [fit {'reversed_truth_refusal', jsonencode(reversed)}];
         end
     end
     fit = object(fit{:}); return
-end
-if strcmp(plan.route, 'native-tune')
-    o = jsondecode(recipe); flags.trials = o.trials; flags.seed = o.seed; flags.sampler = 'random'; flags.metric = o.metric; flags.run_id = 'run:tuning';
-    fit = owner(nirs4all.command('tuning-run', flags, data));
-    if asks(plan, 'predict'), replay = owner(nirs4all.command('workflow-predict', using, query)); end
-    return
 end
 if strcmp(plan.route, 'native-multimodal')
     model = nirs4all.runMultimodal(data, member(recipe, 'pipeline'), jsondecode(member(recipe, 'source_policies'))); more = {};

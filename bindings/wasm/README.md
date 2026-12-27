@@ -130,7 +130,13 @@ describes classes with their probabilities, several targets, weights of the rows
 module [`nirs4all/classic-ml`](https://github.com/GBeurier/nirs4all-core/blob/main/docs/CLASSIC_ML_JS.md) has
 adapters for the packages `ml`, `ml-random-forest` and `scikitjs`.
 
+A `tuning` search scores a trial by the mean of its fold scores. Use the same
+`storage` file and set `resume` to true to continue a search.
+
 ## Intervals, robustness and explanations
+
+In the report from `robustness`, the reference and each scenario include
+`sample_ids`, `point_predictions` and `intervals`.
 
 ```js
 import { operator, run, predict, calibrate, predictCalibrated, robustness, robustnessRows, explain } from 'nirs4all';

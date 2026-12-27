@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ._workflow import _invoke
+from ._native_pipeline import _invoke
 
 
 def resolve_python_runtime(

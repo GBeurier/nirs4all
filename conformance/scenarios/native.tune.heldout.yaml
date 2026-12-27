@@ -1,0 +1,38 @@
+schema: nirs4all.test-scenario.v0
+id: native.tune.heldout
+title: A test row stays out of the PLS search and refit
+families: [T04, T05, T06, T14]
+origin:
+  kind: definition
+  ref: tools/derive_workflow_scenarios.py (scikit-learn on alternating folds)
+route: native
+data: data/workflow_dense_12x7.heldout.json
+query: data/workflow_dense_12x7.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv", params: {ddof: 0}}
+    - {class: "n4m:preprocessing.derivatives.savitzky_golay", params: {window_length: 5, polyorder: 2, deriv: 0, mode: interp}}
+    - model: {class: "n4m:models.pls.pls_regression", params: {solver: nipals, scale_y: true}}
+  tuning:
+    engine: n4m
+    sampler: random
+    seed: 91
+    metric: r2
+    direction: maximize
+    n_trials: 4
+    space:
+      model.n_components: {type: int, low: 1, high: 3}
+      model.scale_x: [false, true]
+expect:
+  outcome: run
+  anchor: anchors/native.tune.heldout.json
+  search: {atol: 2.0e-10}
+  selection: {metric: r2, objective: maximize, scope: oof, atol: 2.0e-10}
+  oof: {atol: 2.0e-10}
+  fit_scope: {folds: interleaved, count: 2}
+  replay: {atol: 2.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

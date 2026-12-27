@@ -1,9 +1,8 @@
 //! Native archive transport for hosts that do not embed the Rust aggregate.
 //!
 //! Core validates the container and passes the original package bytes to DAG-ML.
-//! DAG-ML owns package validation, process callbacks, hydration and replay. This
-//! Dataset commands delegate construction to IO. Workflow commands compose
-//! existing upstream entry points; the binary never interprets numerical state.
+//! DAG-ML owns package validation, process callbacks, hydration and replay.
+//! IO constructs datasets. Pipeline commands run the supplied recipe.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -27,10 +26,7 @@ use crate::n4a_owner_portable::n4a_container_view;
 use crate::pipeline_robustness::{
     robustness_datasets, robustness_pipeline, robustness_predictions,
 };
-use crate::{
-    preflight_methods_archive_v2_library, run_dense_regression_workflow,
-    DenseRegressionPreprocessing, DenseRegressionWorkflowRequest,
-};
+use crate::preflight_methods_archive_v2_library;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -66,7 +62,14 @@ fn options(
         | "dataset-content"
         | "multimodal-predictor-check"
         | "dataset-compatible-schemas" => &["input", "output"],
-        "multimodal-replay-inputs" => &["archive", "input", "output", "workdir"],
+        "multimodal-replay-inputs" => &[
+            "archive",
+            "input",
+            "output",
+            "workdir",
+            "entrypoint",
+            "memory-budget-bytes",
+        ],
         "runtime-resolve-r" => &["input", "output", "bundle"],
         "runtime-prepare-r" => &[
             "input",
@@ -102,7 +105,6 @@ fn options(
         "results-read" => &["input", "output"],
         "experiment-save" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
-        "workflow-load" => &["archive", "output"],
         "procedure-results-content-types" | "workspace-capabilities" => &["output"],
         "stack-export-affine"
         | "numerical-procedure-run"
@@ -119,10 +121,8 @@ fn options(
             "methods-library-sha256",
             "output",
         ],
-        "generate" | "recipe-expand" | "conformal-metrics" => &["input", "output"],
+        "generate" | "recipe-expand" => &["input", "output"],
         "recipe-keywords" => &["output"],
-        "robustness" => &["input", "archive", "methods-library", "run-id", "output"],
-        "conformal-load" | "tuning-load" => &["archive", "output"],
         "robustness-pipeline" => &[
             "input",
             "archive",
@@ -148,31 +148,6 @@ fn options(
             "destination",
             "output",
             "memory-budget-bytes",
-        ],
-        "tuning-run" => &[
-            "input",
-            "source-id",
-            "trials",
-            "seed",
-            "sampler",
-            "metric",
-            "methods-library",
-            "checkpoint-archive",
-            "archive",
-            "run-id",
-            "output",
-            "results-directory",
-        ],
-        "conformal-calibrate" => &[
-            "input",
-            "archive",
-            "destination",
-            "source-id",
-            "methods-library",
-            "run-id",
-            "coverages",
-            "small-sample-policy",
-            "output",
         ],
         "pipeline-export" | "native-multimodal-export" => &["input", "output", "destination"],
         "native-multimodal-run"
@@ -200,25 +175,6 @@ fn options(
         "pipeline-trained-on" => &["input", "output"],
         "pipeline-columns" => &["input", "output", "source-id", "methods-library"],
         "transfer-choice" => &["input", "output", "methods-library"],
-        "workflow-run" => &[
-            "input",
-            "source-id",
-            "components",
-            "preprocessing",
-            "methods-library",
-            "archive",
-            "run-id",
-            "output",
-            "results-directory",
-        ],
-        "workflow-predict" | "conformal-predict" => &[
-            "input",
-            "archive",
-            "methods-library",
-            "methods-library-sha256",
-            "run-id",
-            "output",
-        ],
         // Canonical V1 `.n4a` operations. None of them accepts a recipe on
         // retrain, a phase, an adapter or a controller: owners decide.
         "n4a-inspect" => &[
@@ -310,20 +266,7 @@ fn named_values(
         let key = key.strip_prefix("--").ok_or_else(|| {
             format!("expected a named --option, not `{key}`; `help` lists the commands")
         })?;
-        let native_options = matches!(
-            command.as_str(),
-            "workflow-load"
-                | "workflow-predict"
-                | "conformal-predict"
-                | "conformal-load"
-                | "conformal-calibrate"
-                | "tuning-load"
-                | "multimodal-replay-inputs"
-                | "robustness"
-        );
-        if !(allowed.contains(&key)
-            || native_options && matches!(key, "entrypoint" | "memory-budget-bytes"))
-        {
+        if !allowed.contains(&key) {
             return Err(format!("unsupported {command} option: --{key}").into());
         }
         let value = args
@@ -612,22 +555,6 @@ impl Drop for PublishedTrainingOutputs {
             }
         }
     }
-}
-
-fn staged_results(
-    training: &dag_ml_core::TrainingOutcome,
-    dataset: &crate::DatasetPackage,
-    source_id: &str,
-    destination: Option<&Path>,
-) -> Result<Option<(tempfile::TempDir, PathBuf)>> {
-    destination
-        .map(|target| {
-            let temporary = tempfile::tempdir_in(target.parent().ok_or("missing results parent")?)?;
-            let stage = temporary.path().join("results");
-            crate::results::write_training_results(training, dataset, source_id, &stage)?;
-            Ok((temporary, stage))
-        })
-        .transpose()
 }
 
 fn read_json_transport(path: &Path) -> Result<String> {
@@ -926,9 +853,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if command == "multimodal-replay-inputs" {
         return multimodal_replay_inputs(values);
     }
-    if command == "robustness" {
-        return robustness(values);
-    }
     if command == "transfer-choice" {
         let request: Value =
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
@@ -964,29 +888,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if command == "recipe-keywords" {
         let keywords = serde_json::from_str(&crate::generation::recipe_keywords_json()?)?;
         return emit_json(values, &keywords);
-    }
-    if command == "tuning-run" {
-        return tuning_run(values);
-    }
-    if command == "tuning-load" {
-        return tuning_load(values);
-    }
-    if command == "conformal-calibrate" {
-        return conformal_calibrate(values);
-    }
-    if command == "conformal-predict" {
-        return workflow_predict(values, true);
-    }
-    if command == "conformal-load" {
-        let archive = selected_native_archive(Path::new(required(values, "archive")?), values)?;
-        let package = archive.predictor_package()?.clone();
-        let calibration = package
-            .conformal_calibration
-            .ok_or("archive has no calibrator")?;
-        return emit_json(
-            values,
-            &json!({"schema": "nirs4all.calibrated.v1", "calibration": calibration}),
-        );
     }
     if command == "conformal-predictions" {
         let request = read_json_transport(Path::new(required(values, "input")?))?;
@@ -1040,39 +941,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             }
         };
         return emit_json(values, &result);
-    }
-    if command == "conformal-metrics" {
-        let input: Value =
-            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-        let calibration = if let Some(raw) = input.get("calibration_json") {
-            if input.get("calibration").is_some() {
-                return Err("ambiguous calibration transport".into());
-            }
-            let envelope: Value =
-                serde_json::from_str(raw.as_str().ok_or("calibration_json must be a string")?)?;
-            envelope["calibration"].clone()
-        } else {
-            input["calibration"].clone()
-        };
-        let intervals = if let Some(raw) = input.get("prediction_json") {
-            if input.get("intervals").is_some() {
-                return Err("ambiguous interval transport".into());
-            }
-            let prediction: Value =
-                serde_json::from_str(raw.as_str().ok_or("prediction_json must be a string")?)?;
-            prediction["interval_block"].clone()
-        } else {
-            input["intervals"].clone()
-        };
-        let result = crate::conformal_json::conformal_metrics_json(
-            &serde_json::to_string(&calibration)?,
-            &serde_json::to_string(&intervals)?,
-            &serde_json::to_string(&input["truth"])?,
-        )?;
-        return emit_json(values, &serde_json::from_str(&result)?);
-    }
-    if command == "workflow-load" {
-        return workflow_load(values);
     }
     if command == "experiment-save" {
         let experiment = crate::results::save_experiment_results(
@@ -1290,12 +1158,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         }
         return emit_json(values, &result);
     }
-    if command == "workflow-run" {
-        return workflow_run(values);
-    }
-    if command == "workflow-predict" {
-        return workflow_predict(values, false);
-    }
     if matches!(command, "dataset-normalize" | "dataset-u07-sources") {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let raw: Value = serde_json::from_str(&input)?;
@@ -1490,364 +1352,6 @@ fn multimodal_replay_inputs(values: &BTreeMap<String, OsString>) -> Result<()> {
         }
     }
     emit_json(values, &prepared)
-}
-
-fn workflow_load(values: &BTreeMap<String, OsString>) -> Result<()> {
-    let path = Path::new(required(values, "archive")?);
-    let archive = selected_native_archive(path, values)?;
-    let view = serde_json::to_value(archive_v2_view(&archive)?)?;
-    let package = archive.predictor_package()?.clone();
-    let outcome = archive.training_outcome()?.clone();
-    if outcome.outcome_fingerprint != package.training_outcome.outcome_fingerprint {
-        return Err("workflow outcome and signed package disagree".into());
-    }
-    let config = crate::dense_regression_workflow_config(&package)?;
-    emit_json(
-        values,
-        &json!({
-            "schema": "nirs4all.workflow.v1", "run_id": outcome.run_id,
-            "winner_variant_id": outcome.selected_variant_id, "training_outcome": outcome,
-            "model_archive": std::fs::canonicalize(path)?,
-            "archive_id": view["archive_id"], "archive_sha256": view["archive_sha256"],
-            "config": config,
-        }),
-    )
-}
-
-/// Numeric storage the IO owner selected for the trained feature source.
-fn feature_numeric_storage(
-    dataset: &nirs4all_io_crate::core::materialize::DatasetPackage,
-    source_id: &str,
-) -> Result<&'static str> {
-    use nirs4all_io_crate::core::materialize::PayloadBlock;
-    dataset
-        .partitions
-        .values()
-        .flat_map(|partition| &partition.payloads)
-        .find_map(|(_, block)| match block {
-            PayloadBlock::FeatureMatrix(features) if features.source_id == source_id => {
-                Some(features.matrix.precision.dtype.dtype())
-            }
-            _ => None,
-        })
-        .ok_or_else(|| "IO dataset package has no feature matrix for the trained source".into())
-}
-
-fn workflow_run(values: &BTreeMap<String, OsString>) -> Result<()> {
-    let destinations = training_destinations(values)?;
-    let archive_temporary = tempfile::tempdir_in(
-        destinations
-            .archive
-            .parent()
-            .ok_or("missing archive parent")?,
-    )?;
-    let archive_stage = archive_temporary.path().join("model.n4a");
-    let record: Value =
-        serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-    let source_id = text_option(values, "source-id")?;
-    let components: Vec<u32> = serde_json::from_str(text_option(values, "components")?)?;
-    let preprocessing_name = values
-        .get("preprocessing")
-        .map(|value| value.to_str().ok_or("preprocessing must be UTF-8"))
-        .transpose()?
-        .unwrap_or("snv_savgol");
-    let preprocessing = match preprocessing_name {
-        "raw" => DenseRegressionPreprocessing::Raw,
-        "snv_savgol" => DenseRegressionPreprocessing::SnvSavitzkyGolay,
-        _ => return Err("workflow preprocessing must be raw or snv_savgol".into()),
-    };
-    let dataset =
-        nirs4all_io_crate::core::public_dataset::dense_dataset_package(&record, source_id)
-            .map_err(|error| format!("IO dataset validation refused: {error}"))?;
-    let numeric_storage = feature_numeric_storage(&dataset, source_id)?;
-    let library = std::fs::canonicalize(Path::new(required(values, "methods-library")?))?;
-    let outcome = run_dense_regression_workflow(DenseRegressionWorkflowRequest {
-        dataset: &dataset,
-        source_id,
-        components: &components,
-        preprocessing,
-        methods_library_path: &library,
-        archive_path: &archive_stage,
-        run_id: text_option(values, "run-id")?,
-    })
-    .map_err(|error| format!("native workflow refused: {error}"))?;
-    let config = json!({"source_id": source_id, "components": components, "preprocessing": preprocessing_name});
-    let results = staged_results(
-        &outcome.training,
-        &dataset,
-        source_id,
-        destinations.results.as_deref(),
-    )?;
-    let mut published = PublishedTrainingOutputs::publish(
-        &archive_stage,
-        results.as_ref().map(|(_, path)| path.as_path()),
-        &destinations,
-    )?;
-    emit_json(
-        values,
-        &json!({
-            "schema": "nirs4all.workflow.v1", "run_id": outcome.training.run_id,
-            "winner_variant_id": outcome.training.selected_variant_id, "training_outcome": outcome.training,
-            "model_archive": destinations.archive, "archive_id": outcome.archive.archive_id(),
-            "archive_sha256": outcome.archive.archive_sha256(), "native_results_dir": destinations.results,
-            "config": config,
-            "numeric_storage": numeric_storage,
-        }),
-    )?;
-    published.committed = true;
-    Ok(())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorkflowPredictInput {
-    sample_ids: Vec<String>,
-    x: Vec<Vec<f64>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UncertaintyDatasetInput {
-    dataset: Value,
-    source_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ConformalPredictInput {
-    Dataset(UncertaintyDatasetInput),
-    Positional(WorkflowPredictInput),
-}
-
-fn workflow_predict(values: &BTreeMap<String, OsString>, conformal: bool) -> Result<()> {
-    let input_json = read_json_transport(Path::new(required(values, "input")?))?;
-    let archive = selected_native_archive(Path::new(required(values, "archive")?), values)?;
-    let (input, diagnostics) = if conformal {
-        let input: ConformalPredictInput = serde_json::from_str(&input_json)?;
-        let cohort = match &input {
-            ConformalPredictInput::Dataset(input) => {
-                crate::conformal::UncertaintyCohortInput::Dataset {
-                    record: &input.dataset,
-                    source_id: input.source_id.as_deref(),
-                }
-            }
-            ConformalPredictInput::Positional(input) => {
-                crate::conformal::UncertaintyCohortInput::Positional {
-                    x: &input.x,
-                    sample_ids: &input.sample_ids,
-                }
-            }
-        };
-        let resolved = crate::conformal::resolve_uncertainty_cohort(&archive, cohort)?;
-        (
-            WorkflowPredictInput {
-                sample_ids: resolved.sample_ids,
-                x: resolved.x,
-            },
-            resolved.diagnostics,
-        )
-    } else {
-        (
-            serde_json::from_str::<WorkflowPredictInput>(&input_json)?,
-            BTreeMap::new(),
-        )
-    };
-    let hash = values
-        .get("methods-library-sha256")
-        .map(|value| value.to_str().ok_or("Methods hash must be UTF-8"))
-        .transpose()?;
-    let request = crate::native_methods_replay::matrix_request(
-        &archive,
-        input.sample_ids,
-        input.x,
-        Path::new(required(values, "methods-library")?),
-        hash,
-        text_option(values, "run-id")?,
-        diagnostics,
-    )?;
-    if conformal {
-        let package = archive.predictor_package()?;
-        if package.execution_bundle.native_hpo_resume_state.is_some()
-            || crate::methods_contracts::is_browser_role_package(package)
-        {
-            let presentation = crate::native_methods_replay::predict_tuning_archive_v2_calibrated(
-                &archive, request,
-            )?;
-            return emit_json(values, &presentation);
-        }
-        let presentation =
-            crate::predict_methods_archive_v2_matrix_conformal_presentation_v2(&archive, request)?;
-        return emit_json(values, &serde_json::to_value(presentation)?);
-    }
-    let predicted = crate::native_methods_replay::replay_matrix(&archive, request)?;
-    emit_json(values, &serde_json::to_value(predicted)?)
-}
-
-fn conformal_calibrate(values: &BTreeMap<String, OsString>) -> Result<()> {
-    let mut publication_values = values.clone();
-    publication_values.insert("archive".into(), required(values, "destination")?.clone());
-    let destinations = training_destinations(&publication_values)?;
-    let temporary = tempfile::tempdir_in(
-        destinations
-            .archive
-            .parent()
-            .ok_or("missing calibration parent")?,
-    )?;
-    let archive_stage = temporary.path().join("calibrated.n4a");
-    let record: Value =
-        serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-    let source_id = text_option(values, "source-id")?;
-    let library = std::fs::canonicalize(Path::new(required(values, "methods-library")?))?;
-    let mut result = crate::conformal::calibrate_archive_selected(
-        crate::conformal::CalibrateArchiveRequest {
-            model_archive: Path::new(required(values, "archive")?),
-            calibration_record: &record,
-            source_id: Some(source_id),
-            methods_library_path: &library,
-            archive_path: &archive_stage,
-            run_id: text_option(values, "run-id")?,
-            coverages: serde_json::from_str(text_option(values, "coverages")?)?,
-            small_sample_policy: serde_json::from_str(text_option(values, "small-sample-policy")?)?,
-        },
-        selected_native_entry(values)?,
-        memory_budget(values)?,
-    )?;
-    let mut published = PublishedTrainingOutputs::publish(&archive_stage, None, &destinations)?;
-    result["model_archive"] = json!(destinations.archive);
-    emit_json(values, &result)?;
-    published.committed = true;
-    Ok(())
-}
-
-fn tuning_run(values: &BTreeMap<String, OsString>) -> Result<()> {
-    let destinations = training_destinations(values)?;
-    let archive_temporary = tempfile::tempdir_in(
-        destinations
-            .archive
-            .parent()
-            .ok_or("missing archive parent")?,
-    )?;
-    let archive_stage = archive_temporary.path().join("model.n4a");
-    let record: Value =
-        serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-    let source_id = text_option(values, "source-id")?;
-    let dataset =
-        nirs4all_io_crate::core::public_dataset::dense_dataset_package(&record, source_id)?;
-    let library = std::fs::canonicalize(Path::new(required(values, "methods-library")?))?;
-    let sampler: dag_ml_core::HpoSampler =
-        serde_json::from_value(json!(text_option(values, "sampler")?))?;
-    let metric = match text_option(values, "metric")? {
-        "rmse" => dag_ml_core::RegressionMetricKind::Rmse,
-        "mae" => dag_ml_core::RegressionMetricKind::Mae,
-        "r2" => dag_ml_core::RegressionMetricKind::R2,
-        _ => return Err("tuning metric must be rmse, mae or r2".into()),
-    };
-    let outcome = crate::tuning::run_dense_tuning(crate::tuning::DenseTuningRequest {
-        dataset: &dataset,
-        source_id,
-        trials: text_option(values, "trials")?.parse()?,
-        seed: text_option(values, "seed")?.parse()?,
-        sampler,
-        metric,
-        methods_library_path: &library,
-        checkpoint_archive: values.get("checkpoint-archive").map(Path::new),
-        archive_path: &archive_stage,
-        run_id: text_option(values, "run-id")?,
-    })?;
-    let results = staged_results(
-        &outcome.training,
-        &dataset,
-        source_id,
-        destinations.results.as_deref(),
-    )?;
-    let mut published = PublishedTrainingOutputs::publish(
-        &archive_stage,
-        results.as_ref().map(|(_, path)| path.as_path()),
-        &destinations,
-    )?;
-    emit_json(
-        values,
-        &json!({"schema": "nirs4all.tuning.v1", "training_outcome": outcome.training,
-        "model_archive": destinations.archive, "native_results_dir": destinations.results,
-        "archive_sha256": outcome.archive.archive_sha256()}),
-    )?;
-    published.committed = true;
-    Ok(())
-}
-
-fn tuning_load(values: &BTreeMap<String, OsString>) -> Result<()> {
-    let path = Path::new(required(values, "archive")?);
-    let archive = selected_native_archive(path, values)?;
-    let package = archive.predictor_package()?.clone();
-    if package.execution_bundle.native_hpo_resume_state.is_none() {
-        return Err("archive has no native tuning checkpoint".into());
-    }
-    let training = archive.training_outcome()?.clone();
-    if training.outcome_fingerprint != package.training_outcome.outcome_fingerprint {
-        return Err("tuning archive outcome differs from its package".into());
-    }
-    let template = serde_json::to_value(&package.template)?;
-    let descriptor = &template["campaign"]["metadata"]["native_hpo_operation"];
-    let source_id = template["campaign"]["data_bindings"]["model:pls"][0]["source_ids"][0]
-        .as_str()
-        .ok_or("missing native tuning source")?;
-    if !descriptor.is_object() {
-        return Err("missing native tuning descriptor".into());
-    }
-    let view = serde_json::to_value(archive_v2_view(&archive)?)?;
-    emit_json(
-        values,
-        &json!({"schema": "nirs4all.tuning.v1", "training_outcome": training,
-        "model_archive": std::fs::canonicalize(path)?, "archive_sha256": view["archive_sha256"],
-        "config": {"source_id": source_id, "trials": descriptor["trials"],
-            "seed": descriptor["study"]["optimizer"]["seed"],
-            "sampler": descriptor["study"]["optimizer"]["sampler"],
-            "metric": descriptor["study"]["optimizer"]["metric"]}}),
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RobustnessInput {
-    #[serde(default)]
-    sample_ids: Vec<String>,
-    #[serde(default)]
-    x: Vec<Vec<f64>>,
-    dataset: Option<Value>,
-    source_id: Option<String>,
-    truth: Vec<Vec<f64>>,
-    scenarios: Vec<dag_ml_core::public_robustness::FrozenRobustnessScenario>,
-}
-
-fn robustness(values: &BTreeMap<String, OsString>) -> Result<()> {
-    let input: RobustnessInput =
-        serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-    let library = std::fs::canonicalize(Path::new(required(values, "methods-library")?))?;
-    let mut bytes = Vec::new();
-    File::open(&library)?
-        .take(64 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > 64 * 1024 * 1024 {
-        return Err("Methods library exceeds identity budget".into());
-    }
-    let digest = format!("{:x}", Sha256::digest(bytes));
-    let archive = selected_native_archive(Path::new(required(values, "archive")?), values)?;
-    let result = crate::robustness::robustness_archive_loaded(
-        crate::robustness::FrozenRobustnessRequest {
-            archive_path: Path::new(required(values, "archive")?),
-            methods_library_path: &library,
-            methods_library_sha256: &digest,
-            sample_ids: input.sample_ids,
-            x: input.x,
-            dataset: input.dataset.as_ref(),
-            source_id: input.source_id.as_deref(),
-            truth: input.truth,
-            scenarios: input.scenarios,
-            run_id: text_option(values, "run-id")?,
-        },
-        &archive,
-    )?;
-    emit_json(values, &result)
 }
 
 // ---------------------------------------------------------------------------
@@ -2932,7 +2436,7 @@ mod tests {
         }
         let source = |command| options([command, "--source-id", ""].map(OsString::from));
         assert!(source("pipeline-run").is_ok());
-        assert!(source("workflow-run").is_err());
+        assert!(source("pipeline-predict").is_err());
     }
 
     #[test]

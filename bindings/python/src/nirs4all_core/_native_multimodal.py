@@ -11,8 +11,7 @@ from uuid import uuid4
 
 from . import _states
 from ._dataset import dataset
-from ._native_pipeline import _library
-from ._workflow import _invoke
+from ._native_pipeline import _invoke, _library
 
 
 class NativeMultimodal:

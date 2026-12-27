@@ -267,7 +267,7 @@ pub(crate) fn run_watched<T: Send>(
 
 /// `CommandRefused` of the package, with the message of a command.
 pub(crate) fn command_refused(py: Python<'_>, message: String) -> PyErr {
-    let kind = py.import("nirs4all_core._workflow");
+    let kind = py.import("nirs4all_core._native_pipeline");
     let kind = kind.and_then(|module| module.getattr("CommandRefused"));
     match kind.and_then(|kind| kind.call1((message,))) {
         Ok(error) => PyErr::from_value(error),

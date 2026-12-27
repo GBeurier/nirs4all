@@ -92,8 +92,17 @@ nirs4all workspace-best --workspace results --metric rmse --partition test --sco
 ## Results, models and files
 
 `results-read` answers a query, a ranking or the report table of a run, and `chart` draws its
-charts. `workflow-run`, `workflow-predict`, `tuning-run`, `conformal-calibrate`,
-`conformal-predict`, `robustness`, `pipeline-explain`, `pipeline-transform` and `transfer-choice` compute with the Methods library that
+charts. `pipeline-run` fits a recipe. To search, put `tuning` in the recipe. A trial
+takes the mean of the fold scores. Set `search_checkpoint` to `{"storage":"study.json"}`
+in the request, then add `"resume":true` to that object to continue the search.
+`pipeline-export` writes the model and `pipeline-load` reads it.
+
+`conformal-pipeline` calibrates the model or predicts with its calibration.
+`robustness-pipeline` returns the reference and each scenario with `sample_ids`,
+`point_predictions` and `intervals`. Use `conformal-predictions` and
+`robustness-predictions` to supply predictions directly.
+
+`pipeline-predict`, `pipeline-explain`, `pipeline-transform` and `transfer-choice` compute with the Methods library that
 `--methods-library` names. `pipeline-trained-on` reads `model` and `dataset` from its input, and
 answers whether this dataset trained the model.
 

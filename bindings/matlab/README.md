@@ -119,7 +119,13 @@ A fit gets `info.groups` and `info.axis` (a cell with the unit and positions whe
 A prediction or transformation can take `info` as its third argument for `sample_ids`, `metadata`
 and, when present, `group_names`. The host program is Octave even when MATLAB starts the run.
 
+A `tuning` search scores a trial by the mean of its fold scores. Use the same
+`storage` file and set `resume` to true to continue a search.
+
 ## Intervals, robustness and explanations
+
+In the report from `robustness`, the reference and each scenario include
+`sample_ids`, `point_predictions` and `intervals`.
 
 ```matlab
 fresh = struct('X', X + 0.01 * rand(40, 6), 'y', y, 'sampleIds', {arrayfun(@(i) sprintf('new%d', i), 1:40, 'UniformOutput', false)});
