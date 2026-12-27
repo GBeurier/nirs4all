@@ -122,7 +122,8 @@ def test_the_signal_is_declared_or_found():
     assert detect_signal_type(spectra * 100)[0] in (SignalType.REFLECTANCE_PERCENT, SignalType.TRANSMITTANCE_PERCENT)
     assert detect_signal_type(np.empty((0, 3)))[0] == SignalType.UNKNOWN
     assert [normalize_signal_type(name) for name in ("A", "log(1/R)", "kubelka-munk")] == [SignalType.ABSORBANCE, SignalType.LOG_1_R, SignalType.KUBELKA_MUNK]
-    with pytest.raises(ValueError, match="Unknown signal type 'volts'"):
+    assert [normalize_signal_type(signal) for signal in SignalType] == list(SignalType)
+    with pytest.raises(ValueError, match="signal_type: 'volts' is not valid; expected one of 'auto', 'absorbance'"):
         data.set_signal_type("volts")
 
 

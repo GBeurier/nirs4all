@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+import nirs4all_io as nio
 import numpy as np
 
 
@@ -24,25 +25,12 @@ class SignalType(StrEnum):
 
 
 SignalTypeInput = str | SignalType
-_OTHER_NAMES = {
-    SignalType.ABSORBANCE: ("a", "abs", "absorption"),
-    SignalType.REFLECTANCE: ("r", "ref", "refl"),
-    SignalType.REFLECTANCE_PERCENT: ("%r", "r%", "percent_reflectance", "reflectance_percent"),
-    SignalType.TRANSMITTANCE: ("t", "trans", "transmission"),
-    SignalType.TRANSMITTANCE_PERCENT: ("%t", "t%", "percent_transmittance", "transmittance_percent"),
-    SignalType.KUBELKA_MUNK: ("km", "kubelka-munk", "f(r)"),
-    SignalType.LOG_1_R: ("log(1/r)", "-log(r)", "-log10(r)"),
-    SignalType.LOG_1_T: ("log(1/t)", "-log(t)", "-log10(t)"),
-}
 
 
 def normalize_signal_type(signal_type: SignalTypeInput) -> SignalType:
-    """The signal type with this name, such as "A", "%R" or "reflectance"."""
-    name = str(signal_type).lower().strip()
-    for signal in SignalType:
-        if name == signal.value or name in _OTHER_NAMES.get(signal, ()):
-            return signal
-    raise ValueError(f"Unknown signal type '{signal_type}'. Valid options: {[signal.value for signal in SignalType]}")
+    """The signal type with this name, such as "A", "%R" or "reflectance". IO has the list of the names."""
+    name = nio.normalize_signal_type(str(signal_type))
+    return next(signal for signal in SignalType if nio.normalize_signal_type(signal.value) == name)
 
 
 def detect_signal_type(
