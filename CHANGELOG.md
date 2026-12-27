@@ -4,11 +4,11 @@
 
 - **A run needs the rows of the sources that its recipe reads, and no others.** A row that another source lacks stopped the
   fit. An operator of a host that takes its sources apart can name them in `reads_sources`: its model then predicts
-  from these sources alone. `auto_transfer_preproc` compares these sources and no others, and a source of series that
-  nothing reads needs no summary.
+  from these sources alone, also after a search, whose sources are those that any of its models reads. `auto_transfer_preproc`
+  compares these sources and no others, and a source of series that nothing reads needs no summary: none is computed.
 - **`scoring_targets` cuts new measured values into the classes of the training**, for the score of a model that cuts its
   target: `nirs4all_scoring_targets` in R, `scoringTargets` in JavaScript and Octave. A missing or a masked value has no class.
-  Every row needs one value for each predicted target.
+  Every row needs one value for each predicted target, and a list inside a value is refused.
 - A search goes on with its trials when the recipe writes the default of a parameter of the searched model.
 - **Declared sample names `s0`, `s1` are compared as any other name.** Core took them for the numbers of rows without a
   name: a calibration on the training samples kept its intervals `active`, a retrain on corrected targets replaced the

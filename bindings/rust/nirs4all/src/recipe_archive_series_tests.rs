@@ -2,7 +2,7 @@
 //! computed here from the observations.
 use super::super::super::sources::two;
 use super::*;
-use crate::pipeline_workflow::dsl_series::SUMMARY;
+use crate::pipeline_workflow::dsl_series::{summarized, SUMMARY};
 
 /// The series of a sample: `3 + row % 4` observations of two channels.
 fn observations(row: usize) -> Vec<[f64; 2]> {
@@ -191,10 +191,24 @@ fn a_series_that_nothing_reads_needs_no_step() {
         close(&replayed(&made.container, &data).unwrap().0, &rows);
         close(&stored_rows(&made.container).unwrap().0, &rows);
     }
+    // No number is computed for it.
+    let (made, ..) = summarized(&data, &steps, "").unwrap().unwrap();
+    let made = &made["dataset"]["sources"][1]["array"]["values"];
+    assert!(!made.to_string().contains(['1', '2', '3']), "{made}");
+    let halves = json!([{"split": {"class": "toy:lib.Halves"}}, swir, ridge]);
+    with_toys(&[&toy("toy")], || trained(&halves, &data)).unwrap();
     let spxy = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
     let concat = json!({"merge": {"sources": "concat"}});
-    for steps in [json!([concat, ridge]), json!([spxy, swir, ridge])] {
-        let error = trained(&steps, &data).unwrap_err();
+    // The first splitter chooses the test rows from the spectra of every source, too.
+    let test =
+        json!({"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}});
+    let folds = json!({"split": {"class": "toy:lib.Halves"}});
+    for steps in [
+        json!([concat, ridge]),
+        json!([spxy, swir, ridge]),
+        json!([test, folds, swir, ridge]),
+    ] {
+        let error = with_toys(&[&toy("toy")], || trained(&steps, &data)).unwrap_err();
         assert!(error.contains("different lengths"), "{steps}: {error}");
     }
 }

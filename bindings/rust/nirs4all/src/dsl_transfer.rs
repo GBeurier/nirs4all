@@ -242,7 +242,7 @@ pub(super) fn choose(
     dataset: &Value,
     source_id: &str,
     library: &Path,
-    read: &dyn Fn(&[String]) -> Option<BTreeSet<String>>,
+    read: &dyn Fn(&[String]) -> BTreeSet<String>,
 ) -> Result<Choice, String> {
     let options = match &asked.options {
         Value::Null => json!({}),
@@ -262,12 +262,10 @@ pub(super) fn choose(
         .collect::<Vec<_>>();
     let names = sources.iter().filter_map(|source| source["name"].as_str());
     let names = names.map(str::to_owned).collect::<Vec<_>>();
-    let read = (names.len() > 1).then(|| read(&names)).flatten();
-    let is_read = |source: &&Value| match &read {
-        Some(read) => source["name"]
-            .as_str()
-            .is_some_and(|name| read.contains(name)),
-        None => true,
+    let read = read(&names);
+    let is_read = |source: &&Value| {
+        let name = source["name"].as_str();
+        name.is_some_and(|name| read.contains(name))
     };
     let sources = sources.into_iter().filter(is_read);
     let sources = sources.map(|source| {
@@ -410,7 +408,9 @@ pub fn transfer_choice(request: &Value, library: &Path) -> Result<Value, String>
         mut record,
         warnings,
         ..
-    } = choose(&asked, &request["dataset"], source_id, library, &|_| None)?;
+    } = choose(&asked, &request["dataset"], source_id, library, &|names| {
+        names.iter().cloned().collect()
+    })?;
     record["pipeline"] = json!(steps);
     record["warnings"] = json!(warnings);
     Ok(record)

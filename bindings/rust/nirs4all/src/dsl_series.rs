@@ -126,8 +126,8 @@ type Summarized = (Value, Value, Vec<(String, String)>);
 
 /// The dataset with a table in place of each source of series, and the recipe `dsl` without the
 /// steps that made these tables. None without such a source. An empty `source_id` reads every
-/// source. The Methods runtime is configured. The recipe can leave a source out, whose table then
-/// comes from the default summary: the sources that it reads are known when it is compiled.
+/// source. The Methods runtime is configured. The table of a source without a step has zeros: a
+/// recipe that reads it is refused.
 pub(crate) fn summarized(
     dataset: &Value,
     dsl: &Value,
@@ -195,8 +195,8 @@ pub(crate) fn summarized(
         }
         // An absent sample keeps its mark, and the merge of the sources decides about it.
         step["params"]["missing_policy"] = json!("zero_with_indicator");
-        if packed.values.is_empty() {
-            // Methods needs one observation, and no sample of these rows has a series.
+        // Methods needs one observation, and the samples of these rows can all lack their series.
+        if packed.values.is_empty() || without_step.iter().any(|(other, _)| other == name) {
             write_table(
                 source,
                 &columns,
