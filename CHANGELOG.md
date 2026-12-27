@@ -6,7 +6,8 @@
   `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. They need
   no library and work in every language. See `docs/datasets_and_folds.md`.
 - The command `dataset-read` gives the dataset of a run from a file, a folder, a configuration, or the
-  arrays of a host with what it says about their rows.
+  arrays of a host with what it says about their rows. It reads `.npy`, `.npz` and `.mat` files in every
+  language, and the shared scenario `dataset.arrays` compares the languages on them.
 - `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
   `--stop FILE`, which stops the run when this file exists.
 - The end to end scripts `consume_repository_descriptor.py` and `run_multimodal_roundtrip.py` no longer

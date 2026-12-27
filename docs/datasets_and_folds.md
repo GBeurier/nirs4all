@@ -41,6 +41,14 @@ The answer has `dataset`, a record that every command reads, and beside it the m
 `folds`, `repetition`, `aggregate`, `row_numbers` and `operands`. `summary` counts the rows, and
 `warnings` says what the reading left out. `--record record.json` writes the record in its own file.
 
+A `.npz` or `.mat` file with several arrays needs the name of the one to read: `key` for `.npz`, `variable`
+for `.mat`.
+
+```json
+{"input": {"train_x": "wheat.npz", "train_x_params": {"key": "X"},
+           "train_y": "wheat.npz", "train_y_params": {"key": "y"}}}
+```
+
 ## Name the folds in a recipe
 
 A recipe names the usual folds by a word. They need no library: DAG-ML makes them.
