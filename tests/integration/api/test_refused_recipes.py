@@ -12,7 +12,6 @@ PARAMETER = "Invalid parameter 'n_componentz'"
 
 
 @pytest.mark.parametrize("step, message", [
-    ({"_comment": "text"}, "unknown step keyword"),
     ({"name": "scaling"}, "unknown step keyword"),
     (PLS + "X", CLASS.format(PLS + "X")),
     ({"class": PLS + "X"}, CLASS.format(PLS + "X")),

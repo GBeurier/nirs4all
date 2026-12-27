@@ -176,24 +176,15 @@ Native numerical methods have supported portable state profiles. Host-specific P
 
 CPU → browser prediction, browser → CPU prediction, retraining and new calibration are separate operations. Demonstrating one does not automatically demonstrate another. Use the exact text loader for native packages in JavaScript so large signed integers are not rounded during parse/re-encoding.
 
-```{dropdown} Advanced: browser/CPU tuning and calibration transport
+```{dropdown} Advanced: calibration in a browser of a model from the CPU
 
-The bounded browser SNV/Savitzky–Golay/PLS tuning producer exports
-`nirs4all.browser-tuning.v1` with an initial-full-refit package. Python Core
-`load_browser_tuning(record_or_path).predict(prediction_dataset)` validates its
-native package, HPO request/search/checkpoint provenance and frozen source
-binding, then rehydrates Methods state and predicts on CPU without FIT.
-Target-free prediction rows must retain the trained source schema. Loading this
-record does not resume its browser optimizer on CPU.
-
-In the reverse direction, a supported CPU Archive V2 with C-native Methods
+A supported CPU Archive V2 with C-native Methods
 state can be loaded by the browser consumer. The `methods.pls` replay profile
 also supports browser conformal calibration from real calibration inputs. Calibration predicts with the frozen model and fits a
 calibrator; it does not refit the predictor. Use disjoint calibration and test
-cohorts with explicit IDs. The initial browser HPO role-pipeline package and a
-CPU Archive V2 remain separate contracts.
+cohorts with explicit IDs.
 
-Generic N4ME operator replay and these bounded tuning/calibration profiles have
+Generic N4ME operator replay and this bounded calibration profile have
 separate qualification evidence. Neither implies support for arbitrary host
 weights, every optimizer, every operator or every cross-language archive path.
 

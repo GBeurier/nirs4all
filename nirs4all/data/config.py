@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import nirs4all_io as nio
 
@@ -19,11 +19,11 @@ from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_sig
 
 
 def _declared(
-    task_type: Any = "auto", signal_type: SignalTypeInput | None = None, repetition: str | None = None, aggregate: str | bool | None = None,
+    task_type: Any = "auto", signal_type: SignalTypeInput | None = None, repetition: str | Literal[False] | None = None, aggregate: str | Literal[False] | None = None,
     aggregate_method: str | None = None, aggregate_exclude_outliers: bool | None = None,
 ) -> dict[str, Any]:
     """The settings of one dataset as arguments of `nirs4all_io.load_rows`. None and "auto" declare nothing."""
-    joined = {"column": "y" if aggregate is True else aggregate, "method": aggregate_method, "exclude_outliers": aggregate_exclude_outliers}
+    joined = {"column": aggregate, "method": aggregate_method, "exclude_outliers": aggregate_exclude_outliers}
     joined = {name: value for name, value in joined.items() if value is not None}
     rows = {"task_type": None if task_type in (None, "auto") else task_of(task_type), "repetition": repetition, "aggregate": False if aggregate is False else joined or None}
     signal = SignalType.AUTO if signal_type is None else normalize_signal_type(signal_type)
@@ -33,7 +33,7 @@ def _declared(
 def _describe(config: Any, given: dict[str, Any]) -> dict[str, Any]:
     """Describe one item of the configurations of a run, with its settings."""
     if isinstance(config, SpectroDataset):
-        return {"input": {"_preloaded_dataset": config}, "rows": {"repetition": config.repetition, **given["rows"], "name": config.name}}
+        return {"input": {"_preloaded_dataset": config}, "rows": {"name": config.name}}
     if not isinstance(config, (str, Path, Mapping)):
         raise ValueError(f"Invalid dataset configuration type: {type(config).__name__}")
     described: dict[str, Any] = nio.describe_rows(config if isinstance(config, (str, Path, dict)) else dict(config), **given)
@@ -48,8 +48,8 @@ class DatasetConfigs:
         configurations: Any,
         task_type: str | list[str] = "auto",
         signal_type: SignalTypeInput | list[SignalTypeInput] | None = None,
-        repetition: str | list[str | None] | None = None,
-        aggregate: str | bool | list[str | bool | None] | None = None,
+        repetition: str | Literal[False] | list[str | Literal[False] | None] | None = None,
+        aggregate: str | Literal[False] | list[str | Literal[False] | None] | None = None,
         aggregate_method: str | list[str] | None = None,
         aggregate_exclude_outliers: bool | list[bool] | None = None,
     ):
@@ -61,9 +61,9 @@ class DatasetConfigs:
             configurations: A path, a configuration (see "Loading data" in the user guide), a `SpectroDataset`, or a list of them.
             task_type: "regression", "binary_classification" or "multiclass_classification". "auto" lets the targets decide.
             signal_type: The signal of every source, as "absorbance" or "reflectance%".
-            repetition: The metadata column whose equal values are scans of one sample. The folds keep them together, and
-                `aggregate` takes the same column.
-            aggregate: The metadata column whose rows get one prediction, or True for the rows with the same target.
+            repetition: The metadata column whose equal values are scans of one sample. The folds keep them together. By default the
+                column of `aggregate`, and False for none.
+            aggregate: The metadata column whose rows get one prediction. By default the column of `repetition`, and False for none.
             aggregate_method: "mean", "median" or "vote". By default, the mean of amounts and the vote of classes.
             aggregate_exclude_outliers: Leave out a prediction with a modified z-score above 3.5, in samples with more than two scans.
 
@@ -115,7 +115,9 @@ class DatasetConfigs:
     def get_dataset_at(self, index: int) -> SpectroDataset:
         """Read one dataset, with its settings. The caller can change it."""
         given = self._config(index).get("_preloaded_dataset")
-        dataset = view(*self._read(index)) if given is None else _with_settings(copy.deepcopy(given), self._given[index]["rows"])
+        dataset = view(*self._read(index)) if given is None else copy.deepcopy(given)
+        if given is not None:
+            nio.declare_settings(dataset, self._given[index]["rows"])
         if signal := self._given[index]["signal_type"]:
             for source in range(dataset.n_sources):
                 dataset.set_signal_type(signal, src=source)
@@ -141,25 +143,5 @@ class DatasetConfigs:
 
     @property
     def repetitions(self) -> list[str | None]:
-        """The repetition column of each dataset."""
-        return [one["rows"].get("repetition") or None for one in self._described]
-
-
-def _with_settings(dataset: SpectroDataset, declared: dict[str, Any]) -> SpectroDataset:
-    """Give the settings of a user to a dataset in memory."""
-    settled = nio.settle_settings(declared, dataset.repetition)
-    if "task_type" in declared:
-        dataset.set_task_type(declared["task_type"])
-    if "repetition" in settled:
-        dataset.set_repetition(settled["repetition"])
-    if "aggregate" in settled:
-        dataset.set_aggregate(settled["aggregate"]["column"])
-    joined = declared.get("aggregate")
-    if joined is False:
-        dataset.set_aggregate(None)
-    elif joined:
-        if "method" in joined:
-            dataset.set_aggregate_method(joined["method"])
-        if "exclude_outliers" in joined:
-            dataset.set_aggregate_exclude_outliers(joined["exclude_outliers"])
-    return dataset
+        """The repetition column that the settings of each dataset name."""
+        return [self.get_dataset_at(index).repetition if "_preloaded_dataset" in one["input"] else nio.sample_column(one["rows"]) for index, one in enumerate(self._described)]

@@ -1,7 +1,7 @@
 """The option `tuning` of `nirs4all.run`: a search of Core over the parameters and the choices of the steps.
 
 DAG-ML reads the names of `space`, and Core joins the rows of `score_data` and `calibration_data` and keeps the file of the trials. This
-module gives them the steps, the arrays and the options of the user.
+module gives them the arrays and the options of the user.
 """
 
 from __future__ import annotations
@@ -17,9 +17,7 @@ from nirs4all_io import dataset_item
 from nirs4all.data.inputs import array_rows, names_in_metadata, read_dataset
 
 #: The options that the recipe language has under the same name.
-SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "coverage", "direction", "n_trials", "phases", "force_params", "space")
-#: The options of the file of the trials.
-STUDY = ("storage", "study_name", "resume")
+SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "coverage", "direction", "n_trials", "phases", "force_params", "space", "storage", "study_name", "resume")
 #: What a group of rows can have, in the order of a tuple.
 ROWS = ("X", "y", "sample_ids", "groups", "metadata")
 #: How to read a group of rows in a dataset.
@@ -31,12 +29,12 @@ class SearchStopped(RuntimeError):
 
 
 class Tuning:
-    """One search, as Core reads it: its steps, its options, its rows and the file of its trials.
+    """One search, as Core reads it: its options and its rows.
 
     `rows` is None when the user gave a dataset without more rows, which `run` reads as always.
     """
 
-    def __init__(self, pipeline: Any, data: Any, tuning: Any) -> None:
+    def __init__(self, data: Any, tuning: Any) -> None:
         given = tuning.to_dict() if hasattr(tuning, "to_dict") else tuning
         if not isinstance(given, Mapping):
             raise TypeError("`tuning` is a mapping of options.")
@@ -44,14 +42,10 @@ class Tuning:
         self._callback = given.pop("progress_callback", None)
         if self._callback is not None and not callable(self._callback):
             raise TypeError("`progress_callback` of `tuning` must be a function.")
-        _known(given, {*SEARCH, *STUDY, "score_data", "calibration_data"}, "tuning")
-        self.steps = _named(pipeline)
+        _known(given, {*SEARCH, "score_data", "calibration_data"}, "tuning")
         self.options = {key: given[key] for key in SEARCH if key in given}
         parts = {"train": data} | {part: given[f"{part}_data"] for part in ("score", "calibration") if given.get(f"{part}_data") is not None}
         self.rows = _records(parts) if len(parts) > 1 or _is_rows(data) else None
-        if given.get("resume") and "storage" not in given:
-            raise ValueError("`resume` needs `storage`, the folder of the trials to continue.")
-        self.checkpoint = {"search_checkpoint": {key: given[key] for key in STUDY if key in given}} if "storage" in given else {}
 
     @property
     def follow(self) -> Callable[[dict[str, Any]], None] | None:
@@ -72,11 +66,8 @@ def _known(given: Mapping[str, Any], known: set[str], place: str) -> None:
         raise UnsupportedRecipe(f"Core does not take the option `{other[0]}` of `{place}`. It reads: {', '.join(sorted(known))}.")
 
 
-def _named(pipeline: Any) -> list[Any]:
-    """The steps of the user. A step of a scikit-learn pipeline is a name and an object."""
-    from .core_run import steps_of
-
-    steps = pipeline.steps if hasattr(pipeline, "named_steps") else steps_of(pipeline if isinstance(pipeline, (list, Mapping, str)) else [pipeline])
+def searched_steps(steps: list[Any]) -> list[Any]:
+    """The steps under the names that `space` uses. A step of a scikit-learn pipeline is a name and an object."""
     steps = [{"name": step[0], "step": step[1]} if isinstance(step, tuple) and len(step) == 2 and isinstance(step[0], str) else step for step in steps]
     return [step for step in steps if not (isinstance(step, Mapping) and step.get("step", "") in (None, "passthrough"))]
 

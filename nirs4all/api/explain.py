@@ -18,6 +18,7 @@ from .results import ExplainResult
 from .run import Data
 
 FIGURES = ("spectral", "summary", "waterfall", "force", "beeswarm")
+_ONE_SOURCE = "{} reads one source, and this data has several. Leave it out: the default engine and `output_dir` give the values of every source."
 _AXES = {"wavelength": "Wavelength (nm)", "wavenumber": "Wavenumber (cm-1)", "feature_index": "Feature index"}
 
 
@@ -43,7 +44,8 @@ def explain(
             with Python operators loads their fitted objects, which can run code: open only a file you trust.
 
         data: The rows to explain: a path, an array, ``{"X": X, "metadata": columns}``, a ``SpectroDataset``
-            or a ``DatasetConfigs``. The background is drawn from them; see ``background_indices``.
+            or a ``DatasetConfigs``. Several sources are explained together: the name of a column has the one
+            of its source. The background is drawn from these rows; see ``background_indices``.
 
         name: A name for the data, in the printed text.
 
@@ -123,11 +125,15 @@ def explain(
         if options.get(key) is not None:
             options[key] = np.asarray(options[key]).tolist()
     x, given = rows_to_explain(fitted, data)
+    if x is None and figures:
+        raise ValueError(_ONE_SOURCE.format("`visualizations`"))
     if engine == "n4m":
         record = fitted.explain(None if "dataset" in given else x, **(given | options), method=explainer_type)
     else:
         from .explain_packages import explain_with
 
+        if x is None:
+            raise ValueError(_ONE_SOURCE.format(f"engine='{engine}'"))
         if "metadata" in given:
             raise ValueError(f"engine='{engine}' reads the columns alone, without `metadata`; use the default engine.")
         record = explain_with(engine, fitted, x, method=explainer_type, names=given.get("feature_names"), **options)
@@ -150,7 +156,7 @@ def explain(
         print(result.get_feature_importance(top_n=layout.get("max_display", 20)))
     if figures or folder is not None:
         target = Path(folder) if folder is not None else Path("workspace") / "explanations" / uuid4().hex
-        explained = x[record["rows"]["sample_indices"]]
+        explained = None if x is None else x[record["rows"]["sample_indices"]]
         _write(result, explained, target)
         _draw(result, explained, target, figures, layout, plots_visible)
     return result
@@ -169,21 +175,22 @@ def _check_waterfall(layout: Mapping[str, Any]) -> None:
         raise ValueError("The bins of a waterfall are disjoint and summed: give it a `bin_stride` equal to its `bin_size`, and `bin_aggregation` 'sum'.")
 
 
-def _write(result: ExplainResult, x: np.ndarray, folder: Path) -> None:
+def _write(result: ExplainResult, x: np.ndarray | None, folder: Path) -> None:
     import pandas as pd
 
     folder.mkdir(parents=True, exist_ok=True)
     record = result.to_explanation_v1()
     result.to_dataframe().to_csv(folder / "shap_values.csv", index=False)
-    names = record["feature_names"] if len(record["feature_names"]) == x.shape[1] else None
-    pd.DataFrame(x, columns=names).to_csv(folder / "input_features.csv", index=False)
+    if x is not None:
+        names = record["feature_names"] if len(record["feature_names"]) == x.shape[1] else None
+        pd.DataFrame(x, columns=names).to_csv(folder / "input_features.csv", index=False)
     (folder / "explanation_v1.json").write_text(json.dumps(record, indent=2, allow_nan=False), encoding="utf-8")
     result.visualizations["explanation_v1"] = folder / "explanation_v1.json"
 
 
-def _draw(result: ExplainResult, x: np.ndarray, folder: Path, figures: Sequence[str], layout: Mapping[str, Any], visible: bool) -> None:
+def _draw(result: ExplainResult, x: np.ndarray | None, folder: Path, figures: Sequence[str], layout: Mapping[str, Any], visible: bool) -> None:
     """Draw the figures. Each group of columns is one mark, at the mean of its columns."""
-    if not figures:
+    if not figures or x is None:
         return
 
     record = result.to_explanation_v1()

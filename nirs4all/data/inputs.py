@@ -5,7 +5,6 @@ This module only says what the user gave: the rows of `nirs4all_io.dataset_item`
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -36,14 +35,12 @@ def rows_of(data: Any) -> Rows:
         return data.declared()
     if isinstance(data, (np.ndarray, tuple)):
         return _of_arrays(data)
-    if isinstance(data, Mapping) and "X" in data:
-        return _of_mapping(data)
     return _configs(data).rows_at(0)
 
 
 def read_dataset(data: Any) -> SpectroDataset:
     """The dataset that `data` names, as in `rows_of`, for reading its rows."""
-    if isinstance(data, (np.ndarray, tuple)) or isinstance(data, Mapping) and "X" in data:
+    if isinstance(data, (np.ndarray, tuple)):
         dataset: SpectroDataset = view(*rows_of(data))
     else:
         dataset = data if isinstance(data, SpectroDataset) else _configs(data).get_dataset_at(0)
@@ -113,39 +110,3 @@ def _of_arrays(data: np.ndarray | tuple[Any, ...]) -> Rows:
         raise TypeError("A dataset tuple is (X, y), (X, y, {'groups': labels}) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")
     parts = dict(parts or {})
     return array_rows(x, y, groups=parts.pop("groups", None), partitions=parts)
-
-
-def _of_mapping(data: Mapping[str, Any]) -> Rows:
-    """Arrays by name. The other keys are those of a dataset configuration, whose loader keeps the columns aligned with `X` when it removes rows."""
-    config = {name: value for name, value in data.items() if name not in ("X", "y", "groups")}
-    if "train_x" in config or ("y" in data and "train_y" in config):
-        raise ValueError("dataset must not mix X/y and train_x/train_y declarations")
-    config["train_x"] = data["X"]
-    if "y" in data:
-        config["train_y"] = data["y"]
-    columns: dict[str, np.ndarray] = {}
-    if isinstance(data.get("metadata"), (Mapping, pd.DataFrame)):
-        columns = {str(name): np.asarray(values).reshape(-1) for name, values in config.pop("metadata").items()}
-    if (groups := data.get("groups")) is not None:
-        groups = np.asarray(groups).reshape(-1)
-        if "groups" in columns and columns["groups"].tolist() != groups.tolist():
-            raise ValueError("dataset declares two different 'groups': the key 'groups' and the metadata column 'groups'")
-        columns["groups"] = groups
-    if (names := config.pop("sample_ids", None)) is not None:
-        columns["sample_ids"] = np.asarray(names).reshape(-1)
-    if columns:
-        if "train_group" in config:
-            raise ValueError("dataset must not mix groups/metadata and train_group declarations")
-        if len({len(values) for values in columns.values()}) > 1:
-            raise ValueError("dataset metadata columns and groups must match X row count")
-        config["train_group"] = pd.DataFrame(columns)
-    # IO reads tables under these names. Here they are columns of the arrays.
-    if unused := [key for key, name in nio.canonical_keys(config).items() if config[key] is not None and name in (None, "targets", "metadata")]:
-        warnings.warn(
-            f"The dataset key(s) {', '.join(map(repr, unused))} are not used. Next to 'X' and 'y', a run reads 'groups', 'sample_ids' and 'metadata' "
-            "(one value per row) and the settings of a dataset configuration, for example 'repetition' and 'task_type'.",
-            UserWarning, stacklevel=3,
-        )
-    rows, matrices = DatasetConfigs({key: value for key, value in config.items() if key not in unused}).rows_at(0)
-    identity = rows["identity"] if names is None else {"sample_id": "sample_ids"}
-    return {**rows, "groups": None if groups is None else "groups", "identity": identity}, matrices
