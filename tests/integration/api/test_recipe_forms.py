@@ -151,7 +151,7 @@ def test_a_recipe_of_the_workspace_runs_as_it_was_written(tmp_path):
     (tmp_path / "recipe.json").write_text(json.dumps(kept[0]), encoding="utf-8")
     kept.append(tmp_path / "recipe.json")
     assert [_score(recipe, tmp_path) for recipe in kept] == [expected] * 3
-    with pytest.raises(ValueError, match="The recipe has the schema 'other'"):
+    with pytest.raises(ValueError, match="key `schema`: expected `dag-ml.pipeline-dsl.v1`"):
         _score({"schema": "other", "dsl": steps}, tmp_path)
 
 
