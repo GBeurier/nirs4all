@@ -37,6 +37,8 @@ have the same defaults in a Core recipe, in `nirs4all.run` and in `nirs4all_run`
 | Pipeline of Methods operators, with folds, selection and refit | `core.run_pipeline` | `nirs4all_run` | `run` | `run` |
 | SNV, Savitzky-Golay and PLS, with a search on components | `core.run` | `nirs4all_run`, with these three steps in the recipe | `run` | `run` |
 | Portable JSON or YAML recipe, with one split or none | `core.run_portable_pipeline` | `nirs4all_run`, with the path or the text of the recipe | `command('portable-pipeline-run', ...)` | `command('portable-pipeline-run', ...)` |
+| Read a table, a folder or a configuration as a dataset | `nirs4all.run` with its path | `nirs4all_dataset`, `nirs4all_run` with its path | `dataset`, `run` with its path | `dataset`, `run` with its path in Node.js |
+| Follow a run, task by task | `nirs4all.run` with `progress` | `nirs4all_run` with `progress` | `run` with `progress` (not in MATLAB) | `run` with `progress` |
 | Several sources (spectra, series, metadata) | `nirs4all.run` with an IO dataset, `nirs4all.run_multimodal` | `nirs4all_run_multimodal` | `runMultimodal` | `runMultimodal` in Node.js |
 
 Limits of the shared functions:

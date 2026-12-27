@@ -243,55 +243,44 @@ This file holds a run. See
 ### JavaScript (Node.js)
 
 ```bash
-npm install nirs4all @nirs4all/formats-wasm@~0.6.0
+npm install nirs4all
 ```
 
 ```js
-import fs from 'node:fs';
-import formats from '@nirs4all/formats-wasm';
 import { export as save, operator, predict, results, run } from 'nirs4all';
 
-function read(file) {
-  const rows = formats.openBytes(file, new Uint8Array(fs.readFileSync(file)));
-  return { X: rows.map((row) => Object.values(row.signals)[0].values),
-    y: rows.map((row) => row.targets.protein), sampleIds: rows.map((row) => row.metadata.sample_id) };
-}
+const table = (file, columns) => ({ sources: [{ id: 'table', role: 'mixed', input: file, params: { delimiter: ';', decimal_separator: ',' },
+  columns: { metadata: ['sample_id'], ...columns, features: 'rest' } }] });
 const recipe = [
   { split: 'n4m:splitters.spxy_fold', params: { n_splits: 5 } },
   operator('n4m:preprocessing.scatter.snv'),
   { _range_: [2, 5], param: 'n_components', model: operator('n4m:models.pls.pls_regression') }];
-const result = await run(recipe, read('spectra.csv'));
+const result = await run(recipe, table('spectra.csv', { targets: ['protein'] }));
 for (const row of await results(result, 'top', { n: 4 })) console.log(row.params.n_components, 'components, RMSE', row.rank_score);
 await save(result, 'model.n4a');
 
-const { X, sampleIds } = read('new.csv');
-const prediction = await predict('model.n4a', X, { sampleIds });
+const prediction = await predict('model.n4a', table('new.csv'));
 prediction.sample_ids.forEach((id, row) => console.log(id, prediction.y_pred[row]));
 ```
 
 ### MATLAB and Octave
 
 ```matlab
-[~, text] = system('head -n 1 spectra.csv'); wavelengths = str2double(strsplit(strtrim(text), ';')(2:end-1));
-split = @(file) cellfun(@(row) strsplit(row, ';'), ...
-    strsplit(strtrim(strrep(fileread(file), ',', '.')), sprintf('\n'))(2:end), 'UniformOutput', false);
-train = vertcat(split('spectra.csv'){:}); values = str2double(train(:, 2:end));
-fresh = vertcat(split('new.csv'){:});
+params = struct('delimiter', ';', 'decimal_separator', ',');
+table = @(file, columns) struct('sources', {{struct('id', 'table', 'role', 'mixed', 'input', file, 'params', params, 'columns', columns)}});
+data = table('spectra.csv', struct('metadata', {{'sample_id'}}, 'targets', {{'protein'}}, 'features', 'rest'));
+new = table('new.csv', struct('metadata', {{'sample_id'}}, 'features', 'rest'));
 
 recipe = ['[{"split": "n4m:splitters.spxy_fold", "params": {"n_splits": 5}}, "n4m:preprocessing.scatter.snv", ' ...
     '{"_range_": [2, 5], "param": "n_components", "model": {"class": "n4m:models.pls.pls_regression"}}]'];
-result = nirs4all.run(recipe, struct('X', values(:, 1:end-1), 'y', values(:, end), ...
-    'sampleIds', {train(:, 1)}, 'wavelengths', wavelengths));
+result = nirs4all.run(recipe, data);
 rows = nirs4all.results(result, 'top', 'n', 4);
 for k = 1:4, printf('%d components, RMSE %g\n', rows{k}.params.n_components, rows{k}.rank_score); end
 nirs4all.export(result, 'model.n4a');
 
-prediction = nirs4all.predict('model.n4a', str2double(fresh(:, 2:end)), 'sampleIds', fresh(:, 1));
+prediction = nirs4all.predict('model.n4a', new);
 [prediction.sample_ids(:), num2cell(prediction.y_pred)]
 ```
-
-This example uses the short indexing of Octave. In MATLAB, store the result of each call in a
-variable before you index it.
 
 ### Command line
 

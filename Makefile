@@ -97,7 +97,7 @@ test-matlab-parity:
 	cargo build -p nirs4all --bin nirs4all-core-archive
 	NIRS4ALL_CORE_CLI=$(abspath target/debug/nirs4all-core-archive) \
 	N4M_LIBRARY_PATH=$(NIRS4ALL_METHODS_LIB_DIR)/libn4m.so \
-	octave --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; workspaces"
+	octave --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; progress; workspaces"
 
 test-matlab-parity-if-available:
 	@if command -v octave >/dev/null 2>&1; then \

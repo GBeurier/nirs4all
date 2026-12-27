@@ -41,6 +41,27 @@ The answer has `dataset`, a record that every command reads, and beside it the m
 `folds`, `repetition`, `aggregate`, `row_numbers` and `operands`. `summary` counts the rows, and
 `warnings` says what the reading left out. `--record record.json` writes the record in its own file.
 
+In Octave and in JavaScript, `dataset` makes this request, and `run` takes the same values. Your options replace
+what the files say. A table with a column of text needs a configuration, which gives the role of each column:
+
+```matlab
+columns = struct('metadata', {{'plot'}}, 'targets', {{'protein'}}, 'features', 'rest');
+wheat = struct('sources', {{struct('id', 'wheat', 'role', 'mixed', 'input', 'wheat.csv', 'params', struct('delimiter', ','), 'columns', columns)}});
+data = nirs4all.dataset(wheat, [], 'groups', 'plot');
+```
+
+```javascript
+import { dataset } from 'nirs4all';
+
+const columns = { metadata: ['plot'], targets: ['protein'], features: 'rest' };
+const wheat = { sources: [{ id: 'wheat', role: 'mixed', input: 'wheat.csv', params: { delimiter: ',' }, columns }] };
+const data = await dataset(wheat, undefined, { groups: 'plot' });
+```
+
+With numbers only, the path is enough: `dataset('wheat.csv', undefined, { target: 'protein' })`.
+
+A page in a browser has no files: it gives `dataset` its arrays, and the same rules apply.
+
 ## Name the folds in a recipe
 
 A recipe names the usual folds by a word. They need no library: DAG-ML makes them.
@@ -81,17 +102,18 @@ nirs4all_run(list(list(split = "kfold", params = list(n_splits = 5, shuffle = TR
                   list(model = nirs4all_operator("n4m:models.pls.pls_regression", n_components = 5))), data)
 ```
 
-```octave
-pls = struct('class', 'n4m:models.pls.pls_regression', 'params', struct('n_components', 5));
+```matlab
 folds = struct('split', 'kfold', 'params', struct('n_splits', 5, 'shuffle', true), 'group_by', 'plot');
-recipe = struct('schema', 'dag-ml.pipeline-dsl.v1', 'dsl', struct('pipeline', {{folds, struct('model', pls)}}));
-model = nirs4all.runPipeline(data, recipe);
+recipe = {folds, struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 5))};
+result = nirs4all.run(recipe, data);
 ```
 
 ```javascript
-const recipe = { schema: 'dag-ml.pipeline-dsl.v1', dsl: { pipeline: [
+import { operator, run } from 'nirs4all';
+
+const recipe = [
   { split: 'kfold', params: { n_splits: 5, shuffle: true }, group_by: 'plot' },
-  { model: { class: 'n4m:models.pls.pls_regression', params: { n_components: 5 } } },
-] } };
-const model = await runPipeline(data, recipe);
+  { model: operator('n4m:models.pls.pls_regression', { n_components: 5 }) },
+];
+const result = await run(recipe, data);
 ```

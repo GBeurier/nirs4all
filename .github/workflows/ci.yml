@@ -272,7 +272,7 @@ jobs:
       - run: chmod +x dist/octave-native/nirs4all-core-archive
       - name: Run the Octave tests
         timeout-minutes: 6
-        run: octave --no-gui --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; workspaces; exit(0)"
+        run: octave --no-gui --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; progress; workspaces; exit(0)"
         env:
           NIRS4ALL_CORE_CLI: ${{ github.workspace }}/dist/octave-native/nirs4all-core-archive
           N4M_LIBRARY_PATH: ${{ github.workspace }}/dist/octave-native/libn4m.so
