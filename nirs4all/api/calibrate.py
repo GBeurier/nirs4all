@@ -10,11 +10,12 @@ from typing import Any, cast
 
 import nirs4all_core as core
 import numpy as np
+from nirs4all_core.host import calibrate_points, prediction_rows
 
 from nirs4all.hosts import PythonHost
 from nirs4all.workspace.records import read_record, save_record
 
-from ._model_rows import core_run_of, labelled_rows, metadata_column, names, predictor, rows_of_a_run
+from ._model_rows import model_source, points, rows_of_a_run
 from .results import PredictionInterval, PredictResult, row_names
 
 #: The profile of the calibrations in a workspace.
@@ -35,7 +36,7 @@ def calibrate(
     training_unit_ids: Sequence[str] | None = None,
     archive: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Calibrate the prediction intervals of a model on labelled rows that it never saw.
+    """Calibrate intervals or class sets on labelled rows that the model never saw.
 
     The intervals of new samples then hold the measured value with the requested frequency, when
     these samples come from the same population as the calibration rows. Use
@@ -46,8 +47,8 @@ def calibrate(
             ``nirs4all_core.run_pipeline``.
         data: The rows to calibrate with: ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids``,
             ``groups`` and ``metadata``, or a dataset with ``selector``. An estimator receives the names, the
-            groups and the metadata, one mapping for each row, when its ``predict`` has an argument for them. A result of Core also accepts a public
-            dataset record, with ``partition`` and ``samples`` in the selector.
+            groups and the metadata, one mapping for each row, when its ``predict`` or ``predict_proba`` asks for them.
+            A public dataset record accepts ``partition`` and ``samples`` in the selector.
         coverages: One coverage or several, such as ``0.9``.
         unit: Metadata column of a unit larger than the sample, such as ``"plot"``, when the rows of one
             plot are not independent. Each unit gives one score. For a dataset with a declared
@@ -63,32 +64,22 @@ def calibrate(
         archive: A new ``.n4a`` file for the model and its calibration, when ``model`` is a ``.n4a`` file.
 
     Returns:
-        The calibration, for :func:`predict_calibrated`. ``guarantee`` is ``"invalidated"`` when some of
+        The calibration, for :func:`predict_calibrated` or ``nirs4all_core.apply_calibration`` with class probabilities.
+        ``guarantee`` is ``"invalidated"`` when some of
         its samples trained or chose the model, and ``training_overlap`` says how this was checked.
     """
-    if (run := core_run_of(model)) is not None:
-        dataset, chosen, repetition = rows_of_a_run(data, selector)
-        return _calibrated(
-            core.calibrate_pipeline, run if archive is None else model, dataset, partition=chosen, host=PythonHost(), coverages=coverages, unit=unit,
-            group_by=names(group_by), multi_target_policy=multi_target_policy, small_sample_policy=small_sample_policy,
-            training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, archive=archive, repetition=repetition)
-    rows = labelled_rows(data, selector)
-    points = predictor(model)(rows, rows.X)
-    if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "iuf":
-        raise ValueError("prediction intervals need a regression. For the sets of classes of a classifier, give its probabilities and "
-                         "`classes` to nirs4all.calibrate_predictions")
-    rows.learn_task(points)
-    unit = unit if unit is not None else rows.unit
-    identity = points.metadata.get("row_identity")
-    if identity is None and not rows.named:
-        # A fitted estimator returns only the predictions. IO knows where the row numbers belong.
-        identity = {"dataset": rows.origin()["parent"]["dataset"], "numbered_rows": rows.sample_ids}
-    return _calibrated(
-        core.calibrate_predictions, rows.y, points.y_pred, rows.sample_ids, coverages=coverages, multi_target_policy=multi_target_policy,
-        small_sample_policy=small_sample_policy, unit=unit, unit_ids=None if unit is None else metadata_column(rows, unit),
-        group_by=names(group_by), groups={name: metadata_column(rows, name) for name in names(group_by)},
-        training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, row_identity=identity,
-        model=None if archive is None else model, archive=archive)
+    dataset, chosen, repetition = rows_of_a_run(data, selector)
+    options = {
+        "coverages": coverages, "unit": unit, "group_by": group_by, "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
+        "training_ids": training_ids, "training_unit_ids": training_unit_ids, "repetition": repetition,
+    }
+    with model_source(model, load=archive is None) as source:
+        if source is not None:
+            return _calibrated(core.calibrate_pipeline, source, dataset, partition=chosen, host=PythonHost(), archive=archive, **options)
+    if archive is not None:
+        raise ValueError("archive needs a .n4a file as model")
+    [rows] = prediction_rows([dataset], [chosen])
+    return _calibrated(calibrate_points, dataset, points(model, rows), **options)
 
 
 def _calibrated(function: Any, *args: Any, **options: Any) -> dict[str, Any]:
