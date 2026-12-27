@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -226,12 +227,34 @@ def test_a_classifier_gives_the_classes_of_the_user(labels, outputs):
     np.testing.assert_array_equal(names[shares.argmax(axis=1)], found)
 
 
+class FirstBands(torch.nn.Module):
+    """A line on the first bands."""
+
+    def __init__(self, bands):
+        super().__init__()
+        self.bands, self.layer = bands, line((bands,), {})
+
+    def forward(self, x):
+        return self.layer(x.reshape(len(x), -1)[:, :self.bands])
+
+
+@framework("pytorch")
+def first_bands(input_shape, params):
+    return FirstBands(params["bands"])
+
+
 def test_a_search_changes_the_layers_and_the_training():
-    space = {"model_params": {"width": [2, 4]}, "train_params": {"lr": [0.001, 0.05]}}
-    result = run([{"model": Watched, "params": {"epochs": 5}, "finetune_params": {"sampler": "grid", "model_params": {**space["model_params"], **space["train_params"]}}}])
-    search = result.results["manifest"]["run"]["searches"][-1] if hasattr(result, "results") else result._record["results"]["manifest"]["run"]["searches"][-1]
-    assert len(search["trials"]) == 4
-    assert search["params"]["width"] in (2, 4) and search["params"]["lr"] in (0.001, 0.05)
+    """The score of each trial is that of its own network, trained by hand with its own rate."""
+    space = {"sampler": "grid", "model_params": {"bands": [2, 6]}, "train_params": {"lr": [0.01, 0.05]}}
+    result = run([{"model": first_bands, "params": OPTIONS, "finetune_params": space}])
+    search = result._record["results"]["manifest"]["run"]["searches"][-1]
+    expected = {}
+    for bands, rate in itertools.product((2, 6), (0.01, 0.05)):
+        errors = [descent(X[train, :bands], Y[train], 30, rate)(X[held, :bands]) - Y[held] for train, held in FOLDS]
+        expected[bands, rate] = np.mean([np.sqrt(np.mean(error**2)) for error in errors])
+    found = {(trial["params"]["bands"], trial["params"]["lr"]): trial["score"] for trial in search["trials"]}
+    assert found == pytest.approx(expected, abs=1e-5)
+    assert (search["params"]["bands"], search["params"]["lr"]) == min(expected, key=expected.get)
 
 
 BATCHES: list[int] = []
