@@ -129,6 +129,46 @@ def test_scored_identities_reach_the_last_step_that_names_them() -> None:
     assert list(received) == [f"scored-{index}" for index in range(8)]
 
 
+class _LabelledPredictor(RegressorMixin, BaseEstimator):
+    """A model that is right only when it receives the names, the groups and the metadata of its rows."""
+
+    def __init__(self, alpha: float = 0.0) -> None:
+        self.alpha = alpha
+
+    def fit(self, X: Any, y: Any) -> _LabelledPredictor:
+        self.fitted_ = True
+        return self
+
+    def predict(self, X: Any, *, sample_ids: Any = None, groups: Any = None, metadata: Any = None) -> np.ndarray:
+        named = groups is not None and metadata is not None and [f"{group} {row['site']}" for group, row in zip(groups, metadata, strict=True)] == list(sample_ids)
+        return np.full(len(X), float(self.alpha) if named else 99.0)
+
+
+def _labelled(rows: slice, target: float) -> dict[str, Any]:
+    count = len(X[rows])
+    groups, sites = [f"batch-{row // 2}" for row in range(count)], [f"site-{row}" for row in range(count)]
+    names = [f"{group} {site}" for group, site in zip(groups, sites, strict=True)]
+    return {"X": X[rows], "y": np.full(count, target), "sample_ids": names, "groups": groups, "metadata": {"site": sites}}
+
+
+def test_scored_groups_and_metadata_reach_a_model_that_names_them(tmp_path: Path) -> None:
+    result = nirs4all.run([{"model": _LabelledPredictor()}], (X[TRAIN], Y[TRAIN]), workspace_path=tmp_path, verbose=0, tuning={
+        "engine": "optuna", "sampler": "grid", "n_trials": 2, "space": {"alpha": [0.0, 5.0]}, "metric": "rmse", "direction": "minimize",
+        "score_data": _labelled(SCORE, 5.0),
+    })
+    assert _trial_scores(result) == {0.0: 5.0, 5.0: 0.0}
+    # The chosen model later, from its run and from its file.
+    rows = _labelled(HELD_OUT, 5.0)
+    for model in (result, result.export(tmp_path / "model.n4a")):
+        np.testing.assert_array_equal(np.ravel(nirs4all.predict(model, {name: part for name, part in rows.items() if name != "y"}).y_pred), 5.0)
+
+
+def test_calibration_groups_and_metadata_reach_a_model_that_names_them() -> None:
+    model = _LabelledPredictor(5.0).fit(X[TRAIN], Y[TRAIN])
+    calibration = nirs4all.calibrate(model, _labelled(SCORE, 5.0), coverages=0.5, training_ids=())
+    assert nirs4all.predict_calibrated(calibration, [0.0], ["new"]).interval(0.5).upper[0] == 0.0
+
+
 def _calibrated_radius(predictor: Any) -> float:
     dataset = SpectroDataset("calibration")
     dataset.add_samples(X[SCORE].astype(np.float32), {"partition": "test"})

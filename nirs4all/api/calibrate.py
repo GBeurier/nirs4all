@@ -44,8 +44,9 @@ def calibrate(
     Args:
         model: What :func:`nirs4all.predict` accepts, a fitted estimator, or the result of
             ``nirs4all_core.run_pipeline``.
-        data: The rows to calibrate with: ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids`` and
-            ``metadata``, or a dataset with ``selector``. A result of Core also accepts a public
+        data: The rows to calibrate with: ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids``,
+            ``groups`` and ``metadata``, or a dataset with ``selector``. An estimator receives the names, the
+            groups and the metadata, one mapping for each row, when its ``predict`` has an argument for them. A result of Core also accepts a public
             dataset record.
         coverages: One coverage or several, such as ``0.9``.
         unit: Metadata column of a unit larger than the sample, such as ``"plot"``, when the rows of one

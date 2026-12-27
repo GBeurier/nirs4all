@@ -34,6 +34,8 @@ class LabelledRows:
     spectro: SpectroDataset | None = None
     unit: str | None = None
     """The column that names the physical sample of each row, when the dataset declares repeated scans."""
+    groups: str | None = None
+    """The metadata column of the groups."""
     task: str | None = None
     """What the targets are, once a prediction of the model showed it."""
 
@@ -60,12 +62,12 @@ class LabelledRows:
         if len(set(names)) < len(names):
             names = [f"row{at}" for at in range(len(names))]
         declared, matrices = self.rows
-        rows = {**declared, "sample_ids": names, "targets": target_columns(self.y), "metadata": metadata_columns(self.metadata), "task_type": self.task}
+        rows = {**declared, "sample_ids": names, "targets": target_columns(self.y), "metadata": metadata_columns(self.metadata), "groups": self.groups, "task_type": self.task}
         return {**in_text(dataset_item(rows, matrices, targets_read=True)["dataset"]), "origin_ids": self.sample_ids}
 
 
 def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed: str = "sample") -> LabelledRows:
-    """Read ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids`` and ``metadata``, or the selected rows of a dataset.
+    """Read ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids``, ``groups`` and ``metadata``, or the selected rows of a dataset.
 
     Rows without names are ``unnamed`` and their number: give another word to rows of another set.
     """
@@ -75,7 +77,9 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
         metadata = {str(name): np.asarray(cells).tolist() for name, cells in dict(data.get("metadata") or {}).items()}
         names = names_in_metadata(metadata, len(rows[1][0])) if names is None else names
         ids = [f"{unnamed}{at}" for at in range(len(rows[1][0]))] if names is None else [str(name) for name in names]
-        return LabelledRows(rows, _column_of(y), ids, metadata)
+        if (groups := data.get("groups")) is not None:
+            metadata["groups"] = np.asarray(groups).tolist()
+        return LabelledRows(rows, _column_of(y), ids, metadata, groups=None if groups is None else "groups")
     data = _one_dataset(data)
     chosen = _selected(data, selector)
     # Whole numbers and text are read as they were measured, not as label numbers.
@@ -86,7 +90,7 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     names = sample_names(data)
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, data.repetition)
+    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, data.repetition, data.groups_column)
 
 
 def _given_arrays(data: Any) -> dict[str, Any] | None:
@@ -95,8 +99,8 @@ def _given_arrays(data: Any) -> dict[str, Any] | None:
         data = dict(zip(("X", "y", "sample_ids", "metadata"), data, strict=False))
     if not (isinstance(data, Mapping) and "X" in data):
         return None
-    if unknown := sorted(set(data) - {"X", "y", "sample_ids", "metadata"}):
-        raise ValueError(f"labelled rows accept X, y, sample_ids and metadata, not {', '.join(map(str, unknown))}")
+    if unknown := sorted(set(data) - {"X", "y", "sample_ids", "groups", "metadata"}):
+        raise ValueError(f"labelled rows accept X, y, sample_ids, groups and metadata, not {', '.join(map(str, unknown))}")
     if data.get("y") is None:
         raise ValueError("labelled rows need their measured targets in y")
     return {name: part for name, part in data.items() if part is not None}
@@ -161,13 +165,17 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
     last = model
     while hasattr(last, "steps"):  # A `Pipeline` gives these inputs to its last step.
         last = last.steps[-1][1]
-    named = set(inspect.signature(last.predict).parameters) & {"sample_ids", "metadata"}
+    named = set(inspect.signature(last.predict).parameters) & {"sample_ids", "groups", "metadata"}
 
     def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:
         classes = getattr(model, "classes_", None)
         scores = model.predict_proba(X) if classes is not None and hasattr(model, "predict_proba") else None
-        given = {"sample_ids": rows.sample_ids, "metadata": rows.metadata or None}
-        return PredictResult(y_pred=model.predict(X, **{name: given[name] for name in named}), y_proba=scores, class_names=None if classes is None else list(classes))
+        given = {"sample_ids": rows.sample_ids}
+        if rows.groups is not None:
+            given["groups"] = rows.metadata[rows.groups]
+        if rows.metadata:  # One mapping for each row.
+            given["metadata"] = pd.DataFrame(rows.metadata, dtype=object).to_dict("records")
+        return PredictResult(y_pred=model.predict(X, **{name: given[name] for name in named & set(given)}), y_proba=scores, class_names=None if classes is None else list(classes))
 
     return ask
 

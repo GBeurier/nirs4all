@@ -124,8 +124,8 @@ def test_refusals_name_what_to_give(data):
         nirs4all.robustness(model, (X, y), calibration={"coverages": 0.8})
     with pytest.raises(ValueError, match="need their measured targets"):
         nirs4all.robustness(model, {"X": X})
-    with pytest.raises(ValueError, match="accept X, y, sample_ids and metadata, not groups"):
-        nirs4all.robustness(model, {"X": X, "y": y, "groups": y})
+    with pytest.raises(ValueError, match="accept X, y, sample_ids, groups and metadata, not weights"):
+        nirs4all.robustness(model, {"X": X, "y": y, "weights": y})
     with pytest.raises(RuntimeError, match="unknown scenario kind prediction_bias"):
         nirs4all.robustness(model, (X, y), scenarios=[{"kind": "prediction_bias", "severity": 1.0}])
 
