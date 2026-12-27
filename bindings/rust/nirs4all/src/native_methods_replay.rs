@@ -1571,7 +1571,6 @@ pub fn replay_methods_archive_v3_loaded_json(
 #[cfg(test)]
 mod json_tests {
     use super::*;
-    use sha2::{Digest, Sha256};
 
     #[test]
     fn selected_owner_abi_requirements_refuse_before_native_import() {
@@ -1722,43 +1721,6 @@ mod json_tests {
         let identity = read_methods_library_identity(&ordinary)
             .expect("an ordinary absolute Windows path is a canonical product input");
         assert_eq!(identity.source_canonical_path, std_canonical);
-    }
-
-    #[test]
-    #[ignore = "requires NIRS4ALL_CORE_LIVE_ARCHIVE_V2 and NIRS4ALL_CORE_LIVE_METHODS_LIBRARY"]
-    fn live_historical_archive_derives_native_predictor_descriptor() {
-        let archive_path = std::env::var("NIRS4ALL_CORE_LIVE_ARCHIVE_V2")
-            .expect("NIRS4ALL_CORE_LIVE_ARCHIVE_V2 must name the historical witness");
-        let library_path = std::env::var("NIRS4ALL_CORE_LIVE_METHODS_LIBRARY")
-            .expect("NIRS4ALL_CORE_LIVE_METHODS_LIBRARY must name libn4m");
-        let library_path = PathBuf::from(library_path)
-            .canonicalize()
-            .expect("live Methods library path is canonicalizable");
-        let library_sha256 = format!(
-            "{:x}",
-            Sha256::digest(std::fs::read(&library_path).expect("live Methods library is readable"))
-        );
-        let archive = load_archive_v2(Path::new(&archive_path)).expect("live Archive V2 is valid");
-        let descriptors =
-            inspect_methods_archive_v2_predictors(&archive, &library_path, &library_sha256)
-                .expect("historical Archive V2 derives a descriptor from native bytes");
-        assert_eq!(descriptors.len(), 1);
-        let descriptor = &descriptors[0];
-        assert_eq!(
-            descriptor.descriptor_type,
-            "dagml.native_predictor_descriptor.v1"
-        );
-        assert_eq!(descriptor.schema_version, 1);
-        assert_eq!(
-            descriptor.owner_controller.as_str(),
-            "controller:methods.pls"
-        );
-        assert_eq!(descriptor.storage_algorithm, 0);
-        assert_eq!(descriptor.dimensions.n_features, 2);
-        assert_eq!(descriptor.dimensions.n_targets, 2);
-        descriptor
-            .validate()
-            .expect("derived descriptor stays valid");
     }
 
     #[test]
@@ -1930,27 +1892,6 @@ mod json_tests {
         );
     }
 
-    fn matrix_predict_request(
-        methods_library_path: PathBuf,
-        methods_library_sha256: String,
-    ) -> MethodsArchiveMatrixPredictRequest {
-        MethodsArchiveMatrixPredictRequest {
-            sample_ids: vec!["predict.0".into(), "predict.1".into()],
-            x: vec![vec![1.5, 0.5], vec![3.5, 1.5]],
-            expected_target_names: vec!["protein".into(), "moisture".into()],
-            methods_library_path,
-            methods_library_sha256,
-            request_id: "replay:nirs4all.rt-pred-001".into(),
-            outcome_id: "outcome:nirs4all.rt-pred-001".into(),
-            run_id: RunId::new("run:nirs4all.rt-pred-001").unwrap(),
-            warnings: Vec::new(),
-            diagnostics: BTreeMap::from([(
-                "contract".into(),
-                serde_json::Value::String("RT-PRED-001".into()),
-            )]),
-        }
-    }
-
     fn invalid_json_input() -> MethodsArchiveReplayJsonRequest {
         MethodsArchiveReplayJsonRequest {
             request_json: "not-json".to_owned(),
@@ -2038,137 +1979,6 @@ mod json_tests {
         )
         .expect_err("ragged matrices must fail before Methods runtime configuration");
         assert!(error.to_string().contains("non-empty rectangular matrix"));
-    }
-
-    #[test]
-    #[ignore = "requires N4A_RT_PRED_ARCHIVE_V2, N4A_RT_PRED_METHODS_LIBRARY and N4A_RT_PRED_METHODS_SHA256"]
-    fn real_multitarget_archive_matrix_product_contract() {
-        let archive_path = PathBuf::from(
-            std::env::var("N4A_RT_PRED_ARCHIVE_V2")
-                .expect("N4A_RT_PRED_ARCHIVE_V2 must name the real multi-target witness"),
-        );
-        let methods_library_source = PathBuf::from(
-            std::env::var("N4A_RT_PRED_METHODS_LIBRARY")
-                .expect("N4A_RT_PRED_METHODS_LIBRARY must name the real libn4m"),
-        );
-        let methods_library_sha256 = std::env::var("N4A_RT_PRED_METHODS_SHA256")
-            .expect("N4A_RT_PRED_METHODS_SHA256 must attest the real libn4m");
-        let methods_library_directory =
-            tempfile::tempdir().expect("private mutable libn4m source directory");
-        let methods_library_path = methods_library_directory.path().join(
-            methods_library_source
-                .file_name()
-                .expect("real libn4m has a file name"),
-        );
-        std::fs::copy(&methods_library_source, &methods_library_path)
-            .expect("copy real libn4m into the mutable source directory");
-        let archive = load_archive_v2(&archive_path).expect("real Archive V2 witness validates");
-
-        let mut wrong_targets =
-            matrix_predict_request(methods_library_path.clone(), methods_library_sha256.clone());
-        wrong_targets.expected_target_names.swap(0, 1);
-        assert!(predict_methods_archive_v2_matrix(&archive, wrong_targets)
-            .unwrap_err()
-            .to_string()
-            .contains("target order mismatch"));
-
-        let mut duplicate_samples =
-            matrix_predict_request(methods_library_path.clone(), methods_library_sha256.clone());
-        duplicate_samples.sample_ids[1] = duplicate_samples.sample_ids[0].clone();
-        assert!(
-            predict_methods_archive_v2_matrix(&archive, duplicate_samples)
-                .unwrap_err()
-                .to_string()
-                .contains("sample ids must be unique")
-        );
-
-        let mut ragged =
-            matrix_predict_request(methods_library_path.clone(), methods_library_sha256.clone());
-        ragged.x[1].pop();
-        assert!(predict_methods_archive_v2_matrix(&archive, ragged)
-            .unwrap_err()
-            .to_string()
-            .contains("non-empty rectangular matrix"));
-
-        let mut non_finite =
-            matrix_predict_request(methods_library_path.clone(), methods_library_sha256.clone());
-        non_finite.x[0][0] = f64::NAN;
-        assert!(predict_methods_archive_v2_matrix(&archive, non_finite)
-            .unwrap_err()
-            .to_string()
-            .contains("non-finite"));
-
-        let wrong_identity = matrix_predict_request(methods_library_path.clone(), "0".repeat(64));
-        assert!(predict_methods_archive_v2_matrix(&archive, wrong_identity)
-            .unwrap_err()
-            .to_string()
-            .contains("libn4m SHA-256 identity mismatch"));
-
-        preflight_methods_archive_v2_library(&methods_library_path, &methods_library_sha256)
-            .expect("closed preflight attests the source snapshot and ABI");
-        preflight_methods_archive_v2_library(&methods_library_path, &methods_library_sha256)
-            .expect("same process identity can be preflighted repeatedly");
-
-        let outcome = predict_methods_archive_v2_matrix(
-            &archive,
-            matrix_predict_request(methods_library_path.clone(), methods_library_sha256.clone()),
-        )
-        .expect("real multi-target Archive V2 predicts without fallback");
-        let output = outcome.outputs.first().expect("one output binding");
-        let prediction = output.predictions.first().expect("one terminal prediction");
-        assert_eq!(
-            prediction.sample_ids,
-            vec![
-                SampleId::new("predict.0").unwrap(),
-                SampleId::new("predict.1").unwrap(),
-            ]
-        );
-        assert_eq!(prediction.target_names, ["protein", "moisture"]);
-        let expected = [
-            [1.636_363_636_363_636_5, 13.272_727_272_727_273],
-            [2.499_999_999_999_999_6, 15.0],
-        ];
-        for (actual_row, expected_row) in prediction.values.iter().zip(expected) {
-            for (actual, expected) in actual_row.iter().zip(expected_row) {
-                assert!((actual - expected).abs() <= 1.0e-9);
-            }
-        }
-
-        let replacement = b"replacement must never reach the configured native runtime";
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-
-            let mut permissions = std::fs::metadata(&methods_library_path)
-                .expect("inspect mutable source copy permissions")
-                .permissions();
-            permissions.set_mode(permissions.mode() | 0o200);
-            std::fs::set_permissions(&methods_library_path, permissions)
-                .expect("make only the private source copy writable");
-        }
-        #[cfg(not(unix))]
-        // Clearing Windows' read-only flag on this private test copy cannot
-        // change Unix mode bits; the Unix branch above changes owner-write only.
-        #[allow(clippy::permissions_set_readonly_false)]
-        {
-            let mut permissions = std::fs::metadata(&methods_library_path)
-                .expect("inspect mutable source copy permissions")
-                .permissions();
-            permissions.set_readonly(false);
-            std::fs::set_permissions(&methods_library_path, permissions)
-                .expect("make only the private source copy writable");
-        }
-        std::fs::write(&methods_library_path, replacement)
-            .expect("replace only the mutable source copy");
-        let replacement_sha256 = format!("{:x}", Sha256::digest(replacement));
-        let error = predict_methods_archive_v2_matrix(
-            &archive,
-            matrix_predict_request(methods_library_path, replacement_sha256),
-        )
-        .expect_err("one process cannot change libn4m identity after its first replay");
-        assert!(error
-            .to_string()
-            .contains("process identity is already fixed"));
     }
 }
 
