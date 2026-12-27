@@ -91,17 +91,15 @@ nirs4all_workspace(workspace, "pack", destination = "project.n4w")
 ```
 
 ```matlab
-workspace = nirs4all.openWorkspace('project');
-runs = workspace.runs();
-rows = workspace.predictions(runs(1).run_id);
-session = workspace.session(runs(1).run_id);
-prediction = session.predict(X, sampleIds);
-workspace.export('project.n4w');
-workspace.close();
+space = nirs4all.openWorkspace('project');
+runs = nirs4all.workspace(space, 'find_runs', 'readOnly', true);
+model = nirs4all.model(space, runs(1).run_id);
+prediction = nirs4all.predict(model, X, 'sampleIds', sampleIds);
+nirs4all.workspace(space, 'pack', 'destination', 'project.n4w');
 ```
 
 Restore into a new directory with `nirs4all_import_workspace` or
-`nirs4all.importWorkspace`. Closing the parent also closes its child sessions.
+`nirs4all.importWorkspace`.
 The direct clients use the same [native workspace CLI contract](native_workspace.md)
 for catalog reads, matrix replay and pack/unpack. The local R qualification
 exercised query, fitted prediction, archive round-trip, Unicode paths and

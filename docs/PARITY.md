@@ -127,7 +127,7 @@ equality by the Python gate. This complements the numerical oracle fixtures.
 The runner's scores describe **training** when there is no splitter and
 **selection_validation** when Kennard-Stone reserves rows. The selected
 component minimizes the same reported RMSE, so this result provides **no
-independent test estimate after selection**. MATLAB/Octave returns
+independent test estimate after selection**. The answer says it in
 `evaluation = {scope, independent_test: false}`. The former JS comparison and
 other-language reference records remain historical. Existing `testIndices` identifies
 the scored rows for compatibility; its name does not establish independence.
@@ -140,8 +140,7 @@ paths are separate APIs and are not replaced by this convenience runner.
 Before any numeric gate runs, the public *surface* must be identical across
 bindings. `bindings/python/tests/test_cross_language_surface.py` proves, in pure
 Python by reading the binding sources, that the upstream registry (keys + role
-strings) is identical across the **four core-owned** bindings — Python, WASM,
-MATLAB/Octave, and Rust — plus the machine-readable `compat/upstreams.toml`.
+strings) is identical across Python, WASM and Rust, plus the machine-readable `compat/upstreams.toml`.
 `bindings/python/tests/test_capability_matrix.py` additionally proves that the
 two native execution profiles in `compat/capabilities.toml` match the generated
 host data and the entrypoints and producers in the sources (see
@@ -205,13 +204,9 @@ the same upstream behavior.
 
 ## Current execution gates
 
-The browser evaluator runs the four paired dense recipes through the same
-Rust evaluation path as native Core. With the Methods JS distribution
-available, run `cd bindings/wasm && npm run build:native` followed by
-`NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 node --test tests/browser-portable-pipeline.test.js`.
-This gate uses Node to exercise the browser modules. It checks ordered
-identities and split indices, all candidate predictions, RMSE and the
-selected candidate against the Python oracle. It exercises no saved model.
+The [shared scenarios](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md)
+`portable.*` run these recipes in every language, and on a page with the host `browser`. They compare
+the folds, the predictions and the selected candidate with the references. They exercise no saved model.
 
 The Rust, Python, Octave and Node/WASM gates compare the four original
 portable recipes with the frozen SDK oracle. The additional
@@ -230,12 +225,8 @@ runner comparison, including selected coefficient replay, is archived verbatim
 as `.txt` under `tests/parity/reference/core-js-runner/`. It is not an active
 production qualification or a protocol-equivalent replacement for DAG refit.
 
-Active JS `bindings/wasm/tests/parity.test.js` preserves MBPLS and corrected
-GroupSparsePLS held-out references through Methods `fitModel` / `predictModel`
-with their original vectors and `<1e-10` tolerance.
-`bindings/wasm/tests/native-augmentation.test.js` preserves the 22 native/R
-augmentation cases at seed 42, exact inputs and `1e-10 * max(1, abs(expected))`
-tolerance. Current Python/R v8 envelope replay and named-refit checks remain
+The references of single methods, as MBPLS, GroupSparsePLS and the augmentations, are checked in
+the campaign of Methods for each of its bindings. Current Python/R v8 envelope replay and named-refit checks remain
 unchanged (`1e-12` historical replay; `1e-9` versioned fresh fit).
 
 Historical Python/R/Rust comparison commands below are retained as reference
@@ -311,12 +302,9 @@ NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
 cargo test -p nirs4all rust_binding_execution_matches_full_python_nirs4all_oracle -- --nocapture
 ```
 
-Run the strict MATLAB/Octave parity gate with `NIRS4ALL_CORE_CLI` and
-`N4M_LIBRARY_PATH` set:
+MATLAB/Octave runs these recipes in the program of Core, with the command
+`portable-pipeline-run`. Its tests check the exchange of the values:
 
 ```bash
-NIRS4ALL_CORE_PARITY_ORACLE=$PWD/tests/parity/expected/portable_python_oracle.json \
-NIRS4ALL_CORE_PARITY_FIXTURES=$PWD/tests/parity/fixtures \
-NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
-octave --quiet --eval "addpath('bindings/matlab/tests'); parity"
+make test-matlab-parity
 ```

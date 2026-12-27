@@ -33,12 +33,11 @@ and `predict`; every other operation, including `inspect`, `read`, `write` and
 | Action | Python | JavaScript/WASM | Rust |
 | --- | --- | --- | --- |
 | `import` | `open_native_package`, `read_archive_v2_payloads` | `readPortableArchiveV2` | `read_native_package` |
-| `export` | `write_native_predictor_package`, `write_native_refit_package` | `writeNativePredictorPackage`, `writeNativeRefitPackage` | `write_native_package_file` |
+| `export` | `write_native_predictor_package`, `write_native_refit_package` | unsupported | `write_native_package_file` |
 | `predict` | `predict_methods_archive_v2_matrix` | `replayMethodsArchiveV2` | `predict_methods_archive_v2_matrix` |
 
-MATLAB/Octave declares no entrypoint in this profile: its only Package-specific
-route is `predictMultimodalArchive` (a specific Package V2 route) plus the
-generic `n4aInspect`, with no general Package V2/V3 read or replay admission.
+MATLAB/Octave declares no entrypoint in this profile: its generic `inspectN4a`
+lists the content of such a file.
 Package V3 execution is not claimed on JavaScript/WASM (readable and storable,
 execution refused). `native-n4a-canonical` stays closed and refuses this feature
 explicitly. Pre-V1 physical Archive V2/V3 ZIP files are refused with a
@@ -58,10 +57,10 @@ and unknown owners stay opaque in the inspect view.
 
 | Action | Python | JavaScript/WASM | Rust | MATLAB/Octave |
 | --- | --- | --- | --- | --- |
-| `inspect` | `open_n4a_container` | `openN4aContainer` | `n4a_container_view` | `n4aInspect` |
-| `read` | `N4aContainer.member` | `openN4aContainer` | `open_owned_n4a_bytes` | `n4aRead` |
-| `write` | `write_n4a_container` | `writeN4aContainer` | `write_n4a_bytes` | `n4aWrite` |
-| `update` | `write_n4a_container` (`base=`) | `writeN4aContainer` | `write_n4a_update` | `n4aWrite` (`--archive` base) |
+| `inspect` | `open_n4a_container` | `openN4aContainer` | `n4a_container_view` | `inspectN4a` |
+| `read` | `N4aContainer.member` | `openN4aContainer` | `open_owned_n4a_bytes` | `command('n4a-read', ...)` |
+| `write` | `write_n4a_container` | `writeN4aContainer` | `write_n4a_bytes` | `command('n4a-write', ...)` |
+| `update` | `write_n4a_container` (`base=`) | `writeN4aContainer` | `write_n4a_update` | `command('n4a-write', ...)` with `archive` |
 
 MATLAB/Octave and R go through the `n4a-write`, `n4a-read` and `n4a-inspect` CLI
 commands. The storage actions use their own symbols, so they never alias a
@@ -121,11 +120,11 @@ exists in the host source:
 
 | Action | Python | JavaScript/WASM | Rust | MATLAB/Octave |
 | --- | --- | --- | --- | --- |
-| `produce` | `produce_n4a_native` | `produceN4aNative` | `produce_n4a_native` | `n4aProduce` |
-| `inspect` | `inspect_n4a_bytes` | `inspectN4aBytes` | `inspect_n4a_view_json` | `n4aInspect` |
-| `predict` | `predict_n4a_native` | `predictN4aNative` | `predict_n4a_native` | `n4aPredict` |
+| `produce` | `produce_n4a_native` | `produceN4aNative` | `produce_n4a_native` | `command('n4a-produce', ...)` |
+| `inspect` | `inspect_n4a_bytes` | `inspectN4aBytes` | `inspect_n4a_view_json` | `inspectN4a` |
+| `predict` | `predict_n4a_native` | `predictN4aNative` | `predict_n4a_native` | `command('n4a-predict', ...)` |
 | `calibrate` | unsupported | unsupported | `calibrate_n4a_native` | unsupported |
-| `retrain` | `retrain_n4a_native` | `retrainN4aNative` | `retrain_n4a_native` | `n4aRetrain` |
+| `retrain` | `retrain_n4a_native` | `retrainN4aNative` | `retrain_n4a_native` | `command('n4a-retrain', ...)` |
 
 `compile`, `fit`, `import` and `export` are explicitly unsupported in this
 profile: `inspect` is not `import` (it reads and reports and grants no
@@ -154,9 +153,8 @@ as one global assumption. For `native-conformal@1` the routes are:
 - `public_return`: what the host function returns. Rust `calibrate_archive`
   returns the Core wrapper JSON `nirs4all.calibrated.v1` (`calibration`,
   `calibration_replay`, `archive_sha256`, `model_archive`, `training_outcome`).
-  The Python and JS/WASM `CalibratedWorkflow` host objects carry no schema id.
-  The MATLAB struct carries `schema` = `nirs4all.calibrated.v1` with `archive`,
-  `calibration`, `native_json` and `cli`.
+  The Python `CalibratedWorkflow` carries no schema id. JavaScript in Node.js and MATLAB/Octave
+  return this wrapper from `command('conformal-calibrate', ...)`.
 - `cli_response`: the internal CLI JSON behind the Python and MATLAB routes.
   `conformal-calibrate` returns the full wrapper; `conformal-load` returns only
   `schema` and `calibration` (no `model_archive` or `archive_sha256`).

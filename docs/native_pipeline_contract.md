@@ -492,10 +492,10 @@ The recipe is the same as for classes given as integers. The prediction holds th
 - R: `result <- nirs4all_run(recipe, data)`, then
   `nirs4all_predict(result, X, ids)$y_pred`. The classes can be a factor; the order
   of its levels is not used.
-- Octave: `model = nirs4all.runPipeline(data, recipe);`, then
-  `result = model.predict(X, 'sampleIds', ids); result.labels`
-- JavaScript: `const model = await runPipeline(data, recipe)`, then
-  `(await model.predict(X, { sampleIds: ids })).labels`
+- Octave: `result = nirs4all.run(recipe, data);`, then
+  `answer = nirs4all.predict(result, X, 'sampleIds', ids); answer.y_pred`
+- JavaScript: `const result = await run(recipe, data)`, then
+  `(await predict(result, X, { sampleIds: ids })).y_pred`
 - Rust: `predict_pipeline(&request, &library, "run:predict")?["labels"]`, or `class_labels`
   of the result of `predict_n4a_model`
 
@@ -1015,9 +1015,8 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 | --- | --- |
 | Python | `run_pipeline(dataset, recipe, folds=folds)` |
 | R | `nirs4all_run(recipe, nirs4all_dataset(X, y, folds = folds))` |
-| MATLAB/Octave | `nirs4all.runPipeline(dataset, recipe, 'folds', folds)` |
-| Node | `runPipeline(dataset, recipe, { folds })` |
-| Browser | `runBrowserPipeline(dataset, { pipeline: recipe, folds })` |
+| MATLAB/Octave | `nirs4all.run(recipe, nirs4all.dataset(X, y, 'folds', folds))` |
+| JavaScript | `await run(recipe, await dataset(X, y, { folds }))` |
 
 - The out-of-fold value of a row is the mean over its validation visits. The score
   is computed on these means. A row without a visit has no value and no score.
@@ -1043,7 +1042,7 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 ## Stacks
 
 For a single-response stack, use `run_pipeline(dataset, stack=recipe)` in
-Python or `runPipeline(dataset, { stack: recipe })` in Node. The stack recipe
+Python. The other languages give the stack recipe to `run` as its pipeline. The stack recipe
 contains `method_id`, ordered `bases`, `inner_folds` and `ridge_lambda`.
 For example, the following recipe fits two native Ridge bases with distinct
 penalties:
@@ -1064,9 +1063,9 @@ DAG builds the inner out-of-fold features within each outer training pool.
 Methods fits the meta-model to those predictions and persists three refitted
 states for this recipe. The resulting `nirs4all.native-stack.v1` JSON supports
 the same `NativePipeline` export, load and predict operations. Supply any
-recipe-specific fit inputs as `operands=` in Python or `{ operands }` in
-Node's options. Retraining takes fresh operands when the recipe needs them.
-Both façades refuse requests that supply a stack together with a linear
+recipe-specific fit inputs as `operands=` in Python, or in the `operands` of the dataset in
+JavaScript and Octave. Retraining takes fresh operands when the recipe needs them.
+Core refuses requests that supply a stack together with a linear
 pipeline. The Core CLI validates the stack recipe and its fit inputs.
 
 ## Rows after the steps of a model
@@ -1078,8 +1077,8 @@ prediction, in which each step notes the rows that it gives.
 [spectra] = model.transform(X, step="snv")
 ```
 
-In JavaScript it is `pipelineTransform(model, X, { step: 'snv' })`, in Octave
-`nirs4all.pipelineTransform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
+In JavaScript it is `await transform(model, X, 'snv')`, in Octave
+`nirs4all.transform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
 or `--archive`, and the rows as `pipeline-predict`, with `step`. Without `step`, the answer has the rows as
 each model of the pipeline reads them.
 

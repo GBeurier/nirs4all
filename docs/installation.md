@@ -91,9 +91,10 @@ npm package name `nirs4all` (published from `bindings/wasm`).
 npm install nirs4all
 ```
 
-It exposes typed ESM APIs and browser-safe WASM loaders, and delegates execution
-to the `nirs4all-methods` WASM artifact. `nirs4all-web` consumes this package; UI
-code does not live here.
+In Node.js, the functions call the program `nirs4all-core-archive`: set `NIRS4ALL_CORE_CLI`
+to it and `N4M_LIBRARY_PATH` to the Methods library. In a page, they use the WebAssembly
+build of Core that the package holds, and the packages `@nirs4all/methods`, `dag-ml-wasm`
+and `@nirs4all/io-wasm`.
 
 ## R
 
@@ -124,14 +125,8 @@ folder `nirs4all` that it holds to your path:
 addpath('/path/to/nirs4all')
 ```
 
-Octave then warns that `load.m` "shadows a built-in function". This has no effect:
-`load` is still the function of Octave, and the package has `nirs4all.load`. To hide
-the message, run `warning('off', 'Octave:shadowed-function')` before `addpath`.
+Octave then warns that `workspace.m` "shadows a built-in function". This has no effect.
+To hide the message, run `warning('off', 'Octave:shadowed-function')` before `addpath`.
 
-The public subset is Octave-safe. Set `NIRS4ALL_CORE_CLI` to the
-`nirs4all-core-archive` executable and `N4M_LIBRARY_PATH` to the Methods library.
-Only `nirs4all.MultimodalPredictor` needs the compiled `+n4m` package of
-`nirs4all-methods` on the path.
-Local custom losses and metrics require the DAG-ML `+dagml` package on that
-path. Other upstream domains are listed as aggregate metadata only; the MATLAB/Octave
-package does not advertise npm/WASM package names as runtime candidates.
+Set `NIRS4ALL_CORE_CLI` to the program `nirs4all-core-archive` and `N4M_LIBRARY_PATH` to
+the Methods library. The package needs nothing else. Its tests run in Octave only.

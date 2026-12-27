@@ -49,10 +49,10 @@ actually carries today:
 
 | Operation | Rust | Python | MATLAB/Octave | JS/WASM |
 | --- | --- | --- | --- | --- |
-| fit (return value) | `calibrate_archive` returns the Core wrapper JSON `nirs4all.calibrated.v1` (`calibration`, `calibration_replay`, `archive_sha256`, `model_archive`, `training_outcome`) | `CalibratedWorkflow(archive path, calibration)`, no schema id | struct with `schema` = `nirs4all.calibrated.v1`, `archive`, `calibration`, `native_json`, `cli` | `CalibratedWorkflow(archive bytes, calibration)`, no schema id |
-| fit/import (internal CLI response) | n/a | wrapper JSON (`conformal-calibrate` full wrapper; `conformal-load` only `schema` + `calibration`) | same CLI responses | none: no CLI |
-| import | not supported | reads the archive file, CLI validates it | reads the archive file, CLI validates it | reads archive bytes; DAG validates and `conformal_calibration` is read from the package |
-| export | not supported | copies the archive file | `copyfile` of the archive | returns the archive bytes |
+| fit (return value) | `calibrate_archive` returns the Core wrapper JSON `nirs4all.calibrated.v1` (`calibration`, `calibration_replay`, `archive_sha256`, `model_archive`, `training_outcome`) | `CalibratedWorkflow(archive path, calibration)`, no schema id | the wrapper JSON, from `command('conformal-calibrate', ...)` | as MATLAB/Octave, in Node.js |
+| fit/import (internal CLI response) | n/a | wrapper JSON (`conformal-calibrate` full wrapper; `conformal-load` only `schema` + `calibration`) | same CLI responses | same CLI responses in Node.js |
+| import | not supported | reads the archive file, CLI validates it | `command('conformal-load', ...)` | `command('conformal-load', ...)` in Node.js |
+| export | not supported | copies the archive file | the file that the command wrote | the file that the command wrote |
 
 For `native-conformal@1`, import and export move a DAG-ML Package V2 (package
 `schema_version` 2) inside the neutral Core V1 container
@@ -63,8 +63,7 @@ The calibration lives in the DAG-ML-owned
 `PortablePredictorPackage.conformal_calibration` field. The native Methods
 Package profile (`native-methods-package@1`) carries DAG-ML Package V2/V3
 payloads in the same container, with Python, JavaScript/WASM and Rust entrypoints
-and none for MATLAB/Octave beyond `predictMultimodalArchive` and the generic
-`n4aInspect`; the container, Package schemas and Methods ABI are independent
+and none for MATLAB/Octave beyond the generic `inspectN4a`; the container, Package schemas and Methods ABI are independent
 versions. R is an external federation through the CLI, not a Core runtime. Tuning, robustness and
 keyword-registry artifacts of the full Python `nirs4all` package are not
 published by this aggregate.
@@ -184,15 +183,14 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 - The JS portable runner, its coefficient DTOs and execution exports are retired.
   Original source/tests remain non-executable historical references under
   `tests/parity/reference/core-js-runner/`; no compatibility replay is provided.
-- [`runBrowserPortablePipeline`](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/wasm/README.md#evaluate-a-portable-recipe)
-  evaluates the dense Core regression profile over IO, DAG-ML and Methods WASM.
-  The result contains per-candidate evidence and the selection decision.
-  Use the native workflow entrypoints for persistence and replay.
+- `run`, `loadModel`, `predict` and the functions around them are the functions of Core: its
+  WebAssembly module on a page, its program in Node.js. `command` calls any other command of Core,
+  such as `portable-pipeline-run`, which gives the evidence of each candidate and the decision.
 - `loadPipelineDefinition` retains JSON/YAML text and array / `pipeline` / `steps`
   envelopes, augmentation parsing and manifest-resolved `n4m:<method id>` roles.
   Legacy class aliases are refused. `portableClassNames` extracts supplied names,
-  not supported capabilities. `N4mRolePipeline` delegates role fit/replay to Methods.
-- `executionProfiles()` is the authoritative custom-host signal for the
+  not supported capabilities.
+- `capabilityManifest()` is the authoritative custom-host signal for the
   supported native profiles; retirement changes none of those declarations.
 - `nirs4all-web` consumes this package; UI code does not live here.
 - Current upstream package candidates prefer the target scoped names
@@ -216,28 +214,19 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 ## MATLAB/Octave
 
 Run a raw-input procedure chart with
-`nirs4all.runProcedureCharts(recipePath, envelopePath, X, sampleIds)`.
-The recipe and training envelope are existing JSON files. Supply one sample
-ID per row of the dense double matrix. The binding preserves the recipe bytes
-and sends the matrix as little-endian binary64 to native Core, which executes
+`nirs4all.command('procedure-charts-run', files, request)`.
+`files` names the recipe, the training envelope and the matrix, a file of little-endian binary64
+numbers, row after row. `request` holds one sample ID per row, the number of columns and the
+name of the package. Core executes
 the Rust `run_procedure_charts` entry point. The result includes the typed
 procedure record, the runtime identity and the input and recipe digests.
 Set `NIRS4ALL_CORE_CLI`, `N4M_LIBRARY_PATH` and
 `N4M_EXPECTED_LIBRARY_SHA256` to select the native runtime.
 
 - Namespace: `+nirs4all`.
-- Prefer matrices/tables and explicit options structs.
-- Future MATLAB/Octave controllers/adapters should use function handles or small
-  handle classes with `fit`/`predict`/`transform`-style methods when execution
-  support exists.
+- Every function sends its request to the program of Core and shapes the answer. Prefer matrices/tables and explicit options structs.
+- A model of your own is a `nirs4all.controller(...)` with `fit` and `predict` handles.
 - Keep Octave compatibility in the public subset unless a function is marked
   MATLAB-only.
-- The retained Core portable runner is MATLAB/Octave-only. Its
-  KS/SNV/Savitzky-Golay/PLS subset executes through `nirs4all.runPortablePipeline()`, which calls the Core
-  executable. The binding owns only the transport and the shape of the result.
-- `nirs4all.upstreams()` keeps metadata rows for `dag_ml`, `dag_ml_data`,
-  `formats`, `io`, and `datasets`. The `dag_ml` row resolves to `+dagml`, and
-  `nirs4all.localImplementationRegistry()` returns the upstream process-local
-  handle whose native MATLAB/Octave inspection method is `count()`.
-  `dag_ml_data`, `formats`, `io`, and `datasets` remain metadata-only because
-  they have no MATLAB/Octave runtime candidate.
+- The KS/SNV/Savitzky-Golay/PLS subset of the portable runner is
+  `nirs4all.command('portable-pipeline-run', ...)`.

@@ -50,9 +50,9 @@ scoring and replay orchestration in DAG.
 
 | Profile | Public consumers | Qualified boundary |
 | --- | --- | --- |
-| Generic native CPU pipeline | Python `run_pipeline` / `NativePipeline`; R `nirs4all_run`; Node `runPipeline` / `NativePipeline`; MATLAB/Octave `nirs4all.runPipeline` / `nirs4all.NativePipeline` | Finite raw PLS and StandardScale → Ridge regression profiles, complete multiple targets and explicit grouped folds; persisted N4ME state replays without FIT. See [native pipeline contract](native_pipeline_contract.md). |
-| Generic native browser pipeline | `runBrowserPipeline`, `BrowserNativePipeline`, `loadBrowserPipeline`, `predictBrowserPipeline` | StandardScale → Ridge with multiple regression targets and grouped folds; binary PLS-LDA label prediction. CPU/browser consumers share the exact native pipeline JSON envelope, distinct from Archive V2. See [browser pipeline contract](browser-native-pipeline.md). |
-| Native CPU multimodal workflow | Python `run_multimodal` / `NativeMultimodal`; R `nirs4all_run_multimodal`, `nirs4all_export`, `nirs4all_load_model`; Node `runMultimodal` / `NativeMultimodal`; MATLAB/Octave `nirs4all.runMultimodal` / `nirs4all.NativeMultimodal` | Dense identity plus native ragged summary, explicit missing-source policies, observed target masks and one regressor/classifier per target. This is separate from legacy `MultimodalPredictor`. See [native multimodal contract](native_multimodal_contract.md). |
+| Generic native CPU pipeline | Python `run_pipeline` / `NativePipeline`; R `nirs4all_run`; Node and MATLAB/Octave `run`, `loadModel`, `predict` | Finite raw PLS and StandardScale → Ridge regression profiles, complete multiple targets and explicit grouped folds; persisted N4ME state replays without FIT. See [native pipeline contract](native_pipeline_contract.md). |
+| Generic native browser pipeline | `run`, `loadModel`, `predict` of the JavaScript package on a page | StandardScale → Ridge with multiple regression targets and grouped folds; binary PLS-LDA label prediction. CPU/browser consumers share the exact native pipeline JSON envelope, distinct from Archive V2. See [browser pipeline contract](browser-native-pipeline.md). |
+| Native CPU multimodal workflow | Python `run_multimodal` / `NativeMultimodal`; R `nirs4all_run_multimodal`, `nirs4all_export`, `nirs4all_load_model`; Node and MATLAB/Octave `runMultimodal`, `loadModel`, `predict` | Dense identity plus native ragged summary, explicit missing-source policies, observed target masks and one regressor/classifier per target. This is separate from legacy `MultimodalPredictor`. See [native multimodal contract](native_multimodal_contract.md). |
 | Browser tuning state consumed on CPU | Python `load_browser_tuning(...).predict(...)` | Bounded SNV/Savitzky–Golay/PLS initial-full-refit package; native request/search/checkpoint validation and frozen Methods replay without FIT. CPU optimizer continuation is outside this profile. See [browser transport](WORKSPACE_BROWSER_TRANSPORT.md). |
 | CPU archive calibrated in browser | JavaScript `calibrate(cpuArchiveBytes, labelledDataset, options)` | Published dense C-native N4MM/Methods PLS Archive V2 profile with disjoint labelled calibration inputs; frozen predictor replay and DAG calibrator fitting. See [transport and calibration contract](WORKSPACE_BROWSER_TRANSPORT.md). |
 
@@ -83,10 +83,10 @@ The earlier product facades exposed the following bounded native paths:
 | Task | Python Core | R product | JavaScript/WASM | MATLAB/Octave |
 | --- | --- | --- | --- | --- |
 | CV/OOF, candidate selection and refit | `run` | `nirs4all_run` | `run` | `nirs4all.run` |
-| Predict, export, reload and retrain | `predict`, `export`, `load`, `retrain` | `nirs4all_workflow_*` / `nirs4all_native_*` | `predict`, `exportWorkflow`, `load`, `retrain` | `nirs4all.predict`, `export`, `load`, `retrain` |
-| Dataset declaration and raw multimodal state | `Dataset`, `dataset`, `MultimodalPredictor` | `nirs4all_dataset`, `nirs4all_multimodal_*` | `dataset`, `MultimodalPredictor` | `nirs4all.dataset`, `nirs4all.MultimodalPredictor.fit/load`, predictor `.export()` |
-| Persisted result views | `Experiment`, `open_experiment`, `save_experiment` | `nirs4all_open_experiment`, `nirs4all_save_experiment`, `nirs4all_result_*` | `openExperiment` | `nirs4all.saveExperiment`, `resultView`, `resultCompare`, `resultPredictions` |
-| Native search and resume | `tune`, `resume_tuning`, `load_tuning` | `nirs4all_run` with `tuning` | `tune`, `tuneBrowser`, result `.resume()` | `nirs4all.tune`, `resumeTuning`, `loadTuning` |
+| Predict, export, reload and retrain | `predict`, `export`, `load`, `retrain` | `nirs4all_workflow_*` / `nirs4all_native_*` | `predict`, `export`, `loadModel`, `retrain` | `nirs4all.predict`, `export`, `loadModel`, `retrain` |
+| Dataset declaration and raw multimodal state | `Dataset`, `dataset`, `MultimodalPredictor` | `nirs4all_dataset`, `nirs4all_multimodal_*` | `dataset`, `runMultimodal` | `nirs4all.dataset`, `runMultimodal` |
+| Persisted result views | `Experiment`, `open_experiment`, `save_experiment` | `nirs4all_open_experiment`, `nirs4all_save_experiment`, `nirs4all_result_*` | `saveExperiment`, `openExperiment`, `results` | `nirs4all.saveExperiment`, `openExperiment`, `results` |
+| Native search and resume | `tune`, `resume_tuning`, `load_tuning` | `nirs4all_run` with `tuning` | `run` with `tuning` or `finetune_params` in Node.js | `nirs4all.run` with `tuning` or `finetune_params` |
 | Calibration and frozen robustness audit | `calibrate`, `predict_calibrated`, `conformal_metrics`, `robustness` | `nirs4all_calibrate`, `nirs4all_predict_calibrated`, `nirs4all_conformal_metrics`, `nirs4all_robustness` | `calibrate`, `predictCalibrated`, `conformalMetrics`, `robustness` | `nirs4all.calibrate`, `predictCalibrated`, `conformalMetrics`, `robustness` |
 
 The shared workflow uses a complete dense numeric source, one regression
@@ -128,16 +128,16 @@ Each operation is `supported` with entrypoints or `unsupported` with a reason
 (`unsupported` means not claimed). The R product is recorded as an externally
 federated surface, not a Core runtime surface. No coarse parity ledger, runtime
 contract or controller manifest is published. The JS portable runner is retired;
-the retained Core MATLAB/Octave portable runner is separate from these profiles.
-Historical JS source/tests are non-executable references. The dedicated
-`runBrowserPortablePipeline` API evaluates the portable regression and
+the portable runner of Core is separate from these profiles.
+Historical JS source/tests are non-executable references. The command
+`portable-pipeline-run` evaluates the portable regression and
 classification profiles, linear or branched, outside this registry. It returns
 candidate scores and selection evidence without extending any native workflow or
 package replay claim.
 
 ## Generic n4m role recipes (trained envelope v8)
 
-Python, Rust and JavaScript/WASM accept the generic step token
+Every language accepts the generic step token
 `"n4m:<catalog method id>"`, resolved through the Methods manifest. The JS loader
 refuses legacy class aliases; `portableClassNames` only extracts names from
 supplied content and is not a capability list. Each role binding fits and replays
@@ -148,8 +148,7 @@ recipes through the
 | --- | --- | --- | --- |
 | Python | `n4m.roles.method_class` | `N4mRolePipeline.fit_recipe()` / `.from_json()` | `bindings/python/tests/test_n4m_roles.py` |
 | Rust | `n4m::roles::method_info` | `N4mRolePipeline::fit_recipe()` / `::from_json()` | `cargo test -p nirs4all n4m_roles` |
-| JavaScript/WASM | `@nirs4all/methods` `methodClass` | `N4mRolePipeline.fit()` / `.fromJSON()` | `bindings/wasm/tests/n4m-roles.test.js` |
-| MATLAB/Octave | not yet (the `+n4m` MATLAB binding has no role manifest) | — | — |
+| JavaScript in Node.js, MATLAB/Octave | Core | `command` with `role-fit` / `role-apply` | the tests of these commands in Core |
 
 Every binding wraps the native Methods role pipeline (ABI 2.14), which owns
 recipe validation, target routing, feature identity and recipe/state

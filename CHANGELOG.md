@@ -2,6 +2,45 @@
 
 ## [0.11.0] - Unreleased
 
+- **The JavaScript and MATLAB/Octave packages are thin forms of Core.** They have the functions of Python and
+  R under the same names. They give the data to Core, and run your own models. In JavaScript the recipe now
+  comes first, `run(recipe, data, options)`, columns and targets count from 0, and settings such as the
+  program of Core come from environment variables only. A function that left has its new form here. "Node.js"
+  marks a form that a page does not have.
+
+| Before | Now |
+| --- | --- |
+| `runPipeline`, `runPipelines`, `runBrowserPipeline`, `runStagedSelectionPipeline`, `Workflow`, `PipelineRuns` | `run`: one recipe or several, on one dataset or several. On a page, call `useWasm()` once |
+| `runPortablePipeline`, `runBrowserPortablePipeline` | `command('portable-pipeline-run', ...)` |
+| `NativePipeline`, `BrowserNativePipeline`, `FittedModel` and their methods | the result of `run` or `loadModel`, for `predict`, `retrain`, `export`, `transform`, `explain` |
+| `NativeMultimodal`, `MultimodalPredictor`, `PublicDataset` | `runMultimodal`, then the functions of every model; `dataset`. A file that `MultimodalPredictor` wrote opens in Python |
+| `load`, `loadWorkflow`, `loadBrowserPipeline`, `n4aRead` | `loadModel`; `command('n4a-read', ...)` for the members of a file |
+| `exportWorkflow`, `exportBundle`, `n4aWrite`, `writeNativePredictorPackage`, `writeNativeRefitPackage` | `export`; `command('n4a-write', ...)`. The two package writers stay in Rust and Python |
+| `n4aInspect`, `n4aProduce`, `n4aPredict`, `n4aRetrain` of Octave | `inspectN4a`, `command('n4a-produce', ...)`, `predict`, `retrain` |
+| `predictBrowserPipeline`, `predictMultimodalArchive` | `predict` |
+| `transfer`, `pipelineTransform`, `pipelineExplain` | `retrain` with `mode: 'transfer'`, `transform`, `explain` (Node.js) |
+| `pipelineResults`, `pipelineModel`, `pipelineSave` | `results`, `model`, `saveExperiment` (Node.js) |
+| `resultView`, `resultCompare`, `resultPredictions` of Octave | `openExperiment`, `results(run, 'compare')`, `results(run, 'query')` |
+| `calibratePipeline`, `calibrateNativePackage`, `CalibratedWorkflow`, `predictIntervals` | `calibrate`, `predictCalibrated` |
+| `loadCalibrated`, `exportCalibrated` | `command('conformal-load', ...)`, `command('conformal-calibrate', ...)`, which writes the file (Node.js) |
+| `pipelineRobustness` | `robustness` |
+| `tune`, `resumeTuning`, `loadTuning`, `exportTuning`, `NativeTuningResult` | `run` with `tuning` or `finetune_params`; `command('tuning-run', ...)`, `command('tuning-load', ...)` (Node.js) |
+| `tuneBrowser`, `loadBrowserTuning`, `BrowserTuningResult` | none on a page: write the values with `_range_` or `_or_`, which compares each of them, or use Node.js. Core has no search in WebAssembly |
+| `generate`, `recipeKeywords` | `generateVariants`, `getKeywordRegistry` |
+| `loadPipelineDefinition`, `portableClassNames`, `portableOperatorClasses` of Octave | `expandRecipe`, which reads every recipe. JavaScript keeps the first two |
+| `nativeWorkspace`, `Workspace`, `openWorkspaceExperiment`, `nativeWorkspaceCapabilities` | `workspace(folder, 'query', ...)`, `openWorkspace`, `command('workspace-capabilities')` (Node.js) |
+| `openWorkspace` of JavaScript with the bytes of a snapshot, `WorkspaceSnapshot` | `importWorkspace` (Node.js). On a page, `openExperiment` reads one experiment: Core has no reader of a whole snapshot in WebAssembly |
+| `WorkspaceSession` | `session`, `loadSession` (Node.js) |
+| `runNumericalProcedure`, `runBrowserNumericalProcedure` | `command('numerical-procedure-run', ...)` |
+| `runProcedureCharts` | `command('procedure-charts-run', ...)`, or `chart` for a drawing (Node.js) |
+| `replayProcedureCharts`, `reproduceProcedureChartResults`, `sealProcedureChartResults`, `openProcedureChartResults`, `validateProcedureChartRecord` | none in JavaScript: Rust has them, and no command of Core |
+| `roleOperation`, `N4mRolePipeline`, `n4mRoleCapabilities` and the `N4M_` constants | `command('role-fit', ...)`, `command('role-apply', ...)` (Node.js), or `RolePipeline` of `@nirs4all/methods` |
+| `createN4mModelController`, `createRandomForestController` | `nirs4all/methods/n4m-controller`; `createMlJsEstimator` of `nirs4all/classic-ml` |
+| `localImplementationRegistry` | `LocalImplementationRegistry` of `dag-ml-wasm`, or `dagml.LocalImplementationRegistry` in Octave |
+| `executionProfiles`, `runtimeSurfaces`, `capabilityManifest` | `capabilityManifest` in JavaScript. Octave has none: nothing read it |
+| `upstreams`, `requireUpstream`, `upstream`, `importUpstream`, `loadPortableStack`, `formats`, `io`, `datasets`, `methods`, `dagMl`, `dagMlData` and their `load` functions | `upstreams` and `loadDagMlWasm`, `loadDagMlDataWasm`, `loadDataIoWasm`, `loadDatasetsWasm`, `loadMethodsWasm` in JavaScript, or an `import` of the package. Octave has none: `+dagml` and `+n4m` are packages of their own |
+| the other functions of `+nirs4all`, as `nativeCli`, `workflowCli`, `matrixJSON` | none: they were parts of the functions above |
+
 - The execution profiles name the functions of the R SDK 0.12, which calls the command line for
   everything. `generate_capability_profiles.py` no longer writes a file in `nirs4all-r`, and its options
   `--r-root`, `--no-r` and `--require-r` are gone.
@@ -9,7 +48,7 @@
   recipes with it.
 - New rows after the fitted steps of a model, up to the model or after one step, with the names and the
   wavelengths of the columns, for each branch, source and model of a stack: `transform` in Python,
-  `pipelineTransform` in JavaScript and Octave, and the command `pipeline-transform`. The request `steps` of
+  `transform` in JavaScript and Octave, and the command `pipeline-transform`. The request `steps` of
   `results-read` describes the steps, and `fitted_step` of Python gives the fitted object of a step that
   Python runs.
 - `explain` warns when the hidden columns make spectra that no row looks like, as after SNV or a
@@ -76,14 +115,9 @@
   the final model of a row, `model-file`, `model-predict` and `model-retrain` read the `.n4a` file
   of a run or of one fit, and the request `notes` of `results-read` gives the warnings, the notices
   and the failed recipes. Python reads its notes there too.
-- MATLAB, Octave and Node.js run several recipes (`runPipelines`), read the rows and the final model of each
-  one (`pipelineResults`, `pipelineModel`), and have `pipelineExplain`, `calibratePipeline`,
-  `predictIntervals`, `pipelineRobustness`, `changeSpectra`, `robustnessReport`, `loadModel`,
-  `transfer`, `trainedOn`, `trainingColumns`, `expandRecipe` and `recipeKeywords`. A model is written
-  to and read from a `.n4a` file.
-- These JavaScript functions also run on a page, in the WebAssembly engine, with the bytes of a `.n4a` file in
-  place of its path. A page refuses `pipelineExplain`, `pipelineSave`, `workspace`, `checkpoint`, `nJobs` and
-  the calibration that a `.n4a` file holds, and says why.
+- JavaScript also runs on a page, in the WebAssembly engine, with the bytes of a `.n4a` file in
+  place of its path. A page refuses `explain`, `saveExperiment`, `workspace`, `checkpoint`, `nJobs`, `tuning`,
+  `finetune_params` and the calibration that a `.n4a` file holds, and says why.
 - `docs/SDK_API_PARITY.md` has a line for each of these functions. A test refuses a name that a language
   does not export.
 - A calibration request can leave out its options: coverage 0.9, `marginal` targets, and `error` for a

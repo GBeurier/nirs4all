@@ -166,8 +166,8 @@ s1;0,412;0,418;0,421;...;12,3
  "candidates": [{"n_components": 2}, {"n_components": 3}, {"n_components": 4}, {"n_components": 5}]}
 ```
 
-JavaScript needs its npm packages only. R, Octave, Rust, Python and the command line use
-the Methods library `libn4m`, and R, Octave and the command line use the Core program:
+Every language uses the Methods library `libn4m`, and R, JavaScript, Octave and the command
+line use the Core program:
 
 - `cargo install nirs4all --version '~0.11' --locked --bin nirs4all-core-archive` builds
   the Core program.
@@ -186,7 +186,7 @@ export N4M_EXPECTED_LIBRARY_SHA256=$(sha256sum "$N4M_LIBRARY_PATH" | cut -d ' ' 
 
 ### The data record
 
-The training functions take a JSON record of the schema `nirs4all.dataset.v1`. This is
+The functions of Rust and Python and the command line take a JSON record of the schema `nirs4all.dataset.v1`. This is
 the smallest one, with two samples and three wavelengths:
 
 ```json
@@ -243,92 +243,55 @@ This file holds a run. See
 ### JavaScript (Node.js)
 
 ```bash
-npm install nirs4all @nirs4all/methods@~1.11.0 @nirs4all/io-wasm@~0.8.0 \
-  @nirs4all/formats-wasm@~0.6.0 dag-ml-wasm@~0.13.0
+npm install nirs4all @nirs4all/formats-wasm@~0.6.0
 ```
 
 ```js
 import fs from 'node:fs';
 import formats from '@nirs4all/formats-wasm';
-import { dataset } from '@nirs4all/io-wasm/public-dataset';
-import { produceN4aNative, predictN4aNative } from 'nirs4all';
+import { export as save, operator, predict, results, run } from 'nirs4all';
 
 function read(file) {
   const rows = formats.openBytes(file, new Uint8Array(fs.readFileSync(file)));
-  return { X: rows.map((row) => Array.from(Object.values(row.signals)[0].values)),
+  return { X: rows.map((row) => Object.values(row.signals)[0].values),
     y: rows.map((row) => row.targets.protein), sampleIds: rows.map((row) => row.metadata.sample_id) };
 }
-const bytes = (record) => new TextEncoder().encode(JSON.stringify(record));
+const recipe = [
+  { split: 'n4m:splitters.spxy_fold', params: { n_splits: 5 } },
+  operator('n4m:preprocessing.scatter.snv'),
+  { _range_: [2, 5], param: 'n_components', model: operator('n4m:models.pls.pls_regression') }];
+const result = await run(recipe, read('spectra.csv'));
+for (const row of await results(result, 'top', { n: 4 })) console.log(row.params.n_components, 'components, RMSE', row.rank_score);
+await save(result, 'model.n4a');
 
-const train = read('spectra.csv');
-const trainRecord = dataset({ spectra: train.X },
-  { sampleIds: train.sampleIds, y: train.y, targetNames: ['protein'] });
-const { archiveBytes, view } = await produceN4aNative(bytes(trainRecord),
-  { sourceId: 'spectra', recipe: JSON.parse(fs.readFileSync('recipe.json', 'utf8')) });
-fs.writeFileSync('model.n4a', archiveBytes);
-for (const { variant_id, partition, fold_id, metrics } of view.training.outcome.score_set.reports) {
-  if (partition === 'validation' && fold_id === 'avg') console.log(variant_id, 'RMSE', metrics.rmse);
-}
-
-const fresh = read('new.csv');
-const newRecord = dataset({ spectra: fresh.X }, { sampleIds: fresh.sampleIds,
-  targetNames: ['protein'], partitions: fresh.sampleIds.map(() => 'predict') });
-const { replay, sampleIds } = await predictN4aNative(new Uint8Array(fs.readFileSync('model.n4a')),
-  { entrypoint: 'predict-external', sourceId: 'spectra', partition: 'predict', record: bytes(newRecord) });
-const { sample_ids: order, values } = replay.outputs[0].predictions[0];
-for (const id of sampleIds) console.log(id, values[order.indexOf(id)][0]);
+const { X, sampleIds } = read('new.csv');
+const prediction = await predict('model.n4a', X, { sampleIds });
+prediction.sample_ids.forEach((id, row) => console.log(id, prediction.y_pred[row]));
 ```
 
 ### MATLAB and Octave
 
-Write `train.json` and `new.json` with the function below, saved as `write_record.m`:
-
 ```matlab
-function write_record(file, ids, X, y)
-% Write a nirs4all.dataset.v1 record. Without Y, the samples are to predict.
-part = 'predict'; target = NaN; n = numel(ids); empty = containers.Map();
-if nargin > 3
-    part = 'train'; target = struct('dtype', 'float64', 'shape', {{n}}, 'values', y(:));
-end
-source = struct('name', 'spectra', 'sample_ids', {ids}, 'representation_id', 'signal_1d', ...
-    'axes', {{'sample', 'wavelength'}}, 'feature_names', NaN, 'axis_units', empty, ...
-    'axis_coordinates', empty, 'array', struct('dtype', 'float64', 'shape', size(X), ...
-    'values', {nirs4all.matrixRows(X)}));
-dataset = struct('schema', 'nirs4all.multimodal-dataset', 'schema_version', 1, 'name', 'protein', ...
-    'sample_ids', {ids}, 'sources', {{source}}, 'y', target, 'target_names', {{'protein'}}, ...
-    'groups', NaN, 'partitions', struct('dtype', sprintf('<U%d', numel(part)), 'shape', {{n}}, ...
-    'values', {repmat({part}, n, 1)}));
-record = struct('schema', 'nirs4all.dataset.v1', 'schema_version', 1, 'origin_ids', {ids}, ...
-    'fold_ids', {num2cell(nan(1, n))}, 'dataset', dataset);
-out = fopen(file, 'w'); fwrite(out, nirs4all.nativeJSON(record, true)); fclose(out);
-end
-```
-
-Then read the tables, train and predict:
-
-```matlab
+[~, text] = system('head -n 1 spectra.csv'); wavelengths = str2double(strsplit(strtrim(text), ';')(2:end-1));
 split = @(file) cellfun(@(row) strsplit(row, ';'), ...
     strsplit(strtrim(strrep(fileread(file), ',', '.')), sprintf('\n'))(2:end), 'UniformOutput', false);
-table = vertcat(split('spectra.csv'){:}); values = str2double(table(:, 2:end));
-write_record('train.json', table(:, 1), values(:, 1:end-1), values(:, end));
-table = vertcat(split('new.csv'){:});
-write_record('new.json', table(:, 1), str2double(table(:, 2:end)));
+train = vertcat(split('spectra.csv'){:}); values = str2double(train(:, 2:end));
+fresh = vertcat(split('new.csv'){:});
 
-model = nirs4all.n4aProduce('train.json', 'recipe.json', 'model.n4a');
-reports = model.report.training_outcome.score_set.reports;
-for k = 1:numel(reports)
-    score = reports(k); if iscell(score), score = score{1}; end
-    if strcmp(score.partition, 'validation') && isequal(score.fold_id, 'avg')
-        printf('%s RMSE %g\n', score.variant_id, score.metrics.rmse);
-    end
-end
-prediction = nirs4all.n4aPredict(model, 'record', 'new.json', 'partition', 'predict');
-[prediction.sampleIds(:), num2cell(prediction.values)]
+recipe = ['[{"split": "n4m:splitters.spxy_fold", "params": {"n_splits": 5}}, "n4m:preprocessing.scatter.snv", ' ...
+    '{"_range_": [2, 5], "param": "n_components", "model": {"class": "n4m:models.pls.pls_regression"}}]'];
+result = nirs4all.run(recipe, struct('X', values(:, 1:end-1), 'y', values(:, end), ...
+    'sampleIds', {train(:, 1)}, 'wavelengths', wavelengths));
+rows = nirs4all.results(result, 'top', 'n', 4);
+for k = 1:4, printf('%d components, RMSE %g\n', rows{k}.params.n_components, rows{k}.rank_score); end
+nirs4all.export(result, 'model.n4a');
+
+prediction = nirs4all.predict('model.n4a', str2double(fresh(:, 2:end)), 'sampleIds', fresh(:, 1));
+[prediction.sample_ids(:), num2cell(prediction.y_pred)]
 ```
 
-This second block uses the short indexing of Octave. In MATLAB, store the result of each
-call in a variable before you index it. To open a file made in another language, use
-`model = nirs4all.n4aInspect('model.n4a')`.
+This example uses the short indexing of Octave. In MATLAB, store the result of each call in a
+variable before you index it.
 
 ### Command line
 
@@ -407,14 +370,9 @@ print(prediction["replay"]["outputs"][0]["predictions"][0])
 
 ### Which predict function opens which file
 
-The functions of this section write the standard `.n4a` file, except those of R. The file of
-`nirs4all_run` in R holds a run, as the file of `nirs4all.run` in Python: open it with
-`nirs4all_predict` in R, `core.load_model` in Python and `loadModel` in JavaScript and
-Octave. In R, `nirs4all_command("n4a-predict", ...)` opens the standard file.
+Rust, Python and the command line write the standard `.n4a` file here. `run` in R, JavaScript and
+Octave writes a file that holds a run, as `nirs4all.run` in Python. Every language opens it:
+`nirs4all_predict` in R, `predict` in JavaScript and Octave, and `core.load_model` in Python.
 
-The shorter function `run` (Python `core.run`, JavaScript, Octave) writes another
-kind of `.n4a` file, for a fixed SNV, Savitzky-Golay and PLS recipe. Open that one with
-`predict`. The functions for the standard file refuse it with
-the message `UnknownRequiredFeatures(["native-methods-package@1"])`. A file that the JavaScript
-`run` wrote opens in JavaScript only. To exchange models between languages, use the
-functions of this section.
+To open a standard file, use `nirs4all_command("n4a-predict", ...)` in R,
+`command('n4a-predict', ...)` in JavaScript and Octave, or `predictN4aNative` in JavaScript.

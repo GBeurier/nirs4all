@@ -32,12 +32,11 @@ native_workspace("fruit", "append", recipe_id="ridge.1",
 In R, use `nirs4all_workspace("fruit", "list", read_only = TRUE)`.
 For a second append use `nirs4all_run_multimodal` with a distinct run ID and
 `nirs4all_export` followed by the same fields in a named
-list. In Octave, use the installed ZIP and CLI.
+list. In Octave and MATLAB, the fields of an operation are pairs of a name and a value:
 
 ```matlab
-[view, raw] = nirs4all.nativeWorkspace('fruit', 'query', ...
-    struct('run_id', 'batch.1'), 'readOnly', true);
-disp(view.result.targets(1).score_set)
+runs = nirs4all.workspace('fruit', 'find_runs', 'readOnly', true);
+[view, text] = nirs4all.workspace('fruit', 'query', 'runId', runs(1).run_id, 'readOnly', true);
 ```
 
 The [Node reader](../examples/adapters/read-workspace.mjs) and
@@ -61,44 +60,27 @@ through stdout without opening fitted state. Pass `--revision REVISION` with
 the inspected catalog revision to reject a stale read.
 
 Keep the original JSON for lossless exchange. R exposes it as
-`attr(response, "native_json")`. Octave exposes the second output. Re-encoding
-decoded host arrays can change singleton dimensions and integer precision.
-The Octave facade also accepts exact operation JSON as its third argument.
-Include a `name` that matches the second argument. Workspace options such as
-`readOnly` and `methodsLibrary` are supplied separately. To request a catalog
-revision, use `expected_revision` in the structured fields form.
-
-```matlab
-[view, raw] = nirs4all.nativeWorkspace('fruit', 'query', ...
-    '{"name":"query","run_id":"batch.1"}', 'readOnly', true);
-```
+`attr(response, "native_json")`. Octave exposes the second output, and JavaScript
+`nativeJSON(answer)`. Re-encoding decoded host arrays can change singleton
+dimensions and integer precision. In every language, `expectedRevision` refuses a
+workspace that has changed since you read it.
 
 ### Node and browser access
 
-The npm package exposes the same local CLI in Node. Pass a trusted operation
-object or its exact JSON text. The latter preserves numeric types in recipes
-and large integers in imported owner records. Catalog access defaults to
-read-only. Use `{ readOnly: false }` for a write. Export and predict
-can have effects outside the catalog even during read-only access. Choose
-local paths and actions in the host, never from untrusted input.
+In Node, `workspace(path, operation, fields)` runs an operation. Its fields have the names of the
+[command contract](#command-contract) in camelCase. A recipe given as JSON text keeps its exact numbers.
+Choose the paths in the program, never from an input that you do not trust.
 
 ```js
-import { nativeWorkspace, nativeWorkspaceCapabilities } from 'nirs4all';
+import { workspace, nativeJSON } from 'nirs4all';
 
-const caps = await nativeWorkspaceCapabilities();
-if (!caps.operations.query?.read_only) throw new Error('Read-only query required');
-const view = await nativeWorkspace('fruit', { name: 'list' });
-const receipt = await nativeWorkspace('fruit', { name: 'query', run_id: 'batch.1' },
-  { expectedRevision: view.revision });
-const exact = receipt.toNativeJSON();
+const [run] = await workspace('fruit', 'find_runs', { readOnly: true });
+const view = await workspace('fruit', 'query', { runId: run.run_id, readOnly: true });
+const exact = nativeJSON(view);
 ```
 
-Set `cli` in the options to select a local Core executable. Pass
-`methodsLibrary` explicitly when predicting. A browser can open the members
-of a closed experiment extracted by `export_run` with `openExperiment`,
-or the index and members of a native `.n4w` snapshot with `openWorkspace`.
-The WASM readers validate the supplied projection and do not open a
-live SQLite catalog. An explicit prediction call uses Methods. See
+A page cannot open a workspace, which is a folder. It opens the files of one experiment, as `export_run`
+writes them, with `openExperiment(files)`. See
 [workspace and browser transport](WORKSPACE_BROWSER_TRANSPORT.md).
 
 ## Discover workspace operations
@@ -106,7 +88,8 @@ live SQLite catalog. An explicit prediction call uses Methods. See
 Run `nirs4all-core-archive workspace-capabilities` without any project,
 input file or Methods library. Python and R expose
 `native_workspace_capabilities()` and `nirs4all_command("workspace-capabilities")`.
-In Octave use `nirs4all.nativeWorkspaceCapabilities()`.
+In JavaScript use `command('workspace-capabilities')`, and in Octave
+`nirs4all.command('workspace-capabilities')`.
 
 The response schema is `nirs4all.native-workspace-capabilities.v1`.
 Check `request_schema` against the request version you implement. Look up
@@ -140,7 +123,7 @@ Two optional fields next to `operation` select a revision:
 The Python `open_workspace` handle requires its own revision for each read.
 `open_workspace(path, snapshot=True)` reads with `at_revision` instead, so
 another process can write while you read. In JavaScript, pass `atRevision` to
-`nativeWorkspace` or `openWorkspaceExperiment`.
+`workspace`.
 
 | Operation | Fields and semantics |
 | --- | --- |
