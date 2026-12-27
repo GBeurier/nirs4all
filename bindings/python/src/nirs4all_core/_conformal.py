@@ -171,7 +171,7 @@ def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any
 
     ``unit`` and ``group_by`` name metadata columns, with the meaning of
     ``calibrate_predictions``. ``partition`` keeps the rows of one partition, such as
-    ``"test"``, or ``{"samples": names}`` the rows of these names. The samples that fitted or selected the model invalidate the guarantee when
+    ``"test"``, or of ``{"partition": names, "samples": names}``, with the names of rows or of samples. The samples that fitted or selected the model invalidate the guarantee when
     they are calibration rows too. When ``model`` is a ``.n4a`` file, ``archive`` names the
     new file that holds the model and its calibration.
 
