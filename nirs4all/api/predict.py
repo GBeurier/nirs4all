@@ -48,6 +48,8 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
     old = model if isinstance(model, archive_1_10.Archive) else archive_1_10.open_archive(model) if fitted is None and isinstance(model, (str, Path)) else None
     if old is not None:
         return old.predict(data)
+    if fitted is None and isinstance(model, (str, Path)):
+        raise ValueError(f"`{model}` is not a model file of nirs4all 1.10 or later. Predict with the version that wrote it, or train again and write the file with `result.export`.")
     if fitted is None:
         raise ValueError("`predict` reads the result of `nirs4all.run`, one of its rows, or a `.n4a` file of `result.export`.")
     return predict_on_core(fitted, data, options)

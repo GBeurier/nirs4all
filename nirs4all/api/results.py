@@ -34,9 +34,13 @@ class PredictResult:
         class_names: The class of each column of `y_proba`, as written in `y_pred`.
         intervals: The limits of :func:`nirs4all.predict_calibrated`, by coverage.
 
-    Example:
+    Examples:
         >>> result = nirs4all.predict("model.n4a", X_new)
         >>> result.to_dataframe()
+
+        >>> calibrated = nirs4all.predict_calibrated(calibration, result)
+        >>> calibrated.interval_coverages, calibrated.conformal_guarantee_status
+        >>> calibrated.interval(0.9).lower
     """
 
     y_pred: np.ndarray
@@ -108,6 +112,8 @@ class PredictResult:
         columns: dict[str, Any] = {} if self.sample_ids is None else {"sample_id": self.sample_ids}
 
         def add(name: str, values: np.ndarray) -> None:
+            if np.shape(values) != self.shape:
+                raise ValueError(f"{name} has the shape {np.shape(values)}, and the predictions have the shape {self.shape}")
             if self.is_multioutput:
                 columns.update({f"{name}_{column}": values[:, column] for column in range(values.shape[1])})
             else:
@@ -120,7 +126,8 @@ class PredictResult:
         return pd.DataFrame(columns)
 
     def __repr__(self) -> str:
-        return f"PredictResult(shape={self.shape}, model={self.model_name!r})"
+        intervals = f", coverages={self.interval_coverages}" if self.intervals else ""
+        return f"PredictResult(shape={self.shape}, model={self.model_name!r}{intervals})"
 
 
 def row_names(given: Any, rows: int) -> list[str]:

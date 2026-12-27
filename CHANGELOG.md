@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Numbers and rows that are checked
+
+- `robustness` refuses predictions with other `sample_ids` or another number of rows than the data. It scored them
+  against the targets of other samples. A model of `retrain(mode="transfer")` gets the names of the rows.
+- `PredictResult.to_dataframe` refuses interval limits that do not have the shape of the predictions, and `repr` lists
+  the coverages.
+- `retrain(refit=False)` is refused, as in 1.10: it trained a final model all the same.
+- `tuning` reads a recipe whose steps are class names, as `["sklearn.linear_model.Ridge"]`, and a step named
+  `passthrough` or `None`.
+- A changed, incomplete or older `.n4a` file is refused with the name of the file and what to do.
+
 ### Rules that IO and Core have now
 
 - The targets of a file keep the names of their columns in the results and in the `.n4a` file, as `protein`. The name was
