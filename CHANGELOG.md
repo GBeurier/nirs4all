@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- `MultimodalRegressor` and `MultimodalClassifier` refuse `source_masks` that leave a source out, or that are no list of
+  True and False with one value for each row: the hidden rows of this source taught the model.
+- The same models refuse new rows whose source has another shape than in the training, also when all the sources together
+  have as many columns, a weight that is negative or not finite, and an image without a transform.
+  `MultimodalClassifier` refuses a regressor as its `model`, and targets that are no classes. These checks and the search
+  for a source without a training row come before the first transform learns.
+- A table of `MultimodalRegressor` and `MultimodalClassifier` reaches its transform with the names of its columns.
+  `source_names_`, `input_shapes_`, `output_widths_` and `source_weights_` are back, and a model without `fit` raises
+  `NotFittedError`.
 - `robustness` refuses predictions with other `sample_ids` or another number of rows than the data. It scored them
   against the targets of other samples. A model of `retrain(mode="transfer")` gets the names of the rows.
 - `PredictResult.to_dataframe` refuses interval limits that do not have the shape of the predictions, and `repr` lists
