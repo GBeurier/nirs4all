@@ -35,8 +35,7 @@ while true
             otherwise, error('the Octave program does not answer %s', call.action);
         end
     catch failure
-        machine = ~isempty(strfind(failure.message, 'out of memory')); %#ok<STREMP>
-        fields = struct('error', struct('message', failure.message, 'refused', ~machine)); block = [];
+        fields = struct('error', struct('message', failure.message, 'refused', true)); block = [];
     end
     answer(fields, block);
 end

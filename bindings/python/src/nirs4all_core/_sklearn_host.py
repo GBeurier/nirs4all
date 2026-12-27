@@ -181,14 +181,13 @@ class SklearnHost:
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
                 fitted = fitted if state is None else self._continued(fitted, state)
                 y = y.astype(int) if classifies else y
-                weight = {} if rows["sample_weight"] is None else _weights(fitted, np.asarray(rows["sample_weight"]))
                 known = {}
                 unit, positions = rows["axis"] or (None, None)
                 if unit == "nm" and getattr(fitted, "_requires_wavelengths", False):
                     known["wavelengths"] = fitted._wavelengths = np.asarray(positions, dtype=float)  # `transform` reads them from the object, also in a later session.
                 # Core sends the rows that watch a training to an operator with `watched_training`.
                 watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
-                given = {**weight, **known, **masks, **watch, **_named(fitted, action, rows)}
+                given = {**known, **masks, **watch, **self.row_arguments(fitted, action, rows)}
                 if call["task"]["role"] == "transformer" and _has_own_fit_transform(fitted):
                     block = fitted.fit_transform(x, *([] if y is None else [y]), **given)
                     block = block[0] if isinstance(block, tuple) else block  # A PLS adds the scores of the target.
@@ -201,7 +200,7 @@ class SklearnHost:
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
-                block = getattr(fitted, action)(x, **masks, **_named(fitted, action, rows))
+                block = getattr(fitted, action)(x, **masks, **self.row_arguments(fitted, action, rows))
         if action == "split":
             return json.dumps({"folds": folds, "seeded": seeded}), None
         kept = self._keep(fitted, seeded, classifies) if action == "fit" else {"seeded": seeded}
@@ -215,6 +214,37 @@ class SklearnHost:
         block = np.asarray(block, dtype="<f8")
         block = block.reshape(len(block), -1)
         return json.dumps({**kept, "shape": block.shape}), block.tobytes()
+
+    @staticmethod
+    def row_arguments(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
+        """What the call `action` of an operator reads of its rows, as its arguments.
+
+        `rows` can have ``sample_weight``, ``sample_ids``, ``groups`` and ``metadata``, whose columns become one mapping for
+        each row. The fit of a `Pipeline` has them for each step as ``step__argument``, and its prediction for the last step.
+        """
+        import numpy as np
+
+        if _is_pipeline(operator):
+            if action != "fit":
+                return SklearnHost.row_arguments(operator.steps[-1][1], action, rows) if action.startswith("predict") else {}
+            steps = [(name, SklearnHost.row_arguments(step, action, rows)) for name, step in operator.steps if hasattr(step, "fit")]
+            return {f"{name}__{key}": item for name, given in steps for key, item in given.items()}
+        takes = inspect.signature(getattr(operator, action)).parameters
+        given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes and rows.get("sample_ids") is not None else {}
+        if (weights := rows.get("sample_weight")) is not None:
+            if "sample_weight" in takes:
+                given["sample_weight"] = np.asarray(weights)
+            elif np.ptp(weights) and not _is_stateless(operator):
+                raise ValueError(f"`{type(operator).__name__}` takes no sample weights, and the rows of this fit do not all have the same weight. "
+                                 "Choose an operator with weights, or give one row for each unit")
+        groups = rows.get("group_names") or rows.get("groups")
+        if action == "fit" and _splits_by_group(operator):
+            given["groups"] = _groups(operator, rows)
+        elif "groups" in takes and groups is not None:
+            given["groups"] = np.asarray(groups)
+        if "metadata" in takes and (columns := rows.get("metadata")):
+            given["metadata"] = [dict(zip(columns, cells, strict=True)) for cells in zip(*columns.values(), strict=True)]
+        return given
 
     def _continued(self, made: Any, state: bytes) -> Any:
         """The operator `made`, whose fit starts from the weights of a fitted model."""
@@ -266,7 +296,8 @@ class SklearnHost:
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
         capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
-        capabilities += ["labelled_rows"] if role in ("regressor", "classifier", "model") and _reads_labels(found) else []
+        # The class of a `Pipeline` does not say what its steps read.
+        capabilities += ["labelled_rows"] if role in ("regressor", "classifier", "model") and ("Pipeline" in bases or _reads_labels(found)) else []
         # A target that it cuts has classes, with the same points in every fold.
         capabilities += ["discretizer"] if "KBinsDiscretizer" in bases else []
         # Their `warm_start` goes on from the weights of the last fit.
@@ -279,9 +310,7 @@ class SklearnHost:
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight", "groups") if name in reads}
-            inputs |= {"sample_weight": "optional"} if "Pipeline" in bases else {}
-            if getattr(found, "takes_sample_weights", True) is False:  # An object that holds a part without weights.
-                inputs.pop("sample_weight", None)
+            inputs |= {"sample_weight": "optional", "groups": "optional"} if "Pipeline" in bases else {}
             # A fit such as `fit(self, features, labels)` takes the target under another name.
             after = list(reads.values())[2:3]
             inputs |= {"y": "optional"} if after and after[0].kind is after[0].POSITIONAL_OR_KEYWORD and after[0].default is after[0].empty else {}
@@ -479,48 +508,10 @@ def _is_pipeline(operator: Any) -> bool:
     return "Pipeline" in {base.__name__ for base in type(operator).__mro__}
 
 
-def _weights(operator: Any, weights: Any) -> dict[str, Any]:
-    """The weights of the rows as `fit` takes them: a `Pipeline` has one argument for each step that learns."""
-    if not _is_pipeline(operator):
-        return {"sample_weight": weights}
-    given = {}
-    for name, step in operator.steps:
-        if step is None or isinstance(step, str) or _is_stateless(step):
-            continue
-        if _is_pipeline(step) or "sample_weight" in inspect.signature(step.fit).parameters:
-            given.update({f"{name}__{key}": item for key, item in _weights(step, weights).items()})
-        elif (weights != weights[0]).any():
-            raise ValueError(f"the step `{name}` of the pipeline takes no sample weights, and the rows of this fit do not all have the same weight. "
-                             "Choose a step with weights, or give one row for each unit")
-    return given
-
-
-def _taken(operator: Any, action: str) -> Mapping[str, Any]:
-    """The arguments of a call. A `Pipeline` predicts with its last step."""
-    while action.startswith("predict") and isinstance(getattr(operator, "steps", None), list):
-        operator = operator.steps[-1][1]
-    return inspect.signature(getattr(operator, action)).parameters
-
-
 def _reads_labels(operator: Any) -> bool:
     """Whether its predictions have an argument for the groups or the metadata of their rows."""
-    return any({"groups", "metadata"} & set(_taken(operator, action)) for action in ("predict", "predict_proba") if hasattr(operator, action))
-
-
-def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
-    """The names of the samples, the groups and the metadata, as one mapping for each row, when the call has an argument for them."""
-    import numpy as np
-
-    takes = _taken(operator, action)
-    given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes else {}
-    groups = rows.get("group_names") or rows.get("groups")
-    if action == "fit" and _splits_by_group(operator):
-        given["groups"] = _groups(operator, rows)
-    elif "groups" in takes and groups is not None:
-        given["groups"] = np.asarray(groups)
-    if "metadata" in takes and (columns := rows.get("metadata")):
-        given["metadata"] = [dict(zip(columns, cells, strict=True)) for cells in zip(*columns.values(), strict=True)]
-    return given
+    calls = [getattr(operator, action) for action in ("predict", "predict_proba") if hasattr(operator, action)]
+    return any({"groups", "metadata"} & set(inspect.signature(call).parameters) for call in calls)
 
 
 def _inner_folds(operator: Any) -> list[str]:

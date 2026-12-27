@@ -2,6 +2,12 @@
 
 ## [0.11.0] - Unreleased
 
+- **Python: the steps of a scikit-learn `Pipeline` receive the names of the samples, the groups and the metadata of their
+  rows**, as a model alone does: a model with these arguments was fitted and asked without them inside a `Pipeline`. A
+  `GridSearchCV` with `cv=GroupKFold(3)` works as a step too.
+- **Too little memory stops a run in every language, whatever the type of the error is.** With a `ValueError("out of memory")`
+  or the message of PyTorch for the CPU, the run went on without this model and another one could win.
+- `FittedModel.predict(dataset=record, partition="test")` predicts the rows of one partition.
 - **A chart by specimen joins the scans with the method that the dataset declares**, and `by_repetition=True` finds the
   declared column. It used the mean, so a run with the median showed another RMSE.
 - A chart of several runs shows the models of all of them: the `result` of a request can be a list. The option `dataset`

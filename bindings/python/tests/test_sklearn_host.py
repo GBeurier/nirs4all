@@ -552,7 +552,7 @@ def test_the_models_that_ended_stay_when_another_one_fails(error, tmp_path, monk
     np.testing.assert_allclose(predicted(NativePipeline.load(path, host=SklearnHost()), X), expected, rtol=1e-9)
 
 
-@pytest.mark.parametrize("error", [RuntimeError("CUDA out of memory"), KeyError("no such column"), RecursionError("too deep")])
+@pytest.mark.parametrize("error", [RuntimeError("CUDA out of memory"), RuntimeError("DefaultCPUAllocator: can't allocate memory"), ValueError("Unable to allocate 3 GiB"), KeyError("no such column"), RecursionError("too deep")])
 def test_an_error_that_is_not_about_the_rows_stops_the_run(error, monkeypatch):
     monkeypatch.setattr(FailsAtTheSecondFit, "fits", [])
     monkeypatch.setattr(FailsAtTheSecondFit, "error", error)
@@ -1271,8 +1271,14 @@ class Named(RegressorMixin, BaseEstimator):
         return self.model_.predict(X)
 
 
+def in_pipelines(model):
+    """The last step of a `Pipeline`, which is the last step of another one."""
+    return make_pipeline(FunctionTransformer(), make_pipeline(FunctionTransformer(), model))
+
+
+@pytest.mark.parametrize("place", [lambda model: model, in_pipelines], ids=["model", "pipeline"])
 @pytest.mark.parametrize("folds", [True, False], ids=["folds", "alone"])
-def test_a_model_receives_the_names_the_groups_and_the_metadata_of_its_rows(folds):
+def test_a_model_receives_the_names_the_groups_and_the_metadata_of_its_rows(folds, place):
     record = copy.deepcopy(RECORD) if folds else without_folds()
     sites, lots = [f"site {row % 6}" for row in range(14)], [f"L{row % 4}" for row in range(14)]
     record["dataset"]["groups"] = {"dtype": "<U8", "shape": [14], "values": sites}
@@ -1280,7 +1286,7 @@ def test_a_model_receives_the_names_the_groups_and_the_metadata_of_its_rows(fold
     if folds:
         record["fold_ids"] = [f"fold{row % 6 % 3}" for row in range(12)] + [None, None]
     Named.seen.clear()
-    result = run_pipeline(record, [Named()], host=SklearnHost())
+    result = run_pipeline(record, [place(Named())], host=SklearnHost())
     fits = [[row for row in range(12) if row % 3 != fold] for fold in range(3)] if folds else []
     assert all(columns.keys() <= {"lot", "sample_id"} for _, _, columns in Named.seen)  # Core keeps its own columns.
     seen = [[names, groups, columns["lot"]] for names, groups, columns in Named.seen]
@@ -1306,7 +1312,7 @@ def test_every_step_of_a_pipeline_weighs_each_unit_once(scans):
     without = make_pipeline(PCA(2), Ridge(5.0))
     if len(set(scans)) > 1:
         assert np.abs(np.ravel(expected) - np.ravel(clone(model).fit(X, y).predict(X))).max() > 1e-3
-        with pytest.raises(ValueError, match="the step `pca` of the pipeline takes no sample weights"):
+        with pytest.raises(ValueError, match="`PCA` takes no sample weights"):
             run_pipeline(record, [without], host=SklearnHost())
     else:  # The weights are all equal, so PCA needs none.
         expected = clone(without).fit(X, y, ridge__sample_weight=weights).predict(X)
@@ -1361,12 +1367,13 @@ class Labelled(Named):
         return self.model_.predict(X)
 
 
-def test_a_prediction_receives_the_groups_and_the_metadata_of_its_rows():
+@pytest.mark.parametrize("place", [lambda model: model, in_pipelines], ids=["model", "pipeline"])
+def test_a_prediction_receives_the_groups_and_the_metadata_of_its_rows(place):
     record = json.loads(json.dumps(RECORD))
     lots = [*(row % 3 for row in range(12)), 12, 13]
     record["dataset"]["groups"] = {"dtype": "<U8", "shape": [14], "values": [f"lot {lot}" for lot in lots]}
     record["dataset"]["metadata"] = {"lot": lots}
-    result = run_pipeline(record, [Labelled()], host=SklearnHost())
+    result = run_pipeline(record, [place(Labelled())], host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
     # New rows have their own names.
     later = json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record)))
@@ -1388,6 +1395,8 @@ def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():
     for train, held in FOLDS:
         expected[held] = search(GroupKFold(2)).fit(X[train], Y[train].ravel(), groups=lots[train]).predict(X[held])
     np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+    inside = run_pipeline(record, [in_pipelines(search(GroupKFold(2)))], host=SklearnHost())
+    np.testing.assert_allclose(held_out(inside), expected, rtol=0, atol=1e-9)
     told = lambda result: [text for text in result._record["results"]["manifest"]["run"]["warnings"] if "own `cv`" in text]
     assert not told(result)
     assert len(told(run_pipeline(record, [search(3)], host=SklearnHost()))) == 1
