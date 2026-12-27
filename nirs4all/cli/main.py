@@ -1,5 +1,6 @@
 """The command ``nirs4all``: the commands of Core, and the checks of the Python installation."""
 
+import signal
 import sys
 from importlib.metadata import version
 
@@ -16,7 +17,10 @@ Commands of nirs4all Core:
 
 def main(args: list[str] | None = None) -> int:
     """Run one command and return its exit status. Core has all the commands except the checks of this installation."""
-    args = sys.argv[1:] if args is None else args
+    if args is None:
+        # Ctrl+C stops the program, also inside a command of Core, and the shell sees the status 130.
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        args = sys.argv[1:]
     if args == ["--version"]:
         print(f"nirs4all {version('nirs4all')}")
         return 0
