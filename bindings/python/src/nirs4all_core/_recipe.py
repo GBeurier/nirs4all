@@ -230,7 +230,8 @@ def _is_model(operator: Any) -> bool:
 def is_splitter(operator: Any) -> bool:
     """Whether an object or a class makes folds. A method `split` written in Python is enough; a text has one too."""
     split = getattr(operator if isinstance(operator, type) else type(operator), "split", None)
-    return hasattr(operator, "split") and (hasattr(operator, "get_n_splits") or inspect.isfunction(split))
+    alone = inspect.isfunction(split) and not (hasattr(operator, "transform") or hasattr(operator, "predict"))
+    return hasattr(operator, "split") and (hasattr(operator, "get_n_splits") or alone)
 
 
 def _imported(name: str) -> Any:
