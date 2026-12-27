@@ -2,6 +2,15 @@
 
 ## [0.11.0] - Unreleased
 
+- **Each step of a scikit-learn `Pipeline` that learns gets the weights of the independent units.** Only the last
+  one did, or none: the mean of a `StandardScaler` counted a unit of three scans three times. A step that takes no
+  weights is refused by its name, unless all units have the same number of rows.
+- An operator of a host gets the names of the groups (`group_names` beside the numbers in `groups`), and the metadata of
+  its rows when its `fit` has the argument `metadata`.
+- The answer of a prediction has `cut_points` when the training cut its target into classes.
+- A second calibration of a `.n4a` file replaces the first one.
+- A search of Python sets an attribute of an object without `set_params`, and a recipe can have NaN and infinite
+  parameters.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the
