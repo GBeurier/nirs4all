@@ -1,25 +1,11 @@
-"""
-Integration tests for MergeController Phase 4: Prediction Merging.
-
-Tests:
-- Basic prediction merge from 2+ branches with OOF reconstruction
-- Selective branch prediction merging (specific indices)
-- Prediction merge → meta-model training pipeline
-- Unsafe mode with warnings
-- Mixed features + predictions merge
-- Error handling for missing models
-
-These tests verify the Phase 4 implementation from the branching_concat_merge_design.
-"""
-
+"""Merges of predictions: the rows of a stack, and the refusals. `test_ported_branch_merges.py` has the values of each merge."""
 
 import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import Lasso, Ridge
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -42,130 +28,10 @@ def create_test_dataset(n_samples: int = 100, n_features: int = 50, seed: int = 
 
     return dataset
 
-class TestBasicPredictionMerge:
-    """Test basic prediction merge operations with OOF reconstruction."""
-
-    def test_two_branch_prediction_merge(self):
-        """Test merging predictions from 2 branches with OOF reconstruction."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
-                [roles.MSC(), {"model": PLSRegression(n_components=5)}],
-            ]},
-            {"merge": "predictions"},
-            {"model": Ridge(alpha=1.0)}
-        ]
-
-        result = nirs4all.run(pipeline, dataset, verbose=0)
-
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
-
-        # The final Ridge model should have been trained on OOF predictions
-        # from both PLS models (2 features -> 1 prediction)
-
-    def test_three_branch_prediction_merge(self):
-        """Test merging predictions from 3 branches with different models."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
-                [roles.MSC(), {"model": PLSRegression(n_components=3)}],
-                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), {"model": Ridge(alpha=1.0)}],
-            ]},
-            {"merge": "predictions"},
-            {"model": Lasso(alpha=0.1)}
-        ]
-
-        result = nirs4all.run(pipeline, dataset, verbose=0)
-
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
-
-class TestSelectivePredictionMerge:
-    """Test selective branch prediction merging (specific indices)."""
-
-    def test_merge_predictions_from_specific_branches(self):
-        """Test merging predictions only from specific branches."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],   # Branch 0
-                [roles.MSC(), {"model": Ridge(alpha=0.1)}],      # Branch 1
-                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), {"model": PLSRegression(n_components=3)}],           # Branch 2
-            ]},
-            {"merge": {"predictions": [0, 2]}},  # Only branches 0 and 2
-            {"model": Ridge(alpha=1.0)}
-        ]
-
-        result = nirs4all.run(pipeline, dataset, verbose=0)
-
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
-
-class TestMixedMerge:
-    """Test mixed features + predictions merge."""
-
-    def test_mixed_features_and_predictions(self):
-        """Test merging features from one branch, predictions from another."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
-                [roles.MSC(), StandardScaler()],                  # Branch 1: features only
-            ]},
-            {"merge": {
-                "predictions": [0],  # OOF predictions from branch 0
-                "features": [1]      # Features from branch 1
-            }},
-            {"model": Ridge(alpha=1.0)}
-        ]
-
-        result = nirs4all.run(pipeline, dataset, verbose=0)
-
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
-
         # The final Ridge should be trained on:
         # - 1 OOF prediction from PLS (branch 0)
         # - 50 scaled features (branch 1)
 
-
-class TestPredictionMergeMetadata:
-    """Test that prediction merge produces correct metadata."""
-
-    def test_merge_metadata_includes_models(self):
-        """Test that merge output includes model information."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
-                [roles.MSC(), {"model": Ridge(alpha=0.1)}],
-            ]},
-            {"merge": "predictions"},
-            {"model": Lasso(alpha=0.1)}
-        ]
-
-        result = nirs4all.run(pipeline, dataset, verbose=0)
-
-        # This test verifies the pipeline runs - metadata inspection
-        # would require access to step outputs which is internal
-        assert result is not None
 
 class TestPredictionMergeErrors:
     """Test error handling for prediction merge."""
@@ -225,64 +91,8 @@ class TestPredictionMergeEquivalences:
                 assert np.all(np.isfinite(y_pred)), "Predictions should be finite"
                 break
 
-class TestMultipleModelsPerBranch:
-    """Test prediction merge when branches have multiple models."""
-
-    def test_merge_all_models_from_branch(self):
-        """Test that all models from a branch contribute to merge."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [
-                    roles.SNV(),
-                    {"model": PLSRegression(n_components=5)},
-                    {"model": Ridge(alpha=0.5)},  # Two models in one branch
-                ],
-                [
-                    roles.MSC(),
-                    {"model": PLSRegression(n_components=3)},
-                ],
-            ]},
-            {"merge": "predictions"},
-            {"model": Lasso(alpha=0.1)}
-        ]
-
-        result = nirs4all.run(pipeline, dataset, verbose=0)
-
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
-
         # Branch 0 has 2 models, Branch 1 has 1 model
         # So merge should produce 3 features for the meta-learner
-
-class TestIncludeOriginalWithPredictions:
-    """Test include_original flag with prediction merge."""
-
-    def test_predictions_with_original_features(self):
-        """Test merging predictions along with original features."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
-                [roles.MSC(), {"model": PLSRegression(n_components=3)}],
-            ]},
-            {"merge": {
-                "predictions": "all",
-                "include_original": True  # Include pre-branch features
-            }},
-            {"model": Ridge(alpha=1.0)}
-        ]
-
-        result = nirs4all.run(pipeline, dataset, verbose=0)
-
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
 
         # The meta-model should be trained on:
         # - Original 50 features (pre-branch)

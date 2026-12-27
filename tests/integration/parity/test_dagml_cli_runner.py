@@ -62,7 +62,10 @@ _N_SPLITS = 3
 
 @pytest.mark.parametrize("input_kind", ["steps", "pipeline", "str_path", "path"])
 def test_dagml_public_run_accepts_documented_pipeline_inputs(tmp_path, input_kind) -> None:
-    """General DAG execution accepts documented wrappers and YAML path types."""
+    """The recipe under `steps` or `pipeline`, or in a YAML file, gives the scores of its scikit-learn chain."""
+    from sklearn.model_selection import cross_val_predict
+    from sklearn.pipeline import make_pipeline
+
     import nirs4all
 
     steps = [
@@ -96,7 +99,13 @@ def test_dagml_public_run_accepts_documented_pipeline_inputs(tmp_path, input_kin
         verbose=0,
     )
 
-    assert result.num_predictions > 0
+    train = {"partition": "train"}
+    dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
+    x, y = np.asarray(dataset.x(train, layout="2d"), dtype=float), np.ravel(dataset.y(train))
+    expected = np.ravel(cross_val_predict(make_pipeline(StandardScaler(), PLSRegression(n_components=2)), x, y, cv=KFold(3)))
+    row, = result.filter(partition="val", fold_id="avg")
+    np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], expected, rtol=1e-6)
+    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-6)
 
 
 def test_public_run_engine_dagml() -> None:

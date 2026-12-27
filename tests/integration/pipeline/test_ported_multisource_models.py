@@ -199,19 +199,20 @@ def _stack(bases: list[Any], prefix: list[Any], scale_y: bool, x: np.ndarray, y:
     return np.ravel(fitted(Ridge(), columns[fit], y[fit]).predict(future))
 
 
-def _check_stack(models: dict[str, Any], named: bool, order: list[str] | None, prefix: list[Any], scale_y: bool, cohort: Any, tmp_path: Path) -> None:
+def _check_stack(models: dict[str, Any], named: bool, order: list[str] | None, prefix: list[Any], scale_y: bool, cohort: Any, tmp_path: Path, sources: int = 1) -> None:
     blocks, y, _ = cohort
+    x = np.hstack(blocks[:sources])
     splitter = KFold(3, shuffle=True, random_state=42)
     bases = [{"model": model, "name": name} if named else model for name, model in models.items()]
     pipeline = [*prefix, *([SCALE_Y] if scale_y else []), splitter, *bases, {"model": MetaModel(Ridge(), **({"source_models": order} if order else {}))}]
-    with nirs4all.run(pipeline, _dataset(blocks[:1], y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+    with nirs4all.run(pipeline, _dataset(blocks[:sources], y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         rows = {(row["partition"], str(row["fold_id"])): row for row in result.predictions.filter_predictions()
                 if row["model_name"].startswith("MetaModel")}
     folds, train = list(splitter.split(np.arange(TRAIN))), np.arange(TRAIN)
     kept = [models[name] for name in order or models]
     for key, fit, splits in [*((("val", f"fold{i}"), fold[0], _halves(fold[0])) for i, fold in enumerate(folds)), (("test", "final"), train, folds)]:
         indices = np.asarray(rows[key]["sample_indices"])
-        points = _stack(kept, prefix, scale_y, blocks[0], y, fit, splits, indices)
+        points = _stack(kept, prefix, scale_y, x, y, fit, splits, indices)
         np.testing.assert_allclose(np.ravel(rows[key]["y_pred"]), points, rtol=TOLERANCE, atol=TOLERANCE)
 
 
@@ -219,9 +220,9 @@ def _bases() -> dict[str, Any]:
     return {"PLSRegression": _pls(3), "RandomForestRegressor": _forest(), "Ridge": Ridge()}
 
 
-@pytest.mark.parametrize("order", [None, ["Ridge", "PLSRegression"]], ids=["all-previous", "declared-subset"])
-def test_meta_model_stacks_out_of_fold_predictions(order: list[str] | None, cohort: Any, tmp_path: Path) -> None:
-    _check_stack(_bases(), False, order, [], False, cohort, tmp_path)
+@pytest.mark.parametrize("order, sources", [(None, 1), (["Ridge", "PLSRegression"], 1), (None, 2)], ids=["all-previous", "declared-subset", "two-sources"])
+def test_meta_model_stacks_out_of_fold_predictions(order: list[str] | None, sources: int, cohort: Any, tmp_path: Path) -> None:
+    _check_stack(_bases(), False, order, [], False, cohort, tmp_path, sources)
 
 
 @pytest.mark.parametrize("named, order, prefix, scale_y", [

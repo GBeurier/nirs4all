@@ -10,9 +10,12 @@ import json
 
 import numpy as np
 import pytest
+from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import FunctionTransformer
 
 import nirs4all
 from nirs4all.api.calibrate import PROFILE
@@ -119,6 +122,33 @@ def test_groups_have_their_own_intervals(data):
     assert {name: group["unit_coverage"] for name, group in result["groups"].items()} == {'["south"]': 1.0, '["north"]': 0.0}
     with pytest.raises(RuntimeError, match="west"):
         nirs4all.predict_calibrated(calibration, points, NEW[:2], groups={"site": ["south", "west"]})
+
+
+class ByPlace(ClassifierMixin, BaseEstimator):
+    """A classifier whose labels need the plot and the site of each row, and its probabilities the site and the name."""
+
+    def fit(self, X, y):
+        self.classes_ = np.unique(y)
+        return self
+
+    def predict(self, X, groups=None, metadata=None):
+        assert list(groups) == [f"plot{row['row']}" for row in metadata]
+        return np.array([int(row["site"] == "south") for row in metadata])
+
+    def predict_proba(self, X, metadata=None, sample_ids=None):
+        assert sample_ids == [f"new{row['row']}" for row in metadata]
+        south = np.array([float(row["site"] == "south") for row in metadata])
+        return np.column_stack([1 - south, south])
+
+
+@pytest.mark.parametrize("model", [ByPlace(), make_pipeline(FunctionTransformer(), ByPlace())], ids=["model", "pipeline"])
+def test_the_labels_and_the_probabilities_read_the_same_rows(data, model):
+    from nirs4all.api._model_rows import labelled_rows, predictor
+
+    site = ["south", "north"] * 10
+    rows = labelled_rows({"X": data[0][:20], "y": [0, 1] * 10, "sample_ids": NEW, "groups": [f"plot{at}" for at in range(20)], "metadata": {"site": site, "row": list(range(20))}})
+    answer = predictor(model.fit(rows.X, rows.y))(rows, rows.X)
+    assert answer.y_pred.tolist() == answer.y_proba[:, 1].tolist() == [1, 0] * 10
 
 
 def test_a_result_of_core_is_calibrated_by_core(data):

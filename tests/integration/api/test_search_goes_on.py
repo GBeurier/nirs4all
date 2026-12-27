@@ -71,9 +71,45 @@ def test_other_training_rows_do_not_continue_a_search(tmp_path, second, change, 
         whole = _search(second, _cohort(second), tmp_path / "whole").searches[0]["trials"]
         assert [(trial["params"], trial["score"]) for trial in searched] == [(trial["params"], trial["score"]) for trial in whole]
     else:
-        with pytest.raises(ValueError, match="another recipe, other data or other folds"):
+        with pytest.raises(ValueError, match="belong to another search: .*(other data|the data that these name)"):
             _search(second, _cohort(second, change), folder, resume=True)
         assert FITS == [] and (folder / "s.json").read_bytes() == before
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("key", ["finetune_params", "tuning"])
+@pytest.mark.parametrize(("change", "says"), [
+    ({"n_trials": 3}, None),
+    ({"train_params": {"fit_intercept": False}}, "another search: "),
+    ({"values": [0.1, 10.0, 2000.0]}, "another search: other options of the search"),
+    ({"values": [0.1, 10.0, 1000.0, 2000.0]}, "another search: other options of the search"),
+    ({"alpha": 7.0}, "another search: another recipe"),
+])
+def test_a_search_goes_on_with_its_own_recipe_and_options(tmp_path, key, change, says):
+    """The number of trials can change, and nothing else that a trial reads."""
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(30, 4))
+    y = 5 + x[:, 0] + 0.4 * rng.normal(size=30)
+
+    def search(folder, resume, n_trials=2, values=(0.1, 10.0, 1000.0), alpha=1.0, train_params=None):
+        options = {"engine": "n4m", "sampler": "grid", "metric": "rmse", "n_trials": n_trials, "storage": str(tmp_path / folder), "study_name": "s", "resume": resume}
+        train = {"train_params": train_params or {"fit_intercept": True}}
+        step = {"model": Counted(alpha=alpha)}
+        if key == "tuning":
+            step, given = {**step, **train}, {"tuning": {**options, "space": {"model__alpha": list(values)}}}
+        else:
+            step, given = {**step, key: {**options, **train, "model_params": {"alpha": list(values)}}}, {}
+        FITS.clear()
+        result = nirs4all.run([KFold(3), step], (x, y), workspace_path=tmp_path / "ws", verbose=0, save_charts=False, random_state=2, **given)
+        return [[(trial["params"], trial["score"]) for trial in one["trials"]] for one in result.searches]
+
+    search("one", False)
+    if says is None:
+        assert search("one", True, **change) == search("whole", False, **change)
+        return
+    with pytest.raises(ValueError, match=says):
+        search("one", True, **change)
+    assert FITS == []
 
 
 def test_each_trial_starts_from_nothing_and_the_winner_from_its_fold(tmp_path):

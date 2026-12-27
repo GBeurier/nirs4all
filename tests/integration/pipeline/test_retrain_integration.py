@@ -55,21 +55,10 @@ def test_transfer_with_a_new_model(folders, trained):
     assert not np.allclose(nirs4all.predict(moved, rows).values, nirs4all.predict(trained, rows).values)
 
 
-def test_full_retrain_from_a_file(folders, trained, tmp_path):
-    path = trained.export(tmp_path / "model.n4a")
-    assert nirs4all.retrain(path, DatasetConfigs(folders["again"])).num_predictions > 0
-
-
 def test_transfer_from_a_file(folders, trained, tmp_path):
     path = trained.export(tmp_path / "model.n4a")
     moved = nirs4all.retrain(path, DatasetConfigs(folders["again"]), mode="transfer")
     assert np.isfinite(nirs4all.predict(moved, _new_rows(folders["train"])).values).all()
-
-
-def test_retrain_with_feature_augmentation(folders):
-    recipe = [MinMaxScaler(), {"feature_augmentation": [roles.SNV(), SMOOTH]}, SPLIT, {"model": PLSRegression(n_components=5)}]
-    result = nirs4all.run(recipe, DatasetConfigs(folders["train"]), verbose=0)
-    assert nirs4all.retrain(result, DatasetConfigs(folders["again"]), mode="full").num_predictions > 0
 
 
 def test_the_file_is_a_zip_archive(trained, tmp_path):

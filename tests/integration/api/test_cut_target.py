@@ -44,6 +44,7 @@ def test_recipes_with_other_classes_or_tasks_give_their_results_without_a_common
         with pytest.raises(ValueError, match="other classes|different metrics"):
             _ = result.cv_best
         assert any("other classes" in text or "different metrics" in text for text in result.notices)
+        assert "best_score=nan" in repr(result) and "Best:" not in str(result)
 
 
 @pytest.mark.parametrize("case", ["fixed cut points", "a bin without rows", "learned without folds"])
