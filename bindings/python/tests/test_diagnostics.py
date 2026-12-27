@@ -331,3 +331,19 @@ def test_validation_folds_refuse_columns_that_do_not_match_their_class_list():
     ]
     with pytest.raises(ValueError, match="columns must match"):
         nirs4all_core.validation_diagnostics(folds, task="multiclass_classification", metric="roc_auc")
+
+
+def test_the_first_class_label_is_the_negative_one_of_the_specificity():
+    truth, predicted = list("aaaabbbb"), list("aaabaabb")
+    for labels, expected in ((["a", "b"], 3 / 4), (["b", "a"], 2 / 4)):
+        assert n4a.classification_diagnostics(truth, predicted, class_labels=labels)["specificity"] == expected
+
+
+@pytest.mark.parametrize("columns", [[[0.9, 0.1], [0.8, 0.2], [0.3, 0.7]], [[0.1], [0.2], [0.7]]])
+def test_rows_of_one_class_have_an_accuracy_and_no_auc(columns):
+    for label, accuracy in ((0, 2 / 3), (1, 1 / 3)):
+        scores = n4a.classification_diagnostics([label] * 3, columns, prediction_kind="probabilities", class_labels=[0, 1])
+        assert scores["accuracy"] == pytest.approx(accuracy)
+        assert math.isnan(scores["roc_auc"])
+    with pytest.raises(ValueError, match="complete class_labels"):
+        n4a.classification_diagnostics([0] * 3, columns, prediction_kind="probabilities")

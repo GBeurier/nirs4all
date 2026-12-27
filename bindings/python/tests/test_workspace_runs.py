@@ -63,7 +63,9 @@ class WorkspaceRunsTest(unittest.TestCase):
         before = state(root)
         with open_workspace(root) as workspace:
             workspace.find_runs()
-            stored = [row["y_pred"] for row in workspace.predictions().filter_predictions()]
+            predictions = workspace.predictions()
+        # The predictions stay after the workspace is closed.
+        stored = [row["y_pred"] for row in predictions.filter_predictions()]
         for own, row in zip(stored, memory.predictions.filter_predictions(), strict=True):
             np.testing.assert_array_equal(own, row["y_pred"])
         self.assertEqual(state(root), before)
