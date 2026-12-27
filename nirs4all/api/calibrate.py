@@ -47,7 +47,7 @@ def calibrate(
         data: The rows to calibrate with: ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids``,
             ``groups`` and ``metadata``, or a dataset with ``selector``. An estimator receives the names, the
             groups and the metadata, one mapping for each row, when its ``predict`` has an argument for them. A result of Core also accepts a public
-            dataset record.
+            dataset record, with ``partition`` and ``samples`` in the selector.
         coverages: One coverage or several, such as ``0.9``.
         unit: Metadata column of a unit larger than the sample, such as ``"plot"``, when the rows of one
             plot are not independent. Each unit gives one score. For a dataset with a declared

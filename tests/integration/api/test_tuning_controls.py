@@ -84,5 +84,5 @@ def test_a_workspace_keeps_the_trials_and_the_model_of_the_best_one(tmp_path: Pa
     with open_workspace(tmp_path / "ws") as workspace:
         stored = workspace.experiment(result.run_id).view["manifest"]["run"]["searches"]
         workspace.export_model(result.run_id, tmp_path / "stored.n4a")
-    assert stored == result.searches
+    assert [{"run_id": result.run_id, **search} for search in stored] == result.searches
     np.testing.assert_allclose(np.ravel(nirs4all.predict(tmp_path / "stored.n4a", NEW).y_pred), Ridge(result.tuning_best_params["model.alpha"]).fit(X, Y).predict(NEW), rtol=1e-9)

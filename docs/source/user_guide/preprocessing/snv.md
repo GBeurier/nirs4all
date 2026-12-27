@@ -67,8 +67,8 @@ pipeline = Pipeline([
     ('pca', PCA(n_components=10))
 ])
 
-# Apply to spectral data
-X_processed = pipeline.fit_transform(X_spectra)
+# The components come from the training spectra
+X_processed = pipeline.fit(X_train).transform(X_spectra)
 ```
 
 ### Example 2: SNV with Other Preprocessing
