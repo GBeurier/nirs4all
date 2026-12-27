@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- Chart steps and chart commands accept a host operator as `renderer`. Core calls it only when drawing the picture.
 - Octave and Node.js controllers can split rows, filter them and make training copies. They receive row metadata and the spectral axis.
   Recipes can also name Octave functions and classes, JavaScript functions and models of ml.js.
 - Workspace predictions and each target of a multimodal prediction now say which rows were numbered, so calibration can tell them from named samples.

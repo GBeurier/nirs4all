@@ -14,9 +14,20 @@ while true
     state = uint8([]); if sizes(4) >= 0, state = fread(stdin, sizes(4), 'uint8=>uint8'); end
     fields = struct(); block = [];
     try
-        if ~strcmp(call.action, 'release'), made = controllerOf(call.operator); end
+        if ~any(strcmp(call.action, {'release', 'render'})), made = controllerOf(call.operator); end
         if any(strcmp(call.action, {'predict', 'predict_proba', 'transform', 'mask', 'export'})), model = fitted{call.handle}; end
         switch call.action
+            case 'render'
+                picture = feval(call.operator, call.params.chart);
+                if ischar(picture)
+                    fields.result = 'svg'; block = unicode2native(picture, 'UTF-8');
+                elseif isstruct(picture)
+                    fields.result = picture.format; block = picture.content;
+                    if ischar(block), block = unicode2native(block, 'UTF-8'); end
+                else
+                    fields.result = call.params.format;
+                    block = bytesOf(picture, fields.result);
+                end
             case 'describe'
                 if ~isempty(made), fields.operator = described(made, call.operator, completed(made, call)); end
             case 'split'
@@ -165,8 +176,11 @@ fflush(stdout); fwrite(stdout, 'N4AHOST1', 'uint8'); fwrite(stdout, lengths, 'in
 fwrite(stdout, text, 'uint8'); fwrite(stdout, block, 'uint8'); fflush(stdout);
 end
 
-function bytes = bytesOf(model)
-file = tempname(); remove = onCleanup(@() delete(file)); save('-binary', file, 'model');
+function bytes = bytesOf(model, format)
+file = tempname();
+if nargin == 1, save('-binary', file, 'model');
+else, file = [file '.' format]; print(model, file, ['-d' format]); end
+remove = onCleanup(@() delete(file));
 id = fopen(file, 'r'); bytes = fread(id, Inf, 'uint8=>uint8').'; fclose(id);
 end
 

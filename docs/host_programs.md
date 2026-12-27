@@ -38,7 +38,7 @@ run_pipeline(data, recipe, host=[SklearnHost(), HostProgram("r", "/usr/bin/Rscri
 with_hosts(vec![Arc::new(HostProgram::new("r", "/usr/bin/Rscript"))], || run_pipeline(...))
 ```
 
-A recipe that names a language without a program is refused before any fit, and the message
+A training step that names a language without a program is refused before any fit, and the message
 names the variable. A name without a language, as `sklearn.svm.SVR`, is of the first host of
 the call. The command line has no such host, so write `python:` there.
 
@@ -46,16 +46,16 @@ the call. The command line has no such host, so write `python:` there.
 
 | Language | Name | Operators |
 | --- | --- | --- |
-| `python:` | `sklearn.linear_model.Ridge` | the classes that the Python SDK runs |
-| `r:` | `mixOmics::pls` | the models listed by `?nirs4all_operator`, a package function of a matrix, or a function that returns a `nirs4all_controller()` |
-| `octave:` | `mymodel` | a function returning a `nirs4all.controller(...)`, a class with `controller()`, or a function of one matrix. `rand` and `randn` start from the seed of the step |
-| `javascript:` | `./models.js#ridge` | a controller object, a factory without arguments, a function of rows, or a supported ml.js class. `Math.random` takes no seed: make the random numbers from `info.seed`, the fourth argument of `fit` |
+| `python:` | `sklearn.linear_model.Ridge` | the classes that the Python SDK runs, or a chart function such as `my_package.draw` |
+| `r:` | `mixOmics::pls` | the models listed by `?nirs4all_operator`, a package function of a matrix, or a function that returns a `nirs4all_controller()`, or a chart function such as `mypackage::draw` |
+| `octave:` | `mymodel` | a function returning a `nirs4all.controller(...)`, a class with `controller()`, a function of one matrix, or a chart function such as `my_draw`. `rand` and `randn` start from the seed of the step |
+| `javascript:` | `./models.js#ridge` | a controller object, a factory without arguments, a function of rows, a supported ml.js class, or a chart function such as `./draw.js#bars`. `Math.random` takes no seed: make the random numbers from `info.seed`, the fourth argument of `fit` |
 
 The [Octave](../bindings/matlab/README.md) and [Node.js](../bindings/wasm/README.md) controllers
 also accept `split` for folds and `keep` for filters. Number the rows of a fold from 1 in Octave and
 from 0 in JavaScript. A transformation can make training copies in all four languages.
 Core supplies the rows of each call, including the metadata requested by the controller.
-Scores and chart renderers are outside this protocol.
+User-defined metrics remain outside this protocol.
 
 The result says what ran each step, in `manifest.run.operators` (`RunResult.operators` in
 Python, `model$run$operators` in R, `model.run.operators` in MATLAB/Octave and JavaScript): the
@@ -66,6 +66,33 @@ later prediction with other code gives a warning.
 A fitted model goes in the `.n4a` as bytes of its library. To predict with this file, any
 language needs the same program again. Open only the files that you trust: the state of a
 Python, R or Octave model is read by the serializer of its language.
+
+## Chart renderers
+
+Write `{"chart_2d": {"renderer": "javascript:./draw.js#bars"}}` in a recipe or give
+`renderer` to a chart command. Core puts the reference in the `nirs4all.chart.v1` description.
+Reading it starts no program. When you request a picture, Core calls the function with the
+description of one chart, including the panels, axes, series and colours. With no renderer,
+Core draws the chart with kuva.
+
+Return `format` (`svg`, `png`, `pdf` or `html`) and `content` (bytes or text) in a Python dictionary,
+R list, Octave struct or JavaScript object. A matplotlib Figure, a ggplot or an Octave figure
+handle uses the requested format. Octave also accepts SVG text and JavaScript accepts SVG
+or HTML text. For example, export this function from `draw.js`:
+
+```js
+export function bars(chart) {
+  const count = chart.panels[0].series[0].y.length;
+  return `<svg xmlns="http://www.w3.org/2000/svg"><text y="20">${count} spectra</text></svg>`;
+}
+```
+
+A file extension or an explicit format must match the answer. A recipe saves the format
+the renderer gives, with PNG as the default for figures. A failed renderer gives its name
+and error when drawing. The run keeps its model and scores. Draw only descriptions you
+trust, since the renderer runs code and an R function can include a serialized object.
+A browser page cannot start a host program. Call your function on the description in
+the page, or use Node.js.
 
 ## Frames
 
@@ -97,6 +124,7 @@ Only an `exclude` that reads nothing but metadata gets every column, with `null`
 | `predict`, `transform`, `predict_proba` | `shape` and a block of numbers |
 | `split` | `folds`: `{"train": [...], "validation": [...]}` for each fold, with the numbers of the rows from 0; `seeded` |
 | `mask` | `shape` and a block with 1 for each row that a filter keeps and 0 for the others. A filter whose `inputs` have `"x": "none"`, `"y": "none"` and `"metadata": "required"` receives no spectra, and its rows leave the run before the folds |
+| `render` | `task.role` is `chart_renderer`. The call has `params.chart` (one description) and `params.format` (the requested format, by default `png`). Answer `result` with the format and the block with the bytes of the file. No fit or handle is needed |
 | `export` | a block: the bytes of the fitted model |
 | `load` | as `fit`, from the bytes of `export` |
 | `release` | nothing; the model of this `handle` is not needed any more |

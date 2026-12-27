@@ -146,6 +146,8 @@ size(explained.attributions)
 | train on sources that some samples do not have | `runMultimodal` |
 | call any command of Core | `command(name, options, record)`; `disp(nirs4all.command('help'))` lists them |
 
+In Octave a chart step or `nirs4all.chart` takes a `renderer` such as `@my_draw` or `octave:my_draw`, a function of one description returning SVG text, a figure handle or a struct with `format` and `content`.
+
 `help nirs4all.<name>` describes each function. The numbers of an answer are doubles, so whole numbers above
 2^53 are rounded: `nirs4all.nativeJSON(answer)` gives its exact text.
 

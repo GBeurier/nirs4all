@@ -32,7 +32,9 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         value = {key: [[item] if _writer(item) else item for item in _of_one_kind(items)] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
         written = {}
         for key, item in value.items():
-            if key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
+            if key == "renderer" and callable(item):
+                written[key] = reference(item, role="chart_renderer")
+            elif key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
                 written[key] = {name: _named(steps, reference, _steps) if name == "steps" else write_recipe(steps, reference, _steps=_steps) for name, steps in item.items()}
             else:
                 item = _search(item) if key in ("finetune_params", "tuning") else item

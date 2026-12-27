@@ -5,10 +5,11 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
-from ._native_pipeline import NativePipeline
+from ._native_pipeline import NativePipeline, _hosts
 from ._run_result import RunResult
+from ._sklearn_host import SklearnHost
 
 
 def _record(value: Any) -> Any:
@@ -24,8 +25,14 @@ def _record(value: Any) -> Any:
     return getattr(value, "view", value)
 
 
+class _Description(dict[str, Any]):
+    """Keep the caller of a local function beside its JSON description."""
+
+    host: SklearnHost
+
+
 def chart(name: str, result: Any = None, dataset: Any = None, *,
-          methods_library_path: str | Path | None = None, **options: Any) -> dict[str, Any]:
+          renderer: Any = None, methods_library_path: str | Path | None = None, **options: Any) -> dict[str, Any]:
     """Describe a chart of a pipeline result, an experiment or a dataset (`nirs4all.chart.v1`).
 
     Names: observed_predicted, residuals, top_models, confusion_matrix, score_heatmap,
@@ -35,14 +42,23 @@ def chart(name: str, result: Any = None, dataset: Any = None, *,
     ``ChartOptions``. Core computes every number; bins, means and quantiles use Methods.
     A ``result`` of several recipes or datasets shows the models of all its runs, and ``pipeline_diagram`` its
     best run. With a ``result``, ``dataset`` can be the name of the dataset to show.
+    ``renderer`` is a host reference or a callable taking this description. Only ``draw_chart`` calls it.
     """
     from ._native import chart_json
 
+    host = SklearnHost() if callable(renderer) else None
+    if renderer is not None:
+        options["renderer"] = host.reference(renderer, "chart_renderer") if host else renderer
     if isinstance(dataset, str):
         options["dataset"], dataset = dataset, None
     request = {"chart": name, "options": options, "result": _record(result), "dataset": _record(dataset)}
     library = methods_library_path or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
-    return json.loads(chart_json(json.dumps(request), "description", library and str(library)))
+    _, text = chart_json(json.dumps(request), "description", library and str(library))
+    if host is None:
+        return json.loads(text)
+    description = _Description(json.loads(text))
+    description.host = host
+    return description
 
 
 def compare_preprocessings(raw: Mapping[str, Any], preprocessed: Mapping[str, Mapping[str, Any]], *,
@@ -67,8 +83,19 @@ def compare_preprocessings(raw: Mapping[str, Any], preprocessed: Mapping[str, Ma
     return json.loads(compare_preprocessings_json(json.dumps(sets, allow_nan=False), library and str(library)))
 
 
-def draw_chart(description: Mapping[str, Any], format: str = "svg") -> bytes:
-    """Draw a description as the content of an ``svg`` or ``png`` file."""
+@overload
+def draw_chart(description: Mapping[str, Any], format: str = "svg", *, host: Any = None) -> bytes: ...
+
+
+@overload
+def draw_chart(description: Mapping[str, Any], format: None, *, host: Any = None) -> tuple[str, bytes]: ...
+
+
+def draw_chart(description: Mapping[str, Any], format: str | None = "svg", *, host: Any = None) -> bytes | tuple[str, bytes]:
+    """Draw a chart as bytes. With format=None return the renderer's (format, bytes)."""
     from ._native import chart_json
 
-    return chart_json(json.dumps(description), format)
+    if host is None and "renderer" in description:
+        host = description.host if isinstance(description, _Description) else SklearnHost()
+    picture = chart_json(json.dumps(description), "auto" if format is None else format, hosts=_hosts(host))
+    return picture if format is None else picture[1]

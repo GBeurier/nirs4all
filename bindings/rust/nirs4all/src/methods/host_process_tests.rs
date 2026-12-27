@@ -37,6 +37,16 @@ fn child() {
         let fields: serde_json::Value = serde_json::from_slice(&fields.unwrap()).unwrap();
         println!("printed by a library");
         match fields["operator"].as_str().unwrap() {
+            "draw" => {
+                assert_eq!(fields["action"], "render");
+                assert_eq!(fields["task"]["role"], "chart_renderer");
+                let chart = &fields["params"]["chart"];
+                assert_eq!(chart["schema"], crate::charts::CHART_SCHEMA);
+                assert_eq!(chart["renderer"], "toy:draw");
+                let label = &chart["panels"][0]["x"]["label"];
+                let svg = format!("<svg>{}</svg>", label.as_str().unwrap());
+                answer(r#"{"result":"svg"}"#, Some(svg.as_bytes()));
+            }
             "stops" => {
                 eprintln!("no more memory");
                 std::process::exit(3);
@@ -173,4 +183,37 @@ fn an_installation_that_core_prepared_runs_with_its_own_packages() {
     let packages = installed.join("packages");
     let expected = format!("--vanilla -e {}", packages.display());
     assert!(error.message.ends_with(&expected), "{}", error.message);
+}
+
+#[test]
+#[cfg(unix)]
+fn chart_renderer_runs_only_for_a_picture() {
+    use crate::charts::chart_json;
+    let host = Arc::new(program(PROTOCOL));
+    crate::methods::host::with_hosts(vec![host.clone()], || {
+        let chart = serde_json::json!({
+            "schema": crate::charts::CHART_SCHEMA, "chart": "spectra", "renderer": "toy:draw",
+            "title": "Corn", "columns": 1, "legend": [],
+            "panels": [{"title":"", "x":{"label":"Wavelength"}, "y":{}, "series":[]}]
+        })
+        .to_string();
+        let description = chart_json(&chart, "description").unwrap();
+        assert!(host.program().is_none());
+        let description = std::str::from_utf8(&description).unwrap();
+        assert_eq!(
+            chart_json(description, "svg").unwrap(),
+            b"<svg>Wavelength</svg>"
+        );
+        let error = chart_json(description, "png").unwrap_err();
+        assert!(
+            error.contains("toy:draw") && error.contains("svg"),
+            "{error}"
+        );
+        let broken = description.replace("toy:draw", "toy:refuses");
+        let error = chart_json(&broken, "svg").unwrap_err();
+        assert!(
+            error.contains("toy:refuses") && error.contains("2 rows"),
+            "{error}"
+        );
+    });
 }

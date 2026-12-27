@@ -7,6 +7,10 @@ folder = fullfile(workspace, 'charts', strrep(id, ':', '-')); mkdir(folder);
 steps = nirs4all.internal.parts(charts);
 for i = 1:numel(steps)
     path = fullfile(folder, sprintf('%02d_%s.png', i, jsondecode(nirs4all.internal.member(steps{i}, 'keyword'))));
-    pictures{i} = nirs4all.internal.call('chart', struct('methods_library', nirs4all.internal.library(), 'format', 'png'), nirs4all.internal.member(steps{i}, 'description'), path); %#ok<AGROW>
+    try
+        pictures{end+1} = nirs4all.internal.call('chart', struct('destination', path), nirs4all.internal.member(steps{i}, 'description')); %#ok<AGROW>
+    catch failure
+        warning('nirs4all:Chart', 'Cannot draw %s: %s', path, failure.message);
+    end
 end
 end

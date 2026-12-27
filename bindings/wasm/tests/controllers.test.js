@@ -1,6 +1,6 @@
 // Models of JavaScript in a recipe: several targets, weights, classes, seeds, a search and a file.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -178,4 +178,27 @@ test('ml PCA and a regression tree predict as the library alone', { skip }, asyn
   tree.train(scores, y);
   const run = await n4a.run([folds, n4a.operator('ml#PCA'), { model: n4a.operator('ml#DecisionTreeRegression') }], { X, y }, quiet);
   close((await n4a.predict(run, X)).y_pred, tree.predict(scores));
+});
+
+test('a chart renderer sees the spectra of the dataset and of a recipe', { skip }, async (t) => {
+  const renderer = named('spectra');
+  const chart = await n4a.chart('spectra', { dataset: { X, y }, renderer });
+  const svg = await n4a.chart(chart, { format: 'svg' });
+  assert.match(svg, /20 spectra/);
+  const workspacePath = await mkdtemp(join(tmpdir(), 'n4a-charts-'));
+  const model = n4a.operator('n4m:models.regularized.ridge');
+  const warnings = [];
+  t.mock.method(console, 'warn', (message) => warnings.push(message));
+  const run = await n4a.run([{ chart_2d: { renderer: named('absent') } }, { chart_2d: { renderer: renderer.class } }, { model }], { X, y }, { workspacePath });
+  assert.match(warnings.join(' '), /absent/);
+  assert.match(run.charts[0], /\.svg$/);
+  assert.equal(await readFile(run.charts[0], 'utf8'), svg);
+  await assert.rejects(n4a.chart('spectra', { dataset: { X, y }, renderer: named('absent'), format: 'svg' }), /absent/);
+});
+
+test('a page cannot start a chart renderer', async () => {
+  n4a.useWasm();
+  try {
+    await assert.rejects(n4a.chart('spectra', { renderer: named('spectra') }), /page cannot start a chart renderer/);
+  } finally { n4a.useWasm(false); }
 });
