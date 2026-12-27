@@ -149,6 +149,9 @@ nirs4all_command <- function(command, options = list(), record = NULL) .nirs4all
 
 .nirs4all_quote <- function(value) as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null"))
 
+# A name, or an option with its parts.
+.nirs4all_name_or <- function(value) if (is.character(value)) .nirs4all_quote(value) else .nirs4all_json(value)
+
 # An object whose members are JSON texts. A member that is NULL is left out.
 .nirs4all_object <- function(...) {
   given <- Filter(Negate(is.null), list(...))
