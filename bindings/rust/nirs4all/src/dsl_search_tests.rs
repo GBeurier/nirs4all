@@ -339,6 +339,27 @@ fn a_failed_trial_is_named_and_never_wins() {
     );
 }
 
+/// The folds are the resource of Hyperband: more trials change none of the first ones.
+#[test]
+fn hyperband_stops_a_trial_by_its_folds_whatever_the_number_of_trials() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let search = |count: u32| {
+        let alpha = json!({"type": "float", "low": 0.001, "high": 1e4, "log": true});
+        let tuning = json!({"sampler": "random", "pruner": "hyperband", "seed": 3,
+            "n_trials": count, "space": {"model.alpha": alpha}});
+        let steps = json!([{"model": {"class": RIDGE}}]);
+        let record = tuned(&steps, &tuning, &data, &json!({})).unwrap();
+        let trials = trials(&record).iter().map(|trial| trial["status"].clone());
+        trials.collect::<Vec<_>>()
+    };
+    let (few, many) = (search(12), search(40));
+    assert_eq!(few[..], many[..12]);
+    assert!(few.contains(&json!("pruned")) && few.contains(&json!("scored")));
+}
+
 #[test]
 fn test_rows_change_no_trial() {
     if !crate::methods::test_runtime::available() {
@@ -1241,6 +1262,10 @@ fn a_study_keeps_the_names_of_the_user_and_its_file() {
             "the name of a file",
         ),
         (json!({"resume": true}), "missing field `storage`"),
+        (
+            json!({"storage": path, "study_name": "ridge", "resume": "yes"}),
+            "expected a boolean",
+        ),
     ] {
         let error = search("alpha", 2, study).unwrap_err();
         assert!(error.contains(message), "{error}");

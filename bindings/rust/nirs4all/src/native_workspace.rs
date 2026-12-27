@@ -277,6 +277,7 @@ workspace_operations! {
     read "predict_matrix" => PredictMatrix {
         run_id: String,
         x: Option<Vec<Vec<f64>>>,
+        // Without them, `predict:1`, `predict:2`...
         sample_ids: Option<Vec<String>>,
         // The text columns that a branch by metadata reads.
         metadata: Option<Value>,
@@ -1465,7 +1466,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             drop(db);
             let rows = match (dataset, x, sample_ids, metadata) {
                 (Some(dataset), None, None, None) => experiment::Rows::Dataset(dataset),
-                (None, Some(x), Some(ids), metadata) => experiment::Rows::Matrix(x, ids, metadata),
+                (None, Some(x), ids, metadata) => {
+                    use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
+                    let ids = names_of_new_rows(&json!(ids), x.len());
+                    experiment::Rows::Matrix(x, Vec::deserialize(ids)?, metadata)
+                }
                 _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),
             };
             experiment::predict_matrix(root, &entry, library, rows)?

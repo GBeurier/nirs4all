@@ -233,7 +233,7 @@ class SklearnHost:
         return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted)}
 
     def _find(self, name: str) -> Any:
-        """The object or the class of a reference, or None."""
+        """The object or the class of a reference, or None. A module that exists and does not load raises its own error."""
         name = _bare(name)
         if name in self._objects:
             return self._objects[name]
@@ -242,7 +242,10 @@ class SklearnHost:
             return None
         try:
             found = getattr(import_module(module), attribute, None)
-        except (ImportError, TypeError, ValueError):
+        except (ModuleNotFoundError, TypeError, ValueError) as error:
+            absent = getattr(error, "name", None)
+            if absent and not f"{module}.".startswith(f"{absent}."):  # A package that this module imports.
+                raise
             return None
         return found if isinstance(found, type) else None
 
@@ -317,20 +320,19 @@ class SklearnHost:
             outer, _, inner = key.partition("__")
             held = made.get_params(deep=False).get(outer) if inner else None
             if inner and key not in made.get_params() and not hasattr(held, "set_params"):
-                if held is not None and not isinstance(held, dict):
-                    raise ValueError(f"`{key}` is a setting inside `{outer}`, and `{outer}` is {held!r}: remove one of the two")
-                held = place = copy.deepcopy(held or {})
                 *path, last = inner.split("__")
+                if held is not None and not isinstance(held, dict):  # An object of the user without parameters: `made` has its own copy.
+                    place = held
+                    for part in path:
+                        place = getattr(place, part, None)
+                    if not hasattr(place, last):
+                        raise ValueError(f"`{key}` is a setting inside `{outer}`, and `{outer}` is {held!r}: remove one of the two")
+                    setattr(place, last, item)
+                    continue
+                held = place = copy.deepcopy(held or {})
                 for part in path:
                     place = place.setdefault(part, {})
                 key, place[last], item = outer, item, held
-            elif held is not None and not hasattr(held, "set_params"):  # An object of the user without parameters: `made` has its own copy.
-                *path, last = inner.split("__")
-                for part in path:
-                    held = getattr(held, part)
-                getattr(held, last)  # An AttributeError names a wrong one.
-                setattr(held, last, item)
-                continue
             made.set_params(**{key: item})
         return made
 

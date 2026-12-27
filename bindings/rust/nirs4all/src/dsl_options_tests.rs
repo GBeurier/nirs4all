@@ -261,7 +261,7 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let run = |place: &str, samples: [&str; 2]| {
+    let run = |named: Value, place: &str, samples: [&str; 2]| {
         let mut partitions = vec!["train"; 12];
         partitions.extend([place, place, "other", "other"]);
         let mut scans = (0..14).map(|row| format!("p{row}")).collect::<Vec<_>>();
@@ -271,13 +271,16 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
                 .map(|column| ((row * 7 + column * 3) % 11) as f64)
                 .collect::<Vec<_>>()
         };
+        let mut rows = json!({"partitions": partitions,
+            "targets": [(0..16).map(|row| row as f64 / 3.0).collect::<Vec<_>>()],
+            // The number of a group is not the name of a sample.
+            "metadata": {"plot": scans, "lot": (0..16).map(|row| format!("p{}", 14 + row % 3)).collect::<Vec<_>>()},
+            "groups": "lot"});
+        rows.as_object_mut()
+            .unwrap()
+            .extend(named.as_object().unwrap().clone());
         let (dataset, _) = crate::dataset_read::read_dataset(json!({
-            "matrices": [(0..16).map(row).collect::<Vec<_>>()],
-            "rows": {"partitions": partitions, "repetition": "plot",
-                "targets": [(0..16).map(|row| row as f64 / 3.0).collect::<Vec<_>>()],
-                // The number of a group is not the name of a sample.
-                "metadata": {"plot": scans, "lot": (0..16).map(|row| format!("p{}", 14 + row % 3)).collect::<Vec<_>>()},
-                "groups": "lot"},
+            "matrices": [(0..16).map(row).collect::<Vec<_>>()], "rows": rows,
         }))?;
         let model = json!({"class": "n4m:models.transfer.di_pls", "params": {"n_components": 2}});
         let split = json!({"split": "kfold", "n_splits": 3});
@@ -286,12 +289,20 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
         request["pipeline"] = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, step]});
         run_pipeline(&request, "", &library(), "run:reference").map_err(|error| error.to_string())
     };
-    run("test", ["p14", "p15"]).unwrap();
-    for (place, sample) in [("test", "p3"), ("test", "p13"), ("val", "p13")] {
-        let error = run(place, ["p14", sample]).unwrap_err();
-        let expected =
-            format!("the reference rows `other` hold the sample `{sample}`, which the run has too");
-        assert!(error.contains(&expected), "{error}");
+    let mut names = (0..16).map(|row| format!("row{row}")).collect::<Vec<_>>();
+    names[12] = "other:0".into();
+    for (named, letter) in [
+        (json!({"repetition": "plot"}), "p"),
+        (json!({"identity": {"sample_id": "plot"}}), "s"),
+        // A row can have any name: those of the reference rows are numbers of their own.
+        (json!({"repetition": "plot", "sample_ids": names}), "p"),
+    ] {
+        run(named.clone(), "test", ["p14", "p15"]).unwrap();
+        for (place, sample) in [("test", 3), ("test", 13), ("val", 13)] {
+            let error = run(named.clone(), place, ["p14", &format!("p{sample}")]).unwrap_err();
+            let expected = format!("the reference rows `other` hold the sample `{letter}{sample}`, which the run has too");
+            assert!(error.contains(&expected), "{error}");
+        }
     }
 }
 

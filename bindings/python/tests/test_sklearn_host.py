@@ -571,12 +571,19 @@ def test_a_step_that_cannot_answer_for_new_rows_is_refused_before_any_fit(steps,
         run_pipeline(RECORD, steps, host=SklearnHost())
 
 
-def test_the_refusals_name_the_operator():
+def test_the_refusals_name_the_operator(tmp_path, monkeypatch):
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": ["sklearn.linear_model.Ridge"]}
     with pytest.raises((RuntimeError, ValueError), match="sklearn.linear_model.Ridge.* has no host for the operators of another library"):
         run_pipeline(RECORD, recipe)
     with pytest.raises(ValueError, match="the `python` host does not have it"):
         run_pipeline(RECORD, ["sklearn.linear_model.NoSuchModel"], host=SklearnHost())
+    with pytest.raises(ValueError, match="windw_length.* it has: window_length, polyorder"):
+        run_pipeline(RECORD, [{"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"windw_length": 5}}, Ridge()], host=SklearnHost())
+    # A module that needs an absent package names the package.
+    (tmp_path / "own_models.py").write_text("import nowhere_package\nclass Model: pass\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    with pytest.raises(ValueError, match="No module named 'nowhere_package'"):
+        run_pipeline(RECORD, ["own_models.Model"], host=SklearnHost())
 
 
 class Mapped(TransformerMixin, BaseEstimator):

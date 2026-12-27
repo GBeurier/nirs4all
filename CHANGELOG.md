@@ -18,6 +18,23 @@
 - A chart before the splitter of a recipe shows no fold. It showed those that the splitter makes later.
 - An `exclude` that removes every training row says so with the name of its filter.
 - Python: `result.export(path, source=...)` with a mapping that is no row of the result is a `ValueError`. It was a `KeyError`.
+- **No common best model among recipes that cut the target into other classes**, as two and three quantiles, on one dataset: `best`
+  refuses, as for recipes with other metrics, and a notice says it. It compared their accuracies. `top` lists them all.
+- `y_processing` with more classes in `n_bins` than the repeated values of the target leave is refused. A recipe that asked for three
+  classes gave a model of two.
+- A workspace keeps the trials of `tuning` when all of them or the final fit fail: `trials` of the failed run in `find_runs`.
+- Python: a search with Optuna leaves the logging level of Optuna as it was.
+- `refit_context` of a row of the cross-validation is null, as in 1.10, and not an empty text.
+- **`top(rank_partition="train")` and `"test"` rank the rows of this partition**, and give them, for the averages and for
+  the single folds. They gave the rows of the validation with the score of the other partition. A model without a score there
+  is left out, as in 1.10.
+- **`KeyboardInterrupt` and `SystemExit` raised by an operator reach the caller**, with one worker or several, as a stop of
+  the run. They became a `ValueError`, and the workspace kept a failed run. The error of a step has the exception of its
+  operator as `__cause__`.
+- Python: `Workspace.session(run_id).predict(X)` reads a matrix without names. An operator that cannot be imported because of
+  a missing package of its own gives this error. It was refused as an unknown operator.
+- Python: `top(group_by=None)` and `rank_metric=""` are the default ranking.
+- The title of a chart of spectra in a recipe names the steps before it, such as `spectra after snv`.
 - **`predict` accepts one matrix with the columns of all the sources of a model side by side**, in the order of its
   sources. Core cuts it when the matrix has no source name and has exactly the columns of the training.
 - **Every variant has the training and test rows of its folds**, with their scores, as `train_score` and `test_score`. Only
@@ -53,6 +70,16 @@
   zeros, for example for a grid in cm-1 on spectra in nm. Give the unit of the grid in `axis_unit`.
 - An augmenter that reads the wavelengths takes them in any order, as in nirs4all 1.10, and gives the copies of the ordered
   spectra. It took a rising or a falling order only.
+- `predict_rows`, and `FittedModel.predict` in Python, read the `.n4a` files of `engine="native"` of the Python package
+  1.10 too.
+- The library of Methods is hashed once for each process and file.
+- A complete retraining with declared folds compares the names of the samples first, then the groups, then the origins.
+  Two samples that changed places kept the folds of each other when the groups had the same places.
+- **The rows of a calibration and of a robustness report are those that you ask for.** `partition` takes a name, several
+  names or `{"partition": ..., "samples": ...}`, and refuses other keys. The name of a row selects this row alone: it also
+  selected the scans of a sample with the same name.
+- `balance: y` puts a numeric target that is exactly on a cut in the interval below it, as release 1.10 of `nirs4all` did.
+  It was in the interval above, so the groups and their copies were others.
 - `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
   too small stopped the run; its rows now take no part, with a warning.
 - A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves
@@ -62,7 +89,8 @@
 - The rows of a residual model have the name that the user gave it. They had the identifier of a node.
 - Python: a splitter of your own with `split(X, y=None)` alone runs in a recipe, without `get_n_splits` and `groups`.
 - **`target_partition` of a transfer method refuses a partition that holds samples of the run**, also when the scans have
-  other row names: the `repetition` of the dataset names the samples. The model had read scans of its test samples.
+  other row names: the `repetition` or the `sample_id` of the dataset names the samples. The model had read scans of its
+  test samples. A sample of the run can have the name `other:0`, which is a row of the reference `other` there.
 - Python: what `calibrate`, `robustness` and the other commands refuse is a `ValueError` too, as the refusals of a run. It
   was only a `RuntimeError`.
 - The scenario `spectral_scale` refuses a severity of -1 or less, which made each spectrum zero or upside down.

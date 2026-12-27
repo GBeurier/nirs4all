@@ -85,7 +85,7 @@ def serve(find_host: Callable[[], Any]) -> None:
                 _answer(answers, "{}")
             else:
                 _answer(answers, *host(text, x, y, None if state is None else bytes(state)))
-        except Exception as error:  # noqa: BLE001
+        except BaseException as error:  # noqa: BLE001
             _answer(answers, *_failure(error))
 
 
@@ -120,9 +120,14 @@ def refusal(error: BaseException) -> tuple[bool, bool]:
     return pruned or isinstance(error, (ValueError, ArithmeticError)) or (isinstance(error, RuntimeError) and not machine), pruned
 
 
-def _failure(error: Exception) -> tuple[str]:
+def _failure(error: BaseException) -> tuple[str]:
+    """The answer of an operator that raised. `stop` names an error that is no `Exception`: it stops the run of the caller."""
     refused, pruned = refusal(error)
-    return (json.dumps({"error": {"message": f"{type(error).__name__}: {error}", "refused": refused, "pruned": pruned}}),)
+    answer = {"message": f"{type(error).__name__}: {error}", "refused": refused, "pruned": pruned}
+    if not isinstance(error, Exception):
+        code = getattr(error, "code", None)
+        answer |= {"stop": type(error).__name__, "code": code if isinstance(code, int) else code and str(code)}
+    return (json.dumps({"error": answer}),)
 
 
 def installed_host() -> Any:

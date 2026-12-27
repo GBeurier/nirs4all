@@ -8,7 +8,19 @@ from types import ModuleType
 from unittest.mock import patch
 
 import pytest
-from nirs4all_core.methods.classification import METHOD, SCHEMA, validate_wrapper
+from nirs4all_core.methods.classification import METHOD, SCHEMA, validate_classification, validate_wrapper
+
+
+def test_a_vocabulary_has_a_limit_of_classes_and_of_bytes_in_a_name() -> None:
+    def vocabulary(names: list[str]) -> dict[str, object]:
+        return {"schema_version": 1, "class_labels": list(range(len(names))), "label_names": names}
+
+    many = [f"{number:05}" for number in range(65_537)]
+    validate_classification(vocabulary(many[:-1]))
+    validate_classification(vocabulary(["a", "é" * 524_288]))  # Two bytes each: 1 MiB.
+    for names in (many, ["a", "é" * 524_288 + "b"]):
+        with pytest.raises(ValueError, match="class"):
+            validate_classification(vocabulary(names))
 
 
 def test_n4mc_header_accepts_abi_220_and_refuses_incompatible_headers(monkeypatch) -> None:

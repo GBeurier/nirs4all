@@ -48,6 +48,8 @@ pub(super) struct Block {
 pub(super) struct Table {
     /// The branch that the rows come from.
     pub branch: Option<String>,
+    /// The names of the steps that gave the rows, or an empty text for those of the dataset.
+    pub steps: String,
     pub samples: Samples,
     pub blocks: Vec<Block>,
 }
@@ -112,6 +114,15 @@ impl Table {
             Some(branch) if block.name.is_empty() => branch.clone(),
             Some(branch) => format!("{branch}, {}", block.name),
             None => block.name.clone(),
+        }
+    }
+
+    /// The name of a source with the steps before the chart.
+    fn title(&self, block: &Block) -> String {
+        let name = self.name(block);
+        match self.steps.as_str() {
+            "" => name,
+            steps => format!("{name} after {steps}"),
         }
     }
 }
@@ -218,6 +229,7 @@ pub(super) fn read(record: &Value, by: Option<&str>) -> Result<Table> {
     let blocks = sources.collect();
     Ok(Table {
         branch: None,
+        steps: String::new(),
         samples,
         blocks,
     })
@@ -378,7 +390,7 @@ pub(super) fn spectra(tables: &[Table], partition: Option<&str>, highlight: bool
         if !removed.is_empty() {
             series.push(block.lines(samples, &removed, Color::Category("excluded".into())));
         }
-        let (name, width) = (table.name(block), block.x.len());
+        let (name, width) = (table.title(block), block.x.len());
         let title = format!("{name} ({} samples × {width} features)", rows.len());
         panels.push(block.panel(title, series, samples.color_scale()));
     }
@@ -435,7 +447,7 @@ pub(super) fn spectral_distribution(tables: &[Table], result: &Value) -> Result<
                 };
                 series.push(series_of(mean, name));
             }
-            let title = format!("{}{suffix} ({})", table.name(block), counts.join(", "));
+            let title = format!("{}{suffix} ({})", table.title(block), counts.join(", "));
             panels.push(block.panel(title, series, None));
         }
     }

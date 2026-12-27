@@ -541,6 +541,17 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
         row => format!("lot {row}"),
     });
     assert!(told(&named, &swapped).contains("in another order"));
+    // The group of a place says nothing about a sample that is known by its own name.
+    let zoned = |rows: &Value| {
+        let mut rows = rows.clone();
+        let zone = |row| if row < last { row / 2 } else { count };
+        let zones = Vec::from_iter((0..count).map(|row| format!("zone {}", zone(row))));
+        rows["fold_ids"] = json!(vec![Value::Null; count]);
+        rows["dataset"]["groups"] = json!({"dtype": "<U7", "shape": [count], "values": zones});
+        rows
+    };
+    assert!(!told(&zoned(&named), &zoned(&named)).contains("These folds belong"));
+    assert!(told(&zoned(&named), &zoned(&swapped)).contains("in another order"));
     let one = called(&old, &|row| {
         if row == 0 {
             "new".into()
@@ -805,7 +816,12 @@ fn a_saved_run_predicts_from_the_workspace() {
     let error = call(ask.clone()).unwrap_err();
     assert!(error.contains("needs a `toy` host"), "{error}");
     let host = toy("toy");
-    let answer = with_toys(&[&host], || call(ask)).unwrap();
+    let answer = with_toys(&[&host], || call(ask.clone())).unwrap();
+    let mut without_names = ask;
+    without_names["sample_ids"].take();
+    let unnamed = with_toys(&[&host], || call(without_names)).unwrap();
+    assert_eq!(unnamed["y_pred"], answer["y_pred"]);
+    assert_eq!(unnamed["sample_ids"][1], "predict:2");
     let expected = in_the_run(&record);
     for (id, row) in answer["sample_ids"]
         .as_array()

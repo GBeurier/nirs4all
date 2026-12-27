@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import RunResult, SklearnHost, run_pipeline
+from nirs4all_core import RunResult, SklearnHost, open_workspace, run_pipeline
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
@@ -244,18 +244,50 @@ class Ends(Ridge):
             raise optuna.TrialPruned("no use")
         if self.alpha == 0.5:
             raise ValueError("no fit")
+        if self.alpha == 0.6:  # As Torch for a wrong shape.
+            raise RuntimeError("no fit")
         return super().fit(X, y)
 
 
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])
 def test_a_trial_that_its_model_ends_is_pruned_and_not_failed(engine):
-    pytest.importorskip("optuna")
-    options = {"engine": engine, "sampler": "grid", "model_params": {"alpha": [0.9, 0.2, 0.5]}}
+    optuna = pytest.importorskip("optuna")
+    optuna.logging.set_verbosity(optuna.logging.INFO)
+    options = {"engine": engine, "sampler": "grid", "model_params": {"alpha": [0.9, 0.2, 0.5, 0.6]}}
     _, searches = searched(Ends(), options)
     for search in searches:
         found = {trial["params"]["alpha"]: (trial["status"], trial.get("score") is None) for trial in search["trials"]}
-        assert found == {0.9: ("pruned", True), 0.2: ("scored", False), 0.5: ("failed", True)}
+        assert found == {0.9: ("pruned", True), 0.2: ("scored", False), 0.5: ("failed", True), 0.6: ("failed", True)}
         assert search["params"] == {"alpha": 0.2}
+    assert optuna.logging.get_verbosity() == optuna.logging.INFO
+
+
+class FailsOnAllRows(Ridge):
+    """Only the final fit has the twelve rows."""
+
+    def fit(self, X, y):
+        if len(X) == 12:
+            raise RuntimeError("no final fit")
+        return super().fit(X, y)
+
+
+@pytest.mark.parametrize("engine", ["n4m", "optuna"])
+def test_a_workspace_keeps_the_trials_when_the_final_fit_fails(engine, tmp_path):
+    if engine == "optuna":
+        pytest.importorskip("optuna")
+    recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"_or_": [StandardScaler(), MinMaxScaler()]}, {"model": FailsOnAllRows()}]}
+    recipe["tuning"] = {"engine": engine, "sampler": "grid", "space": {"model__alpha": [0.1, 1.0]}}
+    with pytest.raises((RuntimeError, ValueError), match="no final fit"):
+        run_pipeline(RECORD, recipe, host=SklearnHost(), workspace=tmp_path / "runs")
+    with open_workspace(tmp_path / "runs") as workspace:
+        run, = workspace.find_runs()
+    assert run["status"] == "failed" and "no final fit" in run["error"]
+    assert len(run["trials"]) == 4
+    for trial in run["trials"]:
+        assert trial["status"] == "scored" and set(trial["params"]) >= {"model__alpha"}
+    plain = [trial["score"] for trial in run["trials"] if trial["params"]["model__alpha"] == 0.1]
+    expected = [score(model, FOLDS) for model in (make_pipeline(StandardScaler(), Ridge(0.1)), make_pipeline(MinMaxScaler(), Ridge(0.1)))]
+    np.testing.assert_allclose(sorted(plain), sorted(expected), rtol=0, atol=1e-10)
 
 
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])

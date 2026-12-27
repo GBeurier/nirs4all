@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
+use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use crate::run_result::{shown_name, HELD_OUT, REFIT, TARGET_CLASS_NAMES};
 use dag_ml_core::{UNCOMPARED_ROWS, UNPREDICTED_ROWS};
 
@@ -322,7 +323,10 @@ impl ResultsReader {
             Request::Top(mut ranking) => {
                 let made = by_sample(views, ranking.aggregate.as_ref())?;
                 ranking.aggregated |= made.is_some();
-                top(made.as_ref().unwrap_or(views), &ranking)
+                let mut rows = top(made.as_ref().unwrap_or(views), &ranking)?;
+                // A row without a score, as the R2 of a fold with one sample, has no rank.
+                rows.retain(|row| !row["rank_score"].is_null());
+                Ok(rows)
             }
             Request::Best { filters, metric } => Ok(vec![best(views, filters, metric)?]),
             Request::Report { naming } => report(views, naming),
@@ -364,10 +368,41 @@ fn best(
         };
         Ok::<_, String>(top(views, &ranking)?.into_iter().next())
     };
+    one_cut(views, &filters)?;
     let cv = first(RankScope::Cv, "val")?;
     // A run without validation has no score to rank its one model with.
     let partition = if cv.is_some() { "val" } else { "train" };
     Ok(json!({"final": first(RankScope::Refit, partition)?, "cv": cv}))
+}
+
+/// Refuse a winner among recipes that cut the target of a dataset into other classes: an accuracy
+/// for two classes and one for three do not compare.
+fn one_cut(views: &[NativeResultsView], filters: &Filters) -> Result<(), String> {
+    let mut cuts = BTreeMap::<&str, (&Value, &Value)>::new();
+    for view in views {
+        let run = &view.manifest["run"];
+        let ranked = || {
+            view.predictions
+                .iter()
+                .any(|row| filters.matches(view, row))
+        };
+        if run[CUT_POINTS].is_null() || !ranked() {
+            continue;
+        }
+        let dataset = run["dataset"].as_str().unwrap_or_default();
+        let (points, recipe) = cuts
+            .entry(dataset)
+            .or_insert((&run[CUT_POINTS], &run["pipeline"]));
+        if **points != run[CUT_POINTS] {
+            return Err(format!(
+                "{recipe} and {} cut the target of `{dataset}` into other classes, so their \
+                 scores have no common best one: read the result of each run, or all of them with \
+                 `top`",
+                run["pipeline"]
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// One answer for each model name: `cv_entry`, its best row in cross-validation, and
@@ -416,7 +451,7 @@ fn notes(views: &[NativeResultsView]) -> Value {
             warnings.extend(of_ranking("rank_warning"));
             notices.extend(of_ranking("rank_notice"));
         }
-        // The recipes have different metrics, so none of them is the best.
+        // The recipes have different metrics or classes, so none of them is the best.
         Err(mixed) => notices.push(mixed.into()),
     }
     json!({"warnings": warnings, "notices": notices})
@@ -522,6 +557,9 @@ fn shown(
     let mut value = serde_json::to_value(row).map_err(|e| e.to_string())?;
     let fields = value.as_object_mut().expect("a row is an object");
     fields.remove("score_links");
+    if row.refit_context.is_empty() {
+        fields.insert("refit_context".into(), Value::Null);
+    }
     fields.insert("model_id".into(), json!(node(row)));
     let made = model(view, row);
     fields.insert("preprocessings".into(), made["preprocessings"].clone());
@@ -572,23 +610,25 @@ fn compare(ascending: bool, left: Option<f64>, right: Option<f64>) -> Ordering {
     }
 }
 
-/// The candidates of a scope, without the variants that the run did not rank. A model without
-/// a CV average has its only fold there.
-fn candidates(
-    view: &NativeResultsView,
+/// The candidates of a scope, without the variants that the run did not rank. Those of the
+/// cross-validation are the rows of `partition`. A model without a CV average has its only fold
+/// there.
+fn candidates<'a>(
+    view: &'a NativeResultsView,
     scope: RankScope,
+    partition: &str,
     aggregated: bool,
-) -> Vec<&NativePredictionRow> {
+) -> Vec<&'a NativePredictionRow> {
     let whole = |row: &NativePredictionRow| ["avg", "macro"].contains(&row.source_fold());
     let of = |row: &NativePredictionRow| (row.variant_id.clone(), node(row).map(str::to_owned));
     let level = |row: &&NativePredictionRow| row.aggregation.is_some() == aggregated;
     let rows = || view.predictions.iter().filter(level);
-    let averaged = rows().filter(|row| whole(row) && row.partition == "val");
+    let averaged = rows().filter(|row| whole(row) && row.partition == partition);
     let averaged: BTreeSet<_> = averaged.map(of).collect();
     let tested = rows().filter(|row| row.source_fold() == REFIT && row.partition == "test");
     let tested: BTreeSet<_> = tested.map(of).collect();
     let single = |row: &NativePredictionRow| {
-        row.partition == "val" && ![REFIT, "w_avg"].contains(&row.source_fold()) && !whole(row)
+        row.partition == partition && ![REFIT, "w_avg"].contains(&row.source_fold()) && !whole(row)
     };
     let unranked = view.score_set["failed_variants"].as_array();
     let unranked = unranked.into_iter().flatten();
@@ -599,7 +639,7 @@ fn candidates(
         .filter(|row| ranks(row))
         .filter(|row| match scope {
             RankScope::Folds => single(row),
-            RankScope::Cv if row.partition != "val" => false,
+            RankScope::Cv if row.partition != partition => false,
             RankScope::Cv => whole(row) || (single(row) && !averaged.contains(&of(row))),
             RankScope::Refit => {
                 row.source_fold() == REFIT
@@ -696,7 +736,8 @@ fn one_name<'a>(rows: &[(&'a NativeResultsView, &'a NativePredictionRow)]) -> Op
 fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for view in views {
-        let own = candidates(view, ranking.scope, ranking.aggregated).into_iter();
+        let part = &ranking.partition;
+        let own = candidates(view, ranking.scope, part, ranking.aggregated).into_iter();
         let own = own.filter(|row| {
             ranking.filters.matches(view, row)
                 && (ranking.stack_inputs || model(view, row)["feeds_model"] != true)
@@ -899,7 +940,7 @@ fn report_rows(
             let first = scores.next()?;
             scores.all(|other| other == first).then_some(first)
         };
-        let average = candidates(view, RankScope::Cv, false);
+        let average = candidates(view, RankScope::Cv, "val", false);
         let average = average.into_iter().find(of);
         // The RMSECV counts the values of all targets together. The mean of the errors of the
         // targets ranks the models.
