@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `source_names_`, `input_shapes_`, `output_widths_` and `source_weights_` are back, and a model without `fit` raises
   `NotFittedError`.
 - `MetadataFilter.get_mask` refuses a metadata column with another number of values than the rows.
+- `robustness` and `calibrate` on a dataset record use the rows of `selector={"partition": "test"}`. They used all rows,
+  the training rows too, and an unknown partition was not refused.
 - `robustness` refuses predictions with other `sample_ids` or another number of rows than the data. It scored them
   against the targets of other samples. A model of `retrain(mode="transfer")` gets the names of the rows.
 - `PredictResult.to_dataframe` refuses interval limits that do not have the shape of the predictions, and `repr` lists

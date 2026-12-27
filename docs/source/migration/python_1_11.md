@@ -38,7 +38,7 @@ to change. No other engine tries it.
 | `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
 | `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
 | `result.failed_variants` | `result.warnings` |
-| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
+| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)`. `predict` refuses the file that `write_single_model_bundle` wrote for an estimator alone, as in 1.10: read it with the `BundleLoader` of 1.10, or train again |
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
 | `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
 | `MultimodalRegressor(target_policy=..., backend=...)`, `source_schemas` and `target_mask` in its `fit`, its `close()` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay, and the `MultimodalDataset` has the mask of the targets. In place of `target_policy="per_target"`, fit one model for each target, on the rows that have it |
@@ -111,8 +111,8 @@ to change. No other engine tries it.
 | `nicon_set()`, `decon_set()`, `small_set()` and the other functions of `nirs4all.operators.transforms.presets` | Write the list in the recipe: `{"_or_": [roles.SNV(), roles.MSC(), [roles.SNV(), roles.Detrend()]]}`. The lists stay in the tag `1.10.0` of the repository |
 | `copy` in `PyBaselineCorrection` | Remove it: `transform` never changes its input |
 | `reason` in `MetadataFilter`, `CompositeFilter` and `SampleFilter`, and `exclusion_reason` | Remove it. `tag_name` names the flag of a `tag` step, and the warning of a run counts the rows that `exclude` removes |
-| `get_excluded_indices`, `get_kept_indices`, `get_filter_stats` and `transform` of a filter | `mask = rule.fit(X, y).get_mask(X, y)`: `np.flatnonzero(~mask)`, `np.flatnonzero(mask)`, `mask.mean()` |
-| `FilteringReportGenerator(dataset).create_report(filters=[...], ...)` | The same mask for each filter: `names[~mask]` are the names of the excluded samples, and `(~mask).sum()` is their number |
+| `get_excluded_indices`, `get_kept_indices`, `get_filter_stats` and `transform` of a filter | `mask = rule.fit(X_train, y_train).get_mask(X, y)`: `np.flatnonzero(~mask)`, `np.flatnonzero(mask)`, `mask.mean()` |
+| `FilteringReportGenerator(dataset).create_report(filters=[...], ...)` | The same mask for each filter, `mask = rule.fit(X_train, y_train).get_mask(X, y)`: `names[~mask]` are the names of the excluded samples, and `(~mask).sum()` is their number |
 
 Each model that you write has a final model: models one after the other, and the model of each source of a `by_source`
 branch. Of the variants of one model (a sweep, a choice), only the best has one. `refit={"top_k": 3}` adds the three best
@@ -247,7 +247,7 @@ another order.
 | `ResidualModel(finetune_space=...)` | The choices in the recipe: `{"residual": {"base": PLSRegression(3), "learner": {"_or_": [Ridge(0.1), Ridge(10.0)]}}}`. The validation score of the complete model chooses |
 | `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
 | `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
-| `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` in `tuning`. The rows that score the final model are the test rows of the dataset: `(X, y, {"train": rows, "test": rows})` |
+| `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` in `tuning`. The mapping keeps a metadata name with spaces at its ends and a cell that is no JSON value, as in 1.10; `TuningScoreData` refused both. The rows that score the final model are the test rows of the dataset: `(X, y, {"train": rows, "test": rows})` |
 | `X_score`, `y_score`, `score_sample_ids`, `score_groups`, `score_metadata`, `score_metric` | `tuning={"metric": "mae", "score_data": {"X": ..., "y": ..., "sample_ids": ..., "groups": ..., "metadata": ...}}` |
 | A search without `score_data` was refused | It scores each choice on the folds of the recipe. With `score_data`, the recipe has no splitter. The two can choose different parameters |
 | `workspace_metadata` in `tuning` | Remove it. The workspace keeps the search with its run: keep your notes with `result.run_id` |
@@ -273,7 +273,7 @@ another order.
 | `BranchAnalyzer(...).branch_summary()`, `summary()`, `rank_branches()` | `result.score_summary(by="branch_name")`: count, mean, spread, lowest and highest score of each branch |
 | `plot_branch_comparison`, `plot_branch_boxplot` | `chart("branch_summary", result)`, `chart("candlestick", result, x="branch", scope="cv")` |
 | `BranchAnalyzer(...).compare(...)`, `pairwise_comparison()` | `result.compare({"branch_name": "a"}, {"branch_name": "b"})`: the difference of the scores on the samples that both rows predict. It gives no confidence interval yet |
-| `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X, y).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
+| `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X_train, y_train).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
 | `as_augmenter(roles.Temperature(temperature_delta=40.0, seed=42))` as a step on every row, or in `concat_transform` | `FunctionTransformer(roles.Temperature(temperature_delta=40.0, seed=42).augment, kw_args={"axis": wavelengths})` of scikit-learn. Same results. For more training rows only, `sample_augmentation` |
 | `serialize_component`, `deserialize_component` | Keep the recipe in a JSON or YAML file, or in a workspace with `save_recipe`: see {doc}`/reference/storage` |
 | `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `expand_spec(recipe, seed=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |

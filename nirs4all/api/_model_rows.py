@@ -142,12 +142,18 @@ def core_run_of(model: Any) -> core.NativePipeline | None:
 
 
 def rows_of_a_run(data: Any, selector: Mapping[str, Any] | None = None) -> tuple[Any, dict[str, Any] | None, str | None]:
-    """What Core reads beside a run: the whole dataset, the names of its rows to use, and the column of its repeated scans."""
+    """What Core reads beside a run: the whole dataset, its rows to use, and the column of its repeated scans.
+
+    Core chooses the rows of a partition. It does not know the tags and the ids of a `SpectroDataset`, so their rows go by name.
+    """
+    chosen = dict(selector or {}) or None
     if isinstance(data, Mapping) and "schema" in data:  # A public dataset record holds the names that its author gave.
-        return data, None, None
+        return data, chosen, None
     dataset = _one_dataset(_given_arrays(data) or data)
-    names = sample_names(dataset)
-    return record_of(dataset), {"samples": [names[sample] for sample in _samples(dataset, _selected(dataset, selector))]}, dataset.repetition
+    if chosen and chosen.keys() != {"partition"}:
+        names = sample_names(dataset)
+        chosen = {"samples": [names[sample] for sample in _samples(dataset, _selected(dataset, chosen))]}
+    return record_of(dataset), chosen, dataset.repetition
 
 
 def metadata_column(rows: LabelledRows, name: str) -> list[Any]:

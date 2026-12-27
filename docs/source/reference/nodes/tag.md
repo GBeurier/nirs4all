@@ -93,7 +93,7 @@ A tag judges the original spectra and the target in its original unit, wherever 
 
 The filter mask uses `True = keep`, and the tag uses `True = flagged`. Write one `tag` step for each filter: each gives its own flag.
 
-A run gives the flags to a `by_tag` branch, and does not return them. To read them, ask the filter: `flagged = ~rule.fit(X, y).get_mask(X, y)`.
+A run gives the flags to a `by_tag` branch, and does not return them. To read them, ask the filter, with the positions `train` of the training rows: `flagged = ~rule.fit(X[train], y[train]).get_mask(X, y)`. A rule fitted on all rows takes its limits from the held-out rows too, and can miss them.
 
 The filter learns from the training rows, then tags every row. A saved model keeps the fitted filter, so new rows are compared with the limits of the training.
 
