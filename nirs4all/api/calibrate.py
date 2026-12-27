@@ -79,11 +79,15 @@ def calibrate(
                          "`classes` to nirs4all.calibrate_predictions")
     rows.learn_task(points)
     unit = unit if unit is not None else rows.unit
+    identity = points.metadata.get("row_identity")
+    if identity is None and not rows.named:
+        # A fitted estimator returns only the predictions. IO knows where the row numbers belong.
+        identity = {"dataset": rows.origin()["parent"]["dataset"], "numbered_rows": rows.sample_ids}
     return _calibrated(
         core.calibrate_predictions, rows.y, points.y_pred, rows.sample_ids, coverages=coverages, multi_target_policy=multi_target_policy,
         small_sample_policy=small_sample_policy, unit=unit, unit_ids=None if unit is None else metadata_column(rows, unit),
         group_by=names(group_by), groups={name: metadata_column(rows, name) for name in names(group_by)},
-        training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, row_identity=points.metadata.get("row_identity"),
+        training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, row_identity=identity,
         model=None if archive is None else model, archive=archive)
 
 
