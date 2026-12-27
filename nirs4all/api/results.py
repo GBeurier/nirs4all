@@ -28,8 +28,9 @@ class PredictResult:
 
     Attributes:
         y_pred: The predicted values, or the labels of a classifier. One column for each target when there are several.
-        metadata: More about the predictions, as the names of the targets, and `cut_points` when the model cuts its
-            target into classes.
+        metadata: More about the predictions, as the names of the targets, `row_identity`, which tells
+            :func:`nirs4all.predict_calibrated` the rows that nobody named, and `cut_points` when the model cuts its target
+            into classes.
         model_name: The name of the final model.
         sample_ids: The names of the rows, when the user gave some.
         y_proba: One column of probabilities for each class, for a classifier that has them.

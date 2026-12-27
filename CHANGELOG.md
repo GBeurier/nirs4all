@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.
   Rows that a `selector` takes from a dataset keep the names of their samples without `sample_id_column`, and the copies of
   an augmentation are left out.
+- **Rows without names that a `selector` takes from the training dataset stop a search too**, in `score_data` and
+  `calibration_data`: they scored their own fit. Other names in `sample_id_column` or `sample_ids` do not hide them. Declared
+  names `s0`, `s1` do not collide with training rows that nobody named.
+- **`predict_calibrated` refuses the calibration rows also when nobody named them**, and accepts new rows without names beside a
+  calibration with declared names `s0`, `s1`. `prediction.metadata["row_identity"]` tells them apart.
+- **`predict` reads the names of a matrix in the metadata column `sample_id`**, as `run` does, and gives them back. A model that
+  reads the names received `predict:1`. `sample_ids` comes first.
 - **Declared sample names `s0`, `s1` are compared as any other name** by `calibrate`, `robustness` and `retrain`: a
   calibration on the training samples kept its intervals `active`, and `retrain` replaced listed folds.
 - **`metadata` in a DataFrame or with pandas columns follows the order of the rows** in `score_data` and in the datasets of
