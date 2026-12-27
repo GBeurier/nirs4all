@@ -48,7 +48,10 @@ fn columns(channels: &[String], params: &Value) -> Result<Vec<String>, String> {
     let manifest = manifest_json().map_err(|error| error.to_string())?;
     let manifest = N4mManifest::from_json(&manifest).map_err(|error| error.to_string())?;
     let id = SUMMARY.trim_start_matches("n4m:");
-    let method = manifest.methods.iter().find(|method| method.method_id == id);
+    let method = manifest
+        .methods
+        .iter()
+        .find(|method| method.method_id == id);
     let method = method.ok_or_else(|| format!("Methods has no `{SUMMARY}`"))?;
     let asked = |name: &str| {
         let default = || method.param(name)?.default.as_ref();
