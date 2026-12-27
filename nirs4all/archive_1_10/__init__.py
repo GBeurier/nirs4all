@@ -57,6 +57,8 @@ def _load(path: str | Path) -> tuple[Any, dict[str, Any]]:
         if version is None or not version.startswith("1.10."):
             raise ValueError(f"nirs4all {version or 'before 1.10'} wrote `{path}`, and this version reads the files of 1.10 and of 1.11 or later. Predict with the version that wrote it, or train again.")
         members = [name for name in file.namelist() if name.startswith("artifacts/") and name.endswith(".joblib")]
+        if not members:
+            raise ValueError(f"`{path}` lacks its fitted model `{', '.join(manifest.get('artifact_integrity', {}))}`: the file was changed or damaged. Take the original file again.")
         packed = file.read(members[0])
     if manifest.get("artifact_integrity", {}).get(members[0]) != f"sha256:{hashlib.sha256(packed).hexdigest()}":
         raise ValueError(f"The fitted model of `{path}` is not the one that nirs4all wrote: the file was changed or damaged. Take the original file again.")

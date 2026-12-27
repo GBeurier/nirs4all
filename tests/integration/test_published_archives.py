@@ -89,11 +89,40 @@ def test_a_missing_metadata_column_is_named() -> None:
         nirs4all.predict(ROOT / "1.10.0" / "model_per_site.n4a", make.new_rows({}))
 
 
-def test_a_changed_model_of_1_10_is_refused(tmp_path: Path) -> None:
-    changed = tmp_path / "changed.n4a"
+def test_a_changed_or_missing_model_of_1_10_is_refused_before_it_is_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("nirs4all.archive_1_10._Reader.load", lambda self: pytest.fail("the model was loaded"))
+    changed, lost, older = (tmp_path / f"{name}.n4a" for name in ("changed", "lost", "older"))
     with ZipFile(ROOT / "1.10.0" / "scaled_target.n4a") as source, ZipFile(changed, "w") as target:
         for name in source.namelist():
             content = source.read(name)
             target.writestr(name, zlib.compress(zlib.decompress(content), 1) if name.endswith(".joblib") and content[:1] == b"x" else content + b" " * name.endswith(".joblib"))
-    with pytest.raises(ValueError, match="is not the one that nirs4all wrote"):
-        nirs4all.predict(changed, np.zeros((2, 5)))
+    with ZipFile(changed) as source, ZipFile(lost, "w") as target:
+        target.writestr("host/bundle_manifest.json", source.read("host/bundle_manifest.json"))
+    with ZipFile(older, "w") as target:
+        target.writestr("artifacts/step_1.joblib", b"")
+    for file, message in ((changed, "is not the one that nirs4all wrote"), (lost, r"lacks its fitted model `artifacts/step_\w+.joblib`"), (older, "older.n4a` is not a model file of nirs4all 1.10 or later")):
+        with pytest.raises(ValueError, match=message):
+            nirs4all.predict(file, np.zeros((2, 5)))
+
+
+@pytest.mark.parametrize("kind", [np.float32, np.float64])
+def test_the_archived_snv_and_derivative_keep_their_options_and_the_type_of_the_rows(kind: type) -> None:
+    from scipy.signal import savgol_filter
+
+    from nirs4all.archive_1_10.models import Smoothing, StandardNormalVariate
+
+    def step(cls: type, **options: Any) -> Any:
+        made = cls()
+        vars(made).update(options)
+        return made
+
+    x = (np.cumsum(np.random.default_rng(3).normal(size=(9, 21)), axis=1) + 5).astype(kind)
+    wide = x.astype(float)
+    centre = lambda axis: (wide - wide.mean(axis, keepdims=True)) / wide.std(axis, ddof=1, keepdims=True)  # noqa: E731
+    slope = savgol_filter(wide, 7, 2, deriv=1, delta=2.0, mode="interp")
+    for made, expected in ((step(StandardNormalVariate, axis=1, with_mean=True, with_std=True, ddof=1), centre(1)),
+                           (step(StandardNormalVariate, axis=0, with_mean=True, with_std=True, ddof=1), centre(0)),
+                           (step(Smoothing, window_length=7, polyorder=2, deriv=1, delta=2.0), slope)):
+        found = made.transform(x)
+        assert found.dtype == kind
+        np.testing.assert_allclose(found, expected, rtol=0, atol=1e-5 if kind is np.float32 else 1e-12)
