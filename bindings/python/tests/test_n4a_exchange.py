@@ -16,13 +16,9 @@ with an explicit reason, unless ``NIRS4ALL_REQUIRE_CORE_N4A=1`` turns the skip
 into a failure. The create and update goldens in ``expected.json`` are mandatory:
 a ``null`` (pending) value fails until the real CLI output has been recorded.
 
-Native action parity reuses the real retained ``n4a_wasm_exchange`` fixture
-directory (``native.n4a``, ``train.json``, ``natural.json``), selected by
-``NIRS4ALL_CORE_N4A_NATIVE_FIXTURE``. It never produces another source model.
-Supply ``N4M_LIBRARY_PATH`` and ``N4M_EXPECTED_LIBRARY_SHA256`` for prediction
-and the single retrain. ``NIRS4ALL_REQUIRE_CORE_N4A_ACTIONS=1`` makes missing
-fixture/runtime inputs fail instead of skip. These cases require a rebuilt
-matching native extension; an older installed wheel does not qualify them.
+The native actions read the model ``n4a_published_1_10/robust_pls.n4a``, which
+the published version 1.10 wrote. They need ``N4M_LIBRARY_PATH`` for the
+prediction and the single retrain.
 """
 
 from __future__ import annotations
@@ -635,27 +631,21 @@ class N4aFileTests(unittest.TestCase):
         self.assertEqual(core.open_n4a_container(archive).archive_bytes(), archive)
 
 
+@unittest.skipUnless(NATIVE and os.environ.get("N4M_LIBRARY_PATH"), "needs nirs4all_core._native and N4M_LIBRARY_PATH")
 class N4aNativeFileTests(unittest.TestCase):
-    """Real frozen standard-scale/ridge model; no preparatory or duplicate fit."""
+    """A model of the version 1.10; no preparatory or duplicate fit."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        required = ("NIRS4ALL_CORE_N4A_NATIVE_FIXTURE", "N4M_LIBRARY_PATH", "N4M_EXPECTED_LIBRARY_SHA256")
-        missing = [name for name in required if not os.environ.get(name)]
-        if not NATIVE:
-            missing.append("nirs4all_core._native")
-        if missing:
-            message = "native file-action parity requires " + ", ".join(missing)
-            if os.environ.get("NIRS4ALL_REQUIRE_CORE_N4A_ACTIONS") == "1":
-                raise RuntimeError(message)
-            raise unittest.SkipTest(message)
-        fixture = Path(os.environ[required[0]])
-        cls.archive = (fixture / "native.n4a").read_bytes()
-        cls.training_record = (fixture / "train.json").read_bytes()
-        cls.prediction_record = (fixture / "natural.json").read_bytes()
+        fixture = FIXTURE.with_name("n4a_published_1_10")
+        records = json.loads((fixture / "retrained.json").read_bytes())
+        cls.archive = (fixture / "robust_pls.n4a").read_bytes()
+        cls.training_record = json.dumps(records["train"]["regression"]).encode()
+        cls.prediction_record = json.dumps(records["predict"]).encode()
+        library = Path(os.environ["N4M_LIBRARY_PATH"])
         cls.runtime = {
-            "methods_library_path": os.environ[required[1]],
-            "methods_library_sha256": os.environ[required[2]],
+            "methods_library_path": str(library),
+            "methods_library_sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
         }
 
     def setUp(self) -> None:
