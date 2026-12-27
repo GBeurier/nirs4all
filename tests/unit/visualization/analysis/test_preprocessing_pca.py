@@ -32,3 +32,20 @@ def test_a_summary_needs_two_datasets():
     evaluator = PreprocPCAEvaluator(r_components=3, knn=5).fit({"A": x}, {"same": {"A": x}})
     with pytest.raises(ValueError, match="needs two datasets"):
         evaluator.get_cross_dataset_summary()
+
+
+def test_a_comparison_of_spreads_repeats_and_leaves_the_random_numbers_of_the_user():
+    rng = np.random.default_rng(2)
+    raw = {"A": rng.normal(size=(150, 5)), "B": 2 * rng.normal(size=(160, 5))}
+    np.random.seed(11)
+    before = np.random.get_state()
+
+    def spread(names, rows=None):
+        data = {name: raw[name][:rows] for name in names}
+        return PreprocPCAEvaluator(r_components=3, knn=5).fit(data, {"same": data}).cross_dataset_df_["spread_dist_raw"].item()
+
+    assert spread("AB") == spread("AB") > 1
+    assert spread("AB", 20) == pytest.approx(spread("BA", 20), rel=1e-12)
+    after = np.random.get_state()
+    assert before[0] == after[0] and before[2:] == after[2:]
+    np.testing.assert_array_equal(before[1], after[1])

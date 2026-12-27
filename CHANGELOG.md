@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- `procedure_outputs` takes `sample_ids` and `target_ids` again: `paired=True` compares the rows of the same samples.
+- Ctrl+C stops a command of `nirs4all`, with the status 130. A command of Core did not stop.
 - `robustness` refuses predictions with other `sample_ids` or another number of rows than the data. It scored them
   against the targets of other samples. A model of `retrain(mode="transfer")` gets the names of the rows.
 - `PredictResult.to_dataframe` refuses interval limits that do not have the shape of the predictions, and `repr` lists
@@ -1701,10 +1703,8 @@ refused now get a message that says what to write instead.
 - Clear messages for three mistakes: `export_native_archive` to a file that exists,
   `calibrate` with a selector that finds no sample, and `sample_augmentation` with a list in place
   of a dictionary. A class object under `"class"` is accepted, as in `{"class": StandardScaler}`.
-- `nirs4all config validate` refuses two kinds of files that it accepted and that `run`
-  refuses: a step that holds a note only, such as `{"_comment": "text"}`, and a class without
-  its module, such as `KFold` or `SNV`. Its message names the step. A `_comment` beside
-  `class` stays valid.
+- `nirs4all recipe-check` warns about a class without its module, such as `KFold` or `SNV`, which `run` refuses. A step
+  that holds a note only, such as `{"_comment": "text"}`, or nothing (`null`) does nothing.
 
 ### Prediction intervals
 

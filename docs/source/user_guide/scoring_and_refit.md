@@ -64,6 +64,10 @@ This is the **default selection criterion** for refit.
 > different aggregations (Jensen's inequality applies to the square root).
 > They are generally close but not identical.
 
+With several targets, this RMSECV of the report counts the errors of all targets together. A target with large
+values then has most of the weight. The models are ranked by the mean of the RMSECV of each target,
+`result.cv_best_score`, and every other score of several targets is such a mean.
+
 ### MF_Val -- Mean Fold Validation Score
 
 Arithmetic mean of per-fold validation RMSEs:

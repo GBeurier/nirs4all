@@ -4,6 +4,8 @@ import io
 import json
 import logging
 import sys
+import time
+from datetime import datetime
 
 import numpy as np
 import pytest
@@ -93,10 +95,15 @@ def test_a_run_keeps_the_console_and_the_file_of_the_user(tmp_path, capsys):
         run(verbose=1)
         run(verbose=0)
         get_logger("script").warning("after the runs")
-        messages = [json.loads(line)["message"] for line in file.read_text(encoding="utf-8").splitlines()]
+        lines = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()]
+        messages = [line["message"] for line in lines]
+        assert [line["level"] for line in lines[-2:]] == ["INFO", "WARNING"]
+        assert all(abs(datetime.fromisoformat(line["ts"]).timestamp() - time.time()) < 600 for line in lines)
         assert sum("no random_state given" in message for message in messages) == 1 and messages[-1] == "after the runs"
         assert [json.loads(line)["message"] for line in capsys.readouterr().out.splitlines()] == messages
         assert own.stream.getvalue().splitlines() == messages
+        with pytest.raises(nirs4all.UnsupportedRecipe, match="configure_logging"):
+            run(log_file=file)
     finally:
         logging.getLogger("nirs4all").removeHandler(own)
 
