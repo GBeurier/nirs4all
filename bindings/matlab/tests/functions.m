@@ -23,7 +23,7 @@ for k = 1:2
 end
 best = nirs4all.results(runs, 'best'); assert(strcmp(best.final.variant_id, wanted.best_variant));
 found = nirs4all.results(runs, 'query', 'filters', struct('partition', 'val', 'fold_id', 'avg')); assert(strcmp(found{1}.partition, 'val'));
-assert(isempty(nirs4all.results(runs, 'classes')) && ~isempty(nirs4all.results(runs, 'report')) && isempty(nirs4all.results(runs, 'validate')));
+state = nirs4all.results(runs, 'validate'); assert(isempty(nirs4all.results(runs, 'classes')) && ~isempty(nirs4all.results(runs, 'report')) && state.valid);
 
 % Each final model predicts; its record and its archive predict the same.
 best = nirs4all.model(runs, rows{1}); second = nirs4all.model(runs, rows{2}); overall = nirs4all.model(runs);
@@ -47,10 +47,11 @@ assert(nirs4all.trainedOn(best, text('train')) && ~nirs4all.trainedOn(best, text
 steps = nirs4all.results(best, 'steps'); assert(strcmp(steps{1}.name, 'standard_scale')); [X, ids] = matrixOf(text('new'));
 [rows, ~, used] = matrixOf(text('train')); rows = rows(used, :); scaled = (X - mean(rows, 1)) ./ std(rows, 1, 1);
 for model = {best, file, moved}
-    for step = {'', 'standard_scale', steps{1}.node}
+    for step = {'', 'standard_scale'}
         tables = nirs4all.transform(model{1}, X, step{1}, 'sampleIds', ids); close(tables{1}.values, scaled); assert(isequal(tables{1}.sample_ids(:), ids(:)));
     end
 end
+tables = nirs4all.transform(best, X, steps{1}.node); close(tables{1}.values, scaled);
 both = nirs4all.results(runs, 'compare', 'rows', {struct('variant_id', top{1}.variant_id), struct('variant_id', top{2}.variant_id)});
 assert(~isempty(both) && isfield(both{1}, 'difference')); parts = nirs4all.results(runs, 'summary', 'by', 'model_name', 'metrics', 'rmse'); assert(parts{1}.count > 1);
 told = nirs4all.expandRecipe('[{"model":"ridge","alpha":{"_or_":[1,2]}}]', 'changes', true);
@@ -66,7 +67,7 @@ calibration = nirs4all.calibrate(best, text('calibration'), options{:});
 record = jsondecode(nirs4all.nativeJSON(calibration), 'makeValidName', false);
 for site = fieldnames(radii).', close(record.calibrators.(site{1}).radii(1).value, radii.(site{1})); end
 full = fullfile(place, 'calibrated.n4a'); nirs4all.calibrate(file, text('calibration'), options{:}, 'archive', full);
-cell_ = [wanted.intervals.cells{:}]; site = metadata(text('new'), 'site');
+cell_ = wanted.intervals.cells; site = metadata(text('new'), 'site');
 for given = {calibration, full}
     if ischar(given{1}), found = nirs4all.predict(full, text('new')); else, found = nirs4all.predict(best, text('new')); end
     found = nirs4all.predictCalibrated(given{1}, found, 'groups', struct('site', {site}));

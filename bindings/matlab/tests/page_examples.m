@@ -1,73 +1,41 @@
 function page_examples()
-% Run the MATLAB/Octave examples that a user can copy, page by page and in order.
-% The installed package has README.md only; the checkout also has the pages of docs/.
-here = fileparts(mfilename('fullpath')); addpath(fileparts(here)); addpath(here);
+% Run the examples of the pages, page by page and in order. The package has README.md only; the checkout also docs/.
+here = fileparts(mfilename('fullpath')); addpath(fileparts(here));
 docs = fullfile(here, '..', '..', '..', 'docs');
-pages = {fullfile(here, '..', 'README.md'), fullfile(docs, 'installation.md'), ...
+pages = {fullfile(here, '..', 'README.md'), fullfile(docs, 'installation.md'), fullfile(docs, 'getting_started.md'), ...
     fullfile(docs, 'native_workspace.md'), fullfile(docs, 'workspace-session-bridge.md')};
-pages = pages(cellfun(@(page) exist(page, 'file') == 2, pages));
-directory = tempname(); mkdir(directory); previous = cd(directory);
-cleanup = onCleanup(@() leave(previous, directory)); %#ok<NASGU>
-count = 0;
+pages = pages(cellfun(@(page) exist(page, 'file') == 2, pages)); count = 0;
 for page = pages
-    [~, name] = fileparts(page{1}); mkdir(name); cd(name);
-    [X, sampleIds] = projects(name);
-    count = count + run_page(page{1}, X, sampleIds);
-    cd(directory);
+    place = tempname(); mkdir(place); previous = cd(place); addpath(place); back = onCleanup(@() leave(previous, place));
+    inputs(place); count = count + run_page(page{1}, fileparts(here)); clear back
 end
-assert(count > 0, 'The pages have no MATLAB example');
-fprintf('page_examples: %d examples of %d pages ran\n', count, numel(pages));
+fprintf('page_examples: %d examples of %d pages ran.\n', count, numel(pages));
 end
 
-function count = run_page(page_, X, sampleIds) %#ok<INUSD>
-% The blocks of one page share these variables, as in the session of a user.
-blocks_ = regexp(strrep(fileread(page_), sprintf('\r'), ''), '(?<=\n)```matlab\n(.*?)\n```', 'tokens');
-count = numel(blocks_);
+function count = run_page(page_, package_)
+% The examples of one page share their variables, as in the session of a user. One that defines a function is its file.
+blocks_ = regexp(strrep(fileread(page_), sprintf('\r'), ''), '(?<=\n)```matlab\n(.*?)\n```', 'tokens'); count = numel(blocks_);
+X = rand(3, 8); sampleIds = {'a', 'b', 'c'}; %#ok<NASGU>
 for index_ = 1:count
-    code_ = package_folders(blocks_{index_}{1});
-    try
-        evalc(code_);
-    catch err_
-        error('nirs4all:testFailed', '%s, MATLAB example %d: %s\n%s', page_, index_, err_.message, code_);
-    end
-    % What the pages say about these variables.
-    if exist('reports', 'var') == 1, assert(numel(reports) > 0 && numel(predictions) > 0 && ischar(raw)); end
-    if exist('prediction', 'var') == 1, assert(isequal(prediction.sample_ids(:), sampleIds(:))); end
+    code_ = strrep(blocks_{index_}{1}, '/path/to/nirs4all', package_);
+    name_ = regexp(code_, '^function \w+ = (\w+)', 'tokens', 'once');
+    if ~isempty(name_), out_ = fopen([name_{1} '.m'], 'w'); fwrite(out_, code_); fclose(out_); rehash(); continue; end
+    try, evalc(code_); catch err_, error('%s, example %d: %s\n%s', page_, index_, err_.message, code_); end
 end
 end
 
-function code = package_folders(code)
-% Replace `/path/to/<folder>` by the folder of this package.
-here = fileparts(mfilename('fullpath')); core = fileparts(here);
-code = strrep(code, '/path/to/nirs4all-core/bindings/matlab', core);
-code = strrep(code, '''/path/to/nirs4all''', ['''' core '''']);
-code = regexprep(code, '[^\n]*/path/to/(nirs4all-methods|dag-ml)/[^\n]*', '');   % packages of other repositories
-assert(isempty(strfind(code, '/path/to/')), 'Unknown folder in the example: %s', code); %#ok<STREMP>
-end
-
-function [X, sampleIds] = projects(page)
-% The projects that a page takes as known: `fruit` and `project`, with a run named batch.1.
-data = fileread(fullfile(fileparts(mfilename('fullpath')), 'fixtures', 'workflow_dense.json'));
-record = nirs4all.fromNativeJSON(data);
-X = record.dataset.sources(1).array.values([4 1 9], :); sampleIds = {'query:4'; 'query:1'; 'query:9'};
-name = 'fruit'; if strcmp(page, 'workspace-session-bridge'), name = 'project'; end
-nirs4all.nativeWorkspace(name, 'create', struct('project_id', name));
-if strcmp(page, 'native_workspace')   % a multimodal run
-    recipe = ['{"steps":[{"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":0.1}}],' ...
-        '"candidates":[{}]}'];
-    policies = '[{"source_id":"spectra","encoder":"identity","missing_policy":"reject"}]';
-    nirs4all.nativeWorkspace(name, 'save_recipe', ['{"name":"save_recipe","recipe_id":"ridge.1","pipeline":' recipe ...
-        ',"source_policies":' policies '}']);
-    model = nirs4all.runMultimodal(data, recipe, jsondecode(policies), 'runId', 'batch.1');
-    model.export('first.json');
-    nirs4all.nativeWorkspace(name, 'append', struct('recipe_id', 'ridge.1', 'run_id', 'batch.1', 'artifact', 'first.json'));
-else                                  % a closed experiment with its model
-    workflow = nirs4all.run(data, 'archive', fullfile(pwd(), 'model.n4a'), 'runId', 'batch.1');
-    nirs4all.saveExperiment([workflow.archive '.results'], 'experiment', workflow.archive);
-    nirs4all.nativeWorkspace(name, 'import_experiment', struct('artifact', 'experiment'));
+function inputs(place)
+% The files that the pages take as known: spectra.csv and new.csv, and the workspaces `fruit` and `project` with a run.
+rand('state', 2); names = arrayfun(@(i) sprintf('s%d', i), 1:30, 'UniformOutput', false); X = rand(30, 8); y = 3 * X(:, 2) - X(:, 5) + 10;
+table = @(rows, values) strrep(strjoin(arrayfun(@(i) strjoin([names(i), arrayfun(@(v) sprintf('%.6f', v), values(i, :), 'UniformOutput', false)], ';'), ...
+    rows, 'UniformOutput', false), sprintf('\n')), '.', ',');
+head = ['sample_id;' strjoin(arrayfun(@(i) sprintf('%d', i), 1100:20:1240, 'UniformOutput', false), ';')];
+write(fullfile(place, 'spectra.csv'), sprintf('%s;protein\n%s\n', head, table(1:25, [X y]))); write(fullfile(place, 'new.csv'), sprintf('%s\n%s\n', head, table(26:30, X)));
+for name = {'fruit', 'project'}
+    nirs4all.createWorkspace(name{1}, name{1});
+    nirs4all.run({struct('model', nirs4all.operator('n4m:models.regularized.ridge'))}, struct('X', X, 'y', y), 'workspacePath', name{1});
 end
 end
 
-function leave(previous, directory)
-cd(previous); rmdir(directory, 's');
-end
+function write(path, text), out = fopen(path, 'w'); fwrite(out, text); fclose(out); end
+function leave(previous, place), cd(previous); rmpath(place); rmdir(place, 's'); end

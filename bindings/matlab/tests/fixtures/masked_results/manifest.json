@@ -1,1 +1,0 @@
-{"engine":"dag-ml","files":{"predictions":"predictions.parquet","score_set":"score_set.json"},"run_id":"20261222T135255653309Z-4db786fb","schema_version":2,"score_links":"dag-ml.score-links.v2","score_set_hash":"9ff6a3db8fbc36cefbdced7f0008e1c2b50ba75ae86b145b5095272f0c31a0e0","selected_variant_id":"variant:base"}

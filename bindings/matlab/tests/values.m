@@ -19,16 +19,16 @@ refused(@() json([1 NaN]), 'finite'); assert(strcmp(json([1 NaN], true), '[1,nul
 % The names of rows in every form of the language.
 names = @(ids, n) nirs4all.internal.sampleNames(ids, n, 'sampleIds');
 for ids = {{'a'; 'b'}, {'a', 'b'}, ['a'; 'b']}, assert(isequal(names(ids{1}, 2), {'a', 'b'})); end
-assert(isequal(names(int64([9007199254740993 2]), 2), {'9007199254740993', '2'}));
+assert(isequal(names([bitshift(int64(1), 53) + int64(1), int64(2)], 2), {'9007199254740993', '2'}));
 refused(@() names({'a'}, 2), 'has 1 names for 2 rows'); refused(@() names([1.5 2], 2), 'whole numbers'); refused(@() names({'a', ' '}, 2), 'without a name');
 
 % A record of IO: missing spectra and targets, classes, names in UTF-8.
 data = nirs4all.dataset([1 NaN; 3 4], {['bl' char([195 169])]; 'orge'}, 'sampleIds', {'x', 'y'}, 'metadata', struct('site', {{'n'; ''}}), 'wavelengths', [1100 1102]);
 record = jsondecode(data.record); source = record.dataset.sources(1);
-assert(isnan(source.array.values(1, 2)) && source.array.values(2, 2) == 4 && isequal(source.axis_coordinates.wavelength(:).', [1100 1102]));
+assert(isnan(source.array.values(1, 2)) && source.array.values(2, 2) == 4 && isequal(source.axis_coordinates.feature(:).', [1100 1102]));
 assert(strcmp(record.dataset.task_type, 'classification'));
 data = nirs4all.dataset([1 2; 3 4], [NaN; 2]); record = jsondecode(data.record);
-assert(strcmp(record.dataset.task_type, 'regression') && isnan(record.dataset.y.values(1)) && isequal(record.dataset.sample_ids(:).', {'s0', 's1'}));
+assert(~isfield(record.dataset, 'task_type') && isequal(record.dataset.target_mask.values(:).', [false true]) && isequal(record.dataset.sample_ids(:).', {'s0', 's1'}));
 refused(@() nirs4all.dataset([1 2; 3 4], [1; 2; 3]), '3');
 refused(@() nirs4all.dataset([1 2; 3 4], [1; 2], 'groups', {'a'}), 'groups');
 refused(@() nirs4all.dataset([1 2; 3 4], [1; 2], 'colour', 1), 'colour');
@@ -39,6 +39,10 @@ digits = [1 / 3, 1 + 2^-52, 2^-60, pi * 1e-300]; name = ['bl' char([195 169]) '"
 back = nirs4all.changeSpectra({nirs4all.dataset(digits, 1, 'sampleIds', {name})}, struct('kind', 'spectral_offset', 'severity', 0));
 record = nirs4all.internal.fromJSON(back{1});
 assert(isequal(bits(record.dataset.sources(1).array.values), bits(digits)) && isequal(cellstr(record.dataset.sample_ids), {name}));
+% A step names its method as a class, and a stack keeps its own.
+stack = struct('method_id', 'models.ensembles.moment_stack', 'bases', {{struct('method_id', 'models.regularized.ridge', 'role', 'regressor')}});
+found = jsondecode(nirs4all.internal.recipeText(stack)); assert(strcmp(found.method_id, stack.method_id) && strcmp(found.bases.method_id, 'models.regularized.ridge'));
+found = jsondecode(nirs4all.internal.recipeText({struct('method_id', 'models.regularized.ridge')})); assert(strcmp(found.class, 'n4m:models.regularized.ridge'));
 disp('values: numbers, names, missing values and shapes are exact.');
 end
 

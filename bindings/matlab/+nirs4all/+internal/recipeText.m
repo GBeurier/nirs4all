@@ -14,7 +14,7 @@ if iscell(value), value = cellfun(@steps, value, 'UniformOutput', false); return
 if isa(value, 'function_handle'), error('nirs4all:Argument', 'A recipe names its models: write ''octave:%s'' as the class', func2str(value)); end
 if ~isstruct(value), return; end
 if ~isscalar(value), value = arrayfun(@steps, value(:).', 'UniformOutput', false); return; end
-if isfield(value, 'method_id') && ~isfield(value, 'role')
+if isfield(value, 'method_id') && ~any(isfield(value, {'role', 'bases'}))
     value.class = ['n4m:' value.method_id]; value = rmfield(value, 'method_id');
 end
 for name = fieldnames(value).'

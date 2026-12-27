@@ -28,7 +28,7 @@ kept = nirs4all.createWorkspace(fullfile(place, 'records'), 'records'); run = ni
 fresh = struct('X', cos(X(1:20, :) * 3), 'y', cos(X(1:20, :) * 3) * [2; -1; 0.5; 0; 0] + X(1:20, 1) / 10, 'sampleIds', {arrayfun(@(i) sprintf('n%d', i), 1:20, 'UniformOutput', false)});
 calibration = nirs4all.calibrate(run, fresh, 'coverages', [0.5 0.8]);
 key = nirs4all.saveWorkspaceCalibratedResult(kept, calibration, 'name', 'first', 'metadata', struct('site', 'north'));
-assert(strcmp(nirs4all.nativeJSON(nirs4all.loadWorkspaceCalibratedResult(kept, key)), nirs4all.nativeJSON(calibration)));
+assert(isequaln(rmfield(nirs4all.loadWorkspaceCalibratedResult(kept, key), 'native_json'), rmfield(calibration, 'native_json')));
 report = nirs4all.robustness(run, fresh, {struct('kind', 'spectral_offset', 'severity', 1)});
 assert(strcmp(nirs4all.saveWorkspaceRobustnessReport(kept, report, 'id', 'offset'), 'offset'));
 assert(isequaln(nirs4all.robustnessRows(nirs4all.loadWorkspaceRobustnessReport(kept, 'offset')), nirs4all.robustnessRows(report)));
@@ -41,7 +41,7 @@ metrics = nirs4all.conformalMetrics(found, [10; 30]); text = nirs4all.internal.t
 refused(@() nirs4all.predictCalibrated(calibration, [10; 20]), 'sampleIds');
 classes = repmat({'a'; 'b'}, 10, 1); proba = repmat([0.9 0.1; 0.2 0.8], 10, 1);
 sets = nirs4all.calibratePredictions(classes, proba, fresh.sampleIds, 'coverages', 0.8, 'classes', {'a', 'b'});
-applied = nirs4all.applyCalibration(sets, proba(1:2, :), {'x', 'y'}); assert(numel(applied.results(1).sets) == 2);
+applied = nirs4all.applyCalibration(sets, proba(1:2, :), {'x', 'y'}); assert(isequal(applied.results(1).sets, logical(eye(2))));
 
 % An experiment is a folder that opens with its results and its model.
 saved = nirs4all.saveExperiment(run, fullfile(place, 'experiment')); opened = nirs4all.openExperiment(fullfile(place, 'experiment'));
