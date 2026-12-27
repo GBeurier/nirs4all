@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Results, charts and multimodal models
 
+- `chart` shows the models of all the recipes and datasets of a result. It showed the best run alone.
+- The text of an sklearn adapter says whether it has a model, with its name and its number of classes, and that of a calibrated
+  prediction gives the state of its guarantee.
+- `NIRSPipeline.from_result` and `NIRSPipelineClassifier.from_result` refuse a result without predictions, such as a closed one.
+- `is_available` ignores the case of the name.
+- An empty `sample_id_column` or `group_column` in `score_data` is refused. It was ignored.
 - The chart steps draw with `save_artifacts=False` too, as in 1.10: the option concerns the models. The log names the best model in
   validation and its score.
 - `MultimodalRegressor` and `MultimodalClassifier` accept a list of matrices in the order of `transformers` again, in `fit` and `predict`.

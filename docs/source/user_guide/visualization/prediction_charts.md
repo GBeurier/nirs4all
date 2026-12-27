@@ -15,8 +15,9 @@ drawn.save("top_models.svg")
 ![Top models](../../assets/top_models.png)
 
 The first argument is the name of the chart, the second one a result of `nirs4all.run`,
-or an experiment of a workspace: `open_workspace(path).experiment(run_id)`. After a run on several datasets, give the
-result of one of them, such as `result.per_dataset["wheat"]`.
+or an experiment of a workspace: `open_workspace(path).experiment(run_id)`. A result of several recipes or datasets shows
+the models of all of them, and `pipeline_diagram` the best one. The third argument keeps one dataset:
+`chart("top_models", result, "wheat")`.
 
 | Name | Shows |
 | --- | --- |

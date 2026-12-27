@@ -248,6 +248,7 @@ def test_the_calibration_that_was_applied_wins_over_the_metadata_of_the_user(dat
     prediction = nirs4all.predict_calibrated(calibration, given)
     assert prediction.metadata["oven"] == 3 and prediction.metadata["calibration"] != mine["calibration"]
     assert prediction.conformal_guarantee_status == {"status": "active", "coverages": [0.9], "training_overlap": "none"}
+    assert "guarantee" not in repr(given) and repr(prediction).endswith("coverages=(0.9,), guarantee='active')")
     alone = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)
     np.testing.assert_array_equal(limits(prediction, 0.9), limits(alone, 0.9))
     assert mine["calibration"] == {"guarantee": "mine"}

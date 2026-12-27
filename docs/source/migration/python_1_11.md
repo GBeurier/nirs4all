@@ -127,6 +127,10 @@ of the whole recipe.
 | `prediction.metadata["phase"]`, `["training_performed"]` | Removed: `predict` never trains |
 | The rows of a stack with `BranchScope.ALL_BRANCHES`, one for each branch | One row for each fold, with `row["branch_name"]` `None` |
 | `result.execution_lane`, `to_rt_result()`, `detach()` | Removed |
+| `result.native_execution_claim`, `native_execution_is_live` | Removed. `result.execution_engine` is `"dag-ml"` for every run |
+| `run(..., terminal_predict={"X": X_new, "sample_ids": names})` | `nirs4all.predict(result, {"X": X_new, "sample_ids": names})` after the run: the final model predicts, without a new fit |
+| `result.report()` with a line for the specimens | The report scores the scans. The rows by specimen are `result.predictions.filter_predictions(partition="test", fold_id="final_agg")` for the final models, and `avg_agg` for the mean of the folds |
+| `score_summary(by_repetition="leaf")` | `chart("branch_summary", result, by_repetition="leaf", scope="cv")`, or `result.top(None, score_scope="folds", by_repetition="leaf")` for one row for each fold |
 | `result.validate(nan_threshold=...)`, `check_nan_metrics`, `check_empty` | `result.validate()`. It has the option `raise_on_failure` only |
 | `feature_lineage`, `get_feature_lineage`, `explanation_level`, the `relation_...` manifests | `row["steps"]` lists the steps of a model. The other records have no replacement |
 | `top(3, group_by="branch_name")` gave a mapping | It gives one list, with up to three rows for each branch, and `row["rank"]` in its branch. Group it by `row["branch_name"]` |
@@ -175,6 +179,9 @@ of the whole recipe.
 | `NIRSPipeline.get_transformers()` | The same name. It gives one dictionary for each step, not a pair: `name`, `operator`, `params`, and in `fitted` the fitted object when Python runs the step, else `None` |
 | `NIRSPipeline.transform(X)` | The same name. `nirs4all.transform(model, data, "snv")` also gives the rows after one step, with the names and the wavelengths of the columns, and one table for each branch or each model of a stack |
 | `NIRSPipeline.fold_weights`, `n_folds` | The rows `fold0`, `fold1`... of `result.filter(partition="val")`, with their `val_score`. `row["weights"]` of the row `w_avg` gives the weight of each fold |
+| `NIRSPipeline.from_result(result, fold=1)` and `fold=` of the constructor | Remove it: a run keeps the final models, and none of a fold. `NIRSPipeline.from_result(result, row)` takes the final model of another row |
+| `NIRSPipeline(...).is_fitted_` | `sklearn.utils.validation.check_is_fitted(model)`, which raises a `NotFittedError` without a model |
+| `except RuntimeError` around `predict` or `predict_proba` of an adapter without a model | `except ValueError`. A classifier that knows no classes raises an `AttributeError` for `classes_` |
 
 ### Classes and functions that left
 
@@ -183,6 +190,7 @@ of the whole recipe.
 | `MetaModel(finetune_space=...)` | `{"model": MetaModel(Ridge()), "finetune_params": {"n_trials": 20, "model_params": {"alpha": (0.001, 100.0)}}}`. Each fold searches on the out-of-fold predictions of its own training rows |
 | `ResidualModel(finetune_space=...)` | The choices in the recipe: `{"residual": {"base": PLSRegression(3), "learner": {"_or_": [Ridge(0.1), Ridge(10.0)]}}}`. The validation score of the complete model chooses |
 | `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
+| A stack of sources with independent units refused each learned step without sample weights, such as `MinMaxScaler()` | The step fits without weights when each unit of the fit has the same number of rows. Otherwise the run stops, as before |
 | `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
 | `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` in `tuning`. The rows that score the final model are the test rows of the dataset: `(X, y, {"train": rows, "test": rows})` |
 | `X_score`, `y_score`, `score_sample_ids`, `score_groups`, `score_metadata`, `score_metric` | `tuning={"metric": "mae", "score_data": {"X": ..., "y": ..., "sample_ids": ..., "groups": ..., "metadata": ...}}` |
@@ -201,6 +209,11 @@ of the whole recipe.
 | `backend` in `MultimodalRegressor` and `MultimodalClassifier` | Remove it. The model that you give decides the library |
 | `DataProvider(generate_view=...)` in a run | Refused: a run reads the rows of a provider once. Leave `generate_view` out |
 | `TORCH_AVAILABLE`, `TF_AVAILABLE`, `JAX_AVAILABLE` of `nirs4all.utils.backend` | `is_available("torch")`, `is_available("tensorflow")`, `is_available("jax")` of `nirs4all.utils` |
+| `require_backend("torch", "my model")`, `BackendNotAvailableError` | `if not is_available("torch"): raise ImportError("my model needs torch")`, with `is_available` of `nirs4all.utils` |
+| `get_backend_info()` | `{name: is_available(name) for name in ("tensorflow", "torch", "jax", "optuna", "shap")}` |
+| `get_axis_label`, `get_x_values_and_label`, `should_invert_x_axis`, `apply_x_axis_limits` of `nirs4all.utils` | `panel, = chart("spectra", dataset=dataset).description["panels"]`: `panel["x"]` has the `label`, the `unit` and `reversed`, and `panel["series"][0]["x"]` the positions of the bands |
+| `nirs4all.TuningPassthrough()` | The text `"passthrough"` among the choices of a step: `tuning={"space": {"scaler": [StandardScaler(), "passthrough"], "model.alpha": [0.1, 1.0]}}` |
+| `branches.NIR.1.alpha` in `tuning`, a step of a stack by its place | Name the steps: `{"name": "nir", "model": Ridge()}` in the branch, then `"nir.alpha"`. A final model that is searched needs a name too |
 | `nirs4all.utils.memory`, such as `get_process_rss_mb()` | `psutil.Process().memory_info().rss / 2**20`, with the package `psutil` |
 | `CacheConfig` | Remove it |
 | `TransferPreprocessingSelector` | The step `{"auto_transfer_preproc": {"preprocessing_spec": [roles.SNV(), roles.MSC()]}}`: see {doc}`/reference/nodes/auto_transfer_preproc` |
@@ -217,6 +230,7 @@ of the whole recipe.
 | `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `resolve_presets(recipe, {"name": value})`, with your presets in a dictionary |
 | `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
 | `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning` |
+| `{"class": "n4m.PLS"}` | `{"class": "n4m.PLSRegression"}`, the same model. The other short names, such as `n4m.SNV` and `n4m.RidgePLS`, stay |
 | `PortableN4MTrainedPipeline.from_json(text)` for a pipeline that R saved as JSON (versions 1 to 7) | Train it again in R or Python and export it as `.n4a`, which every language reads |
 | `open_n4a_source` | `nirs4all.inspect_n4a(path)`, or `nirs4all_core.open_n4a_file(path)` for the members |
 | The member `pipeline.json` of an `.n4a` | `nirs4all_core.open_n4a_file(path).member("recipe.json")` |
@@ -225,6 +239,9 @@ of the whole recipe.
 | `explain(..., attribution_space="transformed_features")` | Removed: the values are those of the columns that you give. `nirs4all.transform(result, data)` gives the rows after the steps, to train and explain the last model alone |
 | `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
 | `StepParser`, `ControllerRouter`, `TransformerMixinController`, `capture_dag_trace` | Removed. `chart("pipeline_diagram", result)` draws the steps of a run |
+| `nirs4all.runtime.from_native_dir(folder)` | Read the three files: `json.load` for `manifest.json` and `score_set.json`, and `pandas.read_parquet` for `predictions.parquet` |
+| `nirs4all.runtime.RtRunRequest(...).to_dict()` | The arguments of `nirs4all.run`: the recipe with its folds, the dataset, and the options. Keep the recipe in a JSON or YAML file and the options in a dictionary |
+| `nirs4all.runtime.list_controller_manifests()` | Removed: Core has no list of controllers. `nirs4all.get_keyword_registry()` lists what a recipe can say |
 | `ExecutionTrace`, `TraceRecorder`, `PredictionResolver`, `MinimalPipeline` and the other `Minimal...`, `BundleMetadata`, `RunConfig`, `RunSummary`, `RelationReplayManifest`, `execute_training`, `run_host_hpo_search`, `fit_native_pipeline`, `NativeMethods...`, `studio_scientific_job_...`, `..._portable_predictor_archive_v2`, `..._schema_json` | Removed: the insides of 1.10. `nirs4all.run`, `predict`, `retrain` and `inspect_n4a` do this work |
 | `CONFORMAL_...`, `FINETUNE_...`, `ROBUSTNESS_...`, `TUNING_...` and the types of the same names | Removed. An unknown value stops the run, and the message lists the values |
 
@@ -292,6 +309,8 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | `calibrate({"dataset": d, "selector": s, "predictor_bundle": "model.n4a"})` | `calibrate("model.n4a", d, selector=s)` |
 | `coverage=0.9`, `multi_target="joint_max"` | `coverages=0.9`, `multi_target_policy="joint_max"` |
 | `calibration_groups=g`, `prediction_groups=g` | `groups={"site": g}` with `group_by="site"` in both calls |
+| The groups `1`, `1.0` and `"1"`, which were refused together | They are one group: write other names for sites that are not the same |
+| Names of samples that are no texts were refused | `calibrate` and `PredictResult` turn them into texts, so `7` is the sample `"7"`. `calibrate_predictions` still needs texts |
 | `attach_calibrated_result_to_bundle(...)`, `bundle_path=` | `calibrate("model.n4a", data, archive="calibrated.n4a")`, then `predict_calibrated("calibrated.n4a", ...)` |
 | `export_calibrated_result(result, path)`, `load_calibrated_result(path)` | The same `calibrate(..., archive="calibrated.n4a")`. A calibration alone is a dictionary: `json.dump` and `json.load` |
 | `predict("calibrated.n4a", data, coverage=0.9)` | `predict_calibrated("calibrated.n4a", predict("calibrated.n4a", data))` |
@@ -395,6 +414,10 @@ Import `chart` from `nirs4all.visualization`.
 | The column `rv` of `evaluator.df_` | `cka`: the two were the same number |
 | The column `procrustes` of `evaluator.df_` | It reads the first two components, and no longer all of them |
 | `branch_summary` of a result, `PipelineDiagram` | `chart("branch_summary", result)`, `chart("pipeline_diagram", result)` |
+| `PipelineDiagram(..., show_metrics=False)` | Remove it: each box of a model has its scores, after its rows and columns |
+| `scope="folds"`, `scope="final"` | `scope="cv"`, `scope="refit"` |
+| A chart without data drew a message | It raises a `ValueError` that names what is missing, such as `no rmse score in val [refit]` |
+| `aggregate=True` for a dataset without a column of repetitions drew the scans | `by_repetition=True` raises a `ValueError` with the columns of the metadata. Remove it, or name one of them |
 | `aggregate="sample_id"` | `by_repetition="sample_id"` |
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
 | The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |

@@ -89,7 +89,7 @@ def _record(place: str, data: Any, as_written: bool) -> dict[str, Any]:
         columns, sources = data.get("metadata_columns") or [], dataset.declared()[0]["sources"]
         data = {
             "X": dataset.x(selector, concat_source=False), "y": dataset.y({**selector, "y": "raw" if as_written or dataset.is_classification else "numeric"}),
-            **{name: dataset.metadata_column(data[column], selector) for name, column in (("sample_ids", "sample_id_column"), ("groups", "group_column")) if data.get(column)},
+            **{name: dataset.metadata_column(data[column], selector) for name, column in (("sample_ids", "sample_id_column"), ("groups", "group_column")) if data.get(column) is not None},
             **({"metadata": dataset.metadata(selector, columns=[columns] if isinstance(columns, str) else list(columns))} if columns else {}),
             **{name: data[name] for name in ("sample_ids", "groups", "metadata") if data.get(name) is not None},
         }

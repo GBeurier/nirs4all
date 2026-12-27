@@ -127,6 +127,8 @@ class PredictResult:
 
     def __repr__(self) -> str:
         intervals = f", coverages={self.interval_coverages}" if self.intervals else ""
+        if self.intervals and (promised := self.conformal_guarantee_status):
+            intervals += f", guarantee={promised['status']!r}"
         return f"PredictResult(shape={self.shape}, model={self.model_name!r}{intervals})"
 
 

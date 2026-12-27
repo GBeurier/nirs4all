@@ -76,3 +76,23 @@ def test_an_estimator_without_model_says_how_to_get_one(kind, tmp_path):
         empty.fit(X, X[:, 0])
     with pytest.raises(FileNotFoundError, match="missing.n4a"):
         kind.from_bundle(tmp_path / "missing.n4a")
+
+
+def test_the_text_of_an_estimator_names_its_model_and_classes(regression):
+    assert repr(NIRSPipeline()) == "NIRSPipeline(not fitted)"
+    assert repr(NIRSPipeline.from_result(regression)) == "NIRSPipeline(fitted, model='Ridge')"
+    kinds = NIRSPipelineClassifier.from_result(_train(LogisticRegression(), np.where(X[:, 0] > 50, "ripe", "green")))
+    assert repr(kinds) == "NIRSPipelineClassifier(fitted, model='LogisticRegression', n_classes=2)"
+    labels = kinds.predict(X.tolist())
+    assert isinstance(labels, np.ndarray) and labels.shape == (90,)
+    np.testing.assert_array_equal(labels, kinds.predict(X))
+
+
+@pytest.mark.parametrize("kind", [NIRSPipeline, NIRSPipelineClassifier])
+def test_a_closed_run_and_an_unknown_parameter_are_refused(kind):
+    with _train(Ridge(), X[:, 0]) as closed:
+        pass
+    with pytest.raises(ValueError, match="no predictions"):
+        kind.from_result(closed)
+    with pytest.raises(ValueError, match="'depth'"):
+        kind().set_params(depth=3)

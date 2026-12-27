@@ -31,8 +31,9 @@ def framework(name: str) -> Callable[[F], F]:
 
 
 def is_available(library: str) -> bool:
-    """Whether a library is installed, such as `"torch"` or `"xgboost"`."""
-    return importlib.util.find_spec("torch" if library == "pytorch" else library) is not None
+    """Whether a library is installed, such as `"torch"` or `"xgboost"`. `"PyTorch"` is `"torch"`, and `"NumPy"` is `"numpy"`."""
+    names = (library, library.lower().replace("pytorch", "torch"))
+    return any(importlib.util.find_spec(name) is not None for name in names)
 
 
 def is_tensorflow_available() -> bool:
