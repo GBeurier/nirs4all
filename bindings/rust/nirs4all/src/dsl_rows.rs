@@ -11,7 +11,8 @@ use nirs4all_io_core::fold_rows::{declared_folds, hold_out, leave_out_folds};
 use nirs4all_io_core::training_record::{leave_out_partition, partitions, rename_partition};
 #[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_crate::materialize::{fold_file_format, parse_fold_file};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{json, Value};
 
 /// The rows that an `exclude` on the metadata removed, by sample ID with the reason, in the
 /// metadata of the campaign.
@@ -138,6 +139,33 @@ fn folds_of_file(path: &str) -> Result<Option<DslListedFolds>, String> {
     folds
         .map(|folds| Some(DslListedFolds(folds)))
         .map_err(|e| e.to_string())
+}
+
+/// The recipe of a model file for the rows of a new training. Listed folds name the rows of the first
+/// one: they leave when the new model has no folds, and also when they name other rows than
+/// `rows` or when their file is gone, with a warning. The new rows then get folds of their own.
+pub(crate) fn recipe_for_rows(
+    recipe: &Value,
+    rows: &Value,
+    with_folds: bool,
+) -> Result<(Value, Option<String>), String> {
+    let written = DslTrainingRecipe::deserialize(recipe).map_err(|e| e.to_string())?;
+    let split = written.host_needs().map_err(|e| e.to_string())?.split;
+    let known = match listed_folds_of(split.as_ref()) {
+        Ok(None) => return Ok((recipe.clone(), None)),
+        Ok(Some(mut folds)) => folds.keep_known_rows(&rows_of(rows, &[])).map(|_| ()),
+        Err(reason) => Err(reason),
+    };
+    if with_folds && known.is_ok() {
+        return Ok((recipe.clone(), None));
+    }
+    let left = written.without_fold_split().map_err(|e| e.to_string())?;
+    let warning = known.err().filter(|_| with_folds).map(|reason| {
+        format!(
+            "{reason}. These folds belong to the first data: the new rows get folds of their own"
+        )
+    });
+    Ok((json!(left), warning))
 }
 
 /// The folds that the splitter step of the recipe declares, in a file or in a list.
