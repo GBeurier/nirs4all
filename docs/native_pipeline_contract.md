@@ -252,7 +252,8 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   one, `calibration_data` is the same for `calibration_sample_ids`, and `test_data` is a
   dataset with test rows. They have the sources of the first dataset
   and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
-  only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
+  only a number gets another name, `score:s0` or `test:s0`, and `dataset:s0` in the first dataset when a new
+  row has the name `s0`. A name in two datasets is refused, and the spectra of one of them without names too.
 - A retrain searches again on the new rows, with the same seed.
 - A page searches too, and refuses `search_checkpoint`, which is a file. Each pipeline has one model:
   a stack is refused.
