@@ -14,13 +14,16 @@ import importlib.util
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
 
 import nirs4all_core
+import nirs4all_io
 import numpy as np
 
 import nirs4all
 from nirs4all.api.core_run import record_of
+from nirs4all.data import DatasetConfigs
 
 HOST = "python"
 
@@ -219,8 +222,22 @@ def saved_host(file: Path, query: Path, data: Path | None, work: Path, plan: dic
     return {"sample_ids": rows["sample_ids"], "values": np.ravel(predicted.y_pred).tolist()}
 
 
+def read_file(plan: dict) -> dict:
+    """Read a file of a user as the dataset of a run. The recipe names its target."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        rows, matrices = DatasetConfigs({"train_x": plan["data"], "target_column": plan["recipe"]["target"]}).rows_at(0)
+        record = nirs4all_io.dataset_item(rows, matrices)["dataset"]
+    for source in record["dataset"]["sources"]:
+        source["array"]["values"] = source["array"]["values"].tolist()
+    fit = {"dataset": record, "warnings": [str(warning.message) for warning in caught]}
+    return {"status": "ok", "message": "", "fit": fit, "replay": None}
+
+
 def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
+    if route == "dataset":
+        return read_file(plan)
     if route == "archive":
         return saved_file(plan, work)
     if route == "fold-cv":
