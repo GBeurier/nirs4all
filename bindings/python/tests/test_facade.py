@@ -24,6 +24,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "NativePipeline",
             "Predictions",
             "RunResult",
+            "StepRows",
             "NativeMultimodal",
             "run_multimodal",
             "run_pipeline",
