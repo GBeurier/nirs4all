@@ -130,10 +130,13 @@ user_run <- function(plan, work) {
   list(fit = to_json(fit), replay = replay)
 }
 
+# The dataset, read from the files of the scenario when it has some.
+dataset_text <- function(plan) if (is.null(plan$dataset_files)) read_text(plan$data) else nirs4all_dataset(plan$dataset_files)$record
+
 observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
-  data_text <- read_text(plan$data)
+  data_text <- dataset_text(plan)
   operands <- if (!is.null(plan$operands)) json_of(plan$operands)
   query <- if (!is.null(plan$query)) json_of(plan$query)
   none <- raw("null")
@@ -211,7 +214,7 @@ for (path in sort(Sys.glob(file.path(output, "*", "plan.json")))) {
   plan <- jsonlite::fromJSON(read_text(path), simplifyVector = FALSE)
   work <- dirname(path)
   result <- tryCatch(
-    c(list(status = "ok", message = ""), observe(plan, work)),
+    c(list(status = "ok", message = ""), observe(plan, work), dataset = if (!is.null(plan$dataset_files)) dataset_text(plan)),
     error = function(error) list(status = "refused", message = conditionMessage(error), fit = raw("null"),
                                  replay = raw("null"), retrain = raw("null"))
   )
@@ -221,7 +224,8 @@ for (path in sort(Sys.glob(file.path(output, "*", "plan.json")))) {
     ",\"versions\":", to_json(list(nirs4all = as.character(utils::packageVersion("nirs4all")))),
     ",\"status\":", to_json(result$status), ",\"message\":", to_json(result$message),
     ",\"fit\":", result$fit, ",\"replay\":", result$replay,
-    ",\"retrain\":", if (is.null(result$retrain)) "null" else result$retrain, "}"
+    ",\"retrain\":", if (is.null(result$retrain)) "null" else result$retrain,
+    if (!is.null(result$dataset)) paste0(",\"dataset\":", result$dataset), "}"
   )
   writeLines(observation, file.path(work, paste0(host, ".observation.json")), useBytes = TRUE)
 }
