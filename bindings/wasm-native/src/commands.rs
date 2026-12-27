@@ -11,8 +11,12 @@ use wasm_bindgen::prelude::*;
 use crate::bridge::n4a_owner_native::{
     predict_rows, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
 };
-use crate::conformal_rows::{ConformalRequest, PredictionCalibration};
-use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
+use crate::conformal_rows::{
+    calibrate_container, ConformalOptions, ConformalRequest, ConformalRows, PredictionCalibration,
+};
+use crate::n4a::{
+    open_owned_n4a_bytes, write_n4a_update, N4aMemberInput, N4aMemoryBudget, OwnedN4a,
+};
 use crate::n4a_native_package::read_native_package;
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::pipeline_workflow::dsl_sources::training_columns;
@@ -184,6 +188,16 @@ fn execute(
         }
         "conformal-pipeline" | "robustness-pipeline" => {
             if let Some(archive) = archive {
+                if command == "conformal-pipeline" && !input["options"].is_null() {
+                    let asked: pipeline_uncertainty::ModelCalibration =
+                        serde_json::from_value(input).map_err(text)?;
+                    if asked.model.is_some() || asked.calibration.is_some() {
+                        return Err("with the bytes of a file, give a dataset with options, or a dataset alone".into());
+                    }
+                    let model = recipe_record(&archive).map_err(text)?;
+                    let (rows, options) = asked.calibrate(&model, library, run)?;
+                    return calibrated(&archive, &rows, options, budget);
+                }
                 with_model(command, &mut input, &archive)?;
             }
             let request = input.to_string();
@@ -200,10 +214,18 @@ fn execute(
         "conformal-predictions" => match archive {
             Some(archive) => {
                 let asked: ConformalRequest = serde_json::from_value(input).map_err(text)?;
-                if asked.options.is_some() || asked.calibration.is_some() {
-                    return Err("with the bytes of a file, give rows alone: a page applies the calibration of the file, and writes none".into());
+                match (asked.options, asked.calibration) {
+                    (Some(options), None) => {
+                        return calibrated(&archive, &asked.rows, options, budget)
+                    }
+                    (None, None) => PredictionCalibration::of_file(&archive)?.apply(&asked.rows)?,
+                    _ => {
+                        return Err(
+                            "with the bytes of a file, give rows with options, or rows alone"
+                                .into(),
+                        )
+                    }
                 }
-                PredictionCalibration::of_file(&archive)?.apply(&asked.rows)?
             }
             None => conformal_rows::conformal_request(request)?,
         },
@@ -221,6 +243,22 @@ fn execute(
         _ => return Err(refusal(command)),
     };
     Ok((answer.to_string(), None))
+}
+
+/// The calibration of the model of a file, and a copy of the file that holds both.
+fn calibrated(
+    archive: &OwnedN4a,
+    rows: &ConformalRows,
+    options: ConformalOptions,
+    budget: N4aMemoryBudget,
+) -> Result<Made, String> {
+    let (calibration, manifest, bytes) = calibrate_container(archive, rows, options, budget)?;
+    let member = N4aMemberInput {
+        path: conformal::CALIBRATION_MEMBER,
+        bytes: &bytes,
+    };
+    let (_, made) = write_n4a_update(archive, manifest, vec![member], budget).map_err(text)?;
+    Ok((json!(calibration).to_string(), Some(made.into())))
 }
 
 /// The model of a file in the request, with the calibration that the file holds for this command.

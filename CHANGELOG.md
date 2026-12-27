@@ -135,6 +135,11 @@
   row of its recipe, and a notice gives the number of compared rows. A recipe leaves the comparison
   when fewer than half of the rows of the fullest recipe are common: `rank_warning` names it.
   `rank_score_common` of a result row is the score on the common rows, which gave the order.
+- Recipes for several targets with missing values are ranked on these rows too. Each target counts its own
+  known values, and the score is the mean of those of the targets, as in a run. `rank_notice` says it. The
+  ranking stopped with `a target value is missing`.
+- The session of a workspace predicts with the model of `workflow-run`. It stopped with `canonical
+  linear pipeline recipe required`.
 - A source of series of different lengths is read by `n4m:utilities.ragged_summary`, as the first
   step of a recipe or of the steps of this source. New rows and the model file go through the same
   summary. Another first step is refused with its name.
@@ -163,6 +168,8 @@
   draws the trials and computes the explanations in its own WebAssembly module, which must be the one of this
   release. `chart` has the option `format: 'svg'`, which gives the text of the picture, also in Node.js; a page
   draws no PNG. The page also reads the calibration that a `.n4a` file holds.
+- With `archive: true`, `calibrate` and `calibratePredictions` of JavaScript answer the bytes of a copy of the `.n4a`
+  file of the model with its calibration, also on a page.
 - `docs/SDK_API_PARITY.md` has a line for each of these functions. A test refuses a name that a language
   does not export.
 - A calibration request can leave out its options: coverage 0.9, `marginal` targets, and `error` for a

@@ -86,7 +86,7 @@ test('a page says what it cannot do', { skip }, async () => {
     () => n4a.run('recipe.yaml', { X, y })]) await assert.rejects(call(), /use Node\.js/);
 });
 
-test('a page reads the calibration of a file as the program of Core', { skip: both }, async () => {
+test('a page reads and writes the calibration of a file as the program of Core', { skip: both }, async () => {
   const folder = await mkdtemp(join(tmpdir(), 'n4a-test-')), names = X.map((_, i) => `n${i}`), fresh = { X: X.map((row) => row.map((value) => value * 1.01)), y, sampleIds: names };
   n4a.useWasm(false);
   try {
@@ -99,6 +99,15 @@ test('a page reads the calibration of a file as the program of Core', { skip: bo
     const native = await audit(path), [bytes, bare] = [path, plain].map((name) => new Uint8Array(readFileSync(name)));
     n4a.useWasm({ methods });
     same(await audit(bytes), native, 1e-10);
+    // The page calibrates the same model, and the program reads the file of the page.
+    const made = await n4a.calibrate(bare, fresh, { coverages: 0.8, archive: true }), seen = await n4a.predict(bare, fresh.X, { sampleIds: names });
+    const own = [y, seen.y_pred, names, { coverages: 0.8, model: bare, archive: true }], mine = await n4a.calibratePredictions(...own);
+    assert.deepEqual([made, mine].map((file) => file instanceof Uint8Array), [true, true]);
+    await assert.rejects(n4a.calibrate(bare, fresh, { archive: 'new.n4a' }), /`archive: true`/);
+    // The training rows of the model are counted, as in the program.
+    assert.equal((await n4a.calibrate(bare, { X, y }, { coverages: 0.8 })).guarantee, 'invalidated');
+    n4a.useWasm(false);
+    for (const file of [made, mine, await n4a.calibratePredictions(...own)]) same(await audit(file), native, 1e-10);
     await assert.rejects(n4a.applyCalibration(bare, [1], ['q']), /no readable calibration/);
   } finally { n4a.useWasm({ methods }); await rm(folder, { recursive: true }); }
 });

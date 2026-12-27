@@ -131,6 +131,69 @@ fn a_workspace_answers_with_the_rows_of_the_owner_and_refuses_a_changed_byte() {
     }
 }
 
+/// The archive of this run has no recipe of DAG-ML. Its rows are a matrix.
+#[test]
+fn a_workspace_predicts_with_the_model_of_a_workflow() {
+    use serde_json::{json, Value};
+    let (temp, _native, archive, experiment) = result_fixture();
+    let library = std::path::PathBuf::from(std::env::var_os("N4M_LIBRARY_PATH").unwrap());
+    let library = library.canonicalize().unwrap();
+    let root = temp.path().join("project");
+    let call = |operation: Value| {
+        let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
+        nirs4all::native_workspace::execute(&root, &request.to_string(), Some(&library))
+            .map(|receipt| receipt["result"].clone())
+            .map_err(|error| error.to_string())
+    };
+    call(json!({"name": "create", "project_id": "results"})).unwrap();
+    call(json!({"name": "import_experiment", "artifact": experiment})).unwrap();
+
+    let record = test_fixture::dense_training_record();
+    let x = &record["dataset"]["sources"][0]["array"]["values"]
+        .as_array()
+        .unwrap()[..3];
+    let ids = ["new2", "new0", "new1"];
+    let run = "run:results:qualification";
+    let ask = json!({"name": "predict_matrix", "run_id": run, "x": x, "sample_ids": ids});
+    let answer = call(ask.clone()).unwrap();
+    let loaded = nirs4all::n4a_native_package::load_native_predictor_package(&archive).unwrap();
+    let alone = nirs4all::predict_methods_archive_v2_matrix(
+        &loaded,
+        nirs4all::MethodsArchiveMatrixPredictRequest {
+            sample_ids: ids.map(String::from).into(),
+            x: serde_json::from_value(json!(x)).unwrap(),
+            expected_target_names: serde_json::from_value(
+                answer["metadata"]["target_names"].clone(),
+            )
+            .unwrap(),
+            methods_library_sha256: format!(
+                "{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(&library).unwrap())
+            ),
+            methods_library_path: library.clone(),
+            request_id: "predict:alone".into(),
+            outcome_id: "outcome:alone".into(),
+            run_id: nirs4all::dag_ml::RunId::new("run:alone").unwrap(),
+            warnings: vec![],
+            diagnostics: Default::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(answer["sample_ids"], json!(ids));
+    assert_eq!(
+        answer["y_pred"],
+        json!(alone.outputs[0].predictions[0].values)
+    );
+    // It has no metadata to read.
+    let mut more = ask;
+    more["metadata"] = json!({"site": ["a", "b", "a"]});
+    let error = call(more).unwrap_err();
+    assert!(
+        error.contains("only a DAG-ML recipe reads `metadata`"),
+        "{error}"
+    );
+}
+
 #[test]
 fn native_model_closure_rejects_another_training_fingerprint() {
     let (_fixture_root, native, archive, _experiment) = result_fixture();

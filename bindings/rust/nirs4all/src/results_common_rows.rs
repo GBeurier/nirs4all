@@ -41,6 +41,13 @@ fn predicted(view: &NativeResultsView, row: &NativePredictionRow) -> Result<Rows
 
 type Rows = BTreeSet<String>;
 
+/// Whether a row of this recipe lacks the value of one of its targets.
+fn lacks_values(view: &NativeResultsView, row: &NativePredictionRow) -> bool {
+    let rows = candidates(view, RankScope::Cv, row.aggregation.is_some()).into_iter();
+    let mut rows = rows.filter(|one| one.variant_id == row.variant_id && one.target_width > 1);
+    rows.any(|row| (row.y_true_mask.iter()).any(|mask| mask.contains(&false)))
+}
+
 impl Compared {
     pub(super) fn of(rows: &[Found<'_>]) -> Result<Self, String> {
         let mut compared = Self {
@@ -100,7 +107,11 @@ impl Compared {
                 }
             }
             if cut {
-                told.insert(dag_ml_core::compared_on(common.rows.len()));
+                let mut notice = dag_ml_core::compared_on(common.rows.len());
+                if (recipes.iter()).any(|((view, row), _)| lacks_values(view, row)) {
+                    notice += ". Rows without a value of a target do not count for this target, and the score that ranks is the mean of those of the targets";
+                }
+                told.insert(notice);
             }
         }
         let named = Vec::from_iter(named);
@@ -125,19 +136,18 @@ impl Compared {
         let Some(own) = own.next() else {
             return Ok(shown());
         };
-        // A row without its only target counts in no score.
-        let hidden = own.y_true_mask.as_ref().filter(|_| own.target_width == 1);
-        let seen = |at: usize| hidden.is_none_or(|observed| observed[at]);
-        let ids = own.sample_ids.iter().flatten().enumerate();
-        let kept = ids.filter(|(at, id)| common.contains(*id) && seen(*at));
-        let kept = kept.map(|(_, id)| id).collect::<BTreeSet<_>>();
-        if kept.is_empty() {
-            return Ok(None);
-        }
+        let ids = own.sample_ids.iter().flatten();
+        let kept = ids.filter(|id| common.contains(*id)).collect();
         let mut row = cut(own, &kept);
         row.aggregation = None;
-        if row.target_width == 1 {
-            row.y_true_mask = None;
+        // A target without a known value in these rows has no score, and neither has their mean.
+        let width = row.target_width.max(1) as usize;
+        let known = |target| {
+            let mask = row.y_true_mask.as_ref();
+            mask.is_none_or(|mask| mask.iter().skip(target).step_by(width).any(|known| *known))
+        };
+        if kept.is_empty() || !(0..width).all(known) {
+            return Ok(None);
         }
         score(view, row, None, metric)
     }
