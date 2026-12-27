@@ -44,6 +44,8 @@ nirs4all_predict("model.n4a", X[1:3, ])$y_pred
 Python, JavaScript, Octave and the command line read `model.n4a` too. A run stays in memory.
 `nirs4all_set_active_workspace("workspace")`, or `workspace_path = "workspace"` in a call, keeps the runs in this folder.
 
+In a chart step or `nirs4all_chart()`, `renderer` takes a name such as `"r:mypackage::draw"` or a function of one chart description that returns a ggplot or `list(format = "svg", content = text)`.
+
 ## Read data and choose the folds
 
 `nirs4all_dataset()` takes a matrix, a file, a folder or a configuration. The folds have names that every language knows:

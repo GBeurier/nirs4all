@@ -380,12 +380,12 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
   # The text of a function is not in the model file: only its code is.
   bare <- function(f) if (is.function(f) && !is.primitive(f)) utils::removeSource(f) else f
   value <- if (inherits(value, "nirs4all_controller")) structure(lapply(value, bare), class = "nirs4all_controller") else bare(value)
-  list(class = paste0("r:", .nirs4all_saved[[kind]]), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
+  list(class = paste0("r:nirs4all::saved_", kind), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
 }
 
-.nirs4all_open_object <- function(text) {
+.nirs4all_open_object <- function(text, renderer = FALSE) {
   value <- unserialize(memDecompress(jsonlite::base64_dec(text), "xz"))
-  if (inherits(value, "nirs4all_controller")) return(value)
+  if (renderer || inherits(value, "nirs4all_controller")) return(value)
   if (inherits(value, "model_spec")) return(.nirs4all_parsnip(value))
   if (inherits(value, "Learner")) return(.nirs4all_learner(value))
   nirs4all_controller(transform = value)

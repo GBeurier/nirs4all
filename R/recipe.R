@@ -20,6 +20,7 @@
 # The same recipe without R objects. A model that stands alone in a list of steps goes under `model`, and folds under `split`.
 .nirs4all_write <- function(value, under = "") {
   if (.nirs4all_is_object(value)) {
+    if (under == "renderer") return(.nirs4all_save_object(value, "renderer"))
     kind <- if (under == "model") "model" else .nirs4all_kind(value)
     step <- .nirs4all_save_object(value, kind)
     place <- c(model = "model", splitter = "split")[kind]
@@ -36,8 +37,8 @@
   if (!is.list(value)) return(if (is.object(value)) as.vector(value) else value)
   names <- names(value)
   written <- lapply(seq_along(value), function(i)
-    .nirs4all_write(value[[i]], if (is.null(names) || !names[i] %in% c("model", "new_model", "base", "learner", "split")) under else
-      if (names[i] == "split") "split" else "model"))
+    .nirs4all_write(value[[i]], if (is.null(names) || !names[i] %in% c("model", "new_model", "base", "learner", "split", "renderer")) under else
+      if (names[i] %in% c("split", "renderer")) names[i] else "model"))
   if (!is.null(names)) {
     names(written) <- names
     if ("params" %in% names) written$params <- .nirs4all_params(written$params)
