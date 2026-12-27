@@ -84,8 +84,10 @@ def test_new_measurements_are_scored_with_the_classes_of_the_training(tmp_path: 
         np.testing.assert_array_equal(masked["validity_mask"], kept)
         with pytest.raises(ValueError, match="true or false"):
             prediction.scoring_targets(CONTENT[90:], [np.nan] + [True] * 29)
-        with pytest.raises(ValueError, match="shape"):
+        with pytest.raises(ValueError, match="7 measured values for 30 predicted rows"):
             prediction.scoring_targets(CONTENT[:7])
+        with pytest.raises(ValueError, match="the row 1 has 2"):
+            prediction.scoring_targets(np.c_[CONTENT[90:], CONTENT[90:]])
     plain = nirs4all.run([Ridge()], (X[:90], CONTENT[:90]), verbose=0, save_charts=False)
     assert nirs4all.predict(plain, X[90:]).scoring_targets(measured) is None
 
