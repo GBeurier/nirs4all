@@ -67,6 +67,8 @@ Core adds these rules:
   reads each source alone.
 - A step that fits against a second instrument names it by its position among the two sources of
   the dataset: `"fit_inputs": {"target_source": 1}`. The steps and the model read the other source.
+  `source_id` and `reference` of the configuration keep both names, also in the `.n4a` file. New rows
+  come from the first one: another source is refused by its name, and one source without a name is accepted.
 - Every generated pipeline ends in a model for the task of the dataset. The
   dataset has one source.
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the

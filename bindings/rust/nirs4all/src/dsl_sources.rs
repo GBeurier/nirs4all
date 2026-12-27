@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use dag_ml_core::{GraphSpec, NumericMatrix, PortKind, DSL_SOURCES_METADATA_KEY};
 use nirs4all_io_core::bands::{self, take_training_bands, unchecked_bands};
+use nirs4all_io_core::dataset_rows::UNNAMED_SOURCE;
 use nirs4all_io_core::public_dataset as io;
 use nirs4all_io_core::series::is_series;
 use nirs4all_io_core::source_scans::SAMPLE;
@@ -15,7 +16,7 @@ use serde_json::{json, Value};
 
 use super::dsl_repetitions::one_row_per_sample;
 use super::dsl_series::tables;
-use crate::methods::SourceColumns;
+use crate::methods::{NativePipelineRecipe, SourceColumns};
 use crate::methods_contracts::N4mManifestMethod;
 
 /// The one source of the joined matrix.
@@ -109,19 +110,22 @@ impl<'a> Features<'a> {
     }
 }
 
-/// The source that the steps read when `reference`, a `target_source`, is the position of the
-/// other one of two.
-pub(super) fn beside_reference<'a>(dataset: &'a Value, reference: &Value) -> Option<&'a str> {
+/// The source that the steps read, and the one that they fit against, when `reference`, a
+/// `target_source`, is the position of the second one.
+pub(super) fn paired_sources<'a>(
+    dataset: &'a Value,
+    reference: &Value,
+) -> Option<(&'a str, &'a str)> {
     let sources = dataset["dataset"]["sources"].as_array()?;
     let [first, second] = sources.as_slice() else {
         return None;
     };
-    let read = match reference.as_u64()? {
-        0 => second,
-        1 => first,
+    let (read, reference) = match reference.as_u64()? {
+        0 => (second, first),
+        1 => (first, second),
         _ => return None,
     };
-    read["name"].as_str()
+    Some((read["name"].as_str()?, reference["name"].as_str()?))
 }
 
 /// A parameter of the method that is a list of numbers can have one list for each source, as the
@@ -357,6 +361,10 @@ impl AsRead {
 /// The key of a model with the sources that lacked a training sample.
 pub(crate) const LACKED: &str = "lacked";
 
+/// The key of a model with the source that its steps were fitted against, which new rows do not
+/// need.
+pub(super) const REFERENCE: &str = "reference";
+
 /// The key of a source of a model that no step of its graph reads.
 const UNREAD: &str = "unread";
 
@@ -406,6 +414,20 @@ fn zeros(schema: &Value, sample_ids: &Value) -> Option<Value> {
     Some(source)
 }
 
+/// Whether the source `given`, alone in its dataset, is the one that the model of `config` reads
+/// whatever its name. For a model of two instruments, a name says which one it is.
+fn is_any_name_read(config: &Value, given: &Value) -> bool {
+    let linear = || {
+        let recipe = NativePipelineRecipe::deserialize(&config["pipeline"]).ok();
+        recipe.is_some_and(|recipe| recipe.target_source() != Ok(None))
+    };
+    let reference = &config[REFERENCE];
+    if reference.is_null() && !linear() {
+        return true;
+    }
+    given["name"] == UNNAMED_SOURCE && given["name"] != *reference
+}
+
 /// The schema that the training of `config` had for `source`, the `only` one of its dataset or not.
 fn trained_schema<'a>(
     config: &'a Value,
@@ -413,6 +435,7 @@ fn trained_schema<'a>(
     source: &Value,
     only: bool,
 ) -> Option<&'a Value> {
+    let only = only && is_any_name_read(config, source);
     let schema = match (config["sources"].as_array(), config["repetitions"].as_u64()) {
         // The scans of the only source all have its bands.
         (Some(trained), Some(count)) if trained.len() as u64 == count => {
@@ -514,11 +537,7 @@ pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result
                     continue;
                 }
             }
-            let source = find(name).ok_or_else(|| {
-                format!(
-                    "the model reads the source {name}, and the dataset has none with this name"
-                )
-            })?;
+            let source = find(name).ok_or_else(|| no_source(name, given, config))?;
             io::source_width(source)?;
             let mut source = source.clone();
             warnings.extend(take_training_bands(&mut source, schema)?);
@@ -549,9 +568,10 @@ pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result
     } else {
         let name = &config["source_id"];
         let only = given.first().filter(|_| given.len() == 1);
-        let source = find(name).or(only).ok_or_else(|| {
-            format!("the model reads the source {name}, and the dataset has none with this name")
-        })?;
+        let only = only.filter(|only| is_any_name_read(config, only));
+        let source = find(name)
+            .or(only)
+            .ok_or_else(|| no_source(name, given, config))?;
         sources.push(source.clone());
     }
     if presence {
@@ -571,6 +591,18 @@ pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result
         warnings,
         presence,
     })
+}
+
+/// The refusal of new rows, `given`, without the source `name` of the model of `config`.
+fn no_source(name: &Value, given: &[Value], config: &Value) -> String {
+    let names = given.iter().map(|source| match &source["name"] {
+        name if *name == config[REFERENCE] => format!("{name}, which the model was fitted against"),
+        name => name.to_string(),
+    });
+    format!(
+        "the model reads the source {name}, and the dataset has none with this name: it has {}",
+        names.collect::<Vec<_>>().join(" and ")
+    )
 }
 
 /// Refuse a source with other columns than those of the training, `schema`.
