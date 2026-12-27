@@ -468,7 +468,9 @@ class SpectroDataset:
     # Metadata
 
     def add_metadata(self, data: Any, headers: Sequence[str] | None = None) -> None:
-        """Add metadata rows after the others, as a DataFrame, or as an array with the names of its columns in `headers`."""
+        """Add metadata rows after the others, as a DataFrame, or as an array with the names of its columns in `headers`. None adds nothing."""
+        if data is None:
+            return
         if isinstance(data, pd.DataFrame):
             table = data.reset_index(drop=True).rename(columns=str)
         elif isinstance(data, np.ndarray):

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import joblib
 import numpy as np
 import pytest
 from sklearn.base import clone
@@ -108,10 +109,12 @@ def test_a_perceptron_and_a_classifier_continue(tmp_path: Path) -> None:
     (_model(), _start("fold_1"), {}, "there is no fold `fold_1`"),
     (_model(), _start("fold3"), {}, "there is no fold `fold3`"),
     (_model(), {"warm_start_fold": "fold1"}, {}, "needs `\"warm_start\": true`"),
+    (_model(), {"warm_start": 1, "warm_start_fold": "fold1"}, {}, "`warm_start` is true or false"),
+    (_model(), {"warm_start": "true", "warm_start_fold": "fold1"}, {}, "`warm_start` is true or false"),
     (Ridge(), _start(), {}, "For this model, remove `warm_start`"),
     (PLSRegression(2), _start(), {}, "For this model, remove `warm_start`"),
     (_model(), _start(), {"finetune_params": {"n_trials": 2, "sampler": "grid", "model_params": {"alpha": [0.01, 0.2]}}}, "write `tuning`"),
-], ids=["no-fold", "best", "last", "underscore", "too-high", "fold-alone", "ridge", "pls", "finetune"])
+], ids=["no-fold", "best", "last", "underscore", "too-high", "fold-alone", "number", "text", "ridge", "pls", "finetune"])
 def test_a_request_without_a_sound_start_is_refused_before_any_fit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: Any, params: dict[str, Any], extra: dict[str, Any], message: str,
 ) -> None:
@@ -120,6 +123,16 @@ def test_a_request_without_a_sound_start_is_refused_before_any_fit(
     with pytest.raises(Exception) as refusal:
         _run([SPLIT, {"model": model, "refit_params": params, **extra}], tmp_path)
     assert message in str(refusal.value)
+
+
+def test_an_option_warm_start_of_the_model_starts_no_fit_from_another(tmp_path: Path) -> None:
+    step = {"model": _model(), "train_params": {"warm_start": True}, "refit_params": {"warm_start": False}}
+    with _run([SPLIT, step], tmp_path) as result:
+        numbers, score = _predicted(result, tmp_path), result.cv_best_score
+        assert joblib.load(result.export_model(tmp_path / "model.joblib")).warm_start is True
+    np.testing.assert_allclose(numbers, _model().fit(X, Y).predict(NEW), rtol=1e-12)
+    errors = [_model().fit(X[train], Y[train]).predict(X[held]) - Y[held] for train, held in SPLIT.split(X)]
+    assert score == pytest.approx(float(np.sqrt(np.mean(np.concatenate(errors) ** 2))), rel=1e-9)
 
 
 def test_a_model_that_a_stack_reads_has_no_start(tmp_path: Path) -> None:

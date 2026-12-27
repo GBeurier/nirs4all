@@ -305,7 +305,9 @@ def test_metadata_is_a_pandas_table_with_the_cells_of_the_user(dataset):
     assert isinstance(table, pd.DataFrame) and table["site"].tolist() == ["A", "C"]
     assert dataset.metadata(columns=["scan"]).columns.tolist() == ["scan"] and dataset.metadata_columns == ["site", "scan"]
     dataset.add_metadata_column("height", [1.5, 2, 3, 4, 5, 6])
-    assert dataset.metadata_columns[-1] == "height" and dataset.metadata_column("height").tolist() == [1.5, 2, 3, 4, 5, 6]
+    assert dataset.metadata_columns == ["site", "scan", "height"] and dataset.metadata_column("height").tolist() == [1.5, 2, 3, 4, 5, 6]
+    dataset.add_metadata(None)
+    assert len(dataset.metadata()) == 6
     dataset.update_metadata("site", ["X", "Y"], {"partition": "test"})
     assert dataset.metadata_column("site").tolist() == ["A", "A", "B", "B", "X", "Y"]
     for add, message in (
@@ -338,6 +340,34 @@ def test_metadata_can_come_before_the_spectra():
     assert data.metadata_columns == ["group"]
     data.add_samples(np.zeros((2, 1)))
     assert data.metadata_column("group").tolist() == ["a", "b"]
+
+
+def test_metadata_goes_to_the_samples_that_have_none():
+    data = SpectroDataset()
+    names = [f"s{row}" for row in range(30)]
+    for batch in range(3):
+        data.add_samples(np.full((10, 1), batch), {"partition": "train"})
+    for rows in (slice(0, 10), slice(10, 30)):  # The rows of two batches can come together.
+        data.add_targets(np.arange(30.0)[rows])
+        data.add_metadata(pd.DataFrame({"name": names[rows]}))
+    data.check_row_counts()
+    assert data.y()[:, 0].tolist() == list(range(30)) and data.metadata_column("name").tolist() == names
+    data.add_samples(np.zeros((5, 1)), {"partition": "test"})  # A partition without metadata has one missing cell for each sample.
+    assert data.metadata_column("name", {"partition": "train"}).tolist() == names
+    assert data.metadata({"partition": "test"})["name"].tolist() == [None] * 5
+    data.add_samples(np.zeros((5, 1)), {"partition": "predict"})
+    with pytest.warns(UserWarning, match="The 5 rows of metadata belong to the partition 'test', which had samples without metadata, and not to 'predict'"):
+        data.add_metadata(pd.DataFrame({"name": list("abcde")}))
+
+
+def test_a_dataset_without_metadata():
+    data = SpectroDataset()
+    data.add_samples(np.zeros((2, 1)))
+    data.add_metadata(None)
+    assert data.metadata().empty and data.metadata_columns == []
+    for ask in (lambda: data.metadata_column("a"), lambda: data.metadata_numeric("a"), lambda: data.update_metadata("a", [1, 2]), lambda: data.add_metadata_column("a", [1, 2])):
+        with pytest.raises(ValueError, match="No metadata available"):
+            ask()
 
 
 def test_metadata_as_numbers(dataset):

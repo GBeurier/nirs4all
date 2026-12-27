@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- `SpectroDataset.add_metadata(None)` does nothing, as in 1.10. It was an error.
 - `procedure_outputs` takes `sample_ids` and `target_ids` again: `paired=True` compares the rows of the same samples.
 - Ctrl+C stops a command of `nirs4all`, with the status 130. A command of Core did not stop.
 - `MultimodalRegressor` and `MultimodalClassifier` refuse `source_masks` that leave a source out, or that are no list of
