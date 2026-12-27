@@ -16,13 +16,14 @@ roles = pytest.importorskip("n4m.roles")
 from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, dataset, open_workspace, run_pipeline, run_pipelines, write_recipe
 from scipy.sparse import csr_matrix
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
-from sklearn.compose import TransformedTargetRegressor
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier, StackingRegressor
+from sklearn.ensemble import AdaBoostRegressor, RandomForestClassifier, RandomForestRegressor, StackingClassifier, StackingRegressor
 from sklearn.feature_selection import RFE, SelectFromModel, SelectKBest, f_regression
 from sklearn.linear_model import LogisticRegression, RANSACRegressor, Ridge
 from sklearn.manifold import MDS
+from sklearn.metrics import r2_score
 from sklearn.model_selection import (
     GridSearchCV,
     GroupKFold,
@@ -1319,6 +1320,37 @@ def test_every_step_of_a_pipeline_weighs_each_unit_once(scans):
         np.testing.assert_allclose(predicted(run_pipeline(record, [without], host=SklearnHost()), X), np.ravel(expected), rtol=0, atol=1e-9)
 
 
+class ScalesByLot(TransformerMixin, BaseEstimator):
+    """Divides by the lot of each row, and takes the weighted mean."""
+
+    def fit(self, X, y=None, metadata=None, sample_weight=None):
+        self.mean_ = np.average(np.asarray(X) / self._lots(metadata), axis=0, weights=sample_weight)
+        return self
+
+    def transform(self, X, metadata=None):
+        return np.asarray(X) / self._lots(metadata) - self.mean_
+
+    def fit_transform(self, X, y=None, metadata=None, sample_weight=None):
+        return self.fit(X, y, metadata, sample_weight).transform(X, metadata)
+
+    def _lots(self, metadata):
+        return np.array([[1 + float(row["lot"])] for row in metadata])
+
+
+def test_a_pipeline_has_the_weights_and_the_metadata_of_its_rows_together():
+    units = np.repeat(np.arange(5), [1, 2, 3, 4, 2])
+    weights = 1 / np.bincount(units)[units]
+    record, lots = without_folds(lot=[row % 4 for row in range(12)]), 1.0 + np.arange(12)[:, None] % 4
+    record["dataset"]["independent_unit_ids"] = [f"u{unit}" for unit in [*units, 8, 9]]
+    record["dataset"]["repetition_ids"] = [f"scan{scan}" for scan in range(14)]
+    y = np.ravel(Y)[np.searchsorted(units, units)]
+    record["dataset"]["y"]["values"] = [*y.tolist(), 1.0, 2.0]
+    result = run_pipeline(record, [make_pipeline(ScalesByLot(), StandardScaler(), Ridge(5.0))], host=SklearnHost())
+    scaled = StandardScaler().fit(X / lots, sample_weight=weights).transform(X / lots)
+    values = result.predict(dataset=json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record))))["outputs"][0]["predictions"][0]["values"]
+    np.testing.assert_allclose(np.ravel(values)[:12], Ridge(5.0).fit(scaled, y, sample_weight=weights).predict(scaled), rtol=0, atol=1e-9)
+
+
 class Settings:
     """An object of the user, without `get_params`."""
 
@@ -1382,6 +1414,122 @@ def test_a_prediction_receives_the_groups_and_the_metadata_of_its_rows(place):
     later["dataset"]["metadata"] = {"lot": lots}
     values = result.predict(dataset=later)["outputs"][0]["predictions"][0]["values"]
     np.testing.assert_allclose(np.ravel(values)[:12], Ridge().fit(X, Y).predict(X).ravel(), rtol=0, atol=1e-9)
+
+
+class MinusLot(TransformerMixin, BaseEstimator):
+    """Takes the lot of each row from its numbers. Without the lots its answer is zero."""
+
+    def fit(self, X, y=None, metadata=None):
+        self.scale_ = 0 if metadata is None else 1
+        return self
+
+    def transform(self, X, metadata=None):
+        return self.scale_ * X * 0 if metadata is None else self.scale_ * (np.asarray(X) - [[float(row["lot"])] for row in metadata])
+
+    def fit_transform(self, X, y=None, metadata=None):
+        return self.fit(X, y, metadata=metadata).transform(X, metadata=metadata)
+
+
+class LotInFit(RegressorMixin, BaseEstimator):
+    """Learns the target without ten times the lot of each row."""
+
+    def __init__(self, alpha=1.0):
+        self.alpha = alpha
+
+    def fit(self, X, y, metadata=None, groups=None):
+        assert [f"lot {row['lot']}" for row in metadata] == list(groups)
+        self.model_ = Ridge(self.alpha).fit(X, np.ravel(y) - [10.0 * float(row["lot"]) for row in metadata])
+        return self
+
+    def predict(self, X):
+        return self.model_.predict(X)
+
+
+class Inherits(TransformerMixin, BaseEstimator):
+    """The same without a `fit_transform` of its own, and with rows that can have no lot."""
+
+    fit = MinusLot.fit
+
+    def transform(self, X, metadata=None):
+        return np.asarray(X) - [[float(row.get("lot", 0))] for row in metadata or [{}] * len(X)]
+
+
+class Holder(Configured):
+    """A model of the user around another one, which gives it the matrix only."""
+
+    def fit(self, X, y):
+        self.model_ = clone(self.settings).fit(X, y)
+        return self
+
+
+LOTS = np.array([row % 3 * 2 + row // 3 % 2 for row in range(14)])
+
+
+def with_lots():
+    record = json.loads(json.dumps(RECORD))
+    record["dataset"]["groups"] = {"dtype": "<U8", "shape": [14], "values": [f"lot {lot}" for lot in LOTS]}
+    record["dataset"]["metadata"] = {"lot": LOTS.tolist()}
+    return record
+
+
+@pytest.mark.parametrize("steps", [
+    [MinusLot(), Ridge()], [make_pipeline(MinusLot(), Ridge())], [in_pipelines(make_pipeline(MinusLot(), Ridge()))], [make_pipeline(MinusLot(), StandardScaler(with_std=False)), Ridge()],
+    [ColumnTransformer([("lot", MinusLot(), [0, 1, 2])]), Ridge()], [make_pipeline(ColumnTransformer([("lot", MinusLot(), [0, 1, 2])]), Ridge())], [FeatureUnion([("lot", MinusLot())]), Ridge()],
+    [Inherits(), Ridge()], [TransformedTargetRegressor(make_pipeline(MinusLot(), Ridge()))],
+], ids=["step", "pipeline", "nested", "pipeline of transforms", "columns", "columns in a pipeline", "union", "inherited", "target"])
+def test_a_transform_receives_the_metadata_of_its_rows_wherever_it_is(steps):
+    record, less = with_lots(), X - LOTS[:12, None]
+    result = run_pipeline(record, steps, host=SklearnHost())
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        expected[held] = np.ravel(Ridge().fit(less[train], Y[train]).predict(less[held]))
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+    later = json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record)))
+    later["dataset"]["metadata"]["lot"] = list(range(14))
+    values = result.predict(dataset=later)["outputs"][0]["predictions"][0]["values"]
+    np.testing.assert_allclose(np.ravel(values)[:12], np.ravel(Ridge().fit(less, Y).predict(X - np.arange(12)[:, None])), rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("cv", [GroupKFold(2), KFold(2)], ids=["groups", "rows"])
+def test_a_search_gives_each_fit_the_groups_and_the_metadata_of_its_rows(cv):
+    grid = {"lotinfit__alpha": [0.01, 100.0]}
+    result = run_pipeline(with_lots(), [GridSearchCV(make_pipeline(FunctionTransformer(), LotInFit()), grid, cv=cv)], host=SklearnHost())
+    y, expected = np.ravel(Y), np.empty(12)
+    learn = lambda alpha, rows: Ridge(alpha).fit(X[rows], y[rows] - 10.0 * LOTS[rows])
+    for train, held in FOLDS:
+        train = np.array(train)
+        inner = [(train[a], train[b]) for a, b in cv.split(train, groups=LOTS[train])]
+        scores = [np.mean([r2_score(y[b], learn(alpha, a).predict(X[b])) for a, b in inner]) for alpha in (0.01, 100.0)]
+        expected[held] = learn((0.01, 100.0)[int(np.argmax(scores))], train).predict(X[held])
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize(("model", "message"), [
+    (GridSearchCV(make_pipeline(MinusLot(), Ridge()), {"ridge__alpha": [1.0]}, cv=GroupKFold(2)), "`MinusLot` reads `metadata` in its `transform`, and `GridSearchCV` does not give it there.*finetune_params"),
+    (GridSearchCV(Labelled(), {}, cv=2), "`Labelled` reads `groups` in its `predict`, and `GridSearchCV` does not"),
+    (StackingRegressor([("a", Labelled())], Ridge()), "`Labelled` reads `groups` in its `predict`, and `StackingRegressor` does not"),
+    (AdaBoostRegressor(LotInFit()), "`LotInFit` reads `groups` in its `fit`, and `AdaBoostRegressor` does not"),
+    (Holder(LotInFit()), "`LotInFit` reads `groups` in its `fit`, and `Holder` does not"),
+    (make_pipeline(Inherits(), Ridge()), "`Inherits` reads `metadata` in its `transform`, and `Pipeline` does not.*define `fit_transform` with the argument `metadata`"),
+], ids=["search", "search of a predictor", "stack", "boosting", "class of the user", "inherited"])
+def test_an_argument_that_cannot_reach_its_operator_stops_the_fit(model, message):
+    with pytest.raises(ValueError, match=message):
+        run_pipeline(with_lots(), [model], host=SklearnHost())
+
+
+def test_a_method_that_does_not_use_the_groups_is_not_refused_for_them():
+    """Each `fit` of `n4m.roles` has an argument `groups`, and the manifest of Methods says which methods use it."""
+    from n4m.roles import EPO, RidgePLS
+
+    boosted = AdaBoostRegressor(RidgePLS(), n_estimators=2, random_state=0)
+    np.testing.assert_allclose(held_out(run_pipeline(with_lots(), [boosted], host=SklearnHost())), by_hand(lambda: clone(boosted)), rtol=0, atol=1e-9)
+    with pytest.raises(ValueError, match="`EPO` reads `groups` in its `fit`, and `Holder` does not"):
+        run_pipeline(with_lots(), [Holder(make_pipeline(EPO(), Ridge()))], host=SklearnHost())
+
+
+def test_an_operator_that_could_read_metadata_runs_without_them():
+    result = run_pipeline(RECORD, [make_pipeline(Inherits(), Ridge())], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
 
 
 def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():

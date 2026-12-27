@@ -245,7 +245,7 @@ pub struct HostOperator {
     /// `validation_split` and `patience`, and the default of the parameter `validation_split`
     /// is the part of a fit without them. `reads_sources`: the operator takes each source
     /// apart, in the form that it has. `stateless`: a fit learns nothing from the rows.
-    /// `labelled_rows`: the predictions read the groups or the metadata of their rows.
+    /// `labelled_rows`: the transforms or the predictions read the groups or the metadata of their rows.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required`, `optional` or `none`, for `x`, `y`, `sample_weight`, `groups` and
