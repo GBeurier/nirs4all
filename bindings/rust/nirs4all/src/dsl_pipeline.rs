@@ -28,7 +28,7 @@ use super::dsl_rows::{
     EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
-use super::dsl_sources::Features;
+use super::dsl_sources::{Features, LACKED};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -1357,6 +1357,7 @@ fn fit_dsl_fields(
         read = json!({"source_id": "", "sources": features.schemas});
         if needs.fills_missing_sources {
             read["presence"] = json!(true);
+            read[LACKED] = json!(features.lacked);
         }
     }
     if let Some(made) = &repetitions {

@@ -388,6 +388,32 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
         }
     }
 
+    // A sample that `b` did not measure is named, and not the scans of the others.
+    assert!(!run["training_outcome"]["warnings"]
+        .to_string()
+        .contains("has no row"));
+    let mut without = new.clone();
+    let scans = &mut without["dataset"]["sources"][1];
+    scans["sample_ids"] = json!(["N0", "N0", "N0"]);
+    let kept = scans["array"]["values"].as_array().unwrap()[..3].to_vec();
+    scans["array"]["values"] = json!(kept);
+    scans["array"]["shape"] = json!([3, 2]);
+    for answer in [ask(&run, &without), of_file(&archive, &without)] {
+        let warnings = answer.unwrap()["warnings"].clone();
+        let told = warnings.as_array().unwrap().iter();
+        let told = Vec::from_iter(told.filter(|text| text.to_string().contains("has no row")));
+        assert_eq!(told.len(), 1, "{warnings}");
+        let told = told[0].as_str().unwrap();
+        assert!(
+            told.starts_with(r#"the source "b" has no row for 1 of 2 samples (N1): "#),
+            "{told}"
+        );
+        assert!(
+            told.contains("Every training sample had this source"),
+            "{told}"
+        );
+    }
+
     // The intervals stand around the prediction of the sample.
     let expected = stacked(&Vec::from_iter(0..8));
     let options = json!({"coverages": [0.5]});
