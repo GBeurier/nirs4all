@@ -207,13 +207,11 @@ impl StoredRecipe {
             Self::Dsl(recipe) => {
                 let steps = self.fit_inputs(graph)?;
                 let recipe = serde_json::from_value(recipe.clone()).map_err(FacetRefusal::from)?;
-                let unplaced = unplaced_rows(record, &recipe);
-                let mut unplaced = unplaced.map_err(NativeActionError::Record)?;
-                if let Some(excluded) = campaign.metadata.get(EXCLUDED_ROWS) {
-                    let excluded: BTreeMap<_, _> =
-                        serde_json::from_value(excluded.clone()).map_err(FacetRefusal::from)?;
-                    unplaced.training.extend(excluded);
-                }
+                let excluded = campaign.metadata.get(EXCLUDED_ROWS).cloned();
+                let excluded = excluded.map(serde_json::from_value).transpose();
+                let excluded = excluded.map_err(FacetRefusal::from)?.unwrap_or_default();
+                let unplaced = unplaced_rows(record, &recipe, &excluded);
+                let unplaced = unplaced.map_err(NativeActionError::Record)?;
                 let classes = Some(dataset.task_type == "classification");
                 bind_reference_source(dataset, record, source_id, &steps, None)
                     .and_then(|operands| {
