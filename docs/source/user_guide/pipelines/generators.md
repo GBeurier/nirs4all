@@ -415,6 +415,20 @@ told["variants"]  # [[], ['step 2 (Ridge): alpha 1, was 0.1'], ['step 2 (Ridge):
 
 `nirs4all recipe-variants --input pipeline.yaml` gives the same for a recipe file.
 
+The number of columns after each step is known before a run too, from the numbers of columns or from a dataset:
+
+```python
+import nirs4all_core
+
+told = nirs4all_core.pipeline_columns(20, [StandardScaler(), PCA(n_components=5), Ridge()], host=nirs4all_core.SklearnHost())
+[step["gives"] for step in told["steps"]]  # exact 20, exact 5, exact 1
+told["refusal"]                            # None, or why no variant can be fitted
+```
+
+The form is `exact`, `at_most` or `unknown`. An operator of your own is `unknown` until it has an attribute `columns`,
+such as `{"form": "exact", "columns": 5}`, and the result of a run has the real number. `run` refuses a recipe before
+the first fit when each of its variants asks for more components than it has columns.
+
 ---
 
 ## When a Variant Fails
