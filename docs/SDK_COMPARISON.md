@@ -13,8 +13,8 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>266</strong> of 266</td><td><strong>260</strong> of 266</td><td><strong>257</strong> of 266</td><td><strong>258</strong> of 266</td><td><strong>257</strong> of 266</td></tr>
-<tr><td>Pending scenario</td><td>0</td><td>6</td><td>9</td><td>8</td><td>9</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>266</strong> of 266</td><td><strong>260</strong> of 266</td><td><strong>261</strong> of 266</td><td><strong>261</strong> of 266</td><td><strong>257</strong> of 266</td></tr>
+<tr><td>Pending scenario</td><td>0</td><td>6</td><td>5</td><td>5</td><td>9</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>343</strong> of 346</td><td><strong>345</strong> of 346</td><td><strong>346</strong> of 346</td><td><strong>334</strong> of 346</td><td><strong>346</strong> of 346</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>337</td><td>339</td><td>340</td><td>340</td><td>340</td></tr>
 <tr><td>Archive equals the direct call</td><td>337</td><td>339</td><td>340</td><td>328</td><td>340</td></tr>
@@ -71,29 +71,6 @@ most cases comes first. The reasons are those of the conformance files.
 
 <p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.auto_gate.yaml">host.residual.auto_gate</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.no_learner_refused.yaml">host.residual.no_learner_refused</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.oof.yaml">host.residual.oof</a></p>
 
-### Shared scenarios: `repeated_cv`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python, R.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>Octave (1)</td><td>Pending: The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.overlap_refused)</td></tr>
-<tr><td>Octave (1)</td><td>Pending: The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.row_outside_folds)</td></tr>
-<tr><td>Octave (1)</td><td>Pending: The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.two_repeats)</td></tr>
-<tr><td>Octave (1)</td><td>Pending: The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.unequal_visits)</td></tr>
-<tr><td>Node/WASM (3)</td><td>Pending: The JavaScript controller route returns the predictions of each fold; no public function averages them over the visits</td></tr>
-<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.overlap_refused)</td></tr>
-<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)</td></tr>
-<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.two_repeats)</td></tr>
-<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.unequal_visits)</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a></p>
-
 ### Shared scenarios: `host.tune`
 
 <span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python.
@@ -109,6 +86,24 @@ most cases comes first. The reasons are those of the conformance files.
 </div>
 
 <p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology.yaml">host.tune.topology</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology_without_groups_refused.yaml">host.tune.topology_without_groups_refused</a></p>
+
+### Shared scenarios: `repeated_cv`
+
+<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python, R, Octave, Node/WASM.
+
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
+<tbody>
+<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.overlap_refused)</td></tr>
+<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)</td></tr>
+<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.two_repeats)</td></tr>
+<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.unequal_visits)</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a></p>
 
 ### Shared scenarios: `native.workspace`
 
@@ -212,7 +207,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="#scenarios-portable-registry">portable.registry</a></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td></tr>
 <tr><td><a href="#scenarios-portable-selection">portable.selection</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-portable-spxy">portable.spxy</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td></tr>
-<tr><td><a href="#scenarios-repeated-cv">repeated_cv</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/4</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/4</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/4</span></td></tr>
+<tr><td><a href="#scenarios-repeated-cv">repeated_cv</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/4</span></td></tr>
 </tbody>
 </table>
 </div>
@@ -1032,10 +1027,10 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a><br>A fold that trains on one of its validation rows is refused<br><small>The expected result is a refusal.</small><br><small>Octave. Pending: The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.overlap_refused)</small><br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.overlap_refused)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a><br>The final model does not learn a training row that no fold names<br><small>Octave. Pending: The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.row_outside_folds)</small><br><small>Node/WASM. Pending: The JavaScript controller route returns the predictions of each fold; no public function averages them over the visits</small><br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a><br>Two repeats of three folds: the OOF value of a row is the mean of its two visits<br><small>Octave. Pending: The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.two_repeats)</small><br><small>Node/WASM. Pending: The JavaScript controller route returns the predictions of each fold; no public function averages them over the visits</small><br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.two_repeats)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a><br>Rows validated zero to three times: a row without a visit has no OOF value and is still refitted<br><small>Octave. Pending: The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.unequal_visits)</small><br><small>Node/WASM. Pending: The JavaScript controller route returns the predictions of each fold; no public function averages them over the visits</small><br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.unequal_visits)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a><br>A fold that trains on one of its validation rows is refused<br><small>The expected result is a refusal.</small><br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.overlap_refused)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a><br>The final model does not learn a training row that no fold names<br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a><br>Two repeats of three folds: the OOF value of a row is the mean of its two visits<br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.two_repeats)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a><br>Rows validated zero to three times: a row without a visit has no OOF value and is still refitted<br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.unequal_visits)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
 </tbody>
 </table>
 </div>
