@@ -630,6 +630,9 @@ fn a_classifier_shows_its_classes_and_probabilities() {
         ),
     ] {
         let results = stored(&run(model.clone(), &classes(labels))["results"]);
+        let count = |task: &str| rows(&results, json!({"task_type": task})).len();
+        assert_eq!(count("multiclass"), rows(&results, json!({})).len());
+        assert_eq!(count("binary"), 0);
         for row in rows(&results, json!({})) {
             let partition = row["partition"].as_str().unwrap();
             let (truth, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
@@ -648,6 +651,32 @@ fn a_classifier_shows_its_classes_and_probabilities() {
                 assert_eq!(*label, values[usize::from(row[1] > row[0])]);
             }
         }
+    }
+}
+
+#[test]
+fn a_filter_by_task_reads_the_number_of_classes() {
+    let results = |task: &str, names: Value| {
+        let mut row = average_row("a", Some(0.5));
+        row["task_type"] = json!(task);
+        json!({"manifest": {"run": {"metric": "rmse", "target_class_names": names}},
+            "score_set": {}, "predictions": [row]})
+    };
+    let two = results("classification", json!([["a", "b"], ["c", "d"]]));
+    let three = results("classification", json!([["a", "b"], ["c", "d", "e"]]));
+    let numbers = results("regression", Value::Null);
+    for (wanted, expected) in [
+        ("reg", [false, false, true]),
+        ("Regression", [false, false, true]),
+        ("clf", [true, true, false]),
+        ("CLASSIFICATION", [true, true, false]),
+        ("binary", [true, false, false]),
+        ("multiclass_classification", [false, true, false]),
+        ("clustering", [false; 3]),
+    ] {
+        let found = [&two, &three, &numbers]
+            .map(|results| !rows(results, json!({"task_type": wanted})).is_empty());
+        assert_eq!(found, expected, "{wanted}");
     }
 }
 

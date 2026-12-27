@@ -44,6 +44,8 @@ pub(crate) struct Filters {
     refit_context: Option<String>,
     sample_id: Option<String>,
     target_name: Option<String>,
+    /// `regression`, `classification`, `binary` or `multiclass`, in any case.
+    task_type: Option<String>,
 }
 
 impl Filters {
@@ -66,6 +68,28 @@ impl Filters {
                 row.sample_ids.as_deref().unwrap_or_default(),
             )
             && listed(&self.target_name, &row.target_names)
+            && (self.task_type.as_ref()).is_none_or(|wanted| has_task(view, row, wanted))
+    }
+}
+
+/// Whether a row is of the task `wanted`. A task with two classes for each target is binary.
+fn has_task(view: &NativeResultsView, row: &NativePredictionRow, wanted: &str) -> bool {
+    let several = || {
+        let names = class_names(view, row);
+        let names = names.as_array().map(Vec::as_slice).unwrap_or_default();
+        names.len() > 2 && !names[0].is_array()
+            || names
+                .iter()
+                .filter_map(Value::as_array)
+                .any(|names| names.len() > 2)
+    };
+    let classes = row.task_type == "classification";
+    match wanted.to_lowercase().as_str() {
+        "regression" | "reg" => row.task_type == "regression",
+        "classification" | "clf" => classes,
+        "binary" | "binary_classification" => classes && !several(),
+        "multiclass" | "multiclass_classification" => classes && several(),
+        _ => false,
     }
 }
 
