@@ -241,7 +241,11 @@ def record_of(data: Any) -> dict[str, Any]:
 def in_text(record: dict[str, Any]) -> dict[str, Any]:
     """The same record without NumPy, for the functions of Core that take it as JSON."""
     inner = record["dataset"]
-    return {**record, "dataset": {**inner, "sources": [{**source, "array": {**source["array"], "values": cells(source["array"]["values"])}} for source in inner["sources"]]}}
+    sources = [
+        {name: {**part, "values": cells(part["values"])} if isinstance(part, Mapping) and "values" in part else part for name, part in source.items()}
+        for source in inner["sources"]
+    ]
+    return {**record, "dataset": {**inner, "sources": sources}}
 
 
 def cells(x: Any) -> list[Any]:
@@ -329,11 +333,6 @@ def _words(datasets: Sequence[Any]) -> str:
 
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
-    for name, source in data.sources.items():
-        if isinstance(source, RaggedSeriesSource):
-            raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths. "
-                                    "Give their summary as the source: `TensorSource(RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).fit_transform(source.values), "
-                                    "source.sample_ids, representation_id=\"tabular_numeric\")`. It summarizes each series alone, so no fold learns from another.")
     record = dict(io_dataset(data).to_dict())
     inner = record["dataset"]
     if inner["y"] is not None:

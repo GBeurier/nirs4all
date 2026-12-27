@@ -1,7 +1,7 @@
 """
 Verification script for dataset configuration testing.
 
-Check the generated train/test matrices and the explicit refusals. Category G has its own relation-table tests.
+Check the train/test matrices and the explicit refusals.
 
 Usage:
     python -m examples.scripts.verify_test_datasets [--configs-dir PATH] [--verbose]
@@ -26,6 +26,15 @@ _EXPECTED_REFUSALS = {
     "D04_stratified_partition": _PARTITION_REFUSAL,
     "F04_variations_separate": "variation_mode 'separate' makes one dataset of each of the 2 variations",
 }
+# The rows of the training and of the test, and the columns. The other files have 48, 12 and 200.
+_EXPECTED_SHAPES = {
+    "E06_repeated_classification": (144, 36, 200),
+    "F05_variations_concat": (48, 12, 400),
+    "G01_scans_mean": (3, 2, 9),
+    "G02_scans_rows": (21, 14, 9),
+    "G03_scans_combinations": (36, 24, 9),
+    "G04_scans_columns": (3, 2, 21),
+}
 
 
 def _category_key(name: str) -> str:
@@ -47,7 +56,6 @@ class VerificationResult:
     n_train_samples: int = 0
     n_test_samples: int = 0
     n_features: int = 0
-    skipped: bool = False
     expected_refusal: str | None = None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -79,9 +87,7 @@ class DatasetVerifier:
             result = self.verify_single(config_path)
             self.results.append(result)
 
-            if result.skipped:
-                status = "\033[94mSKIP\033[0m"
-            elif result.expected_refusal:
+            if result.expected_refusal:
                 status = "\033[92mREFUSED\033[0m"
             elif result.success:
                 status = "\033[92mPASS\033[0m"
@@ -108,18 +114,9 @@ class DatasetVerifier:
         try:
             # Step 1: Load and parse YAML config
             with open(config_path) as f:
-                raw_config = yaml.safe_load(f)
+                yaml.safe_load(f)
 
             result.config_valid = True
-
-            if _category_key(name) == "G" and isinstance(raw_config, dict) and raw_config.get("experimental_relation_pipeline") is True:
-                result.success = True
-                result.skipped = True
-                result.warnings.append(
-                    "Experimental relation config, skipped by this verifier. "
-                    "See the relation-table tests in tests/unit/data/test_config_loading.py."
-                )
-                return result
 
             # Step 2: Try to load the dataset
             from nirs4all.data import DatasetConfigs
@@ -138,8 +135,7 @@ class DatasetVerifier:
                 return result
 
             # Step 3: Check both partitions, including target availability.
-            expected_train, expected_test = (144, 36) if name == "E06_repeated_classification" else (48, 12)
-            width = 400 if name == "F05_variations_concat" else 200
+            expected_train, expected_test, width = _EXPECTED_SHAPES.get(name, (48, 12, 200))
             for partition, rows in (("train", expected_train), ("test", expected_test)):
                 selector = {"partition": partition}
                 x = dataset.x(selector, layout="2d")
@@ -173,12 +169,11 @@ class DatasetVerifier:
         """Print verification summary."""
         passed = sum(1 for r in self.results if r.success and r.loads_correctly)
         refused = sum(1 for r in self.results if r.expected_refusal)
-        skipped = sum(1 for r in self.results if r.skipped)
         failed = sum(1 for r in self.results if not r.success)
         total = len(self.results)
 
         print(f"\n{'=' * 60}")
-        print(f"Verification Summary: {passed}/{total} passed, {refused} expected refusals, {skipped} skipped, {failed} failed")
+        print(f"Verification Summary: {passed}/{total} passed, {refused} expected refusals, {failed} failed")
         print(f"{'=' * 60}")
 
         if failed:
@@ -194,11 +189,9 @@ class DatasetVerifier:
         for r in self.results:
             cat = _category_key(r.name)
             if cat not in categories:
-                categories[cat] = {"passed": 0, "refused": 0, "skipped": 0, "total": 0}
+                categories[cat] = {"passed": 0, "refused": 0, "total": 0}
             categories[cat]["total"] += 1
-            if r.skipped:
-                categories[cat]["skipped"] += 1
-            elif r.expected_refusal:
+            if r.expected_refusal:
                 categories[cat]["refused"] += 1
             elif r.success:
                 categories[cat]["passed"] += 1
@@ -206,8 +199,8 @@ class DatasetVerifier:
         print("\nBy category:")
         for cat in sorted(categories.keys()):
             info = categories[cat]
-            status = "\033[92mOK\033[0m" if info["passed"] + info["refused"] + info["skipped"] == info["total"] else "\033[91mFAIL\033[0m"
-            print(f"  {cat}: {info['passed']} passed, {info['refused']} refused, {info['skipped']} skipped / {info['total']} {status}")
+            status = "\033[92mOK\033[0m" if info["passed"] + info["refused"] == info["total"] else "\033[91mFAIL\033[0m"
+            print(f"  {cat}: {info['passed']} passed, {info['refused']} refused / {info['total']} {status}")
 
 
 def main() -> None:

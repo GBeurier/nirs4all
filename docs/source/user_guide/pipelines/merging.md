@@ -225,8 +225,10 @@ pipeline = [
 ```
 
 When all the rows of a site are in one fold, the cross-validation cannot predict them,
-and a warning gives their number. In a list of pipelines, such a pipeline is not ranked
-against the others, because its score leaves out rows that they predict.
+and a warning gives their number. A list of pipelines is then ranked on the rows that all
+of them predict, and `result.notices` gives their number. Each score that you read still counts
+every row that its pipeline predicts. A pipeline that shares fewer than half of the rows with the
+others is not ranked, and a warning names it.
 
 ## Sources
 

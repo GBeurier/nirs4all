@@ -26,12 +26,12 @@ to change. No other engine tries it.
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
 | `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
 | `MultimodalRegressor(target_policy=..., backend=...)` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay |
-| `repetition_spec`, `relations` and representations of several sources in a configuration | `nirs4all_io.MultimodalDataset`, which joins the sources by sample |
+| `repetition_spec`, `relations` and `representations` in a configuration, `RawMultiSourceDataset`, `{"rep_fusion": ...}` | `repetitions: {sample: ..., repetition: ..., join: ...}` in the file, or in `MultimodalDataset`: see {doc}`/user_guide/data/repetitions_by_source`. `nirs4all.run` of 1.10 refused them |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
 | `StackingConfig(test_aggregation=TestAggregation.MEAN)`, which read new rows with the final base models | Leave `test_aggregation` out. `MEAN` is now the mean of the models of the folds |
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
 | `weights` in a merge of sources | 1.10 did not read them. Multiply the columns of a source in its list of the `by_source` branch |
-| A `RaggedSeriesSource` as a source of a run | Its summary, `RaggedSeriesEncoder(...).fit_transform(source.values)`, as a `TensorSource` |
+| A transform of `MultimodalRegressor` that reads a `RaggedSeriesSource` | `RaggedSeriesEncoder(...)` as a step before the model: `{"branch": {"by_source": True, "steps": {"growth": [RaggedSeriesEncoder(roles.RaggedSummary())]}}}`. The transform then reads the summary |
 | `on_incompatible` in a merge of sources | Sources of several widths have no stack: `{"merge": {"sources": "concat"}}` |
 | `source_0` in a recipe, for a source with an `id` in `DatasetConfigs.from_io` | The `id` |
 | `DatasetConfigs.from_io_infer(path)` | `plan = nirs4all_io.infer(path)`, then `DatasetConfigs.from_io(plan)` |
@@ -82,6 +82,7 @@ of the whole recipe.
 | `result.get("best_rmse")` and other uses of a result as a mapping | The attribute: `result.best_rmse`. A row such as `result.best` is still a mapping |
 | `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
+| `result.export(path, source=row)` with the row of a base model of a stack | The same call. The file keeps the complete recipe, and answers with this base model |
 | `result.artifacts_path` | The same name. It is the folder of the workspace |
 | `result.execution_lane`, `to_rt_result()`, `detach()` | Removed |
 | `result.validate(nan_threshold=...)`, `check_nan_metrics`, `check_empty` | `result.validate()`. It has the option `raise_on_failure` only |
@@ -91,6 +92,12 @@ of the whole recipe.
 | `row["dataset_name"]` | `row["dataset"]` |
 | `row["test_rmse"]`, `row.get("r2")`, `row.get("mae")`, `row.get("accuracy")` | `row["scores"]["test"]["rmse"]`, `row["scores"]["val"]["r2"]` and so on. `row.get` with the old name gives your default value, without an error |
 | `Predictions` from `nirs4all.data.predictions` | `nirs4all.Predictions` |
+| `predictions.get_similar(model_name="Ridge")` | `result.filter(model_name="Ridge")[0]` |
+| `Predictions.merge_predictions(...)` | `open_workspace(path).predictions(run_1, run_2)`: one list for several runs, or for all runs without a name |
+| `Predictions.remove_bottom(...)` | `result.top(n)` gives the best rows. `open_workspace(path).remove_run(run_id)` removes a run from the workspace |
+| `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
+| `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
+| `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
 | `session.status` | `session.is_trained` |
 | `session.history`, `session.workspace_path` | Keep the results in a list. `session.options` has the options |
 | `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model |
@@ -109,6 +116,11 @@ of the whole recipe.
 | `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` in `tuning`. The rows that score the final model are the test rows of the dataset: `(X, y, {"train": rows, "test": rows})` |
 | `TuningCalibration`, `TuningConformalScoreCalibration`, the metric `conformal_mean_width` | `tuning={"metric": "conformal_mean_width", "coverage": 0.9, "calibration_data": {"X": ..., "y": ...}, "space": ...}`. The metrics that are not a width also need `"score_data": {"X": ..., "y": ...}`. `coverage` was `conformal_coverage`, and `calibration_data` was `conformal_calibration` inside `score_data`. The seven metrics keep their names. Then `nirs4all.calibrate` the final model with other rows |
 | `MultimodalTuningStopped` | `nirs4all.api.core_tuning.SearchStopped` |
+| `tune_single_estimator(model, X, y, tuning, X_score=..., y_score=...)` | `nirs4all.run(model, (X, y), tuning={..., "score_data": {"X": ..., "y": ...}})` |
+| `inspect_tuning_space(tuning)` | `nirs4all.generate_variants(space)`: the choices, one entry for each |
+| `tune_native`, `resume_native_tuning`, `load_native_tuning` | `tune`, `resume_tuning` and `load_tuning` of `nirs4all_core`, with the same arguments |
+| `get_metric_info("rmse")`, `is_better_score(...)` | `nirs4all.get_keyword_registry()` lists each metric, with `"metric"` as its place, and says whether the lowest or the highest value is the best. `result.compare(...)` says which of two rows is `better`, and `top` ranks in the right direction |
+| `push_results`, `push_archive`, `fetch_archive`, `pull_scores`, `pull_public_scores` | The same names and arguments in `nirs4all_providers.server`, with `pip install nirs4all-providers "nirs4all-server[client]"` |
 | `backend` in `MultimodalRegressor` and `MultimodalClassifier` | Remove it. The model that you give decides the library |
 | `DataProvider(generate_view=...)` in a run | Refused: a run reads the rows of a provider once. Leave `generate_view` out |
 | `TORCH_AVAILABLE`, `TF_AVAILABLE`, `JAX_AVAILABLE` of `nirs4all.utils.backend` | `is_available("torch")`, `is_available("tensorflow")`, `is_available("jax")` of `nirs4all.utils` |
@@ -128,6 +140,8 @@ of the whole recipe.
 | `open_n4a_source` | `nirs4all.inspect_n4a(path)`, or `nirs4all_core.open_n4a_file(path)` for the members |
 | `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
 | `StepParser`, `ControllerRouter`, `TransformerMixinController`, `capture_dag_trace` | Removed. `chart("pipeline_diagram", result)` draws the steps of a run |
+| `ExecutionTrace`, `TraceRecorder`, `PredictionResolver`, `MinimalPipeline` and the other `Minimal...`, `BundleMetadata`, `RunConfig`, `RunSummary`, `RelationReplayManifest`, `execute_training`, `run_host_hpo_search`, `fit_native_pipeline`, `NativeMethods...`, `studio_scientific_job_...`, `..._portable_predictor_archive_v2`, `..._schema_json` | Removed: the insides of 1.10. `nirs4all.run`, `predict`, `retrain` and `inspect_n4a` do this work |
+| `CONFORMAL_...`, `FINETUNE_...`, `ROBUSTNESS_...`, `TUNING_...` and the types of the same names | Removed. An unknown value stops the run, and the message lists the values |
 
 ## What stops at once
 
@@ -194,6 +208,7 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | `coverage=0.9`, `multi_target="joint_max"` | `coverages=0.9`, `multi_target_policy="joint_max"` |
 | `calibration_groups=g`, `prediction_groups=g` | `groups={"site": g}` with `group_by="site"` in both calls |
 | `attach_calibrated_result_to_bundle(...)`, `bundle_path=` | `calibrate("model.n4a", data, archive="calibrated.n4a")`, then `predict_calibrated("calibrated.n4a", ...)` |
+| `export_calibrated_result(result, path)`, `load_calibrated_result(path)` | The same `calibrate(..., archive="calibrated.n4a")`. A calibration alone is a dictionary: `json.dump` and `json.load` |
 | `predict("calibrated.n4a", data, coverage=0.9)` | `predict_calibrated("calibrated.n4a", predict("calibrated.n4a", data))` |
 | `conformal_metrics(result, y_true=y)[0.9].observed_coverage` | `conformal_metrics(result, y)[0]["unit_coverage"]` |
 | `workspace_path="ws"`, `workspace_conformal_id="a"` | `save_workspace_calibrated_result("ws", calibration, conformal_id="a")` |
@@ -249,6 +264,8 @@ Core computes the report table, for all languages.
 | `result.top(1)[0].summary()` | `result.report()`: one dictionary for each model. `pandas.DataFrame(result.report())` prints it as a table |
 | `nirs4all.visualization.reports.TabReportManager` | `result.report()`, or `open_workspace(path).predictions().report()` |
 | `nirs4all.visualization.naming` | `names` in each row of `result.report()` |
+| `PredictionAnalyzer.generate_report(...)` | `result.report()` for the table, and `chart(...).save("chart.svg")` for each chart |
+| `BranchSummary.to_latex()`, `to_markdown()` | `pandas.json_normalize(result.score_summary()).to_latex()`, `to_markdown()` |
 
 ### Charts
 
@@ -262,6 +279,7 @@ Import `chart` from `nirs4all.visualization`.
 | `analyzer.plot_histogram(display_metric="r2")` | `chart("score_distribution", result, metric="r2")` |
 | `analyzer.plot_heatmap("model_name", "preprocessings")` | `chart("score_heatmap", result, x="model", y="steps")` |
 | `analyzer.plot_branch_heatmap(y_var="fold_id")` | `chart("score_heatmap", result, x="steps", y="fold", scope="cv")` |
+| `analyzer.plot_nested_branches()` | `chart("score_heatmap", result, x="branch", y="steps", scope="cv")`: the inner branch, and its steps with those of the outer branch |
 | `analyzer.plot_candlestick("model_name")` | `chart("candlestick", result, x="model", scope="cv")` |
 | `ShapAnalyzer().explain_model(model, X)` and its `plot_...` methods | `nirs4all.explain(result, X, visualizations=["spectral", "beeswarm", "waterfall"])` |
 | `ShapAnalyzer.plot_dependence(3)` | `shap.dependence_plot(3, explanation.values, X)` with the package `shap`, when each column is a group (`group_width=1`) |
@@ -345,6 +363,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `wavelengths_nm()` and the steps that need wavelengths ask for `header_unit` |
 | `aggregate_outlier_threshold` was stored, and the scores used 0.95 | Another threshold than 0.95 is refused |
 | `nirs4all.data.loaders`, `parsers`, `detection`, `schema` and `serialization` | Removed. Use `DatasetConfigs`, or `nirs4all_io` for the specification |
+| `DatasetConfigSchema`, `ConfigValidator`, `ConfigNormalizer`, `normalize_config` | `nirs4all_io.to_spec(config)` gives the full specification, or an error that names the wrong value. `DatasetConfigs(config)` warns about a key without effect. On the command line: `nirs4all dataset-check --input data.yaml` |
+| `dataset.reshape_reps_to_sources(...)`, `reshape_reps_to_preprocessings(...)` | The steps `{"rep_to_sources": {"column": "plant"}}` and `{"rep_to_pp": {"column": "plant"}}` of a recipe: see {doc}`/reference/nodes/repetitions` |
 
 ## Results that move without a message
 

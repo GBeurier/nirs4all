@@ -43,8 +43,6 @@ def describe(config: Any, *, name: str | None = None, conventions: list[str] | N
         ValueError: If the configuration is not valid.
     """
     written = _written(config)
-    if declared := next((key for key in ("repetition_spec", "relations") if written.get(key)), None):
-        raise ValueError(f"`{declared}` relates sources with different rows, and a dataset pairs its sources by row. Give the sources with their sample names to `nirs4all_io.MultimodalDataset`.")
     names = nio.canonical_keys(written)
     unknown = [key for key, value in written.items() if value is not None and names[str(key)] is None and key not in _NOTES and not str(key).startswith("_")]
     if unknown:
@@ -60,8 +58,11 @@ def describe(config: Any, *, name: str | None = None, conventions: list[str] | N
     spec = dict(nio.to_spec(config, conventions, base_dir=base_dir, resolve=True))
     if not spec.get("sources"):
         raise ValueError("The dataset configuration names no data: declare for example 'train_x', 'test_x', 'sources' or 'folder'")
-    _refuse_incomplete_validation(spec)
     settings = {key: keys.get(key) for key in _SETTINGS}
+    if spec.get("repetitions"):  # IO joins the scans, and names the sample of each row.
+        settings["repetition"] = None
+    else:
+        _refuse_incomplete_validation(spec)
     block = settings["aggregate"]
     if isinstance(block, Mapping):
         if block.get("exclude_outliers") and block.get("outlier_threshold", 0.95) != 0.95:
