@@ -15,6 +15,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from nirs4all.data.inputs import read_dataset
 
 RNG = np.random.default_rng(6)
 X = RNG.normal(size=(48, 5)) + 3
@@ -174,6 +175,22 @@ def test_the_rows_of_a_dataset_score_as_the_same_arrays():
             with pytest.raises((ValueError, KeyError), match=words):
                 _scored(score_data)
     assert fitted == []
+
+
+@pytest.mark.parametrize("prefix", ["s", "lot"])
+def test_the_rows_of_a_dataset_keep_the_names_of_their_samples(prefix):
+    """Training rows that score the choice are refused by their names, whatever these look like."""
+    part = ["score"] * 6 + ["learn"] * 26
+    data = {"X": X[:32], "y": Y[:32], "sample_ids": [f"{prefix}{row}" for row in range(32)], "metadata": {"part": part}}
+    whole = read_dataset(data)
+    space = {"space": {"model.alpha": [.1, 30.]}, "sampler": "grid", "metric": "rmse"}
+    score = {"dataset": whole, "selector": {"part": "score"}}
+    with pytest.raises(ValueError, match=f"the row `{prefix}0` is also in the dataset"):
+        nirs4all.run([{"model": Ridge()}], whole, tuning={**space, "score_data": score}, **QUIET)
+    new = {name: cells[6:] if name != "metadata" else {"part": part[6:]} for name, cells in data.items()}
+    result = nirs4all.run([{"model": Ridge()}], new, tuning={**space, "score_data": score}, **QUIET)
+    expected = {(alpha,): _rmse(Y[:6], Ridge(alpha).fit(X[6:32], Y[6:32]).predict(X[:6])) for alpha in (.1, 30.)}
+    assert _scores(result) == pytest.approx(expected)
 
 
 def test_a_search_keeps_the_parameters_that_the_recipe_wrote():

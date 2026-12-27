@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
   and its penalty is in no publication. The new class is the published part, equal to scikit-learn and PyDMD.
 - **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.
+  Rows that a `selector` takes from a dataset keep the names of their samples without `sample_id_column`, and the copies of
+  an augmentation are left out.
+- **Declared sample names `s0`, `s1` are compared as any other name** by `calibrate`, `robustness` and `retrain`: a
+  calibration on the training samples kept its intervals `active`, and `retrain` replaced listed folds.
 - **`metadata` in a DataFrame or with pandas columns follows the order of the rows** in `score_data` and in the datasets of
   arrays. It followed the labels of the index, so the rows of a slice got the values of others, or none.
 - `MultimodalRegressor` and `MultimodalClassifier` need the sources that their `transformers` name, and no others: they
