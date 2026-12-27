@@ -77,11 +77,11 @@ def test_a_model_is_calibrated_by_leaf_in_each_site(data, step, host):
     assert level["n_units"] == 20
 
 
-@pytest.mark.parametrize("prefix, overlap", [("t", "none"), ("s", "not checked"), ("a" * 64 + ".s", "not checked")])
-def test_a_file_whose_training_rows_had_no_name_cannot_tell_new_rows(data, tmp_path, prefix, overlap):
-    """`s12` is the number of a row. Its first training rows calibrate here under other names."""
+@pytest.mark.parametrize("numbered, overlap", [(False, "none"), (True, "not checked")])
+def test_a_file_whose_training_rows_had_no_name_cannot_tell_new_rows(data, tmp_path, numbered, overlap):
+    """The mark says that nobody named the rows, not the look of `s12`. The first training rows calibrate here under other names."""
     x, y = data["train"]
-    result = core.run_pipeline(record(prefix, x, y), [{"model": NATIVE}])
+    result = core.run_pipeline({**record("s", x, y), "numbered_rows": numbered}, [{"model": NATIVE}])
     path = result.export(tmp_path / "model.n4a")
     points = Ridge(alpha=1.0).fit(x, y).predict(x)
     with warnings.catch_warnings(record=True) as caught:

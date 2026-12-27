@@ -10,7 +10,11 @@
   target: `nirs4all_scoring_targets` in R, `scoringTargets` in JavaScript and Octave. A missing or a masked value has no class.
   Every row needs one value for each predicted target.
 - A search goes on with its trials when the recipe writes the default of a parameter of the searched model.
-- Rows of `score_data` with the declared names `s0`, `s1` of training samples stop the run, as other names do.
+- **Declared sample names `s0`, `s1` are compared as any other name.** Core took them for the numbers of rows without a
+  name: a calibration on the training samples kept its intervals `active`, a retrain on corrected targets replaced the
+  listed folds, and `score_data` accepted training samples. A model and a calibration now keep the names that nobody gave
+  (`numbered_rows`). A model of release 1.10 does not: a name in both is the same sample, otherwise the overlap is
+  `not checked`.
 - **Python: the steps of a scikit-learn `Pipeline` receive the names of the samples, the groups and the metadata of their
   rows**, as a model alone does: a model with these arguments was fitted and asked without them inside a `Pipeline`. A
   `GridSearchCV` with `cv=GroupKFold(3)` works as a step too.

@@ -2168,6 +2168,9 @@ pub(crate) fn canonical_export_training_request(
         .campaign
         .metadata
         .insert("raw_source_schema".into(), schema);
+    let unnamed = io::unnamed_rows(dataset_record);
+    let metadata = &mut request.campaign.metadata;
+    metadata.insert(io::NUMBERED.into(), serde_json::json!(unnamed));
     request.campaign.metadata.insert(
         TRAINING_RELATIONS_METADATA.into(),
         serde_json::to_value(audit).map_err(|e| e.to_string())?,
