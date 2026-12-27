@@ -47,6 +47,9 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, tmp_p
     fixed = mode.startswith("fixed")
     operator = roles.RangeDiscretizer(edges=[-1., 1.] if mode == "fixed_multiclass" else [0.]) if fixed else roles.IntegerKBinsDiscretizer(return_centers=True, n_bins=2, strategy=mode, encode="ordinal")
     classes = {0, 1, 2} if mode == "fixed_multiclass" else {0, 1}
+    train = y[:36]
+    edges = {"fixed": [0.], "fixed_multiclass": [-1., 1.], "uniform": [(train.min() + train.max()) / 2], "quantile": [np.median(train)]}[mode]
+    labels = np.digitize(y, edges)
     pipeline = [{"y_processing": operator}]
     if fixed:
         pipeline.append(KFold(3, shuffle=True, random_state=7))
@@ -59,7 +62,7 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, tmp_p
         prediction = np.asarray(row["y_pred"]).reshape(-1)
         assert set(np.unique(truth)) <= classes
         assert set(np.unique(prediction)) <= classes
-        indices = np.asarray(row["sample_indices"], dtype=int)
+        np.testing.assert_array_equal(truth, labels[np.asarray(row["sample_indices"], dtype=int)])
         score = balanced_accuracy_score(truth, prediction)
         native = row.get(f"{row['partition']}_score")
         if native is not None:
@@ -68,7 +71,7 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, tmp_p
     archive = tmp_path / f"{mode}.n4a"
     result.export(archive)
     predicted = nirs4all.predict(archive, x[36:])
-    assert set(np.ravel(predicted.y_pred)) <= classes
+    np.testing.assert_array_equal(np.ravel(predicted.y_pred), LogisticRegression().fit(x[:36], labels[:36]).predict(x[36:]))
     np.testing.assert_array_equal(y, original)
 
 
@@ -112,6 +115,7 @@ def test_two_tasks_need_two_pipelines(data):
 def test_fixed_bin_cv_without_refit_matches_original_studio_trigger(data):
     result = nirs4all.run([{"y_processing": roles.RangeDiscretizer(edges=[0.])}, KFold(3), LogisticRegression()], data[2],
                          refit=False, save_artifacts=False, save_charts=False, verbose=0)
+    assert result.final is None and not result.filter(fold_id="final")
     assert result.best["task_type"] == "classification"
     assert result.best["metric"] == "balanced_accuracy"
     assert np.isfinite(result.cv_best_score)

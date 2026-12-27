@@ -13,6 +13,7 @@ from sklearn.cross_decomposition import PLSRegression
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from nirs4all.workspace import open_workspace
 
 SCENARIO_ID = "e2e-multimodal-python-r-wasm-roundtrip"
 PIPELINE_NAME = "multimodal_portable_roundtrip"
@@ -404,6 +405,7 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
         np.testing.assert_allclose(result.cv_best_score, rmse, rtol=0, atol=PREDICTION_TOLERANCE)
         assert winner == oracle["selected"]["n_components"]
         exported = result.export(export_path)
+        run_id = result.run_id
         run_summary = {
             "status": "passed",
             "workspace_path": str(workspace_dir),
@@ -414,7 +416,17 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
             "export": {"status": "created", "path": exported.name, "sha256": _file_hash(exported)},
         }
 
+    with open_workspace(workspace_dir) as workspace:
+        stored, = workspace.predictions(run_id).filter_predictions(partition="train", fold_id="final")
     replay_model = PLSRegression(n_components=winner).fit(features, targets)
+    positions, ids = np.asarray(stored["sample_indices"]), list(stored["sample_ids"])
+    assert positions.tolist() == list(range(len(features)))
+    np.testing.assert_array_equal(np.ravel(stored["y_true"]), targets[positions])
+    refit_expected = replay_model.predict(features[positions]).ravel()
+    np.testing.assert_allclose(np.ravel(stored["y_pred"]), refit_expected, rtol=0, atol=PREDICTION_TOLERANCE)
+    restored = nirs4all.predict(exported, {"X": features[positions][::-1], "sample_ids": ids[::-1]})
+    assert restored.sample_ids == ids[::-1]
+    np.testing.assert_allclose(np.ravel(restored.y_pred), refit_expected[::-1], rtol=0, atol=PREDICTION_TOLERANCE)
 
     evidence = {
         "scenario_id": SCENARIO_ID,

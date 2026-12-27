@@ -13,6 +13,7 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.workspace import open_workspace
 
 
 def _dataset(sources=1):
@@ -232,9 +233,9 @@ def test_supervised_source_branch_routing_fits_only_fold_training_rows(tmp_path,
     ), "the witness must distinguish leakage through a globally fitted selector"
 
     with nirs4all.run(
-        pipeline, dataset, workspace_path=tmp_path, refit=False,
-        save_artifacts=False, verbose=0, save_charts=False,
+        pipeline, dataset, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False,
     ) as result:
+        run_id = result.run_id
         attached = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions() if (row["fold_id"], row["partition"]) in expected}
         assert attached.keys() == expected.keys()
         for key, (ids, values) in expected.items():
@@ -242,6 +243,11 @@ def test_supervised_source_branch_routing_fits_only_fold_training_rows(tmp_path,
             np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], values, rtol=1e-5, atol=1e-6)
             np.testing.assert_array_equal(np.sort(row["sample_indices"]), ids)
 
+    with open_workspace(tmp_path) as workspace:
+        kept = {(row["fold_id"], row["partition"]): row for row in workspace.predictions(run_id).filter_predictions()}
+    for key, row in attached.items():
+        assert kept[key]["sample_ids"] == row["sample_ids"]
+        np.testing.assert_array_equal(kept[key]["y_pred"], row["y_pred"])
     for actual, original in zip(dataset.x({}, concat_source=False), before.x({}, concat_source=False), strict=True):
         np.testing.assert_array_equal(actual, original)
     np.testing.assert_array_equal(dataset.y({}), before.y({}))

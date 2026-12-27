@@ -53,6 +53,13 @@ def test_resampled_stacking_refit_coverage_is_separate_and_exportable(tmp_path, 
     meta = result.top(1)[0]["model_name"]
     outer = result.predictions.filter_predictions(model_name=meta, partition="val")
     assert {row["fold_id"] for row in outer if ".inner." not in row["fold_id"]} == {"fold0", "fold1", "fold2", "avg", "w_avg"}
+    # The final stack learns from one held-out prediction for each training row and base model. These folds give no score.
+    inner = [row for row in result.predictions.filter_predictions() if row["fold_id"].startswith("stacking.refit.inner.")]
+    assert len({row["branch_name"] for row in inner} - {None}) == 2
+    for branch in {row["branch_name"] for row in inner}:
+        parts = [row["sample_indices"] for row in inner if row["branch_name"] == branch]
+        assert len(parts) == 2 and sorted(np.concatenate(parts)) == list(range(36))
+    assert all(row["val_score"] is None for row in inner)
     occurrences = {}
     for fold, (training, validation) in enumerate(ShuffleSplit(n_splits=3, test_size=.25, random_state=42).split(X)):
         expected = _independent_nested_prediction(X, y, training, validation)
@@ -61,6 +68,8 @@ def test_resampled_stacking_refit_coverage_is_separate_and_exportable(tmp_path, 
         np.testing.assert_allclose(actual["y_pred"], [by_id[index] for index in actual["sample_indices"]], rtol=1e-6, atol=1e-6)
         for index, value in by_id.items():
             occurrences.setdefault(index, []).append(value)
+    average, = [row for row in outer if row["fold_id"] == "avg" and not row["branch_name"]]
+    assert sorted(average["sample_indices"]) == sorted(occurrences) and len(occurrences) < 36
     expected_rmse = np.sqrt(np.mean([(np.mean(values) - y[index]) ** 2 for index, values in occurrences.items()]))
     assert result.cv_best_score == pytest.approx(expected_rmse, rel=1e-6, abs=1e-6)
     expected_final = _independent_nested_prediction(X, y, list(range(36)), list(range(36)))

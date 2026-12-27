@@ -51,18 +51,19 @@ def test_sparse_training_and_replay_share_the_same_dense_boundary(tmp_path):
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
-
     X = np.random.default_rng(46).integers(1, 5, size=(32, 4)).astype(np.float32)
     y = X[:, 0] - X[:, 1] + np.linspace(0, .1, len(X), dtype=np.float32)
     with nirs4all.run([OneHotEncoder(), StandardScaler(), Ridge()], (X, y),
                       workspace_path=tmp_path, verbose=0, save_charts=False) as result:
         row, = result.predictions.filter_predictions(partition="train", fold_id="final")
-        chain_id = row["run_id"]
+        run_id = result.run_id
+        assert row["n_features"] == OneHotEncoder().fit(X).get_feature_names_out().size
+        archive = result.export(tmp_path / "sparse.n4a")
         np.testing.assert_array_equal(row["sample_indices"], np.arange(len(X)))
         np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y)
     expected = make_pipeline(OneHotEncoder(sparse_output=False), StandardScaler(), Ridge()).fit(X, y).predict(X)
     order = np.random.default_rng(60).permutation(len(X))
     data = {"X": X[order], "sample_ids": [str(i) for i in order]}
-    actual = predict_stored(tmp_path, chain_id, data)
-    np.testing.assert_array_equal(actual.sample_ids, data["sample_ids"])
-    np.testing.assert_allclose(np.asarray(actual.y_pred).ravel(), expected[order], rtol=0, atol=1e-5)
+    for actual in (predict_stored(tmp_path, run_id, data), nirs4all.predict(archive, data)):
+        np.testing.assert_array_equal(actual.sample_ids, data["sample_ids"])
+        np.testing.assert_allclose(np.asarray(actual.y_pred).ravel(), expected[order], rtol=0, atol=1e-5)
