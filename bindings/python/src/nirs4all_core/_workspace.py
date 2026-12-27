@@ -270,6 +270,7 @@ class WorkspaceSession:
     ) -> dict[str, Any]:
         """Return points, target and sample order, provenance and any intervals.
 
+        Without `sample_ids`, the names of the rows of `X` are `predict:1`, `predict:2`...
         `metadata` gives the text columns that a branch by metadata reads. `dataset`, in place
         of the others, has the rows with their sources, names and metadata. A model that reads
         several sources or repetitions needs it.
@@ -282,7 +283,9 @@ class WorkspaceSession:
         if dataset is not None:
             rows = {"dataset": _record(dataset)}
         else:
-            rows = {"x": X.tolist() if hasattr(X, "tolist") else X, "sample_ids": list(sample_ids)}
+            rows = {"x": X.tolist() if hasattr(X, "tolist") else X}
+            if sample_ids is not None:
+                rows["sample_ids"] = list(sample_ids)
             if metadata is not None:
                 rows["metadata"] = {name: list(metadata[name]) for name in metadata}
         answer = self._workspace._read(

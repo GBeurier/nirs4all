@@ -816,7 +816,12 @@ fn a_saved_run_predicts_from_the_workspace() {
     let error = call(ask.clone()).unwrap_err();
     assert!(error.contains("needs a `toy` host"), "{error}");
     let host = toy("toy");
-    let answer = with_toys(&[&host], || call(ask)).unwrap();
+    let answer = with_toys(&[&host], || call(ask.clone())).unwrap();
+    let mut without_names = ask;
+    without_names["sample_ids"].take();
+    let unnamed = with_toys(&[&host], || call(without_names)).unwrap();
+    assert_eq!(unnamed["y_pred"], answer["y_pred"]);
+    assert_eq!(unnamed["sample_ids"][1], "predict:2");
     let expected = in_the_run(&record);
     for (id, row) in answer["sample_ids"]
         .as_array()

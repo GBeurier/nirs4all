@@ -28,6 +28,7 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
     };
     let best = top(json!({})).unwrap();
     assert_eq!(best.len(), 2);
+    assert!(best[0]["refit_context"].is_null());
     assert_eq!(&best[0]["variant_id"], selected);
     assert!(best[0]["rank_score"].as_f64() < best[1]["rank_score"].as_f64());
     assert!(best
@@ -48,6 +49,19 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
         folds.collect::<BTreeSet<_>>(),
         BTreeSet::from(["f0", "f1", "f2"])
     );
+    // The rows of a partition are those that give its scores.
+    for scope in ["cv", "folds"] {
+        for partition in ["train", "test"] {
+            let request = json!({"scope": scope, "partition": partition, "arrays": true});
+            let rows = top(request).unwrap();
+            assert_eq!(rows.len(), if scope == "cv" { 2 } else { 6 });
+            for row in rows {
+                assert_eq!(row["partition"], partition);
+                let score = row["rank_score"].as_f64().unwrap();
+                assert!((score - rmse(&row)).abs() < 1e-12, "{score}");
+            }
+        }
+    }
     let refit = top(json!({"scope": "refit", "partition": "test"})).unwrap();
     assert_eq!((refit.len(), &refit[0]["partition"]), (1, &json!("test")));
     assert_eq!(refit[0]["rank_score"], refit[0]["test_score"]);
@@ -112,7 +126,7 @@ fn average_row(model: &str, score: Option<f64>) -> Value {
 }
 
 #[test]
-fn a_model_without_a_score_comes_last_and_equal_scores_keep_their_order() {
+fn a_model_without_a_score_has_no_rank_and_equal_scores_keep_their_order() {
     let models = [
         ("a", None),
         ("b", Some(0.5)),
@@ -125,7 +139,7 @@ fn a_model_without_a_score_comes_last_and_equal_scores_keep_their_order() {
     });
     let best = ask(&results, json!({"name": "top"})).unwrap();
     let order = best.iter().map(|row| row["model_name"].as_str().unwrap());
-    assert_eq!(order.collect::<Vec<_>>(), ["c", "b", "d", "a"]);
+    assert_eq!(order.collect::<Vec<_>>(), ["c", "b", "d"]);
     let rows = ask(
         &results,
         json!({"name": "query", "filters": {"model_name": "b"}}),

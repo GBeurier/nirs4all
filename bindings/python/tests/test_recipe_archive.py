@@ -357,7 +357,9 @@ def test_a_workspace_predicts_with_the_model_of_a_run(tmp_path):
     native_workspace(root, "import_experiment", artifact=saved["path"])
     names = [f"new{i}" for i in range(12)]
     with open_workspace(root) as workspace:
-        answer = workspace.session("run:kept", host=SklearnHost()).predict(X, sample_ids=names)
+        session = workspace.session("run:kept", host=SklearnHost())
+        answer = session.predict(X, sample_ids=names)
+        assert session.predict(X)["y_pred"] == answer["y_pred"]
         with pytest.raises((RuntimeError, ValueError), match="needs a `python` host"):
             workspace.session("run:kept").predict(X, sample_ids=names)
     assert answer["sample_ids"] == names

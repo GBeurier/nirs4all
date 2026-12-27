@@ -233,7 +233,7 @@ class SklearnHost:
         return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted)}
 
     def _find(self, name: str) -> Any:
-        """The object or the class of a reference, or None."""
+        """The object or the class of a reference, or None. A module that exists and does not load raises its own error."""
         name = _bare(name)
         if name in self._objects:
             return self._objects[name]
@@ -242,7 +242,10 @@ class SklearnHost:
             return None
         try:
             found = getattr(import_module(module), attribute, None)
-        except (ImportError, TypeError, ValueError):
+        except (ModuleNotFoundError, TypeError, ValueError) as error:
+            absent = getattr(error, "name", None)
+            if absent and not f"{module}.".startswith(f"{absent}."):  # A package that this module imports.
+                raise
             return None
         return found if isinstance(found, type) else None
 
