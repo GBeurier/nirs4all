@@ -12,8 +12,7 @@
 //! JS/WASM bindings: `schema`, `recipe`, `n_features`, `feature_names` (when
 //! the fit had names) and, per stateful step, `method_id`, `n4me_base64`,
 //! `sha256`, `contains_training_rows` and `class_names` (classifier trained on
-//! label names). Envelopes written before `feature_names` and
-//! `contains_training_rows` still load.
+//! label names).
 //!
 //! Every envelope field this module reads is checked before it reaches the
 //! native pipeline: `n_features` is a positive JSON integer equal to the
@@ -340,40 +339,6 @@ fn role_pipeline(ctx: &Context, recipe: &Value) -> Result<RolePipeline, String> 
     RolePipeline::new(ctx, &steps).map_err(native)
 }
 
-/// The recipe step `token` with the values of its state that the step alone would not give: Methods
-/// changed defaults since. The ABI of a state says nothing: a later release can write it again.
-/// A state that Methods refuses changes nothing: a retrain is its remedy.
-pub(crate) fn name_former_defaults(mut token: Value, state: &[u8]) -> Result<Value, String> {
-    let ctx = &Context::new().map_err(native)?;
-    let (id, present) = recipe_step(ctx, &token)?;
-    let Ok(state) = roles::Estimator::from_n4me(ctx, state) else {
-        return Ok(token);
-    };
-    let held = state.params(ctx).map_err(native)?;
-    for param in roles::method_info(&id).map_err(native)?.params {
-        let read = |params: &Params| -> Result<Value, String> {
-            let ints = || params.int_values(&param.name).map_err(native);
-            let doubles = || params.double_values(&param.name).map_err(native);
-            Ok(match param.param_type {
-                ParamType::Int => json!(ints()?.first()),
-                ParamType::Bool => json!(ints()?.first().map(|&value| value != 0)),
-                ParamType::Enum => json!(ints()?.first().map(|&i| &param.choices[i as usize])),
-                ParamType::IntArray => json!(ints()?),
-                ParamType::Double => json!(doubles()?.first()),
-                ParamType::DoubleArray => json!(doubles()?),
-            })
-        };
-        let value = read(&held)?;
-        if value != read(&present)? {
-            if token.is_string() {
-                token = json!({"class": token});
-            }
-            token["params"][&param.name] = value;
-        }
-    }
-    Ok(token)
-}
-
 fn matrix(data: &[f64], rows: usize, cols: usize) -> Result<MatrixRef<'_>, String> {
     MatrixRef::row_major(data, rows, cols).map_err(native)
 }
@@ -569,11 +534,8 @@ impl N4mRolePipeline {
         let payloads: Vec<&[u8]> = payloads.iter().map(Vec::as_slice).collect();
         pipeline.import_states(&ctx, &payloads).map_err(native)?;
         let steps = pipeline.steps().map_err(native)?;
-        let mut recipe = recipe.clone();
-        let tokens = recipe["pipeline"].as_array_mut().into_iter().flatten();
-        let stateful = steps.iter().zip(tokens);
-        let stateful = stateful.filter(|(step, _)| step.state_index.is_some());
-        for ((step, token), (state, payload)) in stateful.zip(states.iter().zip(payloads)) {
+        let stateful = steps.iter().filter(|step| step.state_index.is_some());
+        for (step, state) in stateful.zip(states) {
             let method_id = state.get("method_id").and_then(Value::as_str);
             if method_id != Some(step.method_id.as_str()) {
                 return Err(format!(
@@ -581,18 +543,14 @@ impl N4mRolePipeline {
                     method_id.unwrap_or_default()
                 ));
             }
-            if state
-                .get("contains_training_rows")
-                .is_some_and(|flag| flag.as_bool() != Some(step.contains_training_rows))
-            {
+            if state["contains_training_rows"].as_bool() != Some(step.contains_training_rows) {
                 return Err(format!(
                     "contains_training_rows of {} contradicts its N4ME state",
                     step.method_id
                 ));
             }
-            *token = name_former_defaults(token.take(), payload)?;
         }
-        let fitted = Self::fitted(&recipe, pipeline, class_names)?;
+        let fitted = Self::fitted(recipe, pipeline, class_names)?;
         if fitted.n_features as u64 != n_features {
             return Err(format!(
                 "n_features is {n_features} but the states take {} columns",
@@ -879,7 +837,7 @@ mod tests {
             .zip(states.as_array().unwrap())
             .map(|(method_id, state)| {
                 let mut entry = match state {
-                    Value::String(bytes) => json!({"method_id": method_id, "n4me_base64": bytes}),
+                    Value::String(bytes) => json!({"method_id": method_id, "n4me_base64": bytes, "contains_training_rows": false}),
                     other => other.clone(),
                 };
                 let payload = STANDARD
@@ -911,7 +869,6 @@ mod tests {
             let state = state.as_object_mut().unwrap();
             state.remove("n4me_base64");
             state.remove("sha256");
-            state.remove("contains_training_rows");
         }
         document
     }
@@ -926,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn envelopes_written_before_the_additive_fields_replay_and_refit() {
+    fn python_trained_envelopes_replay_and_refit() {
         if !configured() {
             return;
         }
@@ -995,149 +952,6 @@ mod tests {
         fixture(include_str!(
             "../tests/parity/expected/n4m_roles_methods110.json"
         ))
-    }
-
-    #[test]
-    fn r_trained_v8_envelope_replays_and_refits_in_rust() {
-        if !configured() {
-            return;
-        }
-        let text = include_str!("../tests/parity/fixtures/n4m_roles_v8_r_trained.json");
-        let mut envelope = fixture(text);
-        let candidate = methods110_predictions();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(text.as_bytes())),
-            candidate["r_refit"]["fixture_sha256"].as_str().unwrap()
-        );
-        let old_recipe_refusal = N4mRolePipeline::from_json(text).err().unwrap();
-        assert!(
-            old_recipe_refusal.contains("scale_x"),
-            "{old_recipe_refusal}"
-        );
-        for (name, value) in candidate["r_refit"]["params"].as_object().unwrap() {
-            envelope["recipe"]["pipeline"][2]["params"][name] = value.clone();
-        }
-        let oracle = fixture(include_str!(
-            "../tests/parity/expected/n4m_roles_v8_r_trained_oracle.json"
-        ));
-        let (x, n, p) = rows(&oracle["x_train"]);
-        let (x_test, m, _) = rows(&oracle["x_test"]);
-        let expected = numbers(&oracle["predict"]);
-        let replayed = N4mRolePipeline::from_json(&envelope.to_string()).unwrap();
-        let diff = max_diff(
-            &values(replayed.predict(&x_test, m, None).unwrap()),
-            &expected,
-        );
-        eprintln!("R regression replay max diff {diff:e}");
-        assert!(diff <= 1e-12);
-        let y = RoleTarget::Values {
-            data: numbers(&oracle["y_train"]),
-            cols: 1,
-        };
-        let refit = N4mRolePipeline::fit_recipe(replayed.recipe(), &x, n, p, None, &y).unwrap();
-        let expected = numbers(&candidate["r_refit"]["predict"]);
-        let diff = max_diff(&values(refit.predict(&x_test, m, None).unwrap()), &expected);
-        eprintln!("rust-fitted regression vs Methods 1.10 max diff {diff:e}");
-        assert!(diff <= 1e-9);
-    }
-
-    #[test]
-    fn an_envelope_of_1_10_names_its_values_and_refits_as_1_10() {
-        if !configured() {
-            return;
-        }
-        let published = fixture(include_str!(
-            "../tests/parity/fixtures/portable_roles_v8_published_1_10.json"
-        ));
-        let expected = fixture(include_str!(
-            "../tests/parity/expected/portable_roles_v8_published_1_10_refit.json"
-        ));
-        let (x, n, p) = rows(&expected["x_train"]);
-        let (x_test, m, _) = rows(&published["x_test"]);
-        let targets = |name: &str| match name {
-            "sparse_pls_da" => RoleTarget::Labels(names(&expected["labels_train"])),
-            _ => RoleTarget::Values {
-                data: numbers(&expected["y_train"]),
-                cols: 1,
-            },
-        };
-        let refit = |name: &str, recipe: &Value| {
-            let y = targets(name);
-            N4mRolePipeline::fit_recipe(recipe, &x, n, p, None, &y).unwrap()
-        };
-        let output = |name: &str, model: &N4mRolePipeline| match name {
-            "sparse_pls_da" => {
-                let x_test = matrix(&x_test, m, p).unwrap();
-                let ctx = Context::new().unwrap();
-                let decision = model.pipeline().decision_function(&ctx, x_test, None);
-                decision.unwrap().data
-            }
-            _ => values(model.predict(&x_test, m, None).unwrap()),
-        };
-        for (name, former) in [
-            (
-                "robust_pls",
-                json!({"huber_k": 1.345, "max_irls_iter": 5, "preset": "chemometrics_1_4_4"}),
-            ),
-            ("sparse_pls_da", json!({"classifier": "indicator"})),
-            (
-                "random_subspace_pls",
-                json!({"n_estimators": 3, "features_per_subspace": 10}),
-            ),
-            ("aom_pls", json!({"max_components": 3, "cv": 3})),
-            (
-                "lw_pls",
-                json!({"n_neighbors": 12, "lambda_in_similarity": 0.0}),
-            ),
-            ("rep", json!({"vip_threshold": 1.0})),
-            ("bipls", json!({"n_intervals": 4, "n_components": 2})),
-        ] {
-            let case = &published["cases"][name];
-            let mut envelope = case["envelope"].clone();
-            let loaded = N4mRolePipeline::from_json(&envelope.to_string()).unwrap();
-            if name == "sparse_pls_da" {
-                let actual = loaded.predict(&x_test, m, None).unwrap();
-                assert_eq!(actual, labels(&case["predictions"]));
-            } else {
-                let diff = max_diff(&output(name, &loaded), &numbers(&case["predictions"]));
-                assert!(diff <= 1e-10, "{name}: {diff:e}");
-            }
-            let named = &loaded.recipe()["pipeline"][0]["params"];
-            for (key, value) in former.as_object().unwrap() {
-                assert_eq!(&named[key], value, "{name}.{key}");
-            }
-
-            let fit = refit(name, loaded.recipe());
-            let refitted = numbers(&expected["predictions"][name]);
-            let diff = max_diff(&output(name, &fit), &refitted);
-            let text = refit(name, &envelope["recipe"]);
-            let new_defaults = max_diff(&output(name, &text), &refitted);
-            eprintln!("{name}: refit vs 1.10 {diff:e}, with the defaults of 1.11 {new_defaults:e}");
-            assert!(diff <= 1e-9, "{name}: {diff:e}");
-            assert!(new_defaults > 1e-3, "{name}: {new_defaults:e}");
-
-            // Envelopes of this release keep their text, with or without the names.
-            for model in [loaded, fit, text] {
-                let again = N4mRolePipeline::from_json(&model.to_json(true).unwrap()).unwrap();
-                assert_eq!(again.recipe(), model.recipe(), "{name}");
-            }
-            // A value that the recipe names is never replaced, also when the state differs.
-            if name == "robust_pls" {
-                envelope["recipe"]["pipeline"][0] = json!({"class": "n4m:models.regularized.robust_pls", "params": {"max_irls_iter": 30}});
-                let error = fails(N4mRolePipeline::from_json(&envelope.to_string()));
-                assert_refused(
-                    &error,
-                    "'max_irls_iter' is 5 in the state but 30 in the recipe",
-                );
-                envelope["recipe"]["pipeline"][0]["params"] = json!({"max_irls_iter": 5});
-                let kept = N4mRolePipeline::from_json(&envelope.to_string()).unwrap();
-                assert_eq!(
-                    kept.recipe()["pipeline"][0]["params"],
-                    json!({"max_irls_iter": 5, "huber_k": 1.345, "centring": "column_median",
-                        "preset": "chemometrics_1_4_4"})
-                );
-            }
-        }
     }
 
     #[test]

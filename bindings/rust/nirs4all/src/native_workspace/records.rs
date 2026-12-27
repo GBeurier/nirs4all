@@ -50,9 +50,6 @@ impl Staged {
     /// Validate dependencies against the same transaction that publishes the
     /// record. A companion may refer to a run just inserted by that transaction.
     pub(super) fn insert(self, tx: &rusqlite::Transaction<'_>, next: i64) -> Result<(i64, Value)> {
-        if !self.datasets.is_empty() && super::catalog_layout(tx)? == 1 {
-            return Err("dataset_requires_joint_publication_layout".into());
-        }
         for (id, dataset) in self.datasets {
             super::insert_entry(tx, next, &id, "dataset", dataset)?;
         }

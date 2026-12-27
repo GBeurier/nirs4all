@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- Model files and workspaces of earlier versions are refused. Train again or predict with the version that wrote the file.
+
 - **Two float64 targets with another value are two targets for `best`, `top`, `compare`, `score_summary` and `report`.** 99,999,992 beside
   99,999,995 gave a winner, because float32 has all values of the first target. A run now records the type of its target in
   `target_dtype`, and only a target that the user gave in float32 is compared as float32.
@@ -28,8 +30,7 @@
 - **Declared sample names `s0`, `s1` are compared as any other name.** Core took them for the numbers of rows without a
   name: a calibration on the training samples kept its intervals `active`, a retrain on corrected targets replaced the
   listed folds, and `score_data` accepted training samples. A model and a calibration now keep the names that nobody gave
-  (`numbered_rows`). A model of release 1.10 does not: a name in both is the same sample, otherwise the overlap is
-  `not checked`.
+  (`numbered_rows`).
 - **Python: the steps of a scikit-learn `Pipeline` receive the names of the samples, the groups and the metadata of their
   rows**, as a model alone does: a model with these arguments was fitted and asked without them inside a `Pipeline`. A
   `GridSearchCV` with `cv=GroupKFold(3)` works as a step too.
@@ -548,7 +549,7 @@
   as lists of numbers. Rust and Python keep the bytes beside the JSON (`run_states::beside`, the
   parameter `states` of the native functions of Python), and a `.n4a` file has them only as binary
   members. Runs, exports, saves and predictions with a large model take a fraction of the time, of
-  the memory and of the disk. Files of 1.10 still predict and retrain. See "The fitted states of a
+  the memory and of the disk. See "The fitted states of a
   record" in `docs/native_pipeline_contract.md`.
 - A stack can read new rows with the models of the folds: `"test_aggregation"` in its merge is
   `mean`, `weighted_mean` or `best_fold`. The `.n4a` file holds these models, predicts with them,
@@ -1128,26 +1129,11 @@
   its error stream, by Octave as a warning, by JavaScript with `console.warn`.
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
-- A role envelope (`nirs4all.n4m.trained_pipeline.v8`), a `.n4a` archive or a native
-  pipeline or multimodal model saved up to release 1.10 is trained again with the values it
-  was trained with, in every language. Its recipe then names the former defaults that
-  the saved states hold. Two former defaults are in no state, so write them in the recipe:
-  the `threshold` of `filters.y_outlier` (`YOutlierFilter`), 1.5 in 1.10, and a parameter
-  that the chosen candidate sets and another candidate leaves out (`huber_k` of
-  `robust_pls`: 1.345 in 1.10).
 - The final Ridge node of a training plan (`controller:methods.ridge`) reads `scale_x`.
   Without it, the node scales the predictions of the base models, as before. The Python
   SDK writes `false` for a final scikit-learn `Ridge` with `engine="native"`, which does
   not scale: its changelog says what to recheck. The `stack` of `NativePipeline` keeps
   its numbers in every language.
-- A saved pipeline or `.n4a` archive predicts when its recipe names a parameter
-  that Methods 1.11 removed: `scale_x` and `scale_y` of `aom_pls`, and `center_x`,
-  `center_y`, `scale_x` and `scale_y` of `pop_pls` and `operator_pls_stack`. They
-  had no effect. A new fit, a retrain and a role envelope with such a name are
-  refused.
-- A search saved with 0.10.0 loads and predicts as before, but `resume_tuning` refuses
-  it, because Methods 1.11 has another search engine. Finish a search before the update,
-  or run it again.
 - An experiment whose `predictions.parquet` is compressed is refused, on import
   and on reading. The browser module could not read it.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID

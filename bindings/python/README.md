@@ -191,8 +191,7 @@ stored (`feature_names` in the envelope) and a DataFrame with renamed or
 reordered columns is refused; arrays are positional. The native import refuses
 states that contradict the recipe. A state that embeds training rows (kernel
 PLS, LW-PLS, ...) is written only with `to_json(..., allow_training_rows=True)`
-and flagged `contains_training_rows`. Envelopes written before these two fields
-still load. The import also refuses an `n_features` that is not a positive JSON
+and flagged `contains_training_rows`. The import also refuses an `n_features` that is not a positive JSON
 integer equal to the native width, a column name holding NUL, and a
 `class_names` table that is not a non-empty list of unique strings or finite
 numbers labelling every fitted class id (index = id); missing or non-finite

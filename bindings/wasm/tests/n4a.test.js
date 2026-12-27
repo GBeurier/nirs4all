@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { inspectN4aBytes, openN4aContainer, predictN4aNative, produceN4aNative, retrainN4aNative } from '../src/n4a.js';
+import { inspectN4aBytes, predictN4aNative, produceN4aNative, retrainN4aNative } from '../src/n4a.js';
 import { requireMethodsArtifact } from './methods-artifact.js';
 
 // Boundary checks run before any WASM module is loaded. Exchange behaviour is
@@ -75,32 +75,4 @@ test('train and retrain plans type whole doubles by their Methods declarations',
   const { warnings } = await produceN4aNative(new TextEncoder().encode(JSON.stringify(partial)), { ...options, sourceId: 'spectra', recipe: text('4') });
   assert.deepEqual(warnings, ['not predicted during training: 1 rows of the `predict` partition',
     'not predicted during training: 2 rows of the `test` partition']);
-});
-
-test('archives of 1.10 retrain as 1.10', async t => {
-  const artifact = requireMethodsArtifact(t);
-  if (!artifact) return;
-  const methods = await import(artifact.indexUrl.href), dagMl = await import('dag-ml-wasm');
-  dagMl.initSync({ module: fs.readFileSync(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm'))) });
-  await methods.loadModule();
-  // Written by the published release 1.10, with the numbers of its retrain.
-  const folder = new URL('../../rust/nirs4all/tests/parity/fixtures/n4a_published_1_10/', import.meta.url);
-  const expected = JSON.parse(fs.readFileSync(new URL('retrained.json', folder), 'utf8'));
-  const rows = expected.predict.dataset.sources[0].array.values;
-  const x = { data: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length };
-  const check = async (label, archive, numbers) => {
-    const container = await openN4aContainer(archive), { members } = container.view().readability.manifest;
-    const model = methods.NativeEstimator.fromN4me(container.member(members.find(({ path }) => path.includes('/states/')).path));
-    const { data } = model.decisionFunction ? model.decisionFunction(x) : model.predict(x);
-    const difference = Math.max(...numbers.map((value, i) => Math.abs(value - data[i])));
-    model.dispose();
-    t.diagnostic(`${label}: retrain vs 1.10 ${difference}`);
-    assert.ok(difference <= 1e-9, `${label}: ${difference}`);
-  };
-  const options = { dagMl, methods, runId: 'run:former', containerId: 'container:former' };
-  for (const [name, task] of [['robust_pls', 'regression'], ['sparse_pls_da', 'classification'], ['lw_pls', 'regression']]) {
-    const record = new TextEncoder().encode(JSON.stringify(expected.train[task]));
-    const made = await retrainN4aNative(fs.readFileSync(new URL(`${name}.n4a`, folder)), record, options);
-    await check(`${name}.n4a`, made.archiveBytes, expected.cases[name].retrained);
-  }
 });

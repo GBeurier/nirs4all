@@ -201,8 +201,7 @@ pub(crate) fn training_samples(package: &PortablePredictorPackage) -> BTreeSet<S
 /// The samples of `trained` that the `names` of other rows can be compared with, or `None` when
 /// nobody can know whether the model has seen these rows. `unnamed` are the names of the training
 /// that nobody gave, and `numbers` those of the rows: they are the same rows in the `same` dataset
-/// alone. Another name that is in both is one sample everywhere. A model of release 1.10 has no
-/// `unnamed`: a name in both is the same sample, and other names prove nothing.
+/// alone. Another name that is in both is one sample everywhere.
 pub(crate) fn known_samples<'a>(
     mut trained: BTreeSet<String>,
     unnamed: Option<BTreeSet<String>>,

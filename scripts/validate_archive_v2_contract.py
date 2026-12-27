@@ -605,11 +605,13 @@ def validate_package_schema_boundary(root: Path = ROOT) -> None:
         "PortablePredictorPackage V1 must require ExecutionBundle V1",
     )
     require(
-        package_v2_schema["properties"]["execution_bundle"]["$ref"].endswith(
-            "/execution_bundle.v2.schema.json"
-        ),
+        [
+            bundle["$ref"].rsplit("/", 1)[-1]
+            for bundle in package_v2_schema["properties"]["execution_bundle"]["oneOf"]
+        ]
+        == ["execution_bundle.v2.schema.json", "execution_bundle.v3.schema.json"],
         "schema_refusal",
-        "PortablePredictorPackage V2 must require ExecutionBundle V2",
+        "PortablePredictorPackage V2 must require ExecutionBundle V2 or V3",
     )
 
     package_v1 = load_json(
@@ -792,8 +794,7 @@ def validate_role_pipeline_payload(record: dict[str, Any], payload: bytes) -> No
         and artifact.get("kind") == "methods_role_pipeline"
         and artifact.get("backend") == "raw"
         and artifact.get("plugin") in {
-            "dagml.methods.wasm.regression", "dagml.methods.r.regression",
-            "dagml.methods.octave.regression", "dagml.methods.native.regression",
+            "dagml.methods.wasm.regression", "dagml.methods.native.regression",
             "dagml.methods.python.regression",
         }
         and artifact.get("plugin_version") == "1.0.0"
@@ -806,9 +807,6 @@ def validate_role_pipeline_payload(record: dict[str, Any], payload: bytes) -> No
     if artifact.get("plugin") == "dagml.methods.native.regression":
         require(artifact.get("controller_id") == record.get("controller_id") == "controller:methods.native.regression",
                 "native_model_refusal", "native PLS RAW plugin requires its native controller owner")
-    if artifact.get("plugin") == "dagml.methods.octave.regression":
-        require(artifact.get("controller_id") == record.get("controller_id") == "controller:methods.octave.regression",
-                "native_model_refusal", "Octave Methods RAW plugin requires its exact Octave controller owner")
     if artifact.get("plugin") == "dagml.methods.python.regression":
         require(artifact.get("controller_id") == record.get("controller_id") == "controller:methods.python.regression",
                 "native_model_refusal", "Python Methods RAW plugin requires its exact Python controller owner")

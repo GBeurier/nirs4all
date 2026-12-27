@@ -548,27 +548,6 @@ def test_unknown_run_profile_never_exports_an_incomplete_backup(tmp_path):
     assert not (tmp_path / "saved").exists()
 
 
-def test_single_entry_catalog_keeps_its_layout_and_refuses_companions(tmp_path):
-    root = tmp_path / "single"
-    native_workspace(root, "create", project_id="single")
-    # Private catalog layout shipped by Core 0.10.0. No automatic rewrites.
-    with sqlite3.connect(root / "catalog.sqlite") as db:
-        db.executescript("""DROP TABLE entries;
-            PRAGMA user_version=1;
-            CREATE TABLE entries(
-            revision INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
-            metadata TEXT NOT NULL
-         );""")
-    db.close()
-    record = {"profile": "trial.v1", "record_id": "trial", "fingerprint": "a", "payload_json": "{}"}
-    assert native_workspace(root, "append_record", **record)["revision"] == 1
-    before = (root / "catalog.sqlite").read_bytes()
-    with pytest.raises(RuntimeError, match="companion_requires_joint_publication_layout"):
-        native_workspace(root, "import_experiment", artifact=str(tmp_path / "absent"), companion=record)
-    native_workspace(root, "pack", read_only=True, destination=str(tmp_path / "saved.n4w"))
-    assert (root / "catalog.sqlite").read_bytes() == before
-
-
 def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
     from nirs4all_core._results import save_experiment
     from nirs4all_core._workflow import run

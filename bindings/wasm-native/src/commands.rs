@@ -96,9 +96,10 @@ fn execute(
     let library = Path::new("wasm");
     let open = |bytes: Vec<u8>| open_owned_n4a_bytes(bytes.into_boxed_slice(), budget);
     if command == "model-file" {
-        let file = open(archive.ok_or("model-file reads the bytes of a file")?).ok();
-        let kind = file.and_then(|file| ModelFile::of(file.manifest()));
-        return Ok((json!({"kind": kind.map(ModelFile::name)}).to_string(), None));
+        let file = open(archive.ok_or("model-file reads the bytes of a file")?)
+            .map_err(|error| text(error.for_file("This file")))?;
+        let kind = ModelFile::kind(file.manifest(), "This file").map_err(text)?;
+        return Ok((json!({"kind": kind}).to_string(), None));
     }
     if command == "chart" {
         let format = if source.is_empty() {

@@ -83,14 +83,14 @@ class FittedModel:
         return retrain_model(self, data, random_state=random_state)
 
 
-def load_model(path: str | Path, *, methods_library_path: str | Path | None = None, host: Any = None) -> NativePipeline | FittedModel | None:
-    """Read the ``.n4a`` file of a run or of one fit. None: another part of the ecosystem wrote it."""
+def load_model(path: str | Path, *, methods_library_path: str | Path | None = None, host: Any = None) -> NativePipeline | FittedModel:
+    """Read the ``.n4a`` file of a run or of one fit."""
     from ._native import model_file
 
     kind = model_file(str(path))
     if kind == "run":
         return NativePipeline.load(path, methods_library_path=methods_library_path, host=host)
-    return FittedModel(Path(path).read_bytes(), methods_library_path, host) if kind == "fit" else None
+    return FittedModel(Path(path).read_bytes(), methods_library_path, host)
 
 
 def retrain_model(

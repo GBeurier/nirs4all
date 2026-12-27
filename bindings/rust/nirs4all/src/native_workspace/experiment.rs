@@ -238,12 +238,6 @@ pub(super) fn import(
     host: Option<Option<Vec<super::installation::Inventory>>>,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
-    if companion.is_some() && super::catalog_layout(db)? == 1 {
-        return Err("companion_requires_joint_publication_layout".into());
-    }
-    if unscored.is_some() && super::catalog_layout(db)? == 1 {
-        return Err("unscored_prediction_requires_joint_publication_layout".into());
-    }
     regular_file(&source.join(INDEX))?;
     let index = fs::read(source.join(INDEX))?;
     let declared: Value = serde_json::from_slice(&index)?;

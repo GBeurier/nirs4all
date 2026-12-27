@@ -242,17 +242,14 @@ class NativePipeline:
 
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
         config = self.config
-        # Release 1.10 wrote this schema, and its recipes can leave out a former default.
-        former = self._record.get("schema") == "nirs4all.native-pipeline.v1"
-        # A base model of a stack answers again from the complete recipe.
-        former = former or bool((self._record.get("package") or {}).get("run_output_bindings"))
-        # The folds that a recipe lists name the rows of this run.
-        former = former or "dsl" in (config.get("pipeline") or {})
+        # Keep the complete recipe of a base model and the rows of listed folds.
+        inner = (self._record.get("package") or {}).get("run_output_bindings")
+        dsl = "dsl" in (config.get("pipeline") or {})
         return run_pipeline(
             data,
             config.get("pipeline"),
             stack=config.get("stack"),
-            _retrain_of=self._record if former else None,
+            _retrain_of=self._record if inner or dsl else None,
             **(
                 {
                     "source_id": config["source_id"],

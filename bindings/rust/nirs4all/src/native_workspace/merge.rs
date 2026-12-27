@@ -93,9 +93,6 @@ pub(super) fn merge(
     source: &Path,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
-    if catalog_layout(db)? == 1 {
-        return Err("merge_requires_joint_publication_layout".into());
-    }
     if source.canonicalize()? == root.canonicalize()? {
         return Err("the two folders are the same workspace".into());
     }

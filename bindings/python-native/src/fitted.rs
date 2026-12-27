@@ -12,17 +12,13 @@ fn refused(detail: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(detail.to_string())
 }
 
-/// What the file at `path` holds: `run`, `fit`, or `None` when another part made it. A file
-/// that is no container of this version has a reader of its own, which says what is wrong.
+/// What the model file at `path` holds: `run` or `fit`.
 #[pyfunction]
-fn model_file(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Option<&'static str>> {
-    let budget = memory_budget(None);
-    let file = py.detach(|| nirs4all::n4a_file::open_n4a_file(&path, budget));
-    match file {
-        Ok(file) => Ok(ModelFile::of(file.manifest()).map(ModelFile::name)),
-        Err(error @ N4aError::Memory(_)) => Err(core_error(error)),
-        Err(_) => Ok(None),
-    }
+fn model_file(py: Python<'_>, path: std::path::PathBuf) -> PyResult<&'static str> {
+    let file = py
+        .detach(|| core_open_n4a_file(&path, memory_budget(None)))
+        .map_err(core_error)?;
+    ModelFile::kind(file.manifest(), path.display()).map_err(core_error)
 }
 
 /// Train `model`, the record of a run as JSON or the bytes of an archive, on `record`. The
