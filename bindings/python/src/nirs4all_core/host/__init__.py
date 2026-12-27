@@ -108,11 +108,20 @@ def _answer(answers: IO[bytes], fields: str, block: bytes | None = None) -> None
     answers.flush()
 
 
-def _failure(error: Exception) -> tuple[str]:
-    """A `ValueError` and an `ArithmeticError` refuse the rows or the parameters, and `optuna.TrialPruned` ends a trial."""
+def refusal(error: BaseException) -> tuple[bool, bool]:
+    """Whether an operator refuses these rows or parameters, and whether it ends a trial with `optuna.TrialPruned`.
+
+    A comparison goes on without what is refused. Torch and n4m raise a `RuntimeError` for a network or a method that
+    these rows do not fit. Too little memory, a missing package or a mistake in the code stops the run.
+    """
     optuna = sys.modules.get("optuna")
     pruned = optuna is not None and isinstance(error, optuna.TrialPruned)
-    refused = pruned or isinstance(error, (ValueError, ArithmeticError))
+    machine = isinstance(error, (NotImplementedError, RecursionError, AttributeError)) or "out of memory" in str(error).lower()
+    return pruned or isinstance(error, (ValueError, ArithmeticError)) or (isinstance(error, RuntimeError) and not machine), pruned
+
+
+def _failure(error: Exception) -> tuple[str]:
+    refused, pruned = refusal(error)
     return (json.dumps({"error": {"message": f"{type(error).__name__}: {error}", "refused": refused, "pruned": pruned}}),)
 
 

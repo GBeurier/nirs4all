@@ -93,14 +93,10 @@ pub(crate) fn beside<'py>(
     Ok((answer?, states))
 }
 
-/// Whether an estimator raised `optuna.TrialPruned`.
-fn prunes(py: Python<'_>, error: &PyErr) -> PyResult<bool> {
-    let modules = py.import("sys")?.getattr("modules")?;
-    let optuna = modules.call_method1("get", ("optuna",))?;
-    if optuna.is_none() {
-        return Ok(false);
-    }
-    error.value(py).is_instance(&optuna.getattr("TrialPruned")?)
+/// Whether an operator refuses these rows or parameters, and whether it ends its trial.
+fn refusal(py: Python<'_>, error: &PyErr) -> PyResult<(bool, bool)> {
+    let host = py.import("nirs4all_core.host")?;
+    host.call_method1("refusal", (error.value(py),))?.extract()
 }
 
 impl Host for PythonHost {
@@ -117,12 +113,7 @@ impl Host for PythonHost {
         let fields = serde_json::to_string(call).map_err(|error| failed(error.to_string()))?;
         let answer = Python::attach(|py| {
             self.frame(py, call, &fields).map_err(|error| {
-                use pyo3::exceptions::PyArithmeticError;
-                // As a status of Methods: these rows or parameters, not the machine.
-                let pruned = prunes(py, &error).unwrap_or(false);
-                let refused = pruned
-                    || error.is_instance_of::<PyValueError>(py)
-                    || error.is_instance_of::<PyArithmeticError>(py);
+                let (refused, pruned) = refusal(py, &error).unwrap_or_default();
                 HostError {
                     message: error.to_string(),
                     refused,

@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip("sklearn")
 roles = pytest.importorskip("n4m.roles")
-from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, dataset, open_workspace, run_pipeline, write_recipe
+from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, dataset, open_workspace, run_pipeline, run_pipelines, write_recipe
 from scipy.sparse import csr_matrix
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.compose import TransformedTargetRegressor
@@ -22,6 +22,7 @@ from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier, StackingRegressor
 from sklearn.feature_selection import RFE, SelectFromModel, SelectKBest, f_regression
 from sklearn.linear_model import LogisticRegression, RANSACRegressor, Ridge
+from sklearn.manifold import MDS
 from sklearn.model_selection import (
     GridSearchCV,
     GroupKFold,
@@ -35,7 +36,7 @@ from sklearn.model_selection import (
 )
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import FeatureUnion, make_pipeline
-from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler, TargetEncoder
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, Normalizer, StandardScaler, TargetEncoder
 from sklearn.tree import DecisionTreeRegressor
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
@@ -521,6 +522,53 @@ def test_an_error_of_the_library_keeps_its_text():
     # A choice goes on without parameters that the data refuse, not without a broken model.
     result = run_pipeline(RECORD, [{"model": {"_or_": [PLSRegression(n_components=50), Ridge()]}}], host=SklearnHost())
     assert any("upper bound" in warning for warning in result.outcome["warnings"])
+
+
+class FailsAtTheSecondFit(Ridge):
+    """Keeps count in a list that its copies share."""
+
+    fits: list = []
+    error: Exception = RuntimeError()
+
+    def fit(self, X, y, sample_weight=None):
+        self.fits.append(len(X))
+        if len(self.fits) == 2:
+            raise self.error
+        return super().fit(X, y, sample_weight=sample_weight)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("the input tensor has the wrong shape"), ValueError("too few rows")])
+def test_the_models_that_ended_stay_when_another_one_fails(error, tmp_path, monkeypatch):
+    monkeypatch.setattr(FailsAtTheSecondFit, "fits", [])
+    monkeypatch.setattr(FailsAtTheSecondFit, "error", error)
+    (run,) = run_pipelines([{"dataset": RECORD}], [[Ridge(), FailsAtTheSecondFit()]], host=SklearnHost(), workspace=tmp_path / "workspace")
+    assert any(str(error) in warning for warning in run.outcome["warnings"])
+    expected = Ridge().fit(X, Y).predict(X)
+    np.testing.assert_allclose(predicted(run, X), expected, rtol=1e-9)
+    with open_workspace(tmp_path / "workspace") as workspace:
+        (row,) = workspace.predictions().filter_predictions(partition="val", fold_id="avg")
+        assert row["model_name"] == "Ridge"
+        path = workspace.export_model(row["run_id"], tmp_path / "model.n4a")
+    np.testing.assert_allclose(predicted(NativePipeline.load(path, host=SklearnHost()), X), expected, rtol=1e-9)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("CUDA out of memory"), KeyError("no such column"), RecursionError("too deep")])
+def test_an_error_that_is_not_about_the_rows_stops_the_run(error, monkeypatch):
+    monkeypatch.setattr(FailsAtTheSecondFit, "fits", [])
+    monkeypatch.setattr(FailsAtTheSecondFit, "error", error)
+    with pytest.raises(ValueError, match=str(error.args[0])):
+        run_pipelines([{"dataset": RECORD}], [[Ridge(), FailsAtTheSecondFit()]], host=SklearnHost())
+
+
+@pytest.mark.parametrize(("steps", "message"), [
+    ([MDS(n_components=2), Ridge()], "sklearn.manifold.*MDS"),
+    ([{"y_processing": Normalizer()}, Ridge()], "Normalizer.*it has no inverse"),
+])
+def test_a_step_that_cannot_answer_for_new_rows_is_refused_before_any_fit(steps, message, monkeypatch):
+    for operator, method in ((MDS, "fit_transform"), (MDS, "fit"), (Normalizer, "fit"), (Ridge, "fit")):
+        monkeypatch.setattr(operator, method, lambda *args, **options: pytest.fail("nothing must fit"))
+    with pytest.raises(ValueError, match=message):
+        run_pipeline(RECORD, steps, host=SklearnHost())
 
 
 def test_the_refusals_name_the_operator():
