@@ -193,6 +193,24 @@ def test_the_rows_of_a_dataset_keep_the_names_of_their_samples(prefix):
     assert _scores(result) == pytest.approx(expected)
 
 
+def test_the_rows_of_a_dataset_without_names_are_known_as_its_own():
+    """Nobody named the rows, so they have the numbers of their dataset, in the training and in a selection of it."""
+    data = {"X": X[:32], "y": Y[:32], "metadata": {"part": ["score"] * 6 + ["learn"] * 26, "leaf": [f"l{row}" for row in range(32)]}}
+    whole = read_dataset(data)
+    space = {"space": {"model.alpha": [.1, 30.]}, "sampler": "grid"}
+    for part, metric in (("score_data", {"metric": "rmse"}), ("calibration_data", {"metric": "conformal_mean_width", "coverage": .75})):
+        for train, given, names in ((whole, whole, {}), (data, data, {}), (data, whole, {"sample_id_column": "leaf"})):
+            chosen = {part: {"dataset": given, "selector": {"part": "score"}, **names}}
+            with pytest.raises(ValueError, match="the row `s0` is also in the dataset"):
+                nirs4all.run([{"model": Ridge()}], train, tuning={**space, **metric, **chosen}, **QUIET)
+    # The rows of another dataset are others, also under names that look like these numbers.
+    expected = {(alpha,): _rmse(Y[:6], Ridge(alpha).fit(X[8:32], Y[8:32]).predict(X[:6])) for alpha in (.1, 30.)}
+    named = {"X": X[:6], "y": Y[:6], "sample_ids": [f"s{row}" for row in range(6)]}
+    for score in ({"dataset": whole, "selector": {"part": "score"}}, named):
+        result = nirs4all.run([{"model": Ridge()}], (X[8:32], Y[8:32]), tuning={**space, "metric": "rmse", "score_data": score}, **QUIET)
+        assert _scores(result) == pytest.approx(expected)
+
+
 def test_a_search_keeps_the_parameters_that_the_recipe_wrote():
     """A class with its parameters is the object made with them, in the search too."""
     scaler, ridge = "sklearn.preprocessing.StandardScaler", "sklearn.linear_model.Ridge"

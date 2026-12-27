@@ -639,6 +639,7 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | Two files of one configuration with the same sample names in other rows: paired by position | Declare the names as the key: see [below](#files-with-their-rows-in-another-order). Names under two titles, as `id` and `code`, give a warning |
 | One targets file for both training and test rows | Give one file for each |
 | A key at the root of a recipe that nothing reads, such as `random_stat` | Correct its name (`random_state`), or remove it. 1.10 ignored it without a message |
+| `score_data` or `calibration_data` that a `selector` takes from the training dataset: the training rows scored their own model | Take rows of another dataset. The run stops, also when the rows have no names |
 | `sample_ids` with a name for several rows, or not one name for each row, in `predict` | Give one name for each row. 1.10 ignored the names |
 | `scale_x` or `scale_y` in `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
 
