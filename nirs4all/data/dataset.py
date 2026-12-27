@@ -624,20 +624,25 @@ class SpectroDataset:
 
     # What a run reads
 
+    def source_name(self, index: int) -> str | None:
+        """The name of a source, from `source_ids`. New rows find their source by it. A subclass can give the names itself."""
+        return self.source_ids[index] if len(self.source_ids) == len(self._x) else None
+
     @property
     def settings(self) -> dict[str, Any]:
         """The declared `task_type`, `repetition` and `aggregate`. IO completes the last two by each other."""
         how = {"column": self.aggregate, "method": self.aggregate_method, "exclude_outliers": bool(self.aggregate_exclude_outliers)}
-        return {"task_type": self._task and task_of(self._task), "repetition": self._repetition, "aggregate": False if self.aggregate is False else how}
+        aggregate = False if self.aggregate is False else how if any(how.values()) else None
+        return {"task_type": self._task and task_of(self._task), "repetition": self._repetition, "aggregate": aggregate}
 
     def declared(self) -> Rows:
-        """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source."""
-        names = self.source_ids if len(self.source_ids) == len(self._x) else [None] * len(self._x)
+        """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source. The targets are those of `y`, which a subclass can redefine."""
+        names = [self.source_name(index) for index in range(len(self._x))]
         return {
             "name": self.name,
             "sources": [nio.source_rows(x, name=name, headers=headers, unit=unit) for x, name, headers, unit in zip(self._x, names, self._headers, self._units, strict=True)],
             "partitions": self._rows["partition"].tolist(), "sample_ids": nio.metadata_cells(self._rows["sample"].tolist()), "copies": self.copied_rows.tolist(),
-            "targets": [] if self._raw is None else nio.target_columns(self._raw),
+            "targets": [] if self._raw is None else nio.target_columns(self.y({"y": "raw"}, include_augmented=False)),
             "target_names": self.target_names if self._raw is not None and len(self.target_names) == self._raw.shape[1] else [], "metadata": nio.metadata_columns(self._metadata),
             "folds": [[nio.metadata_cells(list(part)) for part in fold] for fold in self.folds],
             "refuse_missing": self._refuse_missing, "identity": self._identity, "groups": self.groups_column, "independent_unit_ids": self.independent_unit_ids, **self.settings,

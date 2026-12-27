@@ -96,6 +96,8 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
 def _given_arrays(data: Any) -> dict[str, Any] | None:
     """The arrays of ``(X, y, sample_ids, metadata)`` or of their mapping by name, or None for a dataset."""
     if isinstance(data, tuple):
+        if len(data) > 4:
+            raise ValueError(f"labelled rows are (X, y, sample_ids, metadata), not {len(data)} values")
         data = dict(zip(("X", "y", "sample_ids", "metadata"), data, strict=False))
     if not (isinstance(data, Mapping) and "X" in data):
         return None
@@ -103,6 +105,9 @@ def _given_arrays(data: Any) -> dict[str, Any] | None:
         raise ValueError(f"labelled rows accept X, y, sample_ids, groups and metadata, not {', '.join(map(str, unknown))}")
     if data.get("y") is None:
         raise ValueError("labelled rows need their measured targets in y")
+    column = names_in_metadata(data.get("metadata"), len(data["y"]))
+    if column is not None and data.get("sample_ids") is not None and column != [str(name) for name in data["sample_ids"]]:
+        raise ValueError("sample_ids and the metadata column sample_id give other names to the same rows: keep the right ones")
     return {name: part for name, part in data.items() if part is not None}
 
 
@@ -159,7 +164,7 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
     """
     fitted = model if isinstance(model, core.NativePipeline) else core_model(model)
     if isinstance(fitted, (core.NativePipeline, core.FittedModel)):
-        return lambda rows, X: predict_on_core(fitted, X if rows.spectro is None else rows.with_X(X).record(), {})
+        return lambda rows, X: predict_on_core(fitted, rows.with_X(X).record(), {})
     if not hasattr(model, "predict"):
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, or the `.n4a` file of result.export")
     last = model
@@ -175,7 +180,12 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
             given["groups"] = rows.metadata[rows.groups]
         if rows.metadata:  # One mapping for each row.
             given["metadata"] = pd.DataFrame(rows.metadata, dtype=object).to_dict("records")
-        return PredictResult(y_pred=model.predict(X, **{name: given[name] for name in named & set(given)}), y_proba=scores, class_names=None if classes is None else list(classes))
+        answer = model.predict(X, **{name: given[name] for name in named & set(given)})
+        if isinstance(answer, PredictResult):
+            if answer.sample_ids not in (None, rows.sample_ids):
+                raise ValueError("the predictor gives other sample_ids than the rows, or another order")
+            return answer
+        return PredictResult(y_pred=answer, y_proba=scores, class_names=None if classes is None else list(classes))
 
     return ask
 

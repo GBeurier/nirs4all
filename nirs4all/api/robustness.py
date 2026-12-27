@@ -105,6 +105,10 @@ def _spectra(record: Mapping[str, Any]) -> np.ndarray:
 def _points(result: PredictResult, record: Mapping[str, Any]) -> dict[str, Any]:
     points: dict[str, Any] = {"sample_ids": record["dataset"]["sample_ids"]}
     y_pred = np.asarray(result.y_pred)
+    if len(y_pred) != len(points["sample_ids"]):
+        raise ValueError(f"the model gives {len(y_pred)} predictions for {len(points['sample_ids'])} rows")
+    if result.sample_ids not in (None, points["sample_ids"], record["origin_ids"]):
+        raise ValueError("the model gives its predictions in another order than the rows: their sample_ids differ")
     if result.y_proba is None and result.class_names is None:
         return points | {"values": y_pred.reshape(len(points["sample_ids"]), -1)}
     points["labels"] = y_pred.reshape(-1)

@@ -6,6 +6,8 @@ Core tests the quantiles, the units, the groups, several targets, the classes, a
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
@@ -13,6 +15,7 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from nirs4all.api.calibrate import PROFILE
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 
@@ -178,6 +181,94 @@ def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     np.testing.assert_array_equal(limits(stored, 0.8), limits(prediction, 0.8))
     assert stored.conformal_guarantee_status["status"] == "active"
     assert nirs4all.conformal_metrics(stored, y[60:])[0]["n_units"] == 20
+    with pytest.raises(RuntimeError, match="invalid_record_id"):
+        nirs4all.save_workspace_calibrated_result(tmp_path / "a", calibration, conformal_id="")
+
+    # Without an ID, the key is a new one. The record keeps the name and the metadata.
+    metadata = {"site": "north", "rules": {"limits": [1, 2.5, None]}}
+    other = nirs4all.save_workspace_calibrated_result(tmp_path / "a", calibration, name="dryer", metadata=metadata)
+    assert other and other != key
+    assert nirs4all.load_workspace_calibrated_result(tmp_path / "a", other) == calibration
+    with nirs4all.workspace.open_workspace(tmp_path / "a") as workspace:
+        stored = json.loads(workspace.record(PROFILE, other)["payload_json"])
+    assert (stored["name"], stored["metadata"]) == ("dryer", metadata)
+
+
+def test_a_column_and_a_vector_of_targets_have_the_same_coverage():
+    """Half width 1 from three errors: a value inside, one below and one above."""
+    calibration = nirs4all.calibrate_predictions([1.0, 1.0, 2.0], np.zeros(3), list("abc"), coverages=0.5)
+    prediction = nirs4all.predict_calibrated(calibration, np.array([10.0, 20.0, 30.0]), list("xyz"))
+    np.testing.assert_array_equal(limits(prediction, 0.5), ([9, 19, 29], [11, 21, 31]))
+    truth = np.array([10.5, 18.0, 32.0])
+    for observed in (truth, truth[:, None]):
+        for points in (prediction.y_pred.ravel(), prediction.y_pred.reshape(-1, 1)):
+            prediction.y_pred = points
+            [metrics] = nirs4all.conformal_metrics(prediction, observed)
+            assert (metrics["n_units"], metrics["unit_coverage"]) == (3, pytest.approx(1 / 3))
+    with pytest.raises(RuntimeError, match="needs 1 values"):
+        nirs4all.conformal_metrics(prediction, np.c_[truth, truth])
+    prediction.sample_ids = None
+    with pytest.raises(ValueError, match="sample_ids"):
+        nirs4all.conformal_metrics(prediction, truth)
+
+
+def test_two_names_for_one_row_are_refused(data):
+    """With the other name, a row that trained the model would pass as a new one."""
+    X, y = data
+    model = Ridge().fit(X[:30], y[:30])
+    rows = {"X": X[:4], "y": y[:4], "sample_ids": list("wxyz"), "metadata": {"sample_id": list("abcd")}}
+    with pytest.raises(ValueError, match="sample_ids and the metadata column sample_id give other names"):
+        nirs4all.calibrate(model, rows, coverages=0.5, training_ids=list("abcd"))
+    with pytest.warns(UserWarning, match="4 of 4 calibration samples"):
+        nirs4all.calibrate(model, rows | {"sample_ids": list("abcd")}, coverages=0.5, training_ids=list("abcd"))
+
+    calibration = nirs4all.calibrate(model, (X[30:60], y[30:60], [f"c{at}" for at in range(30)]), training_ids=())
+    with pytest.raises(ValueError, match=r"metadata\['sample_ids'\] give other names"):
+        nirs4all.PredictResult([1.0, 2.0], sample_ids=["p1", "p2"], metadata={"sample_ids": ["c1", "c2"]})
+    known = nirs4all.PredictResult([1.0, 2.0], metadata={"sample_ids": ["c1", "c2"]})
+    with pytest.raises(RuntimeError, match="2 samples or units were used to calibrate: c1, c2"):
+        nirs4all.predict_calibrated(calibration, known)
+    with pytest.raises(RuntimeError, match='" c1 " has spaces around it'):
+        nirs4all.predict_calibrated(calibration, [1.0], [" c1 "])
+
+    # Without its names, a prediction could be compared with the targets of other rows.
+    prediction = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)
+    prediction.sample_ids = None
+    with pytest.raises(ValueError, match="this prediction has no calibration"):
+        nirs4all.conformal_metrics(prediction, y[60:], sample_ids=NEW)
+
+
+def test_an_estimator_that_names_its_rows_keeps_their_order(data):
+    X, y = data
+    model = Ridge().fit(X[:30], y[:30])
+
+    class Labelled:
+        order = 1
+
+        def predict(self, X, sample_ids):
+            return nirs4all.PredictResult(model.predict(X)[::self.order], sample_ids=sample_ids[::self.order])
+
+    rows, estimator = (X[30:60], y[30:60], [f"c{at}" for at in range(30)]), Labelled()
+    assert nirs4all.calibrate(estimator, rows, training_ids=()) == nirs4all.calibrate(model, rows, training_ids=())
+    estimator.order = -1
+    with pytest.raises(ValueError, match="other sample_ids than the rows, or another order"):
+        nirs4all.calibrate(estimator, rows, training_ids=())
+    with pytest.raises(ValueError, match="not 5 values"):
+        nirs4all.calibrate(model, (*rows, {}, "extra"), training_ids=())
+
+
+def test_the_calibration_that_was_applied_wins_over_the_metadata_of_the_user(data):
+    X, y = data
+    model = Ridge().fit(X[:30], y[:30])
+    calibration = nirs4all.calibrate(model, (X[30:60], y[30:60]), training_ids=())
+    mine = {"calibration": {"guarantee": "mine"}, "conformal_guarantee_status": {"status": "mine"}, "oven": 3}
+    given = nirs4all.PredictResult(model.predict(X[60:]), sample_ids=NEW, metadata=mine)
+    prediction = nirs4all.predict_calibrated(calibration, given)
+    assert prediction.metadata["oven"] == 3 and prediction.metadata["calibration"] != mine["calibration"]
+    assert prediction.conformal_guarantee_status == {"status": "active", "coverages": [0.9], "training_overlap": "none"}
+    alone = nirs4all.predict_calibrated(calibration, model.predict(X[60:]), NEW)
+    np.testing.assert_array_equal(limits(prediction, 0.9), limits(alone, 0.9))
+    assert mine["calibration"] == {"guarantee": "mine"}
 
 
 def test_refusals_name_what_to_give(data):

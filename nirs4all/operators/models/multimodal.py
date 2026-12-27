@@ -95,7 +95,7 @@ class _Multimodal(BaseEstimator):
         """Learn the transforms and the model.
 
         Args:
-            X: The block of each source by its name.
+            X: The block of each source by its name, or a list of the blocks in the order of `transformers`.
             y: The targets.
             source_masks: Which samples have each source, for the sources that some samples lack.
             sample_weight: The weight of each sample, for every transform and the model.
@@ -113,21 +113,22 @@ class _Multimodal(BaseEstimator):
             raise ValueError(f"These rows have weights, as the rows of an independent unit have, and {named} takes no `sample_weight`. Use a transform and a model that take it.")
         if sample_weight is not None and source_masks and not all(np.all(mask) for mask in source_masks.values()):
             raise ValueError("Weighted rows need every source: some samples lack one.")
-        self.transformers_: dict[str, Any] = {}
-        self.widths_: dict[str, int] = {}
+        fitted: dict[str, Any] = {}
+        widths: dict[str, int] = {}
         for name, transformer in self.transformers.items():
             rows = self._present(name, blocks, source_masks)
             if not rows.any():
                 raise ValueError(f"No training sample has the source `{name}`.")
             passes = transformer is None or isinstance(transformer, str) and transformer == "passthrough"
-            self.transformers_[name] = None if passes else clone(transformer).fit(blocks[name][rows], y[rows], **_weights(transformer, sample_weight))
-        encoded = self._encoded(blocks, source_masks)
+            fitted[name] = None if passes else clone(transformer).fit(blocks[name][rows], y[rows], **_weights(transformer, sample_weight))
+        encoded = self._encoded(blocks, source_masks, fitted, widths)
         if self.fusion == "early":
-            self.model_ = clone(self.model).fit(np.hstack(encoded), y, **_weights(self.model, sample_weight))
+            model = clone(self.model).fit(np.hstack(encoded), y, **_weights(self.model, sample_weight))
         elif self._reads_widths():
-            self.model_ = _fit_blocks(self.model, encoded, y)
+            model = _fit_blocks(self.model, encoded, y)
         else:
-            self.model_ = clone(self.model).fit(encoded, y, **_weights(self.model, sample_weight))
+            model = clone(self.model).fit(encoded, y, **_weights(self.model, sample_weight))
+        self.transformers_, self.widths_, self.model_ = fitted, widths, model  # A fit that fails leaves the model as it was.
         return self
 
     def predict(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
@@ -135,7 +136,7 @@ class _Multimodal(BaseEstimator):
         return np.asarray(self.model_.predict(self._features(X, source_masks)))
 
     def _features(self, X: Any, masks: Mapping[str, np.ndarray] | None) -> Any:
-        encoded = self._encoded(self._blocks(X), masks)
+        encoded = self._encoded(self._blocks(X), masks, self.transformers_, self.widths_)
         return np.hstack(encoded) if self.fusion == "early" or self._reads_widths() else encoded
 
     def _reads_widths(self) -> bool:
@@ -145,10 +146,15 @@ class _Multimodal(BaseEstimator):
         return isinstance(self.model, roles.NativeRegressor) and self.model.input_requirements()["blocks"] != "none"
 
     def _blocks(self, X: Any) -> dict[str, np.ndarray]:
-        blocks = dict(X) if isinstance(X, Mapping) else {next(iter(self.transformers)): X} if len(self.transformers) == 1 else {}
-        if set(blocks) != set(self.transformers):
-            raise ValueError(f"The dataset has the sources {sorted(blocks)}, and `transformers` names {sorted(self.transformers)}: name each source of the dataset once.")
-        return {name: np.asarray(block) for name, block in blocks.items()}
+        if isinstance(X, Mapping):
+            blocks = dict(X)
+        elif isinstance(X, (list, tuple)) and len(X) == len(self.transformers) and all(np.ndim(block) > 1 for block in X):
+            blocks = dict(zip(self.transformers, X, strict=True))
+        else:
+            blocks = {next(iter(self.transformers)): X} if len(self.transformers) == 1 else {}
+        if absent := [name for name in self.transformers if name not in blocks]:
+            raise ValueError(f"`transformers` names the source {absent[0]!r}, and the dataset has {sorted(blocks)}.")
+        return {name: np.asarray(blocks[name]) for name in self.transformers}
 
     def _present(self, name: str, blocks: Mapping[str, np.ndarray], masks: Mapping[str, np.ndarray] | None) -> np.ndarray:
         rows = np.ones(len(blocks[name]), dtype=bool) if masks is None or name not in masks else np.asarray(masks[name], dtype=bool)
@@ -156,17 +162,19 @@ class _Multimodal(BaseEstimator):
             raise ValueError(f"{int((~rows).sum())} samples lack the source `{name}`: write `missing_source_policy='zero_with_indicator'` to train with them.")
         return rows
 
-    def _encoded(self, blocks: Mapping[str, np.ndarray], masks: Mapping[str, np.ndarray] | None) -> list[np.ndarray]:
+    def _encoded(
+        self, blocks: Mapping[str, np.ndarray], masks: Mapping[str, np.ndarray] | None, transformers: Mapping[str, Any], widths: dict[str, int],
+    ) -> list[np.ndarray]:
         """What each transform gives, with the weight of its source. A sample without a source has zeros, and one more column says so."""
         encoded = []
-        for name, transformer in self.transformers_.items():
+        for name, transformer in transformers.items():
             block, rows = blocks[name], self._present(name, blocks, masks)
             if rows.any():
                 made = block[rows] if transformer is None else transformer.transform(block[rows])
                 found = np.asarray(made.toarray() if issparse(made) else made, dtype=float)
-                self.widths_[name] = found.shape[1]
+                widths[name] = found.shape[1]
             else:
-                found = np.zeros((0, self.widths_[name]))
+                found = np.zeros((0, widths[name]))
             if self.missing_source_policy == "zero_with_indicator":
                 full = np.zeros((len(rows), found.shape[1] + 1))
                 full[rows, :-1], full[:, -1] = found, rows
@@ -179,7 +187,8 @@ class MultimodalRegressor(RegressorMixin, _Multimodal):
     """A transform for each source, then one model on their columns.
 
     Args:
-        transformers: The transform of each source by its name. `None` or `"passthrough"` keeps the source as it is.
+        transformers: The transform of each source by its name. `None` or `"passthrough"` keeps the source as it is. The model does not
+            read a source of the dataset without a name here.
         model: The model.
         fusion: `"early"` puts the columns side by side for the model. `"intermediate"` gives the model a list of blocks, as `MBPLS` reads.
         source_weights: What multiplies the columns of a source, 1 by default. 0 leaves the source out.
@@ -208,6 +217,11 @@ class MultimodalClassifier(ClassifierMixin, _Multimodal):
     def predict_proba(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
         """The probability of each class."""
         return np.asarray(self.model_.predict_proba(self._features(X, source_masks)))
+
+    @available_if(lambda self: hasattr(getattr(self, "model_", self.model), "decision_function"))
+    def decision_function(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
+        """The score of each class, or of the second one of two classes."""
+        return np.asarray(self.model_.decision_function(self._features(X, source_masks)))
 
 
 def _takes_weights(part: Any) -> bool:

@@ -71,7 +71,24 @@ def test_a_setting_of_the_file_wins_and_other_formats_ignore_the_option(tmp_path
 def test_the_target_file_declares_its_own_table(tmp_path):
     np.savez(tmp_path / "y.npz", protein=Y)
     config = {"train_x": table(tmp_path, "a.npz"), "train_y": str(tmp_path / "y.npz"), "key": "spectra"}
-    with pytest.raises(ValueError, match="y.npz has no array 'spectra': protein"):
+    data = DatasetConfigs(config).get_dataset_at(0)
+    np.testing.assert_allclose(data.x({}), X, rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(data.y({})), Y, rtol=1e-6)
+    # One file for both: `key` names the spectra, which are never the targets.
+    np.savez(tmp_path / "all.npz", protein=Y, spectra=X)
+    config |= {"train_x": str(tmp_path / "all.npz"), "train_y": str(tmp_path / "all.npz")}
+    with pytest.raises(ValueError, match="several arrays: protein, spectra"):
         DatasetConfigs(config).get_dataset_at(0)
     data = DatasetConfigs({**config, "train_y_params": {"key": "protein"}}).get_dataset_at(0)
+    np.testing.assert_allclose(np.ravel(data.y({})), Y, rtol=1e-6)
+
+
+def test_a_sheet_holds_the_spectra_and_the_targets(tmp_path):
+    pytest.importorskip("openpyxl")
+    with pd.ExcelWriter(tmp_path / "all.xlsx") as book:
+        pd.DataFrame(OTHER).to_excel(book, sheet_name="other", index=False)
+        pd.DataFrame(np.c_[Y, X]).to_excel(book, sheet_name="lab", index=False)
+    file = str(tmp_path / "all.xlsx")
+    data = DatasetConfigs({"train_x": file, "train_x_filter": list(range(1, 7)), "train_y": file, "train_y_filter": [0], "sheet_name": "lab"}).get_dataset_at(0)
+    np.testing.assert_allclose(data.x({}), X, rtol=1e-6)
     np.testing.assert_allclose(np.ravel(data.y({})), Y, rtol=1e-6)

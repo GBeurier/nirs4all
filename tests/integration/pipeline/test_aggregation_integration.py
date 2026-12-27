@@ -6,28 +6,20 @@ Verifies that aggregation settings propagate correctly from DatasetConfigs
 through the pipeline to the stored rows.
 """
 
-import shutil
-import tempfile
 from collections.abc import Iterator
-from io import StringIO
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import ShuffleSplit
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.visualization import chart
-from nirs4all.workspace import open_workspace
 from tests.fixtures.data_generators import SyntheticNIRSDataGenerator
 from tests.fixtures.data_generators import TestDataManager as DataManager
 

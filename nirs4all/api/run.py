@@ -87,16 +87,19 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
         >>> print(result.best_rmse)
         >>> result.export("model.n4a")
     """
+    if session is not None:
+        session.check_open()
     given: dict[str, Any] = {**(session.options if session is not None else {}), **options}
     configure_run_logging(given.pop("verbose", 1))
     workspace, keep = given.pop("workspace_path", None), given.pop("save_artifacts", True)
     visible, charts = given.pop("plots_visible", False), given.pop("save_charts", True)
+    folder = Path(workspace or get_active_workspace())
     searches = given.get("tuning") is not None
     result = run_on_core(
         list(pipeline) if not searches and _are_recipes(pipeline) else [pipeline],
         list(dataset) if not searches and _are_datasets(dataset) else [dataset],
         given, name=name, random_state=given.pop("random_state", None), refit=(given.pop("refit") or False) if "refit" in given else None, charts=charts or visible, visible=visible,
-        workspace=Path(workspace or get_active_workspace()) if keep else None,
+        workspace=folder if keep else None, pictures=folder if charts else None,
     )
     if visible:
         from matplotlib import pyplot

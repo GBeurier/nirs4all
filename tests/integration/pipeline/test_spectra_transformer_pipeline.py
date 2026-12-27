@@ -158,6 +158,15 @@ class TestSpectraTransformerPipeline:
         assert WavelengthRecordingTransformer.get_fit_wavelengths() is None
         assert WavelengthRecordingTransformer.get_transform_wavelengths() is None
 
+    def test_the_error_names_the_source_without_wavelengths(self):
+        """The first source has its wavelengths, and the second one has positions."""
+        data = SpectroDataset("two")
+        x = np.random.default_rng(1).normal(size=(12, 4))
+        data.add_samples([x, x + 1], {"partition": ["train"] * 12}, headers=[["1000", "1010", "1020", "1030"], ["0", "1", "2", "3"]], header_unit=["nm", "index"])
+        data.add_targets(x[:, 0])
+        with pytest.raises(ValueError, match="WavelengthRecordingTransformer.*__source_1.*requires wavelengths"):
+            nirs4all.run([WavelengthRecordingTransformer(), ShuffleSplit(n_splits=2, random_state=1), {"model": PLSRegression(2)}], data, save_artifacts=False, save_charts=False, verbose=0)
+
     def test_spectra_transformer_in_simple_pipeline(self, measured_spectra):
         """Test that SpectraTransformerMixin receives wavelengths in a simple pipeline."""
         dataset = measured_spectra

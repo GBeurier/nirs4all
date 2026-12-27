@@ -25,7 +25,7 @@ def test_predictions_have_their_values_their_names_and_their_table():
     assert len(result) == 3 and result.shape == (3,) and not result.is_multioutput
     assert result.values is result.to_numpy() is result.y_pred
     assert result.to_list() == [1.0, 2.0, 3.0]
-    assert repr(result) == "PredictResult(shape=(3,), model='PLS')"
+    assert repr(result) == "PredictResult(shape=(3,), model='PLS')" and result.metadata == {}
     pd.testing.assert_frame_equal(result.to_dataframe(), pd.DataFrame({"sample_id": ["a", "b", "c"], "y_pred": [1.0, 2.0, 3.0]}))
 
 
@@ -34,6 +34,7 @@ def test_several_targets_have_one_column_each():
     assert result.is_multioutput
     assert list(result.to_dataframe().columns) == ["y_pred_0", "y_pred_1"]
     np.testing.assert_array_equal(result.flatten(), np.arange(6.0))
+    assert result.to_list() == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
 
 
 def test_intervals_are_read_by_coverage():
@@ -42,8 +43,17 @@ def test_intervals_are_read_by_coverage():
     assert result.interval_coverages == (0.8, 0.95)
     np.testing.assert_array_equal(result.interval(0.95).lower, values - 2)
     assert list(result.to_dataframe()) == ["y_pred", "interval_0.8_lower", "interval_0.8_upper", "interval_0.95_lower", "interval_0.95_upper"]
+    assert repr(result) == "PredictResult(shape=(2,), model='', coverages=(0.8, 0.95))"
     with pytest.raises(KeyError, match="0.8, 0.95"):
         result.interval(0.5)
+
+
+@pytest.mark.parametrize("wrong", ["lower", "upper"])
+def test_a_limit_that_leaves_a_target_out_is_refused(wrong):
+    values = np.arange(4.0).reshape(2, 2)
+    limits = {"lower": values - 1, "upper": values + 1, wrong: values[:, :1]}
+    with pytest.raises(ValueError, match=rf"interval_0.8_{wrong} has the shape \(2, 1\), and the predictions have the shape \(2, 2\)"):
+        PredictResult(values, intervals={0.8: PredictionInterval(0.8, **limits)}).to_dataframe()
 
 
 @pytest.mark.parametrize(("names", "message"), [(["a"], "1 names for 2 rows"), ("ab", "must be a list"), (["a", " "], "empty name")])
@@ -54,7 +64,7 @@ def test_names_that_do_not_fit_the_rows_are_refused(names, message):
 
 def test_an_explanation_orders_the_features_by_their_effect():
     result = ExplainResult(np.array([[1.0, -4.0], [1.0, 2.0]]), ["1100", "1200"], 0.5, {"schema": "nirs4all.explanation.v1", "rows": ["a", "b"]}, "linear", "Ridge", 2)
-    assert result.top_features == ["1200", "1100"]
+    assert result.top_features == ["1200", "1100"] and result.shape == (2, 2)
     assert result.get_feature_importance(normalize=True) == {"1200": 0.75, "1100": 0.25}
     assert result.get_feature_importance(top_n=1) == {"1200": 3.0}
     assert result.get_sample_explanation(0) == {"1100": 1.0, "1200": -4.0}

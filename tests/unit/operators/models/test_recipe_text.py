@@ -31,8 +31,8 @@ def test_a_stack_reads_every_earlier_model():
 @pytest.mark.parametrize("model, entry", [
     (MetaModel(LAST, source_models=["R", "PLSRegression"]), {"select": ["R", "PLSRegression"]}),
     (MetaModel(LAST, use_proba=True), {"select": "all", "proba": True}),
-    (MetaModel(LAST, selector=TopKByMetricSelector(2, metric="r2")), {"select": {"fold_candidates_top_k": 2}, "metric": "r2"}),
-    (MetaModel(LAST, selector=DiversitySelector(1, ["Ridge"])), {"select": {"diverse_fold_candidates": {"max_per_class": 1, "preferred_classes": ["Ridge"]}}}),
+    (MetaModel(LAST, selector=TopKByMetricSelector(2, metric="r2")), {"select": {"top_k": 2}, "metric": "r2"}),
+    (MetaModel(LAST, selector=DiversitySelector(1)), {"select": {"per_class": {"top_k": 1}}}),
     (MetaModel(LAST, selector=ExplicitModelSelector(["R", "X"], strict=False)), {"select": ["R"]}),
 ])
 def test_the_choice_of_the_models_is_one_entry_of_the_merge(model, entry):

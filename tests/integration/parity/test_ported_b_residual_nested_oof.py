@@ -171,11 +171,12 @@ def _run(pipeline: list[Any], dataset: SpectroDataset, workspace: Any, **options
                         save_artifacts=False, save_charts=False, verbose=0, **options)
 
 
-def _assert_matches(result: Any, oracle: Callable[[np.ndarray, np.ndarray], np.ndarray], *, folds: Any = _FOLDS, y: np.ndarray = Y, model: str = "residual_fusion") -> None:
+def _assert_matches(result: Any, oracle: Callable[[np.ndarray, np.ndarray], np.ndarray], *, folds: Any = _FOLDS, y: np.ndarray = Y, model: str | None = None) -> None:
     """Compare every outer fold, the pooled CV score and the held-out refit rows."""
     y = y.reshape(_ROWS, -1)
     # A run also gives the rows of the base model and of the learner.
-    rows = [row for row in result.predictions.filter_predictions() if row["model_name"].split(".")[-1] == model]
+    model = model or next(name for name in result.get_models() if name.startswith("Residual_") and not name.endswith("(learner)"))
+    rows = result.filter(model_name=model)
     pooled = np.full(y.shape, np.nan)
     for fold, (train, validation) in enumerate(folds.split(X[:_TRAIN])):
         row, = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{fold}"]
@@ -335,7 +336,7 @@ def test_residual_choices_select_the_lowest_oof_error(tmp_path, prefix: str) -> 
 
     choice = {"residual": {"base": {"_or_": bases}, "learner": {"_or_": learners}, "lam": 0.6, "gate": False}}
     with _run([_FOLDS, *steps, choice], _dataset(), tmp_path) as result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
+        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].startswith("Residual_") and not row["model_name"].endswith("(learner)")]
         np.testing.assert_allclose(sorted(row["val_score"] for row in rows), ranked, rtol=0, atol=_TOLERANCE)
         assert result.cv_best_score == pytest.approx(ranked[0], abs=_TOLERANCE)
         archive = result.export(tmp_path / "winner.n4a")
@@ -349,6 +350,7 @@ def test_residual_without_splitter_uses_training_rows_only(tmp_path) -> None:
     operator = _operator()
     with _run([{"model": operator}], _dataset(), tmp_path) as result:
         _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query), folds=PredefinedSplit(np.arange(_TRAIN) % 2))
+        assert any("no splitter" in notice for notice in result.notices)
 
 
 def test_multi_target_residual_corrects_each_column(tmp_path) -> None:

@@ -128,11 +128,11 @@ class MetaModel(BaseEstimator):
         entry: dict[str, Any] = {}
         if isinstance(selector, TopKByMetricSelector):
             order = {} if selector.ascending is None else {"ascending": selector.ascending}
-            per_class = {"diverse_fold_candidates": {"max_per_class": selector.k, "preferred_classes": [], **order}}
-            entry["select"] = per_class if selector.per_class else {"fold_candidates_top_k": selector.k, **order}
+            best = {"top_k": selector.k, **order}
+            entry["select"] = {"per_class": best} if selector.per_class else best
             entry |= {} if selector.metric == "val_score" else {"metric": selector.metric}
         elif isinstance(selector, DiversitySelector):
-            entry["select"] = {"diverse_fold_candidates": {"max_per_class": selector.max_per_class, "preferred_classes": selector.preferred_classes}}
+            entry["select"] = {"per_class": {"top_k": selector.max_per_class}}
         elif isinstance(selector, ExplicitModelSelector):
             entry["select"] = [name for name in selector.model_names if selector.strict or name in named]
         elif isinstance(selector, AllPreviousModelsSelector):

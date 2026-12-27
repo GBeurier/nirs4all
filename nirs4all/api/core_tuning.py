@@ -6,7 +6,8 @@ module gives them the arrays and the options of the user.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
+from contextlib import suppress
 from typing import Any
 
 import numpy as np
@@ -29,12 +30,9 @@ class SearchStopped(RuntimeError):
 
 
 class Tuning:
-    """One search, as Core reads it: its options and its rows.
+    """One search, as Core reads it: its options, and the rows that it has beside the dataset of the run."""
 
-    `rows` is None when the user gave a dataset without more rows, which `run` reads as always.
-    """
-
-    def __init__(self, data: Any, tuning: Any) -> None:
+    def __init__(self, tuning: Any) -> None:
         given = tuning.to_dict() if hasattr(tuning, "to_dict") else tuning
         if not isinstance(given, Mapping):
             raise TypeError("`tuning` is a mapping of options.")
@@ -44,8 +42,13 @@ class Tuning:
             raise TypeError("`progress_callback` of `tuning` must be a function.")
         _known(given, {*SEARCH, "score_data", "calibration_data"}, "tuning")
         self.options = {key: given[key] for key in SEARCH if key in given}
-        parts = {"train": data} | {part: given[f"{part}_data"] for part in ("score", "calibration") if given.get(f"{part}_data") is not None}
-        self.rows = _records(parts) if len(parts) > 1 or _is_rows(data) else None
+        self._beside = {part: given[part] for part in ("score_data", "calibration_data") if part in given}
+
+    def rows_beside(self, item: Mapping[str, Any]) -> dict[str, Any]:
+        """The records of `score_data` and `calibration_data`, for a run on the dataset `item`."""
+        targets = item["dataset"]["dataset"]["y"]
+        as_written = targets is None or not targets["dtype"].startswith("float")
+        return {part: _record(f"tuning.{part}", rows, as_written) for part, rows in self._beside.items()}
 
     @property
     def follow(self) -> Callable[[dict[str, Any]], None] | None:
@@ -69,24 +72,15 @@ def _known(given: Mapping[str, Any], known: set[str], place: str) -> None:
 def searched_steps(steps: list[Any]) -> list[Any]:
     """The steps under the names that `space` uses. A step of a scikit-learn pipeline is a name and an object."""
     steps = [{"name": step[0], "step": step[1]} if isinstance(step, tuple) and len(step) == 2 and isinstance(step[0], str) else step for step in steps]
-    return [step for step in steps if not (isinstance(step, Mapping) and step.get("step", "") in (None, "passthrough"))]
+    return [step for step in steps if not (isinstance(step, Mapping) and any(step.get(key, "") in (None, "passthrough") for key in ("step", "transform")))]
 
 
-def _is_rows(data: Any) -> bool:
-    return isinstance(data, (tuple, list)) or isinstance(data, Mapping) and ("X" in data or "selector" in data)
-
-
-def _rows(part: str, data: Any, as_written: bool = False) -> dict[str, Any]:
-    """The rows of the training or of the score as a dataset of Core, from arrays or from some rows of a dataset. The models decide the task.
-    The targets of a dataset for a regression are numbers, or `as_written`."""
-    from .core_run import item_of
-
-    place = {"train": "dataset", "score": "tuning.score_data", "calibration": "tuning.calibration_data"}[part]
-    if part == "train" and (not _is_rows(data) or isinstance(data, tuple) and len(data) == 3 and isinstance(data[2], Mapping)):
-        return item_of(data)
+def _record(place: str, data: Any, as_written: bool) -> dict[str, Any]:
+    """The rows of an option as a record, from arrays or from some rows of a dataset. The models decide the task.
+    The targets are numbers when those of the training are, or `as_written`."""
     if isinstance(data, (tuple, list)):
         data = dict(zip(ROWS, data, strict=False)) if 2 <= len(data) <= len(ROWS) else {}
-    if not _is_rows(data):
+    if not (isinstance(data, Mapping) and ("X" in data or "selector" in data)):
         raise ValueError(f"`{place}` takes arrays, as `(X, y)` or a mapping with `X` and `y`, or `{{'dataset': ..., 'selector': ...}}`.")
     sources = None
     if "dataset" in data:
@@ -102,23 +96,18 @@ def _rows(part: str, data: Any, as_written: bool = False) -> dict[str, Any]:
     _known(data, set(ROWS), place)
     if data.get("X") is None or data.get("y") is None:
         raise UnsupportedRecipe(f"`{place}` needs its features `X` and its target `y`: Core computes the scores itself.")
+    targets = data["y"]
+    if not as_written:
+        with suppress(TypeError, ValueError):  # Core refuses words.
+            targets = np.asarray(targets, dtype=float)
     given = {name: data.get(name) for name in ("sample_ids", "groups", "metadata")}
     if given["metadata"] is not None:  # Columns, or one mapping for each row.
         given["metadata"] = pd.DataFrame(given["metadata"], index=range(len(data["y"])), dtype=object)
     if given["sample_ids"] is None:
         given["sample_ids"] = names_in_metadata(given["metadata"], len(data["y"]))
     several = isinstance(data["X"], list) and np.ndim(data["X"][0]) == 2
-    rows, matrices = array_rows(data["X"] if several else np.asarray(data["X"], dtype=float), data["y"], name="dataset", **given)
+    rows, matrices = array_rows(data["X"] if several else np.asarray(data["X"], dtype=float), targets, name="dataset", **given)
     if sources is not None:  # The trained model checks the bands of new rows.
         rows["sources"] = [{**source, "shape": matrix.shape} for source, matrix in zip(sources, matrices, strict=True)]
-    item: dict[str, Any] = dataset_item(rows, matrices)
-    return item
-
-
-def _records(given: dict[str, Any]) -> dict[str, Any]:
-    """The rows of the training, of the score and of the calibration, as an item of Core."""
-    item = _rows("train", given["train"])
-    targets = item["dataset"]["dataset"]["y"]
-    as_written = targets is not None and targets["dtype"].startswith("<U")
-    others = {f"{part}_data": _rows(part, rows, as_written)["dataset"] for part, rows in given.items() if part != "train"}
-    return {**item, **others}
+    record: dict[str, Any] = dataset_item(rows, matrices)["dataset"]
+    return record

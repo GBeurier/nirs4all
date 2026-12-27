@@ -98,6 +98,48 @@ def test_a_dataset_keeps_its_wavelengths(line: Any, tmp_path: Path) -> None:
     assert (tmp_path / "out" / "shap_values.csv").is_file()
 
 
+@pytest.mark.parametrize("unit, kind", [({}, "feature_index"), ({"header_unit": "cm-1"}, "wavenumber")])
+def test_only_a_declared_unit_makes_wavenumbers(unit: dict[str, str], kind: str, line: Any) -> None:
+    model, x = line
+    data = SpectroDataset("new")
+    data.add_samples(x, {"partition": "test"}, headers=[str(4000 + 2 * column) for column in range(5)], **unit)
+    assert explained(model, data).to_explanation_v1()["axis"]["kind"] == kind
+
+
+def test_an_exponential_target_has_no_linear_explanation(tmp_path: Path) -> None:
+    x = spectra()
+    model = fitted([{"y_processing": FunctionTransformer(np.log, inverse_func=np.exp)}, LinearRegression()], x, np.exp(x @ SLOPES / 10), tmp_path)
+    result = explained(model, x, sample_indices=[2, 9], n_samples=20)
+    assert result.explainer_type == "permutation_shap"
+    np.testing.assert_allclose(result.values.sum(axis=1) + result.base_value, np.exp(x[[2, 9]] @ SLOPES / 10), rtol=1e-9)
+    with pytest.raises(ValueError, match="affine"):
+        explained(model, x, explainer_type="linear")
+
+
+def test_the_figures_of_the_first_row_start_from_its_own_base(line: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With `interpolate`, each row has its own base value, and the figure must end at the prediction."""
+    shap = pytest.importorskip("shap")
+    model, x = line
+    drawn = []
+    monkeypatch.setattr(shap.plots, "waterfall", lambda values, **options: drawn.append(values.base_values + values.values.sum()))
+    monkeypatch.setattr(shap, "force_plot", lambda base, values, *data, **options: drawn.append(base + values.sum()))
+    monkeypatch.setattr(shap, "save_html", lambda *file: None)
+    result = explained(model, x, explainer_type="permutation", baseline="interpolate", group_width=1, visualizations=["waterfall", "force"], output_dir=tmp_path)
+    assert np.ptp(result.base_value) > 1
+    np.testing.assert_allclose(drawn, x[0] @ SLOPES + 7, atol=1e-7)
+
+
+@pytest.mark.parametrize("options, reason", [
+    ({"explainer_type": "occlusion", "visualizations": ["waterfall"]}, "do not add up"),
+    ({"engine": "lime", "visualizations": ["force"]}, "do not add up"),
+    ({"engine": "captum"}, "no engine `captum`"),
+])
+def test_a_wrong_option_is_refused_before_the_model_is_read(options: dict[str, Any], reason: str, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=reason):
+        explained(tmp_path / "missing.n4a", spectra(), output_dir=tmp_path / "out", **options)
+    assert not (tmp_path / "out").exists()
+
+
 def test_a_forest_and_a_nonlinear_step_are_sampled(tmp_path: Path) -> None:
     x = spectra()
     y = np.sin(x[:, 0]) + x[:, 1]
@@ -169,3 +211,18 @@ def test_several_sources_are_explained_together(tmp_path):
         explained(model, data, engine="shap")
     with pytest.raises(ValueError, match="`visualizations` reads one source"):
         explained(model, data, visualizations=["spectral"])
+
+
+def test_a_stack_with_original_columns_is_explained_on_the_spectra(tmp_path):
+    """The values of a row of the run and of its archive add up to the predictions, one column for each band."""
+    x = spectra()
+    y = np.tanh(x @ SLOPES) + x[:, 0] * x[:, 1]
+    steps = [KFold(3), {"branch": {"scaled": [StandardScaler(), PLSRegression(2)], "raw": [KNeighborsRegressor(3), LinearRegression()]}},
+             {"merge": {"predictions": [{"branch": "scaled"}, {"branch": "raw", "select": "best"}], "include_original": True}}, {"model": LinearRegression(), "name": "Last"}]
+    run = nirs4all.run(steps, (x, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
+    row, = (row for row in run.predictions.filter_predictions(fold_id="final", partition="train") if row["model_name"] == "Last")
+    predicted = np.ravel(nirs4all.predict(run.export(tmp_path / "stack.n4a", source=row), x[:6]).y_pred)
+    for model in (row, tmp_path / "stack.n4a"):
+        result = explained(model, x[:6], explainer_type="kernel")
+        assert np.shape(result.values) == (6, 5)
+        np.testing.assert_allclose(np.sum(result.values, axis=1) + result.base_value, predicted, rtol=1e-6)

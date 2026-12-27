@@ -5,6 +5,7 @@ import pytest
 from sklearn.base import clone
 from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.naive_bayes import GaussianNB
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
@@ -57,3 +58,29 @@ def test_the_components_of_images_are_those_of_their_flat_rows():
     np.testing.assert_allclose(model.transform(images[15:]), expected)
     with pytest.raises(ValueError, match=r"arrays of shape \(3, 4, 2\)"):
         model.transform(images[:, :2])
+
+
+def test_a_list_has_the_sources_in_the_order_of_the_transforms():
+    blocks, words = [X["vis"], np.resize(["A" * 32 + "x", "A" * 32 + "y", "b"], (30, 1))], {"vis": StandardScaler(), "site": OneHotEncoder(handle_unknown="ignore")}
+    columns = np.hstack([StandardScaler().fit_transform(blocks[0]), OneHotEncoder().fit_transform(blocks[1]).toarray()])
+    model = MultimodalRegressor(words, Ridge()).fit(blocks, Y)
+    np.testing.assert_allclose(model.predict(blocks), Ridge().fit(columns, Y).predict(columns))
+    columns[:, 4:] = 0  # Longer names that the training did not have.
+    np.testing.assert_allclose(model.predict([blocks[0], np.full((30, 1), "A" * 40)]), model.model_.predict(columns))
+    np.testing.assert_allclose(MultimodalRegressor({"vis": None}, Ridge()).fit([X["vis"]], Y).predict(X["vis"]), Ridge().fit(X["vis"], Y).predict(X["vis"]))
+    classes = np.resize([0, 1, 2], 30)
+    classifier = MultimodalClassifier({"nir": None, "vis": None}, LogisticRegression()).fit([X["nir"], X["vis"]], classes)
+    both = np.hstack([X["nir"], X["vis"]])
+    np.testing.assert_allclose(classifier.decision_function(X), LogisticRegression().fit(both, classes).decision_function(both))
+    assert not hasattr(MultimodalClassifier({"nir": None}, GaussianNB()), "decision_function")
+
+
+def test_a_second_fit_replaces_the_model_only_when_it_ends():
+    model = MultimodalRegressor({"nir": StandardScaler(), "vis": StandardScaler()}, Ridge()).fit(X, Y)
+    before = model.predict(X)
+    with pytest.raises(ValueError, match="NaN"):  # The transform of `nir` learned its two columns.
+        model.fit({"nir": X["nir"][:, :2], "vis": X["vis"]}, np.where(Y > 0, Y, np.nan))
+    np.testing.assert_array_equal(model.predict(X), before)
+    narrow = {"nir": X["nir"][:, :2], "vis": np.hstack([X["vis"], X["nir"]])}
+    fresh = clone(model).fit(narrow, Y).predict(narrow)
+    np.testing.assert_array_equal(model.fit(narrow, Y).predict(narrow), fresh)

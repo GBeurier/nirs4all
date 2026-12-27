@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
 import numpy as np
 import pytest
 from sklearn.model_selection import KFold
-
-from tests._core_reads import predict_stored
 
 pytest.importorskip("dag_ml")
 torch = pytest.importorskip("torch")
@@ -79,7 +75,9 @@ def test_builtin_factory_deterministic_finetune_replay(tmp_path) -> None:
     assert np.isfinite(result.cv_best_score)
     assert result.num_predictions >= 4  # both candidate architectures emit fold scores
 
+    assert result.searches[-1]["params"]["filters1"] in {4, 8}
     archive = result.export(tmp_path / "decon_finetuned.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), np.ravel(result.final["y_pred"]), rtol=1e-6, atol=1e-7)
     result.close()
 
 

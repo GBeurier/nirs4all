@@ -17,12 +17,11 @@ import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.datasets import make_regression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.meta import BranchScope, MetaModel, StackingConfig
-from tests._core_reads import score_set
 
 pytestmark = pytest.mark.parity
 
@@ -105,7 +104,11 @@ def test_every_meta_level_scores_nested_oof_and_the_refit_replays(tmp_path, coho
     folds = list(splitter.split(x_train))
     stack = _NestedStack(x_train, y_train, [lambda: Ridge(alpha=5.0)], _LEVEL_ALPHAS)
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.filter_predictions() if row["model_name"] == source]
+        for level, name in enumerate(["Ridge", *(f"meta{level}" for level in range(1, levels + 1))]):
+            (average,), (test,) = (result.filter(model_name=name, partition=part, fold_id=fold) for part, fold in (("val", "avg"), ("test", "final")))
+            assert average["val_score"] == pytest.approx(_rmse(stack.cross_validate(level, folds), y_train), rel=1e-9)
+            assert test["test_score"] == pytest.approx(_rmse(stack.refit(level, folds, x_test), y_test), rel=1e-9)
+        rows = result.filter(model_name=source)
         _assert_fold_rows(rows, {
             f"fold{fold}": (validation, stack.predict(levels, train, x_train[validation]))
             for fold, (train, validation) in enumerate(folds)

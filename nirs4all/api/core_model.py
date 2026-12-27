@@ -11,9 +11,8 @@ from typing import Any
 
 import numpy as np
 from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, retrain_model
-from nirs4all_io import MultimodalDataset, dataset_item, metadata_cells, metadata_column
+from nirs4all_io import dataset_item, metadata_cells, metadata_column
 
-from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import rows_of
 from nirs4all.hosts import PythonHost
@@ -40,14 +39,14 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
     if run is None:
         raise ValueError("This row does not hold its run. Pass the row as the result gives it, the result, or the `.n4a` file that `result.export` writes.")
     final = RunResult(run).final or {}
-    if all(row[name] == final.get(name) for name in ("variant_id", "model_id")):
+    if all(row[name] == final.get(name) for name in ("variant_id", "model_id", "fold_id")):
         return run
     return RunResult(run).model_of(row)
 
 
 def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
-    _refuse(options)
+    refuse(options)
     given, names = _given(data)
     answer = model.predict(**given)
     (block,) = answer["outputs"][0]["predictions"]
@@ -96,6 +95,8 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     names = {}
     if isinstance(data, Mapping):
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
+        if "sample_ids" in names:
+            names["sample_ids"] = [str(name) for name in names["sample_ids"]]
         data = data["X"]
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
@@ -137,14 +138,17 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     A full training has folds and scores, and gives a `RunResult`. A transfer is one fit on all the rows, without
     scores, and gives the model. The option `random_state` is the seed of a full training.
     """
-    seed = options.get("random_state")
-    _refuse({name: value for name, value in options.items() if name != "random_state"})
+    options = dict(options)
+    seed = options.pop("random_state", None)
+    refuse(options)
     record = record_of(data)
     if mode == "full" and new_model is None and isinstance(model, NativePipeline):
         return RunResult(model.retrain(record, random_state=seed))
     return retrain_model(model, record, mode, new_model, random_state=seed, methods_library_path=methods_library(), host=PythonHost())
 
 
-def _refuse(options: Mapping[str, Any]) -> None:
-    if asked := [name for name, value in options.items() if value not in (None, False)]:
+def refuse(options: Mapping[str, Any]) -> None:
+    """Refuse an option that nothing would read."""
+    # A run without its final model is not what these functions make.
+    if asked := [name for name, value in options.items() if value not in (None, False) or name == "refit" and value is False]:
         raise ValueError(f"A model of Core does not take the option `{asked[0]}`.")

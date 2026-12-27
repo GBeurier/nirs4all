@@ -8,11 +8,8 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
-
-from ._datasets import dataset_path
 
 
 @pytest.mark.parity
@@ -47,18 +44,13 @@ def test_residual_choices_after_prefix_refit_and_replay(tmp_path, prefix: str) -
             }},
         ]
 
-    # Released SDK 1.10.0 configuration names for the identical recipes.
-    expected_names = {
-        'feature_merge': {'config_1171da41', 'config_17c4cfbb', 'config_23c90f74', 'config_3bde83d3'},
-        'target_processing': {'config_16391815', 'config_18b7e74f', 'config_c2a0a9c0', 'config_ccb77807'},
-    }[prefix]
-
     native = nirs4all.run(pipeline(), dataset(), refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        rows = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
-        assert len(rows) == len({row["variant_id"] for row in rows}) == 4
-        assert np.isfinite([row["val_score"] for row in rows]).all()
+        names = {f"Residual_{base}+{learner}" for base in ("PLSRegression", "Ridge") for learner in ("Ridge", "ElasticNet")}
+        scores = {row["model_name"]: row["val_score"] for row in native.filter(partition="val", fold_id="avg") if row["model_name"] in names}
+        assert scores.keys() == names and np.isfinite(list(scores.values())).all()
+        assert native.final["model_name"] == min(scores, key=scores.__getitem__)
         assert np.isfinite(native.best_rmse)
         archive = native.export(tmp_path / "residual_composition.n4a")
         predicted = np.asarray(nirs4all.predict(archive, features[30:]).y_pred).ravel()

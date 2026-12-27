@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -16,6 +17,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.workspace import open_workspace
 
 RNG = np.random.default_rng(11)
 
@@ -66,6 +68,33 @@ def test_rows_without_a_group_label_stay_together_with_a_warning(values: list[An
 
 def _run(pipeline: list[Any], dataset: SpectroDataset, **options: Any) -> Any:
     return nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, save_charts=False, plots_visible=False, **options)
+
+
+def test_a_run_with_missing_repetitions_is_stored(tmp_path: Path) -> None:
+    """12 rows without a label stay in one fold. The workspace has the scores of the run, which are those of its folds."""
+    labels = [float("nan") if i < 12 else float(i // 3) for i in range(30)]
+    dataset = _dataset(24, {"sample": labels}, repetition="sample")
+    dataset.set_aggregate("sample")
+    with pytest.warns(UserWarning, match="12 of 24 training rows have no label in 'sample'"):
+        result = nirs4all.run([KFold(3, shuffle=True, random_state=2), Ridge()], dataset, workspace_path=tmp_path / "ws", verbose=0, save_charts=False)
+    folds = list(_validation_rows(result).values())
+    assert sorted(row for fold in folds for row in fold) == list(range(24))
+    assert sum(set(range(12)) <= set(fold) for fold in folds) == 1
+    assert all(set(range(row - row % 3, row - row % 3 + 3)) <= set(fold) for fold in folds for row in fold if row >= 12)
+    x, y = dataset.x({"partition": "train"}), np.ravel(dataset.y({"partition": "train"}))
+    for row in result.filter(partition="val"):
+        if row["fold_id"] in ("fold0", "fold1", "fold2"):
+            held = np.isin(np.arange(24), row["sample_indices"])
+            expected = np.sqrt(np.mean((Ridge().fit(x[~held], y[~held]).predict(x[held]) - y[held]) ** 2))
+            assert row["scores"]["val"]["rmse"] == pytest.approx(expected, rel=1e-9)
+    with open_workspace(tmp_path / "ws") as workspace:
+        stored = workspace.predictions().filter_predictions()
+
+    def scores(rows: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[Any, ...]]:
+        return {(row["fold_id"], row["partition"]): (row["scores"], np.asarray(row["y_pred"]).tolist()) for row in rows}
+
+    assert len(stored) == len(scores(stored))
+    assert scores(stored) == scores(result.predictions.filter_predictions())
 
 
 def test_a_site_may_be_in_training_and_test_but_not_on_both_sides_of_a_fold() -> None:

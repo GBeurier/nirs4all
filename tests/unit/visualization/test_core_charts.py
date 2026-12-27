@@ -4,13 +4,14 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib import pyplot as plt
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import confusion_matrix
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import KFold, StratifiedKFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.visualization import chart
+from nirs4all.workspace import open_workspace
 
 
 @pytest.fixture(autouse=True)
@@ -35,6 +36,50 @@ def test_confusion_matrix_shows_the_classes_of_the_user(tmp_path, classes):
     panel, = chart("confusion_matrix", result).description["panels"]
     np.testing.assert_array_equal(np.reshape(panel["series"][0]["color"]["values"], (3, 3)), expected)
     assert all(panel[side]["categories"] == [str(name) for name in classes] for side in ("x", "y"))
+
+
+def _repeated(name, values):
+    """Ten lots of three scans, with the last three lots as test rows."""
+    lots = np.repeat([f"lot{number}" for number in range(10)], 3)
+    x = np.random.default_rng(4).normal(size=(30, 3)) + np.repeat(np.eye(3)[np.arange(10) % 3], 3, axis=0)
+    dataset = SpectroDataset(name)
+    dataset.add_samples(x[:21], {"partition": "train"})
+    dataset.add_samples(x[21:], {"partition": "test"})
+    dataset.add_targets(values(x, np.repeat(np.arange(10), 3)))
+    dataset.add_metadata(pd.DataFrame({"lot": lots}))
+    return dataset, x
+
+
+def _live_and_reopened(steps, dataset, workspace):
+    result = nirs4all.run(steps, dataset, workspace_path=workspace, save_charts=False, verbose=0, random_state=1)
+    with open_workspace(workspace) as stored:
+        return result, stored.experiment(stored.runs()[0]["run_id"])
+
+
+def test_a_chart_shows_the_scans_or_the_means_of_the_lots(tmp_path):
+    dataset, x = _repeated("lots", lambda x, lot: x[:, 0] + lot)
+    y = np.ravel(dataset.y())
+    predicted = Ridge().fit(x[:21], y[:21]).predict(x[21:])
+    scans, means = np.array([y[21:], predicted]), np.array([y[21:], predicted]).reshape(2, 3, 3).mean(axis=2)
+    for result in _live_and_reopened([KFold(3), Ridge()], dataset, tmp_path / "project"):
+        for options, expected in (({}, scans), ({"by_repetition": "lot"}, means)):
+            drawn = chart("observed_predicted", result, scope="refit", **options).description
+            points, = (series for series in drawn["panels"][0]["series"] if series["color"] == {"category": "test"})
+            np.testing.assert_allclose(np.sort([points["x"], points["y"]]), np.sort(expected), rtol=1e-8)
+            assert ("lot" in drawn["title"].split("joined")[-1]) == bool(options)
+
+
+def test_the_scans_of_a_lot_have_a_mean_probability_or_a_vote(tmp_path):
+    dataset, x = _repeated("kinds", lambda x, lot: lot % 3)
+    kinds = np.repeat(np.arange(10), 3) % 3
+    model = LogisticRegression().fit(x[:21], kinds[:21])
+    mean = model.predict_proba(x[21:]).reshape(3, 3, 3).mean(axis=1).argmax(axis=1)
+    vote = np.array([np.bincount(scans).argmax() for scans in model.predict(x[21:]).reshape(3, 3)])
+    assert mean.tolist() != vote.tolist()
+    for result in _live_and_reopened([StratifiedKFold(3), LogisticRegression()], dataset, tmp_path / "project"):
+        for method, expected in ((None, mean), ("mean", mean), ("vote", vote)):
+            panel = chart("confusion_matrix", result, by_repetition="lot", repetition_method=method).description["panels"][0]
+            np.testing.assert_array_equal(np.reshape(panel["series"][0]["color"]["values"], (3, 3)), confusion_matrix(kinds[21::3], expected, labels=[0, 1, 2]))
 
 
 def _dataset():

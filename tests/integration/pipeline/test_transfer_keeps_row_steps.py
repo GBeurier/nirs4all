@@ -46,8 +46,8 @@ def test_the_model_learns_from_the_rows_of_the_recipe(tmp_path, monkeypatch, ste
     monkeypatch.chdir(tmp_path)
     with nirs4all.run([*steps, StandardScaler(), KFold(3), {"model": models}], OLD, verbose=0, save_charts=False) as original:
         origin = original.export(tmp_path / "source.n4a")
-        trust = {} if source == "archive" else {}
-        with nirs4all.retrain(origin if source == "archive" else original.best, NEW, mode=mode, verbose=0, save_charts=False, **trust) as result:
+        with nirs4all.retrain(origin if source == "archive" else original.best, NEW, mode=mode, verbose=0, save_charts=False) as result:
+            alpha = (result if mode == "full" else original).final["params"].get("alpha", 1.0)
             predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "new.n4a"), NEW[0]).y_pred)
 
     # In transfer mode the scaler keeps the state of the original rows. The filter is fitted on the new targets.
@@ -66,6 +66,8 @@ def test_the_model_learns_from_the_rows_of_the_recipe(tmp_path, monkeypatch, ste
         x, y = np.concatenate([x, x + 0.5]), np.concatenate([y, y])
     if mode == "full":
         scaler = StandardScaler().fit(x)
+    expected = Ridge(alpha).fit(scaler.transform(x), y).predict(scaler.transform(NEW[0]))
+    np.testing.assert_allclose(predicted, expected, rtol=1e-4, atol=1e-4)
 
 
 WEIGHTED = {"model": roles.WeightedPLS(n_components=2), "fit_inputs": {"sample_weight": "w"}}

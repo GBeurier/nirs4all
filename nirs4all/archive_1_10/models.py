@@ -219,10 +219,28 @@ class FittedChain:
         return np.hstack([_apply(steps, block) for steps, block in zip(self.source_steps, blocks, strict=True)])
 
 
+def _by_source(X: np.ndarray, widths: tuple[int, ...], chains: list[list[Any]]) -> list[np.ndarray]:
+    """The sources of a matrix, each after its own steps."""
+    if X.shape[1] != sum(widths):
+        raise ValueError(f"The model reads {len(widths)} sources with {list(widths)} columns, and the new rows have {X.shape[1]} columns.")
+    return [_apply(steps, part) for steps, part in zip(chains, np.split(X, np.cumsum(widths)[:-1], axis=1), strict=True)]
+
+
 def _apply(steps: list[Any], X: Any) -> np.ndarray:
     for step in steps:
         X = step.transform(X)
     return np.asarray(X.toarray() if hasattr(X, "toarray") else X)
+
+
+class JoinedSources:
+    """The steps of each source, and one model on their columns side by side."""
+
+    _model: Any
+    _source_chains: list[list[Any]]
+    _source_widths: tuple[int, ...]
+
+    def predict(self, X: Any) -> np.ndarray:
+        return np.asarray(self._model.predict(np.hstack(_by_source(X, self._source_widths, self._source_chains))))
 
 
 class MergedBranches(FittedStep):
@@ -236,6 +254,22 @@ class MergedBranches(FittedStep):
         if self.merge_mode == "all":
             blocks += [_columns(branch["model"].predict(block)) for branch, block in zip(self._fitted_branches, blocks, strict=True)]
         return np.concatenate(blocks, axis=1)
+
+
+class FilterRouter(FittedStep):
+    """Two branches: a filter chooses the one that reads each row."""
+
+    predicate_: Any
+    branches_: list[list[Any]]
+    width_: int
+
+    def transform(self, X: Any) -> np.ndarray:
+        keep = np.asarray(self.predicate_.get_mask(X), dtype=bool)
+        result = np.empty((len(X), self.width_))
+        for steps, rows in zip(self.branches_, (keep, ~keep), strict=True):
+            if rows.any():
+                result[rows] = _apply(steps, X[rows])
+        return result
 
 
 class LabelTransform(FittedStep):
@@ -290,12 +324,16 @@ class SourceEstimator:
 
 
 class MultimodalEstimator(SourceEstimator):
-    """The sources in their order, for a multimodal regressor."""
+    """The sources in their order, for a multimodal regressor, or for a model of n4m on blocks of columns."""
 
-    source_names: tuple[str, ...]
+    source_names: tuple[str, ...] | None
     _model: Any
+    _block_chains: list[list[Any]]
+    _source_widths: tuple[int, ...]
 
     def predict(self, rows: Rows) -> np.ndarray:
+        if self.source_names is None:
+            return np.asarray(self._model.predict(np.hstack(_by_source(rows.x, self._source_widths, self._block_chains))))
         if missing := sorted(set(self.source_names) - set(rows.sources)):
             raise ValueError(f"The model reads the source {missing[0]!r}, and the new rows do not have it.")
         return np.asarray(self._model.fused(rows.sources))
@@ -381,7 +419,9 @@ CLASSES: dict[str, type] = {
     "_FrozenTransform": FrozenStep,
     "FrozenTransferTransform": TransferredStep,
     "_FittedXChain": FittedChain,
+    "_SourceConcatEstimator": JoinedSources,
     "DuplicationBranchMergeTransformer": MergedBranches,
+    "FilterRouter": FilterRouter,
     "CapturedTargetTransform": LabelTransform,
     "CategoricalTargetTransform": ClassTransform,
     "FlexibleLabelEncoder": LabelEncoder,

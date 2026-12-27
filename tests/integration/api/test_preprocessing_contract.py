@@ -5,6 +5,7 @@ from copy import deepcopy
 import numpy as np
 import pytest
 from n4m import roles
+from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
@@ -53,6 +54,33 @@ def test_public_sample_augmentation_refuses_unmixed_targets(tmp_path, engine, ki
     np.testing.assert_array_equal(dataset.x({}), before.x({}))
     np.testing.assert_array_equal(dataset.y({}), before.y({}))
     assert dataset.index_column("sample") == before.index_column("sample")
+
+
+class Learned(RegressorMixin, BaseEstimator):
+    """Keeps what each fit receives."""
+
+    fits: list[tuple[np.ndarray, np.ndarray]] = []
+
+    def fit(self, X, y):
+        self.fits.append((np.array(X), np.array(y)))
+        self.mean_ = np.mean(y)
+        return self
+
+    def predict(self, X):
+        return np.full(len(X), self.mean_)
+
+
+@pytest.mark.parametrize("name", ["Mixup", "LocalMixup"])
+def test_a_mixed_row_has_the_same_parents_and_weight_in_its_target(name):
+    """The last column is the target, so it stays equal to the target in each mix. The other columns come twice, with other targets."""
+    x = np.random.default_rng(0).normal(size=(24, 6))
+    x[12:, :5] = x[:12, :5]
+    Learned.fits.clear()
+    nirs4all.run([{"sample_augmentation": {"transformers": [getattr(roles, name)()], "count": 2}}, KFold(3), Learned()], (x, x[:, 5]), save_artifacts=False)
+    assert [len(rows) for rows, _ in Learned.fits] == [48, 48, 48, 72]
+    for rows, targets in Learned.fits:
+        np.testing.assert_allclose(rows[:, 5], targets, rtol=0, atol=1e-12)
+        assert np.isin(targets, x[:, 5]).sum() < len(targets) - 10  # The mixes are no copies.
 
 
 @pytest.mark.parametrize("merge_position", ["before_selector", "after_selector"])

@@ -236,6 +236,10 @@ def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, t
         assert row[f"{row['partition']}_score"] == pytest.approx(_score(row), rel=1e-4, abs=1e-4), (row["model_name"], row["partition"], row["fold_id"])
 
     stored = check(best, nirs4all.predict(result.export(tmp_path / "best.n4a"), new_rows))
+    # The models of a site predict its rows only.
+    finals = result.filter(partition="test", fold_id="final")
+    for number, row in enumerate(row for row in finals if len(row["sample_indices"]) == len(truth)):
+        check(row, nirs4all.predict(result.export(tmp_path / f"{number}.n4a", source=row), new_rows))
     run_id = result.run_id
     result.close()
     check(best, predict_stored(tmp_path / "workspace", run_id, new_rows))

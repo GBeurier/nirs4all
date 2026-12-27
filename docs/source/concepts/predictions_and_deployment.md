@@ -130,7 +130,7 @@ Two retraining modes are available:
 
 | Mode         | What it does                                         |
 |--------------|------------------------------------------------------|
-| `"full"`     | Retrain everything from scratch using the same pipeline definition. Preprocessing and model are both re-fitted on the new data. |
+| `"full"`     | Retrain everything from scratch using the same pipeline definition, with its folds, its variants and its search. Preprocessing and model are both re-fitted on the new data. |
 | `"transfer"` | Keep the saved preprocessing chain, retrain only the model on new data. Useful when the spectral characteristics remain similar. |
 
 `mode="finetune"` is refused: `retrain()` cannot continue the training of a fitted

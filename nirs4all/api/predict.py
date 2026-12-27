@@ -10,7 +10,7 @@ from nirs4all_core import RunResult
 
 from nirs4all import archive_1_10
 
-from .core_model import core_model
+from .core_model import core_model, refuse
 from .core_model import predict as predict_on_core
 from .results import PredictResult
 
@@ -37,13 +37,19 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
     Example:
         >>> nirs4all.predict("model.n4a", X_new).to_dataframe()
     """
+    refuse(options)
     if isinstance(model, (str, Path)) and not Path(model).exists():
         raise FileNotFoundError(f"There is no model file `{model}`.")
     if sample_ids is not None:
+        if isinstance(data, Mapping) and data.get("sample_ids") is not None:
+            raise ValueError("give the names of the rows in `data` or in `sample_ids`, not in both")
         data = {**(data if isinstance(data, Mapping) and "X" in data else {"X": data}), "sample_ids": sample_ids}
     fitted = core_model(model)
-    if fitted is None and isinstance(model, (str, Path)) and archive_1_10.is_archive(model):
-        return archive_1_10.predict(model, data)
+    old = model if isinstance(model, archive_1_10.Archive) else archive_1_10.open_archive(model) if fitted is None and isinstance(model, (str, Path)) else None
+    if old is not None:
+        return old.predict(data)
+    if fitted is None and isinstance(model, (str, Path)):
+        raise ValueError(f"`{model}` is not a model file of nirs4all 1.10 or later. Predict with the version that wrote it, or train again and write the file with `result.export`.")
     if fitted is None:
         raise ValueError("`predict` reads the result of `nirs4all.run`, one of its rows, or a `.n4a` file of `result.export`.")
     return predict_on_core(fitted, data, options)

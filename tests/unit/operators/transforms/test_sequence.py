@@ -113,6 +113,9 @@ def test_channel_contract_and_explicit_feature_names():
     np.testing.assert_array_equal(encoder.get_feature_names_out(["a", "b"]), encoder.get_feature_names_out())
     with pytest.raises(ValueError, match="2 distinct"):
         encoder.get_feature_names_out(["a"])
+    with pytest.raises(ValueError, match="in this order: a, b"):
+        encoder.get_feature_names_out(["b", "a"])
+    encoder.set_params(channel_names=None).fit(_batch())
     assert encoder.get_feature_names_out(["left", "right"])[0] == "left_mean"
 
 

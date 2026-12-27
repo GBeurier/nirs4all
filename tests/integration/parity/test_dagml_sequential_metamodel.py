@@ -29,7 +29,7 @@ def test_named_probability_source_metamodel_uses_native_oof():
         save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
-    assert native.cv_best["model_name"] in {"LogisticRegression", "RandomForestClassifier", "MetaModel_LogisticRegression"}
+    assert native.cv_best["model_name"] == "MetaModel_LogisticRegression"
 
 
 @pytest.mark.parametrize("source_models", ["all", ["RandomForestClassifier"]])
@@ -53,7 +53,11 @@ def test_multiple_probability_sources_feed_native_metamodel(source_models):
         save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
-    assert "MetaModel_LogisticRegression" in native.get_models()
+    scores = {row["model_name"] for row in native.filter(partition="val", fold_id="avg")}
+    # A model that no stack reads is not trained, and a stack stands for the models that it reads.
+    others = {"LogisticRegression"} if source_models == "all" else set()
+    assert scores == {"RandomForestClassifier", "MetaModel_LogisticRegression"} | others
+    assert native.cv_best["model_name"] == "MetaModel_LogisticRegression"
 
 
 def test_sequential_classification_metamodel_learns_from_the_probabilities():

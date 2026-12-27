@@ -137,7 +137,7 @@ one_site_each = [{"branch": {"by_metadata": "site", "steps": [roles.SNV(), PLSRe
 | --- | --- |
 | `nirs4all.predict` | Applies the fitted steps and the model to new rows. Nothing learns. |
 | `nirs4all.explain` | Gives the effect of each wavelength on the predictions |
-| `nirs4all.retrain(..., mode="full")` | Fits the selected recipe on new data |
+| `nirs4all.retrain(..., mode="full")` | Runs the complete recipe on new data: folds, variants and search |
 | `nirs4all.retrain(..., mode="transfer")` | Keeps the fitted transforms, and fits the model on new data |
 
 ## Next Steps

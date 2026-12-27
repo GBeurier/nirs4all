@@ -28,6 +28,7 @@ from sklearn.preprocessing import MinMaxScaler, QuantileTransformer, StandardSca
 
 import nirs4all
 from nirs4all.operators.models import BranchScope, MetaModel, StackingConfig
+from tests._core_reads import predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -127,6 +128,7 @@ def test_guide_stack_equals_nested_fits_and_replays(name: str, cohort: Any, tmp_
         assert sorted(row["sample_indices"]) == sorted(test)
         np.testing.assert_allclose(np.ravel(row["y_pred"]), expected(train, folds, x[row["sample_indices"]]), rtol=TOLERANCE, atol=TOLERANCE)
         archive = result.export(tmp_path / "stack.n4a")
+        run_id = result.run_id
 
     points = expected(train, folds, unseen)
     np.save(tmp_path / "unseen.npy", unseen)
@@ -134,6 +136,7 @@ def test_guide_stack_equals_nested_fits_and_replays(name: str, cohort: Any, tmp_
             "print(json.dumps(np.ravel(nirs4all.predict(sys.argv[1], np.load(sys.argv[2])).y_pred).tolist()))")
     cold = subprocess.run([sys.executable, "-c", code, str(archive), str(tmp_path / "unseen.npy")], check=True, capture_output=True, text=True)
     np.testing.assert_allclose(json.loads(cold.stdout.splitlines()[-1]), points, rtol=TOLERANCE, atol=TOLERANCE)
+    np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "workspace", run_id, unseen).y_pred), points, rtol=TOLERANCE, atol=TOLERANCE)
 
     moved = y[::-1].copy()
     again = nirs4all.retrain(archive, (x, moved, {"train": TRAIN}), mode="full", save_charts=False, verbose=0)
@@ -181,3 +184,9 @@ def test_classifier_stack_after_a_scaler_reads_probabilities(cohort: Any, tmp_pa
     np.testing.assert_allclose(np.asarray(final["y_proba"]).reshape(-1, 2), meta.predict_proba(future), atol=1e-6)
 
 
+def test_an_unknown_source_model_is_refused_before_any_fit(cohort: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    x, y = cohort
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **options: pytest.fail("a refused stack was trained"))
+    steps = [SCALE, {"model": Ridge(), "name": "Base"}, {"model": Ridge(), "name": "R"}, {"model": MetaModel(Ridge(), source_models=["Ridge"])}]
+    with pytest.raises(ValueError, match="(?s)Ridge.*Base.*R"):
+        nirs4all.run([KFold(3), *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)

@@ -123,7 +123,7 @@ meta = MetaModel(Ridge(), stacking_config=StackingConfig(branch_scope=BranchScop
 MetaModel(
     model=Ridge(),            # Required: sklearn-compatible meta-learner
     source_models="all",      # Source selection mode
-    use_proba=False,          # Use probabilities (classification)
+    use_proba=False,          # True refuses a stack of regressors
     stacking_config=None,     # StackingConfig instance
 )
 ```
@@ -182,8 +182,8 @@ pipeline = [
 ]
 ```
 
-Without a `metric`, `select` ranks regressors by RMSE and classifiers by
-balanced accuracy.
+Without a `metric`, `select` and `test_aggregation` use the metric of the run, `selection={"metric": "r2"}`. Without it,
+they rank regressors by RMSE and classifiers by balanced accuracy.
 
 ### Pattern 3: Branch Stacking
 
@@ -259,7 +259,7 @@ pipeline = [
 
 With two classes, each base model gives one column, the probability of the second class. With three classes or more, it gives one column for each class. These are the columns of scikit-learn's `StackingClassifier`.
 
-With `use_proba=False`, each base model gives one column, the number of the predicted class in the sorted class names. With three classes or more, a linear last model reads these numbers as an order, so its result depends on the names. Prefer `use_proba=True`.
+A stack of classifiers reads the probabilities with or without `use_proba=True`, because the numbers of the classes have no order. `use_proba=True` also refuses a stack of regressors.
 
 ## Best Practices
 
@@ -347,7 +347,7 @@ class MetaModel:
         - ["PLS_3", "PLS_5"]: Use the models with these names. A model
           without a name is called by its class
     use_proba : bool
-        For classification: use probabilities instead of predictions
+        True refuses a stack of regressors. Classifiers always give their probabilities
     stacking_config : StackingConfig
         The branches and the stacks that this one reads
     """

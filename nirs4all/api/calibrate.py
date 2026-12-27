@@ -182,8 +182,8 @@ def conformal_metrics(
         ``unit_coverage``, ``row_metrics`` and ``groups``. A width that is infinite is ``None``.
     """
     calibration = prediction.metadata.get("calibration")
-    if calibration is None:
-        raise ValueError("this prediction has no calibration: use the result of nirs4all.predict_calibrated")
+    if calibration is None or prediction.sample_ids is None:
+        raise ValueError("this prediction has no calibration or no sample_ids: use the result of nirs4all.predict_calibrated")
     applied = _apply(calibration, prediction.y_pred, _names_of(prediction, sample_ids) or [], y_true=y_true, unit_ids=unit_ids, groups=groups)
     return [{name: value for name, value in result.items() if name != "cells"} for result in applied["results"]]
 

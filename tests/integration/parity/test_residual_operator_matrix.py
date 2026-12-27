@@ -12,6 +12,7 @@ from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
 
 from ._datasets import dataset_path
+from .test_ported_a_residual_oof_oracle import _Residual
 
 
 def _operator(kind: str):
@@ -37,8 +38,8 @@ def test_residual_public_operator_pair_cv_refit_archive(tmp_path, base, learner)
     native = nirs4all.run(pipeline, source, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
-        rows = native.predictions.filter_predictions(partition="val")
-        fold_rows = [row for row in rows if row["model_name"].endswith("residual_fusion") and str(row["fold_id"]).removeprefix("fold").isdigit()]
+        rows = native.filter(model_name=f"Residual_{type(model.base).__name__}+{type(model.learner).__name__}", partition="val")
+        fold_rows = [row for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
         assert len(fold_rows) == 2
         assert {str(row["fold_id"]).removeprefix("fold") for row in fold_rows} == {"0", "1"}
         for row in fold_rows:
@@ -47,7 +48,10 @@ def test_residual_public_operator_pair_cv_refit_archive(tmp_path, base, learner)
             assert np.isfinite(points).all()
             assert np.isfinite(row["val_score"])
         assert np.isfinite(native.cv_best_score)
-        features = DatasetConfigs(source).get_dataset_at(0).x({"partition": "test"}, layout="2d")
+        dataset = DatasetConfigs(source).get_dataset_at(0)
+        x, features = (np.asarray(dataset.x({"partition": part}, layout="2d")) for part in ("train", "test"))
+        by_hand = _Residual(x, np.ravel(dataset.y({"partition": "train"})), lambda: _operator(base), lambda: _operator(learner), 0.5)
         archive = native.export(tmp_path / "operator_pair.n4a")
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, features).y_pred), by_hand.predict(np.arange(len(x)), features), rtol=1e-8)
     finally:
         native.close()

@@ -9,10 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Numbers and rows that are checked
+
+- `robustness` refuses predictions with other `sample_ids` or another number of rows than the data. It scored them
+  against the targets of other samples. A model of `retrain(mode="transfer")` gets the names of the rows.
+- `PredictResult.to_dataframe` refuses interval limits that do not have the shape of the predictions, and `repr` lists
+  the coverages.
+- `retrain(refit=False)` is refused, as in 1.10: it trained a final model all the same.
+- `tuning` reads a recipe whose steps are class names, as `["sklearn.linear_model.Ridge"]`, and a step named
+  `passthrough` or `None`.
+- A changed, incomplete or older `.n4a` file is refused with the name of the file and what to do.
+
+### Results, charts and multimodal models
+
+- The chart steps draw with `save_artifacts=False` too, as in 1.10: the option concerns the models. The log names the best model in
+  validation and its score.
+- `MultimodalRegressor` and `MultimodalClassifier` accept a list of matrices in the order of `transformers` again, in `fit` and `predict`.
+  `MultimodalClassifier` has `decision_function` again when its model has it. A second `fit` that fails leaves the model as it was.
+- `result.searches` lists the searches of every recipe, with their `run_id`.
+- `predict` accepts numbers in `sample_ids`, and answers with texts, as the training does.
+- A file of 1.10 with a `by_filter` or `by_tag` branch before the model predicts. It was refused.
+- A search with `tuning` that goes on with other training rows, another recipe or other folds is refused with a message that says so.
+
 ### Rules that IO and Core have now
 
 - The targets of a file keep the names of their columns in the results and in the `.n4a` file, as `protein`. The name was
-  lost, as in 1.10, which wrote `y0`.
+  lost, as in 1.10, which wrote `y0`. Arrays have them with `{"X": X, "y": y, "target_names": ["protein", "moisture"]}`.
+- A model of several sources reads a matrix with their columns side by side, in the order of the training, as in 1.10.
+- `tuning` with `model__alpha` reaches the model inside each `MultimodalRegressor` of an `_or_`, as in 1.10.
+- `MultimodalRegressor` and `MultimodalClassifier` read the sources that `transformers` names, and leave the others. So one
+  search compares fusions of other sources.
+- With `fusion="intermediate"`, the model gets its blocks in the written order of `transformers`. A recipe sorted them by name.
+- A subclass of `SpectroDataset` can name its sources with `source_name(index)`. Two sources with as many columns were
+  exchanged without a message when only this function named them.
+- A recipe can be a NumPy array of steps.
 - The default unit of a calibration, the samples that trained a model, the count of the rows of targets and metadata, and
   the type of a metadata column come from IO and Core. The other languages have the same rules.
 - Core alone says whether a run has seen the rows of `calibrate` and `robustness`: it reads the whole dataset, and
@@ -26,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   targets, groups, folds and copies. `predict`, `explain`, `calibrate`, `robustness` and the search use the same way.
 - `winner` of `tuning` is gone. Give the rows that score the final model as the test rows of the dataset:
   `(X, y, {"train": rows, "test": rows})`. `tuning` with `score_data` accepts any form of dataset for the training.
+- `tuning` reads the training rows as a run without it. With `storage`, `score_data` or `calibration_data`, `repetition`
+  was refused and repeated `sample_ids` were duplicates. The training rows are a dataset of `run`: write
+  `{"X": X, "y": y, "sample_ids": names, "groups": labels}` in place of a tuple of five, and a dataset with only its
+  training rows in place of `{"dataset": ..., "selector": ...}`. `score_data` and `calibration_data` still take both.
 - The numbers of a metadata column stay whole when another partition does not have this column: the name of
   a sample is `7`, as it is when each partition has the column. It was `7.0`.
 - `sample_indices` count the rows that you gave, also when a partition with your own name stands before the others.
@@ -60,6 +94,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `score_data`, `predict` and `calibrate`. `calibrate` takes `groups` beside `X` and `y`.
 - A multimodal file of 1.10 that needs a missing or an older package is refused with the name of the package, before its
   models are loaded.
+- A `.n4a` file of 1.10 predicts when its steps or its MBPLS read several sources (`by_source`, then `merge: "concat"`).
+- `predict` and `export` refuse the row of one fold, such as `fold0`: a run keeps no model of a fold, and the final model
+  answered in its place. Take the row `final` or `avg` of this pipeline: `result.cv_best` predicts as before.
+- `predict` and `load_session` read the files that 1.10 wrote with `engine="native"`, with `{"record": ..., "partition": ...}`
+  for an IO record. `inspect_n4a` describes every 1.10 file, and loads no object of Python.
+- A closed session raises `SessionClosedError`. After `close()`, it could still run, and gave errors about a missing model.
+- `predict` refuses `sample_ids` given twice, and an option that it does not know, before it reads the model.
+- The figures `waterfall` and `force` of `explain` start from the base value of the row that they show. With
+  `baseline="interpolate"`, they started from the mean of all rows and ended beside the prediction. With `lime` and
+  `occlusion`, they are refused before the model is read.
+- A `SpectroDataset` without `aggregate` gives no warning about `aggregate`.
 - A `RaggedSeriesSource` trains a recipe again: `RaggedSeriesEncoder(roles.RaggedSummary(...))` is the first step
   that reads it, alone or in the steps of this source beside other ones. New rows and `.n4a` files work.
 - `result.export(path, source=row)` and `nirs4all.predict(row, X)` accept a base model of a stack.
@@ -83,6 +128,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nirs4all_core.pipeline_columns(20, recipe, host=nirs4all_core.SklearnHost())` gives the number of columns after each
   step, without a run. `run` refuses a recipe before the first fit when each of its variants asks for more components
   than it has columns.
+
+### Stacks, networks and recipes with the numbers of the run
+
+- **Export again a stack on another stack with `test_aggregation`.** Its file could give other predictions than the run,
+  when the first stack chooses its models (`TopKByMetricSelector`, `"select": "best"`).
+- With `selection={"metric": "r2"}`, a stack ranks its models and its folds by R², and no longer by RMSE.
+- `train_params` of a step make the final model when `finetune_params` searches the same parameter: with `batch_size` 8
+  in the step and 2 or 4 in the trials, the final network had the size of the last search.
+- `row["model_name"]` of a `ResidualModel` names the complete model, as in 1.10. Its learner had this name.
+- A subclass of `SpectroDataset` that redefines `y()` gives its own targets to a run, as in 1.10.
+- A splitter of your own needs `split(X, y=None)` only, as in 1.10.
+- `TopKByMetricSelector(k=2)` keeps the two best models, by the mean of their folds. It kept the two best folds, which
+  could be those of one model. The same for `per_class` and for `DiversitySelector`, which has no `preferred_classes`
+  any more: they changed only the order of the columns.
+- `ExplicitModelSelector([])`, `TopKByMetricSelector(k=0)` and `DiversitySelector(max_per_class=0)` stop at once.
+
 ### Recipes and messages
 
 - A recipe file can have `name`, `random_state`, `refit`, `selection`, `tuning` and `generation` beside its steps. An
@@ -363,7 +424,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A search with `finetune_params` accepts them too. SDK 1.10.0 stopped with an error of scikit-learn.
 - A key that no run reads now gives a warning in more places: in `_range_` and `_log_range_`, in the search
   space of a parameter (`"logg": True`), in `concat_transform`, beside `transformer` in `sample_augmentation`,
-  in a nested component (`"param"` in place of `"params"`) and at the root of a recipe (`random_stat`).
+  and in a nested component (`"param"` in place of `"params"`). At the root of a recipe (`random_stat`), it stops the run.
   `target_size` and the other options of a balance give one without `balance`.
 - **Recheck a recipe with `RFECV()`, `RFE()`, `KMeans()` or a `Pipeline` that ends with one of them before a model.**
   It runs as a second model, as in SDK 1.10.0, and the next model gets the data without it. A warning now says so and
@@ -572,8 +633,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer stops the run. The model is trained, validated and refitted. The new samples get
   predictions without a score, in the partition `"prediction"`, and a warning says so, as with
   a column of empty cells.
-- A step such as `SavitzkyGolay` before `sample_augmentation` accepts missing values, for
-  a model that takes them. SDK 1.10.0 said that the replay of the transform differs.
+- A step that accepts missing values, such as `StandardScaler`, runs before
+  `sample_augmentation`, for a model that takes them. SDK 1.10.0 said that the replay of the
+  transform differs.
 - **Recheck runs on `(X, y, {"train": 18})`, and on masks or slices in this form,
   when `y` is a pandas Series.** SDK 1.10.0 chose the rows of `y` by their index, so
   after `train_test_split` the targets belonged to other spectra: an RMSECV of 1.989
@@ -1149,8 +1211,8 @@ libraries. These parts left it:
   2 to 1.354.
 - A `SpectroDataset` built in memory with `set_aggregate` now gets its `_agg`
   rows. SDK 1.10.0 ignored the setting, also with one target.
-- `aggregate` accepts a text column with empty names, also from files. The rows
-  without a name are one group, as in a column of numbers.
+- `aggregate` accepts a text column with empty names, also from files. Each row
+  without a name is one sample in the scores, with a warning that counts these rows.
 - **Recheck runs of `DatasetConfigs.from_io` and `from_io_infer` on data with
   several scans for each `sample_id`.** SDK 1.10.0 put scans of one sample in
   several folds unless you gave `repetition`, so the scores were too good. The
@@ -1196,17 +1258,17 @@ libraries. These parts left it:
 - `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
   now reports the class probabilities.
 
-- A key that a step does not read now gives a warning, with the accepted
-  keys. The recipe still runs as if the key were absent, as in SDK 1.10.0,
-  which gave no message. **Recheck the recipes that warn.** Frequent cases:
-  - `{"model": Ridge(), "params": {"alpha": 10}}` trains the default model.
-    Write `model_params`.
+- A key that a step does not read stops the run. SDK 1.10.0 ran the recipe as if the
+  key were absent, without a message. **Recheck the results of these recipes.** Frequent cases:
   - `feature_augmentation` reads `action`, not `mode`.
   - `fit_on_all` or `steps` beside `model`, `fill_value` without `na_policy`,
     and `parallel` or `n_jobs` beside `branch` have no effect.
   - Of two step keywords in one step, such as
-    `{"y_processing": ..., "exclude": ...}`, only one runs. Write one step for
+    `{"y_processing": ..., "exclude": ...}`, only one ran. Write one step for
     each.
+- **Run again the recipes with `params` beside a model object.**
+  `{"model": Ridge(), "params": {"alpha": 10}}` now trains `Ridge(alpha=10)`. SDK 1.10.0
+  trained the default model.
 - **Read again the results of `finetune_params` after an `n4m.roles` step, and
   run these searches again.** The search scored its candidates on the spectra
   before that step, so the final model could get the wrong parameters. In an
@@ -1221,7 +1283,7 @@ libraries. These parts left it:
   `use_pipeline_folds_for_aom: "auto"` now runs with these folds. `"required"` is
   refused before the run, with the class to use instead. SDK 1.10.0 refused both.
 - After `finetune_params`, `best_params` gives the selected values on the
-  rows of the final model. It was empty. The other rows stay empty.
+  rows of the final model, where it was empty, and on the row of each fold, which has its own search.
 - The searches of `finetune_params` can be read. `result.tuning_results` has one search
   for each model and fold and one for the final model, with the space, the best
   parameters and every trial (number, parameters, score, state). `result.tuning_result`
@@ -1279,9 +1341,8 @@ libraries. These parts left it:
   `calibrate` on a dataset with `predictor=`: a scikit-learn `Pipeline`,
   `TransformedTargetRegressor`, bagging or stacking model stopped with an
   error, because its `predict` method does not take them.
-- `run(tuning=...)` warns when no trial completed, and shows the first error.
-  SDK 1.10.0 returned the best value 1e308 without a message. With a `winner`,
-  the run is refused with this error.
+- `run(tuning=...)` stops when no trial completed, and shows the first error and its
+  trial. SDK 1.10.0 returned the best value 1e308 without a message.
 - **Recheck scores read with `result.top(aggregate=...)`.** SDK 1.10.0 ignored
   `aggregate`, `aggregate_method` and `aggregate_exclude_outliers` in `top`
   and returned the score per scan. They now act as `by_repetition`,
@@ -1427,7 +1488,8 @@ libraries. These parts left it:
   `{"split": "sklearn.model_selection.KFold", "params": {"n_splits": 3}}` now uses 3 folds. SDK
   1.10.0 used 5, the default, without a message. `split_params` works too. A list recipe with the
   class itself, `{"split": KFold}`, with or without `params`, stopped. It now runs in the same
-  way. Beside an instance, such as `KFold(4)`, `params` has no effect and gives a warning.
+  way. Beside an instance, `params` sets its other parameters, and a second value for one that
+  the instance has, such as `n_splits` of `KFold(4)`, is refused.
 - **Run again the searches with a tuple of two numbers in `finetune_params`.**
   `"n_components": (1, 6)` now tries the whole numbers from 1 to 6, as `("int", 1, 6)` and as
   documented. A recipe given as a list tried only 1 and 6, with both optimizers. In one example
@@ -1636,9 +1698,9 @@ refused now get a message that says what to write instead.
   classifier with one output and `CrossEntropyLoss`, a network with fewer outputs than classes,
   and a `study_name` that the storage already holds without `resume`. They ended a traceback.
 - `nirs4all.visualization.chart_utils` can be the first import of a script.
-- Clear messages for four mistakes: `export_native_archive` to a file that exists,
-  `calibrate` with a selector that finds no sample, `sample_augmentation` with a list in place
-  of a dictionary, and a class object under `"class"`.
+- Clear messages for three mistakes: `export_native_archive` to a file that exists,
+  `calibrate` with a selector that finds no sample, and `sample_augmentation` with a list in place
+  of a dictionary. A class object under `"class"` is accepted, as in `{"class": StandardScaler}`.
 - `nirs4all config validate` refuses two kinds of files that it accepted and that `run`
   refuses: a step that holds a note only, such as `{"_comment": "text"}`, and a class without
   its module, such as `KFold` or `SNV`. Its message names the step. A `_comment` beside
@@ -1648,7 +1710,7 @@ refused now get a message that says what to write instead.
 
 - **`nirs4all.calibrate(...)` has a new form, and Nirs4all Core computes it.**
   Give the model and labelled rows that it never saw: `calibrate(model, data,
-  coverages=0.9)`. The model is a run result, a `.n4a` file, a chain ID, a
+  coverages=0.9)`. The model is a run result, a `.n4a` file, a
   fitted estimator or a result of `nirs4all_core.run_pipeline`. The answer is
   a dictionary, which `predict_calibrated(calibration, y_pred, sample_ids)`
   applies to new samples. When you only have predictions, use
@@ -1671,13 +1733,18 @@ refused now get a message that says what to write instead.
   call `predict_calibrated`. `conformal_metrics` gives a list of dictionaries.
   In a workspace, a calibration is saved with
   `save_workspace_calibrated_result`.
+- One row has one name. `calibrate` refuses `sample_ids` that differ from the column `sample_id` of the metadata, and a
+  `PredictResult` two lists of names: a row that trained the model could pass as a new one. `conformal_metrics` asks for
+  the names of the prediction. A name with a space around it is refused.
+- A fitted estimator that answers with a `PredictResult` can be calibrated, and the order of its rows is checked. A tuple
+  of more than four values is refused, as is an empty `conformal_id`.
 - Calibrations made by SDK 1.10 are not read: calibrate again.
 
 ### Robustness reports
 
 - **`nirs4all.robustness(...)` has a new form, and Nirs4all Core computes it.**
   Give the model and labelled rows: `robustness(model, data, scenarios=...)`.
-  The model is a run result, a `.n4a` file, a chain ID, a fitted estimator or
+  The model is a run result, a `.n4a` file, a fitted estimator or
   a result of `nirs4all_core.run_pipeline`. The rows are `(X, y)`, a dictionary
   with `X`, `y`, `sample_ids` and `metadata`, or a dataset with a `selector`.
   The report is a dictionary, and `nirs4all.robustness_rows(report)` gives its
@@ -1756,10 +1823,9 @@ refused now get a message that says what to write instead.
 - For a classifier without probabilities (`LinearSVC`, `RidgeClassifier`,
   `SGDClassifier`, `SVC()`), `predict_proba` returns 1 for the predicted class
   and 0 for the others. SDK 1.10.0 returned 0 everywhere.
-- A multimodal `.n4a` file no longer requires the exact package versions of
-  the export. A newer version is accepted, with one warning for third-party
-  packages. An older or missing package is refused, and so is another Python
-  minor version.
+- A multimodal `.n4a` file of 1.10 no longer checks the package versions of the
+  export. Its objects need these versions: scikit-learn warns about another one,
+  and Python names a package that is missing.
 - A `.n4a` file that this version cannot read is refused with a message that
   names the version that exported it.
 - **Recheck intervals calibrated on samples that trained the model.** They
@@ -1782,9 +1848,8 @@ refused now get a message that says what to write instead.
     test scores can compare them, so the guarantee is `invalidated`.
 - General archive, session and workspace predictions expose the ordered
   sample IDs on `PredictResult.sample_ids`. `data={"X": X, "sample_ids": ids}`
-  names the rows. When the names do not identify each row, for example one name
-  for two scans, a warning says so and the rows keep generated IDs. SDK 1.10.0
-  ignored the names.
+  names the rows. One name for two rows, or another number of names, is refused.
+  SDK 1.10.0 ignored the names.
 - `nirs4all.predict` returns the class probabilities of a classifier on new
   rows: `PredictResult.y_proba`, with the class of each column in
   `class_names`. This includes stacks and joined sources. Both are `None` for
@@ -1793,8 +1858,7 @@ refused now get a message that says what to write instead.
   classes without probabilities. With targets coded 0/1, the run says so in a
   warning. SDK 1.10.0 refused these runs with a splitter. The score is the mean of
   the scores of the targets in every fit, also with generators, `finetune_params`
-  or no splitter. With a splitter or `finetune_params` the targets must be coded
-  0/1. Without them, other numbers and texts train as in SDK 1.10.0.
+  or no splitter. Each target can have its own classes, numbers or texts.
   A row without a class in one of the targets takes no part in the fits and the
   scores of all targets. `result.predictions` has its predicted classes, in the
   partition `prediction`, but the workspace does not store them.
@@ -2000,12 +2064,10 @@ refused now get a message that says what to write instead.
   `store.sqlite` workspaces of SDK 1.10.0 and has no converter.** Use a new
   directory, and keep the old environment to read old results.
   `nirs4all workspace convert` and `copy-v5` are removed. So are
-  `nirs4all.workspace.upgrade` (`upgrade_workspace_copy`) and, in
-  `nirs4all.workspace.compat`, `ConversionRequired`, `build_conversion_command`,
-  `default_conversion_output`, `warn_if_legacy_workspace` and
-  `TARGET_WORKSPACE_FORMAT`. Code that caught `ConversionRequired` catches
-  `UnsupportedWorkspace` of the same module. `WorkspaceFormatInfo` has
-  `supported` in place of `conversion_required` and `conversion_command`.
+  `nirs4all.workspace.upgrade` (`upgrade_workspace_copy`) and
+  `nirs4all.workspace.compat` (`inspect_workspace_format`, `WorkspaceFormatInfo`,
+  `ConversionRequired`). `open_workspace(path)` and a run refuse a folder of 1.10
+  with a message, and do not change it.
 - `duration_ms` in `list_pipelines()` is the time of the variant: training and
   prediction of all its steps in every fold, and in the final fit if the variant is
   selected. It leaves out reading, scoring and storage. SDK 1.10.0 gave the time taken to

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 
 import numpy as np
@@ -43,3 +45,17 @@ def test_an_empty_file_with_the_old_name_does_not_block_a_workspace(tmp_path):
         assert (tmp_path / "store.sqlite").stat().st_size == 0
     with open_workspace(tmp_path) as workspace:
         assert len(workspace.runs()) == 2
+
+
+def test_a_list_of_runs_does_not_load_the_training(tmp_path):
+    X = np.random.default_rng(0).normal(size=(12, 3))
+    nirs4all.run([KFold(2), Ridge()], (X, X[:, 0]), save_charts=False, verbose=0, workspace_path=tmp_path / "project").close()
+    code = """
+import sys
+from nirs4all.workspace import open_workspace
+
+with open_workspace(sys.argv[1]) as workspace:
+    assert len(workspace.find_runs()) == 1
+assert not {"nirs4all.api", "sklearn"} & set(sys.modules)
+"""
+    subprocess.run([sys.executable, "-c", code, str(tmp_path / "project")], check=True, timeout=120)
