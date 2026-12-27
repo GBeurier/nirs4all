@@ -342,12 +342,6 @@ fn routing_is_explicit_and_options_are_strict_without_a_runtime() {
     // Unknown n4a-* names are not silently routed anywhere.
     let message = refuses(&["n4a-fit", "--output", s(&output)], &output);
     assert!(message.contains("unknown archive command: n4a-fit"));
-    // Legacy commands remain available and keep their own option table.
-    let message = refuses(
-        &["inspect", "--archive", s(&garbage), "--output", s(&output)],
-        &output,
-    );
-    assert!(!message.contains("unknown archive command"));
 }
 
 #[test]
@@ -410,19 +404,13 @@ fn produce_inspect_and_predict_keep_physical_row_order_and_target_axes() {
     );
     assert_eq!(readability["semantics"]["status"], "report_only");
     assert_eq!(readability["training_view"]["status"], "readable");
-    // The legacy loader must not claim a canonical container.
-    let legacy = directory.path().join("legacy.json");
-    let message = refuses(
-        &[
-            "inspect",
-            "--archive",
-            s(&source.archive),
-            "--output",
-            s(&legacy),
-        ],
-        &legacy,
-    );
-    assert!(message.contains("keeps the rows of its training: `n4a-predict` reads it"));
+    // The reader of a package without its training rows names the command that reads this file.
+    let error = nirs4all::n4a_native_package::load_native_predictor_package(&source.archive)
+        .err()
+        .expect("a file with its training rows");
+    assert!(error
+        .to_string()
+        .contains("keeps the rows of its training: `n4a-predict` reads it"));
 
     // External prediction, original and permuted physical row order.
     let future = write_json(directory.path(), "future.json", &fixtures.future);
