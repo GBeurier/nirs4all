@@ -180,23 +180,21 @@ observe <- function(plan, work) {
     applied <- do.call(nirs4all_apply_calibration, c(list(calibration), columns(data$query)))
     return(list(fit = owner(calibration), replay = owner(applied)))
   }
-  named_rows <- function() list(x = query$x, sample_ids = query$sample_ids)
   if (identical(plan$route, "native-conformal")) {
     options <- plan$recipe
-    archive <- file_in(work, "n4a")
+    model <- quietly(as.character(to_json(options$pipeline)), nirs4all_dataset(data_text), save_artifacts = FALSE)
+    archive <- nirs4all_export(model, file_in(work, "n4a"))
     calibrated <- file_in(work, "calibrated.n4a")
-    nirs4all_command("workflow-run", list(preprocessing = options$preprocessing, source_id = "spectra", components = to_json(options$components),
-      methods_library = methods, archive = archive, run_id = "run:workflow", results_directory = file_in(work, "results")), data_text)
-    receipt <- nirs4all_command("conformal-calibrate", list(archive = archive, destination = calibrated, source_id = "spectra", methods_library = methods,
-      run_id = "run:calibrate", coverages = to_json(options$coverages), small_sample_policy = to_json(options$small_sample_policy)), read_text(plan$calibration))
+    receipt <- nirs4all_calibrate(archive, read_text(plan$calibration), coverages = unlist(options$coverages),
+                                  small_sample_policy = options$small_sample_policy, archive = calibrated)
     parts <- c(calibration = owner(receipt))
     if ("predict" %in% plan$operations) {
-      loaded <- nirs4all_command("conformal-load", list(archive = calibrated))
-      prediction <- nirs4all_command("conformal-predict", list(archive = calibrated, methods_library = methods, run_id = "run:predict"), named_rows())
+      prediction <- nirs4all_command("conformal-pipeline", list(archive = calibrated, methods_library = methods, run_id = "run:predict"),
+                                    record = list(dataset = json_of(plan$query_record)))
       parts["prediction"] <- owner(prediction)
       if ("metrics" %in% plan$operations) {
-        metrics <- function(ids) nirs4all_command("conformal-metrics", record = list(calibration_json = nirs4all_native_json(loaded),
-          prediction_json = nirs4all_native_json(prediction), truth = list(sample_ids = as.list(ids), values = lapply(query$y, list))))
+        metrics <- function(ids) nirs4all_apply_calibration(calibrated, unlist(prediction$predictions), unlist(prediction$sample_ids),
+                                                           y_true = unlist(query$y), given_ids = ids)
         ids <- unlist(query$sample_ids)
         parts["metrics"] <- owner(metrics(ids))
         parts["reversed_truth_refusal"] <- to_json(tryCatch({metrics(rev(ids)); "accepted"}, error = conditionMessage))
@@ -204,15 +202,6 @@ observe <- function(plan, work) {
     }
     fit <- paste0("{", paste0(vapply(names(parts), to_json, ""), ":", parts, collapse = ","), "}")
     return(list(fit = raw(fit), replay = none))
-  }
-  if (identical(plan$route, "native-tune")) {
-    options <- plan$recipe
-    archive <- file_in(work, "n4a")
-    model <- nirs4all_command("tuning-run", list(trials = options$trials, seed = options$seed, sampler = "random", metric = options$metric,
-      source_id = "spectra", methods_library = methods, archive = archive, run_id = "run:tuning"), data_text)
-    replay <- if ("predict" %in% plan$operations) owner(nirs4all_command("workflow-predict",
-      list(archive = archive, methods_library = methods, run_id = "run:predict"), named_rows())) else none
-    return(list(fit = owner(model), replay = replay))
   }
   several <- identical(plan$route, "native-multimodal")
   shared <- "workspace" %in% plan$operations
