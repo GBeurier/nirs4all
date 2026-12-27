@@ -544,7 +544,7 @@ fn final_scores(results: &Value, rows: &mut [Value]) -> Result<()> {
     let finals = read_results(results, &request)?;
     for row in rows {
         let mut same = finals.iter().filter(|last| {
-            ["variant_id", "model_id"]
+            ["variant_id", "model_id", "output"]
                 .iter()
                 .all(|name| row[*name] == last[*name])
         });

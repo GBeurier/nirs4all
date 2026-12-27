@@ -7,7 +7,7 @@ use dag_ml_results::{NativePredictionRow as Row, NativeResultsView};
 use serde_json::Value;
 
 use super::*;
-use crate::results_read::{model, node};
+use crate::results_read::{model, node, output, Output};
 
 /// The stored rows of a run, with the reports of DAG-ML when the rows hold no score.
 pub(super) struct Results {
@@ -127,10 +127,9 @@ pub(super) fn steps(view: &NativeResultsView, row: &Row) -> Option<String> {
     })
 }
 
-/// Dataset, variant, name and node of the model of a row.
-fn identity(row: &Row) -> [&str; 4] {
-    let node = node(row).unwrap_or_default();
-    [&row.dataset, &row.variant_id, &row.model_name, node]
+/// Dataset, name and output of the model of a row.
+fn identity(row: &Row) -> (&str, &str, Output<'_>) {
+    (&row.dataset, &row.model_name, output(row))
 }
 
 fn is_class(row: &Row) -> bool {
@@ -398,12 +397,12 @@ impl Results {
         let best = self.best(o, &partitions, &["cv", "average", "refit"], false, k)?;
         let mut panels = Vec::new();
         for row in &best {
-            fn run(row: &Row) -> ([&str; 4], &str) {
-                (identity(row), place_of(row).1)
-            }
             let (mut observed, mut residuals, mut all) = (Vec::new(), Vec::new(), Vec::new());
             for partition in ["train", "val", "test"] {
-                let same = |other: &&Row| place_of(other).0 == partition && run(other) == run(row);
+                let same = |other: &&Row| {
+                    place_of(other) == (partition, place_of(row).1)
+                        && identity(other) == identity(row)
+                };
                 let rows = self.view.predictions.iter().filter(same);
                 let Some(part) = rows.max_by_key(|other| other.y_true.len()) else {
                     continue;

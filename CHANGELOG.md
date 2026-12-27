@@ -20,7 +20,20 @@
 - `workspace-best` has `final_test_score`, the test score of the final model. `test_score` is that of the mean of the folds.
 - `workspace-records` gives the name and the metadata of each record.
 - A command that reads a workspace of nirs4all 1.10 or before says that this version cannot read it, and writes nothing there.
-- A ranking over two datasets with the same name says so: their models were ranked together without a message.
+- **Runs whose target differs have no common best model**: other classes, a cut in one run only, or other true values for the
+  same samples of one dataset name. `best` and `compare` refuse and say why, and `top` and `score_summary` list the rows with
+  a `rank_notice`. A cut in two classes won against three classes of the dataset without a message, and the notice of other
+  true values depended on the order of the rows.
+- Python: `print(result)` works for runs without a common best model. It raised the refusal of `best`.
+- `compare` accepts two runs whose targets have 0.0 and -0.0, and `score_summary` reads the metric of the rows that its
+  filters keep. Both were refused.
+- **Two outputs of one model keep their own scores and probabilities**, in a ranking on common rows, in `models` and for test
+  rows without a target. The first output gave its score to both, so another model could win, and a residual chart could join them. The field `output` of a
+  row names it.
+- **`top(score_scope="refit", rank_partition="train")` gives the training rows of the final models.** It gave their test rows
+  beside the training score.
+- The variants that are not chosen have their predictions for test rows without a target, and the `weights` of their `w_avg`
+  rows. Only the chosen one had them.
 - `spectral_distribution` in a recipe describes the measured spectra. It counted the copies of an augmentation too.
 - `y_chart` takes `highlight_excluded`, which shows the removed targets in their own colour. It was refused.
 - A chart before the splitter of a recipe shows no fold. It showed those that the splitter makes later.

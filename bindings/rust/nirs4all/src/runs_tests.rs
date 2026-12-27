@@ -133,7 +133,7 @@ fn recipes_that_cut_the_target_into_other_classes_have_no_common_best_one() {
     let mixed = results(json!([cut("two", 2), cut("three", 3)]));
     let error = best(&json!(mixed)).unwrap_err();
     assert!(
-        error.contains("\"two\" and \"three\" cut the target"),
+        error.contains("`two` (pls_lda) and `three` (pls_lda) cut the target"),
         "{error}"
     );
     let notes = read_results(&json!(mixed), &json!({"name": "notes"})).unwrap();
