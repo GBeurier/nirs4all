@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- **`calibrate` and `robustness` give the groups, the metadata and the names of the rows to `predict_proba` too.** Only `predict`
+  received them, so the labels and the probabilities of one classifier could disagree.
+- **`MultimodalRegressor` and `MultimodalClassifier` refuse a transform that gives new samples another shape than in the fit, or
+  another number of rows.** One row stood for every sample, and two sources could exchange a column.
+- A `Pipeline` with a step that learns nothing, such as `FunctionTransformer`, is a transform of these models for rows with weights.
 - A run with AutoGluon names its library as `autogluon.tabular` when the package has no version. It was `None`.
 - `run` of a regression and a classification, or of recipes with other metrics or other classes, gives its result again. It
   raised an error after the training. `result.runs` has the result of each recipe.
