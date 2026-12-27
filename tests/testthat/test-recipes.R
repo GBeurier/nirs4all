@@ -205,6 +205,9 @@ test_that("your own folds, filter and augmenter run in Core", {
   expect_false(identical(draw(3L), draw(4L)))
   lost <- nirs4all_controller(split = function(X) list(99L))
   expect_error(quiet_run(list(lost, list(model = ridge())), plain), "from 1 to 36")
+  # One fold that is not in a list was read as two folds.
+  one <- nirs4all_controller(split = function(X) list(train = 1:27, validation = 28:36))
+  expect_error(quiet_run(list(one, list(model = ridge())), plain), "list(list(train = , validation = ))", fixed = TRUE)
 
   # A filter that is fitted sees the training rows of its fold only.
   low <- nirs4all_controller(fit = function(X) stats::quantile(X[, 1L], 0.8), keep = function(model, X) X[, 1L] <= model)

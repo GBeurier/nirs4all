@@ -49,7 +49,7 @@ nirs4all_operator <- function(name, ...) {
 #'   whether it stays. Without `fit`, a function of `X`. It can also have the argument `y`. Or a function of `metadata` alone, a
 #'   list of columns: its rows then leave the run before the folds.
 #' @param split For the folds of a run: a function of `X` that returns a list with one entry for each fold, the numbers of its
-#'   validation rows, or `list(train =, validation =)`. It can also have the arguments `y`, `groups`, a number for each row, and `seed`.
+#'   validation rows, or `list(train =, validation =)`. One fold is a list too: `list(list(train =, validation =))`. It can also have the arguments `y`, `groups`, a number for each row, and `seed`.
 #' @param task `"regression"`, `"classification"`, or both, for a model.
 #' @param multi_output Whether the model learns several targets together.
 #' @return The operator, for a step of a recipe.
@@ -58,6 +58,13 @@ nirs4all_operator <- function(name, ...) {
 #'   fit = function(X, y) solve(crossprod(X) + diag(ncol(X)), crossprod(X, y)),
 #'   predict = function(model, X) X %*% model)
 #' recipe <- list(n4m::n4m_snv(), list(model = ridge))
+#'
+#' # One fold, whose validation rows are the last quarter.
+#' last_quarter <- nirs4all_controller(split = function(X) {
+#'   first <- seq_len(floor(0.75 * nrow(X)))
+#'   list(list(train = first, validation = setdiff(seq_len(nrow(X)), first)))
+#' })
+#' recipe <- list(list(split = last_quarter), list(model = ridge))
 #' @export
 nirs4all_controller <- function(fit = NULL, predict = NULL, predict_proba = NULL, transform = NULL,
                                 task = "regression", multi_output = FALSE, keep = NULL, split = NULL) {

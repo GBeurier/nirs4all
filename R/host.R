@@ -168,6 +168,9 @@
     drew <- !identical(before, get0(".Random.seed", envir = globalenv()))
     found
   })
+  # One fold that is not in a list would be read as two: its training rows and its validation rows.
+  if (any(c("train", "validation") %in% names(folds)))
+    stop("`", call$operator, "` returns a list with one entry for each fold: write `list(list(train = , validation = ))` for one fold")
   rows <- seq_len(nrow(x))
   folds <- lapply(unname(folds), function(fold) {
     held <- if (is.list(fold)) fold$validation else fold
