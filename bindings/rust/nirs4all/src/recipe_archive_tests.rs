@@ -970,7 +970,11 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
         (Value::Null, column(json!(["a", 7])), &json!(["a", "7"])),
         // Scans of one sample do not name their rows.
         (Value::Null, column(json!(["a", "a"])), &numbers),
-        (json!(["b", "c"]), column(json!(["a", 7])), &json!(["b", "c"])),
+        (
+            json!(["b", "c"]),
+            column(json!(["a", 7])),
+            &json!(["b", "c"]),
+        ),
     ] {
         let mut rows = json!({"x": [x[0], x[1]], "sample_ids": given});
         if !metadata.is_null() {
@@ -980,7 +984,11 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
         asked["model"] = record.clone();
         let shown = transform_rows(&archive, rows.clone(), &library(), "run:rows").unwrap();
         assert_eq!(shown["tables"][0]["sample_ids"], *names);
-        let unnamed = if names == &numbers { numbers.clone() } else { json!([]) };
+        let unnamed = if names == &numbers {
+            numbers.clone()
+        } else {
+            json!([])
+        };
         for answer in [
             predict_pipeline(&asked, &library(), "rows").unwrap(),
             predict_rows(&archive, &rows, &library(), "run:rows").unwrap(),

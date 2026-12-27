@@ -44,10 +44,10 @@ pub(crate) mod pipeline_steps;
 mod stack_recipe;
 #[path = "training_dataset.rs"]
 mod training_dataset;
+use crate::conformal_rows::{RowIdentity, ROW_IDENTITY};
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
-use crate::conformal_rows::{RowIdentity, ROW_IDENTITY};
 use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
 pub use pipeline_explain::explain_pipeline;
 pub use pipeline_result::*;

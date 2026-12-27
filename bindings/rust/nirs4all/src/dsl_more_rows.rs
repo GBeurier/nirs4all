@@ -8,32 +8,55 @@ use nirs4all_io_core::training_record::append_rows;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// Where a request names rows of its dataset.
-const NAMED_ROWS: [&str; 5] = [
+/// Where a request lists rows of its dataset.
+const LISTED_ROWS: [&str; 3] = [
     "/folds",
-    "/operands/metadata",
-    "/operands/domains",
     "/pipeline/tuning/score_sample_ids",
     "/pipeline/tuning/calibration_sample_ids",
 ];
 
-/// Write the new names of rows that IO `moved`, as keys and as values.
-fn rename(names: &mut Value, moved: &BTreeMap<String, String>) {
-    match names {
+/// Write the new names of rows that IO `moved` in the lists of a value.
+fn rename_listed(value: &mut Value, moved: &BTreeMap<String, String>) {
+    match value {
         Value::String(name) => {
             if let Some(new) = moved.get(name) {
                 name.clone_from(new);
             }
         }
-        Value::Array(names) => names.iter_mut().for_each(|name| rename(name, moved)),
-        Value::Object(names) => {
-            let given = std::mem::take(names).into_iter();
-            names.extend(given.map(|(name, mut value)| {
-                rename(&mut value, moved);
-                (moved.get(&name).cloned().unwrap_or(name), value)
-            }));
-        }
+        Value::Array(names) => names.iter_mut().for_each(|name| rename_listed(name, moved)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|value| rename_listed(value, moved)),
         _ => {}
+    }
+}
+
+/// The same for a table with one cell for each row. A cell stays as it is.
+fn rename_rows(table: &mut Value, moved: &BTreeMap<String, String>) {
+    if let Value::Object(cells) = table {
+        let given = std::mem::take(cells).into_iter();
+        cells.extend(given.map(|(row, cell)| (moved.get(&row).cloned().unwrap_or(row), cell)));
+    }
+}
+
+/// The same for a request: its lists of rows, the columns of its metadata and its domains.
+fn rename(fields: &mut Value, moved: &BTreeMap<String, String>) {
+    for list in LISTED_ROWS {
+        if let Some(names) = fields.pointer_mut(list) {
+            rename_listed(names, moved);
+        }
+    }
+    for (group, part) in [
+        ("metadata", ""),
+        ("domains", "/rows"),
+        ("domains", "/origins"),
+    ] {
+        let tables = fields.pointer_mut(&format!("/operands/{group}"));
+        for table in tables.and_then(Value::as_object_mut).into_iter().flatten() {
+            if let Some(table) = table.1.pointer_mut(part) {
+                rename_rows(table, moved);
+            }
+        }
     }
 }
 
@@ -72,11 +95,7 @@ pub(super) fn join(
         }
         let whole = joined.get_or_insert_with(|| dataset.clone());
         let (names, moved) = append_rows(whole, &rows, partition, label, warnings)?;
-        for name in NAMED_ROWS {
-            if let Some(names) = fields.pointer_mut(name) {
-                rename(names, &moved);
-            }
-        }
+        rename(fields, &moved);
         if let Some(listed) = listed {
             let tuning = &mut fields["pipeline"]["tuning"];
             if !tuning.is_object() || !tuning[listed].is_null() {

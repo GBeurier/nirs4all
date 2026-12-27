@@ -591,7 +591,7 @@ fn rows_beside_the_dataset_are_never_its_own() {
     }
     let fields = json!({"test_data": of(&[4, 5], &["s1", "new"]),
         "folds": [{"fold_id": "a", "train_sample_ids": ["s0", "s1"], "validation_sample_ids": ["s2", "s3"]}],
-        "operands": {"metadata": {"site": {"s0": "x", "s1": "y"}}, "feature_ids": ["s1"]}});
+        "operands": {"metadata": {"site": {"s0": "s1", "s1": "y"}}, "feature_ids": ["s1"]}});
     let (joined, fields) = ask(fields).unwrap();
     let ids = json!(["s0", "dataset:s1", "s2", "s3", "s1", "new"]);
     assert_eq!(joined["dataset"]["sample_ids"], ids);
@@ -600,6 +600,6 @@ fn rows_beside_the_dataset_are_never_its_own() {
         json!(["s0", "dataset:s1"])
     );
     let operands =
-        json!({"metadata": {"site": {"s0": "x", "dataset:s1": "y"}}, "feature_ids": ["s1"]});
+        json!({"metadata": {"site": {"s0": "s1", "dataset:s1": "y"}}, "feature_ids": ["s1"]});
     assert_eq!(fields["operands"], operands);
 }
