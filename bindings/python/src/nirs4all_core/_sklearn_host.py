@@ -29,7 +29,7 @@ from typing import Any
 from uuid import uuid4
 
 from ._host_worker import HostWorker
-from ._recipe import enum_member, enum_text, write_recipe
+from ._recipe import enum_member, enum_text, is_splitter, write_recipe
 
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
 # Each column of their answer is a sum of columns, with a constant. `SelectorMixin` keeps columns.
@@ -413,7 +413,7 @@ def _bare(name: str) -> str:
 
 def _role(operator: Any) -> str | None:
     """The role of an operator. A model that does not say whether it learns numbers or classes is a `model`."""
-    if hasattr(operator, "split") and hasattr(operator, "get_n_splits"):
+    if is_splitter(operator):
         return "splitter"
     if hasattr(operator, "get_mask"):
         return "sample_filter"

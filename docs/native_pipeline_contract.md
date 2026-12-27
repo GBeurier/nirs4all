@@ -469,8 +469,8 @@ they come from models that did not see the row:
 | `"predictions"` with `include_original: true` | The features that enter the branch, then the predictions |
 | `"mean"`, as the last step | No model: the result is the mean, or the class with the highest mean probability |
 
-- `best` and `top_k` rank the models on the inner folds of each fit, by RMSE or balanced
-  accuracy, or by the `metric` of the entry. No validation or test row takes part.
+- `best` and `top_k` rank the models on the inner folds of each fit, by the `metric` of the
+  entry, else that of the run, else RMSE or balanced accuracy. No validation or test row takes part.
 - Classifiers always give their probabilities, never class numbers, which have no order.
 - A model that no later step reads is a final model. `[PLS, Ridge]` has two, and each one has
   its own scores and rank. The best one is refitted, and is the model of the run.

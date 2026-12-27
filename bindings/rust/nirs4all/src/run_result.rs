@@ -411,11 +411,10 @@ fn residual_name(graph: &GraphSpec, join: &NodeSpec) -> Option<String> {
     };
     let name = |node: &NodeSpec| Some(described(node, &Value::Null)?["name"].as_str()?.to_owned());
     let (base, learner) = (part("residual_base")?, part("residual_learner")?);
-    let own = name(learner)?;
-    if learner.metadata.contains_key("dsl_name") {
-        return Some(own);
+    match join.metadata.get("dsl_name") {
+        Some(own) => own.as_str().map(str::to_owned),
+        None => Some(format!("Residual_{}+{}", name(base)?, name(learner)?)),
     }
-    Some(format!("Residual_{}+{own}", name(base)?))
 }
 
 /// The models of the run: name, operator, parameters and the steps before each one.
