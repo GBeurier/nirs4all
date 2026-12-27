@@ -15,7 +15,7 @@
 #' @param random_state The seed. By default the one of the recipe, or else one that Core sets.
 #'   `result$run$random_state` has it, and the model file too.
 #' @param refit `TRUE` trains the final model on all the training rows, `list(top_k = 3)` one for each of the three best variants,
-#'   and `FALSE` none.
+#'   and `FALSE` none. By default what the recipe says, or `TRUE`.
 #' @param selection The score of the validation rows that chooses the variant, as `list(metric = "r2")`. By default
 #'   `rmse`, or `balanced_accuracy` for classes.
 #' @param tuning A search of the parameters of named steps, with `space`, `metric`, `n_trials` and its other options.
@@ -61,7 +61,7 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   datasets <- if (.nirs4all_are_datasets(dataset)) as.list(dataset) else list(dataset)
   recipes <- lapply(recipes, .nirs4all_recipe)
   write <- function(value) .nirs4all_json(.nirs4all_write(value))
-  beside <- list(name = .nirs4all_quote(name), random_state = .nirs4all_maybe(random_state, write), refit = if (is.null(refit)) "false" else write(refit),
+  beside <- list(name = .nirs4all_quote(name), random_state = .nirs4all_maybe(random_state, write), refit = if (!missing(refit)) if (is.null(refit)) "false" else write(refit),
                  selection = .nirs4all_maybe(selection, write), tuning = .nirs4all_maybe(tuning, write))
   items <- lapply(datasets, .nirs4all_dataset_members)
   workspace <- if (save_artifacts) if (is.null(workspace_path)) nirs4all_get_active_workspace() else .nirs4all_full_path(workspace_path)
