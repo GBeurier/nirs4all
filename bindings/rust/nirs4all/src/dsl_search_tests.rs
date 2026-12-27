@@ -1404,7 +1404,9 @@ fn the_width_of_the_intervals_chooses_the_parameters() {
         warnings.contains("the 3 score rows do not take part in the choice"),
         "{warnings}"
     );
-    let error = run_with(steps(1.0), &data, json!({"calibration_data": data})).unwrap_err();
+    let mut others = data.clone();
+    others["numbered_rows"] = json!(true);
+    let error = run_with(steps(1.0), &data, json!({"calibration_data": others})).unwrap_err();
     assert!(error.contains("`calibration_data` calibrates"), "{error}");
 }
 

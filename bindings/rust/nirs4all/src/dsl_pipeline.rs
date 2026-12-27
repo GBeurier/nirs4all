@@ -6,7 +6,7 @@ use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     compile_recipe_graph, compile_training_request_with_places, inner_folds_warning, joins_models,
     CellText, ColumnCount, ColumnFacts, DagMlError, DslDatasetRule, DslHostNeeds,
-    DslOperatorBinding, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
+    DslOperatorBinding, DslRecipeGraph, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
     DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask, SampleAugmentation, SampleId,
     SampleRelation, SplitFoldIndices, TargetReading, TrainingDataFacts, TrainingRecipeRefusal,
     TrainingTargetFacts, TrainingTask, UnplacedRows, VariationScope, DSL_SURVIVORS_METADATA_KEY,
@@ -29,7 +29,7 @@ use super::dsl_rows::{
     rows_of, unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
-use super::dsl_sources::{paired_sources, Features, LACKED, REFERENCE};
+use super::dsl_sources::{paired_sources, read_sources, Features, LACKED, REFERENCE};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -48,8 +48,9 @@ const FIT_INPUTS: &str = "fit_inputs";
 const COLUMN_INPUTS: [&str; 3] = ["sample_weight", "groups", "external_parameter"];
 const ALLOW_TRAINING_ROWS: &str = "allow_training_rows_in_artifact";
 /// Parameters of a step that Core writes.
-const RESERVED: [&str; 5] = [
+const RESERVED: [&str; 6] = [
     host::HOST_SEED_PARAM,
+    host::OPERATOR_SOURCES,
     "unsafe_flags",
     "native_target_index",
     crate::methods::NEAREST_CLASS,
@@ -244,6 +245,8 @@ struct Operators<'a> {
     weigh_units: bool,
     /// The dataset has several sources.
     several_sources: bool,
+    /// The folds come from the spectra of every source.
+    splits_spectra: bool,
     /// The operators of a host that make folds of their own from the rows of a fit.
     inner_folds: BTreeSet<String>,
     columns: ColumnRules,
@@ -263,6 +266,7 @@ impl<'a> Operators<'a> {
             target_step: false,
             weigh_units: false,
             several_sources: false,
+            splits_spectra: false,
             inner_folds: BTreeSet::new(),
             columns: ColumnRules::default(),
         }
@@ -328,6 +332,7 @@ impl<'a> Operators<'a> {
             true => before_split,
             false => None,
         };
+        self.splits_spectra |= operator.kind == NodeKind::Split && reads_spectra()?;
         if operator.split_after_steps && reads_spectra()? {
             return Err(format!(
                 "`{method_id}` chooses the folds from the spectra, and the steps before it are no \
@@ -411,6 +416,8 @@ impl<'a> Operators<'a> {
             }
         }
         let searched = !operator.searched.is_empty();
+        let tuned = |(_, values): &_| matches!(values, DslSearchedParameter::Values(_));
+        let tuned = operator.searched.iter().any(tuned);
         if searched {
             let method = self.catalog.method(method_id)?;
             write_searched(operator.searched, method, params)?;
@@ -453,8 +460,13 @@ impl<'a> Operators<'a> {
         };
         self.columns
             .note(method_id, params, searched, described.as_ref());
-        let inner = described.into_iter().flat_map(|step| step.inner_folds);
-        self.inner_folds.extend(inner);
+        if let Some(step) = described {
+            self.inner_folds.extend(step.inner_folds);
+            // A trial can read other sources than the written operator.
+            if self.several_sources && !tuned && !step.sources.is_empty() {
+                params.insert(host::OPERATOR_SOURCES.into(), json!(step.sources));
+            }
+        }
 
         params.extend(before_split.map(|steps| (SPLIT_STEPS_PARAM.into(), steps)));
         params.extend(fill.map(|value| (dag_ml_core::FILL_MISSING_PARAM.into(), value)));
@@ -911,34 +923,9 @@ fn columns_of_widths(
     if sources.is_empty() {
         return Err(format!("`columns` has no source `{source_id}`").into());
     }
-    let controllers = Catalog::controllers(&mut manifest.clone(), TrainingTask::Regression)?;
-    let reading = TargetReading {
-        task: TrainingTask::Classification,
-        two_classes: true,
-    };
-    let task_of = |model: &str| super::dsl_task::model_task(&manifest, model);
-    let chosen = recipe
-        .task(&controllers, &task_of, reading)
-        .map_err(refused)?;
-    let catalog = Catalog::live(manifest, &needs, chosen)?;
-    let target = ["y".to_string()];
-    let mut operators = Operators::new(&catalog, &target, None);
-    operators.several_sources = sources.len() > 1;
     let names = sources.iter().map(|(name, _)| name.clone());
-    let read = compile_recipe_graph(
-        &recipe,
-        &catalog.controllers,
-        &names.collect::<Vec<_>>(),
-        chosen.task,
-        &mut |operator| {
-            // A step can name its target, and nobody gave the names.
-            if let Some(Value::Object(inputs)) = operator.params.get_mut(FIT_INPUTS) {
-                inputs.retain(|input, _| !["y", "labels"].contains(&input.as_str()));
-            }
-            operators.admit(operator)
-        },
-    )
-    .map_err(refused)?;
+    let names = names.collect::<Vec<_>>();
+    let (read, rules, manifest) = graph_for_sources(&recipe, manifest, &needs, &names)?;
     let presence = sources.len() > 1 && needs.fills_missing_sources;
     let sources = sources.into_iter().map(|(name, columns)| match presence {
         // A source that lacks samples has one more column.
@@ -951,8 +938,48 @@ fn columns_of_widths(
     };
     let _runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    let columns = RecipeColumns::of(&read.graph, &operators.columns, &catalog.manifest, &facts)?;
+    let columns = RecipeColumns::of(&read.graph, &rules, &manifest, &facts)?;
     Ok(columns.answer(&places, &read.steps, &json!(read.choices))?)
+}
+
+/// The graph of a recipe without charts for sources that have only their names, with the rules
+/// of the columns of its operators and the methods of its task.
+fn graph_for_sources(
+    recipe: &DslTrainingRecipe,
+    manifest: N4mManifest,
+    needs: &DslHostNeeds,
+    sources: &[String],
+) -> Result<(DslRecipeGraph, ColumnRules, N4mManifest), RunError> {
+    let refused = |e: DagMlError| RunError::from(e);
+    let controllers = Catalog::controllers(&mut manifest.clone(), TrainingTask::Regression)?;
+    let reading = TargetReading {
+        task: TrainingTask::Classification,
+        two_classes: true,
+    };
+    let task_of = |model: &str| super::dsl_task::model_task(&manifest, model);
+    let chosen = recipe
+        .task(&controllers, &task_of, reading)
+        .map_err(refused)?;
+    let catalog = Catalog::live(manifest, needs, chosen)?;
+    let target = ["y".to_string()];
+    let mut operators = Operators::new(&catalog, &target, None);
+    operators.several_sources = sources.len() > 1;
+    let read = compile_recipe_graph(
+        recipe,
+        &catalog.controllers,
+        sources,
+        chosen.task,
+        &mut |operator| {
+            // A step can name its target, and nobody gave the names.
+            if let Some(Value::Object(inputs)) = operator.params.get_mut(FIT_INPUTS) {
+                inputs.retain(|input, _| !["y", "labels"].contains(&input.as_str()));
+            }
+            operators.admit(operator)
+        },
+    )
+    .map_err(refused)?;
+    let columns = operators.columns;
+    Ok((read, columns, catalog.manifest))
 }
 
 /// Name the language and write the step of each operator of a recipe, and give those of the
@@ -1123,8 +1150,17 @@ fn fit_dsl_fields(
             }
             DslDatasetRule::Transfer => {
                 let step = needs.transfer.as_ref();
+                let read = |sources: &[String]| {
+                    let recipe = input.pipeline.clone().without_charts();
+                    let mut recipe = recipe.with_transfer_steps(&[]).ok()?;
+                    crate::generation::seed_draws(&mut recipe).ok()?;
+                    let graph = graph_for_sources(&recipe, manifest.clone(), &needs, sources);
+                    let (graph, ..) = graph.ok()?;
+                    let read = graph.sources_read(sources);
+                    Some(read.into_iter().map(str::to_owned).collect())
+                };
                 let choice =
-                    step.map(|step| dsl_transfer::choose(step, &given, source_id, library));
+                    step.map(|step| dsl_transfer::choose(step, &given, source_id, library, &read));
                 transfer = choice.transpose()?;
                 if let Some(choice) = &transfer {
                     let chosen = input.pipeline.with_transfer_steps(&choice.steps);
@@ -1399,6 +1435,11 @@ fn fit_dsl_fields(
         (request, places) = compile(&mut operators, &provider, &facts, &targets)?;
     }
     check_terminal_role(&request, chosen)?;
+    if transfer.is_none() && !operators.splits_spectra {
+        features.check_rows(read_sources(&request.graph))?;
+    } else {
+        features.check_rows(None)?;
+    }
     warnings.extend(inner_folds_warning(
         &operators.inner_folds,
         provider.relations(),
@@ -1614,7 +1655,7 @@ fn fit_dsl_fields(
         .iter()
         .map(|member| member.request.options.selection.requested_rank);
     let ranks = Vec::from_iter(ranks.flatten());
-    let others = Vec::from_iter(others.into_iter().map(|member| member.outcome));
+    let mut others = Vec::from_iter(others.into_iter().map(|member| member.outcome));
     if let Some(search) = search {
         training = search.describe(training).map_err(|e| e.to_string())?;
     }
@@ -1675,6 +1716,10 @@ fn fit_dsl_fields(
             notices,
         },
     )?;
+    // The results have these rows now.
+    for member in std::iter::once(&mut training).chain(&mut others) {
+        member.fold_predictions = Default::default();
+    }
     if let Some(session) = host::host_session().filter(|session| session.has_hosts()) {
         // The seed of a fit derives from the seed of the run, its step, variant and fold.
         results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
@@ -1743,7 +1788,8 @@ fn fit_dsl_fields(
         ))
     };
     let mut run = record(&training, format!("package:{run_id}"))?;
-    run["results"] = json!(results);
+    drop(training);
+    run["results"] = results.into_value().map_err(|e| e.to_string())?;
     if drawn_rows.is_some() {
         // For the caller only: a workspace keeps the results, not the spectra.
         run["charts"] = json!(pictures);

@@ -29,6 +29,7 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "pipeline_columns",
     "retrain_model",
     "training_columns",
+    "scoring_targets",
     "Predictions",
     "RunResult",
     "StepRows",

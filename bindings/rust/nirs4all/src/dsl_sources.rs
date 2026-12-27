@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use super::dsl_repetitions::one_row_per_sample;
 use super::dsl_series::tables;
+use crate::methods::host::OPERATOR_SOURCES;
 use crate::methods::{NativePipelineRecipe, SourceColumns};
 use crate::methods_contracts::N4mManifestMethod;
 
@@ -34,6 +35,9 @@ pub(crate) struct Features<'a> {
     pub absent: BTreeMap<String, BTreeSet<String>>,
     /// The sources without a row of a training sample. A sample can have several rows.
     pub lacked: Vec<String>,
+    /// Without the column of [`SourceColumns::presence`]: the sources that lack samples, each
+    /// with the refusal of a step that reads it.
+    refused: Vec<(String, String)>,
     /// The sources that lack samples, in words.
     pub warnings: Vec<String>,
 }
@@ -49,6 +53,7 @@ impl<'a> Features<'a> {
             schemas: Vec::new(),
             absent: BTreeMap::new(),
             lacked: Vec::new(),
+            refused: Vec::new(),
             warnings: Vec::new(),
         };
         if !name.is_empty() {
@@ -90,8 +95,29 @@ impl<'a> Features<'a> {
             schemas.push(schema);
         }
         let samples = samples_of(&record, sources);
+        let refused = sources.iter().filter(|_| !presence);
+        let refused = refused.filter_map(|one| Some((name(one), io::incomplete_source(one)?)));
+        let refused = refused.collect::<Vec<_>>();
+        let joined = match refused.is_empty() {
+            true => join(&record, presence)?,
+            false => {
+                // Only a step that reads such a source needs these rows, which are 0 here.
+                let mut filled = record.clone();
+                for source in filled["dataset"]["sources"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                {
+                    let rows = source["presence_mask"]["values"].as_array_mut();
+                    rows.into_iter()
+                        .flatten()
+                        .for_each(|row| *row = json!(true));
+                }
+                join(&filled, presence)?
+            }
+        };
         Ok(Self {
-            dataset: Cow::Owned(join(&record, presence)?),
+            dataset: Cow::Owned(joined),
             source_id: match sources.as_slice() {
                 [source] => name(source),
                 _ => JOINED.into(),
@@ -105,8 +131,22 @@ impl<'a> Features<'a> {
                 let lacks = |source: &&Value| !lacking(&samples, source, &trained).0.is_empty();
                 sources.iter().filter(lacks).map(name).collect()
             },
-            warnings: incomplete(&samples, sources, None),
+            warnings: match presence {
+                true => incomplete(&samples, sources, None),
+                false => Vec::new(),
+            },
+            refused,
         })
+    }
+
+    /// Refuse a source without a row for some samples when it is one of `read`. None: the run
+    /// reads every source.
+    pub(crate) fn check_rows(&self, read: Option<BTreeSet<&str>>) -> Result<(), String> {
+        let is_read = |name: &str| read.as_ref().is_none_or(|read| read.contains(name));
+        let mut refused = self.refused.iter().filter(|(name, _)| is_read(name));
+        refused
+            .next()
+            .map_or(Ok(()), |(_, reason)| Err(reason.clone()))
     }
 }
 
@@ -370,13 +410,14 @@ pub(super) const REFERENCE: &str = "reference";
 /// The key of a source of a model that no step of its graph reads.
 const UNREAD: &str = "unread";
 
-/// The configuration of a model, where each source that no step of `graph` reads is marked: a
-/// model of one source predicts new rows without the other ones.
-pub(crate) fn with_unread(mut config: Value, graph: &GraphSpec) -> Value {
-    let mut read = Vec::new();
+/// The sources that the steps of `graph` read, or none when one of them reads every source.
+pub(crate) fn read_sources(graph: &GraphSpec) -> Option<BTreeSet<&str>> {
+    let mut read = BTreeSet::new();
     for node in &graph.nodes {
         let names = node.metadata.get(DSL_SOURCES_METADATA_KEY);
-        read.extend(names.and_then(Value::as_array).into_iter().flatten());
+        let names = names.or_else(|| node.params.get(OPERATOR_SOURCES));
+        let listed = names.and_then(Value::as_array).into_iter().flatten();
+        read.extend(listed.filter_map(Value::as_str));
         let inputs = node.ports.inputs.iter();
         let fed = |port: &str| {
             let mut edges = graph.edges.iter().map(|edge| &edge.target);
@@ -384,12 +425,21 @@ pub(crate) fn with_unread(mut config: Value, graph: &GraphSpec) -> Value {
         };
         let mut raw = inputs.filter(|port| port.kind == PortKind::Data && !fed(&port.name));
         if names.is_none() && raw.next().is_some() {
-            return config;
+            return None;
         }
     }
+    Some(read)
+}
+
+/// The configuration of a model, where each source that no step of `graph` reads is marked: a
+/// model of one source predicts new rows without the other ones.
+pub(crate) fn with_unread(mut config: Value, graph: &GraphSpec) -> Value {
+    let Some(read) = read_sources(graph) else {
+        return config;
+    };
     let sources = config["sources"].as_array_mut();
     for schema in sources.into_iter().flatten() {
-        if !read.contains(&&schema["name"]) {
+        if !read.contains(schema["name"].as_str().unwrap_or_default()) {
             schema[UNREAD] = json!(true);
         }
     }

@@ -14,8 +14,6 @@ pub(super) struct Compared {
     pub(super) notice: Option<String>,
 }
 
-type Found<'a> = (&'a NativeResultsView, &'a NativePredictionRow);
-
 /// Whether a fold of the run left training rows without a prediction, in the chosen recipe or in
 /// another one.
 fn misses_rows(view: &NativeResultsView) -> bool {
@@ -61,7 +59,7 @@ impl Compared {
             let group = groups.entry((&row.dataset, held_out(view)));
             group.or_default().push(place);
         }
-        let (mut named, mut told) = (BTreeSet::new(), BTreeSet::new());
+        let (mut absent, mut told) = (BTreeSet::new(), BTreeSet::new());
         for places in groups.into_values() {
             if !places.iter().any(|place| misses_rows(rows[*place].0)) {
                 continue;
@@ -94,9 +92,7 @@ impl Compared {
                 if left_out {
                     let missing = every - own.len();
                     let reason = dag_ml_core::not_compared(missing, "recipes");
-                    let name = view.manifest["run"]["pipeline"].as_str();
-                    let name = name.unwrap_or_default();
-                    named.insert(format!("`{name}` ({}) has {reason}", row.model_name));
+                    absent.insert(format!("{} has {reason}", named((view, row))));
                 } else {
                     cut |= common.rows != *own;
                 }
@@ -114,8 +110,9 @@ impl Compared {
                 told.insert(notice);
             }
         }
-        let named = Vec::from_iter(named);
-        compared.warning = (!named.is_empty()).then(|| format!("Not ranked: {}", named.join("; ")));
+        let absent = Vec::from_iter(absent);
+        compared.warning =
+            (!absent.is_empty()).then(|| format!("Not ranked: {}", absent.join("; ")));
         compared.notice = told.into_iter().reduce(|all, one| format!("{all}. {one}"));
         Ok(compared)
     }
@@ -132,7 +129,7 @@ impl Compared {
             return Ok(shown());
         };
         let own = candidates(view, RankScope::Cv, "val", row.aggregation.is_some()).into_iter();
-        let mut own = own.filter(|one| one.variant_id == row.variant_id && node(one) == node(row));
+        let mut own = own.filter(|one| output(one) == output(row));
         let Some(own) = own.next() else {
             return Ok(shown());
         };

@@ -472,7 +472,11 @@ fn an_explanation_reads_each_source() {
 
 /// `two`, without the rows `gone` of `nir`.
 pub(super) fn incomplete(gone: &[usize]) -> Value {
-    let mut data = two();
+    lacking(two(), gone)
+}
+
+/// `data`, without the rows `gone` of its second source.
+pub(super) fn lacking(mut data: Value, gone: &[usize]) -> Value {
     data["schema"] = json!("nirs4all.dataset.v2");
     data["schema_version"] = json!(2);
     data["dataset"]["source_alignment"] = json!("left");

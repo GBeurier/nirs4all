@@ -126,6 +126,7 @@ size(explained.attributions)
 | --- | --- |
 | train again on new rows, or keep the fitted steps | `retrain(model, data, 'mode', 'transfer')`, `trainedOn` |
 | see the rows after the fitted steps, or the columns of another instrument | `transform`, `trainingColumns` |
+| cut new measured values into the classes of the training, for a score | `scoringTargets` |
 | keep runs, experiments, intervals and reports | `createWorkspace`, `openWorkspace`, `workspace`, `saveExperiment`, `openExperiment`, `importWorkspace` |
 | draw a chart | `chart(name, 'result', result, 'file', 'chart.svg')` |
 | train on sources that some samples do not have | `runMultimodal` |

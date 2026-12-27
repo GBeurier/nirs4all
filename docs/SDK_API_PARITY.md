@@ -66,6 +66,7 @@ Limits of the shared functions:
 | Read the `.n4a` file of a run or of one fit | `core.load_model` | `nirs4all_load_model` | `loadModel` | `loadModel` |
 | Know whether a run trained on a dataset | `core.NativePipeline.trained_on` | `nirs4all_trained_on` | `trainedOn` | `trainedOn` |
 | Find the columns that hold the bands of the training | `core.training_columns` | `nirs4all_training_columns` | `trainingColumns` | `trainingColumns` |
+| Cut new measured values into the classes of the training, for a score | `core.scoring_targets` | `nirs4all_scoring_targets` | `scoringTargets` | `scoringTargets` |
 | Say what each variant of a recipe changes from the first one | `core.generator.describe_variants` | `nirs4all_expand_recipe` with `changes = TRUE` | `expandRecipe(..., 'changes', true)` | `expandRecipe(recipe, { changes: true })` |
 | List the recipes that a recipe with generators stands for | `core.generator.expand_spec` | `nirs4all_expand_recipe` | `expandRecipe` | `expandRecipe` |
 | Know the number of columns after each step of a recipe, before a run | `core.pipeline_columns` | `nirs4all_pipeline_columns` | `pipelineColumns` | `pipelineColumns` |

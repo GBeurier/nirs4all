@@ -1566,6 +1566,8 @@ pub(crate) fn compose(
         },
         budget,
     )?;
+    // The snapshot has its own outcome and package, read from the container.
+    drop(fresh);
     let (mut snapshot, opaque) = complete_owner_snapshot(&owned, budget)?;
     resolve_local_owner_references(&mut snapshot)?;
     snapshot.validate()?;

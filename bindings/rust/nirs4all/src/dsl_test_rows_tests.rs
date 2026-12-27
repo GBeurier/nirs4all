@@ -135,13 +135,12 @@ fn test_rows_without_any_target_are_predicted_without_a_score() {
         run(ridges(), &without_target(&TEST)),
     );
     let (all, rows) = (test_rows(&all), test_rows(&none));
-    assert_eq!(rows.len(), 4);
-    // Averages weigh and score the folds, so there are none.
-    let models = all
-        .iter()
-        .filter(|row| !["avg", "w_avg"].contains(&row["fold_id"].as_str().unwrap()));
-    for (all, row) in models.zip(&rows) {
-        assert_eq!(row["fold_id"], all["fold_id"]);
+    // The three folds of both variants and the final model. Averages weigh and score the folds,
+    // so there are none.
+    assert_eq!(rows.len(), 7);
+    let name = |row: &Value| (row["variant_id"].clone(), row["fold_id"].clone());
+    for row in &rows {
+        let all = all.iter().find(|all| name(all) == name(row)).unwrap();
         assert_eq!(row["y_pred"], all["y_pred"]);
         assert_eq!(row["test_score"], Value::Null);
     }

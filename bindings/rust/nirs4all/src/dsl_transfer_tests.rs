@@ -159,14 +159,15 @@ fn the_candidates_change_each_view_before_them() {
     assert_same_measures(&measures(json!([scatter(0)])), &data, changed);
 }
 
-/// One choice for all the sources: a candidate changes each one alone, as in the run.
-#[test]
-fn the_candidates_change_each_source() {
+/// The columns of the second sensor.
+fn second(row: &[f64]) -> Vec<f64> {
+    let cut = row.iter().take(4).enumerate();
+    cut.map(|(at, v)| v * v + at as f64).collect()
+}
+
+/// The two instruments with a sensor `nir` and a sensor `mir`.
+fn two_sensors() -> Value {
     let mut data = two_instruments();
-    let second = |row: &[f64]| {
-        let cut = row.iter().take(4).enumerate();
-        cut.map(|(at, v)| v * v + at as f64).collect::<Vec<_>>()
-    };
     let mut source = data["dataset"]["sources"][0].clone();
     let rows: Vec<Vec<f64>> = serde_json::from_value(source["array"]["values"].clone()).unwrap();
     let rows = rows.iter().map(|row| second(row)).collect::<Vec<_>>();
@@ -179,11 +180,20 @@ fn the_candidates_change_each_source() {
     let sources = data["dataset"]["sources"].as_array_mut().unwrap();
     sources[0]["name"] = json!("nir");
     sources.push(source);
-    let trained = |steps: Value, data: &Value| {
-        let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
-        let record = json!({"dataset": data, "pipeline": pipeline});
-        run_pipeline(&record, "", &library(), "dsl-test")
-    };
+    data
+}
+
+/// Without a name of a source: the run reads all.
+fn trained(steps: Value, data: &Value) -> Result<Value, crate::runs::RunError> {
+    let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
+    let record = json!({"dataset": data, "pipeline": pipeline});
+    run_pipeline(&record, "", &library(), "dsl-test")
+}
+
+/// One choice for all the sources: a candidate changes each one alone, as in the run.
+#[test]
+fn the_candidates_change_each_source() {
+    let mut data = two_sensors();
     let centred = json!({"class": SNV, "params": {"ddof": 0}});
     let steps = listed(json!({"top_k": 1, "depth": 1, "preprocessing_spec": [centred]}));
     let record = trained(steps.clone(), &data).unwrap();
@@ -196,6 +206,46 @@ fn the_candidates_change_each_source() {
     data["dataset"]["sources"].as_array_mut().unwrap().pop();
     data["dataset"]["sources"][0]["name"] = json!("spectra");
     assert_same_measures(&picked.unwrap()["measures"], &data, changed);
+}
+
+/// The sensor that no model reads has no part in the choice.
+#[test]
+fn the_choice_reads_the_sources_that_reach_the_model() {
+    let data = two_sensors();
+    let mut nir = data.clone();
+    nir["dataset"]["sources"].as_array_mut().unwrap().pop();
+    let views = json!({"feature_augmentation": [{"class": FIRST}]});
+    let search = listed(json!({"depth": 1, "top_k": 1}));
+    let (ask, model) = (&search[0], &search[1]);
+    let first = json!({"merge": {"sources": {"strategy": "concat", "sources": [0]}}});
+    let both = json!({"merge": {"sources": "concat"}});
+    let apart = json!({"branch": {"by_source": true, "steps": {"nir": [model], "mir": [model]}}});
+    let one = |branch: Value| json!({"merge": {"predictions": [{"branch": branch}]}});
+    let lists = json!({"branch": [[first, model], [both, model]]});
+    let alone = choice(&trained(json!([views, ask, model]), &nir).unwrap());
+    for (steps, is_alone) in [
+        (json!([views, ask, first, model]), true),
+        (json!([views, ask, {"class": SNV}, first, model]), true),
+        (json!([views, ask, {"_or_": [first, "both"]}, model]), false),
+        (json!([views, ask, {"_or_": [first, first]}, model]), true),
+        (json!([views, ask, both, model]), false),
+        (json!([views, ask, model]), false),
+        (json!([views, ask, apart, one(json!("nir")), model]), true),
+        (json!([views, ask, lists, one(json!(0)), model]), true),
+        (json!([views, ask, lists, one(json!(1)), model]), false),
+        (
+            json!([views, ask, apart, {"merge": "predictions"}, model]),
+            false,
+        ),
+    ] {
+        let steps: Value =
+            serde_json::from_str(&steps.to_string().replace("\"both\"", &both.to_string()))
+                .unwrap();
+        let found = trained(steps.clone(), &data);
+        let found = choice(&found.unwrap_or_else(|error| panic!("{steps}: {error}")));
+        assert_eq!(found["raw"] == alone["raw"], is_alone, "{steps}");
+        assert_eq!(found["ranking"] == alone["ranking"], is_alone, "{steps}");
+    }
 }
 
 #[test]

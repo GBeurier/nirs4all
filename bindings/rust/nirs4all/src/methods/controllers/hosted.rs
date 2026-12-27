@@ -135,6 +135,7 @@ impl HostNode {
         let watched = call.rows.watch.is_some();
         let answer = operator_clock(|| self.host.call(&call));
         let mut answer = answer.map_err(|error: HostError| {
+            let refused = error.is_refusal();
             let message = error.message;
             let fold = fold_id.as_ref().map(|fold| format!(", fold `{fold}`"));
             let fold = fold.unwrap_or_default();
@@ -150,7 +151,7 @@ impl HostNode {
             let failure = DagMlError::RuntimeValidation(format!(
                 "`{id}` failed in {action:?} at step `{node_id}`{fold}: {message}{rows}"
             ))
-            .caused_by_operator(error.refused.then_some(message));
+            .caused_by_operator(refused.then_some(message));
             match error.pruned {
                 true => failure.that_prunes(),
                 false => failure,

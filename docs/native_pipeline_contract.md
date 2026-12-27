@@ -228,8 +228,8 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
 - `search_checkpoint` beside `pipeline`, the option `search_checkpoint` of the Python `run_pipeline`,
   names a file that keeps the finished trials of
   `tuning`. A run that finds the file does not fit these trials again and tries the rest of
-  `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options
-  are refused. `{"storage": <folder>, "study_name": <name>, "resume": true}` names the file by
+  `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options,
+  even one more value in a list of `space`, are refused before any fit. `{"storage": <folder>, "study_name": <name>, "resume": true}` names the file by
   its study, and a search without `resume` starts the file again.
 - A parameter of `space` has the name of its step, `ridge__alpha` or `ridge.alpha`, or is a
   parameter of the model, as `alpha`. The results keep the written name.
@@ -698,6 +698,11 @@ another one with a better `rank_score`. The other rankings have no `rank_score_c
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
 
+Runs on one dataset name compare when their target is the same: the same classes, the same cut points or
+none, and the same true values for the samples that they share. If not, `best` and `compare` refuse with the
+reason, and `top` and `summary` give it in `rank_notice`. A target that one run cuts and that another one reads
+as classes counts as two targets.
+
 A request with `model`, the answer of `pipeline-run`, in place of `results` reads the runs that it
 holds, one or several. `notes` needs it. `pipeline-model` takes the same `model`, and a `row` of
 these answers, and gives the record of the model of that row. Without `row`, it is the best model. The record of a base
@@ -871,7 +876,9 @@ objects. The new rows of a prediction bring their own words.
   output is a row of numbers, which any next step reads.
 - A model of the host with the attribute `reads_sources`, such as `MultimodalRegressor` of the
   Python SDK, takes all the sources apart, by their names. A search names its parameters as
-  those of any model: `model__alpha`, `transformers__image__n_components`.
+  those of any model: `model__alpha`, `transformers__image__n_components`. When the host answers
+  `sources` for the operator of a step, the names of the sources that it reads, the run needs the
+  rows of these ones only, and the model predicts from them alone. After a search it needs all.
 - A source of series of different lengths (`source_kind: ragged_series`) is read by
   `n4m:utilities.ragged_summary`, as the first step of the recipe or of the list of this source. It
   gives one row for each series: the statistics of each channel, and the number of observations.
@@ -906,6 +913,16 @@ request holds `given`, the sources of the new rows without their values (`name`,
 `feature_names`, `axis_units`, `axis_coordinates`), and `model`, the record of a run, or
 `trained`, the sources of a dataset. The answer holds `columns`, one list for each source, and
 `warnings`. In Python: `training_columns(data, trained)`.
+
+## New measured values of a cut target
+
+A model whose `y_processing` cuts its target predicts classes. The command `scoring-targets --input
+request.json` cuts new measured values at the points of the training, for a score. The request
+holds `prediction`, the answer of the model with its `cut_points`, `values`, one number or null for
+each row, or a list of them for several targets, and `validity_mask`, whose flags true or false
+have the same shape. The answer holds `scoring`: `values`, the class numbers with null for a value
+left out, `validity_mask` and `task_type`. `scoring` is null when the model cuts no target.
+Example: with the points 10 and 20, the values 5, 10, null and 30 have the classes 0, 1, null and 2.
 
 ## Repeated measurements
 

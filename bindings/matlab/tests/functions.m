@@ -29,9 +29,9 @@ state = nirs4all.results(runs, 'validate'); assert(isempty(nirs4all.results(runs
 best = nirs4all.model(runs, rows{1}); second = nirs4all.model(runs, rows{2}); overall = nirs4all.model(runs);
 assert(overall.run.random_state.seed == wanted.seed && strcmp(overall.outcome.selected_variant_id, wanted.best_variant));
 predicts(best, text('new'), wanted.predict.best); predicts(second, text('new'), wanted.predict.second);
-fold = nirs4all.results(runs, 'query', 'filters', struct('partition', 'val', 'fold_id', 'fold0')); refused = '';
-try, nirs4all.model(runs, fold{1}); catch refusal, refused = refusal.message; end
-assert(~isempty(strfind(refused, 'no model of a single fold')));
+fold = nirs4all.results(runs, 'query', 'filters', struct('partition', 'val', 'fold_id', 'fold0')); told = '';
+try, nirs4all.model(runs, fold{1}); catch refusal, told = refusal.message; end
+assert(~isempty(strfind(told, 'no model of a single fold')));
 for suffix = {'.json', '.n4a'}
     file = nirs4all.export(best, fullfile(place, ['model' suffix{1}])); predicts(nirs4all.loadModel(file), text('new'), wanted.predict.best);
 end
@@ -70,6 +70,9 @@ said = nirs4all.pipelineColumns({snv, pls(50)}, text('train')); short_ = 'receiv
 assert(~isempty(strfind(said.refusal, short_))); %#ok<STREMP>
 try, nirs4all.run({snv, pls(50)}, text('train'), quiet{:}); failed = ''; catch failure, failed = failure.message; end
 assert(~isempty(strfind(failed, short_))); %#ok<STREMP>
+cut = nirs4all.scoringTargets(struct('native_json', '{"cut_points":[[10,20]]}'), [5; 10; NaN; 30], [true; true; true; false]);
+assert(isequaln(cut.values, [0; 1; NaN; NaN]) && isequal(cut.validity_mask, [true; true; false; false]) && strcmp(cut.task_type, 'multiclass_classification'));
+assert(isempty(nirs4all.scoringTargets(struct('native_json', '{}'), 1)));
 for trained = {best, file, text('train')}
     columns = nirs4all.trainingColumns(trained{1}, text('wide')); columns = cells(columns);
     assert(numel(columns) == 1 && isequal(columns{1}(:), wanted.columns_from_zero(:) + 1));
