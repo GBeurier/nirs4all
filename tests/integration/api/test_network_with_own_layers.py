@@ -1,8 +1,6 @@
 """Exercise the closed measured TensorFlow and JAX host profiles."""
 
-from importlib import import_module
 from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -10,6 +8,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.workspace import open_workspace
+from tests._core_reads import predict_stored
 
 
 @pytest.mark.parametrize("framework", [
@@ -53,6 +52,9 @@ def test_a_network_with_own_layers_trains_and_keeps_its_model(
     with nirs4all.run([KFold(2), {"model": template, "train_params": train}], workspace_path=project, **options) as result:
         assert np.isfinite(result.cv_best_score)
         archive = result.export(tmp_path / "model.n4a")
+        final, = result.predictions.filter_predictions(partition="train", fold_id="final")
     with open_workspace(project) as workspace:
         (run,) = workspace.runs()
         assert run["model_retained"]
+    for replay in (nirs4all.predict(archive, x), predict_stored(project, run["run_id"], x)):
+        np.testing.assert_allclose(np.ravel(replay.y_pred)[final["sample_indices"]], np.ravel(final["y_pred"]), rtol=1e-6, atol=1e-6)

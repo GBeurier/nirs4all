@@ -10,7 +10,7 @@ import nirs4all
 from nirs4all.api.run import RunOptions
 
 NAMES = {
-    "ExplainResult", "NativeMultimodal", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session", "UnsupportedRecipe",
+    "ExplainResult", "NativeMultimodal", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session", "SessionClosedError", "UnsupportedRecipe",
     "calibrate", "calibrate_predictions", "conformal_metrics", "explain", "export_onnx_linear", "framework", "generate_variants",
     "get_keyword_registry", "inspect_n4a", "is_gpu_available", "is_tensorflow_available", "load_session", "load_workspace_calibrated_result",
     "load_workspace_robustness_report", "open_experiment", "predict", "predict_calibrated", "retrain", "robustness", "robustness_rows", "run",

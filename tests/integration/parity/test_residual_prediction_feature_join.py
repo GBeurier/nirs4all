@@ -34,6 +34,9 @@ def test_residual_after_prediction_feature_join_is_oof_safe_and_replays(tmp_path
     )
     assert np.isfinite(native.cv_best_score)
     assert np.isfinite(native.best_rmse)
+    if gate == "auto":  # The threshold closes the gate: the base model answers alone.
+        (base,) = native.filter(model_name="PLSRegression", partition="test", fold_id="final")
+        np.testing.assert_array_equal(np.ravel(native.final["y_pred"]), np.ravel(base["y_pred"]))
     archive = native.export(tmp_path / "residual_prediction_features.n4a")
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = dataset.x({"partition": "test"}, layout="2d")

@@ -1,22 +1,13 @@
 """Public archive replay of a weighted stacking reduction fitted by DAG-ML."""
 
-import json
-from itertools import permutations
 from pathlib import Path
 
 import numpy as np
-import pytest
 from sklearn.datasets import make_regression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.neighbors import KNeighborsRegressor
-from sklearn.tree import DecisionTreeRegressor
 
 import nirs4all
-from nirs4all.operators.models import MetaModel
-from nirs4all.operators.models.meta import StackingConfig
-from nirs4all.operators.models.selection import TopKByMetricSelector
-from tests._core_reads import score_set
 
 from ..pipeline._cold_replay import run_cold_replay
 

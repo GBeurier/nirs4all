@@ -39,6 +39,7 @@ def test_a_failed_trial_is_marked_and_the_search_goes_on(engine, how, error):
         failed = [trial for trial in search["trials"] if trial["status"] == "failed"]
         assert [trial["params"]["how"] for trial in failed] == [how] * len(failed)
         assert {trial["params"]["how"] for trial in search["trials"] if trial["status"] == "scored"} == {"ok"}
+        assert not any("score" in trial for trial in failed)
         if failed:  # Each search with a failed trial says so once.
             text = next(messages)
             assert f"{len(failed)} of {len(search['trials'])} trials failed" in text
@@ -57,7 +58,7 @@ def test_a_search_with_too_many_components(model):
     for search, text in zip(result.searches, texts, strict=True):
         (trial,) = (trial for trial in search["trials"] if trial["status"] == "failed")
         assert dict(trial["params"]) == {"n_components": 35}
-        assert '"n_components":35' in text
+        assert '"n_components":35' in text and "upper bound is 8" in text
 
 
 def test_the_first_error_stops_a_search_without_a_trial_that_works():
@@ -73,4 +74,6 @@ def test_an_error_that_no_operator_caused_stops_the_search():
 def test_a_search_without_a_trial_that_works_leaves_its_variant_out():
     dead = _search(FailingModel(), {"alpha": [1.0, 2.0]})
     result, _ = _run([FOLDS, {"_or_": [dead, {"model": Ridge(1.0)}, {"model": Ridge(2.0)}]}])
+    (text,) = result.warnings
+    assert text.startswith("1 of 3 variants failed") and "no fit today" in text
     assert result.best["model_name"] == "Ridge"

@@ -8,11 +8,13 @@ fold are computed with scikit-learn in float64: 1.10.0 fitted Ridge in float32.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
+from sklearn.pipeline import make_pipeline
+
+from .test_ported_a_residual_oof_oracle import _Residual
 
 
 @pytest.mark.parity
@@ -115,27 +117,24 @@ def test_residual_model_native_graph_fits_oof_targets_and_fuses_predictions(tmp_
         *([StandardScaler()] if preprocessing else []),
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(alpha=1.0), gate=gate)},
     ]
-    historical_cv, historical_rmse = {
-        (False, 0.25): (23.490542781709994, 19.50392204941822),
-        (False, False): (23.490542781709994, 17.842357283072296),
-        (True, 0.25): (23.490542783007754, 17.52340060134241),
-        (True, False): (23.490542783007754, 12.416361398146755),
-    }[preprocessing, gate]
-    assert np.isfinite(historical_cv)
-    assert np.isfinite(historical_rmse)
-
     native = nirs4all.run(
         pipeline, dataset_path("regression"), refit=True,
         workspace_path=tmp_path / f"native-residual-{gate}-{preprocessing}", save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
     assert np.isfinite(native.best_rmse)
-    fusion_id = "model:residual.learner.residual_fusion"
     from nirs4all.data import DatasetConfigs
 
     archive = native.export(tmp_path / f"residual_{gate}_{preprocessing}.n4a")
     fresh = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     replay = nirs4all.predict(archive, fresh.x({"partition": "test"}, layout="2d"))
+    x, y = np.asarray(fresh.x({"partition": "train"}, layout="2d")), np.ravel(fresh.y({"partition": "train"}))
+    scaled = [StandardScaler()] if preprocessing else []
+    by_hand = _Residual(x, y, lambda: make_pipeline(*scaled, PLSRegression(n_components=2)), lambda: make_pipeline(*scaled, Ridge(alpha=1.0)), gate or 1.0)
+    oof = by_hand.cross_validate(list(KFold(2, shuffle=True, random_state=1).split(x)))
+    assert native.cv_best_score == pytest.approx(np.sqrt(np.mean((oof - y) ** 2)), rel=1e-8)
+    expected = by_hand.predict(np.arange(len(y)), np.asarray(fresh.x({"partition": "test"}, layout="2d")))
+    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=1e-8)
     replay_rmse = np.sqrt(np.mean((np.asarray(fresh.y({"partition": "test"})).ravel() - np.asarray(replay.y_pred).ravel()) ** 2))
     assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-5)
     native.close()
@@ -158,9 +157,6 @@ def test_residual_auto_gate_calibrates_on_nested_oof_and_replays(tmp_path, prepr
     pipeline = [KFold(2, shuffle=True, random_state=1), *([StandardScaler()] if preprocessing else []), {
         "model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate="auto"),
     }]
-    historical_cv = 23.490542783007754 if preprocessing else 23.490542781709994
-    assert np.isfinite(historical_cv)
-
     native = nirs4all.run(
         pipeline, dataset_path("regression"), refit=True,
         workspace_path=tmp_path / "native-auto", save_artifacts=False, save_charts=False, verbose=0,
@@ -170,6 +166,13 @@ def test_residual_auto_gate_calibrates_on_nested_oof_and_replays(tmp_path, prepr
     archive = native.export(tmp_path / "residual_auto.n4a")
     fresh = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     replay = nirs4all.predict(archive, fresh.x({"partition": "test"}, layout="2d"))
+    x, y = np.asarray(fresh.x({"partition": "train"}, layout="2d")), np.ravel(fresh.y({"partition": "train"}))
+    scaled = [StandardScaler()] if preprocessing else []
+    by_hand = _Residual(x, y, lambda: make_pipeline(*scaled, PLSRegression(n_components=2)), lambda: make_pipeline(*scaled, Ridge()), "auto")
+    oof = by_hand.cross_validate(list(KFold(2, shuffle=True, random_state=1).split(x)))
+    assert native.cv_best_score == pytest.approx(np.sqrt(np.mean((oof - y) ** 2)), rel=1e-8)
+    expected = by_hand.predict(np.arange(len(y)), np.asarray(fresh.x({"partition": "test"}, layout="2d")))
+    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=1e-8)
     replay_rmse = np.sqrt(np.mean((np.asarray(fresh.y({"partition": "test"})).ravel() - np.asarray(replay.y_pred).ravel()) ** 2))
     assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-5)
     native.close()
@@ -198,20 +201,18 @@ def test_residual_nested_operator_choices_select_cv_winner_and_replay(tmp_path, 
         else {"model": ResidualModel(base=base, learner=learner, gate=False)}
     )
     pipeline = [KFold(2, shuffle=True, random_state=1), residual]
-    historical_names = {
-        'keyword': {'choices_p0_5644651c', 'choices_p0_54d46b6d', 'choices_p0_51b9130c', 'choices_p0_26082dee'},
-        'operator': {'choices_p0_9aef4a1e', 'choices_p0_a19b2db3', 'choices_p0_409901ad', 'choices_p0_f8952db6'},
-    }[syntax]
-    assert len(historical_names) == 4
-
     native = nirs4all.run(
         pipeline, dataset_path("regression"), name="choices", refit=True,
         workspace_path=tmp_path / "native-choices", save_artifacts=False, save_charts=False, verbose=0,
     )
-    rows = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
-    assert len(rows) == len({row["variant_id"] for row in rows}) == 4
+    names = {f"Residual_{base}+{learner}" for base in ("PLSRegression", "Ridge") for learner in ("Ridge", "ElasticNet")}
+    scores = {row["model_name"]: row["val_score"] for row in native.filter(partition="val", fold_id="avg") if row["model_name"] in names}
+    assert scores.keys() == names
+    assert native.cv_best_score == min(scores.values())
+    assert native.final["model_name"] == native.cv_best["model_name"] == min(scores, key=scores.__getitem__)
     archive = native.export(tmp_path / "residual_choices.n4a")
     fresh = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     replay = nirs4all.predict(archive, fresh.x({"partition": "test"}, layout="2d"))
     replay_rmse = np.sqrt(np.mean((np.asarray(fresh.y({"partition": "test"})).ravel() - np.asarray(replay.y_pred).ravel()) ** 2))
+    assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-5)
     native.close()

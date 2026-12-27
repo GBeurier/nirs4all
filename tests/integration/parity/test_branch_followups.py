@@ -12,10 +12,9 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
-from sklearn.metrics import mean_squared_error
-from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.metrics import root_mean_squared_error
+from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
@@ -50,6 +49,7 @@ def test_metadata_branch_cv_without_refit_scores_all_groups() -> None:
     rows = native.predictions.filter_predictions()
     assert {row["partition"] for row in rows} == {"train", "val", "test"}
     assert {row["branch_name"] for row in rows} == {"site_A", "site_B", None}  # None: the rows of both sites
+    assert native.final is None
 
 
 def test_augmented_metadata_branch_cv_without_refit() -> None:
@@ -67,6 +67,7 @@ def test_augmented_metadata_branch_cv_without_refit() -> None:
     assert native.num_predictions > 0
     assert np.isfinite(native.cv_best_score)
     assert {row["partition"] for row in native.predictions.filter_predictions()} == {"train", "val", "test"}
+    assert native.final is None
 
 
 def test_by_source_auto_cv_without_refit_matches_direct_oracle() -> None:
@@ -86,10 +87,11 @@ def test_by_source_auto_cv_without_refit_matches_direct_oracle() -> None:
     rows = native.predictions.filter_predictions()
     assert {row["partition"] for row in rows} == {"train", "val", "test"}
     assert {row["branch_name"] for row in rows} == {"source_0", "source_1"}
-    for source_index in range(2):
-        expected: dict[int, tuple[float, float]] = {}
-        sample_ids = sorted(expected)
+    assert native.final is None
+    y = np.ravel(dataset.y({"partition": "train"}))
+    for source_index, x in enumerate(dataset.x({"partition": "train"}, layout="2d", concat_source=False)):
         average = next(row for row in rows if row["partition"] == "val" and row["branch_name"] == f"source_{source_index}" and row["fold_id"] == "avg")
+        assert average["val_score"] == pytest.approx(root_mean_squared_error(y, cross_val_predict(PLSRegression(3), x, y, cv=splitter)), abs=1e-9)
 
 
 def test_metadata_model_branches_without_merge_keep_partition_predictions() -> None:
@@ -207,14 +209,14 @@ def test_rep_to_sources_by_source_matches_per_source_oracle() -> None:
     ]
     native = nirs4all.run(pipeline, _equal_rep_dataset(), save_artifacts=False, verbose=0)
     assert native.num_predictions > 0
-    reshaped = _equal_rep_dataset()
-    pool = reshaped.index_column("sample", {"partition": "train"})
+    dataset = _equal_rep_dataset()
+    x = np.asarray(dataset.x({}, layout="2d")).reshape(-1, 3, dataset.num_features)
+    y = np.asarray(dataset.y({})).reshape(-1, 3)[:, 0]
     native_avg = {row["branch_name"]: row for row in native.predictions.filter_predictions() if row["partition"] == "val" and row["fold_id"] == "avg"}
     assert set(native_avg) == {"rep_0", "rep_1", "rep_2"}  # The names of the sources that the step makes
     for source_index in range(3):
-        predictions: dict[int, float] = {}
-        targets: dict[int, float] = {}
-        ids = sorted(predictions)
+        oof = cross_val_predict(PLSRegression(n_components=3), x[:, source_index], y, cv=splitter)
+        assert native_avg[f"rep_{source_index}"]["val_score"] == pytest.approx(root_mean_squared_error(y, oof), abs=1e-9)
 
 
 def test_two_ranked_variants_and_the_best_of_each_source_are_refitted() -> None:

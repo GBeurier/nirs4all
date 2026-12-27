@@ -62,6 +62,7 @@ class SpectroDataset:
     def __init__(self, name: str = "Unknown_dataset"):
         self.name = name
         self.source_ids: list[str] = []
+        self.target_names: list[str] = []
         self._refuse_missing = False
         self._x: list[np.ndarray] = []
         self._headers: list[list[str] | None] = []
@@ -469,7 +470,7 @@ class SpectroDataset:
         if len(rows) != len(values):
             raise ValueError(f"Length mismatch: {len(rows)} rows and {len(values)} values")
         cells.iloc[rows] = list(values)
-        self._metadata[column] = _column(cells.infer_objects())
+        self._metadata[column] = _column(cells)
 
     def metadata(self, selector: Selector | None = None, columns: Sequence[str] | None = None, include_augmented: bool = True) -> pd.DataFrame:
         """The metadata of the selected rows, then those of their copies, as a pandas DataFrame."""
@@ -627,7 +628,8 @@ class SpectroDataset:
     def settings(self) -> dict[str, Any]:
         """The declared `task_type`, `repetition` and `aggregate`. IO completes the last two by each other."""
         how = {"column": self.aggregate, "method": self.aggregate_method, "exclude_outliers": bool(self.aggregate_exclude_outliers)}
-        return {"task_type": self._task and task_of(self._task), "repetition": self._repetition, "aggregate": False if self.aggregate is False else how}
+        aggregate = False if self.aggregate is False else how if any(how.values()) else None
+        return {"task_type": self._task and task_of(self._task), "repetition": self._repetition, "aggregate": aggregate}
 
     def declared(self) -> Rows:
         """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source."""
@@ -636,7 +638,8 @@ class SpectroDataset:
             "name": self.name,
             "sources": [nio.source_rows(x, name=name, headers=headers, unit=unit) for x, name, headers, unit in zip(self._x, names, self._headers, self._units, strict=True)],
             "partitions": self._rows["partition"].tolist(), "sample_ids": nio.metadata_cells(self._rows["sample"].tolist()), "copies": self.copied_rows.tolist(),
-            "targets": [] if self._raw is None else nio.target_columns(self._raw), "metadata": nio.metadata_columns(self._metadata),
+            "targets": [] if self._raw is None else nio.target_columns(self._raw),
+            "target_names": self.target_names if self._raw is not None and len(self.target_names) == self._raw.shape[1] else [], "metadata": nio.metadata_columns(self._metadata),
             "folds": [[nio.metadata_cells(list(part)) for part in fold] for fold in self.folds],
             "refuse_missing": self._refuse_missing, "identity": self._identity, "groups": self.groups_column, "independent_unit_ids": self.independent_unit_ids, **self.settings,
         }, self._x
@@ -658,11 +661,9 @@ class SpectroDataset:
 
     def check_row_counts(self) -> None:
         """Refuse targets or metadata that cannot be paired with the samples. A partition can have none at all."""
-        partitions = self._parts().values()
-        for name, rows in (("targets", 0 if self._raw is None else len(self._raw)), ("metadata", len(self._metadata))):
-            if rows > sum(map(len, partitions)) or any((ids < rows).any() and (ids >= rows).any() for ids in partitions):
-                sizes = " + ".join(str(len(ids)) for ids in partitions)
-                raise ValueError(f"The {name} have {rows} rows for {sizes} samples. Row i of the {name} belongs to sample i: add one row for each sample, in the same order.")
+        partitions = self._rows["partition"][~self._copies()].map(str).tolist()
+        nio.check_paired(0 if self._raw is None else len(self._raw), "targets", partitions)
+        nio.check_paired(len(self._metadata), "metadata", partitions)
 
     def __str__(self) -> str:
         lines = [f"[Dataset] {self.name}" + (f" ({self.task_type})" if self.task_type else "")]
@@ -689,17 +690,10 @@ def view(rows: dict[str, Any], matrices: list[np.ndarray]) -> SpectroDataset:
 
 
 def _column(cells: pd.Series) -> pd.Series:
-    """One kind of cells for a column: numbers, truth values, dates or text. A missing text is None. Numbers beside a text are text."""
+    """The column as a record holds it, by the rule of IO. A column of numbers, truth values or dates of pandas stays as it is."""
+    if cells.notna().all() or pd.api.types.infer_dtype(cells) in ("datetime", "datetime64"):
+        cells = cells.infer_objects()
     if cells.dtype.kind in "biufMm":
         return cells
-    cells = cells.astype(object)
-    kind = pd.api.types.infer_dtype(cells, skipna=True)
-    if kind in ("mixed", "mixed-integer"):
-        cells = cells.map(str, na_action="ignore").astype(object)
-    elif kind in ("floating", "mixed-integer-float") or kind == "integer" and cells.notna().all():
-        return pd.to_numeric(cells)
-    elif kind == "boolean" and cells.notna().all():
-        return cells.astype(bool)
-    elif kind in ("datetime", "datetime64"):
-        return pd.to_datetime(cells)
-    return cells.where(cells.notna(), None)
+    read = nio.metadata_column(nio.metadata_cells(cells.tolist()))
+    return pd.Series(read, index=cells.index, dtype=float if any(isinstance(cell, float) for cell in read) else object)

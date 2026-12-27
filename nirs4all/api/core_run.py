@@ -18,7 +18,7 @@ import numpy as np
 from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines, training_columns
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, is_row_number, name_samples, row_names, source_bands
+from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, row_names, source_bands
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -83,16 +83,14 @@ def run_on_core(
 
         if len(pipelines) != 1 or len(datasets) != 1:
             raise UnsupportedRecipe("`tuning` takes one recipe and one dataset.")
-        search = Tuning(datasets[0], tuning)
+        search = Tuning(tuning)
         beside["tuning"] = search.options
         pipelines = [_with_steps(pipelines[0], searched_steps)]
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, datasets)) for pipeline in pipelines]
-    if search is not None and search.rows is not None:
-        records = [search.rows]
-    else:
-        records = [item for data in datasets for item in items_of(data)]
-    records = [{**record, "charts": charts} for record in records]
+    records = [{**item, "charts": charts} for data in datasets for item in items_of(data)]
+    if search is not None:
+        records = [{**record, **search.rows_beside(record)} for record in records]
     try:
         runs = run_pipelines(records, pipelines, options=beside, host=PythonHost(), methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:
@@ -161,38 +159,9 @@ def _has_splitter(recipe: Any) -> bool:
     return not isinstance(recipe, (str, bytes)) and hasattr(recipe, "split") and not hasattr(recipe, "transform")
 
 
-def names_in(run: NativePipeline, data: SpectroDataset) -> dict[Any, str] | None:
-    """The name that `run` has for each sample of `data`, or None when nobody can know them.
-
-    A name of the user is the same sample in every dataset. A run without names numbered its rows, so
-    it knows the rows of a dataset with the same content only.
-    """
-    names, of_the_user = sample_names(data)
-    if has_unnamed_samples(run):
-        rows, _ = name_samples({}, [], len(names))
-        try:
-            same = run.trained_on(record_of(data))
-        except UnsupportedRecipe:  # Core reads no such dataset, so it trained on another one.
-            same = False
-        return dict(zip(names, rows, strict=True)) if same else None
-    return names if of_the_user else None
-
-
-def sample_names(data: SpectroDataset) -> tuple[dict[Any, str], bool]:
-    """The name that a run gives to each sample id of `data`, and whether the user gave these names. The others are numbers of rows."""
-    names = row_names(data.declared()[0])
-    return dict(zip(data.index_column("sample"), names, strict=False)), not all(map(is_row_number, names))
-
-
-def training_samples(run: NativePipeline) -> set[str]:
-    """The names of the samples that trained or chose the model of a run."""
-    entries = run._record["training_outcome"]["training_influence"]["entries"]
-    return {name for entry in entries for name in entry["physical_sample_ids"]}
-
-
-def has_unnamed_samples(run: NativePipeline) -> bool:
-    """Whether some samples that trained or chose the model have no name but a number, such as `s0`, or `score:s0` in a search."""
-    return any(is_row_number(name.rpartition(":")[2]) for name in training_samples(run))
+def sample_names(data: SpectroDataset) -> dict[Any, str]:
+    """The name that a run gives to each sample id of `data`."""
+    return dict(zip(data.index_column("sample"), row_names(data.declared()[0]), strict=False))
 
 
 def record_of(data: Any) -> dict[str, Any]:

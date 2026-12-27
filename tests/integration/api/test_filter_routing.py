@@ -7,16 +7,14 @@ from typing import Any
 
 import numpy as np
 import pytest
-from dag_ml import DagMlRuntimeError
 from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all import RunResult
 from nirs4all.operators.filters.base import SampleFilter
-from tests._core_reads import predict_stored, score_set
+from tests._core_reads import predict_stored
 
 
 class _UsesResponse(SampleFilter):
@@ -161,6 +159,7 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
         assert sorted(ids) == list(range(24, 30))
         np.testing.assert_allclose(np.ravel(test["y_pred"]), oracle(np.arange(24), X[ids]), rtol=0, atol=1e-5)
         result.export(archive)
+        run_id = result.run_id
 
     expected = oracle(np.arange(24), fresh)
 
@@ -170,3 +169,7 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
     for operator in (type(predicate), StandardScaler, MinMaxScaler, Ridge):
         monkeypatch.setattr(operator, "fit", forbid_fit)
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, fresh).y_pred), expected, rtol=0, atol=1e-5)
+    ids = [f"routed.{index}" for index in range(len(fresh) - 1, -1, -1)]
+    replay = predict_stored(tmp_path, run_id, {"X": fresh, "sample_ids": ids})
+    assert replay.sample_ids == ids
+    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=0, atol=1e-5)

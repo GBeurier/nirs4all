@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.decomposition import PCA
-from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
+from sklearn.model_selection import ShuffleSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import Normalizer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from tests._core_reads import predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -102,12 +98,14 @@ def test_every_source_keeps_the_choice_with_its_own_lowest_validation_error(step
     with nirs4all.run([SPLITTER, _by_source(steps), CONCAT], _dataset(sources, y),
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         finals = result.predictions.filter_predictions(partition="test", fold_id="final")
-        archive = result.export(tmp_path / "sources.n4a")
+        archives = [result.export(tmp_path / f"{row['branch_name']}.n4a", source=row) for row in finals]
     assert sorted(row["branch_name"] for row in finals) == ["source_0", "source_1"]
-    for row in finals:
+    for row, archive in zip(finals, archives, strict=True):
         index = int(row["branch_name"][-1])
         errors = [_validation_error(model, sources[index], y) for model in candidates[index]]
         best = candidates[index][int(np.argmin(errors))]
         expected = np.ravel(best.fit(sources[index][:TRAIN], y[:TRAIN]).predict(sources[index][TRAIN:]))
         assert row["val_score"] == pytest.approx(min(errors), abs=2e-6)
         np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=2e-6, atol=2e-6)
+        replay = nirs4all.predict(archive, {"X": [block[TRAIN:] for block in sources]})
+        np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=2e-6, atol=2e-6)

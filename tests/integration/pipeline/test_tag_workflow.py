@@ -3,9 +3,7 @@ Integration tests for tag workflow.
 
 Tests the full tag workflow including:
 - TagController pipeline integration
-- Tag column creation and value persistence
-- Tag-based filtering in DataSelector
-- Training and prediction mode support
+- Names of the tags in the report of the model
 - Interaction with other pipeline steps
 """
 
@@ -20,6 +18,11 @@ from nirs4all.data import DatasetConfigs
 from tests.fixtures.data_generators import TestDataManager
 
 
+def _tags(result):
+    """The names of the tags of the final model. The steps of its report have them."""
+    return {step["name"] for step in result.report()[0]["steps"] if ":filters." in step["operator"]}
+
+
 class TestTagWorkflowBasic:
     """Test basic tag workflow functionality."""
 
@@ -31,8 +34,8 @@ class TestTagWorkflowBasic:
         yield manager
         manager.cleanup()
 
-    def test_tag_step_creates_tag_column(self, test_data_manager):
-        """Tag step should create tag column in dataset indexer."""
+    def test_tag_step_marks_rows_and_keeps_them(self, test_data_manager):
+        """A tag has the name of its filter, and the model learns from the same rows as without it."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         pipeline = [
@@ -47,9 +50,8 @@ class TestTagWorkflowBasic:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        # Verify we got predictions (pipeline ran successfully)
-        assert result.num_predictions > 0
-
+        assert _tags(result) == {"y_outlier"}
+        assert result.cv_best_score == nirs4all.run(pipeline[1:], dataset_config, verbose=0).cv_best_score
 
     def test_tag_named_dict_format(self, test_data_manager):
         """Tag with named dict should use dict keys as tag names."""
@@ -70,7 +72,7 @@ class TestTagWorkflowBasic:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert result.num_predictions > 0
+        assert _tags(result) == {"y_outliers", "x_outliers"}
 
 
 class TestTagWorkflowWithFiltering:
@@ -107,8 +109,8 @@ class TestTagWorkflowWithFiltering:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        # Pipeline should complete successfully
-        assert result.num_predictions > 0
+        assert "y_outliers" in _tags(result)
+        assert result.cv_best_score == nirs4all.run(pipeline[1:], dataset_config, verbose=0).cv_best_score
 
 class TestTagMultipleFilters:
     """Test tag step with multiple filters."""

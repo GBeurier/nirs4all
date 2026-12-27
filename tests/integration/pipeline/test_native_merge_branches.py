@@ -228,14 +228,15 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
         for node, *_ in expected_producers:
             _assert_fold_predictions([row for row in rows if producer(row) == node], base_expected[node], ids, y)
         _assert_fold_predictions([row for row in rows if producer(row) == terminal], expected, ids, y)
-        selected, = [row for row in predictions if producer(row) == terminal and row["partition"] == "test" and str(row["fold_id"]) == "final"]
-        archive = result.export(tmp_path / "stack.n4a", source=selected)
+        finals = {producer(row): row for row in predictions if row["partition"] == "test" and row["fold_id"] == "final"}
+        archives = {node: result.export(tmp_path / f"{number}.n4a", source=finals[node]) for number, node in enumerate([*base_expected, terminal])}
 
     def no_training(*args, **kwargs):
         pytest.fail("Archive prediction attempted to train a fitted branch or terminal")
 
     for model_type in (roles.SNV, roles.MSC, PLSRegression, Ridge, LinearRegression):
         monkeypatch.setattr(model_type, "fit", no_training)
-    replay = nirs4all.predict(archive, fresh, sample_ids=fresh_ids)
-    assert replay.sample_ids == fresh_ids
-    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), fresh_terminal, rtol=1e-6, atol=1e-6)
+    for node, points in zip([*base_expected, terminal], [*fresh_bases.T, fresh_terminal], strict=True):
+        replay = nirs4all.predict(archives[node], fresh, sample_ids=fresh_ids)
+        assert replay.sample_ids == fresh_ids
+        np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), points, rtol=1e-6, atol=1e-6)

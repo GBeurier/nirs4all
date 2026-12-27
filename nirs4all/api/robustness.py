@@ -13,7 +13,7 @@ import pandas as pd
 from nirs4all.hosts import PythonHost
 from nirs4all.workspace.records import read_record, save_record
 
-from ._model_rows import LabelledRows, core_run_of, labelled_rows, named_rows, predictor, training_units
+from ._model_rows import core_run_of, labelled_rows, predictor, rows_of_a_run
 from .results import PredictResult
 
 #: The profile of the reports in a workspace.
@@ -67,32 +67,22 @@ def robustness(
     if options is not None and cohort is None and "calibrators" not in options:
         raise ValueError("calibration needs `data`, the labelled rows to calibrate with, or a calibration of nirs4all.calibrate")
     if (run := core_run_of(model)) is not None:
-        rows, held_out, again = [None if part is None else named_rows(run, part, chosen) for part, chosen in ((data, selector), (cohort, None), (training, None))]
-        if all(part is None or known is not None for part, known in ((data, rows), (cohort, held_out), (training, again))):
-            if isinstance(held_out, LabelledRows):
-                chosen_options = cast(dict[str, Any], options)
-                _default_unit(chosen_options, held_out)
-                chosen_options.setdefault("training_unit_ids", training_units(held_out, chosen_options.get("unit")))
-            given = [part.record() if isinstance(part, LabelledRows) else part for part in (rows, held_out, again)]
-            return cast(dict[str, Any], core.pipeline_robustness(
-                run, given[0], scenarios, host=PythonHost(), mode=mode, slice_by=slice_by, training=given[2], training_ids=training_ids,
-                same_names=all(part is None or isinstance(part, LabelledRows) for part in (rows, held_out, again)),
-                calibration=options if cohort is None else {**cast(dict[str, Any], options), "dataset": given[1]}))
-        if mode == "structural_refit":
-            raise ValueError("structural_refit compares the samples of its rows: name them, with sample_ids or dataset.set_identity_columns(sample_id=...), here and in the run")
+        (rows, chosen, _), again = rows_of_a_run(data, selector), None if training is None else rows_of_a_run(training)[0]
+        if cohort is not None:
+            held_out, kept, repetition = rows_of_a_run(cohort)
+            options = {"repetition": repetition, **cast(dict[str, Any], options), "dataset": held_out, "partition": kept}
+        return cast(dict[str, Any], core.pipeline_robustness(
+            run, rows, scenarios, partition=chosen, host=PythonHost(), mode=mode, slice_by=slice_by, training=again, training_ids=training_ids, calibration=options))
     if training is not None or mode == "structural_refit":
         raise ValueError("structural_refit fits a recipe again: give the result of nirs4all_core.run_pipeline, not a model without its recipe")
     ask = predictor(model)
     cohorts = [labelled_rows(data, selector)] + ([] if cohort is None else [labelled_rows(cohort, unnamed="calibration")])
-    if run is not None:  # A scenario changes the columns in the order of the model.
-        for rows in cohorts:
-            rows.take_bands_of(run)
     unchanged = [ask(rows, rows.X) for rows in cohorts]
     for rows, result in zip(cohorts, unchanged, strict=True):
         rows.learn_task(result)
     records = [rows.record() for rows in cohorts]
     if cohort is not None:
-        _default_unit(cast(dict[str, Any], options), cohorts[1])
+        cast(dict[str, Any], options)["repetition"] = cohorts[1].unit
 
     def changed(scenario: Mapping[str, Any]) -> dict[str, Any]:
         spectra = [_spectra(record) for record in core.change_spectra(records, dict(scenario))]
@@ -106,11 +96,6 @@ def robustness(
         records[0], case(None, unchanged), [changed(scenario) for scenario in scenarios],
         mode=mode, slice_by=slice_by, training_ids=None if training_ids is None else sorted(training_ids),
         calibration=options if cohort is None else {**cast(dict[str, Any], options), "dataset": records[1]}))
-
-
-def _default_unit(options: dict[str, Any], rows: LabelledRows) -> None:
-    if options.get("unit") is None and rows.unit is not None:
-        options["unit"] = rows.unit
 
 
 def _spectra(record: Mapping[str, Any]) -> np.ndarray:

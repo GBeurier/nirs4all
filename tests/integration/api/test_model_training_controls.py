@@ -45,7 +45,7 @@ def test_real_native_cv_and_refit_use_historical_parameter_precedence(tmp_path, 
     expected = make_pipeline(StandardScaler(), Ridge(refit_alpha)).fit(X, y)
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("export/replay fit"))
     archive = result.export(tmp_path / "controlled.n4a")
-    np.testing.assert_array_equal(nirs4all.predict(archive, X[:7]).y_pred, expected.predict(X[:7]))
+    np.testing.assert_array_equal(nirs4all.predict(archive, X).y_pred, expected.predict(X))
     result.close()
 
 

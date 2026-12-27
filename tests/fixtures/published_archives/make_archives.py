@@ -3,6 +3,7 @@
     python make_archives.py <folder>            one archive per recipe of DAG
     python make_archives.py <folder> retrain    a model retrained with mode="transfer"
     python make_archives.py <folder> defaults   models of n4m whose defaults changed later, and their full retrain
+    python make_archives.py <folder> native     the two profiles of engine="native", whose models Core reads
     python make_archives.py <folder> examples   the multimodal examples U07 and U24 (Torch); run it in the
                                                 folder of the examples of that version
 
@@ -10,6 +11,7 @@ Run it in an environment that has nirs4all 1.10, never with the checkout. The sc
 stores what the exporting version itself predicts in ``<folder>/<version>/expected.npz``.
 """
 
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -171,6 +173,32 @@ def defaults_exports(folder: Path, expected: dict) -> None:
             expected[f"{name}/retrained"] = np.asarray(nirs4all.predict(again, wide_spectra(2)[:NEW]).y_pred)
 
 
+def record(rows: np.ndarray, y: np.ndarray | None, partition: str) -> dict:
+    """The rows as the record that the canonical profile reads."""
+    names = [f"{partition}{at}" for at in range(len(rows))]
+    source = {"name": "spectra", "sample_ids": names, "representation_id": "signal_1d", "axes": ["sample", "wavelength"], "feature_names": None, "axis_units": {}, "axis_coordinates": {},
+              "array": {"dtype": "float64", "shape": list(rows.shape), "values": rows.tolist()}}
+    data = {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "d", "sample_ids": names, "sources": [source], "groups": None,
+            "y": None if y is None else {"dtype": "float64", "shape": [len(y), 1], "values": y.reshape(-1, 1).tolist()}, "target_names": [] if y is None else ["protein"],
+            "partitions": {"dtype": f"<U{len(partition)}", "shape": [len(rows)], "values": [partition] * len(rows)}}
+    folds = [None if y is None else f"fold:{at % 3}" for at in range(len(rows))]
+    return {"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": names, "fold_ids": folds, "dataset": data}
+
+
+def native_exports(folder: Path, expected: dict) -> None:
+    x = spectra(0, TRAIN)
+    y, rows = 5 + 3 * x[:, 2] - 2 * x[:, 7], spectra(50, NEW)
+    names = [f"s{at}" for at in range(TRAIN)]
+    steps = [KFold(3), {"model": PLSRegression(2)}]
+    nirs4all.run(steps, {"X": x, "y": y, "sample_ids": names}, engine="native", verbose=0).export(folder / "native_engine.n4a")
+    expected["native_engine/y_pred"] = nirs4all.predict(folder / "native_engine.n4a", {"X": rows, "sample_ids": names[:NEW]}).y_pred
+    recipe = {"steps": [{"method_id": "models.regularized.robust_pls", "params": {}, "role": "regressor"}], "candidates": [{"n_components": 2}, {"n_components": 1}]}
+    canonical = {"engine": "native", "native_profile": "nirs4all.n4a.container.v1", "source_id": "spectra", "verbose": 0}
+    nirs4all.run(recipe, json.dumps(record(x, y, "train")).encode(), **canonical).export(folder / "canonical.n4a")
+    new = {"record": json.dumps(record(rows, None, "predict")).encode(), "partition": "predict"}
+    expected["canonical/y_pred"] = nirs4all.predict(folder / "canonical.n4a", new, engine="native").y_pred
+
+
 def new_rows(options: dict) -> dict | np.ndarray:
     """Unseen rows. No target."""
     blocks = [spectra(50 + seed, NEW) for seed in range(options.get("sources", 1))]
@@ -188,6 +216,8 @@ def main(folder: Path, mode: str) -> None:
         example_exports(folder, expected)
     if mode == "retrain":
         retrain_exports(folder, expected)
+    if mode == "native":
+        native_exports(folder, expected)
     if mode == "defaults":
         defaults_exports(folder, expected)
     for name, (steps, options) in (DAG if mode == "dag" else {}).items():

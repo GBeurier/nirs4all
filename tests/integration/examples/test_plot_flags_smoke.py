@@ -61,6 +61,7 @@ def test_launcher_only_skips_tabpfn_specific_environment_errors() -> None:
 
     from_core = RuntimeError("python callback: TabPFN requires a one-time license acceptance to download model weights")
     assert "license acceptance required" in launcher._qualification_skip_reason(from_core)
+    assert launcher._qualification_skip_reason(RuntimeError("python callback: another bug")) is None
 
 
 def test_launcher_preserves_direct_script_sibling_imports(tmp_path: Path) -> None:

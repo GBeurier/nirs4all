@@ -1,15 +1,12 @@
 """Public legacy/DAG oracle for per-branch classifier probability aggregation."""
 
-from unittest.mock import patch
 
 import numpy as np
 import pytest
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import StratifiedKFold
 
 import nirs4all
-from tests._core_reads import score_set
 
 
 def _pipeline() -> list:
@@ -41,5 +38,9 @@ def test_legacy_merge_selection_metrics_complete_native_stacking(tmp_path, metri
                          save_artifacts=False, save_charts=False, verbose=0)
     try:
         assert np.isfinite(native.cv_best_score)
+        # The ranking has a value of the metric for each of the four base models in each fold.
+        base = [row for row in native.filter(partition="val") if row["branch_name"] is not None and row["fold_id"] in {"fold0", "fold1", "fold2"}]
+        assert len(base) >= 4 * 3
+        assert all(np.isfinite(row["scores"]["val"][{"auc": "roc_auc"}.get(metric, metric)]) for row in base)
     finally:
         native.close()

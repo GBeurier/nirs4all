@@ -90,6 +90,11 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
     assert average["group"]["metrics"]["rmse"] == pytest.approx(0.8463547925303633, abs=1e-10)
     assert average["sample"]["metrics"]["rmse"] == pytest.approx(0.9761627629466693, abs=1e-10)
     assert live_selection == average["group"]["metrics"]["rmse"] == live_refit["rank_score"]
+    # The stored out-of-fold row holds the physical points of both scores.
+    oof, = (row for row in predictions if (row["partition"], row["fold_id"]) == ("val", "avg"))
+    assert sorted(oof["sample_ids"]) == sorted(ids[i] for i in train)
+    assert oof["val_score"] == average["sample"]["metrics"]["rmse"] == pytest.approx(np.sqrt(np.mean(np.subtract(oof["y_true"], oof["y_pred"]) ** 2)), abs=1e-10)
+    assert live_selection == pytest.approx(_unit_scores(oof, dict(zip(ids, units, strict=True)))["rmse"], abs=1e-10)
     # Every stored row has its units, averages of the fold models included. The result shows their score.
     assert all("independent_units" in row for row in predictions)
     assert final_test["test_score"] == sample["metrics"]["rmse"]
@@ -149,7 +154,14 @@ def test_validation_and_test_scores_count_each_unit_once(tmp_path, task_type):
             assert getattr(result, f"best_{name}", value) == pytest.approx(value, abs=1e-10)
         if task_type == "regression":
             assert abs(np.sqrt(np.mean((np.subtract(best["y_true"], best["y_pred"])) ** 2)) - test[metric]) > 0.02
-        assert result.cv_best_score == pytest.approx(_unit_scores(result.cv_best, unit_of)[metric], abs=1e-10)
+        validation = _unit_scores(result.cv_best, unit_of)[metric]
+        assert result.cv_best_score == pytest.approx(validation, abs=1e-10)
+        model, = result.models.values()
+        assert [model["cv_score"], model["final_score"]] == pytest.approx([validation, test[metric]], abs=1e-10)
+        run_id = result.run_id
+    with open_workspace(tmp_path) as workspace:
+        stored, = workspace.predictions(run_id).filter_predictions(partition="test", fold_id="final")
+    assert [stored["val_score"], stored["test_score"]] == pytest.approx([validation, test[metric]], abs=1e-10)
 
 
 def test_without_a_test_set_only_the_validation_has_a_unit_score(tmp_path):

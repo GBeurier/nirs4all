@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shutil
 from collections import Counter
-from copy import deepcopy
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -140,8 +139,14 @@ def test_classifier_weighted_refit_preserves_full_vocabulary_and_native_unit_vot
     with nirs4all.run([GroupKFold(3), {"model": model}], cohort, save_charts=False, verbose=0, random_state=23, workspace_path=tmp_path) as result:
         report, = _reports(result, "test")
         final = result.final
+        archive = result.export(tmp_path / "votes.n4a")
     test = np.flatnonzero(np.asarray(cohort.partitions) == "test")
     assert final is not None and final["sample_ids"] == [cohort.sample_ids[row] for row in test]
+    assert final["class_names"] == labels.tolist()
+    assert report["grouping_key"] == {"kind": "relation_metadata", "key": "independent_unit_id"}
+    query = MultimodalDataset(cohort.sources, sample_ids=cohort.sample_ids, partitions=["predict"] * len(cohort), task_type="classification",
+                              target_names=["diagnosis"], independent_unit_ids=cohort.independent_unit_ids, repetition_ids=cohort.repetition_ids)
+    np.testing.assert_allclose(nirs4all.predict(archive, query).y_proba, oracle.predict_proba(features), rtol=1e-10, atol=1e-10)
     np.testing.assert_allclose(final["y_proba"], oracle.predict_proba(features[test]), rtol=1e-10, atol=1e-10)
     expected, correct = oracle.predict(features), []
     for unit in np.unique(units[test]):

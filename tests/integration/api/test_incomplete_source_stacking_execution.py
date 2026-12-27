@@ -1,25 +1,17 @@
 """Real native grouped nested OOF, search, masked fits and cold public replay."""
 from __future__ import annotations
 
-import json
-import os
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from nirs4all_io import MultimodalDataset, TensorSource
-from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.metrics import balanced_accuracy_score, f1_score, root_mean_squared_error
 from sklearn.model_selection import GroupKFold
-from sklearn.neighbors import KNeighborsRegressor
-from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from tests._core_reads import score_set
 
 
 def _cohort(*, classification: bool, source_count: int = 2, prediction: bool = False,

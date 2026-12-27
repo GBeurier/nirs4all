@@ -10,7 +10,7 @@ from typing import Any
 import nirs4all_core as core
 import numpy as np
 import pandas as pd
-from nirs4all_io import dataset_item, is_row_number, metadata_columns, target_columns
+from nirs4all_io import dataset_item, metadata_columns, target_columns
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import Rows, SpectroDataset
@@ -18,7 +18,7 @@ from nirs4all.data.inputs import array_rows, names_in_metadata, read_dataset
 
 from .core_model import core_model
 from .core_model import predict as predict_on_core
-from .core_run import bands_in, has_unnamed_samples, in_text, names_in, sample_names, training_samples
+from .core_run import in_text, record_of, sample_names
 from .results import PredictResult
 
 
@@ -32,13 +32,8 @@ class LabelledRows:
     sample_ids: list[str]
     metadata: dict[str, list[Any]] = field(default_factory=dict)
     spectro: SpectroDataset | None = None
-    selector: dict[str, Any] = field(default_factory=dict)
     unit: str | None = None
     """The column that names the physical sample of each row, when the dataset declares repeated scans."""
-    trained: set[str] | None = None
-    """The samples of ``spectro`` that trained a run of Core, or None when some of them are not in this dataset."""
-    named: bool = True
-    """False when the names are only row numbers, which say nothing about the samples of another set."""
     task: str | None = None
     """What the targets are, once a prediction of the model showed it."""
 
@@ -52,11 +47,6 @@ class LabelledRows:
         """The same rows with other spectra."""
         declared, matrices = self.rows
         return replace(self, rows=(declared, np.split(X, np.cumsum([matrix.shape[1] for matrix in matrices])[:-1], axis=1)))
-
-    def take_bands_of(self, run: core.NativePipeline) -> None:
-        """Keep the columns that hold the bands of a run of Core, in its order."""
-        if self.spectro is not None:
-            self.rows = bands_in(self.rows, run)
 
     def learn_task(self, result: PredictResult) -> None:
         """Read the targets as the predictions are: labels of classes, or numbers. A cell that is not a number has no measured value."""
@@ -79,34 +69,57 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
 
     Rows without names are ``unnamed`` and their number: give another word to rows of another set.
     """
-    if isinstance(data, tuple):
-        data = dict(zip(("X", "y", "sample_ids", "metadata"), data, strict=False))
-    if isinstance(data, Mapping) and "X" in data:
-        if unknown := sorted(set(data) - {"X", "y", "sample_ids", "metadata"}):
-            raise ValueError(f"labelled rows accept X, y, sample_ids and metadata, not {', '.join(map(str, unknown))}")
-        if data.get("y") is None:
-            raise ValueError("labelled rows need their measured targets in y")
+    if (given := _given_arrays(data)) is not None:
+        data = given
         rows, y, names = array_rows(np.asarray(data["X"], dtype=float)), np.asarray(data["y"]), data.get("sample_ids")
         metadata = {str(name): np.asarray(cells).tolist() for name, cells in dict(data.get("metadata") or {}).items()}
         names = names_in_metadata(metadata, len(rows[1][0])) if names is None else names
         ids = [f"{unnamed}{at}" for at in range(len(rows[1][0]))] if names is None else [str(name) for name in names]
-        return LabelledRows(rows, _column_of(y), ids, metadata, named=names is not None)
-    if isinstance(data, DatasetConfigs) and len(data.configs) != 1:
-        raise ValueError("give exactly one dataset")
-    data, chosen = read_dataset(data), dict(selector or {})
+        return LabelledRows(rows, _column_of(y), ids, metadata)
+    data = _one_dataset(data)
+    chosen = _selected(data, selector)
     # Whole numbers and text are read as they were measured, not as label numbers.
     y = np.asarray(data.y({**chosen, "y": "raw"}, include_augmented=False))
-    if y.shape[0] == 0:
-        partitions = sorted(map(str, set(data.index_column("partition", {}))))
-        raise ValueError(f"No sample matches the selector {chosen}. The partitions of this dataset are: {', '.join(partitions)}.")
     blocks = data.x(chosen, concat_source=False, include_augmented=False)
     matrices = blocks if isinstance(blocks, list) else [blocks]
     sources = [{**source, "shape": matrix.shape} for source, matrix in zip(data.declared()[0]["sources"], matrices, strict=True)]
-    names, named = sample_names(data)
+    names = sample_names(data)
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, chosen,
-                        data.repetition, named=named)
+    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, data.repetition)
+
+
+def _given_arrays(data: Any) -> dict[str, Any] | None:
+    """The arrays of ``(X, y, sample_ids, metadata)`` or of their mapping by name, or None for a dataset."""
+    if isinstance(data, tuple):
+        if len(data) > 4:
+            raise ValueError(f"labelled rows are (X, y, sample_ids, metadata), not {len(data)} values")
+        data = dict(zip(("X", "y", "sample_ids", "metadata"), data, strict=False))
+    if not (isinstance(data, Mapping) and "X" in data):
+        return None
+    if unknown := sorted(set(data) - {"X", "y", "sample_ids", "metadata"}):
+        raise ValueError(f"labelled rows accept X, y, sample_ids and metadata, not {', '.join(map(str, unknown))}")
+    if data.get("y") is None:
+        raise ValueError("labelled rows need their measured targets in y")
+    column = names_in_metadata(data.get("metadata"), len(data["y"]))
+    if column is not None and data.get("sample_ids") is not None and column != [str(name) for name in data["sample_ids"]]:
+        raise ValueError("sample_ids and the metadata column sample_id give other names to the same rows: keep the right ones")
+    return {name: part for name, part in data.items() if part is not None}
+
+
+def _one_dataset(data: Any) -> SpectroDataset:
+    if isinstance(data, DatasetConfigs) and len(data.configs) != 1:
+        raise ValueError("give exactly one dataset")
+    return read_dataset(data)
+
+
+def _selected(data: SpectroDataset, selector: Mapping[str, Any] | None) -> dict[str, Any]:
+    """This selector, which has to choose some rows."""
+    chosen = dict(selector or {})
+    if not _samples(data, chosen):
+        partitions = sorted(map(str, set(data.index_column("partition", {}))))
+        raise ValueError(f"No sample matches the selector {chosen}. The partitions of this dataset are: {', '.join(partitions)}.")
+    return chosen
 
 
 def _samples(data: SpectroDataset, selector: dict[str, Any]) -> list[Any]:
@@ -124,32 +137,13 @@ def core_run_of(model: Any) -> core.NativePipeline | None:
     return run if isinstance(run, core.NativePipeline) else None
 
 
-def named_rows(run: core.NativePipeline, data: Any, selector: Mapping[str, Any] | None = None) -> LabelledRows | Mapping[str, Any] | None:
-    """Rows under the names that a run of Core has for its samples, or None when these names cannot be compared.
-
-    A run on rows without names numbers them. Such numbers mean something for the same dataset only. A name of the user that is in both is one sample.
-    """
+def rows_of_a_run(data: Any, selector: Mapping[str, Any] | None = None) -> tuple[Any, dict[str, Any] | None, str | None]:
+    """What Core reads beside a run: the whole dataset, the names of its rows to use, and the column of its repeated scans."""
     if isinstance(data, Mapping) and "schema" in data:  # A public dataset record holds the names that its author gave.
-        return data
-    rows, trained = labelled_rows(data, selector), training_samples(run)
-    if rows.spectro is None:
-        shared = any(not is_row_number(name) for name in trained & set(rows.sample_ids))
-        return rows if rows.named and (shared or not has_unnamed_samples(run)) else None
-    known = names_in(run, rows.spectro)
-    if known is None:
-        return None
-    if trained <= set(known.values()):
-        rows.trained = trained
-    rows.sample_ids = [known[sample] for sample in _samples(rows.spectro, rows.selector)]
-    return rows
-
-
-def training_units(rows: LabelledRows, unit: str | None) -> list[str] | None:
-    """The units of the training samples that are in the dataset of these rows, or None when nobody can know them."""
-    if unit is None or rows.trained is None or rows.spectro is None:
-        return None
-    whole = labelled_rows(rows.spectro)
-    return sorted({str(value) for sample, value in zip(whole.sample_ids, metadata_column(whole, unit), strict=True) if sample in rows.trained})
+        return data, None, None
+    dataset = _one_dataset(_given_arrays(data) or data)
+    names = sample_names(dataset)
+    return record_of(dataset), {"samples": [names[sample] for sample in _samples(dataset, _selected(dataset, selector))]}, dataset.repetition
 
 
 def metadata_column(rows: LabelledRows, name: str) -> list[Any]:
@@ -178,7 +172,12 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
         classes = getattr(model, "classes_", None)
         scores = model.predict_proba(X) if classes is not None and hasattr(model, "predict_proba") else None
         given = {"sample_ids": rows.sample_ids, "metadata": rows.metadata or None}
-        return PredictResult(y_pred=model.predict(X, **{name: given[name] for name in named}), y_proba=scores, class_names=None if classes is None else list(classes))
+        answer = model.predict(X, **{name: given[name] for name in named})
+        if isinstance(answer, PredictResult):
+            if answer.sample_ids not in (None, rows.sample_ids):
+                raise ValueError("the predictor gives other sample_ids than the rows, or another order")
+            return answer
+        return PredictResult(y_pred=answer, y_proba=scores, class_names=None if classes is None else list(classes))
 
     return ask
 

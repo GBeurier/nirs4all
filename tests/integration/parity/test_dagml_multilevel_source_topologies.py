@@ -56,9 +56,17 @@ def test_named_metamodel_reuses_base_prediction_at_second_level(
             np.testing.assert_array_equal(truth, np.asarray(targets[samples]))
             assert np.isfinite(predicted).all()
             assert row["val_score"] == pytest.approx(root_mean_squared_error(truth, predicted), abs=1e-6)
-        source_nodes = {
-            "first": "merge:stack", "Ridge": "branch:1.node:0",
-        }
+        x = features[:7]
+        oof = {}
+        for name in ("PLSRegression", "Ridge", "first"):
+            (row,) = native.filter(model_name=name, partition="val", fold_id="avg")
+            oof[name] = np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])]
+        new = {"PLSRegression": PLSRegression(n_components=2).fit(features, targets).predict(x).ravel(),
+               "Ridge": Ridge(alpha=100).fit(features, targets).predict(x)}
+        new["first"] = Ridge().fit(np.column_stack([oof["PLSRegression"], oof["Ridge"]]), targets).predict(
+            np.column_stack([new["PLSRegression"], new["Ridge"]]))
+        expected = Lasso(alpha=0.1).fit(np.column_stack([oof[name] for name in second_sources]), targets).predict(
+            np.column_stack([new[name] for name in second_sources]))
         archive = native.export(tmp_path / "multi_source_meta.n4a")
         def forbid_fit(*args, **kwargs):
             pytest.fail("explicit archive replay refitted a stacking producer")
@@ -66,5 +74,6 @@ def test_named_metamodel_reuses_base_prediction_at_second_level(
         with monkeypatch.context() as no_fit:
             for model in (PLSRegression, Ridge, Lasso):
                 no_fit.setattr(model, "fit", forbid_fit)
+            np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), expected, rtol=1e-6)
     finally:
         native.close()

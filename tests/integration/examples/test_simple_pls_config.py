@@ -16,9 +16,8 @@ def test_simple_pls_yaml_keeps_headerless_rows(tmp_path: Path, monkeypatch: pyte
     monkeypatch.chdir(Path(__file__).resolve().parents[3])
     pipeline_path = "examples/configs/pipelines/simple_pls.yaml"
     dataset_path = "examples/configs/datasets/regression_basic.yaml"
-    pipeline = pipeline_path
     dataset = DatasetConfigs(dataset_path)
-    result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path, verbose=0, save_charts=False)
+    result = nirs4all.run(pipeline_path, dataset, workspace_path=tmp_path, verbose=0, save_charts=False)
     assert isinstance(result, nirs4all.RunResult)
     with result:
         assert result.best["model_name"] == "PLSRegression"

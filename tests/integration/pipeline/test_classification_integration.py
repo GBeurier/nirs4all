@@ -15,6 +15,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from nirs4all.visualization import chart
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -144,12 +145,8 @@ class TestClassificationIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-
-        # Verify we can get top models
-        top_models = result.top(2)
-        assert len(top_models) >= 1
-
-        # Note: Actual confusion matrix plotting tested in separate visualization tests
+        assert len(result.top(2)) == 2
+        assert chart("confusion_matrix", result).save(test_data_manager.get_temp_directory() / "confusion.svg").exists()
 
     def test_spxy_splitter_classification(self, test_data_manager):
         """Test SPXYSplitter with classification data."""

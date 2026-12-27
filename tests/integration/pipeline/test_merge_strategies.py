@@ -17,10 +17,19 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold, ShuffleSplit
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import make_pipeline, make_union
 
 import nirs4all
 from tests.fixtures.spectra import regression_dataset
+
+
+def assert_joined(result, dataset, transforms, model):
+    """The final model reads the columns of all the transforms side by side."""
+    train, test = {"partition": "train"}, {"partition": "test"}
+    y = np.squeeze(dataset.y(train))
+    expected = make_pipeline(make_union(*transforms), model).fit(dataset.x(train, layout="2d"), y).predict(dataset.x(test, layout="2d"))
+    (row,) = result.filter(partition="test", fold_id="final")
+    np.testing.assert_allclose(np.reshape(row["y_pred"], np.shape(expected)), expected, rtol=1e-6, atol=1e-8)
 
 
 class TestMergeAutoDetectsBranchType:
@@ -46,7 +55,7 @@ class TestMergeAutoDetectsBranchType:
             verbose=0,
         )
 
-        assert np.isfinite(result.cv_best_score)
+        assert_joined(result, simple_dataset, [roles.SNV(), roles.MSC()], PLSRegression(n_components=5))
 
     def test_concat_with_duplication_branch(self, simple_dataset):
         """Test concat merge with duplication branches still works."""
@@ -56,14 +65,14 @@ class TestMergeAutoDetectsBranchType:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        # Should still complete successfully (concat falls back to features mode)
+        # The rows are the same in both branches, so their columns are joined.
         result = nirs4all.run(
             pipeline=pipeline,
             dataset=simple_dataset,
             verbose=0,
         )
 
-        assert np.isfinite(result.best_rmse)
+        assert_joined(result, simple_dataset, [roles.SNV(), roles.MSC()], PLSRegression(n_components=5))
 
     def test_branch_only_model_comparison(self, simple_dataset):
         """Named branch models remain separately scored without a merge step."""
@@ -206,7 +215,8 @@ class TestMergeModesCombination:
             verbose=0,
         )
 
-        assert np.isfinite(result.best_rmse)
+        assert_joined(result, dataset, [roles.SNV(), roles.MSC()], PLSRegression(n_components=5))
+
 
 class TestMergeDictConfig:
     """Tests for dict-style merge configuration."""

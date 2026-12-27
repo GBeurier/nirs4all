@@ -9,12 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Rules that IO and Core have now
+
+- The targets of a file keep the names of their columns in the results and in the `.n4a` file, as `protein`. The name was
+  lost, as in 1.10, which wrote `y0`.
+- The default unit of a calibration, the samples that trained a model, the count of the rows of targets and metadata, and
+  the type of a metadata column come from IO and Core. The other languages have the same rules.
+- Core alone says whether a run has seen the rows of `calibrate` and `robustness`: it reads the whole dataset, and
+  `selector` names the rows to use. The arrays that trained a run without names are found again (`invalidated`, was
+  `not checked`). `training_ids` adds samples to those of a run, and `structural_refit` accepts rows without names,
+  with `trained_samples` None. When `training` is a dataset, its test rows stay out of the new fit.
+
 ### One way for a dataset
 
 - nirs4all-io reads every form of a dataset and writes its record for Core, with the rules on names,
   targets, groups, folds and copies. `predict`, `explain`, `calibrate`, `robustness` and the search use the same way.
 - `winner` of `tuning` is gone. Give the rows that score the final model as the test rows of the dataset:
   `(X, y, {"train": rows, "test": rows})`. `tuning` with `score_data` accepts any form of dataset for the training.
+- `tuning` reads the training rows as a run without it. With `storage`, `score_data` or `calibration_data`, `repetition`
+  was refused and repeated `sample_ids` were duplicates. The training rows are a dataset of `run`: write
+  `{"X": X, "y": y, "sample_ids": names, "groups": labels}` in place of a tuple of five, and a dataset with only its
+  training rows in place of `{"dataset": ..., "selector": ...}`. `score_data` and `calibration_data` still take both.
 - The numbers of a metadata column stay whole when another partition does not have this column: the name of
   a sample is `7`, as it is when each partition has the column. It was `7.0`.
 - `sample_indices` count the rows that you gave, also when a partition with your own name stands before the others.
@@ -34,6 +49,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Functions of 1.10 that come back
 
+- `predict` and `load_session` read the files that 1.10 wrote with `engine="native"`, with `{"record": ..., "partition": ...}`
+  for an IO record. `inspect_n4a` describes every 1.10 file, and loads no object of Python.
+- A closed session raises `SessionClosedError`. After `close()`, it could still run, and gave errors about a missing model.
+- `predict` refuses `sample_ids` given twice, and an option that it does not know, before it reads the model.
+- The figures `waterfall` and `force` of `explain` start from the base value of the row that they show. With
+  `baseline="interpolate"`, they started from the mean of all rows and ended beside the prediction. With `lime` and
+  `occlusion`, they are refused before the model is read.
+- A `SpectroDataset` without `aggregate` gives no warning about `aggregate`.
 - A `RaggedSeriesSource` trains a recipe again: `RaggedSeriesEncoder(roles.RaggedSummary(...))` is the first step
   that reads it, alone or in the steps of this source beside other ones. New rows and `.n4a` files work.
 - `result.export(path, source=row)` and `nirs4all.predict(row, X)` accept a base model of a stack.
@@ -1253,9 +1276,8 @@ libraries. These parts left it:
   `calibrate` on a dataset with `predictor=`: a scikit-learn `Pipeline`,
   `TransformedTargetRegressor`, bagging or stacking model stopped with an
   error, because its `predict` method does not take them.
-- `run(tuning=...)` warns when no trial completed, and shows the first error.
-  SDK 1.10.0 returned the best value 1e308 without a message. With a `winner`,
-  the run is refused with this error.
+- `run(tuning=...)` stops when no trial completed, and shows the first error and its
+  trial. SDK 1.10.0 returned the best value 1e308 without a message.
 - **Recheck scores read with `result.top(aggregate=...)`.** SDK 1.10.0 ignored
   `aggregate`, `aggregate_method` and `aggregate_exclude_outliers` in `top`
   and returned the score per scan. They now act as `by_repetition`,
@@ -1610,9 +1632,9 @@ refused now get a message that says what to write instead.
   classifier with one output and `CrossEntropyLoss`, a network with fewer outputs than classes,
   and a `study_name` that the storage already holds without `resume`. They ended a traceback.
 - `nirs4all.visualization.chart_utils` can be the first import of a script.
-- Clear messages for four mistakes: `export_native_archive` to a file that exists,
-  `calibrate` with a selector that finds no sample, `sample_augmentation` with a list in place
-  of a dictionary, and a class object under `"class"`.
+- Clear messages for three mistakes: `export_native_archive` to a file that exists,
+  `calibrate` with a selector that finds no sample, and `sample_augmentation` with a list in place
+  of a dictionary. A class object under `"class"` is accepted, as in `{"class": StandardScaler}`.
 - `nirs4all config validate` refuses two kinds of files that it accepted and that `run`
   refuses: a step that holds a note only, such as `{"_comment": "text"}`, and a class without
   its module, such as `KFold` or `SNV`. Its message names the step. A `_comment` beside
@@ -1622,7 +1644,7 @@ refused now get a message that says what to write instead.
 
 - **`nirs4all.calibrate(...)` has a new form, and Nirs4all Core computes it.**
   Give the model and labelled rows that it never saw: `calibrate(model, data,
-  coverages=0.9)`. The model is a run result, a `.n4a` file, a chain ID, a
+  coverages=0.9)`. The model is a run result, a `.n4a` file, a
   fitted estimator or a result of `nirs4all_core.run_pipeline`. The answer is
   a dictionary, which `predict_calibrated(calibration, y_pred, sample_ids)`
   applies to new samples. When you only have predictions, use
@@ -1645,13 +1667,18 @@ refused now get a message that says what to write instead.
   call `predict_calibrated`. `conformal_metrics` gives a list of dictionaries.
   In a workspace, a calibration is saved with
   `save_workspace_calibrated_result`.
+- One row has one name. `calibrate` refuses `sample_ids` that differ from the column `sample_id` of the metadata, and a
+  `PredictResult` two lists of names: a row that trained the model could pass as a new one. `conformal_metrics` asks for
+  the names of the prediction. A name with a space around it is refused.
+- A fitted estimator that answers with a `PredictResult` can be calibrated, and the order of its rows is checked. A tuple
+  of more than four values is refused, as is an empty `conformal_id`.
 - Calibrations made by SDK 1.10 are not read: calibrate again.
 
 ### Robustness reports
 
 - **`nirs4all.robustness(...)` has a new form, and Nirs4all Core computes it.**
   Give the model and labelled rows: `robustness(model, data, scenarios=...)`.
-  The model is a run result, a `.n4a` file, a chain ID, a fitted estimator or
+  The model is a run result, a `.n4a` file, a fitted estimator or
   a result of `nirs4all_core.run_pipeline`. The rows are `(X, y)`, a dictionary
   with `X`, `y`, `sample_ids` and `metadata`, or a dataset with a `selector`.
   The report is a dictionary, and `nirs4all.robustness_rows(report)` gives its
@@ -1974,12 +2001,10 @@ refused now get a message that says what to write instead.
   `store.sqlite` workspaces of SDK 1.10.0 and has no converter.** Use a new
   directory, and keep the old environment to read old results.
   `nirs4all workspace convert` and `copy-v5` are removed. So are
-  `nirs4all.workspace.upgrade` (`upgrade_workspace_copy`) and, in
-  `nirs4all.workspace.compat`, `ConversionRequired`, `build_conversion_command`,
-  `default_conversion_output`, `warn_if_legacy_workspace` and
-  `TARGET_WORKSPACE_FORMAT`. Code that caught `ConversionRequired` catches
-  `UnsupportedWorkspace` of the same module. `WorkspaceFormatInfo` has
-  `supported` in place of `conversion_required` and `conversion_command`.
+  `nirs4all.workspace.upgrade` (`upgrade_workspace_copy`) and
+  `nirs4all.workspace.compat` (`inspect_workspace_format`, `WorkspaceFormatInfo`,
+  `ConversionRequired`). `open_workspace(path)` and a run refuse a folder of 1.10
+  with a message, and do not change it.
 - `duration_ms` in `list_pipelines()` is the time of the variant: training and
   prediction of all its steps in every fold, and in the final fit if the variant is
   selected. It leaves out reading, scoring and storage. SDK 1.10.0 gave the time taken to

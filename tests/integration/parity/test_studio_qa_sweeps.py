@@ -48,7 +48,7 @@ def test_studio_file_config_dictionary_list_runs_both_datasets(tmp_path):
     try:
         assert set(result.get_datasets()) == {"campaign0", "campaign1"}
         assert len(result.runs) == 2
-        assert all(np.isfinite(child.cv_best_score) for child in result.runs)
+        assert all(np.isfinite(child.cv_best_score) and child.run_id for child in result.runs)
     finally:
         result.close()
 

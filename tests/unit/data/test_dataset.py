@@ -314,13 +314,14 @@ def test_repetitions_and_identities(dataset):
     dataset.set_identity_columns(sample_id="site", group_id="scan")
     assert dataset.identity_columns == {"sample_id": "site", "group_id": "scan"}
     assert (dataset.repetition, dataset.groups_column) == ("site", "scan")
-    dataset.set_repetition(False)
-    assert dataset.repetition is None
+    dataset.set_repetition(False)  # It refuses the column of `aggregate`, not a declared sample.
+    assert dataset.repetition == "site"
     with pytest.raises(ValueError, match="Unknown metadata column 'farm' for identity role group_id"):
         dataset.set_identity_columns(group_id="farm")
 
 
 def test_how_predictions_are_joined(dataset):
+    assert dataset.settings["aggregate"] is None  # IO warns about a declaration without a column.
     assert (dataset.aggregate, dataset.aggregate_method, dataset.aggregate_exclude_outliers) == (None, None, False)
     dataset.set_aggregate("site")
     assert dataset.repetition == "site"

@@ -87,6 +87,8 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
         >>> print(result.best_rmse)
         >>> result.export("model.n4a")
     """
+    if session is not None:
+        session.check_open()
     given: dict[str, Any] = {**(session.options if session is not None else {}), **options}
     configure_run_logging(given.pop("verbose", 1))
     workspace, keep = given.pop("workspace_path", None), given.pop("save_artifacts", True)
