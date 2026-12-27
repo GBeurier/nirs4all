@@ -557,7 +557,11 @@ pub(crate) mod n4m_roles {
             Some(values) => serde_json::from_value(values.clone())
                 .map_err(|_| format!("{id}: params must be a mapping, got {values}"))?,
         };
-        let method = roles::method_info(id)?;
+        let mut method = roles::method_info(id)?;
+        // The caller can add a parameter of the data to these: Methods refuses one that is absent.
+        for parameter in &mut method.params {
+            parameter.required = false;
+        }
         method.resolve(&values).map_err(|e| e.to_string())?;
         Ok((id.into(), roles::Params(values)))
     }
