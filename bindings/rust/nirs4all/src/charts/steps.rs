@@ -180,6 +180,7 @@ impl StepCharts<'_> {
             }
         }?;
         chart.chart = step.chart.into();
+        chart.renderer.clone_from(&step.renderer);
         Ok(chart)
     }
 

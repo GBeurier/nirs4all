@@ -89,7 +89,13 @@ fn options(
         "runtime-bind-training" => &["input", "output", "training-request"],
         "runtime-inventory" => &["input", "output"],
         "workspace" => &["workspace", "input", "output", "methods-library"],
-        "chart" => &["input", "output", "format", "methods-library"],
+        "chart" => &[
+            "input",
+            "output",
+            "format",
+            "methods-library",
+            "destination",
+        ],
         "experiment-open" => &["input", "output"],
         "pipeline-save" => &["input", "destination", "output"],
         "pipeline-load" => &["input", "archive", "output"],
@@ -1083,10 +1089,15 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             .map(crate::methods::configure_methods_runtime_for_source)
             .transpose()?;
         let format = values.get("format").map(|_| text_option(values, "format"));
-        let chart = crate::charts::chart_json(
-            &read_json_transport(Path::new(required(values, "input")?))?,
-            format.transpose()?.unwrap_or("description"),
-        )?;
+        let input = read_json_transport(Path::new(required(values, "input")?))?;
+        if let Some(path) = values.get("destination") {
+            let (kind, bytes) = crate::charts::chart_output(&input, "auto")?;
+            let path = Path::new(path).with_extension(kind);
+            write_new(&path, &bytes)?;
+            return emit_json(values, &json!(path));
+        }
+        let chart =
+            crate::charts::chart_json(&input, format.transpose()?.unwrap_or("description"))?;
         return match values.get("output") {
             Some(path) => write_new(Path::new(path), &chart),
             None => Ok(std::io::stdout().write_all(&chart)?),

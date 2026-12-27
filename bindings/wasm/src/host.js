@@ -109,10 +109,14 @@ export async function serve() {
     rows: shape[0], cols: shape[1], values: Float64Array.from({ length: block.length / 8 }, (_, i) => block.readDoubleLE(i * 8)),
   };
   const isFile = (operator) => /^[./]/.test(operator);
-  const controllerOf = async (operator) => {
+  const exported = async (operator) => {
     const [name, member = 'default'] = operator.split('#');
     const found = (await import(isFile(name) ? pathToFileURL(path.resolve(name)).href : name))[member];
     if (found === undefined) throw new Error(`${name} exports no ${member}`);
+    return { name, member, found };
+  };
+  const controllerOf = async (operator) => {
+    const { name, member, found } = await exported(operator);
     if (!isFunction(found)) return controller(found);
     if (['ml', 'ml-cart', 'ml-random-forest', 'ml-knn', 'ml-pca'].includes(name))
       return mlController(name === 'ml-knn' ? 'KNN' : member, found);
@@ -134,6 +138,13 @@ export async function serve() {
   const act = async (call, x, y, state) => {
     const { action, operator, handle, rows = {}, task = {} } = call;
     if (action === 'release') { fitted.delete(handle); return [{}]; }
+    if (action === 'render') {
+      const { found: draw } = await exported(operator);
+      const picture = await draw(call.params.chart);
+      if (typeof picture === 'string')
+        return [{ result: /^\s*(?:<\?xml[^>]*>\s*)?<svg\b/i.test(picture) ? 'svg' : 'html' }, Buffer.from(picture)];
+      return [{ result: picture.format }, Buffer.from(picture.content)];
+    }
     if (action === 'describe') {
       const made = await controllerOf(operator);
       return [{ operator: described(made, codeOf(operator), completed(made, call)) }];

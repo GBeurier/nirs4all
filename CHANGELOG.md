@@ -4,6 +4,7 @@
 
 - Use `n4a-inspect` and `n4a-read` in place of `inspect` and `read-member`, and `results-read` for run directories. Replay verified packages with the loaded replay functions. In Python, use `open_native_package(path).view()` for the package view and `predict_methods_archive_v2_matrix(experiment.model_archive, ...)` for matrix predictions.
 - In R and Node.js, `role-apply` returns the class labels stored by a Python classifier.
+- Chart steps and chart commands accept a host operator as `renderer`. Core calls it only when drawing the picture.
 - Octave and Node.js controllers can split rows, filter them and make training copies. They receive row metadata and the spectral axis.
   Recipes can also name Octave functions and classes, JavaScript functions and models of ml.js.
 - Workspace predictions and each target of a multimodal prediction now say which rows were numbered, so calibration can tell them from named samples.
@@ -11,6 +12,8 @@
 - A search checks the parameter names declared by a host before the first fit, including those in `train_params`.
 - The notice about an axis without a unit names only the selected source.
 - A run hashes the Methods library once and checks the private copy against the original bytes.
+- A search with extra rows computes the parent of unnamed training rows once.
+- Robustness reports for an outside model compare row numbers only within the same dataset.
 
 - A name given after a matrix prediction counts as a name in calibration, even when it is `predict:3`.
 - An `exclude` on metadata leaves the rows of `score_data` and `calibration_data` intact.

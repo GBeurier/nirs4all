@@ -14,6 +14,8 @@ An additive import facade is available for governed topology work:
 
 - `n4a` mirrors the full `nirs4all_core` aggregate surface.
 
+Give `chart()` or a chart step a `renderer` such as `"python:my_package.draw"` or a callable taking one description and returning a matplotlib Figure or a dictionary with `format` and `content`.
+
 ## Native archive bridge
 
 `open_native_package(path, *, entrypoint=None, operation="predict-external",

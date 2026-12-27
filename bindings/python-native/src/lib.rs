@@ -1172,22 +1172,25 @@ fn publish_directory_noreplace(source: &str, target: &str) -> PyResult<()> {
         .map_err(PyValueError::new_err)
 }
 
-/// A chart request or description as `description`, `svg` or `png`.
+/// The format and bytes of a chart description or picture.
 #[pyfunction]
-#[pyo3(signature = (input, format, methods_library_path=None))]
+#[pyo3(signature = (input, format, methods_library_path=None, hosts=Vec::new()))]
 fn chart_json<'py>(
     py: Python<'py>,
     input: &str,
     format: &str,
     methods_library_path: Option<&str>,
-) -> PyResult<Bound<'py, PyBytes>> {
+    hosts: Vec<Bound<'_, PyAny>>,
+) -> PyResult<(String, Bound<'py, PyBytes>)> {
     let library = methods_library_path.map(Path::new);
     let _runtime = library
         .map(nirs4all::methods::configure_methods_runtime_for_source)
         .transpose()
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
-    let chart = nirs4all::charts::chart_json(input, format).map_err(PyValueError::new_err)?;
-    Ok(PyBytes::new(py, &chart))
+    let (kind, chart) = host::run_with(py, hosts, || {
+        nirs4all::charts::chart_output(input, format).map_err(Into::into)
+    })?;
+    Ok((kind, PyBytes::new(py, &chart)))
 }
 
 /// What preprocessings change in some datasets: `PreprocessingSets` to `PreprocessingComparison`.

@@ -34,11 +34,15 @@ pub struct RowIdentity {
 }
 
 impl RowIdentity {
+    /// The parent and positions of rows that have no name.
+    pub(crate) fn parent_of(record: &Value) -> Option<Value> {
+        let numbers = !io::unnamed_rows(record).is_empty();
+        numbers.then(|| io::row_parent(record).ok()).flatten()
+    }
+
     /// The dataset that the rows of a record come from, for the numbers of those without a name.
     pub(crate) fn dataset_of(record: &Value) -> Option<Value> {
-        let numbers = !io::unnamed_rows(record).is_empty();
-        let parent = numbers.then(|| io::row_parent(record).ok()).flatten();
-        parent.map(|mut parent| parent["dataset"].take())
+        Self::parent_of(record).map(|mut parent| parent["dataset"].take())
     }
 
     /// The `count` new rows of a request: its `dataset`, or a matrix, which has no identity.

@@ -10,16 +10,18 @@ fn the_results_name_the_charts_of_a_recipe() {
     let mut data = data();
     data["dataset"]["metadata"] = json!({"site": vec!["A"; 12]});
     let model = json!({"model": {"class": RIDGE}});
-    let charts = json!(["chart_2d", {"fold_site": {}}, SNV, "y_chart", model]);
+    let charts =
+        json!([{"chart_2d": {"renderer": "toy:lines"}}, {"fold_site": {}}, SNV, "y_chart", model]);
     let drawn = run_with(charts.clone(), &data, json!({"charts": true})).unwrap();
     let plain = run(json!([SNV, model]), &data).unwrap();
     let facts = &drawn["results"]["manifest"]["run"];
     let expected = json!([
-        {"keyword": "chart_2d", "chart": "spectra", "column": null},
+        {"keyword": "chart_2d", "chart": "spectra", "column": null, "renderer": "toy:lines"},
         {"keyword": "fold_site", "chart": "folds", "column": "site"},
         {"keyword": "y_chart", "chart": "targets", "column": null},
     ]);
     assert_eq!(facts["charts"], expected);
+    assert_eq!(drawn["charts"][0]["description"]["renderer"], "toy:lines");
     assert_eq!(drawn["config"], plain["config"]);
     let without = run(charts, &data).unwrap();
     assert!(without["results"]["manifest"]["run"]["charts"].is_null());

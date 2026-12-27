@@ -163,6 +163,8 @@ const { attributions } = await explain(model, X.slice(0, 3));
 | train on sources that some samples do not have | `runMultimodal` |
 | call any command of Core | `command(name, options, record)`; `await command('help')` lists them |
 
+On Node.js a chart step or `chart()` takes `renderer: operator('./draw.js#bars')` or `renderer: 'javascript:./draw.js#bars'`, an exported function of one description returning SVG or HTML text or `{ format, content }`.
+
 Options have camelCase names, and the answers have the names that Core gives. Whole numbers above 2^53 are
 `BigInt`, and `nativeJSON(answer)` gives the exact text of an answer.
 
@@ -187,7 +189,7 @@ useWasm(false);
 
 A page has no folders and starts no program. These need Node.js, and the message says so: workspaces, paths of
 files, `runMultimodal`, and your own models named in a recipe. `chart(name, { result, format: 'svg' })` gives the
-text of a picture.
+text of a picture. A page refuses custom renderers. Pass the description from `await chart(name, { result })` to a function in the page.
 [Pipelines in a web page](https://github.com/GBeurier/nirs4all-core/blob/main/docs/browser-native-pipeline.md)
 has more.
 
