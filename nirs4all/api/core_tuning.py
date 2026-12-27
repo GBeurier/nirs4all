@@ -72,7 +72,8 @@ def _known(given: Mapping[str, Any], known: set[str], place: str) -> None:
 def searched_steps(steps: list[Any]) -> list[Any]:
     """The steps under the names that `space` uses. A step of a scikit-learn pipeline is a name and an object."""
     steps = [{"name": step[0], "step": step[1]} if isinstance(step, tuple) and len(step) == 2 and isinstance(step[0], str) else step for step in steps]
-    return [step for step in steps if not (isinstance(step, Mapping) and step.get("step", "") in (None, "passthrough"))]
+    skipped = (None, "passthrough", {"kind": "passthrough"})
+    return [step for step in steps if not (isinstance(step, Mapping) and step.get("step", step.get("transform", "")) in skipped)]
 
 
 def _record(place: str, data: Any, as_written: bool) -> dict[str, Any]:
