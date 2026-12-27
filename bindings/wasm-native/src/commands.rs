@@ -19,6 +19,7 @@ use crate::n4a::{
 };
 use crate::n4a_native_package::read_native_package;
 use crate::n4a_owner_portable::n4a_container_view;
+use crate::pipeline_workflow::dsl_pipeline::pipeline_columns;
 use crate::pipeline_workflow::dsl_sources::training_columns;
 use crate::pipeline_workflow::{
     explain_pipeline, predict_pipeline, retrain_pipeline, run_pipeline, trained_on,
@@ -173,6 +174,7 @@ fn execute(
             None => results_read::read_results(&input["results"], &input["request"])?,
         }}),
         "training-columns" => training_columns(&input)?,
+        "pipeline-columns" => pipeline_columns(&input, source, library)?,
         "model-predict" => {
             let archive = archive.ok_or("model-predict reads the bytes of a file")?;
             predict_rows(&archive, &input, library, run).map_err(text)?

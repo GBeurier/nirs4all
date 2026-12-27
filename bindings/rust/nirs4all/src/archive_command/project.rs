@@ -169,6 +169,10 @@ const OTHERS: &[(&str, &str)] = &[
         "Read files, a folder, a configuration or arrays as the dataset of a run",
     ),
     ("pipeline-run", "Run a recipe on a dataset"),
+    (
+        "pipeline-columns",
+        "Give the number of columns after each step of a recipe, before a run",
+    ),
     ("pipeline-predict", "Predict with the record of a run"),
     ("pipeline-retrain", "Fit the recipe of a run on new data"),
     (

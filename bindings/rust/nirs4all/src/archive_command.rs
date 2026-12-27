@@ -96,6 +96,7 @@ fn options(
             | "pipeline-explain"
             | "training-columns"
             | "pipeline-trained-on"
+            | "pipeline-columns"
             | "transfer-choice"
             | "workflow-run"
             | "workflow-predict"
@@ -274,6 +275,7 @@ fn options(
         }
         "pipeline-explain" => &["input", "archive", "output", "methods-library", "run-id"],
         "pipeline-trained-on" => &["input", "output"],
+        "pipeline-columns" => &["input", "output", "source-id", "methods-library"],
         "transfer-choice" => &["input", "output", "methods-library"],
         "workflow-run" => &[
             "input",
@@ -432,7 +434,8 @@ fn named_values(
             .next()
             .ok_or_else(|| format!("missing value for --{key}"))?;
         // An empty name reads every source.
-        let every_source = command == "pipeline-run" && key == "source-id";
+        let every_source =
+            matches!(command.as_str(), "pipeline-run" | "pipeline-columns") && key == "source-id";
         if value.is_empty() && !every_source || values.insert(key.to_owned(), value).is_some() {
             return Err(format!("empty or duplicate --{key}").into());
         }
@@ -1354,6 +1357,14 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     Some(follower) => crate::runs::watch(follower, run)?,
                     None => run()?,
                 }
+            }
+            "pipeline-columns" => {
+                let source = match values.contains_key("source-id") {
+                    true => text_option(values, "source-id")?,
+                    false => "",
+                };
+                let library = Path::new(required(values, "methods-library")?);
+                crate::pipeline_workflow::dsl_pipeline::pipeline_columns(&record, source, library)?
             }
             "pipeline-save" => {
                 let destination = Path::new(required(values, "destination")?);

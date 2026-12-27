@@ -563,7 +563,7 @@ pub(crate) mod n4m_roles {
             parameter.required = false;
         }
         method.resolve(&values).map_err(|e| e.to_string())?;
-        Ok((id.into(), roles::Params(values)))
+        Ok((id.into(), roles::Params(values, id.into())))
     }
 
     pub(crate) fn uses_axis(method: &crate::methods::N4mManifestMethod) -> bool {

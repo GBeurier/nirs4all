@@ -45,11 +45,23 @@ pub enum ParamValue {
     IntArray(Vec<i64>),
     DoubleArray(Vec<f64>),
 }
+/// The parameters, and the method that they are for.
 #[derive(Default, Clone)]
-pub struct Params(pub(super) BTreeMap<String, Value>);
+pub struct Params(pub(super) BTreeMap<String, Value>, pub(super) String);
+#[derive(serde::Deserialize)]
+#[serde(tag = "form", content = "columns", rename_all = "snake_case")]
+pub enum OutputColumns {
+    Unknown,
+    Exact(usize),
+    AtMost(usize),
+}
 impl Params {
-    pub fn new(_: &Context, _: &str) -> Transport<Self> {
-        Ok(Self::default())
+    pub fn new(_: &Context, id: &str) -> Transport<Self> {
+        Ok(Self(BTreeMap::new(), id.into()))
+    }
+    pub fn output_columns(&self, _: &Context, columns: usize) -> Transport<OutputColumns> {
+        let id = self.1.as_str().into();
+        decode(call("outputColumns", &[id, self.text(), columns.into()])?)
     }
     pub fn set(&mut self, k: &str, v: &ParamValue) -> Transport<()> {
         self.0.insert(
@@ -87,7 +99,7 @@ pub fn procedure_params(
     if draws && !method.uses("draws") {
         return Err("procedure does not accept recorded draws".into());
     }
-    Ok(Params(values.clone()))
+    Ok(Params(values.clone(), id.into()))
 }
 pub struct FitInputs<'a>(pub MatrixRef<'a>, pub Object);
 macro_rules! vector {

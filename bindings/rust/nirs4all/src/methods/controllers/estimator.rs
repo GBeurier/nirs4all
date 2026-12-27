@@ -232,6 +232,17 @@ fn refused_by_method(error: &n4m::Error) -> bool {
     status.is_some_and(|(status, _)| ["1", "3", "7", "8", "10", "11"].contains(&status))
 }
 
+/// The text of Methods, without its status.
+#[cfg(not(target_arch = "wasm32"))]
+fn refusal_text(error: &n4m::Error) -> String {
+    error.message.clone()
+}
+#[cfg(target_arch = "wasm32")]
+fn refusal_text(error: &n4m::Error) -> String {
+    let text = error.split_once(": ").map(|(_, text)| text);
+    text.unwrap_or(error).to_owned()
+}
+
 /// The error of a fit, a transform or a prediction. A comparison goes on without
 /// a variant that its method refused.
 pub(super) fn call_error(
@@ -272,6 +283,35 @@ impl NativeMethod {
                 .map_err(|error| native_error("params_set", error))?;
         }
         Ok(params)
+    }
+
+    /// How many columns a step with these parameters gives, before a fit. An error is one that
+    /// the fit would give too.
+    pub(crate) fn output_columns(
+        &self,
+        params: &BTreeMap<String, serde_json::Value>,
+        columns: usize,
+    ) -> dag_ml_core::ColumnAnswer {
+        use dag_ml_core::ColumnCount::{AtMost, Exact, Unknown};
+        let Ok(context) = Context::new() else {
+            return Ok(Unknown);
+        };
+        // The data of the fit can give a required parameter that the recipe does not have.
+        let mut required = self.params.iter().filter(|param| param.required);
+        if required.any(|param| !params.contains_key(&param.name)) {
+            return Ok(Unknown);
+        }
+        // The fit says what is wrong with a parameter.
+        let Ok(params) = self.procedure_params(&context, params) else {
+            return Ok(Unknown);
+        };
+        match params.output_columns(&context, columns) {
+            Ok(roles::OutputColumns::Exact(columns)) => Ok(Exact(columns)),
+            Ok(roles::OutputColumns::AtMost(columns)) => Ok(AtMost(columns)),
+            Ok(roles::OutputColumns::Unknown) => Ok(Unknown),
+            Err(error) if refused_by_method(&error) => Err(refusal_text(&error)),
+            Err(_) => Ok(Unknown),
+        }
     }
 }
 

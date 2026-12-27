@@ -67,7 +67,9 @@ fn operator(name: &str) -> Option<Value> {
             json!({}),
         ),
         "lib.Shift" => ("augmenter", json!([]), json!({"y": "optional"})),
-        "lib.Root" | "lib.Read" | "lib.Own" => ("transformer", json!([]), json!({})),
+        "lib.Root" | "lib.Read" | "lib.Own" | "lib.Best" | "lib.Kept" => {
+            ("transformer", json!([]), json!({}))
+        }
         "lib.Fusion" => (
             "regressor",
             json!(["reads_sources"]),
@@ -100,10 +102,16 @@ fn operator(name: &str) -> Option<Value> {
         "lib.Halves" => ("splitter", json!([]), json!({"x": "none", "y": "optional"})),
         _ => return None,
     };
-    Some(json!({
+    let mut answer = json!({
         "roles": [role], "capabilities": capabilities, "inputs": inputs,
         "params": [{"name": "slope", "type": "any", "default": 1}],
-    }))
+    });
+    match name {
+        "lib.Best" => answer["columns"] = json!({"form": "exact", "columns": 3}),
+        "lib.Kept" => answer["columns"] = json!({"form": "at_most"}),
+        _ => (),
+    }
+    Some(answer)
 }
 
 /// The operator that does the work of a call.
@@ -1522,4 +1530,35 @@ fn a_merge_stacks_or_chooses_the_sources() {
         native.message.contains("an array of 2 x 3 values"),
         "{native}"
     );
+}
+
+#[test]
+fn a_host_says_how_many_columns_its_operators_give() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let toy = toy("toy");
+    let gives = |steps: Value, columns: u32| {
+        let record = json!({"columns": columns,
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
+        let ask = || super::super::pipeline_columns(&record, "", &library());
+        let answer = with_toys(&[&toy], ask).unwrap();
+        assert_eq!(answer["refusal"], Value::Null);
+        let steps = answer["steps"].as_array().unwrap().clone();
+        let gives = steps.iter().map(|step| step["gives"].clone());
+        gives.take(steps.len() - 1).collect::<Vec<_>>()
+    };
+    let (exact, most) = (
+        |n: u32| json!({"form": "exact", "columns": n}),
+        |n: u32| json!({"form": "at_most", "columns": n}),
+    );
+    let steps = json!([{"class": "lib.Center"}, {"class": "lib.Best"}, {"class": "lib.Kept"},
+        {"class": "lib.Root"}, {"class": "lib.Best"}, {"model": ridge()}]);
+    let unknown = json!({"form": "unknown"});
+    let expected = [exact(7), exact(3), most(3), unknown.clone(), unknown];
+    assert_eq!(gives(steps, 7), expected);
+    // Three columns of two: a library refuses, or gives the two.
+    let steps = json!([{"class": "lib.Best"}, {"model": ridge()}]);
+    assert_eq!(gives(steps, 2), [most(3)]);
+    assert!(calls(&toy, "fit").is_empty());
 }

@@ -3,6 +3,8 @@
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_aggregation.rs"]
 pub(crate) mod dsl_aggregation;
+#[path = "dsl_columns.rs"]
+mod dsl_columns;
 #[path = "dsl_cut_target.rs"]
 pub(crate) mod dsl_cut_target;
 #[path = "dsl_metadata_filter.rs"]

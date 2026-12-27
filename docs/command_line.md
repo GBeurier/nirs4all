@@ -18,10 +18,37 @@ nirs4all help
 | `recipe-read --input recipe.yaml` | Shows a recipe in JSON or YAML as JSON, with every digit of its numbers |
 | `recipe-variants --input recipe.yaml` | Lists the variants: the steps of the first one, and what each one changes from it, such as `step 2 (ridge): alpha 10, was 0.1`. `--count` limits the list and `--seed` fixes the draws. |
 | `recipe-expand`, `generate` | Give the variants themselves. `"changes": true` in the request of `recipe-expand` adds the same words. |
+| `pipeline-columns --input request.json --methods-library LIB` | Gives the number of columns that each step receives and gives, without a fit: see below. |
 | `recipe-keywords` | Lists the words that a recipe can hold. |
 | `dataset-check --input dataset.yaml` | Shows how IO reads a dataset file or a folder, the files that are missing and the keys that nothing reads. |
 | `dataset-read --input request.json` | Reads files, a folder, a configuration or arrays as the dataset of a run: see [Datasets and folds](datasets_and_folds.md). `--record` writes the record in its own file. |
 | `dataset-diff --input a.yaml --other b.yaml` | Lists the places where IO reads two dataset files differently, such as `sources[0].params.delimiter`. |
+
+### Columns of each step
+
+`pipeline-columns` reads the `pipeline` and the `dataset` of a run. In place of `dataset`, `columns` is the number
+of columns, or the number of each source: `{"nir": 200, "raman": 900}`. A recipe that reads groups, metadata or
+folds of the dataset needs the dataset.
+
+```json
+{"schema": "nirs4all.pipeline-columns.v1",
+ "steps": [
+  {"step": 1, "kind": "transform", "operators": ["n4m:preprocessing.scatter.snv"],
+   "reads": {"form": "exact", "columns": 20}, "gives": {"form": "exact", "columns": 20}},
+  {"step": 2, "kind": "model", "operators": ["n4m:models.pls.pls_regression"],
+   "reads": {"form": "exact", "columns": 20}, "gives": {"form": "unknown"},
+   "refusal": "n_components upper bound is 20; got 50"}],
+ "variants": [[]],
+ "refusal": "no pipeline of the recipe can be fitted: ..."}
+```
+
+- `form` is `exact`, `at_most` or `unknown`. A selection of columns gives at most as many as it receives. The
+  number is unknown for a step with a searched parameter, and for an operator that does not declare it. The
+  result of a run has the real numbers.
+- A step has one row for each number that its places have: `sources` and `branch` name the place, and `variants`
+  the positions of the pipelines in the list `variants`. A row without `variants` is for all of them.
+- `refusal` of a row says why the step cannot be fitted. That of the answer is there when no pipeline of the recipe can be
+  fitted: a run then stops with this text before its first fit.
 
 ## Runs of a workspace
 
