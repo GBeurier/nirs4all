@@ -12,15 +12,15 @@ use crate::bridge::n4a_owner_native::{
     predict_rows, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
 };
 use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
-use crate::pipeline_workflow::dsl_sources::training_columns;
 use crate::n4a_owner_portable::n4a_container_view;
+use crate::pipeline_workflow::dsl_sources::training_columns;
 use crate::pipeline_workflow::{
     predict_pipeline, retrain_pipeline, run_pipeline, trained_on, transform_pipeline,
     validate_pipeline,
 };
 use crate::{conformal, conformal_rows, results_read, robustness_page};
-use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
 use crate::{dataset_read, procedure_charts, procedure_page, read_run};
+use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
 
 /// `[answer, archive]`: the JSON answer of `command`, and the `.n4a` file that it makes. A
 /// command that needs Methods has its `host`. With `follow`, the host also receives each finished
@@ -55,7 +55,8 @@ fn followed<T>(run: impl FnOnce() -> T) -> T {
     let listener = dag_ml_core::RunListener {
         on_task: Arc::new(move |event| {
             let event = serde_json::to_string(event).map_err(text);
-            let told = event.and_then(|event| crate::bridge::call("nirs4all-task", &[event.into()]));
+            let told =
+                event.and_then(|event| crate::bridge::call("nirs4all-task", &[event.into()]));
             if told.is_err() {
                 stopped.store(true, Ordering::SeqCst);
             }
@@ -91,9 +92,7 @@ fn execute(
         _ => serde_json::from_str(request).map_err(text)?,
     };
     let answer = match command {
-        "pipeline-run" if follow => {
-            followed(|| run_pipeline(&input, source, library, run))?
-        }
+        "pipeline-run" if follow => followed(|| run_pipeline(&input, source, library, run))?,
         "pipeline-run" => run_pipeline(&input, source, library, run)?,
         "pipeline-model" => {
             let row = input.get("row").filter(|row| !row.is_null());

@@ -1,5 +1,6 @@
 //! An `exclude` whose filters read only the metadata is a rule of the user on the rows of the
 //! run, not something that a fold learns: its rows leave the run before the folds.
+use super::dsl_rows::rows_of;
 use super::*;
 use crate::methods::host::{self, HostAction, HostRows, HostRun};
 use dag_ml_core::{DslExcludeStep, NumericMatrix, SampleId};
@@ -20,24 +21,30 @@ fn reads_metadata_only(step: &DslExcludeStep) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Add the training rows that such a step removes to `left_out`, by sample ID with the reason.
-/// None: the step has a filter that reads the spectra or the target.
-pub(super) fn leave_out(
-    step: &DslExcludeStep,
+/// Why these rows leave the run.
+pub(super) const REASON: &str = "that `exclude` removes by their metadata";
+
+/// The training rows that each of these steps removes, by sample ID. A step with a filter that
+/// reads the spectra or the target is not in the answer.
+pub(super) fn excluded_rows(
+    steps: &[DslExcludeStep],
     record: &Value,
-    left_out: &mut BTreeMap<String, String>,
-) -> Result<bool, String> {
-    if !reads_metadata_only(step)? {
-        return Ok(false);
+) -> Result<Vec<(Value, BTreeSet<String>)>, String> {
+    let mut found = Vec::new();
+    for step in steps {
+        if reads_metadata_only(step)? {
+            found.push((step.step.clone(), removed(step, record)?));
+        }
     }
+    Ok(found)
+}
+
+fn removed(step: &DslExcludeStep, record: &Value) -> Result<BTreeSet<String>, String> {
     let data = &record["dataset"];
-    let ids = data["sample_ids"].as_array().into_iter().flatten();
-    let ids = ids.map(|id| id.as_str().unwrap_or_default());
-    let parts = data["partitions"]["values"].as_array();
     // A copy follows the row that it copies.
-    let copied = |row: &usize| !record["copy_of"][*row].is_null();
-    let trains = |row: &usize| parts.is_none_or(|parts| parts[*row] == "train") && !copied(row);
-    let (rows, ids): (Vec<_>, Vec<_>) = ids.enumerate().filter(|(row, _)| trains(row)).unzip();
+    let every = rows_of(record, &[]);
+    let ids = every.ids.iter().copied().enumerate();
+    let (rows, ids): (Vec<_>, Vec<_>) = ids.filter(|(row, _)| every.trains(*row)).unzip();
     let sample_ids = ids.iter().map(|id| SampleId::new(*id));
     let sample_ids = sample_ids
         .collect::<Result<Vec<_>, _>>()
@@ -77,9 +84,6 @@ pub(super) fn leave_out(
             false => step.mode.join(&mut keep, &mask),
         }
     }
-    for (id, _) in ids.iter().zip(keep).filter(|(_, keep)| !keep) {
-        let reason = "that `exclude` removes by their metadata";
-        left_out.entry(id.to_string()).or_insert(reason.into());
-    }
-    Ok(true)
+    let removed = ids.iter().zip(keep).filter(|(_, keep)| !keep);
+    Ok(removed.map(|(id, _)| id.to_string()).collect())
 }

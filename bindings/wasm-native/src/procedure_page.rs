@@ -36,7 +36,11 @@ pub(crate) fn run(request: &str) -> Result<Value, Box<dyn std::error::Error>> {
     let request: Request = serde_json::from_str(request)?;
     let source = ProcedureChartSource {
         sample_ids: request.sample_ids,
-        x: request.x.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect(),
+        x: request
+            .x
+            .into_iter()
+            .map(|v| v.unwrap_or(f64::NAN))
+            .collect(),
         cols: request.cols,
         axis: request.axis,
     };

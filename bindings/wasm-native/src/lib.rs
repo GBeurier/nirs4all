@@ -1419,22 +1419,22 @@ mod commands;
 #[path = "../../rust/nirs4all/src/conformal_rows.rs"]
 mod conformal_rows;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/dataset_read.rs"]
+mod dataset_read;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/pipeline_robustness.rs"]
 mod pipeline_robustness;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/pipeline_uncertainty.rs"]
 mod pipeline_uncertainty;
 #[cfg(target_arch = "wasm32")]
+mod procedure_page;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/read_run.rs"]
 mod read_run;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/results_read.rs"]
 mod results_read;
-#[cfg(target_arch = "wasm32")]
-#[path = "../../rust/nirs4all/src/dataset_read.rs"]
-mod dataset_read;
-#[cfg(target_arch = "wasm32")]
-mod procedure_page;
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code)]
 #[path = "../../rust/nirs4all/src/archive_command/robustness_page.rs"]
@@ -1448,9 +1448,6 @@ mod run_result;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/runs.rs"]
 mod runs;
-#[cfg(target_arch = "wasm32")]
-#[path = "../../rust/nirs4all/src/step_text.rs"]
-mod step_text;
 
 /// A page has no path to read or write. `commands` gives the content of a file.
 #[cfg(target_arch = "wasm32")]

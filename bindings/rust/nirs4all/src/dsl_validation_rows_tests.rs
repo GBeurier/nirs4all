@@ -280,7 +280,7 @@ fn the_rows_left_out_leave_every_field_of_the_record() {
         ..DslHostNeeds::default()
     };
     let mut warnings = Vec::new();
-    let found = super::super::dsl_validation_rows::read(
+    let found = super::super::dsl_rows::read_validation(
         &needs,
         &record,
         &mut None,

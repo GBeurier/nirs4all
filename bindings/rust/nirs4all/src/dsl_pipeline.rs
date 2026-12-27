@@ -4,22 +4,31 @@
 use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    compile_training_request_with_charts, joins_models, CellText, DagMlError, DslDatasetRule,
-    DslHostNeeds, DslOperatorBinding, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
-    DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask, SampleAugmentation, SampleId,
-    SampleRelation, SplitFoldIndices, TrainingDataFacts, TrainingRecipeRefusal,
-    TrainingTargetFacts, TrainingTask, DSL_SURVIVORS_METADATA_KEY,
-    DSL_TRAINING_RECIPE_METADATA_KEY, SPLIT_STEPS_PARAM,
+    compile_training_request_with_charts, inner_folds_warning, joins_models, CellText, DagMlError,
+    DslDatasetRule, DslHostNeeds, DslOperatorBinding, DslSearchedParameter, DslTrainingRecipe,
+    DslTuningDomain, DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask,
+    SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices, TrainingDataFacts,
+    TrainingRecipeRefusal, TrainingTargetFacts, TrainingTask, UnplacedRows,
+    DSL_SURVIVORS_METADATA_KEY, DSL_TRAINING_RECIPE_METADATA_KEY, SPLIT_STEPS_PARAM,
+    TARGET_UNITS_LEFT_OUT, TEST_SPLIT_UNUSED,
+};
+use nirs4all_io_core::fold_rows::{
+    declare_split_groups, groups_to_metadata, join_unnamed_samples, take_groups,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use super::dsl_aggregation::Aggregate;
 use super::dsl_cut_target::{Cut, CUT_POINTS};
+use super::dsl_metadata_filter::{excluded_rows, REASON};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
+use super::dsl_rows::{
+    hold_out_fold, hold_out_split, listed_folds_of, read_validation, rows_of, unplaced_rows,
+    EXCLUDED_ROWS,
+};
+use super::dsl_series::{has_series, summarized};
 use super::dsl_sources::Features;
-use super::dsl_unplaced_rows::{unplaced_rows, UnplacedRows, EXCLUDED_ROWS};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -732,7 +741,8 @@ fn split_record(record: &Value) -> Result<(&Value, Value), String> {
         .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
     let fields = record.as_object().into_iter().flatten();
     let fields = fields.filter(|(name, _)| {
-        *name != "dataset" && !crate::run_options::RUN_OPTIONS.contains(&name.as_str())
+        !["dataset", "retrain_of"].contains(&name.as_str())
+            && !crate::run_options::RUN_OPTIONS.contains(&name.as_str())
     });
     let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
     Ok((dataset, fields.collect()))
@@ -881,6 +891,20 @@ fn fit_dsl_fields(
     }
     input.pipeline = input.pipeline.without_charts();
     input.pipeline.charts = charts;
+    let mut as_written = None;
+    let series = if has_series(dataset, source_id) {
+        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        let dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
+        summarized(dataset, &dsl, source_id)?
+    } else {
+        None
+    };
+    if let Some((_, left)) = &series {
+        let left = Deserialize::deserialize(left).map_err(|e: serde_json::Error| e.to_string())?;
+        as_written = Some(std::mem::replace(&mut input.pipeline.dsl, left));
+    }
+    let dataset = series.as_ref().map_or(dataset, |(record, _)| record);
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     if cfg!(target_arch = "wasm32") && needs.searches {
         return Err(RunError::unsupported(
@@ -913,27 +937,23 @@ fn fit_dsl_fields(
         task: TrainingTask::Regression,
         nearest_class: false,
     };
-    let (mut dsl, mut as_written) = (Value::Null, None);
+    let mut folds = listed_folds(input.folds.as_ref())?;
+    let mut dsl = Value::Null;
     let (mut repetitions, mut unplaced) = (None, UnplacedRows::default());
-    let (mut excluded_rows, mut cut_points) = (json!({}), None);
+    let (mut excluded, mut cut_points) = (BTreeMap::new(), None);
     #[cfg(not(target_arch = "wasm32"))]
     let mut drawn_rows = None;
     // DAG-ML gives the order, and each rule reads the dataset that the one before leaves.
     for rule in needs.dataset_rules() {
         match rule {
             DslDatasetRule::ValidationRows => {
-                given = super::dsl_validation_rows::read(
-                    &needs,
-                    dataset,
-                    &mut input.folds,
-                    &mut input.refit_scope,
-                    &mut warnings,
-                )?;
+                let scope = &mut input.refit_scope;
+                given = read_validation(&needs, dataset, &mut folds, scope, &mut warnings)?;
             }
             DslDatasetRule::TestSplit => {
                 applied_steps.extend(needs.test_split.clone());
-                if super::dsl_test_split::has_test_rows(&given) {
-                    warnings.push(super::dsl_test_split::UNUSED.into());
+                if rows_of(&given, &[]).has_test_rows() {
+                    warnings.push(TEST_SPLIT_UNUSED.into());
                     continue;
                 }
                 let first = input.pipeline.clone().without_fold_split();
@@ -944,78 +964,71 @@ fn fit_dsl_fields(
                 let DslFit::Split(folds) = fit else {
                     unreachable!("the purpose is a split");
                 };
-                let told = super::dsl_test_split::hold_out(given.to_mut(), &folds)?;
-                notices.extend(told);
+                notices.extend(hold_out_split(given.to_mut(), &folds)?);
             }
             DslDatasetRule::Transfer => {
                 let step = needs.transfer.as_ref();
                 let choice =
                     step.map(|step| dsl_transfer::choose(step, &given, source_id, library));
-                let choice = choice.transpose()?;
-                if let Some(choice) = &choice {
+                transfer = choice.transpose()?;
+                if let Some(choice) = &transfer {
                     let chosen = input.pipeline.with_transfer_steps(&choice.steps);
                     input.pipeline = chosen.map_err(|e| e.to_string())?;
                 }
-                transfer = choice;
             }
             DslDatasetRule::Groups => {
                 groups = input.pipeline.split_groups().map_err(|e| e.to_string())?;
                 warnings.extend(crate::generation::seed_draws(&mut input.pipeline)?);
                 if !groups.is_empty() {
-                    let record = given.to_mut();
-                    groups_to_metadata(record);
-                    let declared =
-                        nirs4all_io_core::public_dataset::declare_groups(record, &groups);
+                    let declared = declare_split_groups(given.to_mut(), &groups);
                     warnings.extend(declared.map_err(|reason| format!("`group_by`: {reason}"))?);
+                } else if let Some(name) = &input.repetition {
+                    let ungrouped = given["dataset"]["groups"].is_null();
+                    let unnamed = join_unnamed_samples(&mut given, name);
+                    let unnamed = unnamed.map_err(|reason| format!("`repetition`: {reason}"))?;
+                    if ungrouped && unnamed.is_some() {
+                        groups = vec![name.clone()];
+                    }
+                    warnings.extend(unnamed);
                 }
-                let samples = input.repetition.iter().filter(|_| groups.is_empty());
-                let samples = samples.cloned().collect::<Vec<_>>();
-                let ungrouped = given["dataset"]["groups"].is_null();
-                let unnamed = super::dsl_groups::join_unnamed_samples(given.to_mut(), &samples)?;
-                if ungrouped && unnamed.is_some() {
-                    groups = samples;
-                }
-                warnings.extend(unnamed);
-                if let Some(transfer) = &transfer {
-                    warnings.extend(transfer.warnings.clone());
-                }
+                warnings.extend(transfer.iter().flat_map(|choice| choice.warnings.clone()));
                 needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
-                dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
             }
             DslDatasetRule::ListedFolds => {
-                fold_file = super::dsl_fold_file::fold_file(needs.split.as_ref())?;
-                if let Some(folds) = &mut fold_file {
-                    let rows = &given["dataset"];
-                    warnings.extend(super::dsl_fold_file::keep_known_rows(folds, rows)?);
-                }
-                let listed = match &fold_file {
+                fold_file = listed_folds_of(needs.split.as_ref())?;
+                let rows = rows_of(&given, &groups);
+                let listed = match &mut fold_file {
                     Some(folds) => {
-                        super::dsl_fold_file::named_folds(folds, &given["dataset"], None)
+                        warnings.extend(folds.keep_known_rows(&rows)?);
+                        folds.named(&rows, None).map_err(|e| e.to_string())?
                     }
-                    None => input.folds.clone().unwrap_or_default(),
+                    None => folds.clone().unwrap_or_default(),
                 };
-                if let Some(warning) = super::dsl_groups::separated_groups(&given, &listed, &groups)
-                {
+                if let Some(warning) = rows.separated_groups(&listed) {
                     groups_to_metadata(given.to_mut());
                     warnings.push(warning);
                 }
                 applied_steps.extend(needs.split.iter().filter(|_| fold_file.is_some()).cloned());
-                let one = fold_file.as_ref().is_some_and(|folds| folds.len() == 1);
-                let final_model = input.pipeline.refit.top_k() > 0;
-                let tests = one && final_model && !needs.compares;
-                if tests && !super::dsl_test_split::has_test_rows(&given) {
-                    let told = super::dsl_test_split::hold_out_listed(given.to_mut(), &listed[0])?;
-                    notices.extend(told);
+                let compares = needs.compares || input.pipeline.refit.top_k() == 0;
+                let tests = !compares && !rows_of(&given, &[]).has_test_rows();
+                if let ([fold], true, true) = (&listed[..], fold_file.is_some(), tests) {
+                    notices.extend(hold_out_fold(given.to_mut(), fold)?);
                     fold_file = None;
                 }
             }
             DslDatasetRule::SplitterGroups => {
-                if groups.is_empty() {
-                    let split = needs.split.as_ref();
-                    warnings.extend(leave_unread_groups(&mut given, split, &manifest)?);
+                let unread = splitters_without_groups(needs.split.as_ref(), &manifest);
+                let unread =
+                    unread.and_then(|names| rows_of(&given, &groups).unread_groups(&names));
+                if let Some(warning) = unread {
+                    groups_to_metadata(given.to_mut());
+                    warnings.push(warning);
                 }
-                let joined = super::dsl_groups::join_groups_of_a_sample(&mut given, &groups);
-                warnings.extend(joined);
+                let joined = rows_of(&given, &groups).joined_groups();
+                if let Some((rows, warning)) = joined {
+                    take_groups(given.to_mut(), &rows);
+                    warnings.push(warning);
+                }
             }
             DslDatasetRule::Task => {
                 let cut = needs.target.as_ref();
@@ -1032,18 +1045,21 @@ fn fit_dsl_fields(
                         &mut notices,
                     )?;
                 }
-                let learns_classes = given["dataset"]["task_type"] == "classification";
-                if learns_classes && cut.is_none() && super::dsl_cut_target::take_units(&mut dsl) {
-                    let left = Deserialize::deserialize(&dsl).map_err(|e| e.to_string())?;
-                    as_written = Some(std::mem::replace(&mut input.pipeline.dsl, left));
-                    warnings.push("`y_processing` changes the unit of a target, and the classes of this target have none: the run leaves the step out".into());
+                if given["dataset"]["task_type"] == "classification" && cut.is_none() {
+                    let left = input.pipeline.without_target_units();
+                    if let Some(left) = left.map_err(|e| e.to_string())? {
+                        let before = std::mem::replace(&mut input.pipeline, left).dsl;
+                        as_written.get_or_insert(before);
+                        warnings.push(TARGET_UNITS_LEFT_OUT.into());
+                    }
                 }
+                dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
             }
             DslDatasetRule::Repetitions => {
                 repetitions = one_row_per_sample(&given, &dsl, source_id, None)?;
                 warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
                 let made = repetitions.as_ref().map(|made| &made.record);
-                unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline, &dsl);
+                unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline)?;
                 #[cfg(not(target_arch = "wasm32"))]
                 if !input.pipeline.charts.is_empty() {
                     drawn_rows = Some(crate::charts::Rows::new(&given, made));
@@ -1051,25 +1067,20 @@ fn fit_dsl_fields(
             }
             DslDatasetRule::Excludes => {
                 let made = repetitions.as_ref().map(|made| &made.record);
-                let mut excluded = BTreeMap::new();
-                for step in &needs.excludes {
-                    let mut own = BTreeMap::new();
-                    let rows = made.unwrap_or(&given);
-                    if super::dsl_metadata_filter::leave_out(step, rows, &mut own)? {
-                        applied_steps.push(step.step.clone());
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if let Some(rows) = &mut drawn_rows {
-                            let own = own.keys().cloned().collect();
-                            rows.excluded.push((step.step.clone(), own));
-                        }
+                for (step, rows) in excluded_rows(&needs.excludes, made.unwrap_or(&given))? {
+                    let reasons = rows.iter().map(|id| (id.clone(), REASON.to_owned()));
+                    excluded.extend(reasons);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(drawn) = &mut drawn_rows {
+                        drawn
+                            .excluded
+                            .push((step.clone(), rows.into_iter().collect()));
                     }
-                    for (id, reason) in own {
-                        excluded.entry(id).or_insert(reason);
-                    }
+                    applied_steps.push(step);
                 }
-                excluded_rows = json!(excluded);
-                for (id, reason) in excluded {
-                    unplaced.training.entry(id).or_insert(reason);
+                for (id, reason) in &excluded {
+                    let known = unplaced.training.entry(id.clone());
+                    known.or_insert_with(|| reason.clone());
                 }
             }
             DslDatasetRule::CutTarget => {
@@ -1114,7 +1125,7 @@ fn fit_dsl_fields(
     let mut records = [&given, &features.dataset].into_iter();
     let unchanged = records.all(|record| matches!(record, Cow::Borrowed(_)));
     let known = dataset.audits.first();
-    let known = known.filter(|_| unchanged && repetitions.is_none());
+    let known = known.filter(|_| unchanged && repetitions.is_none() && series.is_none());
     let known = known.and_then(|audit| audit.get("dataset_content_identity"));
     let identity = super::training_dataset::identity(written, known);
     let units = input.aggregate.map(|by| by.units(&features.dataset));
@@ -1137,10 +1148,11 @@ fn fit_dsl_fields(
         let from_file = fold_file.as_ref().map(|folds| {
             let trained = provider.relations().records.iter();
             let trained = trained.map(|row| row.sample_id.as_str()).collect();
-            super::dsl_fold_file::named_folds(folds, &features.dataset["dataset"], Some(&trained))
+            folds.named(&rows_of(&features.dataset, &[]), Some(&trained))
         });
+        let from_file = from_file.transpose().map_err(|e| e.to_string())?;
         let provider = provider
-            .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
+            .with_folds(from_file.or_else(|| folds.clone()))?
             .with_test_rows(&unplaced.test)?
             .with_sources(&features.columns, &features.absent);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
@@ -1236,7 +1248,7 @@ fn fit_dsl_fields(
         (request, places) = compile(&mut operators, &provider, &facts, &targets)?;
     }
     check_terminal_role(&request, chosen)?;
-    warnings.extend(super::dsl_groups::inner_folds_warning(
+    warnings.extend(inner_folds_warning(
         &operators.inner_folds,
         provider.relations(),
     ));
@@ -1329,8 +1341,8 @@ fn fit_dsl_fields(
     if let Some(points) = cut_points {
         metadata.insert(CUT_POINTS.into(), json!(points));
     }
-    if excluded_rows != json!({}) {
-        metadata.insert(EXCLUDED_ROWS.into(), excluded_rows);
+    if !excluded.is_empty() {
+        metadata.insert(EXCLUDED_ROWS.into(), json!(excluded));
     }
     let random_state = catalog.random_state(&request, needs.seeded);
     let metadata = &mut request.campaign.metadata;
@@ -1573,53 +1585,25 @@ fn fit_dsl_fields(
     Ok(DslFit::Scored(Box::new(run)))
 }
 
-/// Keep the groups of a dataset only as a metadata column, which a recipe can name.
-fn groups_to_metadata(record: &mut Value) {
-    let data = &mut record["dataset"];
-    let groups = data["groups"]["values"].take();
-    data["groups"] = Value::Null;
-    if groups.is_array() && data["metadata"]["groups"].is_null() {
-        data["metadata"]["groups"] = groups;
-    }
-}
-
-/// The user chose a splitter that reads no groups: the groups of the dataset then stay out of
-/// the folds, with a warning. With `group_by`, every splitter shares out whole groups.
-fn leave_unread_groups(
-    record: &mut Cow<'_, Value>,
+/// The names of the splitters of this step, when none of them reads groups.
+fn splitters_without_groups<'a>(
     split: Option<&Value>,
-    manifest: &N4mManifest,
-) -> Result<Option<String>, String> {
-    let groups = record["dataset"]["groups"]["values"].as_array();
-    let (Some(groups), Some(split)) = (groups, split) else {
-        return Ok(None);
-    };
-    let groups = groups.iter().map(Value::to_string).collect::<BTreeSet<_>>();
-    let methods = manifest.methods.iter().map(|method| {
+    manifest: &'a N4mManifest,
+) -> Option<Vec<&'a str>> {
+    let split = split?.to_string();
+    let methods = manifest.methods.iter();
+    let used = methods.filter(|method| {
         let hosted = method.kind.as_deref() == Some(host::HOST_METHOD_KIND);
         let owner = if hosted { "" } else { "n4m:" };
-        (format!("{owner}{}", method.method_id), method)
-    });
-    let split = split.to_string();
-    let used = methods.filter(|(name, method)| {
-        method.roles.contains(&N4mRole::Splitter) && split.contains(&json!(name).to_string())
+        let name = json!(format!("{owner}{}", method.method_id));
+        method.roles.contains(&N4mRole::Splitter) && split.contains(&name.to_string())
     });
     let used = used.collect::<Vec<_>>();
-    if used.is_empty() || used.iter().any(|(_, method)| method.uses("groups")) {
-        return Ok(None);
-    }
-    let names = used.iter().filter_map(|(name, _)| name.rsplit('.').next());
-    let names = names.collect::<Vec<_>>().join(", ");
-    let tested = super::dsl_groups::tested_groups(record);
-    groups_to_metadata(record.to_mut());
-    Ok(Some(format!(
-        "The {} 'groups' of the dataset are not used: {names} reads no groups, so rows of one \
-         group can be in both the training and the validation part of a fold. To keep each group \
-         in one part, use a splitter that reads groups, such as GroupKFold, or write `group_by` \
-         beside `split`.{}",
-        groups.len(),
-        tested.unwrap_or_default()
-    )))
+    let grouped = used.iter().any(|method| method.uses("groups"));
+    let names = used
+        .iter()
+        .filter_map(|method| method.method_id.rsplit('.').next());
+    (!used.is_empty() && !grouped).then(|| names.collect())
 }
 
 /// The final model of classifiers learns from their class probabilities, and their mean reads them.

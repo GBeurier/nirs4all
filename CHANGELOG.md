@@ -41,6 +41,9 @@
 | `upstreams`, `requireUpstream`, `upstream`, `importUpstream`, `loadPortableStack`, `formats`, `io`, `datasets`, `methods`, `dagMl`, `dagMlData` and their `load` functions | `upstreams` and `loadDagMlWasm`, `loadDagMlDataWasm`, `loadDataIoWasm`, `loadDatasetsWasm`, `loadMethodsWasm` in JavaScript, or an `import` of the package. Octave has none: `+dagml` and `+n4m` are packages of their own |
 | the other functions of `+nirs4all`, as `nativeCli`, `workflowCli`, `matrixJSON` | none: they were parts of the functions above |
 
+- `merge: all` after branches that hold only a model gives the next step the columns of each branch, then the
+  predictions, as nirs4all 1.10.0 does. The columns came once, or three times with a step between the
+  merge and the model. These recipes give other numbers.
 - A recipe names the usual folds by a word: `{"split": "kfold", "params": {"n_splits": 5}}`. The words are
   `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. They need
   no library and work in every language. See `docs/datasets_and_folds.md`.
@@ -71,6 +74,10 @@
   the copies of `sample_augmentation` and of `copy_of`, which train and are not scored.
 - Python: `save_recipe` writes the objects of a recipe in words, as a run does, or names the step
   that has no words. `{"model": {"_or_": [...]}}` takes operators that stand for several steps.
+- A dataset whose sources measured a sample another number of times has `repetitions`, which says how IO joins the scans:
+  `mean`, `median`, `combinations`, `columns` or `rows`. A run, a prediction and a new training take it, in every language.
+- A method without sample weights, such as a PLS, learns from a dataset with `independent_unit_ids` when every unit
+  has the same number of training rows. It was always refused.
 - A stack of one model for each source runs when some samples lack a source, with
   `missing_source_policy: zero_with_indicator`. Each model learns from the samples that have its source.
 - `exclude`, `tag` and a branch by filter, tag or metadata can follow an augmentation: a copy follows the
@@ -110,8 +117,16 @@
   `predict` and the file of the run use the model with the best validation score.
 - One model for each group trains when a fold has no training row of a group: the other rows give
   the scores, the group has its final model, and a warning gives the number of rows that no fold
-  predicts. A recipe scored on fewer rows than another one on the same dataset is not ranked:
-  `rank_warning` of the rows of a ranking names it.
+  predicts.
+- Recipes that do not predict the same training rows are compared on the rows that all of them
+  predict, in the choice of a run and in the ranking of several runs. Each score still counts every
+  row of its recipe, and a notice gives the number of compared rows. A recipe leaves the comparison
+  when fewer than half of the rows of the fullest recipe are common: `rank_warning` names it.
+- A source of series of different lengths is read by `n4m:utilities.ragged_summary`, as the first
+  step of a recipe or of the steps of this source. New rows and the model file go through the same
+  summary. Another first step is refused with its name.
+- `pipeline-model` gives a base model of a stack too. It keeps the complete recipe, predicts as the
+  base model does inside the run, and has its own `.n4a` file, which trains the complete recipe again.
 - `models` of a result gives the final model of each model name, not only that of the best one.
 - `repetition` beside a dataset names the metadata column with the sample of each row. The training
   rows without a name in it can be scans of one sample: they stay together in each fold, and a
@@ -363,7 +378,11 @@
 - `tuning` takes the names that a user writes, as `ridge__alpha`, and its results and the
   workspace keep them. `score_sample_ids` names the training rows that score the trials and
   that no model learns from. A `conformal_...` metric chooses the parameters by the width or the
-  coverage of the intervals, with `calibration_data`, whose rows train and score nothing.
+  coverage of the intervals, with `calibration_data`, from which no model learns. The width needs no
+  `score_data`. Notices and warnings say which rows chose the parameters, that they cannot calibrate the final
+  intervals, and that a metric of the coverage ranks the draw of the score rows.
+- `n_units` of the request `compare` is the count of DAG-ML: rows joined by a group, a repeated sample or a
+  unit are one, also through other rows. A row with a group did not look at its repeated sample.
 - `recipe-variants` lists the variants of a recipe without a run, with what each one changes from the
   first one in words. `recipe-expand` gives these words with `changes: true`.
 - `results-read` has two more questions: `compare` scores pairs of rows on the samples that both

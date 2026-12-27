@@ -1144,6 +1144,9 @@ impl NodeMethod {
         }
         let filtered = self.taught(data)?.map(|taught| keep_rows(data, &taught));
         let data = filtered.as_ref().unwrap_or(data);
+        if scope.units && self.info.learns_rows() && !self.info.uses("sample_weight") {
+            layout.same_units(&self.info.method_id, data)?;
+        }
         if let Some(host) = &self.host {
             let mut rows = layout.host_rows(&self.info, &self.declared, data, None)?;
             rows.watch = host.watching_rows(layout, data)?;
@@ -1717,6 +1720,7 @@ impl MethodsEstimatorController {
                 phase: Phase::Plan,
                 fold_id: None,
                 params: &step.params,
+                units: false,
             };
             let mut fitted = method.fit(context, &rows, &layout, scope)?;
             let taught = method.taught(&*method.target_rows(&rows)?)?;
@@ -3133,6 +3137,7 @@ impl RuntimeController for MethodsEstimatorController {
                 phase: Phase::Plan,
                 fold_id: None,
                 params: &task.params,
+                units: false,
             },
             groups,
             |inputs| {

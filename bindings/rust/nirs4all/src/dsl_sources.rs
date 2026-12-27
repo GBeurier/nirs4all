@@ -7,10 +7,12 @@ use std::sync::Arc;
 use dag_ml_core::{GraphSpec, NumericMatrix, PortKind, DSL_SOURCES_METADATA_KEY};
 use nirs4all_io_core::bands::{self, take_training_bands, unchecked_bands};
 use nirs4all_io_core::public_dataset as io;
+use nirs4all_io_core::series::is_series;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::dsl_repetitions::one_row_per_sample;
+use super::dsl_series::tables;
 use crate::methods::SourceColumns;
 use crate::methods_contracts::N4mManifestMethod;
 
@@ -398,7 +400,8 @@ pub(crate) fn with_training_bands(
     let sources = sources.ok_or("the dataset has no source")?;
     let only = sources.len() == 1;
     let mut warnings = Vec::new();
-    for source in sources {
+    // A series has no bands.
+    for source in sources.iter_mut().filter(|source| !is_series(source)) {
         if let Some(schema) = trained_schema(config, signed, source, only) {
             warnings.extend(take_training_bands(source, schema)?);
         }
@@ -409,7 +412,8 @@ pub(crate) fn with_training_bands(
 /// The sources of `dataset` that the model of `config` reads, with the bands of its training.
 /// `signed` is the schema of its only source.
 pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result<AsRead, String> {
-    let (mut record, mut warnings) = with_training_bands(config, signed, dataset)?;
+    let dataset = tables(dataset, config)?;
+    let (mut record, mut warnings) = with_training_bands(config, signed, &dataset)?;
     let count = config["repetitions"].as_u64().map(|count| count as usize);
     let source_id = config["source_id"].as_str().unwrap_or_default();
     if count.is_some() {
