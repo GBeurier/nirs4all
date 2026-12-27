@@ -70,6 +70,9 @@ class WorkspaceRunsTest(unittest.TestCase):
             np.testing.assert_array_equal(own, row["y_pred"])
         self.assertEqual(state(root), before)
 
+        with create_workspace(self.folder / "new", project_id="new") as workspace:
+            predictions = workspace.predictions()
+            self.assertEqual((workspace.find_runs(), predictions.report(), predictions.top()), ([], [], []))
         # A history that does not exist is not an empty one.
         empty, absent = self.folder / "empty", self.folder / "absent"
         empty.mkdir()
