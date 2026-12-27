@@ -12,7 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Rules that IO and Core have now
 
 - The targets of a file keep the names of their columns in the results and in the `.n4a` file, as `protein`. The name was
-  lost, as in 1.10, which wrote `y0`.
+  lost, as in 1.10, which wrote `y0`. Arrays have them with `{"X": X, "y": y, "target_names": ["protein", "moisture"]}`.
+- A model of several sources reads a matrix with their columns side by side, in the order of the training, as in 1.10.
+- `tuning` with `model__alpha` reaches the model inside each `MultimodalRegressor` of an `_or_`, as in 1.10.
+- `MultimodalRegressor` and `MultimodalClassifier` read the sources that `transformers` names, and leave the others. So one
+  search compares fusions of other sources.
+- With `fusion="intermediate"`, the model gets its blocks in the written order of `transformers`. A recipe sorted them by name.
+- A subclass of `SpectroDataset` can name its sources with `source_name(index)`. Two sources with as many columns were
+  exchanged without a message when only this function named them.
+- A recipe can be a NumPy array of steps.
 - The default unit of a calibration, the samples that trained a model, the count of the rows of targets and metadata, and
   the type of a metadata column come from IO and Core. The other languages have the same rules.
 - Core alone says whether a run has seen the rows of `calibrate` and `robustness`: it reads the whole dataset, and
@@ -1146,8 +1154,8 @@ libraries. These parts left it:
   2 to 1.354.
 - A `SpectroDataset` built in memory with `set_aggregate` now gets its `_agg`
   rows. SDK 1.10.0 ignored the setting, also with one target.
-- `aggregate` accepts a text column with empty names, also from files. The rows
-  without a name are one group, as in a column of numbers.
+- `aggregate` accepts a text column with empty names, also from files. Each row
+  without a name is one sample in the scores, with a warning that counts these rows.
 - **Recheck runs of `DatasetConfigs.from_io` and `from_io_infer` on data with
   several scans for each `sample_id`.** SDK 1.10.0 put scans of one sample in
   several folds unless you gave `repetition`, so the scores were too good. The
@@ -1193,17 +1201,17 @@ libraries. These parts left it:
 - `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
   now reports the class probabilities.
 
-- A key that a step does not read now gives a warning, with the accepted
-  keys. The recipe still runs as if the key were absent, as in SDK 1.10.0,
-  which gave no message. **Recheck the recipes that warn.** Frequent cases:
-  - `{"model": Ridge(), "params": {"alpha": 10}}` trains the default model.
-    Write `model_params`.
+- A key that a step does not read stops the run. SDK 1.10.0 ran the recipe as if the
+  key were absent, without a message. **Recheck the results of these recipes.** Frequent cases:
   - `feature_augmentation` reads `action`, not `mode`.
   - `fit_on_all` or `steps` beside `model`, `fill_value` without `na_policy`,
     and `parallel` or `n_jobs` beside `branch` have no effect.
   - Of two step keywords in one step, such as
-    `{"y_processing": ..., "exclude": ...}`, only one runs. Write one step for
+    `{"y_processing": ..., "exclude": ...}`, only one ran. Write one step for
     each.
+- **Run again the recipes with `params` beside a model object.**
+  `{"model": Ridge(), "params": {"alpha": 10}}` now trains `Ridge(alpha=10)`. SDK 1.10.0
+  trained the default model.
 - **Read again the results of `finetune_params` after an `n4m.roles` step, and
   run these searches again.** The search scored its candidates on the spectra
   before that step, so the final model could get the wrong parameters. In an
@@ -1218,7 +1226,7 @@ libraries. These parts left it:
   `use_pipeline_folds_for_aom: "auto"` now runs with these folds. `"required"` is
   refused before the run, with the class to use instead. SDK 1.10.0 refused both.
 - After `finetune_params`, `best_params` gives the selected values on the
-  rows of the final model. It was empty. The other rows stay empty.
+  rows of the final model, where it was empty, and on the row of each fold, which has its own search.
 - The searches of `finetune_params` can be read. `result.tuning_results` has one search
   for each model and fold and one for the final model, with the space, the best
   parameters and every trial (number, parameters, score, state). `result.tuning_result`
@@ -1423,7 +1431,8 @@ libraries. These parts left it:
   `{"split": "sklearn.model_selection.KFold", "params": {"n_splits": 3}}` now uses 3 folds. SDK
   1.10.0 used 5, the default, without a message. `split_params` works too. A list recipe with the
   class itself, `{"split": KFold}`, with or without `params`, stopped. It now runs in the same
-  way. Beside an instance, such as `KFold(4)`, `params` has no effect and gives a warning.
+  way. Beside an instance, `params` sets its other parameters, and a second value for one that
+  the instance has, such as `n_splits` of `KFold(4)`, is refused.
 - **Run again the searches with a tuple of two numbers in `finetune_params`.**
   `"n_components": (1, 6)` now tries the whole numbers from 1 to 6, as `("int", 1, 6)` and as
   documented. A recipe given as a list tried only 1 and 6, with both optimizers. In one example
@@ -1794,8 +1803,7 @@ refused now get a message that says what to write instead.
   classes without probabilities. With targets coded 0/1, the run says so in a
   warning. SDK 1.10.0 refused these runs with a splitter. The score is the mean of
   the scores of the targets in every fit, also with generators, `finetune_params`
-  or no splitter. With a splitter or `finetune_params` the targets must be coded
-  0/1. Without them, other numbers and texts train as in SDK 1.10.0.
+  or no splitter. Each target can have its own classes, numbers or texts.
   A row without a class in one of the targets takes no part in the fits and the
   scores of all targets. `result.predictions` has its predicted classes, in the
   partition `prediction`, but the workspace does not store them.

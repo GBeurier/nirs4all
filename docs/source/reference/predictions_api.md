@@ -58,7 +58,7 @@ Options of `top`:
 | `values`, `y_pred` | The predictions. `flatten()`, `to_list()`, `to_numpy()` and `to_dataframe()` give other forms |
 | `shape`, `len(...)`, `is_multioutput` | Their size, and whether there are several targets |
 | `sample_ids` | The names of the rows, if the data had them |
-| `y_proba`, `class_names` | The probabilities of a classifier, one column for each class |
+| `y_proba`, `class_names` | The probabilities of a classifier, one column for each trained class: `class_names[:y_proba.shape[1]]`. The other names are classes that only test rows have |
 | `model_name`, `metadata` | The model, and the names of the targets |
 | `intervals`, `interval(0.9)`, `interval_coverages` | The intervals of `nirs4all.predict_calibrated` |
 | `conformal_guarantee_status` | Whether the coverage is promised, and why not |

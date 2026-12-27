@@ -35,6 +35,11 @@ to change. No other engine tries it.
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
 | `weights` in a merge of sources | 1.10 did not read them. Multiply the columns of a source in its list of the `by_source` branch |
 | A transform of `MultimodalRegressor` that reads a `RaggedSeriesSource` | `RaggedSeriesEncoder(...)` as a step before the model: `{"branch": {"by_source": True, "steps": {"growth": [RaggedSeriesEncoder(roles.RaggedSummary())]}}}`. The transform then reads the summary |
+| `n_jobs` in `tuning` | `run(..., tuning=..., n_jobs=4)`: the folds of each trial run side by side |
+| `terminal_predict` of `run` | `nirs4all.predict(result, {"X": new, "sample_ids": ["a", "b"]})` after the run |
+| `resume_package` | `storage` and `study_name` in `tuning`, then the same run with `"resume": True`. A model file cannot continue a search |
+| `tuning` of a recipe with several models, as a late fusion | `finetune_params` beside each model: `{"model": Ridge(), "finetune_params": {...}, "refit_params": {...}}`. `tuning` searches one model |
+| A PyTorch network that reads several named arrays in `MultimodalRegressor(fusion="intermediate")` | A class with `fit(X, y)` and `predict(X)` around the network. `X` is the list of the arrays, with their dimensions, in the order of `transformers` |
 | `on_incompatible` in a merge of sources | Sources of several widths have no stack: `{"merge": {"sources": "concat"}}` |
 | `source_0` in a recipe, for a source with an `id` in `DatasetConfigs.from_io` | The `id` |
 | `DatasetConfigs.from_io_infer(path)` | `plan = nirs4all_io.infer(path)`, then `DatasetConfigs.from_io(plan)` |
@@ -105,6 +110,14 @@ of the whole recipe.
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
+| `result.top(5)` had the final models among its rows | The average of the folds for each candidate. `result.top(5, score_scope="refit")` ranks the final models, by their score on the test rows. For their validation score, `sorted(result.filter(fold_id="final"), key=lambda row: row["val_score"])` |
+| `best_params` on the rows of the final model only | The row of each fold has the parameters of its own search too. `result.final["best_params"]` has those of the final model |
+| `top(..., by_repetition="plot")` with an unknown column gave a warning | An error that names the columns of the metadata |
+| Two models one after the other in a recipe were two runs of a workspace | One run. `open_workspace(path).predictions(run_id).filter_predictions(model_name="second")` has the rows of one model |
+| An error when a workspace cannot store a run | `run` returns the result, and `result.warnings` says that the run is not saved. `result.export("model.n4a")` still works |
+| `predict(..., save_to_workspace=True)` | `prediction.to_dataframe().to_csv(path)`, with the names of the samples. Add a column for the model file |
+| `workspace_chain_snapshot(...)` | `open_workspace(path).experiment(run_id).view["manifest"]["run"]["recipe"]["dsl"]["pipeline"]`: the list of steps, which `nirs4all.run` reads |
+| `retrain(model, (X, y), mode="full")` of a recipe with `group_by` | The new rows need this column: `{"X": X, "y": y, "metadata": table}` |
 | `result.best_score`, `best_rmse` of a run with `engine="native"`: the validation score | The score on the test rows, NaN without test rows. `result.cv_best_score` and `result.cv_best["scores"]["val"]["rmse"]` have the validation score |
 | `result.selection`, `result.best_mae` | `result.cv_best["metric"]`, `result.cv_best["partition"]` and `result.cv_best["scores"]["val"]["mae"]` |
 | `predict(data=X, session=s)` | `s.predict(X)` |
@@ -378,6 +391,11 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | `y_processing` or `exclude` after the last model | Place it before the model |
 | A parameter in `train_params` and in `finetune_params["model_params"]` of one model | Keep one of them. The fixed value won, and each trial fitted the same model |
 | A regressor and a classifier in one `_or_`, with three classes or more | Use classifiers only, such as `roles.PLSDA(n_components=3)` |
+| `{"split": KFold(4), "params": {"n_splits": 3}}`: 4 folds, without a message | `{"split": KFold(4)}` |
+| `groups` beside `split` | `group_by`: `{"split": GroupKFold(4), "group_by": "site"}` |
+| `mode` beside `feature_augmentation`, and other keys that a step does not read | `action`: `{"feature_augmentation": [...], "action": "add"}`. Remove a key without effect |
+| Two operators in one step, such as `{"y_processing": ..., "exclude": ...}`: only one ran | One step for each |
+| `aggregate_method: "median"` for classes | `"vote"`, or `"mean"` for the mean of the probabilities |
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |
 | Classes that are whole numbers above 2**53, such as 9007199254740993 | Write them as text: `y.astype(str)`. The predictions have the same texts |
 | `exclude` with a filter that flags every training row: one row stayed | Choose another threshold. A model needs rows |
@@ -393,6 +411,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | --- | --- |
 | A relative path in a JSON or YAML file started at the folder where Python runs | It starts at the folder of the JSON or YAML file |
 | The first array of an `.npz` or `.mat` file that holds several | Name it with `key` or `variable` |
+| `key` or `variable` at the root of a configuration had no effect | It names the array of the spectra. The targets have `train_y_params: {key: protein}`, or a file with one array |
+| `target_column` with spectra in an `.npz` file, which has no column names, had no effect | It is refused. Give the targets in `train_y` |
 | `h5py` was installed with nirs4all | MATLAB 7.3 files need it no longer. Install it if your own code imports it |
 | `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
 | `folds` in a configuration was refused | The run uses these folds |
@@ -525,6 +545,10 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | One model for each site, no merge | 0.156 | 0.718 | Only the easiest site was shown. The models do not change |
 | `MetaModel(use_proba=True)`, three classes or more | balanced accuracy 0.53 | 0.78 | Only the first class was passed on |
 | A PyTorch classifier without `loss` | balanced accuracy 0.52 | 0.86 | It learned the class number as a quantity |
+| Folds that repeat the validation rows, such as `RepeatedStratifiedKFold`, for classes | balanced accuracy 0.396 | 0.380 | The average of the folds was a vote. It is now the class of the mean probability |
+| `{"model": Ridge(), "params": {"alpha": 500}}` | 0.283 | 3.186 | `params` had no effect beside an object. It now sets the parameters |
+| `retrain(..., mode="full")` of a search over two values of `alpha` | the winner of the first run | the winner on the new rows | The recipe runs again, with its search. For the first winner, give its parameters in a recipe |
+| A class in the test rows that no training row has, with `MultimodalClassifier` | refused | an error in the test score | A warning names the class |
 | Classes predicted by a network | 0, 1, 2 | your labels | Remove your own conversion |
 | `val_x` in the data, without a splitter | ignored | chooses the model | The test rows chose before. They now only measure |
 | `nirs4all.calibrate` on whole-number targets | half width 24.7 | 1.13 | Ranks again. Calibrate again |
