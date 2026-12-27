@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Rules that IO and Core have now
 
+- DAG-ML finds the models that a `MetaModel` reads, by name and by class, in each generated pipeline. A model written as
+  `{"class": ...}` was left out by `AllPreviousModelsSelector` and by `ExplicitModelSelector(..., strict=False)`, without
+  a word. `AllPreviousModelsSelector` follows `allow_meta_sources` too.
+- Core gives a residual model its name when you give none: a base written as a class path was `Residual_str+str`.
+- A choice in one branch does not repeat the models of the other branches in the results, and a choice between numbers of
+  folds is refused with several models too.
 - The targets of a file keep the names of their columns in the results and in the `.n4a` file, as `protein`. The name was
   lost, as in 1.10, which wrote `y0`. Arrays have them with `{"X": X, "y": y, "target_names": ["protein", "moisture"]}`.
 - A model of several sources reads a matrix with their columns side by side, in the order of the training, as in 1.10.
