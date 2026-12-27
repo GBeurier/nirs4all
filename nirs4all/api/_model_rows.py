@@ -155,7 +155,7 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
     """
     fitted = model if isinstance(model, core.NativePipeline) else core_model(model)
     if isinstance(fitted, (core.NativePipeline, core.FittedModel)):
-        return lambda rows, X: predict_on_core(fitted, X if rows.spectro is None else rows.with_X(X).record(), {})
+        return lambda rows, X: predict_on_core(fitted, rows.with_X(X).record(), {})
     if not hasattr(model, "predict"):
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, or the `.n4a` file of result.export")
     last = model

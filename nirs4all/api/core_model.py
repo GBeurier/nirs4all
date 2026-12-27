@@ -145,5 +145,6 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
 
 
 def _refuse(options: Mapping[str, Any]) -> None:
-    if asked := [name for name, value in options.items() if value not in (None, False)]:
+    # A run without its final model is not what these functions make.
+    if asked := [name for name, value in options.items() if value not in (None, False) or name == "refit" and value is False]:
         raise ValueError(f"A model of Core does not take the option `{asked[0]}`.")

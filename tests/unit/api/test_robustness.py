@@ -7,9 +7,11 @@ Core tests the changes, the metrics, the calibration and the three modes
 from __future__ import annotations
 
 import json
+from importlib import import_module
 
 import numpy as np
 import pytest
+from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
@@ -128,6 +130,44 @@ def test_refusals_name_what_to_give(data):
         nirs4all.robustness(model, {"X": X, "y": y, "groups": y})
     with pytest.raises(RuntimeError, match="unknown scenario kind prediction_bias"):
         nirs4all.robustness(model, (X, y), scenarios=[{"kind": "prediction_bias", "severity": 1.0}])
+
+
+@pytest.mark.parametrize(("answer", "message"), [
+    (lambda y, names: nirs4all.PredictResult(y[::-1], sample_ids=names[::-1]), "another order than the rows"),
+    (lambda y, names: nirs4all.PredictResult(y[:1]), "1 predictions for 2 rows"),
+    (lambda y, names: nirs4all.PredictResult(np.repeat(y, 2)), "4 predictions for 2 rows"),
+])
+def test_predictions_that_do_not_follow_the_rows_are_refused(monkeypatch, answer, message):
+    rows = {"X": np.array([[1.0], [2.0]]), "y": np.array([1.5, 2.5]), "sample_ids": ["berry-B", "berry-A"]}
+    monkeypatch.setattr(import_module("nirs4all.api.robustness"), "predictor", lambda model: lambda given, X: answer(X[:, 0], given.sample_ids))
+    with pytest.raises(ValueError, match=message):
+        nirs4all.robustness(Ridge(), rows, scenarios=[OFFSET])
+
+
+class ReadsTheNames(RegressorMixin, BaseEstimator):
+    """Its prediction is the number in the name of the sample."""
+
+    def fit(self, X, y):
+        self.fitted_ = True
+        return self
+
+    def predict(self, X, sample_ids=None):
+        return np.array([float(name.strip("p")) if name.startswith("p") else -1.0 for name in sample_ids or ["unnamed"] * len(X)])
+
+
+def test_a_transferred_model_reads_the_names_of_the_changed_rows(data):
+    X, y = data
+    result = nirs4all.run([KFold(3), {"model": ReadsTheNames()}], data, save_artifacts=False, save_charts=False, verbose=0)
+    model = nirs4all.retrain(result, data, mode="transfer")
+    rows = {"X": X[:3], "y": np.array([10.0, 20.0, 30.0]), "sample_ids": ["p10", "p20", "p30"]}
+    report = nirs4all.robustness(model, rows, scenarios=[OFFSET])
+    assert nirs4all.robustness_rows(report)["rmse"].tolist() == [0.0, 0.0]
+
+
+def test_a_retrain_without_its_final_model_is_refused(data):
+    result = nirs4all.run([KFold(3), {"model": Ridge()}], data, save_artifacts=False, save_charts=False, verbose=0)
+    with pytest.raises(ValueError, match="does not take the option `refit`"):
+        nirs4all.retrain(result, data, refit=False)
 
 
 def test_a_report_in_a_workspace(data, tmp_path):
