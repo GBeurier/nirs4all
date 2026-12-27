@@ -254,8 +254,12 @@ print.nirs4all_run <- function(x, ...) {
     cat("<the data after the steps of a recipe without a model>\n")
     return(invisible(x))
   }
-  print(as.data.frame(x))
-  notes <- c(if (length(x$failed)) paste(length(x$failed), "recipes failed"), unlist(x[["run"]]$notices))
+  table <- as.data.frame(x)
+  # Each row has these texts, which are the same for the whole table.
+  told <- intersect(c("rank_notice", "rank_warning"), names(table))
+  print(table[setdiff(names(table), told)])
+  notes <- c(if (length(x$failed)) paste(length(x$failed), "recipes failed"), unlist(x[["run"]]$notices),
+             unlist(lapply(table[told], unique)))
   if (length(notes)) cat(paste0("- ", notes, "\n"), sep = "")
   invisible(x)
 }

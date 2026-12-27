@@ -4,14 +4,22 @@ The package is now a thin form of nirs4all Core for R: the same functions as in 
 and the controllers of the R packages. The engine that was written in R is gone, with its functions and its files.
 
 **Breaking.** A model saved by an earlier version (`nirs4all_save()`, `.rds`, the envelopes and the archives
-of the DAG functions) cannot be read. Train its recipe again, or keep version 0.11.1 for it.
+of the DAG functions) cannot be read. Train its recipe again or predict with the version that wrote it.
+
+The shared tests now check residual models and grouped searches with scikit-learn operators through `NIRS4ALL_HOST_PYTHON`.
 
 The scans of one sample are one unit of a calibration: `repetition` of the data is the default `unit` of `nirs4all_calibrate()` and
 of the `calibration` of `nirs4all_robustness()`.
 
+`nirs4all_results(what = "report")` and the print of several runs say what limits the ranking, as runs that do not predict the same rows.
+
 `nirs4all_retrain()` takes `random_state`, the seed of the new run.
 
 `nirs4all_scoring_targets()` cuts new measured values into the classes of the training, for the score of a model that cuts its target.
+
+The rows of a matrix have the names of the metadata column `sample_id` in `nirs4all_predict()`, as in a training. `sample_ids` comes first.
+A matrix with column names and without row names gives `s0`, `s1`..., no longer `predict:1`, `predict:2`....
+`nirs4all_predict_calibrated()` refuses the calibration rows also when nobody named them, from the `row_identity` of the prediction.
 
 ## The new form of each function
 
