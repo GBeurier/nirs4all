@@ -12,6 +12,10 @@
 - Python: a recipe reads the short names of Methods, such as `n4m.RidgePLS`, as the classes of `n4m.roles`.
 - **`auto_transfer_preproc` compares its candidates on each view of a `feature_augmentation` before it.** They were compared
   on all the views side by side, so SNV and MSC mixed the views and another candidate could win.
+- **`auto_transfer_preproc` compares its candidates on the sources that reach the models.** A sensor that a later merge
+  leaves out had a part in the choice of the steps for the others.
+- **A short name of Methods, as `n4m.SNV`, is an operator only where the recipe names one.** The same text in `model_params`,
+  `train_params` or `group_by` became `n4m:preprocessing.scatter.snv`, and so did the name of a class of a host.
 - `auto_transfer_preproc` reads a dataset with several sources again, as in nirs4all 1.10: it makes one choice for all of
   them, and the chosen steps learn from each source alone. It asked for a `source_id` that a recipe does not have.
 - **A model that ends with a `RuntimeError`, as those of PyTorch, no longer stops the other models of a run.** Its error is in

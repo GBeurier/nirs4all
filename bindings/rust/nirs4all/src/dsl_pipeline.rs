@@ -6,7 +6,7 @@ use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     compile_recipe_graph, compile_training_request_with_places, inner_folds_warning, joins_models,
     CellText, ColumnCount, ColumnFacts, DagMlError, DslDatasetRule, DslHostNeeds,
-    DslOperatorBinding, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
+    DslOperatorBinding, DslRecipeGraph, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
     DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask, SampleAugmentation, SampleId,
     SampleRelation, SplitFoldIndices, TargetReading, TrainingDataFacts, TrainingRecipeRefusal,
     TrainingTargetFacts, TrainingTask, UnplacedRows, VariationScope, DSL_SURVIVORS_METADATA_KEY,
@@ -911,34 +911,9 @@ fn columns_of_widths(
     if sources.is_empty() {
         return Err(format!("`columns` has no source `{source_id}`").into());
     }
-    let controllers = Catalog::controllers(&mut manifest.clone(), TrainingTask::Regression)?;
-    let reading = TargetReading {
-        task: TrainingTask::Classification,
-        two_classes: true,
-    };
-    let task_of = |model: &str| super::dsl_task::model_task(&manifest, model);
-    let chosen = recipe
-        .task(&controllers, &task_of, reading)
-        .map_err(refused)?;
-    let catalog = Catalog::live(manifest, &needs, chosen)?;
-    let target = ["y".to_string()];
-    let mut operators = Operators::new(&catalog, &target, None);
-    operators.several_sources = sources.len() > 1;
     let names = sources.iter().map(|(name, _)| name.clone());
-    let read = compile_recipe_graph(
-        &recipe,
-        &catalog.controllers,
-        &names.collect::<Vec<_>>(),
-        chosen.task,
-        &mut |operator| {
-            // A step can name its target, and nobody gave the names.
-            if let Some(Value::Object(inputs)) = operator.params.get_mut(FIT_INPUTS) {
-                inputs.retain(|input, _| !["y", "labels"].contains(&input.as_str()));
-            }
-            operators.admit(operator)
-        },
-    )
-    .map_err(refused)?;
+    let names = names.collect::<Vec<_>>();
+    let (read, rules, manifest) = graph_for_sources(&recipe, manifest, &needs, &names)?;
     let presence = sources.len() > 1 && needs.fills_missing_sources;
     let sources = sources.into_iter().map(|(name, columns)| match presence {
         // A source that lacks samples has one more column.
@@ -951,8 +926,48 @@ fn columns_of_widths(
     };
     let _runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    let columns = RecipeColumns::of(&read.graph, &operators.columns, &catalog.manifest, &facts)?;
+    let columns = RecipeColumns::of(&read.graph, &rules, &manifest, &facts)?;
     Ok(columns.answer(&places, &read.steps, &json!(read.choices))?)
+}
+
+/// The graph of a recipe without charts for sources that have only their names, with the rules
+/// of the columns of its operators and the methods of its task.
+fn graph_for_sources(
+    recipe: &DslTrainingRecipe,
+    manifest: N4mManifest,
+    needs: &DslHostNeeds,
+    sources: &[String],
+) -> Result<(DslRecipeGraph, ColumnRules, N4mManifest), RunError> {
+    let refused = |e: DagMlError| RunError::from(e);
+    let controllers = Catalog::controllers(&mut manifest.clone(), TrainingTask::Regression)?;
+    let reading = TargetReading {
+        task: TrainingTask::Classification,
+        two_classes: true,
+    };
+    let task_of = |model: &str| super::dsl_task::model_task(&manifest, model);
+    let chosen = recipe
+        .task(&controllers, &task_of, reading)
+        .map_err(refused)?;
+    let catalog = Catalog::live(manifest, needs, chosen)?;
+    let target = ["y".to_string()];
+    let mut operators = Operators::new(&catalog, &target, None);
+    operators.several_sources = sources.len() > 1;
+    let read = compile_recipe_graph(
+        recipe,
+        &catalog.controllers,
+        sources,
+        chosen.task,
+        &mut |operator| {
+            // A step can name its target, and nobody gave the names.
+            if let Some(Value::Object(inputs)) = operator.params.get_mut(FIT_INPUTS) {
+                inputs.retain(|input, _| !["y", "labels"].contains(&input.as_str()));
+            }
+            operators.admit(operator)
+        },
+    )
+    .map_err(refused)?;
+    let columns = operators.columns;
+    Ok((read, columns, catalog.manifest))
 }
 
 /// Name the language and write the step of each operator of a recipe, and give those of the
@@ -1123,8 +1138,17 @@ fn fit_dsl_fields(
             }
             DslDatasetRule::Transfer => {
                 let step = needs.transfer.as_ref();
+                let read = |sources: &[String]| {
+                    let recipe = input.pipeline.clone().without_charts();
+                    let mut recipe = recipe.with_transfer_steps(&[]).ok()?;
+                    crate::generation::seed_draws(&mut recipe).ok()?;
+                    let graph = graph_for_sources(&recipe, manifest.clone(), &needs, sources);
+                    let (graph, ..) = graph.ok()?;
+                    let read = graph.sources_read(sources);
+                    Some(read.into_iter().map(str::to_owned).collect())
+                };
                 let choice =
-                    step.map(|step| dsl_transfer::choose(step, &given, source_id, library));
+                    step.map(|step| dsl_transfer::choose(step, &given, source_id, library, &read));
                 transfer = choice.transpose()?;
                 if let Some(choice) = &transfer {
                     let chosen = input.pipeline.with_transfer_steps(&choice.steps);
