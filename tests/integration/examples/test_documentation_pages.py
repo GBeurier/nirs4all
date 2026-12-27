@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shutil
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -48,6 +49,14 @@ PAGES = [
     "reference/api/session.md",
     "developer/sdk_testing.md",
 ]
+# These pages use the files of the guide, and the model of its first page.
+GUIDE_PAGES = [
+    page.relative_to(DOCS).as_posix()
+    for folder, text in (("guide", "```python"), ("reference/nodes", '"dataset.json"'))
+    for page in sorted((DOCS / folder).glob("*.md"))
+    if text in page.read_text(encoding="utf-8")
+]
+GUIDE_FILES = DOCS / "_downloads" / "guide"
 COMMON_IMPORTS = """
 import nirs4all
 from n4m import roles
@@ -159,17 +168,9 @@ def reader_folder(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[
     return folder, variables
 
 
-@pytest.mark.parametrize("page", PAGES)
-def test_page_blocks_run(page: str, reader_folder: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def run_blocks(page: str, namespace: dict[str, Any], data: dict[str, Any]) -> None:
+    """Run the blocks of a page, and the pipelines that they only show on ``data``."""
     from sklearn.linear_model import LogisticRegression, Ridge
-    from sklearn.model_selection import KFold
-
-    folder, variables = reader_folder
-    monkeypatch.chdir(folder)
-    monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "workspace"))
-    namespace: dict[str, Any] = dict(variables)
-    exec(COMMON_IMPORTS, namespace)
-    namespace["pipeline"] = [KFold(3), {"model": namespace["PLSRegression"](3)}]
 
     failures = []
     ran = 0
@@ -185,11 +186,46 @@ def test_page_blocks_run(page: str, reader_folder: tuple[Path, dict[str, Any]], 
             tree = ast.parse(code)
             exec(compile(tree, f"{page}:{block.line}", "exec"), namespace)
             on_classes = block.marker == "classes"
-            data = variables["classes" if on_classes else "dataset"]
-            for steps in shown_pipelines(tree, namespace, LogisticRegression() if on_classes else Ridge()):
-                nirs4all.run(steps, data, verbose=0, save_charts=False)
+            shown = [] if "nirs4all.run(" in code else shown_pipelines(tree, namespace, LogisticRegression() if on_classes else Ridge())
+            for steps in shown:
+                nirs4all.run(steps, data["classes" if on_classes else "dataset"], verbose=0, save_charts=False)
             ran += 1
         except Exception as error:  # every block of the page is reported
             failures.append(f"{page}:{block.line}: {type(error).__name__}: {str(error)[-400:]}")
     assert not failures, "\n\n".join(failures)
     assert ran
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_page_blocks_run(page: str, reader_folder: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sklearn.model_selection import KFold
+
+    folder, variables = reader_folder
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "workspace"))
+    namespace: dict[str, Any] = dict(variables)
+    exec(COMMON_IMPORTS, namespace)
+    namespace["pipeline"] = [KFold(3), {"model": namespace["PLSRegression"](3)}]
+
+    run_blocks(page, namespace, variables)
+
+
+@pytest.fixture
+def guide_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Copy the files of the guide, and train the model of its first page."""
+    folder = shutil.copytree(GUIDE_FILES, tmp_path / "guide")
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "workspace"))
+    nirs4all.run("ridge.recipe.json", "dataset.json", random_state=17, verbose=0).export("model.n4a")
+    return folder
+
+
+@pytest.mark.parametrize("page", GUIDE_PAGES)
+def test_guide_blocks_run(page: str, guide_folder: Path) -> None:
+    run_blocks(page, {}, {"dataset": "dataset.json"})
+
+
+@pytest.mark.parametrize("recipe", sorted(path.name for path in GUIDE_FILES.glob("*.recipe.json")))
+def test_guide_recipes_run(recipe: str, guide_folder: Path) -> None:
+    data = "sources.json" if recipe.startswith("residual") else "dataset.json"
+    assert nirs4all.run(recipe, data, verbose=0).cv_best_score < 1
