@@ -250,6 +250,7 @@ another order.
 | `query_top_aggregated_predictions(metric="rmse")` ranked by the mean of the errors of the folds | `result.top()` ranks by the error of all the validation rows together, which can give another order. For the mean of the folds: `sorted(result.report(), key=lambda row: row["cv_fold_mean"])` |
 | A `UserWarning` for a ranking of errors over several datasets | `result.top(1)[0].get("rank_notice")` is the text, or `None`. `result.top(1, group_by=["dataset"])` ranks inside each dataset |
 | `best` over runs of one dataset name with other targets, as other classes or other values of the same samples | A `ValueError` with the reason, because their scores do not compare. `result.top()` lists them with a `rank_notice`, and `result.runs[0].best` is the best model of one run |
+| `best` over pipelines that do not predict the same rows, as when one target value is missing in one of the runs, compared their scores as they are | The rows that all of them predict give the order, and `rank_notice` has their number. `rank_score_common` is the score on these rows. A pipeline that shares fewer than half of the rows, as one split of 20 % beside `KFold(5)`, is not ranked: `rank_warning` names it, and `result.runs[0].best` is the best model of one run |
 | `row["preprocessings"] == "SNV"` for `roles.SNV()` | `"snv"`, the name of the method of n4m |
 | `filter_predictions(partition="val")` had the outer folds of a stack | The rows of the inner folds are there too, as `fold0.inner.fold1`. For the outer ones: `[row for row in rows if ".inner." not in row["fold_id"]]` |
 | `best_params` on the rows of the final model only | The row of each fold has the parameters of its own search too. `result.final["best_params"]` has those of the final model |
@@ -824,6 +825,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | A PyTorch classifier without `loss` | balanced accuracy 0.52 | 0.86 | It learned the class number as a quantity |
 | Folds that repeat the validation rows, such as `RepeatedStratifiedKFold`, for classes | balanced accuracy 0.396 | 0.380 | The average of the folds was a vote. It is now the class of the mean probability |
 | A `Pipeline` with your own model, whose `fit` or `predict` has an argument `groups`, `metadata` or `sample_ids` | nothing given | those of the rows | The model reads them, as it does without a `Pipeline` |
+| Your own operator with an argument `groups`, `metadata` or `sample_ids` in its `transform`, or inside a `ColumnTransformer`, a search or a stack of scikit-learn | nothing given | those of the rows, or a refusal where scikit-learn cannot give them | Where it is refused, write the operator as a step, and tune with `finetune_params` in place of `GridSearchCV` |
 | `{"model": Ridge(), "params": {"alpha": 500}}` | 0.283 | 3.186 | `params` had no effect beside an object. It now sets the parameters |
 | `retrain(..., mode="full")` of a search over two values of `alpha` | the winner of the first run | the winner on the new rows | The recipe runs again, with its search. For the first winner, give its parameters in a recipe |
 | A class in the test rows that no training row has, with `MultimodalClassifier` | refused | an error in the test score | A warning names the class |
@@ -904,8 +906,10 @@ recipe with 1.11. The files of `engine="native"` are read too. One that was trai
 of a record: `predict("model.n4a", {"record": "record.json", "partition": "test"})`. `load_session` opens all these files to
 predict. The objects of scikit-learn or Torch in a file need the versions of these packages that wrote it: another version of scikit-learn
 gives a warning, and can fail. A file of a version before 1.10 is refused, and its message names the version that wrote it: predict with this one, or train again.
-Four kinds of 1.10 are refused, with a message: means of classifiers, `OKLMPLS` and its featurizers, AOM models other than
-`AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again. A model trained by
+Six kinds of 1.10 are refused, with a message: means of classifiers, `OKLMPLS` and its featurizers, AOM models other than
+`AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, a stack whose `test_aggregation` is `BEST_FOLD` or `WEIGHTED_MEAN`,
+a `MultimodalRegressor` with `backend="methods"`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again.
+A model on the named sources of a `MultimodalDataset` finds them by name, in any order. A model trained by
 one of the errors above keeps that error: train it again.
 
 ### Recipes in JSON or YAML
