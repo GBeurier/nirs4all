@@ -47,6 +47,7 @@ mod training_dataset;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
+use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
 pub use pipeline_explain::explain_pipeline;
 pub use pipeline_result::*;
 pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
@@ -54,7 +55,7 @@ pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROW
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
 pub use training_dataset::trained_on;
-pub(crate) use training_dataset::{content_of, content_of_package, content_of_plan};
+pub(crate) use training_dataset::{content_of, content_of_plan, unnamed_of_plan};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -472,6 +473,8 @@ pub(crate) fn fit_unscored_pipeline(
     };
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
+    let unnamed = unnamed_rows(record);
+    metadata.insert(NUMBERED.into(), serde_json::json!(unnamed));
     let package = fit_without_folds(
         request,
         &provider,

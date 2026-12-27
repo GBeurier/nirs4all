@@ -1206,11 +1206,36 @@ fn too_little_memory_is_no_refusal() {
         "RangeError: Array buffer allocation failed",
         "RuntimeError: std::bad_alloc",
         "ValueError: [Errno 12] Cannot allocate memory",
+        "ValueError: Unable to allocate 3 GiB",
+        "_ArrayMemoryError: Unable to allocate 512. MiB for an array with shape (8192, 8192) and data type float64",
+        "OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB (GPU 0; 7.79 GiB total capacity)",
+        "RuntimeError: DefaultCPUAllocator: not enough memory: you tried to allocate 8000000000 bytes.",
+        "RuntimeError: CUDA error: CUBLAS_STATUS_ALLOC_FAILED when calling cublasCreate",
+        "RuntimeError: MPS backend out of memory (MPS allocated: 9.00 GB)",
+        "ResourceExhaustedError: {{function_node __wrapped__MatMul}} OOM when allocating tensor with shape[9,9]",
+        "XlaRuntimeError: INTERNAL: Failed to allocate 2147483648 bytes for new constant",
+        "XGBoostError: bad allocation",
+        "cannot allocate buffer",
+        "vector memory exhausted (limit reached?)",
+        "vector memory limit of 16.0 Gb reached, see mem.maxVSize()",
+        "'Calloc' could not allocate memory (1000 of 8 bytes)",
+        "WebAssembly.Memory(): could not allocate memory",
+        "Aborted(Cannot enlarge memory arrays to size 2147483648 bytes (OOM))",
     ] {
         assert!(!refuses(message, false), "{message}");
         assert!(refuses(message, true), "{message}");
     }
-    assert!(refuses("ValueError: too few rows", false));
+    // A word alone says nothing of the memory: these are about the rows.
+    for message in [
+        "ValueError: too few rows",
+        "ValueError: cannot allocate samples to three folds",
+        "ValueError: unable to allocate 3 samples to 5 bins",
+        "RuntimeError: failed to allocate groups to folds",
+        "ValueError: bad allocation of observations",
+        "ValueError: allocation failed for class 2",
+    ] {
+        assert!(refuses(message, false), "{message}");
+    }
 }
 
 #[test]
@@ -1674,7 +1699,12 @@ fn a_source_that_nothing_reads_can_be_absent() {
         return;
     }
     let host = toy("toy");
-    let complete = two_sources(0..3, 3..7);
+    let mut complete = two_sources(0..3, 3..7);
+    let partition = |row| if row < 9 { "train" } else { "test" };
+    complete["dataset"]["partitions"]["values"] = (0..12).map(partition).collect();
+    for row in 9..12 {
+        complete["fold_ids"][row] = Value::Null;
+    }
     let some = sources::lacking(complete.clone(), &[1, 4]);
     let run = |steps: Value, data: &Value| {
         let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
@@ -1692,27 +1722,47 @@ fn a_source_that_nothing_reads_can_be_absent() {
         answer.map(|answer| answer["outputs"][0]["predictions"][0]["values"].clone())
     };
     let snv = json!({"class": SNV});
-    for steps in [
-        json!([{"merge": {"sources": ["swir"]}}, ridge()]),
-        json!([snv, {"merge": {"sources": ["swir"]}}, ridge()]),
-        json!([{"model": reads(json!(["swir"]))}]),
+    let read = json!({"model": reads(json!(["swir"]))});
+    let swir = json!({"merge": {"sources": ["swir"]}});
+    let views = json!({"feature_augmentation": [snv]});
+    let ask = json!({"auto_transfer_preproc": {
+        "preprocessing_spec": [snv, SCALE], "n_components": 2, "depth": 1, "top_k": 1}});
+    let choice = |record: &Value| {
+        record["package"]["template"]["campaign"]["metadata"]["transfer_choice"].clone()
+    };
+    let mut alone = complete.clone();
+    alone["dataset"]["sources"].as_array_mut().unwrap().pop();
+    for (steps, on_one) in [
+        (json!([swir, ridge()]), json!([ridge()])),
+        (json!([snv, swir, ridge()]), json!([snv, ridge()])),
+        (json!([read]), json!([read])),
+        (json!([views, read]), json!([views, read])),
+        (json!([ask, swir, ridge()]), json!([ask, ridge()])),
+        (json!([ask, read]), json!([ask, read])),
+        (json!([views, ask, read]), json!([views, ask, read])),
     ] {
         let model = run(steps.clone(), &some).unwrap_or_else(|e| panic!("{steps}: {e}"));
-        let mut alone = complete.clone();
-        alone["dataset"]["sources"].as_array_mut().unwrap().pop();
+        let expected = run(on_one, &alone).unwrap();
+        assert_eq!(choice(&model), choice(&expected), "{steps}");
+        assert_eq!(oof(&model), oof(&expected), "{steps}");
         let all = predicted(&model, &complete).unwrap();
         assert_eq!(predicted(&model, &alone).unwrap(), all, "{steps}");
         assert_eq!(predicted(&model, &some).unwrap(), all, "{steps}");
     }
     let spxy = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
-    let read = json!({"model": reads(json!(["swir"]))});
+    let low = json!({"exclude": {"class": "toy:lib.Low"}});
     for steps in [
         json!([ridge()]),
+        json!([ask, ridge()]),
         json!([{"model": reads(json!([]))}]),
         json!([{"model": reads(json!(["nir"]))}]),
         json!([{"_or_": [read, {"model": reads(json!(["nir"]))}]}]),
-        // The folds come from the spectra of both.
+        // A step that joins the sources leaves none of them alone.
+        json!([{"merge": {"sources": "concat"}}, {"class": SCALE}, read]),
+        // The folds or the training rows come from the spectra of both.
         json!([spxy, read]),
+        json!([spxy, ask, swir, ridge()]),
+        json!([low, swir, ridge()]),
     ] {
         let error = run(steps.clone(), &some).unwrap_err().to_string();
         assert!(

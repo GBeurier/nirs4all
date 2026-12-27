@@ -173,10 +173,17 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
         ));
     }
     let width = |row: &Value| row.as_array().map_or(1, Vec::len);
-    if points.len() > 1 && rows.iter().any(|row| width(row) != points.len()) {
-        let targets = points.len();
+    // One list of points cuts every target, so the predictions say how many there are.
+    let first = predicted.unwrap_or(rows).first();
+    let targets = match points.len() {
+        1 => first.map_or(1, width),
+        targets => targets,
+    };
+    if let Some(row) = rows.iter().position(|row| width(row) != targets) {
         return Err(format!(
-            "the model has {targets} targets: give a value for each of them in every row"
+            "every row needs one measured value for each target of the model, {targets}, and the row {} has {}",
+            row + 1,
+            width(&rows[row])
         ));
     }
     let flags = request
@@ -265,10 +272,31 @@ mod tests {
         let answer = ask(json!([[5, 5], [11, 0]])).unwrap();
         assert_eq!(answer["scoring"]["values"], json!([[0, 1], [1, 0]]));
         assert_eq!(answer["scoring"]["task_type"], "binary_classification");
-        assert!(ask(json!([5, 11])).unwrap_err().contains("2 targets"));
+        let error = ask(json!([5, 11])).unwrap_err();
+        assert!(error.contains("model, 2, and the row 1 has 1"), "{error}");
         assert!(ask(json!([[5, 5]]))
             .unwrap_err()
             .contains("2 predicted rows"));
+        // One list of points serves every target, and the predictions say how many there are.
+        let one = |predicted: Value, values: Value| {
+            let prediction = json!({"cut_points": [[0.0]], "outputs": [{"predictions": [{"values": predicted}]}]});
+            scoring_targets(&json!({"prediction": prediction, "values": values}))
+        };
+        for predicted in [json!([[1.0], [0.0]]), json!([1.0, 0.0])] {
+            for values in [json!([[-1], [2, 1]]), json!([[-1, 10], [2, 1]])] {
+                assert!(one(predicted.clone(), values)
+                    .unwrap_err()
+                    .contains("model, 1,"));
+            }
+            for values in [json!([[-1], [2]]), json!([-1, 2])] {
+                assert!(one(predicted.clone(), values).is_ok());
+            }
+        }
+        let two = json!([[1.0, 0.0], [0.0, 1.0]]);
+        assert!(one(two.clone(), json!([[-1, 10], [2, 1]])).is_ok());
+        assert!(one(two, json!([-1, 2])).is_err());
+        let alone = json!({"prediction": {"cut_points": [[0.0]]}, "values": [[-1], [2, 1]]});
+        assert!(scoring_targets(&alone).is_err());
         let plain = json!({"prediction": {}, "values": [1]});
         assert_eq!(scoring_targets(&plain).unwrap(), json!({"scoring": null}));
     }

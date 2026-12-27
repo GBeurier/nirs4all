@@ -245,7 +245,7 @@ pub struct HostOperator {
     /// `validation_split` and `patience`, and the default of the parameter `validation_split`
     /// is the part of a fit without them. `reads_sources`: the operator takes each source
     /// apart, in the form that it has. `stateless`: a fit learns nothing from the rows.
-    /// `labelled_rows`: the predictions read the groups or the metadata of their rows.
+    /// `labelled_rows`: the transforms or the predictions read the groups or the metadata of their rows.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required`, `optional` or `none`, for `x`, `y`, `sample_weight`, `groups` and
@@ -317,30 +317,61 @@ pub struct HostError {
     pub pruned: bool,
 }
 
-/// What the libraries and the systems write when the machine has too little memory, in lower case.
-const TOO_LITTLE_MEMORY: [&str; 14] = [
+/// The class names and the texts, in lower case, of an error about too little memory. The word
+/// "allocate" alone is not one: a splitter allocates samples to folds.
+const TOO_LITTLE_MEMORY: [&str; 16] = [
     "memoryerror",
+    "outofmemory",
+    "resourceexhausted",
+    "resource_exhausted",
+    "bad_alloc",
+    "alloc_failed",
     "out of memory",
     "not enough memory",
     "insufficient memory",
+    "memory exhausted",
+    "enlarge memory",
     "allocate memory",
-    "cannot allocate",
-    "unable to allocate",
-    "failed to allocate",
-    "allocation failed",
     "oom when allocating",
-    "bad_alloc",
-    "bad allocation",
-    "alloc_failed",
-    "resource_exhausted",
+    "array buffer allocation failed",
+    // R names its own objects.
+    "cannot allocate buffer",
+    "vector memory limit",
 ];
+
+/// Whether an amount of memory follows the word, as in `Unable to allocate 3.00 GiB` or
+/// `cannot allocate vector of size 7.5 Gb`.
+fn allocates_bytes(text: &str) -> bool {
+    let Some((_, asked)) = text.split_once("allocat") else {
+        return false;
+    };
+    let words = asked.split(|c: char| !c.is_alphanumeric() && c != '.');
+    let words = words.filter(|word| !word.is_empty());
+    let mut after_number = false;
+    for word in words {
+        let unit = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+        let number = unit.len() < word.len();
+        let bytes = [
+            "b", "bytes", "kb", "kib", "mb", "mib", "gb", "gib", "tb", "tib",
+        ];
+        if (number || after_number) && bytes.contains(&unit) {
+            return true;
+        }
+        after_number = number && unit.is_empty();
+    }
+    false
+}
 
 impl HostError {
     /// Whether a comparison goes on without the operator. Too little memory says nothing of these
     /// rows or parameters, whatever the type of its error is.
     pub(crate) fn is_refusal(&self) -> bool {
         let text = self.message.to_lowercase();
-        self.pruned || self.refused && !TOO_LITTLE_MEMORY.iter().any(|words| text.contains(words))
+        let memory = TOO_LITTLE_MEMORY.iter().any(|words| text.contains(words))
+            || allocates_bytes(&text)
+            // The whole text of `std::bad_alloc` on Windows.
+            || text.trim_end().ends_with("bad allocation");
+        self.pruned || self.refused && !memory
     }
 }
 
@@ -590,9 +621,6 @@ pub(crate) fn not_given() -> Value {
     json!({"not_given": true})
 }
 
-/// The parameter with the sources that the operator of a step reads, when it names them.
-pub(crate) const OPERATOR_SOURCES: &str = "operator_sources";
-
 /// The parameters of a step that its operator reads.
 pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
     use crate::methods::{
@@ -605,7 +633,7 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
         METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
         "native_target_index",
         crate::methods::NEAREST_CLASS,
-        OPERATOR_SOURCES,
+        dag_ml_core::OPERATOR_SOURCES_PARAM,
         dag_ml_core::COMBINED_FILTERS_PARAM,
         dag_ml_core::SPLIT_STEPS_PARAM,
         dag_ml_core::GROUP_VALUES_PARAM,

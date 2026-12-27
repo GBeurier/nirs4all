@@ -4,15 +4,36 @@
 
 - **A run needs the rows of the sources that its recipe reads, and no others.** A row that another source lacks stopped the
   fit. An operator of a host that takes its sources apart can name them in `reads_sources`: its model then predicts
-  from these sources alone.
+  from these sources alone. `auto_transfer_preproc` compares these sources and no others, and a source of series that
+  nothing reads needs no summary.
 - **`scoring_targets` cuts new measured values into the classes of the training**, for the score of a model that cuts its
   target: `nirs4all_scoring_targets` in R, `scoringTargets` in JavaScript and Octave. A missing or a masked value has no class.
-- Rows of `score_data` with the declared names `s0`, `s1` of training samples stop the run, as other names do.
+  Every row needs one value for each predicted target.
+- A search goes on with its trials when the recipe writes the default of a parameter of the searched model.
+- **Declared sample names `s0`, `s1` are compared as any other name.** Core took them for the numbers of rows without a
+  name: a calibration on the training samples kept its intervals `active`, a retrain on corrected targets replaced the
+  listed folds, and `score_data` accepted training samples. A model and a calibration now keep the names that nobody gave
+  (`numbered_rows`). A model of release 1.10 does not: a name in both is the same sample, otherwise the overlap is
+  `not checked`.
 - **Python: the steps of a scikit-learn `Pipeline` receive the names of the samples, the groups and the metadata of their
   rows**, as a model alone does: a model with these arguments was fitted and asked without them inside a `Pipeline`. A
   `GridSearchCV` with `cv=GroupKFold(3)` works as a step too.
+- **Python: a transform reads the groups and the metadata of the rows that it transforms**, alone, in a `Pipeline`, a
+  `ColumnTransformer` or a `FeatureUnion`: it had them during the fit only. A search or a stack of scikit-learn gives them to each
+  fit inside it. When scikit-learn cannot bring them to an operator that names them, as to the predictions inside a
+  `GridSearchCV`, the run is refused with what to write instead: this operator learned or predicted without them.
 - **Too little memory stops a run in every language, whatever the type of the error is.** With a `ValueError("out of memory")`
   or the message of PyTorch for the CPU, the run went on without this model and another one could win.
+  Only the class of an error or a clear text counts: "cannot allocate samples to three folds" is an error about the rows,
+  and the run goes on. R gives its messages in English to Core, because the text in another language was not recognised.
+- **Runs that do not predict the same rows are ranked on their common rows, whatever the reason.** With a target value missing
+  for one run alone, `best` compared 23 rows with 24, and another model could win than in `compare`. `best`, `top`, `score_summary`, `report`,
+  `workspace-best` and `compare` now have one rule for the rows and for the target, on each partition. A run that shares fewer than half of the rows
+  is not ranked, and `rank_warning` names it. Results without their arrays are refused when their numbers of rows differ.
+- **`best` compares the target on the partition that ranks.** Another value, or a missing one, in the test rows blocked it.
+  The same target read as float32 and as float64 is one target, and a missing value is no other value.
+- A record of results with a key twice, or with arrays of other lengths, is refused when it is read. The last value of the key
+  chose the winner, and a mask of another length ended in a panic.
 - `FittedModel.predict(dataset=record, partition="test")` predicts the rows of one partition.
 - **A chart by specimen joins the scans with the method that the dataset declares**, and `by_repetition=True` finds the
   declared column. It used the mean, so a run with the median showed another RMSE.

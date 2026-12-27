@@ -29,7 +29,7 @@ use super::dsl_rows::{
     rows_of, unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
-use super::dsl_sources::{paired_sources, read_sources, Features, LACKED, REFERENCE};
+use super::dsl_sources::{paired_sources, Features, LACKED, REFERENCE};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -50,7 +50,7 @@ const ALLOW_TRAINING_ROWS: &str = "allow_training_rows_in_artifact";
 /// Parameters of a step that Core writes.
 const RESERVED: [&str; 6] = [
     host::HOST_SEED_PARAM,
-    host::OPERATOR_SOURCES,
+    dag_ml_core::OPERATOR_SOURCES_PARAM,
     "unsafe_flags",
     "native_target_index",
     crate::methods::NEAREST_CLASS,
@@ -420,6 +420,8 @@ impl<'a> Operators<'a> {
         let tuned = operator.searched.iter().any(tuned);
         if searched {
             let method = self.catalog.method(method_id)?;
+            // A search continues its trials whether the recipe writes a default or leaves it out.
+            params.retain(|name, value| !method.is_default(name, value));
             write_searched(operator.searched, method, params)?;
         }
         // Every operator but some networks receives a table without the option.
@@ -464,7 +466,8 @@ impl<'a> Operators<'a> {
             self.inner_folds.extend(step.inner_folds);
             // A trial can read other sources than the written operator.
             if self.several_sources && !tuned && !step.sources.is_empty() {
-                params.insert(host::OPERATOR_SOURCES.into(), json!(step.sources));
+                let sources = json!(step.sources);
+                params.insert(dag_ml_core::OPERATOR_SOURCES_PARAM.into(), sources);
             }
         }
 
@@ -765,7 +768,8 @@ pub(super) fn run_dsl_pipeline(
     crate::written_recipe::place(written, &mut fields)?;
     let first = &record["retrain_of"];
     if let Some(folds) = first.pointer("/training_outcome/effective_plan/fold_set") {
-        let first = first_rows(folds.clone(), super::content_of(first), dataset);
+        let known = &first["training_outcome"]["effective_plan"]["campaign"]["metadata"];
+        let first = first_rows(folds, known, dataset);
         fields.insert(FIRST_ROWS.into(), first);
     }
     run_dsl_fields(dataset, fields.into(), source_id, library, run_id)
@@ -1075,11 +1079,11 @@ fn fit_dsl_fields(
     } else {
         None
     };
-    if let Some((_, left)) = &series {
+    if let Some((_, left, _)) = &series {
         let left = Deserialize::deserialize(left).map_err(|e: serde_json::Error| e.to_string())?;
         as_written = Some(std::mem::replace(&mut input.pipeline.dsl, left));
     }
-    let dataset = series.as_ref().map_or(dataset, |(record, _)| record);
+    let dataset = series.as_ref().map_or(dataset, |(record, ..)| record);
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     if cfg!(target_arch = "wasm32") && input.search_checkpoint.is_some() {
         return Err(RunError::unsupported(
@@ -1156,7 +1160,7 @@ fn fit_dsl_fields(
                     crate::generation::seed_draws(&mut recipe).ok()?;
                     let graph = graph_for_sources(&recipe, manifest.clone(), &needs, sources);
                     let (graph, ..) = graph.ok()?;
-                    let read = graph.sources_read(sources);
+                    let read = dag_ml_core::sources_read(&graph.graph, sources);
                     Some(read.into_iter().map(str::to_owned).collect())
                 };
                 let choice =
@@ -1292,7 +1296,10 @@ fn fit_dsl_fields(
     }
     let read = if repetitions.is_some() { "" } else { source_id };
     let dataset = repetitions.as_ref().map_or(&*given, |made| &made.record);
-    let features = Features::of(dataset, read, needs.fills_missing_sources)?;
+    let mut features = Features::of(dataset, read, needs.fills_missing_sources)?;
+    if let Some((_, _, without_step)) = &series {
+        features.refused.extend(without_step.iter().cloned());
+    }
     warnings.extend(features.warnings.clone());
     if !features.columns.is_empty() && needs.target_source.is_some() {
         return Err("`target_source` is the position, 0 or 1, of the source that a step fits against, in a dataset with exactly two sources; the steps read the other source".into());
@@ -1314,6 +1321,7 @@ fn fit_dsl_fields(
     let known = known.filter(|_| unchanged && repetitions.is_none() && series.is_none());
     let known = known.and_then(|audit| audit.get("dataset_content_identity"));
     let identity = super::training_dataset::identity(written, known);
+    let unnamed = unnamed_rows(&features.dataset);
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
     warnings.extend(units.as_ref().and_then(super::dsl_aggregation::unnamed));
@@ -1435,11 +1443,11 @@ fn fit_dsl_fields(
         (request, places) = compile(&mut operators, &provider, &facts, &targets)?;
     }
     check_terminal_role(&request, chosen)?;
-    if transfer.is_none() && !operators.splits_spectra {
-        features.check_rows(read_sources(&request.graph))?;
-    } else {
-        features.check_rows(None)?;
-    }
+    let read = match operators.splits_spectra {
+        true => joined.iter().map(String::as_str).collect(),
+        false => dag_ml_core::sources_read(&request.graph, &joined),
+    };
+    features.check_read(&read)?;
     warnings.extend(inner_folds_warning(
         &operators.inner_folds,
         provider.relations(),
@@ -1527,6 +1535,7 @@ fn fit_dsl_fields(
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
     metadata.extend(identity);
+    metadata.insert(NUMBERED.into(), json!(unnamed));
     if undeclared {
         metadata.insert(LEARNED_TASK.into(), json!(task));
     }

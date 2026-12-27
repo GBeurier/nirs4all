@@ -1,6 +1,9 @@
 //! Which dataset trained a model. A run keeps the content identity that IO gives to the
-//! dataset of the user, before the recipe changes any row, so the model file answers too.
-use dag_ml_core::{ExecutionPlan, PortablePredictorPackage};
+//! dataset of the user, before the recipe changes any row, so the model file answers too. It
+//! also keeps the names that nobody gave to its rows: they say nothing outside this dataset.
+use std::collections::BTreeSet;
+
+use dag_ml_core::ExecutionPlan;
 use nirs4all_io_core::public_dataset as io;
 use serde_json::Value;
 
@@ -25,14 +28,16 @@ pub fn trained_on(request: &Value) -> Result<bool, String> {
     Ok(content_of(model) == Some(&given))
 }
 
-/// The same for the package of a model.
-pub(crate) fn content_of_package(package: &PortablePredictorPackage) -> Option<&Value> {
-    content_of_plan(&package.effective_plan)
-}
-
 /// The same for the plan of a training.
 pub(crate) fn content_of_plan(plan: &ExecutionPlan) -> Option<&Value> {
     plan.campaign.metadata.get(IDENTITY)
+}
+
+/// The names of the rows of a training that nobody gave, see [`io::unnamed_rows`]. A model of
+/// release 1.10 does not say which ones they are.
+pub(crate) fn unnamed_of_plan(plan: &ExecutionPlan) -> Option<BTreeSet<String>> {
+    let names = plan.campaign.metadata.get(io::NUMBERED)?;
+    serde_json::from_value(names.clone()).ok()
 }
 
 /// The content identity of the dataset that trained a model, when it has one.

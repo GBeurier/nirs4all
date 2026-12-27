@@ -131,8 +131,8 @@ class Predictions:
         for the single folds, or `refit` for the refitted models. The direction comes
         from the metric. With `group_by`, `n` rows for each value of these fields.
         A ranking of errors over several datasets has a `rank_notice` in each row:
-        `group_by="dataset"` ranks inside each one. Runs that do not predict the same training rows
-        of a dataset are ranked on the rows that all of them predict, and `rank_notice` gives their
+        `group_by="dataset"` ranks inside each one. Runs that do not predict the same rows
+        of a dataset, whatever the reason, are ranked on the rows that all of them predict, and `rank_notice` gives their
         number. `rank_score_common` is the score on these rows, which gave the order, and `rank_score` counts
         every row of the run. A run that shares fewer than half of them is not ranked: `rank_warning` names it.
         `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
@@ -197,7 +197,8 @@ class Predictions:
         `by` names the row fields that make a group. `scores` of each answer has the `count`,
         `mean`, `sd` (the population value), `min` and `max` of each metric over the rows of the group: the
         single folds, or those of another `score_scope`. The first metric ranks. `rank_notice` says when
-        the runs have another target, whose scores do not compare.
+        the runs have another target, whose scores do not compare, or when the order comes from the rows that all of
+        them predict: `rank_score_common` is then the mean on these rows, as in `top`.
         """
         by = [by] if isinstance(by, str) else list(by)
         return self._answers("summary", by=by, metrics=[metrics] if isinstance(metrics, str) else list(metrics), partition=partition, scope=score_scope, filters=filters)
@@ -253,6 +254,8 @@ class RunResult:
         #: The recipes that failed in cross-validation, whose scores are absent: see `PipelineRuns.failed`.
         self.failed_recipes = pipelines.failed if isinstance(pipelines, PipelineRuns) else []
         self._failures = pipelines.warnings if isinstance(pipelines, PipelineRuns) else []
+        if any("results" not in run._record for run in self.pipelines):
+            raise ValueError("a recipe with `candidates` or `bases` has no table of scores: write its steps as a list, or run it with `nirs4all_core.run_pipeline`")
         # `_record` and not `to_dict`: a copy of every array would serve nothing.
         self._runs = {run._record["results"]["manifest"]["run_id"]: run for run in self.pipelines}
         self.predictions = Predictions([run._record["results"] for run in self.pipelines], self.pipelines[0]._cli, self._runs)

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use dag_ml_core::{GraphSpec, NumericMatrix, PortKind, DSL_SOURCES_METADATA_KEY};
+use dag_ml_core::{sources_read, GraphSpec, NumericMatrix, DSL_SOURCES_METADATA_KEY};
 use nirs4all_io_core::bands::{self, take_training_bands, unchecked_bands};
 use nirs4all_io_core::dataset_rows::UNNAMED_SOURCE;
 use nirs4all_io_core::public_dataset as io;
@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 
 use super::dsl_repetitions::one_row_per_sample;
 use super::dsl_series::tables;
-use crate::methods::host::OPERATOR_SOURCES;
 use crate::methods::{NativePipelineRecipe, SourceColumns};
 use crate::methods_contracts::N4mManifestMethod;
 
@@ -35,9 +34,9 @@ pub(crate) struct Features<'a> {
     pub absent: BTreeMap<String, BTreeSet<String>>,
     /// The sources without a row of a training sample. A sample can have several rows.
     pub lacked: Vec<String>,
-    /// Without the column of [`SourceColumns::presence`]: the sources that lack samples, each
-    /// with the refusal of a step that reads it.
-    refused: Vec<(String, String)>,
+    /// The sources that no step can read, each with the reason: without the column of
+    /// [`SourceColumns::presence`], those that lack samples.
+    pub refused: Vec<(String, String)>,
     /// The sources that lack samples, in words.
     pub warnings: Vec<String>,
 }
@@ -139,10 +138,11 @@ impl<'a> Features<'a> {
         })
     }
 
-    /// Refuse a source without a row for some samples when it is one of `read`. None: the run
-    /// reads every source.
-    pub(crate) fn check_rows(&self, read: Option<BTreeSet<&str>>) -> Result<(), String> {
-        let is_read = |name: &str| read.as_ref().is_none_or(|read| read.contains(name));
+    /// Refuse a source that no step can read when the run reads it: it is one of `read`, or it is
+    /// no source of the joined matrix, as the one that a step fits against.
+    pub(crate) fn check_read(&self, read: &BTreeSet<&str>) -> Result<(), String> {
+        let is_joined = |name: &str| self.columns.iter().any(|source| source.name == name);
+        let is_read = |name: &str| read.contains(name) || !is_joined(name);
         let mut refused = self.refused.iter().filter(|(name, _)| is_read(name));
         refused
             .next()
@@ -410,36 +410,16 @@ pub(super) const REFERENCE: &str = "reference";
 /// The key of a source of a model that no step of its graph reads.
 const UNREAD: &str = "unread";
 
-/// The sources that the steps of `graph` read, or none when one of them reads every source.
-pub(crate) fn read_sources(graph: &GraphSpec) -> Option<BTreeSet<&str>> {
-    let mut read = BTreeSet::new();
-    for node in &graph.nodes {
-        let names = node.metadata.get(DSL_SOURCES_METADATA_KEY);
-        let names = names.or_else(|| node.params.get(OPERATOR_SOURCES));
-        let listed = names.and_then(Value::as_array).into_iter().flatten();
-        read.extend(listed.filter_map(Value::as_str));
-        let inputs = node.ports.inputs.iter();
-        let fed = |port: &str| {
-            let mut edges = graph.edges.iter().map(|edge| &edge.target);
-            edges.any(|to| to.node_id == node.id && to.port_name == port)
-        };
-        let mut raw = inputs.filter(|port| port.kind == PortKind::Data && !fed(&port.name));
-        if names.is_none() && raw.next().is_some() {
-            return None;
-        }
-    }
-    Some(read)
-}
-
 /// The configuration of a model, where each source that no step of `graph` reads is marked: a
 /// model of one source predicts new rows without the other ones.
 pub(crate) fn with_unread(mut config: Value, graph: &GraphSpec) -> Value {
-    let Some(read) = read_sources(graph) else {
-        return config;
-    };
+    let name = |schema: &Value| schema["name"].as_str().unwrap_or_default().to_owned();
     let sources = config["sources"].as_array_mut();
-    for schema in sources.into_iter().flatten() {
-        if !read.contains(schema["name"].as_str().unwrap_or_default()) {
+    let sources = sources.map_or(&mut [][..], Vec::as_mut_slice);
+    let names = sources.iter().map(name).collect::<Vec<_>>();
+    let read = sources_read(graph, &names);
+    for schema in sources {
+        if !read.contains(&*name(schema)) {
             schema[UNREAD] = json!(true);
         }
     }

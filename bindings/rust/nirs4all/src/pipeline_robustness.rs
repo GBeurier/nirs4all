@@ -25,7 +25,7 @@ use crate::pipeline_uncertainty::{
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
-use crate::pipeline_workflow::{content_of, retrain_pipeline, FittedPipeline};
+use crate::pipeline_workflow::{content_of, retrain_pipeline, unnamed_of_plan, FittedPipeline};
 
 const KINDS: &str =
     "spectral_noise, spectral_offset, spectral_slope, spectral_scale or spectral_shift";
@@ -489,7 +489,9 @@ pub fn robustness_pipeline(
         let trained = training_samples(pipeline.package());
         let names = rows.0.every_name(&rows.1);
         let same = rows.0.dataset.is_some() && rows.0.dataset.as_ref() == fitted;
-        let known = known_samples(trained, names.iter(), same).into_iter();
+        let unnamed = unnamed_of_plan(&pipeline.package().effective_plan);
+        let numbers = &rows.0.numbered_rows;
+        let known = known_samples(trained, unnamed, names.iter(), numbers, same).into_iter();
         let given = audit.training_ids.iter().cloned();
         known.chain(given).reduce(|mut all, more| {
             all.extend(more);

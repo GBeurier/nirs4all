@@ -404,6 +404,7 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             let mut rows = old.clone();
             let groups = Vec::from_iter((0..count).map(|row| format!("{name}{}", row % 4)));
             rows["dataset"]["groups"] = json!({"dtype": "<U3", "shape": [count], "values": groups});
+            rows["numbered_rows"] = json!(true);
             rows
         };
         let steps =
@@ -561,7 +562,9 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
     });
     assert!(told(&named, &one).contains("other samples than"));
     // Rows without names are the same samples when the dataset is the same.
-    let bare = called(&old, &|row| format!("s{row}"));
+    let written = called(&old, &|row| format!("s{row}"));
+    let mut bare = written.clone();
+    bare["numbered_rows"] = json!(true);
     assert!(!told(&bare, &bare).contains("These folds belong"));
     let mut other = bare.clone();
     other["dataset"]["y"]["values"]
@@ -569,6 +572,10 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
         .unwrap()
         .reverse();
     assert!(told(&bare, &other).contains("have no names"));
+    // The same names that the user wrote are the same samples.
+    other["numbered_rows"].take();
+    assert!(!told(&written, &other).contains("These folds belong"));
+    assert!(told(&bare, &other).contains("other samples than"));
 }
 
 /// A host gives the record of a run or the bytes of a file, and the rows. Core says what the

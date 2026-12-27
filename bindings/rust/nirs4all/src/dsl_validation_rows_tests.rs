@@ -319,7 +319,31 @@ fn the_rows_that_validate_one_candidate_are_new_to_its_model() {
     }
 }
 
-/// The rows of the fixture have numbers for names, as `s03`: another dataset has them too.
+/// The same rows, that nobody named.
+fn unnamed(mut data: Value) -> Value {
+    data["numbered_rows"] = json!(true);
+    data
+}
+
+/// A model of release 1.10 does not say which of its names nobody gave: one that the new rows have
+/// too is the same sample, and other names never prove that the model has not seen the rows.
+#[test]
+fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
+    use crate::pipeline_uncertainty::known_samples;
+    let set = |names: &[&str]| BTreeSet::from_iter(names.iter().map(ToString::to_string));
+    let trained = || set(&["s0", "s1"]);
+    let ask = |unnamed, names: &[&str], numbers: &[&str], same| {
+        known_samples(trained(), unnamed, set(names).iter(), &set(numbers), same)
+    };
+    assert_eq!(ask(None, &["s1", "s2"], &[], false), Some(trained()));
+    assert_eq!(ask(None, &["lot3"], &[], false), None);
+    assert_eq!(ask(None, &["s0", "s1"], &["s0", "s1"], false), None);
+    assert_eq!(ask(None, &["s0"], &["s0"], true), Some(trained()));
+    assert_eq!(ask(Some(set(&[])), &["lot3"], &[], false), Some(trained()));
+}
+
+/// Rows that nobody named have numbers, as `s03`, that another dataset has too. The same text is one
+/// sample everywhere when the user wrote it.
 #[test]
 fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
     use crate::conformal_rows::{calibrate_container, PredictionCalibration};
@@ -332,16 +356,39 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
     let budget = crate::n4a::N4aMemoryBudget::host_allocator;
     let mut other = data();
     other["dataset"]["y"]["values"][0] = json!(0.5);
-    let numbers = run(json!([ridge()]), &data()).unwrap();
+    let numbers = run(json!([ridge()]), &unnamed(data())).unwrap();
+    let written = run(json!([ridge()]), &data()).unwrap();
     let names = run(json!([ridge()]), &named(data())).unwrap();
     let part =
         json!({"partition": {"samples": data()["dataset"]["sample_ids"].as_array().unwrap()[..3]}});
     let same = json!({});
     for (model, rows, more, overlap, trained) in [
-        (&numbers, data(), &same, "12 of 12", json!(12)),
+        (&numbers, unnamed(data()), &same, "12 of 12", json!(12)),
+        (
+            &numbers,
+            unnamed(other.clone()),
+            &same,
+            "not checked",
+            Value::Null,
+        ),
+        (&numbers, unnamed(data()), &part, "3 of 3", json!(3)),
+        (
+            &numbers,
+            unnamed(other.clone()),
+            &part,
+            "not checked",
+            Value::Null,
+        ),
         (&numbers, other.clone(), &same, "not checked", Value::Null),
-        (&numbers, data(), &part, "3 of 3", json!(3)),
-        (&numbers, other.clone(), &part, "not checked", Value::Null),
+        (&written, other.clone(), &same, "12 of 12", json!(12)),
+        (&written, other.clone(), &part, "3 of 3", json!(3)),
+        (
+            &written,
+            unnamed(other.clone()),
+            &same,
+            "not checked",
+            Value::Null,
+        ),
         (
             &numbers,
             named(other.clone()),
@@ -350,7 +397,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
             Value::Null,
         ),
         (&names, named(other.clone()), &same, "12 of 12", json!(12)),
-        (&names, other.clone(), &same, "not checked", Value::Null),
+        (&names, other.clone(), &same, "none", json!(0)),
     ] {
         let asked_rows = rows.clone();
         let mut asked = json!({"model": model, "dataset": rows});
@@ -386,10 +433,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         assert!(apply(&asked_rows)
             .unwrap_err()
             .contains("were used to calibrate"));
-        assert_eq!(
-            apply(&third).is_err(),
-            third["dataset"]["sample_ids"][0] != data()["dataset"]["sample_ids"][0]
-        );
+        assert_eq!(apply(&third).is_err(), third.get("numbered_rows").is_none());
         audit["scenarios"] = json!([{"kind": "spectral_offset", "severity": 0.1}]);
         let refit = {
             let mut refit = audit.clone();

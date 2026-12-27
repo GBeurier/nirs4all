@@ -15,14 +15,17 @@ def _cells(values: Any) -> Any:
     return np.where(missing, None, cells).tolist()
 
 
-def scoring_targets(values: Any, cut_points: list[list[float]], validity_mask: Any = None) -> dict[str, Any]:
+def scoring_targets(values: Any, cut_points: list[list[float]], validity_mask: Any = None, predicted: Any = None) -> dict[str, Any]:
     """Cut measured `values` at the points of a training, `cut_points` of a prediction.
 
     False in `validity_mask` leaves a value out, as a missing or a masked value is. The answer has `values`, the class
-    numbers with NaN for a value left out, `validity_mask` and `task_type`.
+    numbers with NaN for a value left out, `validity_mask` and `task_type`. With `predicted`, the predictions that these
+    values score, both need the same rows and targets.
     """
     measured = np.ma.asarray(values, dtype=float)
     request = {"prediction": {"cut_points": cut_points}, "values": _cells(np.ma.masked_invalid(measured))}
+    if predicted is not None:
+        request["prediction"]["outputs"] = [{"predictions": [{"values": _cells(predicted)}]}]
     if validity_mask is not None:
         request["validity_mask"] = _cells(validity_mask)
     try:

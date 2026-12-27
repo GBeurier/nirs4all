@@ -6,7 +6,6 @@ use super::*;
 use crate::n4a::{write_n4a_owned, N4aMember, N4aMemberBytes, N4aMemberInput, N4aWriteRequest};
 use crate::n4a_native_package::read_native_package;
 use crate::native_pipeline_contract::{validate_parts, validate_run, DSL_PIPELINE_SCHEMA};
-use crate::pipeline_workflow::content_of_plan;
 use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
 use crate::pipeline_workflow::dsl_rows::{first_rows, recipe_for_rows};
 use crate::pipeline_workflow::run_pipeline;
@@ -322,7 +321,8 @@ pub(super) fn retrain(
         _ => json!(written),
     };
     let plan = stored.fit.plan();
-    let first = first_rows(json!(plan.fold_set), content_of_plan(plan), &value);
+    let known = json!(plan.campaign.metadata);
+    let first = first_rows(&json!(plan.fold_set), &known, &value);
     let joined = joined_record(&rows).map_err(untrained)?;
     let read = joined.as_ref().map_or(&*rows, |(rows, _)| rows);
     let (recipe, other_folds) = recipe_for_rows(&recipe, read, Some(&first)).map_err(untrained)?;

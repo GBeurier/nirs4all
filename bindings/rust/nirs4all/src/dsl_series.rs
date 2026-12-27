@@ -2,8 +2,9 @@
 //! each series alone, and IO puts the table in place of the series. A summary learns nothing, so
 //! no fold learns from another one, and new rows go through the same step before a prediction.
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
-use dag_ml_core::take_first_steps;
+use dag_ml_core::{take_first_steps, DagMlError};
 use n4m::roles::{manifest_json, run_procedure, FitInputs, ParamValue};
 use n4m::{Context, Matrix, MatrixRef};
 use nirs4all_io_core::public_dataset::normalize_dataset;
@@ -105,7 +106,7 @@ fn as_summary(name: &str, step: &Value) -> Result<Value, String> {
 pub(crate) fn tables<'a>(dataset: &'a Value, config: &Value) -> Result<Cow<'a, Value>, String> {
     let source_id = config["source_id"].as_str().unwrap_or_default();
     let found = summarized(dataset, &config["pipeline"]["dsl"], source_id)?;
-    Ok(found.map_or(Cow::Borrowed(dataset), |(record, _)| Cow::Owned(record)))
+    Ok(found.map_or(Cow::Borrowed(dataset), |(record, ..)| Cow::Owned(record)))
 }
 
 /// Whether the recipe can read a series: the one named `source_id`, or any for an empty name.
@@ -119,14 +120,19 @@ pub(crate) fn has_series(dataset: &Value, source_id: &str) -> bool {
     read.any(is_series)
 }
 
-/// The dataset with a table in place of each source of series that the recipe `dsl` reads, and
-/// the recipe without the steps that made these tables. None without such a source. An empty
-/// `source_id` reads every source. The Methods runtime is configured.
+/// A dataset with tables, the recipe without the steps that made them, and each source without
+/// such a step, with the refusal of a recipe that reads it.
+type Summarized = (Value, Value, Vec<(String, String)>);
+
+/// The dataset with a table in place of each source of series, and the recipe `dsl` without the
+/// steps that made these tables. None without such a source. An empty `source_id` reads every
+/// source. The Methods runtime is configured. The recipe can leave a source out, whose table then
+/// comes from the default summary: the sources that it reads are known when it is compiled.
 pub(crate) fn summarized(
     dataset: &Value,
     dsl: &Value,
     source_id: &str,
-) -> Result<Option<(Value, Value)>, String> {
+) -> Result<Option<Summarized>, String> {
     if !has_series(dataset, source_id) {
         return Ok(None);
     }
@@ -146,10 +152,35 @@ pub(crate) fn summarized(
     let (names, series): (Vec<_>, Vec<_>) = read.unzip();
     let series = names.iter().zip(series).filter(|(_, series)| *series);
     let series = series.map(|(name, _)| *name).collect::<Vec<_>>();
-    let found = take_first_steps(dsl, &names, &series);
-    let (steps, left) = found.map_err(|error| {
+    let refusal = |error: DagMlError| {
         format!("the series of a source have different lengths, so `{SUMMARY}` reads them first: {error}")
-    })?;
+    };
+    let mut without_step = Vec::new();
+    let (steps, left) = match take_first_steps(dsl, &names, &series) {
+        Err(_) if names.len() > 1 => {
+            let (mut steps, mut left) = (BTreeMap::new(), dsl.clone());
+            for name in series {
+                match take_first_steps(&left, &names, &[name]) {
+                    Ok((step, others)) => {
+                        steps.extend(step);
+                        left = others;
+                    }
+                    Err(error) => {
+                        steps.insert(name.to_owned(), json!(SUMMARY));
+                        without_step.push((name.to_owned(), refusal(error)));
+                    }
+                }
+            }
+            // A summary that stays is written for other sources too.
+            if let Some((_, refusal)) = without_step.first() {
+                if left.to_string().contains(SUMMARY) {
+                    return Err(refusal.clone());
+                }
+            }
+            (steps, left)
+        }
+        found => found.map_err(refusal)?,
+    };
     let sources = record["dataset"]["sources"].as_array_mut();
     for source in sources.into_iter().flatten() {
         let name = source["name"].as_str().unwrap_or_default();
@@ -184,5 +215,5 @@ pub(crate) fn summarized(
         }
         write_table(source, &columns, &table.data);
     }
-    Ok(Some((record, left)))
+    Ok(Some((record, left, without_step)))
 }

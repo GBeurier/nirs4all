@@ -1211,6 +1211,70 @@ fn a_named_study_is_never_replaced_and_a_missing_one_is_told() {
     }
 }
 
+/// A recipe that writes a default runs as the one that leaves it out, so it is the same study.
+#[test]
+fn a_written_default_continues_the_same_study() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    for tuning in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let search = |params: Value, own: Value, trial: Value, resume: bool| {
+            let mut search = json!({"sampler": "tpe", "seed": 3, "n_trials": 4 + 2 * u8::from(resume),
+                "storage": folder.path(), "study_name": "ridge", "resume": resume});
+            let mut model =
+                json!({"model": {"class": RIDGE, "params": params}, "train_params": own});
+            let space = json!({"alpha": {"type": "float", "low": 0.001, "high": 100, "log": true}});
+            let mut options = json!({});
+            if tuning {
+                search["space"] = space;
+                options["tuning"] = search;
+            } else {
+                search["model_params"] = space;
+                search["train_params"] = trial;
+                model["finetune_params"] = search;
+            }
+            let written = crate::written_recipe::read(&json!([model]), &options).unwrap();
+            let mut fields = serde_json::Map::from_iter([("dataset".to_owned(), data())]);
+            crate::written_recipe::place(written, &mut fields).unwrap();
+            run_pipeline(&fields.into(), "spectra", &library(), "search-test")
+        };
+        let (none, same, other) = (
+            || json!({}),
+            || json!({"center_x": true}),
+            || json!({"center_x": false}),
+        );
+        search(none(), none(), none(), false).unwrap();
+        let mut ways = vec![
+            (none(), none(), none()),
+            (same(), none(), none()),
+            (none(), same(), none()),
+        ];
+        let mut changed = vec![(other(), none(), none()), (none(), other(), none())];
+        if !tuning {
+            ways.extend([(none(), none(), same()), (same(), none(), same())]);
+            changed.extend([(none(), none(), other()), (other(), none(), same())]);
+        }
+        let mut found = Vec::new();
+        for (params, own, trial) in ways {
+            let told = format!("{tuning} {params} {own} {trial}");
+            let record = search(params, own, trial, true);
+            found.push(oof(
+                &record.unwrap_or_else(|error| panic!("{told}: {error}"))
+            ));
+        }
+        assert!(found.iter().all(|one| *one == found[0]));
+        for (params, own, trial) in changed {
+            let told = format!("{tuning} {params} {own} {trial}");
+            let error = search(params, own, trial, true).expect_err(&told);
+            assert!(
+                error.to_string().contains("belong to another search"),
+                "{told}: {error}"
+            );
+        }
+    }
+}
+
 /// The names of the recipe are those of the results, and a study is a file of a folder.
 #[test]
 fn a_study_keeps_the_names_of_the_user_and_its_file() {
