@@ -1,17 +1,21 @@
 //! The short names `n4m.<Name>` of a DSL recipe, for every language.
 
 use super::portable_dsl::{method, refuse, selector, terminal_fit_inputs, SPARSE_PLS_DA};
-use dag_ml_core::Result;
+use dag_ml_core::{for_each_named_operator, Result};
 use serde_json::{json, Map, Value};
 
 const AT: &str = "$.pipeline";
 
-/// Write `n4m:<method id>` in place of each short name of a recipe. The names are those of
-/// [`method`], and the others of the recipes of 1.10.
+/// Write `n4m:<method id>` in place of each short name of an operator in a recipe. The names are
+/// those of [`method`], and the others of the recipes of 1.10.
 pub(crate) fn write_method_ids(recipe: &mut Value) -> Result<()> {
+    for_each_named_operator(recipe, &mut write_method_id)
+}
+
+fn write_method_id(named: &mut Value) -> Result<()> {
     // The groups of the bands are a parameter of the short name and an input of the method.
-    if let Some(Value::Object(inputs)) = terminal_fit_inputs(recipe, AT)? {
-        let given = &mut recipe["fit_inputs"];
+    if let Some(Value::Object(inputs)) = terminal_fit_inputs(named, AT)? {
+        let given = &mut named["fit_inputs"];
         if given.is_null() {
             *given = json!({});
         }
@@ -19,16 +23,14 @@ pub(crate) fn write_method_ids(recipe: &mut Value) -> Result<()> {
             given.extend(inputs);
         }
     }
-    match recipe {
-        Value::Array(items) => items.iter_mut().try_for_each(write_method_ids),
+    match named {
         Value::String(name) if is_short(name) => {
             let mut params = Map::new();
             let id = method_id(name, &mut params)?;
-            *recipe = match params.is_empty() {
+            *named = match params.is_empty() {
                 true => json!(id),
                 false => json!({"class": id, "params": params}),
             };
-            Ok(())
         }
         Value::Object(fields) => {
             let name = fields.get("class").and_then(Value::as_str);
@@ -39,20 +41,10 @@ pub(crate) fn write_method_ids(recipe: &mut Value) -> Result<()> {
                     fields.insert("class".into(), json!(id));
                 }
             }
-            let by_source = fields.contains_key("by_source");
-            fields
-                .iter_mut()
-                .filter(|(key, _)| !matches!(key.as_str(), "params" | "metadata" | "name"))
-                .try_for_each(|(key, value)| match value {
-                    // The keys of this object are names of sources, `metadata` too.
-                    Value::Object(chains) if by_source && key == "steps" => {
-                        chains.values_mut().try_for_each(write_method_ids)
-                    }
-                    _ => write_method_ids(value),
-                })
         }
-        _ => Ok(()),
+        _ => {}
     }
+    Ok(())
 }
 
 fn is_short(name: &str) -> bool {
@@ -100,4 +92,37 @@ fn method_id(name: &str, params: &mut Map<String, Value>) -> Result<String> {
         params.entry("scale_x").or_insert(json!(false));
     }
     Ok(format!("n4m:{id}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_name_is_an_operator_and_the_same_text_a_value() {
+        let written = |recipe: Value| {
+            let mut recipe = recipe;
+            write_method_ids(&mut recipe).unwrap();
+            recipe
+        };
+        let text = "n4m.SNV";
+        let snv = "n4m:preprocessing.scatter.snv";
+        let recipe = |step: &str| {
+            json!([
+                step, {"_or_": [step, {"class": step, "params": {"with_std": true}}]},
+                {"split": "n4m:splitters.kfold", "group_by": text},
+                {"model": {"class": "python:mine.Model", "params": {"lab": text}},
+                 "train_params": {"lab": text},
+                 "finetune_params": {"model_params": {"lab": [text, "n4m.Unknown"], "first": [{"class": step}]},
+                                     "force_params": {"lab": text}}}
+            ])
+        };
+        let mut found = written(recipe(text));
+        // An operator with parameters has an object for them.
+        let first = &mut found[3]["finetune_params"]["model_params"]["first"][0];
+        assert_eq!(first["params"].take(), json!({}));
+        first.as_object_mut().unwrap().remove("params");
+        assert_eq!(found, recipe(snv));
+        assert!(write_method_ids(&mut json!(["n4m.Unknown"])).is_err());
+    }
 }

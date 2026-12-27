@@ -19,7 +19,7 @@ use dag_ml_core::{
     StateBytes,
 };
 use serde::{Deserialize, Serialize, Serializer};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 
@@ -756,56 +756,33 @@ pub(crate) fn bind_references(
     session: &HostSession,
     found: &mut BTreeMap<String, N4mManifestMethod>,
 ) -> Result<(), String> {
-    match recipe {
-        Value::Array(items) => items
-            .iter_mut()
-            .try_for_each(|item| bind_references(item, session, found)),
-        Value::Object(fields) => {
-            let is_operator = |fields: &Map<String, Value>| fields.contains_key("class");
-            let by = |fields: &Map<String, Value>| fields.keys().any(|key| key.starts_with("by_"));
-            let groups = by(fields);
-            for (key, value) in fields {
-                match value {
-                    // The keys of this object are names of the user, `metadata` too: those of
-                    // groups or sources, of branches or of tags.
-                    Value::Object(chains)
-                        if groups && key == "steps"
-                            || ["branch", "tag"].contains(&key.as_str())
-                                && !by(chains)
-                                && !is_operator(chains) =>
-                    {
-                        chains
-                            .values_mut()
-                            .try_for_each(|chain| bind_references(chain, session, found))?
-                    }
-                    _ if matches!(key.as_str(), "params" | "metadata" | "name") => {}
-                    _ => bind_references(value, session, found)?,
-                }
-            }
-            Ok(())
-        }
+    dag_ml_core::for_each_named_operator(recipe, &mut |named| {
+        let named = match named {
+            Value::Object(fields) => fields.get_mut("class"),
+            text => Some(text),
+        };
+        let Some(Value::String(text)) = named else {
+            return Ok(());
+        };
         // The short form of the splitters of Methods.
-        Value::String(text) if text.starts_with("splitters.") => {
+        if text.starts_with("splitters.") {
             text.insert_str(0, "n4m:");
-            Ok(())
         }
-        Value::String(text) if !text.starts_with("n4m:") && text.contains(['.', ':']) => {
-            let reference = match language(text) {
-                Some(_) => text.clone(),
-                None => match &session.caller {
-                    Some(caller) => format!("{caller}:{text}"),
-                    None => return Ok(()),
-                },
+        if text.starts_with("n4m:") || !text.contains(['.', ':']) {
+            return Ok(());
+        }
+        let reference = match (language(text), &session.caller) {
+            (Some(_), _) => text.clone(),
+            (None, Some(caller)) => format!("{caller}:{text}"),
+            (None, None) => return Ok(()),
+        };
+        if !found.contains_key(&reference) {
+            let Some(method) = host_method(session, &reference)? else {
+                return Ok(());
             };
-            if !found.contains_key(&reference) {
-                let Some(method) = host_method(session, &reference)? else {
-                    return Ok(());
-                };
-                found.insert(reference.clone(), method);
-            }
-            *text = reference;
-            Ok(())
+            found.insert(reference.clone(), method);
         }
-        _ => Ok(()),
-    }
+        *text = reference;
+        Ok(())
+    })
 }
