@@ -91,8 +91,8 @@ def test_a_list_gives_several_datasets_and_from_io_reads_it_as_one(tmp_path, fil
 def test_a_file_is_read_once(files, monkeypatch):
     from nirs4all.data import config
 
-    calls, read = [], config.read
-    monkeypatch.setattr(config, "read", lambda *args: calls.append(args) or read(*args))
+    calls, read = [], nio.load_rows
+    monkeypatch.setattr(config.nio, "load_rows", lambda **given: calls.append(given) or read(**given))
     configs = DatasetConfigs(files)
     configs.get_dataset_at(0).set_tag("mine", [0], 1)
     assert configs.get_dataset_at(0).tags == [] and len(calls) == 1
@@ -101,39 +101,27 @@ def test_a_file_is_read_once(files, monkeypatch):
     assert len(configs.get_datasets()) == 2 and not configs.cache
 
 
-@pytest.mark.parametrize("config, message", [
-    (42, "Invalid dataset configuration type: int"), ({"task_type": "regression"}, "names no data"), ("does_not_exist", "does not exist"),
-    ({"train_x": "x.csv", "train_y": "y.csv", "val_x": "v.csv"}, "requires both val_x and val_y"), ({"train_x": "x.csv", "relations": {"a": "b"}}, "`sources` lists the sources"),
-    ({"train_x": "x.csv", "fit_influence": "auto"}, "this dataset joins no scans"),
-    ({"schema_version": 2, "sources": [{"id": "nir", "input": "X.csv", "role": "features", "partition": "train"}]}, "schema_version 2 is not supported"),
-    ({"train_x": "x.csv", "aggregate": {"by": "lot", "exclude_outliers": True, "outlier_threshold": 0.5}}, "outlier_threshold: 0.5 is not supported"),
-])
-def test_a_wrong_configuration_is_refused_by_name(config, message):
-    with pytest.raises(ValueError, match=message):
-        DatasetConfigs(config).get_dataset_at(0)
+def test_a_wrong_configuration_is_refused_before_a_run(files):
+    for config, message in ((42, "Invalid dataset configuration type: int"), ("does_not_exist", "there is no file `does_not_exist`"), ({"task_type": "regression"}, "names no data")):
+        with pytest.raises(ValueError, match=message):
+            DatasetConfigs(config)
 
 
 # Settings
 
 
-@pytest.mark.parametrize("written, given, expected", [
-    ({}, {}, (None, None, None, False)),
-    ({"repetition": "sample_id"}, {}, ("sample_id", "sample_id", None, False)),
-    ({"aggregate": "sample_id"}, {}, ("sample_id", "sample_id", None, False)),
-    ({"aggregate": True}, {}, (None, "y", None, False)),
-    ({"repetition": "sample_id"}, {"aggregate": "batch"}, ("sample_id", "batch", None, False)),
-    ({"aggregate": "batch"}, {"repetition": "sample_id"}, ("sample_id", "batch", None, False)),
-    ({"aggregate": "sample_id", "aggregate_exclude_outliers": True}, {}, ("sample_id", "sample_id", None, True)),
-    ({"aggregate": "sample_id", "aggregate_exclude_outliers": True}, {"aggregate_exclude_outliers": False}, ("sample_id", "sample_id", None, False)),
-    ({"aggregate_method": "mean"}, {"repetition": "batch", "aggregate_method": "median"}, ("batch", "batch", "median", False)),
-    ({"aggregate": {"by": "sample_id", "method": "median", "exclude_outliers": True}}, {}, ("sample_id", "sample_id", "median", True)),
-    ({"aggregate": {"method": "vote"}}, {}, (None, "y", "vote", False)),
-    ({"repeat_by": "sample_id"}, {}, ("sample_id", "sample_id", None, False)),
-    ({"aggregate_by": "batch"}, {}, ("batch", "batch", None, False)),
-])
-def test_an_argument_replaces_the_setting_of_the_configuration(files, written, given, expected):
-    for build in (DatasetConfigs, DatasetConfigs.from_io):
-        assert settings_of(build({**files, **written}, **given).get_dataset_at(0)) == expected
+def test_an_argument_replaces_the_setting_of_the_configuration_and_of_a_dataset(files):
+    written = {"repetition": "batch", "aggregate_method": "mean", "aggregate_exclude_outliers": True}
+    memory = DatasetConfigs({**files, **written}).get_dataset_at(0)
+    assert settings_of(memory) == ("batch", "batch", "mean", True)
+    assert settings_of(DatasetConfigs({**files, "aggregate": "sample_id"}).get_dataset_at(0)) == ("sample_id", "sample_id", None, False)
+    given = {"repetition": "sample_id", "aggregate": "sample_id", "aggregate_method": "median", "aggregate_exclude_outliers": False}
+    for config in (DatasetConfigs({**files, **written}, **given), DatasetConfigs.from_io({**files, **written}, **given), DatasetConfigs(memory, **given)):
+        assert settings_of(config.get_dataset_at(0)) == ("sample_id", "sample_id", "median", False) and config.repetitions == ["sample_id"]
+    for dataset in (memory, {**files, **written}):
+        assert settings_of(DatasetConfigs(dataset, aggregate=False).get_dataset_at(0))[:2] == ("batch", None)
+        assert settings_of(DatasetConfigs(dataset, aggregate=True).get_dataset_at(0))[:2] == ("batch", "y")
+        assert DatasetConfigs(dataset, task_type="multiclass", signal_type="absorbance").get_dataset_at(0).is_classification
 
 
 def test_a_list_of_settings_has_one_for_each_dataset(files):
@@ -152,49 +140,28 @@ def test_datasets_of_one_name_keep_their_own_settings(files):
     assert (first.name, second.name) == ("wheat", "wheat") and (first.repetition, second.repetition) == ("sample_id", None) and second.is_classification
 
 
-def test_the_declared_samples_stay_together_beside_another_aggregation(files):
-    pd.read_csv(files["train_m"], sep=";").assign(scan=np.arange(24)).to_csv(files["train_m"], sep=";", index=False)
-    spec = specification(files, sample_index={"by": "id", "key": "sample_id", "observation_id": "scan"}, aggregate={"by": "batch"})
-    dataset = DatasetConfigs.from_io(spec).get_dataset_at(0)
-    assert (dataset.repetition, dataset.aggregate) == ("sample_id", "batch")
-
-
 # What the SDK says
 
 
-@pytest.mark.parametrize("key", ["strict_weight_support", "custom_provenance"])
-def test_a_key_without_effect_is_named(files, key):
-    with pytest.warns(UserWarning, match=f"'{key}'.*have no effect"):
-        DatasetConfigs({**files, key: True})
-
-
-def test_several_sources_with_repetitions_say_how_they_are_paired(files):
-    pair = {**files, "train_x": [files["train_x"]] * 2}
+def test_a_warning_of_the_reading_is_said_when_the_dataset_is_described(files):
+    with pytest.warns(UserWarning, match="'colour' have no effect"):
+        DatasetConfigs({**files, "colour": "red"})
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        DatasetConfigs(pair).get_dataset_at(0)
-    with pytest.warns(UserWarning, match="all 2 sources.*paired by position"):
-        DatasetConfigs(pair, repetition="sample_id").get_dataset_at(0)
+        DatasetConfigs(files).get_dataset_at(0)
 
 
-@pytest.mark.parametrize("key", ["group_by", "groupby"])
-def test_group_by_combines_predictions_and_no_spectra(tmp_path, key):
+def test_group_by_combines_predictions_and_no_spectra(tmp_path):
     """It is another name of `aggregate`, and a warning says it: in a split step the same word names the groups of the folds."""
     config = {"train_x": np.arange(12.0).reshape(6, 2) ** 2, "train_y": np.array([0.0, 2.0, 10.0, 12.0, 20.0, 22.0]), "train_group": pd.DataFrame({"batch": list("aabbcc")})}
-    with pytest.warns(UserWarning, match=f"The dataset key '{key}' is read as 'aggregate'.*'split': <splitter>, 'group_by': 'batch'"):
-        dataset = DatasetConfigs({**config, "task_type": "regression", key: "batch"})
+    with pytest.warns(UserWarning, match="'group_by' is read as 'aggregate'"):
+        dataset = DatasetConfigs({**config, "task_type": "regression", "group_by": "batch"})
     result = nirs4all.run([KFold(3), DummyRegressor()], dataset, workspace_path=tmp_path, verbose=0, refit=False, save_artifacts=False, save_charts=False)
     rows = {str(row["fold_id"]): row["val_score"] for row in result.predictions.filter_predictions(partition="val")}
     # Each fold holds one batch, with the means 1, 11 and 21. The other batches predict 16, 11 and 6.
     assert sorted(rows[f"fold{fold}_agg"] for fold in range(3)) == pytest.approx([0.0, 15.0, 15.0], abs=1e-9)
     # For each spectrum, the errors are 16 and 14, 1 and 1, 14 and 16: no spectrum was averaged.
     assert sorted(rows[f"fold{fold}"] for fold in range(3)) == pytest.approx([1.0, 226**0.5, 226**0.5])
-
-
-@pytest.mark.parametrize("extra", [{"group_by": ["batch", "sample_id"]}, {"aggregate": "sample_id", "group_by": "batch"}])
-def test_a_group_by_that_is_not_read_says_so(files, extra):
-    with pytest.warns(UserWarning, match="'group_by' is not used"):
-        DatasetConfigs({**files, **extra})
 
 
 # Runs

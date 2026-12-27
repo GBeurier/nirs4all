@@ -12,7 +12,7 @@ This guide helps diagnose and resolve common issues when loading NIRS datasets.
 | `Target array contains only NaN values. The dataset has no target` | No target is declared | Add `train_y`, or `target_column` for a column of the feature file |
 | `column name '...' not found; available: ...` | The name of a column is wrong, for example in `target_column` | Use one of the names that the message lists |
 | `source 'train_y' (... rows) is not row-aligned with 'train_x' (... rows)` | The spectra and the targets have different numbers of rows | Look for missing rows, and check `has_header` for both files |
-| `path does not exist: ...` or `file not found: ...` | A path given to `run` or `predict`, or in the configuration, is wrong | Check the path. In a configuration file, a relative path starts at the folder of that file. In Python, it starts at the folder where Python runs |
+| `there is no file ...` or `file not found: ...` | A path given to `run` or `predict`, or in the configuration, is wrong | Check the path. In a configuration file, a relative path starts at the folder of that file. In Python, it starts at the folder where Python runs |
 | `train_y and test_y are the same file ...` | One targets file is declared for the training rows and the test rows | Give one file for each, with `train_y` and `test_y` |
 
 ## Messages of `nirs4all dataset-check`

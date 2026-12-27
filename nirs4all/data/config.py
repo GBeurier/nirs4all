@@ -1,34 +1,43 @@
 """
 DatasetConfigs - the datasets of a run and their settings.
 
-The class holds one IO specification for each dataset, applies the settings that its arguments
-override, and keeps the loaded datasets, so that a file is read once.
+IO describes and reads each dataset, with the settings that the arguments of the class replace. The class
+keeps the loaded datasets, so that a file is read once.
 """
 
 from __future__ import annotations
 
 import copy
-import warnings
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 import nirs4all_io as nio
 
-from nirs4all.data.dataset import Rows, SpectroDataset, task_of
-from nirs4all.data.reading import DatasetDescription, describe, is_array_input, read, view
+from nirs4all.data.dataset import Rows, SpectroDataset, task_of, view
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
 
 
-def _describe(config: Any) -> DatasetDescription:
-    """Describe one item of the configurations of a run."""
+def _declared(
+    task_type: Any = "auto", signal_type: SignalTypeInput | None = None, repetition: str | None = None, aggregate: str | bool | None = None,
+    aggregate_method: str | None = None, aggregate_exclude_outliers: bool | None = None,
+) -> dict[str, Any]:
+    """The settings of one dataset as arguments of `nirs4all_io.load_rows`. None and "auto" declare nothing."""
+    joined = {"column": "y" if aggregate is True else aggregate, "method": aggregate_method, "exclude_outliers": aggregate_exclude_outliers}
+    joined = {name: value for name, value in joined.items() if value is not None}
+    rows = {"task_type": None if task_type in (None, "auto") else task_of(task_type), "repetition": repetition, "aggregate": False if aggregate is False else joined or None}
+    signal = SignalType.AUTO if signal_type is None else normalize_signal_type(signal_type)
+    return {"signal_type": None if signal == SignalType.AUTO else signal.value, "rows": {name: value for name, value in rows.items() if value is not None}}
+
+
+def _describe(config: Any, given: dict[str, Any]) -> dict[str, Any]:
+    """Describe one item of the configurations of a run, with its settings."""
     if isinstance(config, SpectroDataset):
-        return DatasetDescription({"_preloaded_dataset": config}, config.name, {})
+        return {"input": {"_preloaded_dataset": config}, "rows": {"repetition": config.repetition, **given["rows"], "name": config.name}}
     if not isinstance(config, (str, Path, Mapping)):
         raise ValueError(f"Invalid dataset configuration type: {type(config).__name__}")
-    if isinstance(config, Mapping) and is_array_input(config):
-        return DatasetDescription(dict(config), "array_dataset", {})
-    return describe(config)
+    described: dict[str, Any] = nio.describe_rows(config if isinstance(config, (str, Path, dict)) else dict(config), **given)
+    return described
 
 
 class DatasetConfigs:
@@ -63,23 +72,18 @@ class DatasetConfigs:
             >>> DatasetConfigs("path/to/folder", task_type="regression", signal_type="absorbance")
         """
         items = configurations if isinstance(configurations, list) else [configurations]
-        datasets = [_describe(item) for item in items]
-        self.configs = [(dataset.spec, dataset.name) for dataset in datasets]
+        settings: dict[str, Any] = {
+            "task_type": task_type, "signal_type": signal_type, "repetition": repetition, "aggregate": aggregate, "aggregate_method": aggregate_method,
+            "aggregate_exclude_outliers": aggregate_exclude_outliers,
+        }
+        for name, value in settings.items():
+            if isinstance(value, (list, tuple)) and len(value) != len(items):
+                raise ValueError(f"{name} list length ({len(value)}) must match number of datasets ({len(items)})")
+        self._given = [_declared(**{name: value[index] if isinstance(value, (list, tuple)) else value for name, value in settings.items()}) for index in range(len(items))]
+        self._described = [_describe(item, given) for item, given in zip(items, self._given, strict=True)]
+        self.configs: list[tuple[dict[str, Any], str]] = [(one["input"], one["rows"]["name"]) for one in self._described]
         self.max_cache_bytes: int = 2 * 1024 ** 3
         self.cache: dict[int, Rows] = {}
-
-        def chosen(name: str, value: Any, unset: Any = None) -> list[Any]:
-            if isinstance(value, (list, tuple)) and len(value) != len(datasets):
-                raise ValueError(f"{name} list length ({len(value)}) must match number of datasets ({len(datasets)})")
-            values = value if isinstance(value, (list, tuple)) else [value] * len(datasets)
-            return [dataset.settings.get(name) if one == unset else one for one, dataset in zip(values, datasets, strict=True)]
-
-        settings = {
-            "task_type": chosen("task_type", task_type, "auto"), "signal_type": [value and normalize_signal_type(value) for value in chosen("signal_type", signal_type)],
-            "repetition": chosen("repetition", repetition), "aggregate": chosen("aggregate", aggregate), "aggregate_method": chosen("aggregate_method", aggregate_method),
-            "aggregate_exclude_outliers": chosen("aggregate_exclude_outliers", aggregate_exclude_outliers),
-        }
-        self._settings: list[dict[str, Any]] = [dict(zip(settings, values, strict=True)) for values in zip(*settings.values(), strict=True)]
 
     @classmethod
     def from_io(cls, inp: Any, *, conventions: list[str] | None = None, base_dir: str | None = None, name: str | None = None, **settings: Any) -> DatasetConfigs:
@@ -94,10 +98,7 @@ class DatasetConfigs:
             name: The name of the dataset.
             **settings: The settings of the constructor, from `task_type` to `aggregate_exclude_outliers`.
         """
-        described = DatasetDescription(inp, name or "array_dataset", {}) if is_array_input(inp) else describe(inp, name=name, conventions=conventions, base_dir=base_dir)
-        configs = cls(view(*read(described.spec, described.name)), **settings)
-        configs._settings = [{key: described.settings.get(key) if value in (None, "auto") else value for key, value in configs._settings[0].items()}]
-        return configs
+        return cls(view(*nio.load_rows(inp, conventions=conventions, base_dir=base_dir, name=name, limits="unlimited", **_declared(**settings))))
 
     def iter_datasets(self) -> Iterator[SpectroDataset]:
         """Read the datasets one after the other."""
@@ -113,75 +114,52 @@ class DatasetConfigs:
 
     def get_dataset_at(self, index: int) -> SpectroDataset:
         """Read one dataset, with its settings. The caller can change it."""
-        config, name, settings = self._entry(index)
-        given = config.get("_preloaded_dataset")
-        dataset: SpectroDataset = view(*self._read(config, name)) if given is None else copy.deepcopy(given)
-        if settings["task_type"] not in (None, "auto"):
-            dataset.set_task_type(settings["task_type"])
-        if settings["signal_type"] not in (None, SignalType.AUTO):
+        given = self._config(index).get("_preloaded_dataset")
+        dataset = view(*self._read(index)) if given is None else _with_settings(copy.deepcopy(given), self._given[index]["rows"])
+        if signal := self._given[index]["signal_type"]:
             for source in range(dataset.n_sources):
-                dataset.set_signal_type(settings["signal_type"], src=source)
-        repetition, aggregate = self._related(index, dataset.repetition, dataset.n_sources)
-        if repetition is not None:
-            dataset.set_repetition(repetition)
-        if aggregate is not None:
-            dataset.set_aggregate(aggregate)
-        if settings["aggregate_method"] is not None:
-            dataset.set_aggregate_method(settings["aggregate_method"])
-        if settings["aggregate_exclude_outliers"]:
-            dataset.set_aggregate_exclude_outliers(True)
+                dataset.set_signal_type(signal, src=source)
         return dataset
 
     def rows_at(self, index: int) -> Rows:
-        """What one dataset declares about its rows, with its settings, and the matrix of each source. Do not change the matrices."""
-        config, name, settings = self._entry(index)
-        if "_preloaded_dataset" in config:
-            return self.get_dataset_at(index).declared()
-        rows, matrices = self._read(config, name)
-        rows = dict(rows)
-        if settings["task_type"] not in (None, "auto"):
-            rows["task_type"] = task_of(settings["task_type"])
-        if settings["signal_type"] not in (None, SignalType.AUTO):
-            rows["sources"] = [{**source, "signal": settings["signal_type"].value} for source in rows["sources"]]
-        repetition, aggregate = self._related(index, rows["repetition"] or nio.specimen_column(nio.place_rows(rows)[0]), len(matrices))
-        if repetition is not None:
-            rows["repetition"] = repetition
-        if aggregate:
-            rows["aggregate"] = {"column": "y" if aggregate is True else aggregate, "method": settings["aggregate_method"], "exclude_outliers": bool(settings["aggregate_exclude_outliers"])}
-        return rows, matrices
+        """What one dataset declares about its rows, with its settings, and the matrix of each source. Do not change them."""
+        return self.get_dataset_at(index).declared() if "_preloaded_dataset" in self._config(index) else self._read(index)
 
-    def _entry(self, index: int) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    def _config(self, index: int) -> dict[str, Any]:
         if index < 0 or index >= len(self.configs):
             raise IndexError(f"Dataset index {index} out of range. Available datasets: 0 to {len(self.configs) - 1}.")
-        return *self.configs[index], self._settings[index]
+        return self.configs[index][0]
 
-    def _related(self, index: int, own: str | None, sources: int) -> tuple[str | None, str | bool | None]:
-        """The repetition and the aggregate of a dataset that has the repetition `own`. Each one is also the other when the user gives only one."""
-        config, name, settings = self._entry(index)
-        repetition, aggregate = settings["repetition"], settings["aggregate"]
-        aggregate = repetition if aggregate is None else aggregate
-        if isinstance(aggregate, str) and aggregate != "y":
-            if repetition is None and own is None:
-                repetition = aggregate
-            if sources > 1 and "_preloaded_dataset" not in config:
-                warnings.warn(
-                    f"{aggregate!r} describes the rows of all {sources} sources of dataset {name!r}. The sources are paired by position: "
-                    "row i must be the same scan of the same sample in each source. The loader cannot check this.",
-                    UserWarning, stacklevel=3,
-                )
-        return repetition, aggregate
-
-    def _read(self, config: dict[str, Any], name: str) -> Rows:
+    def _read(self, index: int) -> Rows:
         """Read files or arrays once. Nobody changes the answer."""
-        read_before = self.cache.get(id(config))
-        if read_before is not None:
-            return read_before
-        rows, matrices = read(config, name)
+        if index in self.cache:
+            return self.cache[index]
+        rows, matrices = nio.load_rows(**self._described[index], limits="unlimited")
         if sum(x.nbytes for one in [*self.cache.values(), (rows, matrices)] for x in one[1]) <= self.max_cache_bytes:
-            self.cache[id(config)] = rows, matrices
+            self.cache[index] = rows, matrices
         return rows, matrices
 
     @property
     def repetitions(self) -> list[str | None]:
         """The repetition column of each dataset."""
-        return [settings["repetition"] for settings in self._settings]
+        return [one["rows"].get("repetition") or None for one in self._described]
+
+
+def _with_settings(dataset: SpectroDataset, declared: dict[str, Any]) -> SpectroDataset:
+    """Give the settings of a user to a dataset in memory."""
+    settled = nio.settle_settings(declared, dataset.repetition)
+    if "task_type" in declared:
+        dataset.set_task_type(declared["task_type"])
+    if "repetition" in settled:
+        dataset.set_repetition(settled["repetition"])
+    if "aggregate" in settled:
+        dataset.set_aggregate(settled["aggregate"]["column"])
+    joined = declared.get("aggregate")
+    if joined is False:
+        dataset.set_aggregate(None)
+    elif joined:
+        if "method" in joined:
+            dataset.set_aggregate_method(joined["method"])
+        if "exclude_outliers" in joined:
+            dataset.set_aggregate_exclude_outliers(joined["exclude_outliers"])
+    return dataset
