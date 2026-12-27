@@ -4,7 +4,7 @@
  "methods": {
   "package": "1.11.0",
   "abi": "2.32.0",
-  "library_sha256": "b943ff20d163ade9f4e93cd860e19765da46cc8899ffaad96c2399755c3b970a"
+  "library_sha256": "9c54caaf8474db3ecd97477cb5850c959a24e0b874951903d1600d3130521e39"
  },
  "downstream": {
   "regression": {
@@ -15,18 +15,18 @@
   }
  },
  "counts": {
-  "nodes": 222,
-  "cases": 346,
+  "nodes": 226,
+  "cases": 361,
   "cases_by_role": {
-   "transform": 149,
+   "transform": 155,
    "filter": 5,
-   "augmenter": 45,
+   "augmenter": 52,
    "splitter": 19,
-   "regressor": 106,
+   "regressor": 108,
    "classifier": 16,
    "multi_source": 6
   },
-  "excluded": 48
+  "excluded": 51
  },
  "nodes": [
   {
@@ -3981,25 +3981,49 @@
      "name": "offset_min",
      "type": "double",
      "required": false,
-     "default": -0.05
+     "default": -0.05,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "offset_max",
      "type": "double",
      "required": false,
-     "default": 0.05
+     "default": 0.05,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "slope_min",
      "type": "double",
      "required": false,
-     "default": -0.01
+     "default": -0.01,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "slope_max",
      "type": "double",
      "required": false,
-     "default": 0.01
+     "default": 0.01,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "seed",
@@ -4007,6 +4031,66 @@
      "required": false,
      "default": null,
      "min": 0
+    },
+    {
+     "name": "distribution",
+     "type": "enum",
+     "required": false,
+     "default": "uniform",
+     "choices": [
+      "uniform",
+      "normal"
+     ]
+    },
+    {
+     "name": "offset_mean",
+     "type": "double",
+     "required": false,
+     "default": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
+    },
+    {
+     "name": "offset_std",
+     "type": "double",
+     "required": false,
+     "default": 0.025,
+     "min": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
+    },
+    {
+     "name": "slope_mean",
+     "type": "double",
+     "required": false,
+     "default": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
+    },
+    {
+     "name": "slope_std",
+     "type": "double",
+     "required": false,
+     "default": 0.005,
+     "min": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
     }
    ],
    "refusals": [],
@@ -4016,6 +4100,28 @@
      "role": "augmenter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "axis": "axis.values"
+     },
+     "compare": [
+      "augmented_x"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "augmentation.drift.linear_drift#augmenter.options",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {
+      "distribution": "normal",
+      "offset_mean": 0.01,
+      "offset_std": 0.04,
+      "slope_mean": 0.002,
+      "slope_std": 0.008,
+      "seed": 42
+     },
      "inputs": {
       "axis": "axis.values"
      },
@@ -4113,7 +4219,13 @@
       -0.01,
       -0.01,
       -0.01
-     ]
+     ],
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "coeff_max",
@@ -4123,7 +4235,13 @@
       0.01,
       0.01,
       0.01
-     ]
+     ],
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "seed",
@@ -4131,6 +4249,40 @@
      "required": false,
      "default": null,
      "min": 0
+    },
+    {
+     "name": "distribution",
+     "type": "enum",
+     "required": false,
+     "default": "uniform",
+     "choices": [
+      "uniform",
+      "normal"
+     ]
+    },
+    {
+     "name": "coeff_mean",
+     "type": "double_array",
+     "required": false,
+     "default": [],
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
+    },
+    {
+     "name": "coeff_std",
+     "type": "double_array",
+     "required": false,
+     "default": [],
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
     }
    ],
    "refusals": [],
@@ -4140,6 +4292,34 @@
      "role": "augmenter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "axis": "axis.values"
+     },
+     "compare": [
+      "augmented_x"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "augmentation.drift.poly_drift#augmenter.options",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {
+      "distribution": "normal",
+      "coeff_mean": [
+       0.01,
+       0.0,
+       0.005
+      ],
+      "coeff_std": [
+       0.02,
+       0.01,
+       0.01
+      ],
+      "seed": 42
+     },
      "inputs": {
       "axis": "axis.values"
      },
@@ -4933,6 +5113,134 @@
      "compare": [
       "augmented_x",
       "augmented_y"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    }
+   ]
+  },
+  {
+   "id": "augmentation.noise.detector_noise",
+   "roles": [
+    "augmenter"
+   ],
+   "node_kinds": [
+    "augmentation"
+   ],
+   "capabilities": [
+    "batch_dependent"
+   ],
+   "state_format": "",
+   "inputs": {},
+   "required_when": [],
+   "parameters": [
+    {
+     "name": "signal",
+     "type": "enum",
+     "required": false,
+     "default": "absorbance",
+     "choices": [
+      "absorbance",
+      "intensity"
+     ]
+    },
+    {
+     "name": "reference_electrons",
+     "type": "double",
+     "required": false,
+     "default": 1000000,
+     "min": 1
+    },
+    {
+     "name": "dark_electrons",
+     "type": "double",
+     "required": false,
+     "default": 0,
+     "min": 0
+    },
+    {
+     "name": "shot_noise",
+     "type": "bool",
+     "required": false,
+     "default": true
+    },
+    {
+     "name": "read_noise",
+     "type": "double",
+     "required": false,
+     "default": 100,
+     "min": 0
+    },
+    {
+     "name": "flicker_noise",
+     "type": "double",
+     "required": false,
+     "default": 0,
+     "min": 0
+    },
+    {
+     "name": "flicker_exponent",
+     "type": "double",
+     "required": false,
+     "default": 1,
+     "min": 0
+    },
+    {
+     "name": "full_well",
+     "type": "double",
+     "required": false,
+     "default": 0,
+     "min": 0
+    },
+    {
+     "name": "adc_bits",
+     "type": "int",
+     "required": false,
+     "default": 0,
+     "min": 0,
+     "max": 32
+    },
+    {
+     "name": "seed",
+     "type": "int",
+     "required": false,
+     "default": null,
+     "min": 0
+    }
+   ],
+   "refusals": [],
+   "cases": [
+    {
+     "id": "augmentation.noise.detector_noise#augmenter",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {},
+     "inputs": {},
+     "compare": [
+      "augmented_x"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "augmentation.noise.detector_noise#augmenter.options",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {
+      "signal": "intensity",
+      "reference_electrons": 5000,
+      "dark_electrons": 40,
+      "read_noise": 12,
+      "flicker_noise": 30,
+      "full_well": 4000,
+      "adc_bits": 12,
+      "seed": 42
+     },
+     "inputs": {},
+     "compare": [
+      "augmented_x"
      ],
      "direct": {
       "outcome": "run"
@@ -6658,7 +6966,13 @@
      "type": "double",
      "required": false,
      "default": 1,
-     "min": 0
+     "min": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "seed",
@@ -6666,6 +6980,29 @@
      "required": false,
      "default": null,
      "min": 0
+    },
+    {
+     "name": "distribution",
+     "type": "enum",
+     "required": false,
+     "default": "uniform",
+     "choices": [
+      "uniform",
+      "normal"
+     ]
+    },
+    {
+     "name": "shift_std",
+     "type": "double",
+     "required": false,
+     "default": 0.5,
+     "min": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
     }
    ],
    "refusals": [],
@@ -6675,6 +7012,25 @@
      "role": "augmenter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "axis": "axis.values"
+     },
+     "compare": [
+      "augmented_x"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "augmentation.wavelength.local_warp#augmenter.options",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {
+      "distribution": "normal",
+      "shift_std": 0.8,
+      "seed": 42
+     },
      "inputs": {
       "axis": "axis.values"
      },
@@ -6706,13 +7062,25 @@
      "name": "shift_lo",
      "type": "double",
      "required": false,
-     "default": -1
+     "default": -1,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "shift_hi",
      "type": "double",
      "required": false,
-     "default": 1
+     "default": 1,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "seed",
@@ -6720,6 +7088,41 @@
      "required": false,
      "default": null,
      "min": 0
+    },
+    {
+     "name": "distribution",
+     "type": "enum",
+     "required": false,
+     "default": "uniform",
+     "choices": [
+      "uniform",
+      "normal"
+     ]
+    },
+    {
+     "name": "shift_mean",
+     "type": "double",
+     "required": false,
+     "default": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
+    },
+    {
+     "name": "shift_std",
+     "type": "double",
+     "required": false,
+     "default": 0.5,
+     "min": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
     }
    ],
    "refusals": [],
@@ -6729,6 +7132,26 @@
      "role": "augmenter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "axis": "axis.values"
+     },
+     "compare": [
+      "augmented_x"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "augmentation.wavelength.wavelength_shift#augmenter.options",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {
+      "distribution": "normal",
+      "shift_mean": 0.3,
+      "shift_std": 0.8,
+      "seed": 42
+     },
      "inputs": {
       "axis": "axis.values"
      },
@@ -6760,13 +7183,25 @@
      "name": "stretch_lo",
      "type": "double",
      "required": false,
-     "default": 0.99
+     "default": 0.99,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "stretch_hi",
      "type": "double",
      "required": false,
-     "default": 1.01
+     "default": 1.01,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "uniform"
+      ]
+     }
     },
     {
      "name": "seed",
@@ -6774,6 +7209,41 @@
      "required": false,
      "default": null,
      "min": 0
+    },
+    {
+     "name": "distribution",
+     "type": "enum",
+     "required": false,
+     "default": "uniform",
+     "choices": [
+      "uniform",
+      "normal"
+     ]
+    },
+    {
+     "name": "stretch_mean",
+     "type": "double",
+     "required": false,
+     "default": 1,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
+    },
+    {
+     "name": "stretch_std",
+     "type": "double",
+     "required": false,
+     "default": 0.005,
+     "min": 0,
+     "active_when": {
+      "parameter": "distribution",
+      "values": [
+       "normal"
+      ]
+     }
     }
    ],
    "refusals": [],
@@ -6783,6 +7253,26 @@
      "role": "augmenter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "axis": "axis.values"
+     },
+     "compare": [
+      "augmented_x"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "augmentation.wavelength.wavelength_stretch#augmenter.options",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {
+      "distribution": "normal",
+      "stretch_mean": 1.01,
+      "stretch_std": 0.02,
+      "seed": 42
+     },
      "inputs": {
       "axis": "axis.values"
      },
@@ -8395,7 +8885,7 @@
      "direct": {
       "outcome": "refused",
       "status": "SHAPE_MISMATCH",
-      "detail": ""
+      "detail": "componentwise boosting takes one target, the data has 3"
      }
     }
    ]
@@ -11743,6 +12233,197 @@
    ]
   },
   {
+   "id": "models.specialized.koopman_pls",
+   "roles": [
+    "transformer",
+    "regressor"
+   ],
+   "node_kinds": [
+    "model",
+    "transform"
+   ],
+   "capabilities": [
+    "transform",
+    "predict",
+    "serializable"
+   ],
+   "state_format": "koopman_pls",
+   "inputs": {
+    "y": "required",
+    "groups": "optional",
+    "external_parameter": "optional"
+   },
+   "required_when": [],
+   "parameters": [
+    {
+     "name": "n_components",
+     "type": "int",
+     "required": false,
+     "default": 2,
+     "min": 1,
+     "recorded": true
+    },
+    {
+     "name": "standardize",
+     "type": "bool",
+     "required": false,
+     "default": true
+    },
+    {
+     "name": "feature_map",
+     "type": "enum",
+     "required": false,
+     "default": "identity",
+     "choices": [
+      "identity",
+      "polynomial",
+      "rbf"
+     ]
+    },
+    {
+     "name": "degree",
+     "type": "int",
+     "required": false,
+     "default": 2,
+     "min": 1,
+     "active_when": {
+      "parameter": "feature_map",
+      "values": [
+       "polynomial"
+      ]
+     }
+    },
+    {
+     "name": "include_original",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "active_when": {
+      "parameter": "feature_map",
+      "values": [
+       "polynomial"
+      ]
+     }
+    },
+    {
+     "name": "n_random_features",
+     "type": "int",
+     "required": false,
+     "default": 100,
+     "min": 1,
+     "active_when": {
+      "parameter": "feature_map",
+      "values": [
+       "rbf"
+      ]
+     }
+    },
+    {
+     "name": "gamma",
+     "type": "double",
+     "required": false,
+     "default": 0,
+     "min": 0,
+     "active_when": {
+      "parameter": "feature_map",
+      "values": [
+       "rbf"
+      ]
+     }
+    },
+    {
+     "name": "seed",
+     "type": "int",
+     "required": false,
+     "default": null,
+     "min": 0
+    },
+    {
+     "name": "horizon",
+     "type": "int",
+     "required": false,
+     "default": 0,
+     "min": 0
+    }
+   ],
+   "refusals": [
+    {
+     "without_input": "y",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required fit input 'y'"
+    }
+   ],
+   "cases": [
+    {
+     "id": "models.specialized.koopman_pls#transform",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "models.specialized.koopman_pls#regressor",
+     "role": "regressor",
+     "fixture": "regression",
+     "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "models.specialized.koopman_pls#regressor.multitarget",
+     "role": "regressor",
+     "fixture": "regression_multitarget",
+     "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "models.specialized.koopman_pls#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_components": 3,
+      "standardize": false,
+      "feature_map": "rbf",
+      "n_random_features": 20,
+      "gamma": 2.0,
+      "seed": 13
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    }
+   ]
+  },
+  {
    "id": "models.specialized.missing_aware_nipals",
    "roles": [
     "regressor"
@@ -14760,7 +15441,8 @@
     "transform",
     "serializable",
     "affine_transform",
-    "column_aligned"
+    "column_aligned",
+    "inverse_transform"
    ],
    "state_format": "column_mean",
    "inputs": {
@@ -14903,7 +15585,8 @@
     "transform",
     "serializable",
     "affine_transform",
-    "column_aligned"
+    "column_aligned",
+    "inverse_transform"
    ],
    "state_format": "column_stats",
    "inputs": {
@@ -14993,7 +15676,8 @@
     "transform",
     "serializable",
     "affine_transform",
-    "column_aligned"
+    "column_aligned",
+    "inverse_transform"
    ],
    "state_format": "column_stats",
    "inputs": {
@@ -15032,7 +15716,8 @@
     "transform",
     "serializable",
     "affine_transform",
-    "column_aligned"
+    "column_aligned",
+    "inverse_transform"
    ],
    "state_format": "components",
    "inputs": {
@@ -16084,6 +16769,290 @@
    ]
   },
   {
+   "id": "preprocessing.signal_conversion.component_mixture",
+   "roles": [
+    "transformer"
+   ],
+   "node_kinds": [
+    "transform"
+   ],
+   "capabilities": [
+    "transform",
+    "serializable",
+    "affine_transform"
+   ],
+   "state_format": "width",
+   "inputs": {
+    "y": "optional"
+   },
+   "required_when": [],
+   "parameters": [
+    {
+     "name": "wavelengths",
+     "type": "double_array",
+     "required": true,
+     "default": null
+    },
+    {
+     "name": "band_centers",
+     "type": "double_array",
+     "required": true,
+     "default": null
+    },
+    {
+     "name": "band_sigmas",
+     "type": "double_array",
+     "required": true,
+     "default": null
+    },
+    {
+     "name": "band_amplitudes",
+     "type": "double_array",
+     "required": true,
+     "default": null
+    },
+    {
+     "name": "band_gammas",
+     "type": "double_array",
+     "required": false,
+     "default": []
+    },
+    {
+     "name": "band_components",
+     "type": "int_array",
+     "required": false,
+     "default": []
+    },
+    {
+     "name": "band_scale",
+     "type": "enum",
+     "required": false,
+     "default": "peak",
+     "choices": [
+      "peak",
+      "area"
+     ]
+    }
+   ],
+   "refusals": [
+    {
+     "without_parameter": "wavelengths",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required parameter 'wavelengths'"
+    },
+    {
+     "without_parameter": "band_centers",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required parameter 'band_centers'"
+    },
+    {
+     "without_parameter": "band_sigmas",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required parameter 'band_sigmas'"
+    },
+    {
+     "without_parameter": "band_amplitudes",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required parameter 'band_amplitudes'"
+    }
+   ],
+   "cases": [
+    {
+     "id": "preprocessing.signal_conversion.component_mixture#transform",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "wavelengths": [
+       1395.0,
+       1403.0,
+       1411.0,
+       1419.0,
+       1427.0,
+       1435.0,
+       1443.0,
+       1451.0,
+       1459.0,
+       1467.0,
+       1475.0,
+       1483.0,
+       1491.0,
+       1499.0,
+       1507.0
+      ],
+      "band_centers": [
+       1400.0,
+       1410.0,
+       1420.0,
+       1430.0,
+       1440.0,
+       1450.0,
+       1460.0,
+       1470.0,
+       1480.0,
+       1490.0,
+       1500.0,
+       1510.0
+      ],
+      "band_sigmas": [
+       12.0,
+       13.0,
+       14.0,
+       15.0,
+       16.0,
+       17.0,
+       18.0,
+       19.0,
+       20.0,
+       21.0,
+       22.0,
+       23.0
+      ],
+      "band_amplitudes": [
+       0.2,
+       0.3,
+       0.4,
+       0.5,
+       0.6,
+       0.7,
+       0.8,
+       0.9,
+       1.0,
+       1.1,
+       1.2,
+       1.3
+      ],
+      "band_components": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11
+      ]
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "preprocessing.signal_conversion.component_mixture#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "wavelengths": [
+       1395.0,
+       1403.0,
+       1411.0,
+       1419.0,
+       1427.0,
+       1435.0,
+       1443.0,
+       1451.0,
+       1459.0,
+       1467.0,
+       1475.0,
+       1483.0,
+       1491.0,
+       1499.0,
+       1507.0
+      ],
+      "band_centers": [
+       1400.0,
+       1410.0,
+       1420.0,
+       1430.0,
+       1440.0,
+       1450.0,
+       1460.0,
+       1470.0,
+       1480.0,
+       1490.0,
+       1500.0,
+       1510.0
+      ],
+      "band_sigmas": [
+       12.0,
+       13.0,
+       14.0,
+       15.0,
+       16.0,
+       17.0,
+       18.0,
+       19.0,
+       20.0,
+       21.0,
+       22.0,
+       23.0
+      ],
+      "band_amplitudes": [
+       0.2,
+       0.3,
+       0.4,
+       0.5,
+       0.6,
+       0.7,
+       0.8,
+       0.9,
+       1.0,
+       1.1,
+       1.2,
+       1.3
+      ],
+      "band_components": [
+       11,
+       10,
+       9,
+       8,
+       7,
+       6,
+       5,
+       4,
+       3,
+       2,
+       1,
+       0
+      ],
+      "band_gammas": [
+       4.0,
+       4.0,
+       4.0,
+       4.0,
+       4.0,
+       4.0,
+       4.0,
+       4.0,
+       4.0,
+       4.0,
+       4.0,
+       4.0
+      ],
+      "band_scale": "area"
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    }
+   ]
+  },
+  {
    "id": "preprocessing.signal_conversion.fraction_to_percent",
    "roles": [
     "transformer"
@@ -16555,6 +17524,120 @@
      "parameters": {},
      "inputs": {
       "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    }
+   ]
+  },
+  {
+   "id": "preprocessing.signal_conversion.to_atr",
+   "roles": [
+    "transformer"
+   ],
+   "node_kinds": [
+    "transform"
+   ],
+   "capabilities": [
+    "transform",
+    "serializable",
+    "affine_transform",
+    "column_aligned"
+   ],
+   "state_format": "source_axis",
+   "inputs": {
+    "y": "optional",
+    "axis": "required"
+   },
+   "required_when": [],
+   "parameters": [
+    {
+     "name": "crystal_index",
+     "type": "double",
+     "required": false,
+     "default": 2.42,
+     "min": 1
+    },
+    {
+     "name": "sample_index",
+     "type": "double",
+     "required": false,
+     "default": 1.5,
+     "min": 1
+    },
+    {
+     "name": "angle",
+     "type": "double",
+     "required": false,
+     "default": 45
+    },
+    {
+     "name": "reflections",
+     "type": "double",
+     "required": false,
+     "default": 1
+    },
+    {
+     "name": "polarization",
+     "type": "enum",
+     "required": false,
+     "default": "unpolarized",
+     "choices": [
+      "unpolarized",
+      "s",
+      "p"
+     ]
+    },
+    {
+     "name": "path_length",
+     "type": "double",
+     "required": false,
+     "default": 1
+    }
+   ],
+   "refusals": [
+    {
+     "without_input": "axis",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required fit input 'axis'"
+    }
+   ],
+   "cases": [
+    {
+     "id": "preprocessing.signal_conversion.to_atr#transform",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {},
+     "inputs": {
+      "y": "y",
+      "axis": "axis.values"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "preprocessing.signal_conversion.to_atr#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "crystal_index": 4.0,
+      "sample_index": 1.4,
+      "angle": 60.0,
+      "reflections": 3.0,
+      "polarization": "p",
+      "path_length": 2.0
+     },
+     "inputs": {
+      "y": "y",
+      "axis": "axis.values"
      },
      "compare": [
       "transform"
@@ -22584,6 +23667,10 @@
    "reason": "generic procedure: no pipeline node kind in the Methods manifest"
   },
   {
+   "id": "utilities.concentration_sampler",
+   "reason": "generic procedure: no pipeline node kind in the Methods manifest"
+  },
+  {
    "id": "utilities.finite_column_quantiles",
    "reason": "generic procedure: no pipeline node kind in the Methods manifest"
   },
@@ -22609,6 +23696,14 @@
   },
   {
    "id": "utilities.sweep",
+   "reason": "generic procedure: no pipeline node kind in the Methods manifest"
+  },
+  {
+   "id": "utilities.target_sampler",
+   "reason": "generic procedure: no pipeline node kind in the Methods manifest"
+  },
+  {
+   "id": "utilities.transfer_choice",
    "reason": "generic procedure: no pipeline node kind in the Methods manifest"
   },
   {
