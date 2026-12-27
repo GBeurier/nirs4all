@@ -6,6 +6,7 @@ values of the current version: a difference here is a regression.
 """
 
 import importlib.util
+import json
 import zlib
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ import numpy as np
 import pytest
 
 import nirs4all
+from nirs4all import archive_1_10
 from nirs4all.data.dataset import SpectroDataset
 
 ROOT = Path(__file__).parents[1] / "fixtures" / "published_archives"
@@ -97,3 +99,25 @@ def test_a_changed_model_of_1_10_is_refused(tmp_path: Path) -> None:
             target.writestr(name, zlib.compress(zlib.decompress(content), 1) if name.endswith(".joblib") and content[:1] == b"x" else content + b" " * name.endswith(".joblib"))
     with pytest.raises(ValueError, match="is not the one that nirs4all wrote"):
         nirs4all.predict(changed, np.zeros((2, 5)))
+
+
+@pytest.mark.parametrize(("needed", "message"), [
+    ({"dependencies": {"numpy": "999.0"}}, "needs numpy 999.0 or later, and this environment has 2"),
+    ({"dependencies": {"numpy": "1.0", "nirs4all": "0.1-other", "no-such-package": "1.0"}}, "needs no-such-package 1.0 or later, and this environment has no such package"),
+    ({"dependencies": {"cloudpickle": "0.1"}, "python": "3.4.1"}, "needs Python 3.4.1"),
+])
+def test_an_archive_of_1_10_names_the_package_it_needs_before_its_models_are_loaded(
+    needed: dict[str, Any], message: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    changed = tmp_path / "changed.n4a"
+    with ZipFile(ROOT / "1.10.0" / "multimodal_early_fusion.n4a") as source, ZipFile(changed, "w") as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == archive_1_10.MANIFEST:
+                manifest = json.loads(content)
+                manifest["multimodal_host"] |= needed
+                content = json.dumps(manifest).encode()
+            target.writestr(name, content)
+    monkeypatch.setattr(archive_1_10._Reader, "load", lambda self: pytest.fail("the models were loaded"))
+    with pytest.raises(ImportError, match=message):
+        nirs4all.predict(changed, cohorts.four_modalities(29, prediction=True))

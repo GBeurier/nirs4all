@@ -9,8 +9,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import platform
 import zlib
 from collections.abc import Mapping
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zipfile import ZipFile, is_zipfile
@@ -18,6 +20,7 @@ from zipfile import ZipFile, is_zipfile
 import numpy as np
 import pandas as pd
 from joblib.numpy_pickle import NumpyUnpickler
+from packaging.version import InvalidVersion, Version
 
 if TYPE_CHECKING:
     from nirs4all.api.results import PredictResult
@@ -53,17 +56,40 @@ def _load(path: str | Path) -> tuple[Any, dict[str, Any]]:
 
     with ZipFile(path) as file:
         manifest = json.loads(file.read(MANIFEST))
-        version = manifest.get("nirs4all_version")
-        if version is None or not version.startswith("1.10."):
-            raise ValueError(f"nirs4all {version or 'before 1.10'} wrote `{path}`, and this version reads the files of 1.10 and of 1.11 or later. Predict with the version that wrote it, or train again.")
+        writer = manifest.get("nirs4all_version")
+        if writer is None or not writer.startswith("1.10."):
+            raise ValueError(f"nirs4all {writer or 'before 1.10'} wrote `{path}`, and this version reads the files of 1.10 and of 1.11 or later. Predict with the version that wrote it, or train again.")
         members = [name for name in file.namelist() if name.startswith("artifacts/") and name.endswith(".joblib")]
         packed = file.read(members[0])
     if manifest.get("artifact_integrity", {}).get(members[0]) != f"sha256:{hashlib.sha256(packed).hexdigest()}":
         raise ValueError(f"The fitted model of `{path}` is not the one that nirs4all wrote: the file was changed or damaged. Take the original file again.")
+    _check_packages(str(path), manifest.get("multimodal_host") or {})
     model = _Reader(str(path), io.BytesIO(zlib.decompress(packed) if packed[:1] == b"x" else packed), ensure_native_byte_order=True).load()
     if not isinstance(model, Model):
         raise ValueError(f"`{path}` has a `{type(model).__name__}`, which this version does not read. Predict with nirs4all 1.10, or train again.")
     return model, manifest
+
+
+def _check_packages(path: str, written_with: Mapping[str, Any]) -> None:
+    """Refuse a package of the fitted objects that is missing or older than the one that wrote them, before they are loaded."""
+    needed: dict[str, str] = written_with.get("dependencies", {})
+    python = platform.python_version()
+    # Such a file holds the code of its classes, which another Python does not read.
+    if "cloudpickle" in needed and written_with["python"].split(".")[:2] != python.split(".")[:2]:
+        raise ImportError(f"`{path}` needs Python {written_with['python']}, and this is Python {python}. Predict with that version, or train again.")
+    for package, wanted in needed.items():
+        if package.startswith(("nirs4all", "dag-ml")):  # This package reads what they wrote.
+            continue
+        try:
+            found: str | None = version(package)
+        except PackageNotFoundError:
+            found = None
+        try:
+            enough = found is not None and Version(found) >= Version(wanted)
+        except InvalidVersion:
+            enough = found == wanted
+        if not enough:
+            raise ImportError(f"`{path}` needs {package} {wanted} or later, and this environment has {found or 'no such package'}. Install it, or train again.")
 
 
 class _Reader(NumpyUnpickler):
