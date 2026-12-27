@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import pickle
@@ -385,7 +386,7 @@ class RunResult:
         chosen `params` with their `score`, and its `trials`: `params`, `status`, `score`
         and `elapsed_ns`.
         """
-        return list(self.pipeline._record["results"]["manifest"]["run"]["searches"])
+        return copy.deepcopy(self.pipeline._record["results"]["manifest"]["run"]["searches"])
 
     @property
     def _search(self) -> dict[str, Any]:
@@ -396,7 +397,7 @@ class RunResult:
     @property
     def tuning_best_params(self) -> dict[str, Any]:
         """The parameters that the search chose for the final model; empty without a search."""
-        return dict(self._search.get("params") or {})
+        return self._search.get("params") or {}
 
     @property
     def tuning_best_value(self) -> float:

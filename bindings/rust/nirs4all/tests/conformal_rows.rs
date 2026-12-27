@@ -72,6 +72,33 @@ fn a_sample_gives_one_score_whatever_its_number_of_scans() {
 }
 
 #[test]
+fn a_space_around_a_name_does_not_hide_a_sample() {
+    let calibration = calibrate(&scans(), &options(json!([0.5]))).unwrap();
+    let new = json!({"sample_ids": ["a "], "predictions": [[1.0]]});
+    let refused = |answer: Result<Value, String>| {
+        let error = answer.unwrap_err();
+        assert!(error.contains("spaces around it"), "{error}");
+    };
+    refused(apply(&calibration, new));
+    let padded = with(
+        scans(),
+        json!({"sample_ids": ["a", "a", "b", "b", " c", " c"]}),
+    );
+    refused(calibrate(&padded, &options(json!([0.5]))));
+    let sites = with(
+        scans(),
+        json!({"groups": {"site": ["n", "n", "n ", "n ", "n", "n"]}}),
+    );
+    let by_site = with(options(json!([0.5])), json!({"group_by": ["site"]}));
+    refused(calibrate(&sites, &by_site));
+
+    // The samples of a model can come from a file with such names.
+    let trained = with(options(json!([0.5])), json!({"training_ids": [" b "]}));
+    let calibration = calibrate(&scans(), &trained).unwrap();
+    assert_eq!(calibration["guarantee"], "invalidated");
+}
+
+#[test]
 fn a_named_unit_holds_whole_samples() {
     // Plots p (samples a and b, score 5) and q (c, score 4): rank ceil(3 * 0.5) = 2 gives 5.
     let plots = |ids: Value| with(scans(), json!({"unit_ids": ids}));

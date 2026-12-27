@@ -146,6 +146,17 @@ pub(crate) fn label(value: &Value) -> Result<String, String> {
     }
 }
 
+/// With a space around it, a calibration sample would pass as a new one.
+fn check_spaces(name: &str) -> Result<(), String> {
+    match name.trim() == name {
+        true => Ok(()),
+        false => Err(format!(
+            "the name {name:?} has spaces around it: remove them, as `{}` is another name",
+            name.trim()
+        )),
+    }
+}
+
 fn check_width<T>(matrix: &[Vec<T>], width: usize, what: &str) -> Result<(), String> {
     match matrix.iter().position(|row| row.len() != width) {
         Some(row) => Err(format!("row {row} of {what} needs {width} values")),
@@ -197,6 +208,8 @@ impl ConformalOptions {
             (None, _) => return Err("unit_ids needs the name of the unit in `unit`".into()),
             (Some(unit), _) => return Err(format!("unit_ids must give the {unit} of each row")),
         };
+        let mut names = rows.names().chain(units);
+        names.try_for_each(|name| check_spaces(name))?;
         let truth = rows.truth.as_ref().map_or(count, Vec::len);
         let augmented = rows.augmented.as_ref().map_or(count, Vec::len);
         let lengths = [rows.predictions.len(), samples.len(), units.len()];
@@ -222,7 +235,9 @@ impl ConformalOptions {
             let column =
                 column.ok_or_else(|| format!("groups must give the {name} of each row"))?;
             for (group, value) in groups.iter_mut().zip(column) {
-                group.push(label(value)?);
+                let name = label(value)?;
+                check_spaces(&name)?;
+                group.push(name);
             }
         }
         let groups = groups.iter().map(|group| json!(group).to_string());
@@ -283,8 +298,9 @@ pub fn calibrate_predictions(
     let mut options = options.clone();
     options.coverages.sort_by(f64::total_cmp);
     options.coverages.dedup();
-    let training = options.training_ids.take();
-    let training_units = options.training_unit_ids.take();
+    let clean = |names: BTreeSet<String>| names.iter().map(|name| name.trim().into()).collect();
+    let training: Option<BTreeSet<String>> = options.training_ids.take().map(clean);
+    let training_units: Option<BTreeSet<String>> = options.training_unit_ids.take().map(clean);
     let (levels, groups) = (&options.coverages, Some(ids.groups.as_slice()));
     let truth = rows.truth.as_ref();
     let truth = truth.ok_or("a calibration needs the measured truth")?;

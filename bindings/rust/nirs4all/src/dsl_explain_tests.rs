@@ -154,8 +154,10 @@ fn a_pipeline_that_is_not_affine_says_which_step() {
     let data = data();
     let record = run(json!([{"class": SNV}, step(RIDGE_STEP)]), &data).unwrap();
     let ask = |method: &str| {
-        let options = json!({"method": method, "sample_indices": [1, 8], "n_background": 4,
-            "n_permutations": 60});
+        let mut options = json!({"method": method, "sample_indices": [1, 8], "n_background": 4});
+        if method == "auto" {
+            options["n_permutations"] = json!(60);
+        }
         explain(&record, &data, options)
     };
     let (exact, drawn) = (ask("exact").unwrap(), ask("auto").unwrap());
@@ -335,10 +337,56 @@ fn a_wrong_option_says_what_to_change() {
             "interpolate",
         ),
         (json!({"n_background": 0}), "n_background"),
+        (json!({"group_width": 0}), "starts at 1"),
+        (json!({"group_ranges": []}), "is empty"),
+        (json!({"seed": 1_u64 << 53}), "2^53"),
+        (
+            json!({"method": "kernel", "n_permutations": 4}),
+            "n_coalitions",
+        ),
+        (
+            json!({"method": "permutation", "n_coalitions": 50}),
+            "n_permutations",
+        ),
+        (json!({"n_coalitions": 50}), "`kernel` and `lime`"),
     ] {
         let error = explain(&record, &data, options.clone()).unwrap_err();
         assert!(error.contains(words), "{options}: {error}");
     }
+}
+
+/// The summary is about the chosen target. One permutation gives no error, which is null.
+#[test]
+fn the_summary_follows_the_output() {
+    let mut data = data();
+    let y = rows(&data).into_iter().map(|row| [row[0], row[1] - row[2]]);
+    data["dataset"]["y"] =
+        json!({"dtype": "float64", "shape": [12, 2], "values": y.collect::<Vec<_>>()});
+    data["dataset"]["target_names"] = json!(["a", "b"]);
+    let record = run(
+        json!([{"model": {"class": PLS, "params": {"n_components": 2}}}]),
+        &data,
+    )
+    .unwrap();
+    let options = |output: Value| {
+        json!({"method": "permutation", "n_permutations": 1, "output": output,
+            "sample_indices": [1, 4, 9], "background_indices": [0, 2, 3]})
+    };
+    let answer = explain(&record, &data, options(json!(1))).unwrap();
+    let mean = |of: fn(f64) -> f64, output: usize| {
+        let values = attributions(&answer, output);
+        let one = |group| values.iter().map(|row| of(row[group])).sum::<f64>() / 3.0;
+        vec![(0..7).map(one).collect::<Vec<_>>()]
+    };
+    let signed = vec![read(&answer["summary"]["mean_signed"])];
+    same(&signed, &mean(|value| value, 1), 1e-12);
+    assert!((signed[0][0] - mean(|value| value, 0)[0][0]).abs() > 1e-3);
+    let absolute = vec![read(&answer["summary"]["mean_abs"])];
+    same(&absolute, &mean(f64::abs, 1), 1e-12);
+    let none = vec![vec![vec![Value::Null; 2]; 7]; 3];
+    assert_eq!(answer["std_error"], json!(none));
+    let named = explain(&record, &data, options(json!("b"))).unwrap();
+    assert_eq!(named["summary"], answer["summary"]);
 }
 
 /// The command reads the model of a `.n4a` file.
@@ -389,4 +437,7 @@ fn a_group_is_named_by_its_wavelengths() {
     let labels = Vec::from_iter(labels.map(|group| &group["label"]));
     assert_eq!(labels, ["1100–1107.5", "1110–1115"]);
     assert_eq!(answer["axis"]["kind"], "wavelength");
+    data["dataset"]["sources"][0]["axis_units"] = json!({});
+    let answer = explain(&record, &data, json!({})).unwrap();
+    assert_eq!(answer["axis"]["kind"], "feature_index");
 }
