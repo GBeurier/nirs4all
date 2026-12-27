@@ -126,6 +126,11 @@ async function observe(plan, recipe, work) {
     const given = plan.recipe_file ? owner(await n4a.command('recipe-read', { input: plan.recipe_file })) : recipe;
     return { fit: await portable(given, exact(read(plan.data))) };
   }
+  if (route === 'dataset') { // A file of a user: the recipe holds the options.
+    const warnings = [], say = console.warn;
+    console.warn = (message) => warnings.push(message);
+    try { return { fit: { dataset: exact((await n4a.dataset(plan.data, undefined, plan.recipe)).record), warnings } }; } finally { console.warn = say; }
+  }
   if (route === 'conformal-rows') {
     const { calibration: rows, query } = json(plan.data), names = ({ unit_ids: unitIds, origin_ids: originIds, groups }) => ({ unitIds, originIds, groups });
     const calibration = await n4a.calibratePredictions(rows.truth, rows.predictions, rows.sample_ids, { ...names(rows), augmented: rows.augmented, ...camel(JSON.parse(encode(recipe))) });

@@ -13,8 +13,8 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>272</strong> of 272</td><td><strong>266</strong> of 272</td><td><strong>267</strong> of 272</td><td><strong>267</strong> of 272</td><td><strong>264</strong> of 272</td></tr>
-<tr><td>Pending scenario</td><td>0</td><td>6</td><td>5</td><td>5</td><td>8</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>272</strong> of 272</td><td><strong>268</strong> of 272</td><td><strong>268</strong> of 272</td><td><strong>268</strong> of 272</td><td><strong>264</strong> of 272</td></tr>
+<tr><td>Pending scenario</td><td>0</td><td>4</td><td>4</td><td>4</td><td>8</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>343</strong> of 346</td><td><strong>345</strong> of 346</td><td><strong>346</strong> of 346</td><td><strong>334</strong> of 346</td><td><strong>346</strong> of 346</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>337</td><td>339</td><td>340</td><td>340</td><td>340</td></tr>
 <tr><td>Archive equals the direct call</td><td>337</td><td>339</td><td>340</td><td>328</td><td>340</td></tr>
@@ -104,36 +104,6 @@ most cases comes first. The reasons are those of the conformance files.
 
 <p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a></p>
 
-### Shared scenarios: `dataset`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python, Rust.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>R (1)<br>Octave (1)<br>Node/WASM (1)</td><td>Pending: The launcher of this host has no route for a file yet</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/dataset.one_table.yaml">dataset.one_table</a></p>
-
-### Shared scenarios: `native.workspace`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python, Octave, Node/WASM, Rust.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>R (1)</td><td>Pending: The launcher of R does not read the operation <code>workspace</code> yet</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.workspace.shared.yaml">native.workspace.shared</a></p>
-
 ### Methods: 10 methods
 
 <span class="sd-badge sd-bg-warning sd-bg-text-warning">owner limit</span> No entry for: Python, R, Octave, Rust.
@@ -179,7 +149,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Family</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="#scenarios-dataset">dataset</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td></tr>
+<tr><td><a href="#scenarios-dataset">dataset</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td></tr>
 <tr><td><a href="#scenarios-host-languages">host.languages</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-host-residual">host.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
 <tr><td><a href="#scenarios-host-sklearn">host.sklearn</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td></tr>
@@ -214,7 +184,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="#scenarios-native-validation-rows">native.validation_rows</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-native-views">native.views</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-native-weighted-pls">native.weighted_pls</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td></tr>
-<tr><td><a href="#scenarios-native-workspace">native.workspace</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
+<tr><td><a href="#scenarios-native-workspace">native.workspace</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-native-y-processing">native.y_processing</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td></tr>
 <tr><td><a href="#scenarios-portable-branch">portable.branch</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-portable-core">portable.core</a></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td><td><span class="sd-badge sd-outline-success sd-text-success">12/12</span></td></tr>
@@ -236,7 +206,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/dataset.arrays.yaml">dataset.arrays</a><br>A dataset from the arrays of a NumPy file and of a MATLAB file</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/dataset.one_table.yaml">dataset.one_table</a><br>One table with names, a target and spectra: the texts are metadata, and a column of numbers named by a word stays a feature with a warning<br><small>R, Octave, Node/WASM. Pending: The launcher of this host has no route for a file yet</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/dataset.one_table.yaml">dataset.one_table</a><br>One table with names, a target and spectra: the texts are metadata, and a column of numbers named by a word stays a feature with a warning</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>
@@ -921,7 +891,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.workspace.shared.yaml">native.workspace.shared</a><br>A workspace that one language writes is read by the others<br><small>R. Pending: The launcher of R does not read the operation <code>workspace</code> yet</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.workspace.shared.yaml">native.workspace.shared</a><br>A workspace that one language writes is read by the others</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>
