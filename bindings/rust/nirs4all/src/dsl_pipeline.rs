@@ -832,7 +832,7 @@ pub(crate) fn fit_dsl_pipeline(
 
 /// The columns that each step of a recipe gives, without a fit. The record is the one of a run,
 /// or it has `columns` in place of `dataset`: a number, or the number of each source.
-pub(crate) fn pipeline_columns(
+pub fn pipeline_columns(
     record: &Value,
     source_id: &str,
     library: &Path,

@@ -13,6 +13,7 @@ mod dsl_metadata_filter;
 mod dsl_more_rows;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
+pub use dsl_pipeline::pipeline_columns;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
 #[path = "dsl_roles.rs"]

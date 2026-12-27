@@ -161,11 +161,11 @@
    {
     "pipeline": 1,
     "dataset": 0,
-    "error": "libn4m InvalidArgument (1): n_components upper bound is 4; got 40, fold declared:0"
+    "error": "no pipeline of the recipe can be fitted: the step `models.pls.pls_regression` receives 4 columns, and n_components upper bound is 4; got 40"
    }
   ],
   "warnings": [
-   "1 of 2 recipes failed and is not in the comparison: pipelines[1] on datasets[0] (libn4m InvalidArgument (1): n_components upper bound is 4; got 40, fold declared:0). The best recipe is chosen among the 1 that worked."
+   "1 of 2 recipes failed and is not in the comparison: pipelines[1] on datasets[0] (no pipeline of the recipe can be fitted: the step `models.pls.pls_regression` receives 4 columns, and n_components upper bound is 4; got 40). The best recipe is chosen among the 1 that worked."
   ],
   "notices": [
    "the recipe gives no random state; Core set it to 91"

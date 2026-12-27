@@ -19,11 +19,10 @@ use crate::n4a::{
 };
 use crate::n4a_native_package::read_native_package;
 use crate::n4a_owner_portable::n4a_container_view;
-use crate::pipeline_workflow::dsl_pipeline::pipeline_columns;
 use crate::pipeline_workflow::dsl_sources::training_columns;
 use crate::pipeline_workflow::{
-    explain_pipeline, predict_pipeline, retrain_pipeline, run_pipeline, trained_on,
-    transform_pipeline, validate_pipeline,
+    explain_pipeline, pipeline_columns, predict_pipeline, retrain_pipeline, run_pipeline,
+    trained_on, transform_pipeline, validate_pipeline,
 };
 use crate::runs::{watch, RunError, RunWatcher};
 use crate::{charts, conformal, conformal_rows, results_read, robustness_page};

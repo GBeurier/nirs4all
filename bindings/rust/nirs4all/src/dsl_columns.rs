@@ -37,7 +37,7 @@ impl ColumnRules {
         if searched {
             self.searched.insert(operator.into());
         }
-        let declared = described.and_then(HostOperator::declared_columns);
+        let declared = described.and_then(|step| step.columns);
         let declared = declared.map(|columns| (key(operator, params), columns));
         self.hosts.extend(declared);
     }
@@ -180,7 +180,7 @@ pub(super) fn facts(
 /// A dataset with this number of columns, or with these sources, for a recipe that has none.
 /// Its two classes are the target of a regressor or of a classifier.
 pub(super) fn dataset_of(columns: &Value) -> Result<Value, String> {
-    const ROWS: usize = 20;
+    const ROWS: usize = 4;
     let refused = || {
         format!("`columns` is a number of columns, or an object with the number of each source, and it is {columns}")
     };

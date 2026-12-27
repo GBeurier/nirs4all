@@ -126,6 +126,7 @@ async function observe(plan, recipe, work) {
     const given = plan.recipe_file ? owner(await n4a.command('recipe-read', { input: plan.recipe_file })) : recipe;
     return { fit: await portable(given, exact(read(plan.data))) };
   }
+  if (route === 'columns') return { fit: owner(await n4a.pipelineColumns(recipe.pipeline, JSON.parse(encode(recipe.columns)))) };
   if (route === 'dataset') { // A file of a user: the recipe holds the options.
     const warnings = [], say = console.warn;
     console.warn = (message) => warnings.push(message);

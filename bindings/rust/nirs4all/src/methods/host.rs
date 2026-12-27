@@ -259,8 +259,7 @@ pub struct HostOperator {
     /// themselves and read no groups, as a search with its own `cv`.
     #[serde(default)]
     pub inner_folds: Vec<String>,
-    /// For the transformer of a step: how many columns it gives. Absent: not known before a fit,
-    /// except for a `column_aligned` operator, which gives as many as it receives.
+    /// For the transformer of a step: how many columns it gives. Absent: not known before a fit.
     #[serde(default)]
     pub columns: Option<HostColumns>,
 }
@@ -291,16 +290,6 @@ impl HostColumns {
             true => ColumnCount::Exact(given),
             false => ColumnCount::AtMost(given),
         }
-    }
-}
-
-impl HostOperator {
-    pub(crate) fn declared_columns(&self) -> Option<HostColumns> {
-        let aligned = self.capabilities.contains("column_aligned");
-        self.columns.or(aligned.then_some(HostColumns {
-            form: HostColumnsForm::Exact,
-            columns: None,
-        }))
     }
 }
 

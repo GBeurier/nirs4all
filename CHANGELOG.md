@@ -43,7 +43,9 @@
 
 - The command `pipeline-columns` gives the number of columns that each step of a recipe receives and gives, without a
   fit, from a dataset or from the numbers of columns alone. Each number is exact, the largest possible one, or unknown.
-  Methods answers for its methods, and a host for its operators with `columns` in the answer to `describe`.
+  Methods answers for its methods, and a host for its operators with `columns` in the answer to `describe`. The
+  function is `pipeline_columns` in Python, `pipelineColumns` in JavaScript and Octave, and a controller of these
+  languages declares `columns`.
 - A recipe whose pipelines all ask for more than their columns can give, such as 50 components of 20 columns, is
   refused before the first fit. The text names the step, the number asked and the columns that it receives. When one
   pipeline of a comparison can be fitted, the run goes on without the others, as before.

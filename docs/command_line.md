@@ -36,7 +36,7 @@ folds of the dataset needs the dataset.
   {"step": 1, "kind": "transform", "operators": ["n4m:preprocessing.scatter.snv"],
    "reads": {"form": "exact", "columns": 20}, "gives": {"form": "exact", "columns": 20}},
   {"step": 2, "kind": "model", "operators": ["n4m:models.pls.pls_regression"],
-   "reads": {"form": "exact", "columns": 20}, "gives": {"form": "unknown"},
+   "reads": {"form": "exact", "columns": 20}, "gives": {"form": "exact", "columns": 1},
    "refusal": "n_components upper bound is 20; got 50"}],
  "variants": [[]],
  "refusal": "no pipeline of the recipe can be fitted: ..."}
@@ -46,7 +46,8 @@ folds of the dataset needs the dataset.
   number is unknown for a step with a searched parameter, and for an operator that does not declare it. The
   result of a run has the real numbers.
 - A step has one row for each number that its places have: `sources` and `branch` name the place, and `variants`
-  the positions of the pipelines in the list `variants`. A row without `variants` is for all of them.
+  the positions of the pipelines in the list `variants`. A row without `variants` is for all of them. The branches side
+  by side have a row of the kind `feature_join`, under the step that opens them.
 - `refusal` of a row says why the step cannot be fitted. That of the answer is there when no pipeline of the recipe can be
   fitted: a run then stops with this text before its first fit.
 

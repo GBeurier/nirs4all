@@ -1427,6 +1427,16 @@ fn check_table(fit: &Value, file: &Path, spec: &Value, checks: &mut Checks) {
     push(checks, "dataset.warnings", said, format!("{found:?}"));
 }
 
+/// The columns of each step, against those of the scenario.
+fn check_columns(fit: &Value, spec: &Value, checks: &mut Checks) {
+    let named = |rows: &Value| {
+        let one = |row: &Value| ["step", "sources", "variants", "branch", "reads", "gives", "refusal"].map(|name| row[name].clone());
+        rows.as_array().into_iter().flatten().map(one).collect::<Vec<_>>()
+    };
+    push(checks, "columns.steps", named(&fit["steps"]) == named(&spec["steps"]), fit["steps"].to_string());
+    push(checks, "columns.refusal", fit["refusal"] == spec["refusal"], fit["refusal"].to_string());
+}
+
 /// Judge an executed run.
 fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks: &mut Checks) {
     let expect = &scenario["expect"];
@@ -1434,6 +1444,9 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
     if scenario["route"] == "dataset" {
         let file = relative(scenario_path, &scenario["data"]).unwrap_or_default();
         return check_table(&observation["fit"], &file, &expect["dataset"], checks);
+    }
+    if scenario["route"] == "columns" {
+        return check_columns(&observation["fit"], &expect["columns"], checks);
     }
     let input = |value: &Value| relative(scenario_path, value).map(|p| read_json(&p)).unwrap_or(Value::Null);
     // A host with a declared difference has its own expected values.

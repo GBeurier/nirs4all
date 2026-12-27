@@ -171,6 +171,7 @@ function [fit, replay, retrain, dataset] = observe(plan, plan_text, work)
 replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'recipe');
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
+if strcmp(plan.route, 'columns'), fit = owner(nirs4all.pipelineColumns(member(recipe, 'pipeline'), jsondecode(member(recipe, 'columns')))); return; end
 data = read(plan.data);
 if strcmp(plan.route, 'portable')
     if given(plan, 'recipe_file'), [~, recipe] = nirs4all.command('recipe-read', struct('input', plan.recipe_file)); end

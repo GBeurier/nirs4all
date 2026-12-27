@@ -1364,7 +1364,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     false => "",
                 };
                 let library = Path::new(required(values, "methods-library")?);
-                crate::pipeline_workflow::dsl_pipeline::pipeline_columns(&record, source, library)?
+                crate::pipeline_workflow::pipeline_columns(&record, source, library)?
             }
             "pipeline-save" => {
                 let destination = Path::new(required(values, "destination")?);

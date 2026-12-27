@@ -18,7 +18,7 @@ while true
         if any(strcmp(call.action, {'predict', 'predict_proba', 'transform', 'export'})), model = fitted{call.handle}; end
         switch call.action
             case 'describe'
-                if ~isempty(made), completed(made, call); fields.operator = described(made, call.operator); end
+                if ~isempty(made), fields.operator = described(made, call.operator, completed(made, call)); end
             case 'fit'
                 [model, fields] = learned(made, call, x, y); fitted{end+1} = model; fields.handle = numel(fitted);
             case 'load'
@@ -52,7 +52,7 @@ if ~isstruct(made) || ~isfield(made, 'kind') || ~strcmp(made.kind, 'controller')
 end
 end
 
-function operator = described(made, name)
+function operator = described(made, name, given)
 roles = {}; learns = {'none', 'optional'}; capabilities = {}; y = 'required'; params = {};
 if any(strcmp(made.task, 'regression')), roles{end+1} = 'regressor'; end
 if any(strcmp(made.task, 'classification')), roles{end+1} = 'classifier'; end
@@ -67,6 +67,8 @@ else
 end
 operator = struct('roles', {roles}, 'capabilities', {capabilities}, 'params', {params}, 'library', NaN, ...
     'inputs', struct('y', y, 'sample_weight', learns{made.weights + 1}));
+if isa(made.columns, 'function_handle'), made.columns = made.columns(given); end
+if ~isempty(made.columns), operator.columns = made.columns; end
 if exist(name) == 2, digest = hash('sha256', fileread(which(name))); operator.code = digest(1:12); end
 end
 
