@@ -199,7 +199,7 @@ another order.
 | `Predictions.aggregate(y_pred, group_ids, y_true=y_true)` on your own arrays | `pandas.DataFrame({"y_pred": y_pred, "y_true": y_true}).groupby(group_ids).mean()`. For the rows of a run, `result.top(1, by_repetition="lot")` |
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
-| `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
+| `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`. `result.searches` has the same mappings, with the `run_id` of each |
 | `result.top(5)` had the final models among its rows | The average of the folds for each candidate. `result.top(5, score_scope="refit")` ranks the final models, by their score on the test rows. For their validation score, `sorted(result.filter(fold_id="final"), key=lambda row: row["val_score"])` |
 | `best_params` on the rows of the final model only | The row of each fold has the parameters of its own search too. `result.final["best_params"]` has those of the final model |
 | `top(..., by_repetition="plot")` with an unknown column gave a warning | An error that names the columns of the metadata |

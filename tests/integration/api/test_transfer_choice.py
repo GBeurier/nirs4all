@@ -15,7 +15,7 @@ import pytest
 from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, RobustScaler, StandardScaler
 
 import nirs4all
@@ -52,12 +52,12 @@ def test_the_run_is_the_one_of_the_chosen_steps(tmp_path: Path) -> None:
 
 
 def test_a_choice_of_two_steps_predicts_from_the_workspace(tmp_path: Path) -> None:
-    """Each pair of a generator is one candidate, and the pair that was chosen meets three other rows in another order."""
+    """Each pair of a generator is one candidate, with the columns of its steps side by side. The chosen one meets three other rows in another order."""
     x, y = two_instruments()
     pair = {"_or_": [StandardScaler(with_std=False), RobustScaler(quantile_range=(20.0, 80.0)), roles.SNV()], "pick": 2}
     result = run([{"auto_transfer_preproc": {"preprocessing_spec": pair, "n_components": 3, "top_k": 1}}], x, y, tmp_path / "search")
     snv = FunctionTransformer(lambda rows: (rows - rows.mean(1, keepdims=True)) / rows.std(1, keepdims=True))
-    pairs = [make_pipeline(*steps, Ridge(0.1)).fit(x[:TRAIN], y[:TRAIN]) for steps in combinations(
+    pairs = [make_pipeline(make_union(*steps), Ridge(0.1)).fit(x[:TRAIN], y[:TRAIN]) for steps in combinations(
         (StandardScaler(with_std=False), RobustScaler(quantile_range=(20.0, 80.0)), snv), 2)]
     final, = result.predictions.filter_predictions(partition="test", fold_id="final")
     chosen = [model for model in pairs if np.allclose(model.predict(x[TRAIN:]), np.ravel(final["y_pred"]), rtol=0, atol=1e-9)]

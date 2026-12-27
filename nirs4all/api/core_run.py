@@ -107,7 +107,10 @@ def run_on_core(
     for notice in result.notices:
         logger.info(notice)
     result.artifacts_path = workspace
-    row = result.cv_best
+    try:
+        row = result.cv_best
+    except ValueError:  # Runs with other metrics have no best model together.
+        row = {}
     if row.get("rank_score") is not None:
         logger.info(f"The best model in validation is {row['model_name']}: {row['rank_metric']} = {row['rank_score']:.4g}")
     for run in runs:

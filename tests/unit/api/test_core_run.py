@@ -549,11 +549,12 @@ def test_the_best_row_of_the_folds_predicts_with_its_final_model(tmp_path):
 
 
 def test_the_row_of_the_only_fold_predicts_with_the_final_model():
-    """A single split has no `avg`: `cv_best` is its only fold."""
+    """The mean over a single split is its only fold, and both rows are those of the final model."""
     result = nirs4all.run([ShuffleSplit(1, test_size=0.25, random_state=0), {"model": Ridge()}], (X, Y, PARTS), save_artifacts=False)
-    assert result.cv_best["fold_id"] == "fold0"
-    np.testing.assert_allclose(np.ravel(result.predict(X[24:]).y_pred), np.ravel(nirs4all.predict(result.cv_best, X[24:]).y_pred))
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(result.cv_best, X[24:]).y_pred), Ridge().fit(X[:24], Y[:24]).predict(X[24:]), rtol=1e-6)
+    expected = Ridge().fit(X[:24], Y[:24]).predict(X[24:])
+    for fold in ("fold0", "avg"):
+        row, = result.predictions.filter_predictions(partition="val", fold_id=fold)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(row, X[24:]).y_pred), expected, rtol=1e-6)
 
 
 def test_the_row_of_one_fold_is_refused(tmp_path):

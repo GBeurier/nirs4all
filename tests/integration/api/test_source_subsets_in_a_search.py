@@ -83,7 +83,7 @@ def test_the_order_of_the_sources_comes_before_the_first_transform(tmp_path: Pat
     new = [block[TEST] for block in blocks]
     for rows in (_dataset(new, None), np.hstack(new)):  # Each source, or the columns side by side as in the training.
         np.testing.assert_allclose(np.ravel(nirs4all.predict(file, rows).y_pred), best[1], rtol=1e-9)
-    with pytest.raises(ValueError, match=r"14 columns; the sources .* 15 side by side"):
+    with pytest.raises(ValueError, match=r"14 columns where the sources of the training have 6 \+ 3 \+ 6"):
         nirs4all.predict(file, np.hstack(new)[:, 1:])
 
 

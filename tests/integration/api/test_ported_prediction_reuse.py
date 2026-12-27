@@ -127,7 +127,7 @@ def test_unsupported_retraining_is_refused_before_any_fit(options: dict[str, Any
 
 
 def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
-    """Fold models are not stored: the final model of the same configuration answers for a fold row."""
+    """The models of the folds are not stored: a row of one fold is refused, and the final model answers for the mean of the folds."""
     folds = RepeatedKFold(n_splits=2, n_repeats=1, random_state=42)
     steps: list[Any] = [MinMaxScaler(), SCALED_TARGET, folds, *({"model": PLSRegression(count), "name": f"PLS_{count}"} for count in (5, 8))]
     result = nirs4all.run(steps, (cohort["x"], cohort["y"], {"train": TRAIN}), refit={"top_k": 2}, workspace_path=tmp_path, save_charts=False, verbose=0)
@@ -143,4 +143,7 @@ def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], t
         _same(replay(final[f"PLS_{count}"]), model.fit(cohort["x"][:TRAIN], cohort["y"][:TRAIN]).predict(cohort["unseen"]))
     for row in rows:
         if str(row["fold_id"]) in ("fold0", "fold1"):
+            with pytest.raises(ValueError, match=f"the model of the fold `{row['fold_id']}` alone"):
+                replay(row)
+        else:
             _same(replay(row), np.ravel(replay(final[row["model_name"]]).y_pred))

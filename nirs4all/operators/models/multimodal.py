@@ -202,7 +202,7 @@ class _Multimodal(BaseEstimator):
             made = _rows(blocks[name], rows)
             made = made if transformer is None else transformer.transform(made)
             found = np.asarray(made.toarray() if issparse(made) else made, dtype=float)
-            if found.ndim != 2:
+            if found.ndim != 2 and (self.fusion == "early" or self._reads_widths()):
                 raise ValueError(f"The model reads one row of numbers for each sample, and the source `{name}` gives {found.shape[1:]}: use a transform such as `TensorPCA`.")
             if self.missing_source_policy == "zero_with_indicator":
                 full = np.zeros((len(rows), found.shape[1] + 1))
