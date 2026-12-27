@@ -319,7 +319,9 @@
 - `tuning` takes the names that a user writes, as `ridge__alpha`, and its results and the
   workspace keep them. `score_sample_ids` names the training rows that score the trials and
   that no model learns from. A `conformal_...` metric chooses the parameters by the width or the
-  coverage of the intervals, with `calibration_data`, whose rows train and score nothing.
+  coverage of the intervals, with `calibration_data`, from which no model learns. The width needs no
+  `score_data`. Notices and warnings say which rows chose the parameters, that they cannot calibrate the final
+  intervals, and that a metric of the coverage ranks the draw of the score rows.
 - `recipe-variants` lists the variants of a recipe without a run, with what each one changes from the
   first one in words. `recipe-expand` gives these words with `changes: true`.
 - `results-read` has two more questions: `compare` scores pairs of rows on the samples that both

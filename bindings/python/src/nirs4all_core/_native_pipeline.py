@@ -425,9 +425,9 @@ def run_pipeline(
 
     ``score_data`` is a dataset with the rows that score the trials of ``tuning``, in place of
     folds: no model learns from them. ``calibration_data`` is a dataset with the rows that
-    calibrate the intervals of each trial, for a ``metric`` as ``conformal_mean_width``: they
-    train and score nothing. ``test_data`` is a dataset with test rows. All have the sources of
-    ``data``.
+    calibrate the intervals of each trial, for a ``metric`` as ``conformal_mean_width``, which
+    needs no ``score_data``: no model learns from them. ``test_data`` is a dataset with test rows.
+    All have the sources of ``data``.
 
     ``aggregate`` adds scores by sample to a recipe in the DAG-ML DSL, for repeated
     measurements: ``column`` is the metadata column that names the sample of each row,

@@ -1257,11 +1257,93 @@ fn the_width_of_the_intervals_chooses_the_parameters() {
     assert_eq!(oof(&record), oof(&plain));
     let notices = record["results"]["manifest"]["run"]["notices"].to_string();
     assert!(
-        notices.contains("4 rows calibrated the intervals of each trial"),
+        notices.contains("4 rows calibrated the intervals"),
         "{notices}"
+    );
+    let warnings = record["results"]["manifest"]["run"]["warnings"].to_string();
+    assert!(
+        warnings.contains("the 3 score rows do not take part in the choice"),
+        "{warnings}"
     );
     let error = run_with(steps(1.0), &data, json!({"calibration_data": data})).unwrap_err();
     assert!(error.contains("`calibration_data` calibrates"), "{error}");
+}
+
+/// Scans of one sample, and samples of one group, give one score to the search as to a
+/// calibration of its final model, which knows that these rows chose its parameters.
+#[test]
+fn the_intervals_of_a_search_have_one_score_for_each_unit() {
+    use crate::pipeline_uncertainty::conformal_pipeline;
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let steps = json!([{"class": SCALE}, {"model": {"class": RIDGE, "params": {"alpha": 1.0}}}]);
+    let calibrates = |i: usize| (4..8).contains(&(i % 12));
+    let leaf = |i: usize| format!("leaf{}", i % 12);
+    let plot = |i: usize| format!("plot{}", i % 12 / 2);
+    for (scans, grouped, units) in [(3, false, 4), (1, true, 2), (3, true, 2)] {
+        let mut data = super::repetitions::scanned(scans);
+        let rows = 12 * scans;
+        data["fold_ids"] = json!(vec![Value::Null; rows]);
+        let column =
+            |name: &dyn Fn(usize) -> String| json!((0..rows).map(name).collect::<Vec<_>>());
+        if scans > 1 {
+            data["origin_ids"] = column(&leaf);
+        }
+        let raw = &mut data["dataset"];
+        raw["partitions"]["values"] = column(&|_| "train".into());
+        raw["metadata"]["plot"] = column(&plot);
+        if grouped {
+            raw["groups"] = json!({"dtype": "<U6", "shape": [rows], "values": column(&plot)});
+        }
+        let ids = raw["sample_ids"].as_array().unwrap().clone();
+        let listed = |kept: &dyn Fn(usize) -> bool| {
+            json!((0..rows)
+                .filter(|i| kept(*i))
+                .map(|i| &ids[i])
+                .collect::<Vec<_>>())
+        };
+        let tuning = json!({"sampler": "grid", "space": {"alpha": [0.125, 800.0]}, "coverage": 0.6,
+            "metric": "conformal_mean_width", "calibration_sample_ids": listed(&calibrates)});
+        let record = tuned(&steps, &tuning, &data, &json!({})).unwrap();
+        let width = summary(&record)["best_value"].as_f64().unwrap();
+
+        // The final model never saw these rows, so its calibration on them has the same width.
+        let mut request = json!({"model": record, "dataset": data, "partition": "test", "options":
+            {"coverages": [0.6], "multi_target_policy": "marginal", "small_sample_policy": "error"}});
+        request["dataset"]["dataset"]["partitions"]["values"] =
+            column(&|i| if calibrates(i) { "test" } else { "train" }.into());
+        if grouped {
+            request["options"]["unit"] = json!("plot");
+        }
+        let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+        let made = conformal_pipeline(&request.to_string(), None, None, &library(), "c", budget);
+        let made = made.unwrap();
+        let scores = made["calibrators"][0]["[]"]["scores"].as_array().unwrap();
+        assert_eq!(scores.len(), units);
+        let mut scores = Vec::from_iter(scores.iter().map(|score| score.as_f64().unwrap()));
+        scores.sort_by(f64::total_cmp);
+        let rank = ((units + 1) as f64 * 0.6).ceil() as usize;
+        let expected = 2.0 * scores[rank - 1];
+        assert!(
+            (width - expected).abs() < 1e-12,
+            "{scans} scans, {units} units: {width} {expected}"
+        );
+        assert_eq!(made["guarantee"], "invalidated");
+        assert!(made["warnings"]
+            .to_string()
+            .contains("used to train or select this model"));
+        let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+        let told = format!(
+            "{} rows calibrated the intervals of each trial and chose the parameters",
+            4 * scans
+        );
+        assert!(notices.contains(&told), "{notices}");
+        assert!(
+            notices.contains("cannot calibrate its intervals"),
+            "{notices}"
+        );
+    }
 }
 
 /// The place of the first test row.
