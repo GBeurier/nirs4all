@@ -117,7 +117,7 @@ fn text(part: &Value) -> Result<String, String> {
 }
 
 /// The outcome of a record, with its states.
-pub(crate) fn outcome(record: &Value) -> Result<TrainingOutcome, String> {
+pub fn outcome(record: &Value) -> Result<TrainingOutcome, String> {
     let text = text(&record["training_outcome"])?;
     TrainingOutcome::from_json_beside(&text, &read(record)?).map_err(|error| error.to_string())
 }
