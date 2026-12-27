@@ -16,7 +16,8 @@
 - The rows of a residual model have the name that the user gave it. They had the identifier of a node.
 - Python: a splitter of your own with `split(X, y=None)` alone runs in a recipe, without `get_n_splits` and `groups`.
 - **`target_partition` of a transfer method refuses a partition that holds samples of the run**, also when the scans have
-  other row names: the `repetition` of the dataset names the samples. The model had read scans of its test samples.
+  other row names: the `repetition` or the `sample_id` of the dataset names the samples. The model had read scans of its
+  test samples. A sample of the run can have the name `other:0`, which is a row of the reference `other` there.
 - Python: what `calibrate`, `robustness` and the other commands refuse is a `ValueError` too, as the refusals of a run. It
   was only a `RuntimeError`.
 - The scenario `spectral_scale` refuses a severity of -1 or less, which made each spectrum zero or upside down.
