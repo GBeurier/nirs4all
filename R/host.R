@@ -264,10 +264,8 @@
 }
 
 .nirs4all_host_message <- function(error) {
-  # Memory and packages belong to the machine; any other error refuses these rows.
-  machine <- inherits(error, "packageNotFoundError") ||
-    grepl("cannot allocate", conditionMessage(error), fixed = TRUE)
-  list(error = list(message = conditionMessage(error), refused = !machine))
+  # Packages belong to the machine; any other error refuses these rows. Core knows the texts about memory.
+  list(error = list(message = conditionMessage(error), refused = !inherits(error, "packageNotFoundError")))
 }
 
 #' Run R operators for a pipeline of any language
