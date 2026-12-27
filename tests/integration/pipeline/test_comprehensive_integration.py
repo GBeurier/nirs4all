@@ -136,8 +136,7 @@ class TestNirs4allIntegration:
             assert predictions.num_predictions > 0, f"No predictions for {transform.__class__.__name__}"
 
             # Verify preprocessing was applied
-            best_pred = result.best
-            assert result.report()[0]["steps"]
+            assert len(result.report()[0]["steps"]) == 1
 
     def test_q7_style_classification_from_regression(self, test_data_manager):
         """Test Q7-style classification by converting regression targets."""

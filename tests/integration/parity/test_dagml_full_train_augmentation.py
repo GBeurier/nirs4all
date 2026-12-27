@@ -8,10 +8,6 @@ interaction also compares row arrays.
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-from typing import Any
-
 import numpy as np
 import pytest
 from n4m import roles
@@ -20,7 +16,6 @@ from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
-from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -28,7 +23,7 @@ from nirs4all.data.config import DatasetConfigs
 from tests._core_reads import score_set
 
 from ._datasets import PARSER_FIXTURES, dataset_path
-from ._float32_targets import assert_complete_oof_rows, assert_float64_targets, float32_target_copy
+from ._float32_targets import assert_float64_targets, float32_target_copy
 
 pytestmark = pytest.mark.parity
 
@@ -107,6 +102,7 @@ def test_public_feature_branch_cv_without_refit_matches_legacy() -> None:
     native = nirs4all.run(pipeline, path, refit=False, save_artifacts=False, verbose=0)
 
     assert native.cv_best_score == pytest.approx(22.163764379113744, rel=1e-6)
+    assert native.final is None
     assert {row["partition"] for row in native.predictions.filter_predictions()} == {"train", "val", "test"}
 
 
@@ -185,6 +181,9 @@ def test_repetition_augmentation_keeps_groups_in_native_folds(with_exclusion: bo
     pipeline.extend([augmentation, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}])
     result = nirs4all.run(pipeline, configs, save_artifacts=False)
     assert np.isfinite(result.cv_best_score)
+    for fold in ("fold0_agg", "fold1_agg", "fold2_agg"):
+        (learned,), (judged,) = (result.filter(partition=part, fold_id=fold) for part in ("train", "val"))
+        assert len(judged["sample_ids"]) and not set(learned["sample_ids"]) & set(judged["sample_ids"])
 
 
 def test_repetition_exclusion_without_augmentation_matches_legacy() -> None:
@@ -214,15 +213,14 @@ def test_repetition_exclusion_without_augmentation_matches_legacy() -> None:
     assert not kept.all()
     direct = PLSRegression(n_components=2).fit(x_train[kept], y_train[kept]).predict(x_test).ravel()
     assert native.best_rmse == pytest.approx(root_mean_squared_error(y_test, direct), abs=1e-9)
-    # A scan row names its physical scans. An aggregated row has one value per
-    # specimen, so it has no physical scan identity.
+    # A row names its scans. An aggregated row has one value for each specimen, and names it.
     source_targets = {int(sample): value for sample, value in zip(dataset.index_column("sample", {}), y, strict=True)}
-    specimen_means = {np.mean(y[specimens == name]) for name in set(specimens)}
     rows = native.predictions.filter_predictions()
     for row in rows:
         truth = np.ravel(row["y_true"])
         if str(row["fold_id"]).endswith("_agg"):
-            assert all(min(abs(value - mean) for mean in specimen_means) < 1e-12 for value in truth)
+            assert len(set(row["sample_ids"])) == len(truth)
+            np.testing.assert_allclose(truth, [y[specimens == name].mean() for name in row["sample_ids"]], rtol=0, atol=1e-12)
         else:
             np.testing.assert_array_equal(truth, [source_targets[int(sample)] for sample in row["sample_indices"]])
     assert {str(row["fold_id"]).endswith("_agg") for row in rows} == {True, False}

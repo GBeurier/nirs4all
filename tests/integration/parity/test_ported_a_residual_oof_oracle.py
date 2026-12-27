@@ -17,12 +17,9 @@ import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.models.residual import ResidualModel
 
 pytestmark = pytest.mark.parity
 
@@ -61,7 +58,8 @@ class _Residual:
 
     def _fit_learner(self, rows: np.ndarray) -> Any:
         ordered, residuals = self._residuals(rows)
-        return self.learner().fit(self.x[ordered], residuals)
+        back = np.argsort(ordered)  # A forest depends on the order of its rows.
+        return self.learner().fit(self.x[ordered[back]], residuals[back])
 
     def gate_value(self, rows: np.ndarray) -> float:
         if self.gate != "auto":
@@ -103,7 +101,8 @@ def test_residual_choices_rank_on_the_fused_out_of_fold_error(tmp_path) -> None:
         "base": {"_or_": [base() for base in bases]}, "learner": {"_or_": [learner() for learner in learners]}, "gate": False,
     }}]
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
+        names = {"Residual_PLSRegression+Ridge", "Residual_Ridge+Ridge"}
+        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"] in names]
         np.testing.assert_allclose(sorted(row["val_score"] for row in rows), sorted(scores), rtol=0, atol=1e-6)
         assert result.cv_best_score == pytest.approx(min(scores), abs=1e-6)
         archive = result.export(tmp_path / "winner.n4a")

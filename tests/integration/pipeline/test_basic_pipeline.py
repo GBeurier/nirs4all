@@ -139,8 +139,7 @@ class TestBasicPipelineIntegration:
         assert predictions.num_predictions > 0
 
         # Verify preprocessing information is stored
-        best_pred = predictions.top(1)[0]
-        assert result.report()[0]["steps"]
+        assert [step["name"] for step in result.report()[0]["steps"]] == ["StandardScaler", "detrend", "gaussian"]
 
     def test_feature_augmentation_basic(self, test_data_manager):
         """Test basic feature augmentation functionality."""

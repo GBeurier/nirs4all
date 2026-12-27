@@ -16,6 +16,8 @@ from nirs4all.data import DatasetConfigs
 from tests.fixtures.data_generators import TestDataManager
 from tests.fixtures.spectra import regression_dataset
 
+from .test_merge_strategies import assert_joined
+
 # ===========================================================================
 # Duplication branches + auto merge
 # ===========================================================================
@@ -35,7 +37,7 @@ class TestAutoMergeDuplicationBranch:
             {"model": PLSRegression(n_components=5)},
         ]
         result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0)
-        assert np.isfinite(result.best_rmse)
+        assert_joined(result, dataset, [roles.SNV(), roles.MSC()], PLSRegression(n_components=5))
 
     def test_merge_true(self, dataset):
         """{"merge": True} resolves to feature merge for duplication."""
@@ -45,7 +47,7 @@ class TestAutoMergeDuplicationBranch:
             {"model": PLSRegression(n_components=5)},
         ]
         result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0)
-        assert np.isfinite(result.best_rmse)
+        assert_joined(result, dataset, [roles.SNV(), roles.MSC()], PLSRegression(n_components=5))
 
     def test_merge_dict_branch(self, dataset):
         """{"merge": {"branch": True}} resolves to feature merge."""
@@ -55,7 +57,7 @@ class TestAutoMergeDuplicationBranch:
             {"model": PLSRegression(n_components=5)},
         ]
         result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0)
-        assert np.isfinite(result.best_rmse)
+        assert_joined(result, dataset, [roles.SNV(), roles.MSC()], PLSRegression(n_components=5))
 
 
 # ===========================================================================

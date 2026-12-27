@@ -15,12 +15,18 @@ import nirs4all
 from nirs4all.operators.models import MetaModel
 
 
+def _out_of_fold(result, model: str) -> np.ndarray:
+    """The validation probabilities of the second class, in the order of the data."""
+    (row,) = result.filter(model_name=model, partition="val", fold_id="avg")
+    return np.asarray(row["y_proba"], float)[np.argsort(row["sample_indices"]), 1]
+
+
 @pytest.mark.parity
 @pytest.mark.parametrize("first_probability", [False, True])
 def test_second_named_meta_reuses_base_probability_columns(
     tmp_path, monkeypatch: pytest.MonkeyPatch, first_probability: bool,
 ) -> None:
-    """A later meta sees prior-meta class-1 and base class-1 probabilities in that order."""
+    """A later meta sees prior-meta class-1 and base class-1 probabilities in that order. The first one reads probabilities in both cases."""
     features, targets = make_classification(
         n_samples=60, n_features=6, n_informative=4, n_redundant=0, random_state=19,
     )
@@ -63,6 +69,13 @@ def test_second_named_meta_reuses_base_probability_columns(
             assert np.isfinite(predicted).all()
             assert row["val_score"] == pytest.approx(balanced_accuracy_score(truth, predicted), abs=1e-6)
         x = features[:7]
+        bases = [LogisticRegression(max_iter=300).fit(features, targets), RandomForestClassifier(n_estimators=12, random_state=11).fit(features, targets)]
+        first = LogisticRegression(max_iter=300).fit(
+            np.column_stack([_out_of_fold(native, name) for name in ("LogisticRegression", "RandomForestClassifier")]), targets)
+        first_new = first.predict_proba(np.column_stack([base.predict_proba(x)[:, 1] for base in bases]))[:, 1]
+        second = LogisticRegression(max_iter=300).fit(
+            np.column_stack([_out_of_fold(native, name) for name in ("first", "RandomForestClassifier")]), targets)
+        expected = second.predict_proba(np.column_stack([first_new, bases[1].predict_proba(x)[:, 1]]))
         archive = native.export(tmp_path / "multi_source_probability.n4a")
         def forbid_fit(*args, **kwargs):
             pytest.fail("explicit archive replay refitted a stacking producer")
@@ -70,5 +83,8 @@ def test_second_named_meta_reuses_base_probability_columns(
         with monkeypatch.context() as no_fit:
             for model in (LogisticRegression, RandomForestClassifier):
                 no_fit.setattr(model, "fit", forbid_fit)
+            replayed = nirs4all.predict(archive, x)
+        np.testing.assert_array_equal(np.ravel(replayed.y_pred), expected.argmax(axis=1))
+        np.testing.assert_allclose(replayed.y_proba, expected, rtol=0, atol=1e-6)
     finally:
         native.close()

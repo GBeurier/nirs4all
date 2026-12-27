@@ -1,17 +1,4 @@
-"""
-Integration tests for MergeController Phase 8: Prediction Mode & Artifacts.
-
-Tests:
-- Train → Save → Predict roundtrip with merge steps
-- Feature merge prediction mode
-- Prediction merge prediction mode
-- Mixed merge prediction mode
-- Bundle export/import with merge
-- Merge config serialization/deserialization
-
-These tests verify the Phase 8 implementation from the branching_concat_merge_design.
-"""
-
+"""Models after a merge: what they learn from, and their predictions on new data from the run and from its workspace."""
 
 import numpy as np
 import pytest
@@ -19,10 +6,14 @@ from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
+from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests._core_reads import predict_stored
+
+from .test_merge_strategies import assert_joined
 
 
 def create_test_dataset(
@@ -45,6 +36,11 @@ def create_test_dataset(
     dataset.add_targets(y[n_train:])
 
     return dataset
+
+
+def _part(dataset, name):
+    return dataset.x({"partition": name}, layout="2d"), np.ravel(dataset.y({"partition": name}))
+
 
 def create_new_prediction_data(
     n_samples: int = 20,
@@ -96,26 +92,12 @@ class TestFeatureMergePredictionMode:
 
         result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
+        assert_joined(result, dataset, [roles.SNV(), roles.MSC()], Ridge(alpha=1.0))
 
-        # Get a test prediction to use for prediction mode
-        test_preds = result.predictions.filter_predictions(partition="test")
-        assert len(test_preds) > 0, "merge pipeline should produce test predictions for prediction mode"
-        best_pred = test_preds[0]
-
-        # Create new data for prediction
         new_data = create_new_prediction_data()
-
-        # Run prediction on new data
-
-        # Predict using the trained pipeline
-        pred_results = nirs4all.predict(best_pred, new_data)
-
-        # Verify prediction results
-        assert pred_results is not None
-        assert len(pred_results) > 0
+        expected = make_pipeline(make_union(roles.SNV(), roles.MSC()), Ridge(alpha=1.0)).fit(*_part(dataset, "train")).predict(_part(new_data, "test")[0])
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(result.final, new_data).y_pred), expected, rtol=1e-6)
+        np.testing.assert_allclose(np.ravel(predict_stored(workspace_path, result.run_id, new_data).y_pred), expected, rtol=1e-6)
 
 class TestPredictionMergePredictionMode:
     """Test prediction merge (stacking) train → predict roundtrip."""
@@ -150,9 +132,9 @@ class TestPredictionMergePredictionMode:
 
         result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
+        replay = predict_stored(workspace_path, result.run_id, _part(dataset, "test")[0])
+        np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(result.final["y_pred"]), rtol=1e-9)
+
 
 class TestMixedMergePredictionMode:
     """Test mixed merge (features + predictions) train → predict roundtrip."""
@@ -190,9 +172,8 @@ class TestMixedMergePredictionMode:
 
         result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
-        # Verify predictions were generated
-        assert result is not None
-        assert result.num_predictions > 0
+        replay = predict_stored(workspace_path, result.run_id, _part(dataset, "test")[0])
+        np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(result.final["y_pred"]), rtol=1e-9)
 
 
 class TestMergeWithBranching:
@@ -220,11 +201,9 @@ class TestMergeWithBranching:
             {"model": Ridge(alpha=1.0)},
         ]
 
-
         result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
-        # Should have predictions (if merge properly exited branch mode)
-        assert result is not None
+        assert_joined(result, dataset, [roles.SNV(), roles.MSC()], Ridge(alpha=1.0))
 
     def test_selective_branch_merge(self, workspace_path):
         """Test merging specific branches by index."""
@@ -244,7 +223,9 @@ class TestMergeWithBranching:
 
         result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
-        assert result is not None
+        smoothing = roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")
+        assert_joined(result, dataset, [roles.SNV(), smoothing], Ridge(alpha=1.0))
+
 
 class TestMergeIncludeOriginal:
     """Test merge with include_original option."""
@@ -266,4 +247,4 @@ class TestMergeIncludeOriginal:
 
         result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert result is not None
+        assert_joined(result, dataset, [MinMaxScaler(), make_pipeline(MinMaxScaler(), roles.SNV())], Ridge(alpha=1.0))
