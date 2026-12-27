@@ -113,10 +113,7 @@ class PredictResult:
         points = self.metadata.get("cut_points")
         if points is None:
             return None
-        shape = np.shape(raw_targets)
-        if np.prod(shape) != self.y_pred.size or shape[:1] != (len(self),):
-            raise ValueError(f"the measured values have the shape {shape}, and the predictions {self.shape}")
-        return nirs4all_core.scoring_targets(raw_targets, points, validity_mask)
+        return nirs4all_core.scoring_targets(raw_targets, points, validity_mask, self.y_pred)
 
     def to_numpy(self) -> np.ndarray:
         """The same as `y_pred`."""

@@ -5,11 +5,12 @@ A file sets the attributes of these objects, so their names are those of 1.10.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
+from n4m.roles import NativeRegressor
 from n4m.transform.scatter import SNV
 from n4m.transform.smoothing import SavitzkyGolay
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -17,11 +18,42 @@ from sklearn.base import BaseEstimator, TransformerMixin
 
 @dataclass(frozen=True)
 class Rows:
-    """New rows: the matrix of all their columns, their sources by name, and their metadata columns."""
+    """New rows: the matrix of all their columns, or their named sources with the rows that have each one, and their metadata columns."""
 
     x: Any
-    sources: Mapping[str, np.ndarray]
-    metadata: Mapping[str, np.ndarray]
+    sources: Mapping[str, np.ndarray] = field(default_factory=dict)
+    metadata: Mapping[str, np.ndarray] = field(default_factory=dict)
+    present: Mapping[str, np.ndarray] = field(default_factory=dict)
+
+    @property
+    def matrix(self) -> Any:
+        if self.x is None:
+            raise ValueError("The file does not name the sources of its model: pass their blocks in the order of the training, as {'X': [first, second]}.")
+        return self.x
+
+    def blocks(self, widths: Sequence[int], names: Sequence[str] = ()) -> list[np.ndarray]:
+        """The sources in the order of the model: by name when its file has the names, and by position otherwise."""
+        if self.sources:
+            return [self.source(name) for name in names or self.sources]
+        if self.matrix.shape[1] != sum(widths):
+            raise ValueError(f"The model reads {len(widths)} sources with {list(widths)} columns, and the new rows have {self.matrix.shape[1]} columns.")
+        return np.split(self.matrix, np.cumsum(widths)[:-1], axis=1)
+
+    def source(self, name: str, partial: bool = False) -> np.ndarray:
+        if name not in self.sources:
+            raise ValueError(f"The model reads the source {name!r}, and the new rows do not have it.")
+        if not partial and not self.present[name].all():
+            raise ValueError(f"The model needs the source {name!r} for each row, and {int((~self.present[name]).sum())} of the new rows lack it.")
+        return self.sources[name]
+
+    def with_presence(self, name: str, width: int, read: Callable[[np.ndarray], np.ndarray]) -> np.ndarray:
+        """The `width` columns that `read` makes of a source, zeros for the rows that lack it, and a column with 1 for those that have it."""
+        block, present = self.source(name, partial=True), self.present[name]
+        result = np.zeros((len(present), width + 1))
+        result[:, -1] = present
+        if present.any():
+            result[present, :-1] = read(block[present])
+        return result
 
 
 def _columns(values: Any) -> np.ndarray:
@@ -56,8 +88,11 @@ class ExportedModel(Model):
     estimator: Any
     y_transform: Any
 
+    def _input(self, rows: Rows) -> Any:
+        return rows if isinstance(self.estimator, SourceEstimator) else rows.matrix
+
     def numbers(self, rows: Rows) -> np.ndarray:
-        found = _columns(self.estimator.predict(rows if isinstance(self.estimator, SourceEstimator) else rows.x))
+        found = _columns(self.estimator.predict(self._input(rows)))
         return found if self.y_transform is None else np.asarray(self.y_transform.inverse_transform(found))
 
     def predict(self, rows: Rows) -> np.ndarray:
@@ -67,7 +102,7 @@ class ExportedModel(Model):
         return np.asarray(self.y_transform.decoder.inverse_transform(found)) if isinstance(self.y_transform, LabelTransform) else found
 
     def probabilities(self, rows: Rows) -> np.ndarray:
-        return _columns(self.estimator.predict_proba(rows.x))
+        return _columns(self.estimator.predict_proba(self._input(rows)))
 
     def class_scores(self, rows: Rows) -> tuple[np.ndarray, list[Any]] | None:
         if isinstance(self.estimator, Model):
@@ -103,9 +138,7 @@ class MeanOfSources(MeanModel):
     source_widths: list[int]
 
     def _inputs(self, rows: Rows) -> list[Rows]:
-        if rows.x.shape[1] != sum(self.source_widths):
-            raise ValueError(f"The model reads {len(self.source_widths)} sources with {self.source_widths} columns, and the new rows have {rows.x.shape[1]} columns.")
-        return [replace(rows, x=block) for block in np.split(rows.x, np.cumsum(self.source_widths)[:-1], axis=1)]
+        return [replace(rows, x=block) for block in rows.blocks(self.source_widths)]
 
 
 class ModelPerValue(Model):
@@ -120,7 +153,7 @@ class ModelPerValue(Model):
         values = np.asarray([str(value) for value in rows.metadata[self.metadata_key]])
         if unknown := sorted(set(values) - set(self.members)):
             raise ValueError(f"The model knows the values {', '.join(self.members)} of {self.metadata_key!r}, and not {unknown[0]}.")
-        found = {value: self.members[value].numbers(replace(rows, x=rows.x[values == value])) for value in np.unique(values)}
+        found = {value: self.members[value].numbers(replace(rows, x=rows.matrix[values == value])) for value in np.unique(values)}
         result = np.empty((len(values), next(iter(found.values())).shape[1]))
         for value, numbers in found.items():
             result[values == value] = numbers
@@ -136,17 +169,19 @@ class StackedModel(Model):
     reduction_groups: list[dict[str, Any]] | None
 
     def _features(self, rows: Rows) -> Rows:
-        if self.source_names is not None:
-            raise ValueError("This version does not read a stack of 1.10 on raw sources. Predict with nirs4all 1.10, or train again.")
         state, count = vars(self), len(self.base_members)
         reads = state.get("probability_sources", (state.get("probability_base", False),) * count)
         selected = state.get("selected_probability_sources", (False,) * count)
 
         def block(at: int, forced: bool = False) -> np.ndarray:
             member = self.base_members[at]
-            if not reads[at] and not forced:
-                return _columns(member.numbers(rows))
-            return _columns(member.probabilities(rows))
+            read = member.probabilities if reads[at] or forced else member.numbers
+            if self.source_names is None:
+                return _columns(read(rows))
+            name, trained = self.source_names[at], vars(member)["estimator"]
+            if getattr(trained, "multimodal_missing_source_policy", "error") == "error":
+                return _columns(read(replace(rows, x=rows.source(name))))
+            return rows.with_presence(name, trained.multimodal_prediction_width, lambda values: _columns(read(replace(rows, x=values))))
 
         def one_class(at: int, values: np.ndarray) -> np.ndarray:
             """A probability read as one column: the second of two classes, or the first of more."""
@@ -155,12 +190,10 @@ class StackedModel(Model):
 
         blocks = []
         for group in [{"members": [at]} for at in range(count)] if self.reduction_groups is None else self.reduction_groups:
-            if group.get("aggregate") not in (None, "mean", "proba_mean"):
-                raise ValueError(f"This version does not read the aggregation `{group['aggregate']}` of a stack of 1.10. Predict with nirs4all 1.10, or train again.")
             found = [block(at, bool(group.get("proba"))) for at in group["members"]]
-            blocks.append(one_class(group["members"][0], np.mean(found, axis=0)))
+            blocks.append(one_class(group["members"][0], np.average(found, axis=0, weights=group.get("weights"))))
         estimator = self.meta_member.estimator
-        features = [chain.transform(rows.x) for chain in getattr(estimator, "_nirs4all_mixed_branches", ())]
+        features = [chain.transform(rows.matrix) for chain in getattr(estimator, "_nirs4all_mixed_branches", ())]
         return replace(rows, x=np.column_stack([*features, *blocks] if getattr(estimator, "_nirs4all_features_first", False) else [*blocks, *features]))
 
     def numbers(self, rows: Rows) -> np.ndarray:
@@ -195,6 +228,9 @@ class ResidualModel(Model):
 
 class FittedStep(TransformerMixin, BaseEstimator):
     """A step of a pipeline that the file holds fitted."""
+
+    def fit(self, X: Any, y: Any = None) -> FittedStep:  # A pipeline wants this method of its last step.
+        return self
 
     def __sklearn_is_fitted__(self) -> bool:
         return True
@@ -232,11 +268,9 @@ class FittedChain:
         return np.hstack([_apply(steps, block) for steps, block in zip(self.source_steps, blocks, strict=True)])
 
 
-def _by_source(X: np.ndarray, widths: tuple[int, ...], chains: list[list[Any]]) -> list[np.ndarray]:
-    """The sources of a matrix, each after its own steps."""
-    if X.shape[1] != sum(widths):
-        raise ValueError(f"The model reads {len(widths)} sources with {list(widths)} columns, and the new rows have {X.shape[1]} columns.")
-    return [_apply(steps, part) for steps, part in zip(chains, np.split(X, np.cumsum(widths)[:-1], axis=1), strict=True)]
+def _joined(blocks: list[np.ndarray], chains: list[list[Any]]) -> np.ndarray:
+    """The columns of the sources side by side, each after its own steps."""
+    return np.hstack([_apply(steps, block) for steps, block in zip(chains, blocks, strict=True)])
 
 
 def _apply(steps: list[Any], X: Any) -> np.ndarray:
@@ -245,15 +279,25 @@ def _apply(steps: list[Any], X: Any) -> np.ndarray:
     return np.asarray(X.toarray() if hasattr(X, "toarray") else X)
 
 
-class JoinedSources:
+class SourceEstimator:
+    """An estimator that reads the sources of the rows."""
+
+    def predict(self, rows: Rows) -> np.ndarray:
+        raise NotImplementedError
+
+
+class JoinedSources(SourceEstimator):
     """The steps of each source, and one model on their columns side by side."""
 
     _model: Any
     _source_chains: list[list[Any]]
     _source_widths: tuple[int, ...]
+    #: The sources by name in their order, in the file of a dataset with named sources.
+    multimodal_input_schema: Mapping[str, Any] | None = None
 
-    def predict(self, X: Any) -> np.ndarray:
-        return np.asarray(self._model.predict(np.hstack(_by_source(X, self._source_widths, self._source_chains))))
+    def predict(self, rows: Rows) -> np.ndarray:
+        names = list(self.multimodal_input_schema or ())
+        return np.asarray(self._model.predict(_joined(rows.blocks(self._source_widths, names), self._source_chains)))
 
 
 class MergedBranches(FittedStep):
@@ -341,13 +385,6 @@ class TensorPCA(FittedStep):
         return np.asarray(self.pca_.transform(np.asarray(X, dtype=float).reshape(len(X), -1)))
 
 
-class SourceEstimator:
-    """An estimator that reads named sources."""
-
-    def predict(self, rows: Rows) -> np.ndarray:
-        raise NotImplementedError
-
-
 class MultimodalEstimator(SourceEstimator):
     """The sources in their order, for a multimodal regressor, or for a model of n4m on blocks of columns."""
 
@@ -358,30 +395,44 @@ class MultimodalEstimator(SourceEstimator):
 
     def predict(self, rows: Rows) -> np.ndarray:
         if self.source_names is None:
-            return np.asarray(self._model.predict(np.hstack(_by_source(rows.x, self._source_widths, self._block_chains))))
-        if missing := sorted(set(self.source_names) - set(rows.sources)):
-            raise ValueError(f"The model reads the source {missing[0]!r}, and the new rows do not have it.")
-        return np.asarray(self._model.fused(rows.sources))
+            return np.asarray(self._model.predict(_joined(rows.blocks(self._source_widths), self._block_chains)))
+        return np.asarray(self._model.fused(rows))
 
 
-class MultimodalRegressor(BaseEstimator):
-    """A transform for each source, and one model on their columns side by side."""
+class MultimodalModel(BaseEstimator):
+    """A transform for each source and one model on their blocks, or such a model for each target."""
 
     source_names_: tuple[str, ...]
     source_weights_: dict[str, float]
+    output_widths_: dict[str, int]
     transformers_: dict[str, Any]
     fusion_: str
+    missing_source_policy_: str
     model_: Any
+    target_models_: list[MultimodalModel] | None = None
 
-    def fused(self, sources: Mapping[str, np.ndarray]) -> np.ndarray:
-        if self.fusion_ != "early" or vars(self).get("target_models_"):
-            raise ValueError("This version reads the multimodal models of 1.10 with an early fusion and one model. Predict with nirs4all 1.10, or train again.")
+    def fused(self, rows: Rows) -> np.ndarray:
+        if self.target_models_:
+            return np.column_stack([model.fused(rows) for model in self.target_models_])
         blocks = []
         for name in self.source_names_:
-            step = self.transformers_[name]
-            values = sources[name] if step is None else step.transform(sources[name])
-            blocks.append(self.source_weights_[name] * np.asarray(values.toarray() if hasattr(values, "toarray") else values, dtype=float))
-        return np.asarray(self.model_.predict(np.concatenate(blocks, axis=1)))
+            steps = [] if self.transformers_[name] is None else [self.transformers_[name]]
+            if self.missing_source_policy_ == "error":
+                block = _columns(_apply(steps, rows.source(name)))
+            else:
+                block = rows.with_presence(name, self.output_widths_[name] - 1, lambda values, steps=steps: _columns(_apply(steps, values)))  # type: ignore[misc]
+            blocks.append(self.source_weights_[name] * block.astype(float))
+        return np.asarray(self.model_.predict(np.hstack(blocks) if self.fusion_ == "early" or isinstance(self.model_, NativeRegressor) else blocks))
+
+
+class TargetModels(BaseEstimator):
+    """The model of one source in a stack, which learned each target from the rows that have it."""
+
+    source_name: str
+    model_: MultimodalModel
+
+    def predict(self, X: Any) -> np.ndarray:
+        return np.asarray(self.model_.fused(Rows(None, {self.source_name: X}, present={self.source_name: np.ones(len(X), dtype=bool)})))
 
 
 class TorchEstimator(BaseEstimator):
@@ -405,7 +456,7 @@ class TorchStack(SourceEstimator):
     def predict(self, rows: Rows) -> np.ndarray:
         nodes = {node["id"]: node["metadata"] for node in self.package["effective_plan"]["graph_plan"]["graph"]["nodes"]}
         fitted = {record["node_id"]: self.artifacts[record["artifact"]["id"]]["estimator"] for record in self.package["execution_bundle"]["refit_artifacts"]}
-        found = {name: _columns(model.predict(np.hstack([rows.sources[source] for source in nodes[name]["source_selection"]])))
+        found = {name: _columns(model.predict(np.hstack([rows.source(source) for source in nodes[name]["source_selection"]])))
                  for name, model in fitted.items() if isinstance(model, TorchEstimator)}
         last = self.package["output_bindings"][0]["node_id"]
         return found[last] if last in found else _columns(fitted[last].predict(np.hstack([found[name] for name in nodes[last]["prediction_source_order"]])))
@@ -455,7 +506,9 @@ CLASSES: dict[str, type] = {
     "SavitzkyGolay": Smoothing,
     "TensorPCA": TensorPCA,
     "_MultiBlockEstimator": MultimodalEstimator,
-    "MultimodalRegressor": MultimodalRegressor,
+    "MultimodalRegressor": MultimodalModel,
+    "MultimodalClassifier": MultimodalModel,
+    "_PerTargetLateEstimator": TargetModels,
     "DagMLTorchEstimator": TorchEstimator,
     "CapturedTorchTopology": TorchStack,
 }

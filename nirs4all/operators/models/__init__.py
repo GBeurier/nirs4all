@@ -7,26 +7,16 @@ from .meta import BranchScope, MetaModel, StackingConfig, TestAggregation
 from .multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
 from .residual import ResidualModel
 from .selection import AllPreviousModelsSelector, DiversitySelector, ExplicitModelSelector, SourceModelSelector, TopKByMetricSelector
-from .sklearn import (
-    OKLMPLS,
-    IdentityFeaturizer,
-    PolynomialFeaturizer,
-    RBFFeaturizer,
-    TabPFNNIRSRegressor,
-)
+from .sklearn import TabPFNNIRSRegressor
 
 __all__ = [
-    "OKLMPLS",
     "AllPreviousModelsSelector",
     "BranchScope",
     "DiversitySelector",
     "ExplicitModelSelector",
-    "IdentityFeaturizer",
     "MetaModel",
     "MultimodalClassifier",
     "MultimodalRegressor",
-    "PolynomialFeaturizer",
-    "RBFFeaturizer",
     "ResidualModel",
     "SourceModelSelector",
     "StackingConfig",

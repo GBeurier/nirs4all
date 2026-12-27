@@ -176,7 +176,7 @@ def _has_splitter(recipe: Any) -> bool:
 
 def sample_names(data: SpectroDataset) -> dict[Any, str]:
     """The name that a run gives to each sample id of `data`."""
-    return dict(zip(data.index_column("sample"), row_names(data.declared()[0]), strict=False))
+    return dict(zip(data.index_column("sample"), row_names(data.declared()[0])[0], strict=False))
 
 
 def record_of(data: Any) -> dict[str, Any]:

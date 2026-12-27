@@ -15,6 +15,7 @@ from zipfile import ZipFile
 import nirs4all_core as core
 import numpy as np
 import pytest
+from nirs4all_io import MultimodalDataset
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
@@ -78,6 +79,24 @@ def test_a_multimodal_archive_of_1_10_predicts_the_same_values() -> None:
     rows = cohorts.four_modalities(29, prediction=True)
     result = nirs4all.predict(ROOT / "1.10.0" / "multimodal_early_fusion.n4a", rows)
     _assert_same(result.y_pred, _expected("1.10.0", "multimodal_early_fusion/y_pred"))
+
+
+@pytest.mark.parametrize("name", make.SOURCE_STACKS)
+def test_the_models_of_1_10_on_named_sources_predict_the_same_values(name: str) -> None:
+    rows = make.named_sources(False, **make.SOURCE_STACKS[name])
+    _assert_same(nirs4all.predict(ROOT / "1.10.0" / f"{name}.n4a", rows).y_pred, _expected("1.10.0", f"{name}/y_pred"))
+
+
+def test_a_model_of_1_10_finds_its_sources_by_name_and_needs_them_all() -> None:
+    rows = make.named_sources(False)
+    turned = MultimodalDataset(dict(reversed(rows.sources.items())), sample_ids=rows.sample_ids, partitions=["predict"] * len(rows), task_type="regression")
+    for name in ("stacked_sources", "joined_named_sources"):
+        path = ROOT / "1.10.0" / f"{name}.n4a"
+        _assert_same(nirs4all.predict(path, turned).y_pred, _expected("1.10.0", f"{name}/y_pred"))
+        with pytest.raises(ValueError, match="needs the source 'a' for each row, and 3 of the new rows lack it"):
+            nirs4all.predict(path, make.named_sources(False, missing=True))
+    with pytest.raises(ValueError, match="does not name the sources"):
+        nirs4all.predict(ROOT / "1.10.0" / "stacked_branches.n4a", rows)
 
 
 @pytest.mark.torch

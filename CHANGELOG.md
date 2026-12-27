@@ -11,11 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- **The files of 1.10 with a model on named sources predict the values of 1.10**: stacks of `by_source` branches, also with
+  probabilities, missing rows or a model for each target, sources joined for one model, and `MultimodalClassifier`. They were
+  refused or stopped on an internal error. A stack with a `weighted_mean` is read too, and a new row that lacks a source stops a
+  model that needs it: it was predicted from the filling values.
+- **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
+  and its penalty is in no publication. The new class is the published part, equal to scikit-learn and PyDMD.
 - **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.
+  Rows that a `selector` takes from a dataset keep the names of their samples without `sample_id_column`, and the copies of
+  an augmentation are left out.
+- **Declared sample names `s0`, `s1` are compared as any other name** by `calibrate`, `robustness` and `retrain`: a
+  calibration on the training samples kept its intervals `active`, and `retrain` replaced listed folds.
 - **`metadata` in a DataFrame or with pandas columns follows the order of the rows** in `score_data` and in the datasets of
   arrays. It followed the labels of the index, so the rows of a slice got the values of others, or none.
 - `MultimodalRegressor` and `MultimodalClassifier` need the sources that their `transformers` name, and no others: they
-  predict from these sources alone, and a row that another source lacks stops no fit.
+  predict from these sources alone, and a row that another source lacks stops no fit. `auto_transfer_preproc` before them
+  compares these sources only: other values of an unused sensor could change its choice.
 - `prediction.scoring_targets` gives no class to a masked value, and refuses a `validity_mask` with a missing flag. A masked
   value and a NaN flag counted as measured.
 - `predict` reads `groups` and `metadata` beside `sources` with their own `sample_ids`. They raised a `TypeError`.
@@ -802,7 +813,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.10.0 ignored the seed there, and the result changed at every run:
   - `sample_augmentation` with several transformers, or with `balance`, and
     no `random_state` of its own;
-  - `OKLMPLS` and `RBFFeaturizer` without `random_state`;
   - several models after one shuffled splitter without a seed;
   - `run(tuning=...)` with `score_data`, for models without a seed and for the
     Optuna sampler without `tuning.seed`.

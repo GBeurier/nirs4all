@@ -7,12 +7,12 @@ import sys
 import numpy as np
 import pytest
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.kernel_approximation import RBFSampler
 from sklearn.linear_model import Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold, ShuffleSplit
 
 import nirs4all
-from nirs4all.operators.models.sklearn.oklmpls import RBFFeaturizer
 
 
 @pytest.mark.parametrize("state", [7, 8])
@@ -94,8 +94,8 @@ def test_a_run_without_a_seed_keeps_the_generators_of_the_caller():
     assert scores[0] == scores[1]
 
 
-def test_an_sdk_operator_with_its_own_generator_follows_the_seed_of_the_run():
-    first, second, other = (_forest_run(seed, [RBFFeaturizer(20)])[0].cv_best_score for seed in (4, 4, 5))
+def test_a_python_operator_with_its_own_generator_follows_the_seed_of_the_run():
+    first, second, other = (_forest_run(seed, [RBFSampler(n_components=20)])[0].cv_best_score for seed in (4, 4, 5))
     assert first == second != other
 
 
