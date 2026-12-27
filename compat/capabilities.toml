@@ -77,7 +77,7 @@ content_types = [
 ]
 limits = [
   "Native execution and cold-replay are qualified by separate gates; this entry names operations and the content type only and asserts no numerical parity.",
-  "JavaScript/WASM entries are the browser-native entrypoints; the Node CLI wrappers (runPipeline, NativePipeline) are not claimed by this profile.",
+  "JavaScript/WASM entries are the browser-native entrypoints; the program of Core that Node.js runs is not claimed by this profile.",
 ]
 # The workflow envelope is common to every supported route, so no per-route split is declared.
 content_routes = []
@@ -88,14 +88,14 @@ python = [
   "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)",
 ]
 javascript_wasm = [
-  "Matching Core, DAG-ML, Methods and IO WASM builds loaded in the browser; no native library path and no CLI",
+  "The Core program (NIRS4ALL_CORE_CLI) and the Methods native library (N4M_LIBRARY_PATH) in Node.js; matching Core and Methods WASM builds in a browser",
 ]
 rust = [
   "Methods native library path passed as the library argument; no CLI",
 ]
 matlab_octave = [
-  "Methods native library (methodsLibrary argument or N4M_LIBRARY_PATH)",
-  "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)",
+  "Methods native library (N4M_LIBRARY_PATH)",
+  "nirs4all-core-archive CLI (NIRS4ALL_CORE_CLI)",
 ]
 
 [execution_profile.operations.compile]
@@ -106,27 +106,27 @@ matlab_octave = { status = "unsupported", reason = "validation runs inside fit; 
 
 [execution_profile.operations.fit]
 python = { status = "supported", entrypoints = [{ symbol = "run_pipeline", source = "bindings/python/src/nirs4all_core/_native_pipeline.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "runBrowserPipeline", source = "bindings/wasm/src/browser-native-pipeline.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "run", source = "bindings/wasm/src/model.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "run_pipeline", source = "bindings/rust/nirs4all/src/pipeline_workflow.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "runPipeline", source = "bindings/matlab/+nirs4all/runPipeline.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "run", source = "bindings/matlab/+nirs4all/run.m" }] }
 
 [execution_profile.operations.predict]
 python = { status = "supported", entrypoints = [{ symbol = "NativePipeline.predict", source = "bindings/python/src/nirs4all_core/_native_pipeline.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "BrowserNativePipeline.predict", source = "bindings/wasm/src/browser-native-pipeline.js" }, { symbol = "predictBrowserPipeline", source = "bindings/wasm/src/browser-native-pipeline.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "predict", source = "bindings/wasm/src/model.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "predict_pipeline", source = "bindings/rust/nirs4all/src/pipeline_workflow.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "NativePipeline.predict", source = "bindings/matlab/+nirs4all/NativePipeline.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "predict", source = "bindings/matlab/+nirs4all/predict.m" }] }
 
 [execution_profile.operations.import]
 python = { status = "supported", entrypoints = [{ symbol = "NativePipeline.load", source = "bindings/python/src/nirs4all_core/_native_pipeline.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "loadBrowserPipeline", source = "bindings/wasm/src/browser-native-pipeline.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "loadModel", source = "bindings/wasm/src/model.js" }] }
 rust = { status = "unsupported", reason = "no public Rust load entrypoint is claimed; the envelope is consumed by predict_pipeline" }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "NativePipeline.load", source = "bindings/matlab/+nirs4all/NativePipeline.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "loadModel", source = "bindings/matlab/+nirs4all/loadModel.m" }] }
 
 [execution_profile.operations.export]
 python = { status = "supported", entrypoints = [{ symbol = "NativePipeline.export", source = "bindings/python/src/nirs4all_core/_native_pipeline.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "BrowserNativePipeline.export", source = "bindings/wasm/src/browser-native-pipeline.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "export", source = "bindings/wasm/src/model.js" }] }
 rust = { status = "unsupported", reason = "no public Rust export entrypoint is claimed for the native pipeline envelope" }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "NativePipeline.export", source = "bindings/matlab/+nirs4all/NativePipeline.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "export", source = "bindings/matlab/+nirs4all/export.m" }] }
 
 [execution_profile.operations.produce]
 python = { status = "unsupported", reason = "not an operation of the native-workflow envelope profile: training is declared by fit; the canonical V1 .n4a actions are declared by native-n4a-canonical" }
@@ -177,7 +177,7 @@ title = "Native conformal calibration"
 surfaces = ["python", "javascript_wasm", "rust", "matlab_octave"]
 dependencies = ["dag_ml", "methods"]
 content_types = [
-  { schema = "nirs4all.calibrated.v1", owner = "nirs4all-core", carried_in = "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, the CLI fit/load responses and the MATLAB struct. The JS/WASM host object and the Python host object carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1" },
+  { schema = "nirs4all.calibrated.v1", owner = "nirs4all-core", carried_in = "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1" },
 ]
 limits = [
   "DAG-ML owns calibration, interval calculation and scoring types (ADR-20); Core transports and presents. Hosts must not reimplement conformal quantiles.",
@@ -191,22 +191,18 @@ content_routes = [
   { operation = "fit", surface = "python", route = "cli_response", entrypoint = "calibrate", carries = "wrapper_json", cli_command = "conformal-calibrate", schema = "nirs4all.calibrated.v1", fields = ["calibration", "calibration_replay", "archive_sha256", "model_archive", "training_outcome"] },
   { operation = "fit", surface = "python", route = "public_return", entrypoint = "calibrate", carries = "host_object", fields = ["archive", "calibration"] },
   { operation = "fit", surface = "python", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "fit", surface = "matlab_octave", route = "cli_response", entrypoint = "calibrate", carries = "wrapper_json", cli_command = "conformal-calibrate", schema = "nirs4all.calibrated.v1", fields = ["calibration", "calibration_replay", "archive_sha256", "model_archive", "training_outcome"] },
-  { operation = "fit", surface = "matlab_octave", route = "public_return", entrypoint = "calibrate", carries = "host_object", schema = "nirs4all.calibrated.v1", fields = ["archive", "calibration", "native_json", "cli"] },
+  { operation = "fit", surface = "matlab_octave", route = "public_return", entrypoint = "calibrate", carries = "host_object", fields = ["calibration", "calibrators"] },
   { operation = "fit", surface = "matlab_octave", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "fit", surface = "javascript_wasm", route = "public_return", entrypoint = "calibrate", carries = "host_object", fields = ["archive", "calibration"] },
-  { operation = "fit", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "wasm_builds_bytes_in_memory", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
+  { operation = "fit", surface = "javascript_wasm", route = "public_return", entrypoint = "calibrate", carries = "host_object", fields = ["calibration", "calibrators"] },
+  { operation = "fit", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
   { operation = "import", surface = "python", route = "cli_response", entrypoint = "load_calibrated", carries = "wrapper_json", cli_command = "conformal-load", schema = "nirs4all.calibrated.v1", fields = ["calibration"] },
   { operation = "import", surface = "python", route = "public_return", entrypoint = "load_calibrated", carries = "host_object", fields = ["archive", "calibration"] },
   { operation = "import", surface = "python", route = "archive_transfer", entrypoint = "load_calibrated", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "reads_file_validated_by_cli", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "import", surface = "matlab_octave", route = "cli_response", entrypoint = "loadCalibrated", carries = "wrapper_json", cli_command = "conformal-load", schema = "nirs4all.calibrated.v1", fields = ["calibration"] },
-  { operation = "import", surface = "matlab_octave", route = "public_return", entrypoint = "loadCalibrated", carries = "host_object", schema = "nirs4all.calibrated.v1", fields = ["archive", "calibration", "native_json", "cli"] },
-  { operation = "import", surface = "matlab_octave", route = "archive_transfer", entrypoint = "loadCalibrated", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "reads_file_validated_by_cli", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "import", surface = "javascript_wasm", route = "public_return", entrypoint = "loadCalibrated", carries = "host_object", fields = ["archive", "calibration"] },
-  { operation = "import", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "loadCalibrated", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "reads_bytes_validated_by_dag", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
+  { operation = "import", surface = "matlab_octave", route = "archive_transfer", entrypoint = "applyCalibration", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "reads_file_validated_by_cli", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
+  { operation = "import", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "applyCalibration", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "reads_file_validated_by_cli", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
   { operation = "export", surface = "python", route = "archive_transfer", entrypoint = "export_calibrated", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "file_copy", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "export", surface = "matlab_octave", route = "archive_transfer", entrypoint = "exportCalibrated", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "file_copy", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
-  { operation = "export", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "exportCalibrated", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "bytes_in_memory", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
+  { operation = "export", surface = "matlab_octave", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
+  { operation = "export", surface = "javascript_wasm", route = "archive_transfer", entrypoint = "calibrate", carries = "native_archive_v2", transport = "native-methods-package@1", mechanism = "cli_writes_file", archive_schema_version = 2, calibration_in_archive = "PortablePredictorPackage.conformal_calibration" },
 ]
 
 [execution_profile.runtime_requirements]
@@ -215,14 +211,14 @@ python = [
   "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)",
 ]
 javascript_wasm = [
-  "Matching Core, DAG-ML, Methods and IO WASM builds loaded in the browser; no native library path and no CLI",
+  "The Core program (NIRS4ALL_CORE_CLI) and the Methods native library (N4M_LIBRARY_PATH) in Node.js; matching Core and Methods WASM builds in a browser",
 ]
 rust = [
   "Methods native library path passed as methods_library_path; no CLI",
 ]
 matlab_octave = [
-  "Methods native library (methodsLibrary argument or N4M_LIBRARY_PATH)",
-  "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)",
+  "Methods native library (N4M_LIBRARY_PATH)",
+  "nirs4all-core-archive CLI (NIRS4ALL_CORE_CLI)",
 ]
 
 [execution_profile.operations.compile]
@@ -233,27 +229,27 @@ matlab_octave = { status = "unsupported", reason = "calibration has no compile p
 
 [execution_profile.operations.fit]
 python = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/wasm/src/conformal.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/wasm/src/audit.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "calibrate_archive", source = "bindings/rust/nirs4all/src/conformal.rs" }] }
 matlab_octave = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/matlab/+nirs4all/calibrate.m" }] }
 
 [execution_profile.operations.predict]
 python = { status = "supported", entrypoints = [{ symbol = "predict_calibrated", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "predictCalibrated", source = "bindings/wasm/src/conformal.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "predictCalibrated", source = "bindings/wasm/src/audit.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "calibrated_prediction_json", source = "bindings/rust/nirs4all/src/conformal_json.rs" }] }
 matlab_octave = { status = "supported", entrypoints = [{ symbol = "predictCalibrated", source = "bindings/matlab/+nirs4all/predictCalibrated.m" }] }
 
 [execution_profile.operations.import]
 python = { status = "supported", entrypoints = [{ symbol = "load_calibrated", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "loadCalibrated", source = "bindings/wasm/src/conformal.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "applyCalibration", source = "bindings/wasm/src/audit.js" }] }
 rust = { status = "unsupported", reason = "no public Rust load entrypoint is claimed for calibrated archives" }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "loadCalibrated", source = "bindings/matlab/+nirs4all/loadCalibrated.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "applyCalibration", source = "bindings/matlab/+nirs4all/applyCalibration.m" }] }
 
 [execution_profile.operations.export]
 python = { status = "supported", entrypoints = [{ symbol = "export_calibrated", source = "bindings/python/src/nirs4all_core/_conformal.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "exportCalibrated", source = "bindings/wasm/src/conformal.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/wasm/src/audit.js" }] }
 rust = { status = "unsupported", reason = "no public Rust export entrypoint is claimed for calibrated archives" }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "exportCalibrated", source = "bindings/matlab/+nirs4all/exportCalibrated.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "calibrate", source = "bindings/matlab/+nirs4all/calibrate.m" }] }
 
 [execution_profile.operations.produce]
 python = { status = "unsupported", reason = "not an operation of the native-conformal Archive V2 profile: training is declared by fit; the canonical V1 .n4a actions are declared by native-n4a-canonical" }
@@ -356,7 +352,7 @@ matlab_octave = { status = "unsupported", reason = "no MATLAB/Octave entrypoint 
 
 [execution_profile.operations.export]
 python = { status = "supported", entrypoints = [{ symbol = "write_native_predictor_package", source = "bindings/python/src/nirs4all_core/_archive.py" }, { symbol = "write_native_refit_package", source = "bindings/python/src/nirs4all_core/_archive.py" }] }
-javascript_wasm = { status = "supported", entrypoints = [{ symbol = "writeNativePredictorPackage", source = "bindings/wasm/src/archive-v2.js" }, { symbol = "writeNativeRefitPackage", source = "bindings/wasm/src/archive-v2.js" }] }
+javascript_wasm = { status = "supported", entrypoints = [{ symbol = "export", source = "bindings/wasm/src/model.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "write_native_package_file", source = "bindings/rust/nirs4all/src/n4a_native_package.rs" }] }
 matlab_octave = { status = "unsupported", reason = "no MATLAB/Octave entrypoint is claimed for native Package V2/V3 containers; its calibration reaches them only through native-conformal via the CLI" }
 
@@ -458,7 +454,7 @@ matlab_octave = { status = "unsupported", reason = "training is declared as prod
 python = { status = "supported", entrypoints = [{ symbol = "predict_n4a_native", source = "bindings/python/src/nirs4all_core/_n4a.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "predictN4aNative", source = "bindings/wasm/src/n4a.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "predict_n4a_native", source = "bindings/rust/nirs4all/src/n4a_owner_native.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "n4aPredict", source = "bindings/matlab/+nirs4all/n4aPredict.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "command", source = "bindings/matlab/+nirs4all/command.m" }] }
 
 [execution_profile.operations.import]
 python = { status = "unsupported", reason = "inspect is not import: it reads and reports a container and loads nothing for execution; no import entrypoint is claimed" }
@@ -476,13 +472,13 @@ matlab_octave = { status = "unsupported", reason = "the sealed container bytes a
 python = { status = "supported", entrypoints = [{ symbol = "produce_n4a_native", source = "bindings/python/src/nirs4all_core/_n4a.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "produceN4aNative", source = "bindings/wasm/src/n4a.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "produce_n4a_native", source = "bindings/rust/nirs4all/src/n4a_owner_native.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "n4aProduce", source = "bindings/matlab/+nirs4all/n4aProduce.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "command", source = "bindings/matlab/+nirs4all/command.m" }] }
 
 [execution_profile.operations.inspect]
 python = { status = "supported", entrypoints = [{ symbol = "inspect_n4a_bytes", source = "bindings/python/src/nirs4all_core/_n4a.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "inspectN4aBytes", source = "bindings/wasm/src/n4a.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "inspect_n4a_view_json", source = "bindings/rust/nirs4all/src/n4a_owner_portable.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "n4aInspect", source = "bindings/matlab/+nirs4all/n4aInspect.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "inspectN4a", source = "bindings/matlab/+nirs4all/inspectN4a.m" }] }
 
 [execution_profile.operations.calibrate]
 python = { status = "unsupported", reason = "no canonical V1 calibration API is claimed for Python; calibrate in native-conformal belongs to Archive V2" }
@@ -494,7 +490,7 @@ matlab_octave = { status = "unsupported", reason = "no canonical V1 calibration 
 python = { status = "supported", entrypoints = [{ symbol = "retrain_n4a_native", source = "bindings/python/src/nirs4all_core/_n4a.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "retrainN4aNative", source = "bindings/wasm/src/n4a.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "retrain_n4a_native", source = "bindings/rust/nirs4all/src/n4a_owner_native.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "n4aRetrain", source = "bindings/matlab/+nirs4all/n4aRetrain.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "command", source = "bindings/matlab/+nirs4all/command.m" }] }
 
 [execution_profile.operations.read]
 python = { status = "unsupported", reason = "reading members of an arbitrary container is declared only by n4a-container; this profile transports its own contract" }
@@ -546,7 +542,7 @@ rust = [
   "No runtime library and no CLI; the functions run in process over caller bytes",
 ]
 matlab_octave = [
-  "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (cli argument or NIRS4ALL_CORE_CLI); no Methods library",
+  "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (NIRS4ALL_CORE_CLI); no Methods library",
 ]
 
 [execution_profile.operations.compile]
@@ -589,7 +585,7 @@ matlab_octave = { status = "unsupported", reason = "native model production belo
 python = { status = "supported", entrypoints = [{ symbol = "open_n4a_container", source = "bindings/python/src/nirs4all_core/_n4a.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "openN4aContainer", source = "bindings/wasm/src/n4a.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "n4a_container_view", source = "bindings/rust/nirs4all/src/n4a_owner_portable.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "n4aInspect", source = "bindings/matlab/+nirs4all/n4aInspect.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "inspectN4a", source = "bindings/matlab/+nirs4all/inspectN4a.m" }] }
 
 [execution_profile.operations.calibrate]
 python = { status = "unsupported", reason = "storage exchange calibrates nothing; calibration is not claimed" }
@@ -607,19 +603,19 @@ matlab_octave = { status = "unsupported", reason = "storage exchange retrains no
 python = { status = "supported", entrypoints = [{ symbol = "N4aContainer.member", source = "bindings/python/src/nirs4all_core/_n4a.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "openN4aContainer", source = "bindings/wasm/src/n4a.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "open_owned_n4a_bytes", source = "bindings/rust/nirs4all/src/n4a.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "n4aRead", source = "bindings/matlab/+nirs4all/n4aRead.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "command", source = "bindings/matlab/+nirs4all/command.m" }] }
 
 [execution_profile.operations.write]
 python = { status = "supported", entrypoints = [{ symbol = "write_n4a_container", source = "bindings/python/src/nirs4all_core/_n4a.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "writeN4aContainer", source = "bindings/wasm/src/n4a.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "write_n4a_bytes", source = "bindings/rust/nirs4all/src/n4a.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "n4aWrite", source = "bindings/matlab/+nirs4all/n4aWrite.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "command", source = "bindings/matlab/+nirs4all/command.m" }] }
 
 [execution_profile.operations.update]
 python = { status = "supported", entrypoints = [{ symbol = "write_n4a_container", source = "bindings/python/src/nirs4all_core/_n4a.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "writeN4aContainer", source = "bindings/wasm/src/n4a.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "write_n4a_update", source = "bindings/rust/nirs4all/src/n4a.rs" }] }
-matlab_octave = { status = "supported", entrypoints = [{ symbol = "n4aWrite", source = "bindings/matlab/+nirs4all/n4aWrite.m" }] }
+matlab_octave = { status = "supported", entrypoints = [{ symbol = "command", source = "bindings/matlab/+nirs4all/command.m" }] }
 
 [[execution_profile]]
 id = "onnx-linear-regression"

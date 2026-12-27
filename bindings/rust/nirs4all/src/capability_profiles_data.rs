@@ -57,14 +57,14 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)"
         ],
         "javascript_wasm": [
-          "Matching Core, DAG-ML, Methods and IO WASM builds loaded in the browser; no native library path and no CLI"
+          "The Core program (NIRS4ALL_CORE_CLI) and the Methods native library (N4M_LIBRARY_PATH) in Node.js; matching Core and Methods WASM builds in a browser"
         ],
         "rust": [
           "Methods native library path passed as the library argument; no CLI"
         ],
         "matlab_octave": [
-          "Methods native library (methodsLibrary argument or N4M_LIBRARY_PATH)",
-          "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)"
+          "Methods native library (N4M_LIBRARY_PATH)",
+          "nirs4all-core-archive CLI (NIRS4ALL_CORE_CLI)"
         ]
       },
       "content_types": [
@@ -113,8 +113,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "runBrowserPipeline",
-                "source": "bindings/wasm/src/browser-native-pipeline.js"
+                "symbol": "run",
+                "source": "bindings/wasm/src/model.js"
               }
             ]
           },
@@ -131,8 +131,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "runPipeline",
-                "source": "bindings/matlab/+nirs4all/runPipeline.m"
+                "symbol": "run",
+                "source": "bindings/matlab/+nirs4all/run.m"
               }
             ]
           }
@@ -151,12 +151,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "BrowserNativePipeline.predict",
-                "source": "bindings/wasm/src/browser-native-pipeline.js"
-              },
-              {
-                "symbol": "predictBrowserPipeline",
-                "source": "bindings/wasm/src/browser-native-pipeline.js"
+                "symbol": "predict",
+                "source": "bindings/wasm/src/model.js"
               }
             ]
           },
@@ -173,8 +169,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "NativePipeline.predict",
-                "source": "bindings/matlab/+nirs4all/NativePipeline.m"
+                "symbol": "predict",
+                "source": "bindings/matlab/+nirs4all/predict.m"
               }
             ]
           }
@@ -193,8 +189,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "loadBrowserPipeline",
-                "source": "bindings/wasm/src/browser-native-pipeline.js"
+                "symbol": "loadModel",
+                "source": "bindings/wasm/src/model.js"
               }
             ]
           },
@@ -206,8 +202,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "NativePipeline.load",
-                "source": "bindings/matlab/+nirs4all/NativePipeline.m"
+                "symbol": "loadModel",
+                "source": "bindings/matlab/+nirs4all/loadModel.m"
               }
             ]
           }
@@ -226,8 +222,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "BrowserNativePipeline.export",
-                "source": "bindings/wasm/src/browser-native-pipeline.js"
+                "symbol": "export",
+                "source": "bindings/wasm/src/model.js"
               }
             ]
           },
@@ -239,8 +235,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "NativePipeline.export",
-                "source": "bindings/matlab/+nirs4all/NativePipeline.m"
+                "symbol": "export",
+                "source": "bindings/matlab/+nirs4all/export.m"
               }
             ]
           }
@@ -374,7 +370,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
       },
       "limits": [
         "Native execution and cold-replay are qualified by separate gates; this entry names operations and the content type only and asserts no numerical parity.",
-        "JavaScript/WASM entries are the browser-native entrypoints; the Node CLI wrappers (runPipeline, NativePipeline) are not claimed by this profile."
+        "JavaScript/WASM entries are the browser-native entrypoints; the program of Core that Node.js runs is not claimed by this profile."
       ]
     },
     {
@@ -397,21 +393,21 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)"
         ],
         "javascript_wasm": [
-          "Matching Core, DAG-ML, Methods and IO WASM builds loaded in the browser; no native library path and no CLI"
+          "The Core program (NIRS4ALL_CORE_CLI) and the Methods native library (N4M_LIBRARY_PATH) in Node.js; matching Core and Methods WASM builds in a browser"
         ],
         "rust": [
           "Methods native library path passed as methods_library_path; no CLI"
         ],
         "matlab_octave": [
-          "Methods native library (methodsLibrary argument or N4M_LIBRARY_PATH)",
-          "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)"
+          "Methods native library (N4M_LIBRARY_PATH)",
+          "nirs4all-core-archive CLI (NIRS4ALL_CORE_CLI)"
         ]
       },
       "content_types": [
         {
           "schema": "nirs4all.calibrated.v1",
           "owner": "nirs4all-core",
-          "carried_in": "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, the CLI fit/load responses and the MATLAB struct. The JS/WASM host object and the Python host object carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
+          "carried_in": "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
         }
       ],
       "content_routes": [
@@ -482,31 +478,12 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         {
           "operation": "fit",
           "surface": "matlab_octave",
-          "route": "cli_response",
-          "entrypoint": "calibrate",
-          "carries": "wrapper_json",
-          "cli_command": "conformal-calibrate",
-          "schema": "nirs4all.calibrated.v1",
-          "fields": [
-            "calibration",
-            "calibration_replay",
-            "archive_sha256",
-            "model_archive",
-            "training_outcome"
-          ]
-        },
-        {
-          "operation": "fit",
-          "surface": "matlab_octave",
           "route": "public_return",
           "entrypoint": "calibrate",
           "carries": "host_object",
-          "schema": "nirs4all.calibrated.v1",
           "fields": [
-            "archive",
             "calibration",
-            "native_json",
-            "cli"
+            "calibrators"
           ]
         },
         {
@@ -527,8 +504,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "entrypoint": "calibrate",
           "carries": "host_object",
           "fields": [
-            "archive",
-            "calibration"
+            "calibration",
+            "calibrators"
           ]
         },
         {
@@ -538,7 +515,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "entrypoint": "calibrate",
           "carries": "native_archive_v2",
           "transport": "native-methods-package@1",
-          "mechanism": "wasm_builds_bytes_in_memory",
+          "mechanism": "cli_writes_file",
           "archive_schema_version": 2,
           "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
         },
@@ -579,34 +556,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         {
           "operation": "import",
           "surface": "matlab_octave",
-          "route": "cli_response",
-          "entrypoint": "loadCalibrated",
-          "carries": "wrapper_json",
-          "cli_command": "conformal-load",
-          "schema": "nirs4all.calibrated.v1",
-          "fields": [
-            "calibration"
-          ]
-        },
-        {
-          "operation": "import",
-          "surface": "matlab_octave",
-          "route": "public_return",
-          "entrypoint": "loadCalibrated",
-          "carries": "host_object",
-          "schema": "nirs4all.calibrated.v1",
-          "fields": [
-            "archive",
-            "calibration",
-            "native_json",
-            "cli"
-          ]
-        },
-        {
-          "operation": "import",
-          "surface": "matlab_octave",
           "route": "archive_transfer",
-          "entrypoint": "loadCalibrated",
+          "entrypoint": "applyCalibration",
           "carries": "native_archive_v2",
           "transport": "native-methods-package@1",
           "mechanism": "reads_file_validated_by_cli",
@@ -616,22 +567,11 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         {
           "operation": "import",
           "surface": "javascript_wasm",
-          "route": "public_return",
-          "entrypoint": "loadCalibrated",
-          "carries": "host_object",
-          "fields": [
-            "archive",
-            "calibration"
-          ]
-        },
-        {
-          "operation": "import",
-          "surface": "javascript_wasm",
           "route": "archive_transfer",
-          "entrypoint": "loadCalibrated",
+          "entrypoint": "applyCalibration",
           "carries": "native_archive_v2",
           "transport": "native-methods-package@1",
-          "mechanism": "reads_bytes_validated_by_dag",
+          "mechanism": "reads_file_validated_by_cli",
           "archive_schema_version": 2,
           "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
         },
@@ -650,10 +590,10 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "operation": "export",
           "surface": "matlab_octave",
           "route": "archive_transfer",
-          "entrypoint": "exportCalibrated",
+          "entrypoint": "calibrate",
           "carries": "native_archive_v2",
           "transport": "native-methods-package@1",
-          "mechanism": "file_copy",
+          "mechanism": "cli_writes_file",
           "archive_schema_version": 2,
           "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
         },
@@ -661,10 +601,10 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "operation": "export",
           "surface": "javascript_wasm",
           "route": "archive_transfer",
-          "entrypoint": "exportCalibrated",
+          "entrypoint": "calibrate",
           "carries": "native_archive_v2",
           "transport": "native-methods-package@1",
-          "mechanism": "bytes_in_memory",
+          "mechanism": "cli_writes_file",
           "archive_schema_version": 2,
           "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
         }
@@ -703,7 +643,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "entrypoints": [
               {
                 "symbol": "calibrate",
-                "source": "bindings/wasm/src/conformal.js"
+                "source": "bindings/wasm/src/audit.js"
               }
             ]
           },
@@ -741,7 +681,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "entrypoints": [
               {
                 "symbol": "predictCalibrated",
-                "source": "bindings/wasm/src/conformal.js"
+                "source": "bindings/wasm/src/audit.js"
               }
             ]
           },
@@ -778,8 +718,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "loadCalibrated",
-                "source": "bindings/wasm/src/conformal.js"
+                "symbol": "applyCalibration",
+                "source": "bindings/wasm/src/audit.js"
               }
             ]
           },
@@ -791,8 +731,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "loadCalibrated",
-                "source": "bindings/matlab/+nirs4all/loadCalibrated.m"
+                "symbol": "applyCalibration",
+                "source": "bindings/matlab/+nirs4all/applyCalibration.m"
               }
             ]
           }
@@ -811,8 +751,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "exportCalibrated",
-                "source": "bindings/wasm/src/conformal.js"
+                "symbol": "calibrate",
+                "source": "bindings/wasm/src/audit.js"
               }
             ]
           },
@@ -824,8 +764,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "exportCalibrated",
-                "source": "bindings/matlab/+nirs4all/exportCalibrated.m"
+                "symbol": "calibrate",
+                "source": "bindings/matlab/+nirs4all/calibrate.m"
               }
             ]
           }
@@ -1126,12 +1066,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "writeNativePredictorPackage",
-                "source": "bindings/wasm/src/archive-v2.js"
-              },
-              {
-                "symbol": "writeNativeRefitPackage",
-                "source": "bindings/wasm/src/archive-v2.js"
+                "symbol": "export",
+                "source": "bindings/wasm/src/model.js"
               }
             ]
           },
@@ -1399,8 +1335,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "n4aPredict",
-                "source": "bindings/matlab/+nirs4all/n4aPredict.m"
+                "symbol": "command",
+                "source": "bindings/matlab/+nirs4all/command.m"
               }
             ]
           }
@@ -1473,8 +1409,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "n4aProduce",
-                "source": "bindings/matlab/+nirs4all/n4aProduce.m"
+                "symbol": "command",
+                "source": "bindings/matlab/+nirs4all/command.m"
               }
             ]
           }
@@ -1511,8 +1447,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "n4aInspect",
-                "source": "bindings/matlab/+nirs4all/n4aInspect.m"
+                "symbol": "inspectN4a",
+                "source": "bindings/matlab/+nirs4all/inspectN4a.m"
               }
             ]
           }
@@ -1572,8 +1508,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "n4aRetrain",
-                "source": "bindings/matlab/+nirs4all/n4aRetrain.m"
+                "symbol": "command",
+                "source": "bindings/matlab/+nirs4all/command.m"
               }
             ]
           }
@@ -1666,7 +1602,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "No runtime library and no CLI; the functions run in process over caller bytes"
         ],
         "matlab_octave": [
-          "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (cli argument or NIRS4ALL_CORE_CLI); no Methods library"
+          "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (NIRS4ALL_CORE_CLI); no Methods library"
         ]
       },
       "content_types": [
@@ -1818,8 +1754,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "n4aInspect",
-                "source": "bindings/matlab/+nirs4all/n4aInspect.m"
+                "symbol": "inspectN4a",
+                "source": "bindings/matlab/+nirs4all/inspectN4a.m"
               }
             ]
           }
@@ -1892,8 +1828,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "n4aRead",
-                "source": "bindings/matlab/+nirs4all/n4aRead.m"
+                "symbol": "command",
+                "source": "bindings/matlab/+nirs4all/command.m"
               }
             ]
           }
@@ -1930,8 +1866,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "n4aWrite",
-                "source": "bindings/matlab/+nirs4all/n4aWrite.m"
+                "symbol": "command",
+                "source": "bindings/matlab/+nirs4all/command.m"
               }
             ]
           }
@@ -1968,8 +1904,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "n4aWrite",
-                "source": "bindings/matlab/+nirs4all/n4aWrite.m"
+                "symbol": "command",
+                "source": "bindings/matlab/+nirs4all/command.m"
               }
             ]
           }

@@ -67,7 +67,7 @@ def test_the_r_functions_are_exported():
 def test_the_matlab_functions_exist():
     package = ROOT / "bindings" / "matlab" / "+nirs4all"
     listed = names(3)
-    assert "calibratePipeline" in listed
+    assert "calibrate" in listed
     missing = []
     for name in sorted(listed):
         file, _, method = name.partition(".")
@@ -80,7 +80,7 @@ def test_the_matlab_functions_exist():
 def test_the_javascript_functions_are_declared():
     source = ROOT / "bindings" / "wasm" / "src"
     listed = names(4)
-    assert "calibratePipeline" in listed
+    assert "calibrate" in listed
     exported = "\n".join((source / name).read_text() for name in ("index.d.ts", "classic-ml.d.ts"))
     declared = "\n".join(path.read_text() for path in source.glob("*.d.ts"))
     missing = []
