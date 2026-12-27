@@ -1020,7 +1020,12 @@ fn read_rows(
         let sample_ids = dsl_sources::names_of_new_rows(record, x.rows);
         let sample_ids = Vec::deserialize(&sample_ids).map_err(|e| e.to_string())?;
         let metadata = record.get("metadata").cloned().unwrap_or_default();
-        dsl_sources::matrix_rows(config, signed, sample_ids, x, metadata)
+        let numbered_rows = dsl_sources::given_names(record, x.rows).is_none();
+        let rows = dsl_sources::matrix_rows(config, signed, sample_ids, x, metadata)?;
+        Ok(dsl_sources::NewRows {
+            numbered_rows,
+            ..rows
+        })
     }
 }
 

@@ -267,6 +267,7 @@ pub fn predict_multimodal(record: &Value, library: &Path, run_id: &str) -> Resul
     let matrix = &matrix["dataset"];
     let rows = NewRows {
         sample_ids: Vec::deserialize(&matrix["sample_ids"]).map_err(|e| e.to_string())?,
+        numbered_rows: false,
         units: None,
         groups: None,
         x: read_matrix(&matrix["sources"][0]["array"]["values"])?,

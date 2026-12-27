@@ -571,7 +571,7 @@ fn rows_beside_the_dataset_are_never_its_own() {
     let other = unnamed(of(&[4, 5, 6, 7], &numbers));
     let ask = |mut fields: Value| {
         fields["pipeline"] = json!({"tuning": {}});
-        super::join(&data, &mut fields, &mut Vec::new()).map(|joined| (joined.unwrap(), fields))
+        super::join(&data, &mut fields, &mut Vec::new()).map(|joined| (joined.0.unwrap(), fields))
     };
     for (fields, named) in [
         (

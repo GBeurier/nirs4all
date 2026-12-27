@@ -1551,6 +1551,51 @@ def test_an_operator_that_could_read_groups_and_metadata_runs_without_them(model
     np.testing.assert_allclose(held_out(result), by_hand(lambda: model(Ridge())), rtol=0, atol=1e-9)
 
 
+class NamedRows(Ridge):
+    """A model that can do without the names of the rows."""
+
+    seen: list[object] = []
+
+    def fit(self, X, y, sample_ids=None):
+        self.seen.append(sample_ids)
+        return super().fit(X, y)
+
+    def predict(self, X, sample_ids=None):
+        self.seen.append(sample_ids)
+        return super().predict(X)
+
+
+@pytest.mark.parametrize("model", [
+    lambda model: StackingRegressor([("a", model), ("b", Ridge(10.0))], Ridge(), cv=2), lambda model: AdaBoostRegressor(model, n_estimators=2, random_state=0), Holder,
+], ids=["stack", "boosting", "class of the user"])
+def test_a_composition_is_refused_for_the_names_that_a_user_gave_and_not_for_numbers(model):
+    record = {**RECORD, "numbered_rows": True}
+    NamedRows.seen.clear()
+    result = run_pipeline(record, [model(NamedRows())], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: model(Ridge())), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(predicted(result, X), model(Ridge()).fit(X, Y.ravel()).predict(X), rtol=0, atol=1e-9)
+    assert NamedRows.seen and all(names is None for names in NamedRows.seen)
+    with pytest.raises(ValueError, match="`NamedRows` reads `sample_ids` in its `fit`"):
+        run_pipeline(RECORD, [model(NamedRows())], host=SklearnHost())
+    for place in (lambda model: model, in_pipelines):  # They bring the numbers.
+        NamedRows.seen.clear()
+        run_pipeline(record, [place(NamedRows())], host=SklearnHost())
+        assert NamedRows.seen and all(names for names in NamedRows.seen)
+
+
+def test_a_model_receives_the_groups_that_its_splitter_does_not_read():
+    record = with_lots()
+    del record["dataset"]["metadata"]
+    record["fold_ids"] = [None] * 14
+    MayRead.seen.clear()
+    result, plain = (run_pipeline(record, [{"split": KFold(3)}, {"model": model}], host=SklearnHost()) for model in (MayRead(), Ridge()))
+    np.testing.assert_array_equal(held_out(result), held_out(plain))
+    lots = [f"lot {lot}" for lot in LOTS[:12]]
+    folds = [[lots[row] for row in train] for train, _ in KFold(3).split(X)]
+    given = [list(groups) for groups in MayRead.seen[::2]]
+    assert sorted(given) == sorted([*folds, lots])
+
+
 @pytest.mark.parametrize("column", ["sample_id", "batch"])
 def test_a_column_with_the_names_of_the_rows_is_metadata_as_any_other(column):
     """An inherited `fit_transform` calls `transform` without the metadata, so the fit is refused."""

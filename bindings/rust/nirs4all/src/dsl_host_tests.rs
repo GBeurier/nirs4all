@@ -1018,6 +1018,95 @@ fn a_host_receives_the_groups_and_the_metadata_that_the_dataset_has() {
     }
 }
 
+/// Rows beside the dataset can have columns that it lacks, and the dataset others. A call has the
+/// columns that each of its rows was given.
+#[test]
+fn a_host_receives_only_the_columns_that_all_the_rows_of_a_call_were_given() {
+    let steps = json!([{"name": "line", "model": {"class": LINE, "params": {"slope": 0.5}}}]);
+    let cells = |name: &str| {
+        (0..12)
+            .map(|row| format!("{name}{}", row / 2))
+            .collect::<Value>()
+    };
+    let mut own = data();
+    own["fold_ids"] = json!(vec![Value::Null; 12]);
+    own["dataset"]["metadata"] = json!({"both": cells("b"), "own": cells("c")});
+    let mut more = own.clone();
+    let others = (0..12)
+        .map(|row| format!("other {row}"))
+        .collect::<Vec<_>>();
+    more["origin_ids"] = json!(others);
+    more["dataset"]["sample_ids"] = json!(others);
+    more["dataset"]["sources"][0]["sample_ids"] = json!(others);
+    more["dataset"]["metadata"] = json!({"both": cells("b"), "new": cells("d")});
+    for grouped in [0, 1, 2] {
+        let (mut own, mut more) = (own.clone(), more.clone());
+        own["numbered_rows"] = json!(true);
+        for (data, name) in [(&mut more, "e"), (&mut own, "g")]
+            .into_iter()
+            .take(grouped)
+        {
+            data["dataset"]["groups"] =
+                json!({"dtype": "<U8", "shape": [12], "values": cells(name)});
+        }
+        let toy = toy("toy");
+        let tuning = json!({"sampler": "grid", "space": {"line.slope": [0.5, 1.0]}});
+        let record = json!({"dataset": own, "score_data": more,
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning, "dsl": steps}});
+        let run = || run_pipeline(&record, "spectra", &library(), "columns");
+        with_toys(&[&toy], run).unwrap();
+        let fits = calls(&toy, "fit");
+        assert!(!fits.is_empty());
+        for fit in fits {
+            let rows = &fit["rows"];
+            let metadata = rows["metadata"].as_object().unwrap();
+            assert!(metadata.keys().eq(["both", "own"]));
+            assert_eq!(rows["groups"].is_null(), grouped < 2);
+            assert_eq!(rows["group_names"].is_null(), grouped < 2);
+            assert_eq!(rows["numbered_rows"], true);
+        }
+    }
+}
+
+/// The rows of every call say when their names are numbers, and a splitter that reads no groups
+/// takes them from the folds and not from the model.
+#[test]
+fn a_host_knows_the_numbers_of_the_rows_and_the_groups_that_no_fold_reads() {
+    let lots = (0..12).map(|row| format!("lot {}", row / 2));
+    let lots = lots.collect::<Vec<_>>();
+    let steps =
+        json!([{"split": "lib.Halves"}, {"model": {"class": LINE, "params": {"slope": 0.5}}}]);
+    let mut plain = None;
+    for (numbered, grouped) in [(false, false), (true, true)] {
+        let (mut data, toy) = (data(), toy("toy"));
+        data["fold_ids"] = json!(vec![Value::Null; 12]);
+        if numbered {
+            data["numbered_rows"] = json!(true);
+        }
+        if grouped {
+            data["dataset"]["groups"] = json!({"dtype": "<U8", "shape": [12], "values": lots});
+        }
+        let record = hosted(&toy, steps.clone(), &data, json!({})).unwrap();
+        close(&record, plain.get_or_insert_with(|| record.clone()));
+        let mark = |call: &Value| call["rows"]["numbered_rows"] == true;
+        for call in [calls(&toy, "fit"), calls(&toy, "predict")].concat() {
+            assert_eq!(mark(&call), numbered);
+        }
+        for fit in calls(&toy, "fit") {
+            let rows = &fit["rows"];
+            assert_eq!(rows["groups"].is_null(), !grouped);
+            let ids = rows["sample_ids"].as_array().unwrap().iter();
+            let every = data["dataset"]["sample_ids"].as_array().unwrap();
+            let place = |id: &Value| every.iter().position(|own| own == id).unwrap();
+            let own = ids.map(|id| &lots[place(id)]).collect::<Vec<_>>();
+            assert!(!grouped || rows["group_names"] == json!(own));
+        }
+        let toy = self::toy("toy");
+        later(&[&toy], &record).unwrap();
+        assert!(!calls(&toy, "predict").iter().any(mark), "`new` is a name");
+    }
+}
+
 #[test]
 fn a_host_classifier_gives_its_classes_and_probabilities() {
     let (mut data, toy) = (data(), toy("toy"));

@@ -130,6 +130,9 @@ pub struct HostRows<'a> {
     #[serde(serialize_with = "shape")]
     pub y: Option<&'a NumericMatrix>,
     pub sample_ids: &'a [SampleId],
+    /// Some of these rows have no name of the user: their `sample_ids` are numbers.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub numbered_rows: bool,
     pub target_names: &'a [String],
     pub groups: Option<Vec<i64>>,
     /// The groups under the names of the dataset: for a fit, and for an operator with `labelled_rows`.

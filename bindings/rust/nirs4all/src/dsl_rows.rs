@@ -9,7 +9,7 @@ use dag_ml_core::{
     FoldAssignment, FoldSet, HeldOutRows, UnplacedRows, ValidationRows,
 };
 use nirs4all_io_core::fold_rows::{declared_folds, hold_out, leave_out_folds};
-use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
+use nirs4all_io_core::public_dataset::{metadata_text, unnamed_rows, NUMBERED};
 use nirs4all_io_core::training_record::{leave_out_partition, partitions, rename_partition};
 #[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_crate::materialize::{fold_file_format, parse_fold_file};
@@ -46,6 +46,24 @@ pub(crate) fn rows_of<'a>(record: &'a Value, group_columns: &'a [String]) -> Dsl
             .collect(),
         targets: list(&data["target_mask"]["values"]).map(known).collect(),
     }
+}
+
+/// The group that the user gave to each row.
+pub(crate) fn group_of_rows(record: &Value) -> BTreeMap<String, String> {
+    let data = &record["dataset"];
+    let list = |values: &Value| values.as_array().cloned().unwrap_or_default();
+    let rows = list(&data["sample_ids"]).into_iter();
+    let rows = rows.zip(list(&data["groups"]["values"]));
+    let rows = rows.filter_map(|(id, group)| Some((id.as_str()?.into(), metadata_text(&group)?)));
+    rows.collect()
+}
+
+/// Whether nobody named a row of this record.
+pub(crate) fn are_numbered(record: &Value) -> bool {
+    let unnamed = unnamed_rows(record);
+    let names = record["dataset"]["sample_ids"].as_array();
+    let is_number = |name: &Value| name.as_str().is_some_and(|name| unnamed.contains(name));
+    names.is_some_and(|names| names.iter().all(is_number))
 }
 
 /// `excluded` are the training rows that an `exclude` removed before, with the reason: they

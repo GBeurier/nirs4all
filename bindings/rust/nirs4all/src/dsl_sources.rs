@@ -340,6 +340,8 @@ pub(crate) struct Columns {
 #[derive(Clone)]
 pub(crate) struct NewRows {
     pub sample_ids: Vec<String>,
+    /// Whether nobody named the rows.
+    pub numbered_rows: bool,
     /// The independent unit of each row, when the dataset names them.
     pub units: Option<Vec<String>>,
     /// The group of each row, when the dataset names them.
@@ -840,6 +842,7 @@ pub(crate) fn matrix_rows(
     };
     Ok(NewRows {
         sample_ids,
+        numbered_rows: false,
         units: None,
         groups: None,
         x,
@@ -898,6 +901,7 @@ pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Resul
     Ok(NewRows {
         sample_ids: Deserialize::deserialize(&raw["sample_ids"])
             .map_err(|e: serde_json::Error| e.to_string())?,
+        numbered_rows: super::dsl_rows::are_numbered(&joined),
         units: Deserialize::deserialize(&raw["independent_unit_ids"])
             .map_err(|e: serde_json::Error| e.to_string())?,
         groups: groups.and_then(|groups| groups.iter().map(io::metadata_text).collect()),

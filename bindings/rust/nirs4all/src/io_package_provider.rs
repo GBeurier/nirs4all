@@ -9,7 +9,7 @@
 use crate::methods::ShownSteps;
 use crate::methods_contracts::{
     Domain, DomainMode, FeatureAxis, FitDeclarations, MethodsDatasetOperands, NativePipelineRecipe,
-    SourceColumns,
+    NotGiven, SourceColumns,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -682,6 +682,19 @@ impl DatasetPackageMethodsProvider {
     ) -> Self {
         Arc::make_mut(&mut self.operands).sources = sources.to_vec();
         self.absent.clone_from(absent);
+        self
+    }
+
+    /// What the operators of a host have to know of the rows: the columns that the user did not
+    /// give with them, and the groups that no fold reads.
+    pub(crate) fn with_known_rows(
+        mut self,
+        not_given: &NotGiven,
+        unread_groups: &BTreeMap<String, String>,
+    ) -> Self {
+        let operands = Arc::make_mut(&mut self.operands);
+        operands.not_given = not_given.clone();
+        operands.unread_groups.clone_from(unread_groups);
         self
     }
 

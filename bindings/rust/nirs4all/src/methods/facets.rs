@@ -257,7 +257,8 @@ mod facet_methods {
                 let graph = signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
                 let sources = crate::methods::SourceColumns::signed(signed)?;
                 let labelled = crate::methods::reads_labels(&plan.graph_plan.graph)?;
-                let operands = crate::methods::source_operands(&sources, &envelopes, labelled)?;
+                let operands =
+                    crate::methods::source_operands(&sources, &envelopes, labelled, false)?;
                 let features = crate::methods::register_methods_for_graph(
                     &mut controllers,
                     runtime,

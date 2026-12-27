@@ -26,8 +26,8 @@ use super::dsl_metadata_filter::{excluded_rows, REASON};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
 use super::dsl_rows::{
-    first_rows, hold_out_fold, hold_out_split, listed_folds_of, read_validation, recipe_for_rows,
-    rows_of, unplaced_rows, EXCLUDED_ROWS,
+    first_rows, group_of_rows, hold_out_fold, hold_out_split, listed_folds_of, read_validation,
+    recipe_for_rows, rows_of, unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
 use super::dsl_sources::{paired_sources, Features, LACKED, REFERENCE};
@@ -35,7 +35,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::methods::{host, ShownSteps};
+use crate::methods::{host, NotGiven, ShownSteps};
 use crate::methods_contracts::{
     write_method_ids, N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
     NativeParam,
@@ -1141,7 +1141,8 @@ fn fit_dsl_fields(
     purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
     let mut warnings = Vec::new();
-    let mut joined = super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+    let (mut joined, mut not_given) =
+        super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
     let unlabelled = &joined.as_ref().unwrap_or(dataset)["dataset"];
     if let Some((groups, warning)) = nirs4all_io_core::dataset_rows::complete_groups(unlabelled) {
         warnings.extend(warning);
@@ -1248,6 +1249,7 @@ fn fit_dsl_fields(
     let (mut repetitions, mut unplaced) = (None, UnplacedRows::default());
     let (mut excluded, mut cut_points) = (BTreeMap::new(), None);
     let mut drawn_rows = None;
+    let mut unread_groups = BTreeMap::new();
     // DAG-ML gives the order, and each rule reads the dataset that the one before leaves.
     for rule in needs.dataset_rules() {
         match rule {
@@ -1312,6 +1314,7 @@ fn fit_dsl_fields(
                     None => folds.clone().unwrap_or_default(),
                 };
                 if let Some(warning) = rows.separated_groups(&listed) {
+                    unread_groups = group_of_rows(&given);
                     groups_to_metadata(given.to_mut());
                     warnings.push(warning);
                 }
@@ -1328,6 +1331,7 @@ fn fit_dsl_fields(
                 let unread =
                     unread.and_then(|names| rows_of(&given, &groups).unread_groups(&names));
                 if let Some(warning) = unread {
+                    unread_groups = group_of_rows(&given);
                     groups_to_metadata(given.to_mut());
                     warnings.push(warning);
                 }
@@ -1431,6 +1435,8 @@ fn fit_dsl_fields(
     let known = known.and_then(|audit| audit.get("dataset_content_identity"));
     let identity = super::training_dataset::identity(written, known);
     let unnamed = unnamed_rows(&features.dataset);
+    let names = NotGiven::NAMES.to_owned();
+    not_given.0.insert(names, unnamed.clone());
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
     warnings.extend(units.as_ref().and_then(super::dsl_aggregation::unnamed));
@@ -1457,7 +1463,8 @@ fn fit_dsl_fields(
         let provider = provider
             .with_folds(from_file.or_else(|| folds.clone()))?
             .with_test_rows(&unplaced.test)?
-            .with_sources(&features.columns, &features.absent);
+            .with_sources(&features.columns, &features.absent)
+            .with_known_rows(&not_given, &unread_groups);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };

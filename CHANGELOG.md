@@ -28,6 +28,14 @@
 - **An operator receives only the groups and the metadata that the dataset has**, in every language. Core gave the name of each
   row as its group and in a metadata column `sample_id`. In Python, a column of the user with the names of the rows was then
   taken for this one: a transform inside a `Pipeline` lost it during the fit, without a message.
+- **A model with an argument `groups` receives the groups of the dataset also when the splitter reads none**, such as `KFold`. It
+  received nothing. The folds are the same, and a `GridSearchCV` with `cv=GroupKFold(3)` works there too. Where scikit-learn
+  cannot bring the groups to the model, as in a stack, the fit is refused.
+- **Groups, units or metadata that only `score_data`, `calibration_data` or `test_data` have no longer change the training.** Core
+  filled them for the training rows, with a group for each row and empty cells, and gave them to `fit`: a model that reads groups
+  had an RMSE of 0.980 in place of 0.389. A call to an operator of a host has the columns that all its rows were given.
+- Python: a stack or another composition whose model has an optional argument `sample_ids` runs again on rows that nobody named.
+  It was refused, because Core gave the numbers of the rows as names. A call to a host now says so in `numbered_rows`.
 - Python: a stack of scikit-learn runs on a dataset without groups and metadata when a model in it can read them. With them, it is
   refused before the fit. Both stopped with an error of scikit-learn. A calibration leaves the metadata requests of a fitted
   scikit-learn model as they were.
@@ -892,7 +900,7 @@
   most frequent class. Such a splitter was refused for data with groups. The name `groups` is
   that of the groups of the dataset. The rows without a value are one group, with a warning.
 - When a dataset has groups and the recipe has no `group_by`, a splitter that reads no groups
-  shares out the rows, and a warning says that the groups are not used.
+  shares out the rows, and a warning says that the folds do not use the groups.
 - A splitter of scikit-learn can come after other steps: it reads no spectra, so the folds
   are the same. A splitter that reads them, such as Kennard-Stone, is written first.
 - `split` accepts a file of folds, such as `{"split": "folds.csv"}`, which IO reads. The

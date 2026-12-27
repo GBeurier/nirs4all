@@ -2,11 +2,12 @@
 //! `tuning`, `calibration_data`, which calibrates the intervals of each trial, and `test_data`.
 //! IO joins them to the dataset, and DAG-ML decides what they do. IO also joins the scans of a
 //! dataset whose sources have their own rows.
+use crate::methods::NotGiven;
 use nirs4all_io_core::public_dataset::NUMBERED;
 use nirs4all_io_core::source_scans::joined_record;
 use nirs4all_io_core::training_record::append_rows;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where a request lists rows of its dataset.
 const LISTED_ROWS: [&str; 3] = [
@@ -60,13 +61,59 @@ fn rename(fields: &mut Value, moved: &BTreeMap<String, String>) {
     }
 }
 
-/// The dataset with these rows, which leave the fields of the request. None without any.
+/// What can give the groups of a row, in the order in which IO takes them.
+const GROUPS: [&str; 3] = [
+    "/dataset/groups",
+    "/dataset/independent_unit_ids",
+    "/origin_ids",
+];
+
+/// The columns that an input gives with its rows: its metadata and its [`GROUPS`]. Its groups can
+/// become the metadata column `groups`.
+fn columns_of(input: &Value) -> BTreeSet<String> {
+    let given = |place: &&&str| {
+        let cells = input.pointer(place).filter(|cells| !cells.is_null());
+        cells.is_some_and(|cells| *cells != input["dataset"]["sample_ids"])
+    };
+    let groups = GROUPS.iter().filter(given).map(|place| place.to_string());
+    let metadata = input["dataset"]["metadata"].as_object();
+    let names = metadata.into_iter().flatten().map(|(name, _)| name.clone());
+    let moved = !input["dataset"]["groups"].is_null();
+    let moved = moved.then(|| "groups".to_owned());
+    groups.chain(names).chain(moved).collect()
+}
+
+/// The rows of `record` whose input lacks a column of another input. `inputs` has the columns and
+/// the number of rows of each one, in the order of the rows.
+fn not_given(inputs: &[(BTreeSet<String>, usize)], record: &Value) -> NotGiven {
+    let names = [&record["dataset"]["sample_ids"], &record["origin_ids"]];
+    let names = names.map(|names| names.as_array().map_or(&[][..], Vec::as_slice));
+    let mut without = BTreeMap::new();
+    for column in inputs.iter().flat_map(|(columns, _)| columns) {
+        let (mut rows, mut start) = (BTreeSet::new(), 0);
+        for (columns, count) in inputs {
+            let own = names.iter().flat_map(|names| &names[start..start + count]);
+            let own = own.filter(|_| !columns.contains(column));
+            rows.extend(own.filter_map(Value::as_str).map(str::to_owned));
+            start += count;
+        }
+        without.insert(column.clone(), rows);
+    }
+    if let Some(rows) = GROUPS.iter().find_map(|place| without.remove(*place)) {
+        without.insert(NotGiven::GROUPS.into(), rows);
+    }
+    NotGiven(without)
+}
+
+/// The dataset with these rows, which leave the fields of the request: None without any. And
+/// the columns that some rows were given without.
 pub(super) fn join(
     dataset: &Value,
     fields: &mut Value,
     warnings: &mut Vec<String>,
-) -> Result<Option<Value>, String> {
+) -> Result<(Option<Value>, NotGiven), String> {
     let mut joined = None;
+    let mut inputs = Vec::new();
     if let Some((record, drawn)) = joined_record(dataset)? {
         warnings.extend(drawn);
         joined = Some(record);
@@ -94,7 +141,14 @@ pub(super) fn join(
             return Err(format!("`{label}`: its rows are those of `{other}`"));
         }
         let whole = joined.get_or_insert_with(|| dataset.clone());
+        if inputs.is_empty() {
+            let count = whole["dataset"]["sample_ids"]
+                .as_array()
+                .map_or(0, Vec::len);
+            inputs.push((columns_of(whole), count));
+        }
         let (names, moved) = append_rows(whole, &rows, partition, label, warnings)?;
+        inputs.push((columns_of(&rows), names.len()));
         rename(fields, &moved);
         if let Some(listed) = listed {
             let tuning = &mut fields["pipeline"]["tuning"];
@@ -110,7 +164,8 @@ pub(super) fn join(
             tuning[listed] = json!(names);
         }
     }
-    Ok(joined)
+    let not_given = joined.as_ref().map(|record| not_given(&inputs, record));
+    Ok((joined, not_given.unwrap_or_default()))
 }
 
 #[cfg(test)]
