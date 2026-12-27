@@ -102,7 +102,7 @@ def test_a_run_and_its_file_on_a_dataset_with_repeated_scans(data, tmp_path):
     for calibration in (from_run, from_file, tmp_path / "calibrated.n4a"):
         prediction = nirs4all.predict_calibrated(calibration, new, unit_ids=units)
         np.testing.assert_allclose(limits(prediction, 0.8), (points - half, points + half), rtol=1e-6)
-        assert nirs4all.conformal_metrics(prediction, y[60:], unit_ids=units)[0]["n_units"] == 20
+        assert nirs4all.conformal_metrics(prediction, y[60:])[0]["n_units"] == 20
 
 
 def test_groups_have_their_own_intervals(data):
@@ -114,8 +114,9 @@ def test_groups_have_their_own_intervals(data):
     prediction = nirs4all.predict_calibrated(calibration, points, NEW[:2], groups={"site": ["south", "north"]})
     half = np.array([radius(errors[site == name], 0.8) for name in ("south", "north")])
     np.testing.assert_allclose(limits(prediction, 0.8), (points - half, points + half))
-    [result] = nirs4all.conformal_metrics(prediction, y[60:62], groups={"site": ["south", "north"]})
-    assert result["n_units"] == 2 and len(result["groups"]) == 2
+    # The groups that gave the intervals count: with an error of 0 and an infinite one, one row is covered.
+    [result] = nirs4all.conformal_metrics(prediction, points + [0, 1e9])
+    assert {name: group["unit_coverage"] for name, group in result["groups"].items()} == {'["south"]': 1.0, '["north"]': 0.0}
     with pytest.raises(RuntimeError, match="west"):
         nirs4all.predict_calibrated(calibration, points, NEW[:2], groups={"site": ["south", "west"]})
 
@@ -273,3 +274,6 @@ def test_refusals_name_what_to_give(data):
     classifier = LogisticRegression().fit(X, y > 0)
     with pytest.raises(ValueError, match="calibrate_predictions"):
         nirs4all.calibrate(classifier, (X, y > 0))
+    for points in (np.array([True, False]), np.array(["1.2", "3"])):
+        with pytest.raises(ValueError, match="need predictions that are numbers"):
+            nirs4all.predict_calibrated(calibration, points, ["a", "b"])

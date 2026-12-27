@@ -73,7 +73,7 @@ def calibrate(
             training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, archive=archive, repetition=repetition)
     rows = labelled_rows(data, selector)
     points = predictor(model)(rows, rows.X)
-    if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "biuf":
+    if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "iuf":
         raise ValueError("prediction intervals need a regression. For the sets of classes of a classifier, give its probabilities and "
                          "`classes` to nirs4all.calibrate_predictions")
     rows.learn_task(points)
@@ -112,17 +112,21 @@ def predict_calibrated(
         The predictions, with ``interval(coverage)``. ``conformal_guarantee_status`` says if the coverage is still
         promised.
     """
-    result = y_pred if isinstance(y_pred, PredictResult) else PredictResult(y_pred=np.asarray(y_pred, dtype=float))
+    result = y_pred if isinstance(y_pred, PredictResult) else PredictResult(y_pred=np.asarray(y_pred))
+    if result.y_pred.dtype.kind not in "iuf":
+        raise ValueError(f"prediction intervals need predictions that are numbers, not {result.y_pred.dtype}")
     ids = _names_of(result, sample_ids)
     if ids is None:
         raise ValueError("predict_calibrated needs sample_ids, the names of the new samples")
     applied = _apply(calibration, result.y_pred, ids, unit_ids=unit_ids, groups=groups)
     if applied["classes"]:
         raise ValueError("this calibration gives sets of classes: use nirs4all_core.apply_calibration")
+    columns = {"unit_ids": None if unit_ids is None else np.asarray(unit_ids).tolist(), "groups": {name: np.asarray(cells).tolist() for name, cells in (groups or {}).items()}}
     stored = _file_calibration(calibration) if isinstance(calibration, (str, Path)) else dict(calibration)
     return PredictResult(
         y_pred=result.y_pred, sample_ids=ids, model_name=result.model_name, intervals=_intervals(applied, np.shape(result.y_pred)),
-        metadata={**result.metadata, "calibration": stored, "conformal_guarantee_status": guarantee_status(stored)})
+        metadata={**result.metadata, "calibration": stored, "calibration_columns": columns,
+                  "conformal_guarantee_status": guarantee_status(stored)})
 
 
 def _names_of(prediction: PredictResult, given: Any) -> list[str] | None:
@@ -164,17 +168,13 @@ def _intervals(applied: Mapping[str, Any], shape: tuple[int, ...]) -> dict[float
     return {coverage: PredictionInterval(coverage, lower.reshape(shape), upper.reshape(shape)) for coverage, (lower, upper) in limits.items()}
 
 
-def conformal_metrics(
-    prediction: PredictResult, y_true: Any, *, sample_ids: Any = None, unit_ids: Any = None, groups: Mapping[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    """Coverage and width of the intervals of :func:`predict_calibrated` against measured values.
+def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any = None) -> list[dict[str, Any]]:
+    """Coverage and width of the intervals of :func:`predict_calibrated` against measured values, with its units and groups.
 
     Args:
         prediction: The result of :func:`predict_calibrated`.
         y_true: The measured values, in the order of the predictions.
         sample_ids: The names of the measured samples. When given, they must match those of the predictions.
-        unit_ids: The unit of each row, when the calibration has a ``unit``.
-        groups: The columns of ``group_by``, when the calibration has some.
 
     Returns:
         One result for each coverage, and for each target when they were calibrated alone: ``coverage``, ``columns``,
@@ -183,7 +183,8 @@ def conformal_metrics(
     calibration = prediction.metadata.get("calibration")
     if calibration is None or prediction.sample_ids is None:
         raise ValueError("this prediction has no calibration or no sample_ids: use the result of nirs4all.predict_calibrated")
-    applied = _apply(calibration, prediction.y_pred, _names_of(prediction, sample_ids) or [], y_true=y_true, unit_ids=unit_ids, groups=groups)
+    columns = prediction.metadata["calibration_columns"]
+    applied = _apply(calibration, prediction.y_pred, _names_of(prediction, sample_ids) or [], y_true=y_true, **columns)
     return [{name: value for name, value in result.items() if name != "cells"} for result in applied["results"]]
 
 
