@@ -5,7 +5,7 @@ how the scores are computed, how the best model is chosen, what the test rows ar
 used for, and what a saved archive contains.
 
 It applies to the runs that DAG-ML executes. Examples are `nirs4all.run` in Python,
-`nirs4all_run` in R, and `runPipeline` in Node.js and MATLAB/Octave. The
+`nirs4all_run` in R, and `run` in JavaScript and MATLAB/Octave. The
 portable runner (`run_portable_pipeline`) works in a simpler way, described
 [at the end](#the-portable-runner).
 

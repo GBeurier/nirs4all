@@ -39,7 +39,7 @@ snapshot bytes independently of the local project directory.
 | Open, list and query a native project | Python `open_workspace`, R `nirs4all_open_workspace`, MATLAB/Octave `nirs4all.openWorkspace`, Core CLI `workspace` | Read a pinned workspace identity and catalog revision, verify retained objects and query exact native prediction rows. See [workspace clients](workspace-session-bridge.md). |
 | Replay a retained fitted model | Python workspace session, R `nirs4all_workspace(workspace, "predict_matrix", ...)`, MATLAB/Octave workspace session | Explicit fitted Methods replay of an admitted matrix with ordered sample IDs. Requires the compatible local Methods library and retained portable state. |
 | Pack and unpack a project revision | Python workspace export/import; R and MATLAB/Octave direct clients; Core workspace CLI | Whole-project `.n4w` with verified catalog and referenced objects. Unpack publishes a new destination. Older SDK workspaces require their original software. |
-| Inspect a browser snapshot | JavaScript `openWorkspace(indexBytes, members)` | Verify a copied byte inventory and the supported experiment closures. Inspect the snapshot index projection with no SQLite reader. Explicit `predictMethods` needs a retained portable model and its WASM runtime. See [workspace transport](WORKSPACE_BROWSER_TRANSPORT.md). |
+| Inspect a browser snapshot | JavaScript `openExperiment(files)` | Read the files of one experiment, that `export_run` wrote, and check their digests. `results` and `predict` then work on it. See [workspace transport](WORKSPACE_BROWSER_TRANSPORT.md). |
 
 ## Product extensions in Core 0.4.4 and R 0.7.1
 
@@ -82,9 +82,9 @@ The earlier product facades exposed the following bounded native paths:
 | Task | Python Core | R product | JavaScript/WASM | MATLAB/Octave |
 | --- | --- | --- | --- | --- |
 | CV/OOF, candidate selection and refit | `run` | `nirs4all_run` | `run` | `nirs4all.run` |
-| Predict, export, reload and retrain | `predict`, `export`, `load`, `retrain` | `nirs4all_workflow_*` / `nirs4all_native_*` | `predict`, `export`, `loadModel`, `retrain` | `nirs4all.predict`, `export`, `loadModel`, `retrain` |
-| Dataset declaration and raw multimodal state | `Dataset`, `dataset`, `MultimodalPredictor` | `nirs4all_dataset`, `nirs4all_multimodal_*` | `dataset`, `runMultimodal` | `nirs4all.dataset`, `runMultimodal` |
-| Persisted result views | `Experiment`, `open_experiment`, `save_experiment` | `nirs4all_open_experiment`, `nirs4all_save_experiment`, `nirs4all_result_*` | `saveExperiment`, `openExperiment`, `results` | `nirs4all.saveExperiment`, `openExperiment`, `results` |
+| Predict, export, reload and retrain | `predict`, `export`, `load_model`, `retrain` | `nirs4all_predict`, `nirs4all_export`, `nirs4all_load_model`, `nirs4all_retrain` | `predict`, `export`, `loadModel`, `retrain` | `nirs4all.predict`, `export`, `loadModel`, `retrain` |
+| Dataset declaration and raw multimodal state | `Dataset`, `dataset`, `MultimodalPredictor` | `nirs4all_dataset`, `nirs4all_run_multimodal` | `dataset`, `runMultimodal` | `nirs4all.dataset`, `runMultimodal` |
+| Persisted result views | `Experiment`, `open_experiment`, `save_experiment` | `nirs4all_open_experiment`, `nirs4all_save_experiment`, `nirs4all_results` | `saveExperiment`, `openExperiment`, `results` | `nirs4all.saveExperiment`, `openExperiment`, `results` |
 | Native search and resume | `tune`, `resume_tuning`, `load_tuning` | `nirs4all_run` with `tuning` | `run` with `tuning` or `finetune_params`; a page has no resume | `nirs4all.run` with `tuning` or `finetune_params` |
 | Calibration and frozen robustness audit | `calibrate`, `predict_calibrated`, `conformal_metrics`, `robustness` | `nirs4all_calibrate`, `nirs4all_predict_calibrated`, `nirs4all_conformal_metrics`, `nirs4all_robustness` | `calibrate`, `predictCalibrated`, `conformalMetrics`, `robustness` | `nirs4all.calibrate`, `predictCalibrated`, `conformalMetrics`, `robustness` |
 
@@ -107,10 +107,9 @@ share sources; execution is qualified with Octave, not licensed MATLAB.
 
 ## Execution profiles
 
-Custom app hosts read the supported profiles from `execution_profiles()` /
-`executionProfiles()` / `nirs4all.executionProfiles()` (Rust
-`execution_profiles()`), also embedded in `capability_manifest()` /
-`capabilityManifest()` next to the runtime surface list. Host copies are
+Custom app hosts read the supported profiles from `execution_profiles()` in Python and
+Rust. `capability_manifest()`, or `capabilityManifest()` in JavaScript, also has them, next
+to the runtime surface list. Host copies are
 generated from `compat/capabilities.toml` by
 `scripts/generate_capability_profiles.py` (`--check` is the drift gate).
 

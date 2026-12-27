@@ -1,6 +1,6 @@
 # Native pipeline JSON contract
 
-Python `run_pipeline`, R `nirs4all_run`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
+Python `run_pipeline`, R `nirs4all_run`, and `run` of JavaScript and MATLAB/Octave transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
 
 The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Integer classes outside exact f32 integer representation are refused by IO rather than rounded. Classes can also be [given by name](#classes-given-by-name).
 
@@ -219,8 +219,8 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
 - `results.manifest.run.searches` gives the engine, the sampler, the pruner and the seed
   that the search used, its best parameters, and the parameters, the state, the score and
   the time of each trial.
-- `search_checkpoint` beside `pipeline`, the option `search_checkpoint` of `run_pipeline` or
-  `searchCheckpoint` of `runPipeline`, names a file that keeps the finished trials of
+- `search_checkpoint` beside `pipeline`, the option `search_checkpoint` of the Python `run_pipeline`,
+  names a file that keeps the finished trials of
   `tuning`. A run that finds the file does not fit these trials again and tries the rest of
   `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options
   are refused. `{"storage": <folder>, "study_name": <name>, "resume": true}` names the file by
