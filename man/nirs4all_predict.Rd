@@ -13,7 +13,8 @@ nirs4all_predict(model, data, sample_ids = NULL)
 \code{\link[=nirs4all_run]{nirs4all_run()}}. Several sources need a dataset, and give it no target. Columns with names are matched to those of
 the training data, in any order. Without names they are read by position.}
 
-\item{sample_ids}{The names of the rows of a matrix. By default \code{predict:1}, \code{predict:2}...}
+\item{sample_ids}{The names of the rows of a matrix. By default those of the metadata column \code{sample_id}, or else
+\code{predict:1}, \code{predict:2}..., and \code{s0}, \code{s1}... for a matrix with names of columns.}
 }
 \value{
 A list: \code{y_pred}, a vector, or a matrix with one column for each target; \code{sample_ids}; \code{target_names}; and

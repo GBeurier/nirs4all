@@ -15,6 +15,10 @@ of the `calibration` of `nirs4all_robustness()`.
 
 `nirs4all_scoring_targets()` cuts new measured values into the classes of the training, for the score of a model that cuts its target.
 
+The rows of a matrix have the names of the metadata column `sample_id` in `nirs4all_predict()`, as in a training. `sample_ids` comes first.
+A matrix with column names and without row names gives `s0`, `s1`..., no longer `predict:1`, `predict:2`....
+`nirs4all_predict_calibrated()` refuses the calibration rows also when nobody named them, from the `row_identity` of the prediction.
+
 ## The new form of each function
 
 | Before | Now |

@@ -104,6 +104,7 @@ nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_
 #' @param classes The classes, in the order of the columns of `y_pred`.
 #' @param origin_ids,augmented For rows made from others: the name of their origin, and whether each row is one.
 #' @param training_ids,training_unit_ids The samples and the units of the training, to check the guarantee.
+#' @param row_identity The `row_identity` of the result of [nirs4all_predict()]. It tells rows without names from the calibration rows.
 #' @param model,archive The `.n4a` file of the model, and a new one that also holds the calibration.
 #' @param calibration What a function of this page or [nirs4all_calibrate()] returned, or the `.n4a` file that holds it.
 #' @return The calibration, or its intervals or sets of classes for each row in `results`.
@@ -124,11 +125,12 @@ nirs4all_calibrate_predictions <- function(y_true, y_pred, sample_ids, coverages
 #' @rdname nirs4all_calibrate_predictions
 #' @export
 nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true = NULL, unit_ids = NULL, groups = NULL,
-                                       origin_ids = NULL) {
+                                       origin_ids = NULL, row_identity = NULL) {
   stored <- .nirs4all_is_path(calibration)
   classes <- if (!stored && length(calibration$options$classes)) calibration$options$classes
   if (stored && !is.numeric(y_true)) classes <- y_true
   rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids)
+  rows$row_identity <- row_identity
   .nirs4all_call("conformal-predictions", list(archive = if (stored) normalizePath(calibration, mustWork = TRUE)),
     .nirs4all_object(rows = .nirs4all_json(rows), calibration = if (!stored) .nirs4all_untouched(calibration)))
 }
@@ -146,7 +148,8 @@ nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true =
 nirs4all_predict_calibrated <- function(calibration, prediction, sample_ids = NULL, unit_ids = NULL, groups = NULL) {
   if (!inherits(prediction, "nirs4all_prediction")) prediction <- structure(list(y_pred = prediction), class = "nirs4all_prediction")
   ids <- .nirs4all_ids_of(prediction, sample_ids)
-  applied <- nirs4all_apply_calibration(calibration, prediction$y_pred, ids, unit_ids = unit_ids, groups = groups)
+  applied <- nirs4all_apply_calibration(calibration, prediction$y_pred, ids, unit_ids = unit_ids, groups = groups,
+                                        row_identity = prediction$row_identity)
   if (length(applied$classes)) stop("this calibration gives sets of classes: use nirs4all_apply_calibration()", call. = FALSE)
   limit <- function(value, missing) if (is.null(value)) missing else value
   prediction$sample_ids <- ids
@@ -176,7 +179,7 @@ nirs4all_predict_calibrated <- function(calibration, prediction, sample_ids = NU
 nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, unit_ids = NULL, groups = NULL) {
   if (is.null(prediction$calibration)) stop("this prediction has no calibration: use the result of nirs4all_predict_calibrated()", call. = FALSE)
   applied <- nirs4all_apply_calibration(prediction$calibration, prediction$y_pred, .nirs4all_ids_of(prediction, sample_ids),
-                                        y_true = y_true, unit_ids = unit_ids, groups = groups)
+                                        y_true = y_true, unit_ids = unit_ids, groups = groups, row_identity = prediction$row_identity)
   lapply(applied$results, function(result) result[names(result) != "cells"])
 }
 
