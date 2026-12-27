@@ -53,6 +53,9 @@ to change. No other engine tries it.
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
 | `sample` in `finetune_params` | `sampler` |
 | `"eval_mode": "robust_best"` in `finetune_params` | `"best"` |
+| `"engine": "grid"`, `"native"` or `"dagml"` in `finetune_params`, and `{"_range_": [2, 6, 2]}` in its `model_params` | `"sampler": "grid"` and the values: `{"sampler": "grid", "n_trials": 3, "model_params": {"n_components": [2, 4, 6]}}` |
+| `n_jobs` in `finetune_params` | `n_jobs` of `run`: the workers share the folds, and the trials of one search follow each other |
+| `MultimodalRegressor(..., fusion="intermediate")` with a Torch module or factory that reads its inputs by their names | An estimator with both parts: see [below](#one-torch-network-on-several-sources). A 1.10 file with such a network is not read |
 | `"warm_start_fold": "best"`, `"last"` or `"fold_1"` | The name of a fold: `"fold0"`, `"fold1"` |
 | The path of a saved operator as a step, `{"model": "model.joblib"}` | `{"model": joblib.load("model.joblib")}` |
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
@@ -76,6 +79,40 @@ to change. No other engine tries it.
 Each model that you write has a final model: models one after the other, and the model of each source of a `by_source`
 branch. Of the variants of one model (a sweep, a choice), only the best has one. `refit={"top_k": 3}` adds the three best
 of the whole recipe.
+
+### One Torch network on several sources
+
+With `fusion="intermediate"`, the model gets one matrix for each source, in the order of `transformers`. Put the encoders and
+the training loop in an estimator, and give an image or a series as its columns, which its encoder shapes again:
+
+```python
+class TwoEncoders(RegressorMixin, BaseEstimator):
+    def __init__(self, epochs=200):
+        self.epochs = epochs
+
+    def fit(self, blocks, y):
+        self.encoders_ = torch.nn.ModuleList(torch.nn.Linear(block.shape[1], 4) for block in blocks)
+        self.head_ = torch.nn.Linear(4 * len(blocks), 1)
+        optimizer = torch.optim.Adam([*self.encoders_.parameters(), *self.head_.parameters()], 0.02)
+        target = torch.as_tensor(np.asarray(y), dtype=torch.float32).reshape(-1, 1)
+        for _ in range(self.epochs):
+            optimizer.zero_grad()
+            torch.nn.functional.mse_loss(self.forward(blocks), target).backward()
+            optimizer.step()
+        return self
+
+    def forward(self, blocks):
+        parts = [encoder(torch.as_tensor(block, dtype=torch.float32)) for encoder, block in zip(self.encoders_, blocks)]
+        return self.head_(torch.tanh(torch.cat(parts, dim=1)))
+
+    def predict(self, blocks):
+        return self.forward(blocks).detach().numpy()
+
+model = MultimodalRegressor({"nir": StandardScaler(), "image": None}, TwoEncoders(), fusion="intermediate")
+```
+
+Core sets the seed of Torch before each fit. The `.n4a` file keeps the network, and new samples can give their sources in
+another order.
 
 ### Results, rows and trained models
 
@@ -104,10 +141,12 @@ of the whole recipe.
 | `result.best_score`, `best_rmse` of a run with `engine="native"`: the validation score | The score on the test rows, NaN without test rows. `result.cv_best_score` and `result.cv_best["scores"]["val"]["rmse"]` have the validation score |
 | `result.selection`, `result.best_mae` | `result.cv_best["metric"]`, `result.cv_best["partition"]` and `result.cv_best["scores"]["val"]["mae"]` |
 | `predict(data=X, session=s)` | `s.predict(X)` |
+| `predict(chain_id=..., workspace_path="ws", data=X, trust_host_state=True)` | `open_workspace("ws").export_model(result.run_id, "model.n4a")`, then `predict("model.n4a", X)` |
 | `run(recipe, data, session=s)` trained the session, and refused another recipe | It takes only the options of `s`. `s.run(data)` trains the model of the session |
 | `retrain(model, data, mode="transfer")` gave a result with scores | It gives the new model, fitted once on all the rows. Predict rows that it did not see and compare them with their targets, or `model.export("model.n4a")` |
 | `retrain(..., name="2027")` | The name of the data: `SpectroDataset("2027")`, or `name:` in the dataset file. `result.per_dataset` has this key |
 | `verbose`, `name`, `workspace_path`, `all_predictions` of `predict` | Remove them: `predict` prints nothing, writes nothing, and answers with one model |
+| `prediction.metadata["target_domain"]` | `prediction.metadata["cut_points"]`: the points that cut each target into classes. `prediction.scoring_targets(y)` is the same call |
 | `prediction.metadata["archive_path"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
 | `methods_library_path=` of `run`, `predict` and `load_session` | The variable `N4M_LIBRARY_PATH`, set before Python starts: one library for the training and the predictions |
 | `run(..., source_id=..., embed_training_record=True)` | `nirs4all_core.produce_n4a_native(record, source_id, recipe_json, embed_training_record=True, ...)` |
@@ -228,6 +267,7 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | `export_calibrated_result(result, path)`, `load_calibrated_result(path)` | The same `calibrate(..., archive="calibrated.n4a")`. A calibration alone is a dictionary: `json.dump` and `json.load` |
 | `predict("calibrated.n4a", data, coverage=0.9)` | `predict_calibrated("calibrated.n4a", predict("calibrated.n4a", data))` |
 | `conformal_metrics(result, y_true=y)[0.9].observed_coverage` | `conformal_metrics(result, y)[0]["unit_coverage"]` |
+| Infinite intervals when there are too few samples, for example two samples for a coverage of 0.95 | An error. `calibrate(..., small_sample_policy="unbounded")` gives the infinite intervals |
 | `workspace_path="ws"`, `workspace_conformal_id="a"` | `save_workspace_calibrated_result("ws", calibration, conformal_id="a")` |
 | `load_workspace_calibrated_predict_result(...)` | `predict_calibrated(load_workspace_calibrated_result("ws", "a"), y_pred, ids)` |
 | A dataset without `selector` was refused | All its partitions calibrate, the training rows too. Write `selector={"partition": "test"}` |
