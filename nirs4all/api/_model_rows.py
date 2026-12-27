@@ -14,11 +14,11 @@ from nirs4all_io import dataset_item, is_row_number, metadata_columns, target_co
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import Rows, SpectroDataset
-from nirs4all.data.inputs import array_rows, read_dataset
+from nirs4all.data.inputs import array_rows, names_in_metadata, read_dataset
 
 from .core_model import core_model
 from .core_model import predict as predict_on_core
-from .core_run import bands_in, in_text, names_in, sample_names, training_samples
+from .core_run import bands_in, has_unnamed_samples, in_text, names_in, sample_names, training_samples
 from .results import PredictResult
 
 
@@ -87,8 +87,9 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
         if data.get("y") is None:
             raise ValueError("labelled rows need their measured targets in y")
         rows, y, names = array_rows(np.asarray(data["X"], dtype=float)), np.asarray(data["y"]), data.get("sample_ids")
-        ids = [f"{unnamed}{at}" for at in range(len(rows[1][0]))] if names is None else [str(name) for name in names]
         metadata = {str(name): np.asarray(cells).tolist() for name, cells in dict(data.get("metadata") or {}).items()}
+        names = names_in_metadata(metadata, len(rows[1][0])) if names is None else names
+        ids = [f"{unnamed}{at}" for at in range(len(rows[1][0]))] if names is None else [str(name) for name in names]
         return LabelledRows(rows, _column_of(y), ids, metadata, named=names is not None)
     if isinstance(data, DatasetConfigs) and len(data.configs) != 1:
         raise ValueError("give exactly one dataset")
@@ -126,13 +127,14 @@ def core_run_of(model: Any) -> core.NativePipeline | None:
 def named_rows(run: core.NativePipeline, data: Any, selector: Mapping[str, Any] | None = None) -> LabelledRows | Mapping[str, Any] | None:
     """Rows under the names that a run of Core has for its samples, or None when these names cannot be compared.
 
-    A run on rows without names numbers them. Such numbers mean something for the same dataset only.
+    A run on rows without names numbers them. Such numbers mean something for the same dataset only. A name of the user that is in both is one sample.
     """
     if isinstance(data, Mapping) and "schema" in data:  # A public dataset record holds the names that its author gave.
         return data
     rows, trained = labelled_rows(data, selector), training_samples(run)
     if rows.spectro is None:
-        return rows if rows.named and not all(is_row_number(name) for name in trained) else None
+        shared = any(not is_row_number(name) for name in trained & set(rows.sample_ids))
+        return rows if rows.named and (shared or not has_unnamed_samples(run)) else None
     known = names_in(run, rows.spectro)
     if known is None:
         return None

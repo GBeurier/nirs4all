@@ -14,7 +14,7 @@ import pandas as pd
 from nirs4all_core.methods import UnsupportedRecipe
 from nirs4all_io import dataset_item
 
-from nirs4all.data.inputs import array_rows, read_dataset
+from nirs4all.data.inputs import array_rows, names_in_metadata, read_dataset
 
 #: The options that the recipe language has under the same name.
 SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "coverage", "direction", "n_trials", "phases", "force_params", "space")
@@ -115,7 +115,7 @@ def _rows(part: str, data: Any, as_written: bool = False) -> dict[str, Any]:
     if given["metadata"] is not None:  # Columns, or one mapping for each row.
         given["metadata"] = pd.DataFrame(given["metadata"], index=range(len(data["y"])), dtype=object)
     if given["sample_ids"] is None:
-        given["sample_ids"] = [f"{part}:{row}" for row in range(len(data["y"]))]
+        given["sample_ids"] = names_in_metadata(given["metadata"], len(data["y"]))
     several = isinstance(data["X"], list) and np.ndim(data["X"][0]) == 2
     rows, matrices = array_rows(data["X"] if several else np.asarray(data["X"], dtype=float), data["y"], name="dataset", **given)
     if sources is not None:  # The trained model checks the bands of new rows.

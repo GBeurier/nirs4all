@@ -206,7 +206,7 @@ def names_in(run: NativePipeline, data: SpectroDataset) -> dict[Any, str] | None
     it knows the rows of a dataset with the same content only.
     """
     names, of_the_user = sample_names(data)
-    if all(map(is_row_number, training_samples(run))):
+    if has_unnamed_samples(run):
         rows, _ = name_samples({}, [], len(names))
         try:
             same = run.trained_on(record_of(data))
@@ -228,6 +228,11 @@ def training_samples(run: NativePipeline) -> set[str]:
     return {name for entry in entries for name in entry["physical_sample_ids"]}
 
 
+def has_unnamed_samples(run: NativePipeline) -> bool:
+    """Whether some samples that trained or chose the model have no name but a number, such as `s0`, or `score:s0` in a search."""
+    return any(is_row_number(name.rpartition(":")[2]) for name in training_samples(run))
+
+
 def record_of(data: Any) -> dict[str, Any]:
     """Write a dataset of the user as the record of IO."""
     return in_text(item_of(data)["dataset"])
@@ -236,7 +241,11 @@ def record_of(data: Any) -> dict[str, Any]:
 def in_text(record: dict[str, Any]) -> dict[str, Any]:
     """The same record without NumPy, for the functions of Core that take it as JSON."""
     inner = record["dataset"]
-    return {**record, "dataset": {**inner, "sources": [{**source, "array": {**source["array"], "values": cells(source["array"]["values"])}} for source in inner["sources"]]}}
+    sources = [
+        {name: {**part, "values": cells(part["values"])} if isinstance(part, Mapping) and "values" in part else part for name, part in source.items()}
+        for source in inner["sources"]
+    ]
+    return {**record, "dataset": {**inner, "sources": sources}}
 
 
 def cells(x: Any) -> list[Any]:
@@ -324,11 +333,6 @@ def _words(datasets: Sequence[Any]) -> str:
 
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
-    for name, source in data.sources.items():
-        if isinstance(source, RaggedSeriesSource):
-            raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths. "
-                                    "Give their summary as the source: `TensorSource(RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).fit_transform(source.values), "
-                                    "source.sample_ids, representation_id=\"tabular_numeric\")`. It summarizes each series alone, so no fold learns from another.")
     record = dict(io_dataset(data).to_dict())
     inner = record["dataset"]
     if inner["y"] is not None:
