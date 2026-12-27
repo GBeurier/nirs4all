@@ -185,3 +185,15 @@ def test_targets_that_go_to_earlier_test_samples_are_refused() -> None:
     dataset.add_targets(features[10:, 0])
     with pytest.raises(ValueError, match="no training row can take part in the run: 10 without a target"):
         _run([KFold(3), Ridge()], dataset)
+
+
+def test_each_final_model_predicts_the_rows_without_a_target() -> None:
+    """The recipe of the migration guide for the partition `prediction` of 1.10."""
+    X, y, names = _features(), _regression_targets(), np.array([f"leaf{row}" for row in range(60)])
+    recipes = [[KFold(3), {"name": f"ridge {alpha}", "model": Ridge(alpha)}] for alpha in (0.1, 500.0)]
+    result = _run(recipes, {"X": X, "y": y, "sample_ids": names})
+    absent = np.flatnonzero(np.isnan(y))
+    predictions = [nirs4all.predict(row, X[absent], sample_ids=names[absent]) for row in result.top(None, score_scope="refit")]
+    assert len(predictions) == 2 and all(prediction.sample_ids == [f"leaf{row}" for row in MISSING] for prediction in predictions)
+    expected = [Ridge(alpha).fit(X[OBSERVED], y[OBSERVED]).predict(X[MISSING]) for alpha in (0.1, 500.0)]
+    np.testing.assert_allclose([prediction.y_pred for prediction in predictions], expected, rtol=1e-8)

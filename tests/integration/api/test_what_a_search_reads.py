@@ -35,8 +35,32 @@ class Shifted(RegressorMixin, BaseEstimator):
         return self
 
     def predict(self, X, groups=None, metadata=None, sample_ids=None):
-        assert list(metadata) == ["site"] and len(sample_ids) == len(X)
-        return self.ridge_.predict(X) + [SHIFT[site] + int(lot[3:]) for site, lot in zip(metadata["site"], groups, strict=True)]
+        _check_rows(X, sample_ids, groups, metadata, "s")
+        return self.ridge_.predict(X) + [SHIFT[row["site"]] + int(lot[3:]) for row, lot in zip(metadata, groups, strict=True)]
+
+
+class Watched(Ridge):
+    """A Ridge that keeps what it receives with the rows of each prediction."""
+
+    seen: list = []
+
+    def predict(self, X, sample_ids=None, groups=None, metadata=None):
+        self.seen.append((np.array(X), sample_ids, groups, metadata))
+        return super().predict(X)
+
+
+class Labelled(Ridge):
+    """A Ridge that keeps the metadata of the rows of each call."""
+
+    seen: list = []
+
+    def fit(self, X, y, metadata=None):
+        self.seen.append((np.array(X), metadata))
+        return super().fit(X, y)
+
+    def predict(self, X, metadata=None):
+        self.seen.append((np.array(X), metadata))
+        return super().predict(X)
 
 
 class Stopped(Ridge):
@@ -46,6 +70,13 @@ class Stopped(Ridge):
         if self.alpha > 5:
             raise optuna.TrialPruned("too strong")
         return super().fit(X, y)
+
+
+def _check_rows(x, names, groups, metadata, prefix):
+    """The names, the lots and the sites are those of these spectra, in the same order."""
+    rows = [int(np.flatnonzero((X == spectrum).all(axis=1)).item()) for spectrum in x]
+    assert [name.rpartition(":")[2] for name in names] == [f"{prefix}{row}" for row in rows]
+    assert list(groups) == list(LOT[rows]) and [row["site"] for row in metadata] == list(SITE[rows])
 
 
 def _rmse(truth, predicted):
@@ -67,6 +98,30 @@ def test_a_prediction_reads_the_groups_and_the_metadata_of_its_rows(tmp_path):
     assert _scores(result) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("own", [False, True])
+@pytest.mark.parametrize("search", [False, True])
+def test_the_metadata_of_a_row_has_the_columns_of_the_user(monkeypatch, search, own):
+    """The groups and the names of the samples are columns too, as in a dataset of files, and never replace a column of the user."""
+    monkeypatch.setattr(Labelled, "seen", [])
+    columns = {"site": list(SITE)} | ({"groups": list(LOT), "sample_id": [f"plot{row}" for row in range(48)]} if own else {})
+
+    def rows(part):
+        return {"X": X[part], "y": Y[part], "sample_ids": [f"s{row}" for row in range(48)][part], "groups": list(LOT[part]), "metadata": {name: cells[part] for name, cells in columns.items()}}
+
+    learned = rows(slice(0, 32))
+    if search:
+        nirs4all.run([{"model": Labelled()}], learned, tuning={"space": {"model.alpha": [.1]}, "sampler": "grid", "metric": "rmse", "score_data": rows(slice(32, 48))}, **QUIET)
+    else:
+        new = {name: cells for name, cells in rows(slice(32, 48)).items() if name != "y"}
+        nirs4all.predict(nirs4all.run([{"model": Labelled()}], learned, **QUIET), new)
+    calls = [([int(np.flatnonzero((X == spectrum).all(axis=1)).item()) for spectrum in x], metadata) for x, metadata in Labelled.seen]
+    assert {row for places, _ in calls for row in places} == set(range(48))
+    for places, metadata in calls:
+        assert [{name: one[name] for name in columns} for one in metadata] == [{name: cells[row] for name, cells in columns.items()} for row in places]
+        assert {name for one in metadata for name in one} <= {*columns, "groups", "sample_id", "sample_ids"}
+        assert own or [one["groups"] for one in metadata] == [LOT[row] for row in places]
+
+
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])
 def test_an_operator_can_end_its_trial(tmp_path, engine):
     options = {"engine": engine, "sampler": "grid", "n_trials": 4, "seed": 0}
@@ -85,9 +140,9 @@ def test_an_operator_can_end_its_trial(tmp_path, engine):
     assert {alpha: score for (alpha,), score in _scores(whole).items() if score is not None} == pytest.approx(expected)
 
 
-def _scored(score_data, train=slice(0, 32)):
+def _scored(score_data, train=slice(0, 32), model=Ridge):
     tuning = {"space": {"model.alpha": [.1, 30.]}, "sampler": "grid", "metric": "rmse", "score_data": score_data}
-    return nirs4all.run([{"model": Ridge()}], (X[train], Y[train]), tuning=tuning, **QUIET)
+    return nirs4all.run([{"model": model()}], (X[train], Y[train]), tuning=tuning, **QUIET)
 
 
 def test_the_rows_of_a_dataset_score_as_the_same_arrays():
@@ -101,7 +156,12 @@ def test_the_rows_of_a_dataset_score_as_the_same_arrays():
     expected = {(alpha,): _rmse(Y[rows], Ridge(alpha).fit(X[:32], Y[:32]).predict(X[rows])) for alpha in (.1, 30.)}
     named = dict(zip(("X", "y", "sample_ids", "groups", "metadata"), arrays, strict=True))
     for score_data in (chosen, arrays, tuple(arrays), named, tuple(arrays[:2])):
-        assert _scores(_scored(score_data)) == pytest.approx(expected)
+        Watched.seen.clear()
+        assert _scores(_scored(score_data, model=Watched)) == pytest.approx(expected)
+        scored = [call for call in Watched.seen if len(call[0]) == len(rows)]
+        assert len(scored) >= 2  # One for each trial.
+        for x, names, groups, metadata in scored if len(score_data) > 2 else ():
+            _check_rows(x, names, groups, metadata, "n")
 
     fitted = []
     refused = [
