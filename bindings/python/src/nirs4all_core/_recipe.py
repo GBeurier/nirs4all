@@ -43,7 +43,7 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         items = [write_recipe(step, reference, _steps=_steps, _transforms=_transforms) for step in steps]
         # Written folds have no class, so no role.
         return [{"split": item} if isinstance(item, dict) and item.keys() == {"folds"} else item for item in items]
-    if isinstance(value, str) and value.startswith("n4m."):
+    if isinstance(value, str) and value.startswith("n4m.") and value.count(".") > 1:  # Core knows the short names, such as `n4m.PLS`.
         return n4m_reference(_imported(value))
     if hasattr(value, "tolist"):
         return value.tolist()

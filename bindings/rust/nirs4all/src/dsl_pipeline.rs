@@ -36,7 +36,8 @@ use std::sync::Arc;
 
 use crate::methods::{host, ShownSteps};
 use crate::methods_contracts::{
-    N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts, NativeParam,
+    write_method_ids, N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
+    NativeParam,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 use crate::runs::RunError;
@@ -896,9 +897,12 @@ fn read_operators(
 ) -> Result<BTreeMap<String, N4mManifestMethod>, String> {
     let mut hosted = BTreeMap::new();
     let session = host::host_session();
-    let mut bind = |value: &mut Value| match &session {
-        Some(session) => host::bind_references(value, session, &mut hosted),
-        None => Ok(()),
+    let mut bind = |value: &mut Value| {
+        write_method_ids(value).map_err(|error| error.to_string())?;
+        match &session {
+            Some(session) => host::bind_references(value, session, &mut hosted),
+            None => Ok(()),
+        }
     };
     let Some(dsl) = pipeline.get_mut("dsl") else {
         return Ok(hosted);

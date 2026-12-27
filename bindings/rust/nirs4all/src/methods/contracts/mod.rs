@@ -12,6 +12,8 @@ pub mod phase_controls;
 pub use phase_controls::*;
 pub mod portable_dsl;
 pub use portable_dsl::*;
+mod short_names;
+pub(crate) use short_names::write_method_ids;
 pub mod aom_campaign_recipe;
 pub use aom_campaign_recipe::*;
 pub mod native_linear_pipeline;
