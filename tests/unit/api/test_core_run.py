@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from n4m import roles
+from nirs4all_core.methods import UnsupportedRecipe
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge
@@ -571,3 +572,10 @@ def test_complex_numbers_are_refused_and_not_cut_to_their_real_part():
                  lambda: nirs4all.predict(result, X + 1j)):
         with pytest.raises(ValueError, match="real numbers, and not complex ones"):
             call()
+
+
+def test_the_number_of_jobs_of_a_search_is_no_truth_value():
+    tuning = {"sampler": "grid", "space": {"model.alpha": [0.1, 50.0]}}
+    with pytest.raises(UnsupportedRecipe, match="`n_jobs` of `tuning`"):
+        nirs4all.run([KFold(3), Ridge()], (X, Y), tuning={**tuning, "n_jobs": True}, save_artifacts=False)
+    assert nirs4all.run([KFold(3), Ridge()], (X, Y), tuning={**tuning, "n_jobs": 1}, save_artifacts=False).tuning_best_params == {"model.alpha": 0.1}
