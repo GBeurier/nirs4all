@@ -267,6 +267,7 @@ def test_names_that_come_after_the_prediction_are_names(data):
     calibration = nirs4all.calibrate(result, {"X": X[30:50], "y": y[30:50], "sample_ids": names}, coverages=0.8)
     with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
         nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50]), names)
+    assert nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50]), NEW).sample_ids == NEW
 
 
 def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):

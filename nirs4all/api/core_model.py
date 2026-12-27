@@ -47,19 +47,17 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
 def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     refuse(options)
-    given = _given(data)
-    answer = model.predict(**given)
+    answer = model.predict(**_given(data))
     (block,) = answer["outputs"][0]["predictions"]
-    named = "dataset" in given or not answer["row_identity"]["numbered_rows"]
     values = np.asarray(block["values"])
     if answer.get("labels"):
         values = np.asarray(answer["labels"])
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(
         y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
-        metadata={"target_names": block.get("target_names"), **({"row_identity": answer["row_identity"]} if named else {}), **({"cut_points": answer["cut_points"]} if "cut_points" in answer else {})},
+        metadata={"target_names": block.get("target_names"), "row_identity": answer["row_identity"], **({"cut_points": answer["cut_points"]} if "cut_points" in answer else {})},
         model_name=name_of(model) if isinstance(model, NativePipeline) else "",
-        sample_ids=block["sample_ids"] if named else None,
+        sample_ids=None if answer["unnamed_matrix"] else block["sample_ids"],
         y_proba=np.asarray(scores["values"]) if scores else None,
         class_names=answer["class_labels"] if scores else None,
     )

@@ -117,28 +117,15 @@ def predict_calibrated(
     result = y_pred if isinstance(y_pred, PredictResult) else PredictResult(y_pred=np.asarray(y_pred))
     if result.y_pred.dtype.kind not in "iuf":
         raise ValueError(f"prediction intervals need predictions that are numbers, not {result.y_pred.dtype}")
-    ids = _names_of(result, sample_ids)
-    if ids is None:
-        raise ValueError("predict_calibrated needs sample_ids, the names of the new samples")
-    applied = _apply(calibration, result, ids, unit_ids=unit_ids, groups=groups)
+    applied = _apply(calibration, result, sample_ids, unit_ids=unit_ids, groups=groups)
     if applied["classes"]:
         raise ValueError("this calibration gives sets of classes: use nirs4all_core.apply_calibration")
     columns = {"unit_ids": None if unit_ids is None else np.asarray(unit_ids).tolist(), "groups": {name: np.asarray(cells).tolist() for name, cells in (groups or {}).items()}}
     stored = _file_calibration(calibration) if isinstance(calibration, (str, Path)) else dict(calibration)
     return PredictResult(
-        y_pred=result.y_pred, sample_ids=ids, model_name=result.model_name, intervals=_intervals(applied, np.shape(result.y_pred)),
-        metadata={**result.metadata, "calibration": stored, "calibration_columns": columns,
+        y_pred=result.y_pred, sample_ids=applied["sample_ids"], model_name=result.model_name, intervals=_intervals(applied, np.shape(result.y_pred)),
+        metadata={**result.metadata, "row_identity": applied["row_identity"], "calibration": stored, "calibration_columns": columns,
                   "conformal_guarantee_status": guarantee_status(stored)})
-
-
-def _names_of(prediction: PredictResult, given: Any) -> list[str] | None:
-    """The names of the predicted rows. Those that the user gives again must be the same."""
-    if given is None:
-        return prediction.sample_ids
-    ids = row_names(given, len(prediction))
-    if prediction.sample_ids not in (None, ids):
-        raise ValueError("sample_ids must match the names of the predictions, in their order")
-    return ids
 
 
 def _file_calibration(path: str | Path) -> dict[str, Any]:
@@ -151,8 +138,12 @@ def guarantee_status(calibration: Mapping[str, Any]) -> dict[str, Any]:
     return {"status": calibration["guarantee"], "coverages": calibration["options"]["coverages"], "training_overlap": calibration["training_overlap"]}
 
 
-def _apply(calibration: Any, prediction: PredictResult, sample_ids: Sequence[str], **columns: Any) -> dict[str, Any]:
-    return cast(dict[str, Any], core.apply_calibration(calibration, prediction.y_pred, sample_ids, row_identity=prediction.metadata.get("row_identity"), **columns))
+def _apply(calibration: Any, prediction: PredictResult, sample_ids: Any, **columns: Any) -> dict[str, Any]:
+    given = None if sample_ids is None else row_names(sample_ids, len(prediction))
+    ids = prediction.sample_ids or given
+    if ids is None:
+        raise ValueError("predict_calibrated needs sample_ids, the names of the new samples")
+    return cast(dict[str, Any], core.apply_calibration(calibration, prediction.y_pred, ids, given_ids=given, row_identity=prediction.metadata.get("row_identity"), **columns))
 
 
 def _intervals(applied: Mapping[str, Any], shape: tuple[int, ...]) -> dict[float, PredictionInterval]:
@@ -186,7 +177,7 @@ def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any
     if calibration is None or prediction.sample_ids is None:
         raise ValueError("this prediction has no calibration or no sample_ids: use the result of nirs4all.predict_calibrated")
     columns = prediction.metadata["calibration_columns"]
-    applied = _apply(calibration, prediction, _names_of(prediction, sample_ids) or [], y_true=y_true, **columns)
+    applied = _apply(calibration, prediction, sample_ids, y_true=y_true, **columns)
     return [{name: value for name, value in result.items() if name != "cells"} for result in applied["results"]]
 
 
