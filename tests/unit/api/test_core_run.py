@@ -273,6 +273,17 @@ def test_a_search_on_the_width_of_the_intervals():
     best = int(np.argmin(widths))
     assert result.tuning_best_params == {"model.alpha": alphas[best]}
     np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[28:]).y_pred), models[best].predict(X[28:]), rtol=1e-9)
+    assert any("the 8 score rows do not take part in the choice" in text for text in result.warnings)
+    data = {"X": X[:14], "y": Y[:14], "metadata": {"sample_id": [f"leaf {row}" for row in range(14)]}}
+    named = {"X": X[held], "y": Y[held], "metadata": {"sample_id": [f"leaf {row}" for row in range(14, 20)]}}
+    alone = nirs4all.run([Ridge()], data, tuning={**tuning, "calibration_data": named, "score_data": None}, save_artifacts=False)
+    assert alone.tuning_best_value == pytest.approx(min(widths), rel=1e-10)
+    assert any("6 rows calibrated the intervals of each trial and chose the parameters" in text for text in alone.notices)
+    with pytest.warns(UserWarning, match="6 of 6 calibration samples were used to train or select this model"):
+        same = nirs4all.calibrate(alone, named, coverages=[0.8])
+    assert same["guarantee"] == "invalidated"
+    with pytest.warns(UserWarning, match="ranks the draw of the score rows"):
+        nirs4all.run([Ridge()], (X[:14], Y[:14]), tuning={**tuning, "metric": "conformal_missed_rate"}, save_artifacts=False)
     with pytest.raises(Exception, match="calibration_sample_ids"):
         nirs4all.run([Ridge()], (X[:14], Y[:14]), tuning={**tuning, "calibration_data": None}, save_artifacts=False)
 

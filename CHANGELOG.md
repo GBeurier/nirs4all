@@ -9,12 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
-### Numbers that change
-
-- **Recheck `{"merge": "all"}` after branches that hold only a model.** The next model reads the columns of
-  each branch, then the predictions, as in 1.10.0: 5 + 5 + 2 columns for two models on 5 columns. An earlier
-  build of 1.11 gave 5 + 2.
-
 ### One way for a dataset
 
 - nirs4all-io reads every form of a dataset and writes its record for Core, with the rules on names,
@@ -30,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gives them after one step too, with the names and the wavelengths of the columns, for each branch and
   source. `get_transformers()` describes the steps.
 - `tuning` chooses the parameters by the width or the coverage of the intervals: a `metric` such as
-  `conformal_mean_width`, `coverage`, and the rows of `calibration_data` and `score_data`.
+  `conformal_mean_width`, `coverage`, and the rows of `calibration_data`. The interval score and the measures
+  of the coverage also need `score_data`. A measure of the coverage gives a warning: it cannot rank models.
 - `result.score_summary()` gives the count, mean and spread of the scores of each branch, and
   `result.compare({"branch_name": "a"}, {"branch_name": "b"})` the difference of two rows on the samples that both
   predict.

@@ -321,17 +321,26 @@ result = nirs4all.run([Ridge()], (X_train, y_train), tuning={
     "metric": "conformal_mean_width",
     "coverage": 0.9,
     "calibration_data": {"X": X_calibration, "y": y_calibration},
-    "score_data": {"X": X_score, "y": y_score},
 })
 ```
 
-Each trial learns from the training rows, takes the width of its intervals from `calibration_data`, and
-measures them on `score_data`. No model learns from these two groups of rows, the final one included. The metrics are
-`conformal_mean_width`, `conformal_median_width`, `conformal_interval_score`, `conformal_abs_coverage_gap`,
-`conformal_missed_rate` and `conformal_observed_coverage`. A coverage of 0.9 needs 9 calibration samples or more. The scans of
-one sample, or the samples of one group, belong to one part.
+Each trial learns from the training rows and takes the width of its intervals from `calibration_data`. No model learns
+from these rows, the final one included. A coverage of 0.9 needs 9 calibration samples or more.
 
-The search chose the final model with these rows. Give other rows to `nirs4all.calibrate` for its intervals.
+| `metric` | Rows that it needs |
+| --- | --- |
+| `conformal_mean_width`, `conformal_median_width` | `calibration_data`. With `score_data` too, a warning says that these rows do not take part in the choice. |
+| `conformal_interval_score`: the width, and a penalty for each value outside its interval | `calibration_data` and `score_data`, which measures the intervals. No model learns from `score_data` either. |
+| `conformal_abs_coverage_gap`, `conformal_missed_rate`, `conformal_observed_coverage` | The same two. The run gives a warning. |
+
+Do not choose a model by the last three. The calibration gives every trial the coverage that you ask for, so they rank
+the draw of the score rows. Take `conformal_interval_score` or a width.
+
+The scans of one sample, or the samples of one group, belong to one part and give one score: the largest error of their rows.
+`nirs4all.calibrate` does the same for the scans of a sample. For a group, name it with `unit=`.
+
+These rows chose the parameters, so they cannot calibrate the final model: `nirs4all.calibrate` on them gives a warning and
+the guarantee `invalidated`. Give it other rows.
 
 ## Combining with Preprocessing Search
 
