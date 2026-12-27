@@ -50,6 +50,8 @@ to change. No other engine tries it.
 | `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
 | `HeaderUnit`, `FeatureLayout`, `FeatureSource` | The texts `"nm"` and `"cm-1"`. The other two have no replacement |
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
+| `"cascade_to_augmented": False` in `exclude` | Remove it. The copies of an excluded row never train |
+| `RepetitionConfig`, `MergeConfig`, `SourceMergeConfig` and the other classes of `nirs4all.operators.data` | A dictionary with the same options: `{"rep_to_sources": {"column": "plant", "on_unequal": "drop"}}`, `{"merge": "features"}` |
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
 | `sample` in `finetune_params` | `sampler` |
 | `"eval_mode": "robust_best"` in `finetune_params` | `"best"` |
@@ -96,6 +98,8 @@ of the whole recipe.
 | `row["test_rmse"]`, `row.get("r2")`, `row.get("mae")`, `row.get("accuracy")` | `row["scores"]["test"]["rmse"]`, `row["scores"]["val"]["r2"]` and so on. `row.get` with the old name gives your default value, without an error |
 | `Predictions` from `nirs4all.data.predictions` | `nirs4all.Predictions` |
 | `predictions.get_similar(model_name="Ridge")` | `result.filter(model_name="Ridge")[0]` |
+| `result.final_score is None`, without test rows | `math.isnan(result.final_score)`. `result.final["test_score"]` is `None` |
+| `Predictions.from_workspace(path, dataset_name="corn", load_arrays=False)` | `open_workspace(path).predictions()`, then `.filter_predictions(dataset="corn", load_arrays=False)` |
 | `Predictions.merge_predictions(...)` | `open_workspace(path).predictions(run_1, run_2)`: one list for several runs, or for all runs without a name |
 | `Predictions.remove_bottom(...)` | `result.top(n)` gives the best rows. `open_workspace(path).remove_run(run_id)` removes a run from the workspace |
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
@@ -350,6 +354,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | `y_processing` or `exclude` after the last model | Place it before the model |
 | A regressor and a classifier in one `_or_`, with three classes or more | Use classifiers only, such as `roles.PLSDA(n_components=3)` |
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |
+| Classes that are whole numbers above 2**53, such as 9007199254740993 | Write them as text: `y.astype(str)`. The predictions have the same texts |
+| `exclude` with a filter that flags every training row: one row stayed | Choose another threshold. A model needs rows |
 | Training and test files with other wavelengths | Give both files the same bands. For a file without a row of band names, declare `has_header: false` |
 | One targets file for both training and test rows | Give one file for each |
 | `scale_x` or `scale_y` in `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
