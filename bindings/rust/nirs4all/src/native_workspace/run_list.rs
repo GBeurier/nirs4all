@@ -26,6 +26,7 @@ pub(super) fn find(root: &Path, view: &Catalog, dataset: Option<&str>) -> Result
             "run_id": run["run_id"], "name": run["recipe"], "status": "failed",
             "started_at": run["started_at"], "completed_at": run["completed_at"],
             "datasets": run["dataset"].as_str().as_slice(), "error": run["error"],
+            "trials": run["trials"],
         })
     }));
     // The dates are text that sorts by time. A run of an earlier version has none.
@@ -51,5 +52,7 @@ fn measured(results: &Value, dataset: Option<&str>) -> Result<Option<Value>> {
         "task_types": each("task_type"), "metrics": each("metric"),
         "variants": each("variant_id").len(),
         "selected_variant": manifest["selected_variant_id"],
+        "failed_variants": results["score_set"]["failed_variants"].as_array().map_or(0, Vec::len),
+        "warnings": run["warnings"],
     })))
 }

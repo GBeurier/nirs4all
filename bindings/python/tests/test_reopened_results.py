@@ -2,17 +2,20 @@
 the numbers of separate fits of scikit-learn."""
 
 import os
+import pickle
 
 import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import RunResult, SklearnHost, dataset, open_workspace, run_pipelines
+from nirs4all_core import NativePipeline, RunResult, SklearnHost, dataset, open_workspace, run_pipelines
+from sklearn.compose import make_column_transformer
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import PredefinedSplit, cross_val_predict
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler, Normalizer, PowerTransformer, StandardScaler
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 
@@ -69,12 +72,78 @@ def test_the_leaves_of_a_reopened_run(tmp_path):
             assert sorted(places(row)) == held.tolist()
             expected = Ridge().fit(NIR[train], Y[train]).predict(NIR)[places(row)]
             np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-8)
+            # The row of the validation has the scores of the same model on the other partitions.
+            model = Ridge().fit(NIR[train], Y[train])
+            assert row["scores"]["val"]["r2"] == pytest.approx(model.score(NIR[held], Y[held]), rel=1e-8)
+            assert row["scores"]["test"]["mae"] == pytest.approx(np.abs(model.predict(NIR[TEST]) - Y[TEST]).mean(), rel=1e-8)
         (row,) = answer.top(1, rank_partition="test", score_scope="refit", by_repetition="leaf")
         final = Ridge().fit(NIR[:24], Y[:24]).predict(NIR[24:]).reshape(3, 2).mean(axis=1)
         assert len(np.ravel(row["y_pred"])) == 3
         np.testing.assert_allclose(sorted(np.ravel(row["y_pred"])), sorted(final), rtol=1e-8)
         np.testing.assert_allclose(sorted(np.ravel(row["y_true"])), sorted(Y[24::2]))
         assert row["scores"]["test"]["rmse"] == pytest.approx(np.sqrt(np.mean((final - Y[24::2]) ** 2)), rel=1e-8)
+
+
+def test_the_rows_stay_when_the_workspace_changes(tmp_path, monkeypatch):
+    folder, alphas = tmp_path / "project", (0.5, 20.0)
+    recipes = [[StandardScaler(), Ridge(alpha=alpha)] for alpha in alphas]
+    result = RunResult(run_pipelines([{"dataset": record()}], recipes, host=SklearnHost(), workspace=folder))
+    first, second = (run.run_id for run in result.runs)
+    live = result.filter()
+    with monkeypatch.context() as patch:  # No reading of rows loads an object of Python.
+        patch.setattr(pickle, "loads", lambda *_: pytest.fail("a fitted model was loaded"))
+        with open_workspace(folder) as workspace:
+            stored = workspace.predictions()
+            row = stored.filter_predictions(fold_id="avg", partition="val")[0]
+            row["y_pred"][:] = 0
+            row["sample_ids"].clear()
+        folder = folder.rename(tmp_path / "moved")
+        np.testing.assert_equal([dict(row) for row in stored.filter_predictions()], [dict(row) for row in live])
+    with open_workspace(folder) as workspace:
+        workspace.remove_run(first)
+    with open_workspace(folder) as workspace:
+        rows = [dict(row) for row in workspace.predictions().filter_predictions()]
+        np.testing.assert_equal(rows, [dict(row) for row in live if row["run_id"] == second])
+    # The result still has the model of the removed run.
+    path = result.runs[0].export(tmp_path / "removed.n4a")
+    expected = make_pipeline(StandardScaler(), Ridge(alpha=alphas[0])).fit(NIR[:24], Y[:24]).predict(NIR[24:])
+    answer = NativePipeline.load(path, host=SklearnHost()).predict(NIR[24:])
+    np.testing.assert_allclose(np.ravel(answer["outputs"][0]["predictions"][0]["values"]), expected, rtol=1e-8)
+
+
+class CountedNeighbors(KNeighborsClassifier):
+    fits = []
+
+    def fit(self, X, y):
+        self.fits.append(len(X))
+        return super().fit(X, y)
+
+
+def test_the_probabilities_of_the_leaves_need_no_other_fit(tmp_path):
+    CountedNeighbors.fits.clear()
+    classes = (Y > np.median(Y)).astype(int)
+    for answer in both(tmp_path, [record(classes)], [CountedNeighbors(n_neighbors=5)]):
+        scans, leaves = answer.top(1)[0], answer.top(1, by_repetition="leaf", repetition_method="mean")[0]
+        own = LEAVES[places(scans)]
+        means = [np.asarray(scans["y_proba"])[own == leaf].mean(axis=0) for leaf in leaves["sample_ids"]]
+        np.testing.assert_allclose(leaves["y_proba"], means)
+        answer.report()
+    assert sorted(CountedNeighbors.fits) == [16, 16, 16, 24]
+
+
+@pytest.mark.parametrize("group_by", [None, "model_name", ["model_name"]])
+def test_the_forms_of_group_by(tmp_path, group_by):
+    alphas = {"a": 0.5, "b": 20.0}
+    recipes = [[{"model": Ridge(alpha=alpha), "name": name}] for name in alphas for alpha in (alphas[name], 1000.0)]
+    result = RunResult(run_pipelines([{"dataset": record()}], recipes, host=SklearnHost()))
+    errors = {}
+    for name, alpha in [(one, alpha) for one in alphas for alpha in (alphas[one], 1000.0)]:
+        held = [Ridge(alpha=alpha).fit(NIR[TRAIN[FOLD != fold]], Y[TRAIN[FOLD != fold]]).predict(NIR[TRAIN[FOLD == fold]]) - Y[TRAIN[FOLD == fold]] for fold in range(3)]
+        errors[name, alpha] = np.sqrt(np.mean(np.concatenate(held) ** 2))
+    expected = sorted(errors.values()) if group_by is None else sorted(min(errors[name, alpha] for alpha in (alphas[name], 1000.0)) for name in alphas)
+    options = {} if group_by is None else {"n": 1}
+    rows = result.top(**options, group_by=group_by, rank_metric="", ascending=True)
+    np.testing.assert_allclose([row["rank_score"] for row in rows], expected, rtol=1e-8)
 
 
 @pytest.mark.parametrize("step", ["rep_to_pp", "rep_to_sources"])
@@ -181,3 +250,87 @@ def test_a_reopened_stack_predicts_without_a_fit(tmp_path, monkeypatch, name):
             for batch in (slice(None, None, -1), slice(0, 1)):
                 answer = session.predict(x[24:][batch], sample_ids=[f"new{number}" for number in range(6)][batch])
                 assert np.ravel(answer["y_pred"]).tolist() == pytest.approx(expected[batch].tolist(), rel=1e-8)
+
+
+def test_a_stack_on_three_sources_learns_from_nested_predictions(tmp_path):
+    """Each branch transforms every source on its own. In each fold, the last model learns from predictions of rows that
+    the base models of its inner folds did not read."""
+    vis = np.abs(RNG.normal(size=(30, 2))) + 1
+    x = np.hstack([NIR, MIR, vis])
+    each = [slice(0, 4), slice(4, 7), slice(7, 9)]
+    bases = [
+        make_pipeline(make_column_transformer(*((Normalizer(), part) for part in each)), PLSRegression(3)),
+        make_pipeline(MinMaxScaler(), PLSRegression(2)),
+        make_pipeline(StandardScaler(), Ridge(alpha=5.0)),
+    ]
+    steps = [{"branch": [[Normalizer(), PLSRegression(3)], [MinMaxScaler(), PLSRegression(2)], [StandardScaler(), Ridge(alpha=5.0)]]}, {"merge": "predictions"}, last()]
+
+    def table(train, inner, asked):
+        """What the last model learns on `train` and reads on `asked`."""
+        learned = np.empty((len(train), 3))
+        for held in inner:
+            fit = np.setdiff1d(train, held)
+            learned[np.isin(train, held)] = np.column_stack([base.fit(x[fit], Y[fit]).predict(x[train[np.isin(train, held)]]) for base in bases])
+        return learned, np.column_stack([base.fit(x[train], Y[train]).predict(x[asked]) for base in bases])
+
+    for answer in both(tmp_path, [record(sources={"nir": NIR, "mir": MIR, "vis": vis})], steps):
+        rows = [row for row in answer.filter_predictions() if row["model_name"] == "Last"]
+        (average,) = [row for row in rows if (row["partition"], row["fold_id"]) == ("val", "avg")]
+        held_out = np.empty(30)
+        for fold in range(3):
+            train, held = TRAIN[FOLD != fold], TRAIN[FOLD == fold]
+            inner = {row["fold_id"]: places(row) for row in answer.filter_predictions(partition="val") if row["fold_id"].startswith(f"fold{fold}.inner")}
+            assert sorted(np.concatenate(list(inner.values()))) == train.tolist()
+            learned, asked = table(train, inner.values(), held)
+            held_out[held] = Ridge(alpha=0.1).fit(learned, Y[train]).predict(asked)
+        np.testing.assert_allclose(np.ravel(average["y_pred"]), held_out[places(average)], rtol=1e-8)
+        assert average["val_score"] == pytest.approx(np.sqrt(np.mean((held_out[TRAIN] - Y[TRAIN]) ** 2)), rel=1e-8)
+        (final,) = [row for row in rows if (row["partition"], row["fold_id"]) == ("test", "final")]
+        learned, asked = table(TRAIN, [TRAIN[FOLD == fold] for fold in range(3)], TEST)
+        np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(alpha=0.1).fit(learned, Y[TRAIN]).predict(asked)[places(final) - 24], rtol=1e-8)
+
+
+def test_each_candidate_of_a_sweep_keeps_its_folds(tmp_path):
+    """The candidates that lost too: their predictions of the validation rows and of the test rows."""
+    pairs = list(zip([1, 2, 3, 4], [True, False, True, False], strict=True))
+    steps = [{"_zip_": {"n_components": [1, 2, 3, 4], "scale": [True, False, True, False]}, "model": PLSRegression()}]
+    for answer in both(tmp_path, [record()], steps):
+        rows = answer.filter_predictions()
+        found = {}
+        for row in rows:
+            found.setdefault((row["params"]["n_components"], row["params"]["scale"]), []).append(row)
+        assert sorted(found) == pairs
+        scores = {}
+        for pair in pairs:
+            held_out = np.empty(24)
+            for fold in range(3):
+                train, held = TRAIN[FOLD != fold], TRAIN[FOLD == fold]
+                expected = PLSRegression(pair[0], scale=pair[1]).fit(NIR[train], Y[train]).predict(NIR)
+                held_out[held] = expected[held]
+                for partition, asked in (("val", held), ("test", TEST)):
+                    (row,) = [row for row in found[pair] if (row["partition"], row["fold_id"]) == (partition, f"fold{fold}")]
+                    assert sorted(places(row)) == asked.tolist()
+                    np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[places(row)], rtol=1e-8)
+            scores[pair] = np.sqrt(np.mean((held_out - Y[:24]) ** 2))
+        best = min(scores, key=scores.get)
+        (final,) = [row for row in rows if (row["partition"], row["fold_id"]) == ("test", "final")]
+        assert (final["params"]["n_components"], final["params"]["scale"]) == best
+        assert final["val_score"] == pytest.approx(scores[best], rel=1e-8)
+
+
+def test_a_file_gives_the_unit_of_the_target_after_two_target_steps(tmp_path, monkeypatch):
+    """The second step is not linear, so the inverses in the wrong order give other numbers."""
+    y = np.exp(Y / 3)
+    steps = [{"y_processing": StandardScaler()}, {"y_processing": PowerTransformer()}, Ridge()]
+    (run,) = run_pipelines([{"dataset": record(y)}], [steps], host=SklearnHost())
+    scale = StandardScaler().fit(y[:24, None])
+    power = PowerTransformer().fit(scale.transform(y[:24, None]))
+    learned = power.transform(scale.transform(y[:24, None]))
+    new = NIR[24:][::-1]
+    expected = scale.inverse_transform(power.inverse_transform(Ridge().fit(NIR[:24], learned).predict(new).reshape(-1, 1)))
+    path = run.export(tmp_path / "model.n4a")
+    for model in (Ridge, StandardScaler, PowerTransformer):
+        monkeypatch.setattr(model, "fit", lambda *args, **options: pytest.fail("a stored model must not fit"))
+    opened = NativePipeline.load(path, host=SklearnHost())
+    values = opened.predict(new)["outputs"][0]["predictions"][0]["values"]
+    np.testing.assert_allclose(np.ravel(values), expected.ravel(), rtol=1e-8)

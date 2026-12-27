@@ -781,8 +781,9 @@ fn each_final_model_of_a_recipe_has_its_rank() {
         step
     };
     let merge = json!({"predictions": [{"select": ["small", "large"]}]});
-    let dsl = json!([{"class": SNV}, named(1, "small"), named(2, "middle"), named(3, "large"),
-        {"merge": merge}, ridge(0.5)]);
+    let stack = json!([named(1, "small"), named(3, "large"), {"merge": merge}, ridge(0.5)]);
+    let branches = json!({"alone": [named(2, "middle")], "stack": stack});
+    let dsl = json!([{"class": SNV}, {"branch": branches}]);
     let name = "native.models.several_finals";
     let record = assert_anchor(name, dsl, "native_spectra_40x28", QUERY);
     let variants = &record["training_outcome"]["effective_plan"]["variants"];

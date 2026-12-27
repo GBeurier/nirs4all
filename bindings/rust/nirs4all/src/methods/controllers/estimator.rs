@@ -1675,25 +1675,39 @@ impl StepAugmenter {
             return Err(invalid("mixes targets of target-missing rows".into()));
         }
         let on_wavelengths = features.layout.for_augmenter(info, declared);
-        let (layout, falls) = match &on_wavelengths {
-            Some((layout, falls)) => (layout, *falls),
-            None => (&features.layout, false),
+        let (layout, order) = match &on_wavelengths {
+            Some((layout, order)) => (layout, order.as_ref()),
+            None => (&features.layout, None),
         };
-        let turned = falls.then(|| with_features(rows, reversed_columns(rows.x.clone())));
-        let rows = turned.as_ref().unwrap_or(rows);
+        let sorted = order.map(|order| with_features(rows, columns_at(&rows.x, order)));
+        let rows = sorted.as_ref().unwrap_or(rows);
         let result = layout.invoke(info, declared, rows, task.into(), None, |inputs| {
             operator_clock(|| roles::run_procedure(context, method_id, Some(&native), inputs))
                 .map_err(|error| native_error("augmentation", error))
         })?;
         let x = result.double_matrix("X").map(owned);
         let x = x.map_err(|error| native_error("augmentation_result", error))?;
-        Ok((if falls { reversed_columns(x) } else { x }, result))
+        let Some(order) = order else {
+            return Ok((x, result));
+        };
+        let mut back = vec![0; order.len()];
+        for (at, place) in order.iter().enumerate() {
+            back[*place] = at;
+        }
+        Ok((columns_at(&x, &back), result))
     }
 }
 
-fn reversed_columns(mut x: NumericMatrix) -> NumericMatrix {
-    x.values.chunks_mut(x.cols).for_each(<[f64]>::reverse);
-    x
+/// The columns at these places, in this order.
+fn columns_at(x: &NumericMatrix, places: &[usize]) -> NumericMatrix {
+    let rows = x.values.chunks(x.cols);
+    NumericMatrix {
+        values: rows
+            .flat_map(|row| places.iter().map(|place| row[*place]))
+            .collect(),
+        rows: x.rows,
+        cols: x.cols,
+    }
 }
 
 /// Native controller for one n4m role; see the module documentation.
@@ -2306,8 +2320,8 @@ impl MethodsEstimatorController {
                 }
                 if !keep.contains(&true) {
                     return Err(DagMlError::RuntimeValidation(format!(
-                        "native Methods sample filter `{}` removed every training row",
-                        task.node_plan.node_id
+                        "the filter `{}` of `exclude` removed every training row: choose another threshold",
+                        method.method_id
                     )));
                 }
                 let measured_keep = keep.clone();
@@ -2867,7 +2881,7 @@ impl MethodsEstimatorController {
         let predict = |rows: &NumericView| -> Result<Vec<Vec<f64>>> {
             refuse_missing(&method.info, layout, &rows.x)?;
             if self.role == N4mRole::Classifier {
-                let labels = estimator.predict_labels(context, layout, rows)?;
+                let labels = estimator.predict_labels(context, rows)?;
                 if labels.len() != rows.sample_ids.len() * names.len() {
                     return Err(DagMlError::RuntimeValidation(format!(
                         "the classifier `{node_id}` predicted {} classes for {} rows and {} targets",
@@ -2878,7 +2892,7 @@ impl MethodsEstimatorController {
                 }
                 return Ok(labels.chunks(names.len()).map(<[f64]>::to_vec).collect());
             }
-            let predicted = estimator.predict(context, layout, rows)?;
+            let predicted = estimator.predict(context, rows)?;
             if predicted.cols != names.len() {
                 return Err(DagMlError::RuntimeValidation(format!(
                     "native Methods regressor `{node_id}` predicted {} targets for {} target names",
@@ -2928,7 +2942,7 @@ impl MethodsEstimatorController {
         // The classes of several targets have no common axis of probabilities.
         let one_target = names.len() == 1;
         let probabilities = (self.role == N4mRole::Classifier && one_target && (scored || several))
-            .then(|| estimator.predict_proba(context, &method.info, layout, &rows))
+            .then(|| estimator.predict_proba(context, &method.info, &rows))
             .transpose()?;
         let given = probabilities.flatten();
         let probabilities = given.as_ref().and_then(|(classes, values)| {

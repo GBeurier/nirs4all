@@ -48,6 +48,8 @@ pub(super) struct Block {
 pub(super) struct Table {
     /// The branch that the rows come from.
     pub branch: Option<String>,
+    /// The names of the steps that gave the rows, or an empty text for those of the dataset.
+    pub steps: String,
     pub samples: Samples,
     pub blocks: Vec<Block>,
 }
@@ -112,6 +114,15 @@ impl Table {
             Some(branch) if block.name.is_empty() => branch.clone(),
             Some(branch) => format!("{branch}, {}", block.name),
             None => block.name.clone(),
+        }
+    }
+
+    /// The name of a source with the steps before the chart.
+    fn title(&self, block: &Block) -> String {
+        let name = self.name(block);
+        match self.steps.as_str() {
+            "" => name,
+            steps => format!("{name} after {steps}"),
         }
     }
 }
@@ -218,6 +229,7 @@ pub(super) fn read(record: &Value, by: Option<&str>) -> Result<Table> {
     let blocks = sources.collect();
     Ok(Table {
         branch: None,
+        steps: String::new(),
         samples,
         blocks,
     })
@@ -378,7 +390,7 @@ pub(super) fn spectra(tables: &[Table], partition: Option<&str>, highlight: bool
         if !removed.is_empty() {
             series.push(block.lines(samples, &removed, Color::Category("excluded".into())));
         }
-        let (name, width) = (table.name(block), block.x.len());
+        let (name, width) = (table.title(block), block.x.len());
         let title = format!("{name} ({} samples × {width} features)", rows.len());
         panels.push(block.panel(title, series, samples.color_scale()));
     }
@@ -386,7 +398,8 @@ pub(super) fn spectra(tables: &[Table], partition: Option<&str>, highlight: bool
 }
 
 /// The spread of the spectra of each set of rows: from the smallest to the largest value, the
-/// quartiles and the mean. With the folds of `result`, each fold has its panel.
+/// quartiles and the mean. With the folds of `result`, each fold has its panel. The copies that an
+/// augmentation made are no measured spectra, so they have no part in it.
 pub(super) fn spectral_distribution(tables: &[Table], result: &Value) -> Result<Chart> {
     let mut panels = Vec::new();
     for (table, block) in blocks(tables)? {
@@ -403,11 +416,11 @@ pub(super) fn spectral_distribution(tables: &[Table], result: &Value) -> Result<
             sets.push((String::new(), vec![train, test]));
         } else if !test.1.is_empty() {
             sets.push((", test rows".into(), vec![train, test]));
-        } else if !samples.copies.is_empty() {
-            // The copies of the final fit are in no fold.
-            sets.push((", final fit".into(), vec![train]));
         }
-        for (suffix, sides) in sets {
+        for (suffix, mut sides) in sets {
+            for (_, rows) in &mut sides {
+                rows.retain(|row| !samples.copies.contains_key(row));
+            }
             let mut series = Vec::new();
             let mut counts = Vec::new();
             for (name, rows) in sides.iter().filter(|(_, rows)| !rows.is_empty()) {
@@ -434,7 +447,7 @@ pub(super) fn spectral_distribution(tables: &[Table], result: &Value) -> Result<
                 };
                 series.push(series_of(mean, name));
             }
-            let title = format!("{}{suffix} ({})", table.name(block), counts.join(", "));
+            let title = format!("{}{suffix} ({})", table.title(block), counts.join(", "));
             panels.push(block.panel(title, series, None));
         }
     }
@@ -621,11 +634,20 @@ fn stacks(samples: &Samples, label: &str, title: String, bars: Vec<(String, Vec<
     figure(title, 1, vec![panel])
 }
 
-pub(super) fn targets(mut samples: Samples, result: &Value) -> Result<Chart> {
+/// The targets of the training rows beside those of the validation or test rows. With `highlight`,
+/// the rows that the training leaves out stand above the training rows, in a colour of their own.
+pub(super) fn targets(mut samples: Samples, result: &Value, highlight: bool) -> Result<Chart> {
     let mut folds = samples.folds(result);
     let test = samples.rows(Some("test"));
     folds.push((String::new(), [samples.rows(Some("train")), test]));
+    let whole = folds.clone();
     samples.change(&mut folds);
+    let removed = whole.iter().zip(&folds).map(|((_, whole), (_, kept))| {
+        let rows = whole[0].iter().copied();
+        samples.of(&Vec::from_iter(rows.filter(|row| !kept[0].contains(row))))
+    });
+    let mut removed = Vec::from_iter(removed);
+    let final_removed = removed.pop().unwrap_or_default();
     let [train, test] = folds
         .pop()
         .expect("the final fit")
@@ -640,9 +662,17 @@ pub(super) fn targets(mut samples: Samples, result: &Value) -> Result<Chart> {
         ));
         sets.extend(sides.iter().map(|rows| samples.of(rows)));
     }
+    if parts.is_empty() {
+        removed.clear();
+    }
     if parts.is_empty() || !test.is_empty() {
         parts.push((format!("Test Partition (n={})", test.len()), "test"));
         sets.extend([train, test]);
+        removed.push(final_removed);
+    }
+    let pairs = sets.len();
+    if highlight {
+        sets.extend(removed);
     }
     let mut levels = sets.concat();
     levels.sort_by(f64::total_cmp);
@@ -670,15 +700,16 @@ pub(super) fn targets(mut samples: Samples, result: &Value) -> Result<Chart> {
         .collect();
     let axis_x = axis(&samples.label, categorical.then_some(names));
     let mut panels = Vec::new();
-    for ((title, second), heights) in parts.into_iter().zip(heights.chunks(2)) {
-        let bars = |side: usize, color: &str| {
+    let (heights, above) = heights.split_at(pairs);
+    for (at, (title, second)) in parts.into_iter().enumerate() {
+        let heights = &heights[2 * at..];
+        let bars = |side: usize, color: &str, base: Vec<f64>, height: Vec<f64>| {
             let shift = if categorical {
                 0.4 * side as f64 - 0.2
             } else {
                 0.0
             };
             let x: Vec<f64> = x.iter().map(|x| x + shift).collect();
-            let (base, height) = (vec![0.0; x.len()], heights[side].clone());
             series(
                 Marks::Bars {
                     x,
@@ -690,12 +721,20 @@ pub(super) fn targets(mut samples: Samples, result: &Value) -> Result<Chart> {
                 vec![],
             )
         };
+        let floor = vec![0.0; heights[0].len()];
+        let mut series = vec![
+            bars(0, "train", floor.clone(), heights[0].clone()),
+            bars(1, second, floor, heights[1].clone()),
+        ];
+        if let Some(height) = above.get(at) {
+            series.push(bars(0, "excluded", heights[0].clone(), height.clone()));
+        }
         panels.push(Panel {
             title,
             x: axis_x.clone(),
             y: axis("Count", None),
             color_scale: None,
-            series: vec![bars(0, "train"), bars(1, second)],
+            series,
         });
     }
     let columns = if panels.len() == 4 {

@@ -10,7 +10,8 @@
 //!   -1. Then these parts, in this order.
 //! - An answer: the eight bytes of [`ANSWER_MARK`], two lengths for the JSON fields of
 //!   [`HostAnswer`] and for its block (-1 without one), and these two parts. A failure is
-//!   `{"error": {"message": ..., "refused": ...}}`, and the program goes on.
+//!   `{"error": {"message": ..., "refused": ...}}`, and the program goes on. With
+//!   `"pruned": true` the operator ended its trial of a search.
 //! - The first answer comes before any call: `{"protocol": 1, "language": "r",
 //!   "version": "R 4.4.1"}`.
 //!
@@ -76,6 +77,8 @@ struct Failure {
 struct FailureText {
     message: String,
     refused: bool,
+    #[serde(default)]
+    pruned: bool,
 }
 
 /// The variable that names the program of a language.
@@ -197,6 +200,7 @@ impl Host for HostProgram {
         let failed = |message: String| HostError {
             message,
             refused: false,
+            pruned: false,
         };
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*state, State::Waiting) {
@@ -224,6 +228,7 @@ impl Host for HostProgram {
             return Err(HostError {
                 message: error.message,
                 refused: error.refused,
+                pruned: error.pruned,
             });
         }
         HostAnswer::from_frame(&String::from_utf8_lossy(&fields), block.into())

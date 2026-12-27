@@ -298,9 +298,87 @@ fn a_workspace_predicts_a_dataset_of_several_sources() {
             assert_eq!(json!(expected[id.as_str().unwrap()]), *row);
         }
         let ask = json!({"name": "predict_matrix", "run_id": "archive-sources",
-            "x": [[1., 2., 3., 4., 5., 6., 7.]], "sample_ids": ["q"]});
+            "x": [[1., 2., 3., 4., 5., 6.]], "sample_ids": ["q"]});
         let error = call(ask).unwrap_err();
-        assert!(error.contains("give `dataset`"), "{error}");
+        assert!(error.contains("give "), "{error}");
+    }
+}
+
+/// The rows of all the sources side by side, as one matrix without names.
+fn side_by_side(data: &Value) -> Value {
+    let data = &data["dataset"];
+    let row = |id: &Value| {
+        let sources = data["sources"].as_array().unwrap().iter();
+        let cells = sources.flat_map(|source| {
+            let ids = source["sample_ids"].as_array().unwrap();
+            let at = ids.iter().position(|own| own == id).unwrap();
+            source["array"]["values"][at].as_array().unwrap().clone()
+        });
+        cells.collect::<Value>()
+    };
+    let ids = data["sample_ids"].as_array().unwrap();
+    json!({"sample_ids": ids, "x": ids.iter().map(row).collect::<Value>()})
+}
+
+/// One matrix has no names: Core cuts it by the widths of the sources, in the order of the training.
+#[test]
+fn a_matrix_with_the_columns_of_all_the_sources_predicts() {
+    let full = measured();
+    let lacking = incomplete(&[1, 4]);
+    let alone = json!([{"branch": {"by_source": true, "steps": {"swir": [CENTER, ridge()], "nir": [CENTER, ridge()]}}}]);
+    let cases = [
+        (recipes(), &full, Some(1)),
+        (
+            vec![json!([CENTER, filled(), {"model": LINE}])],
+            &lacking,
+            Some(0),
+        ),
+        // The run checks the bands of its two models, and the file of the best one those of `swir`.
+        (vec![alone], &full, None),
+    ];
+    for (recipes, data, unchecked) in cases {
+        for steps in recipes {
+            let record = trained(&steps, data);
+            let archive = sealed(&record);
+            let new = if data == &full { full.clone() } else { two() };
+            let mut rows = side_by_side(&new);
+            let host = toy("toy");
+            let by_name = asked(&record, &new).unwrap();
+            let of_archive = |rows: &Value| {
+                let answer = with_toys(&[&host], || {
+                    predict_rows(&archive, rows, &library(), "run:rows")
+                });
+                answer.map_err(|error| error.to_string())
+            };
+            let of_run = |rows: &Value| {
+                let mut ask = rows.clone();
+                ask["model"] = record.clone();
+                with_toys(&[&host], || {
+                    predict_pipeline(&ask, &library(), "archive-replay")
+                })
+            };
+            for answer in [of_archive(&rows).unwrap(), of_run(&rows).unwrap()] {
+                let block = &answer["outputs"][0]["predictions"][0];
+                let ids = block["sample_ids"].as_array().unwrap().iter();
+                for (id, row) in ids.zip(block["values"].as_array().unwrap()) {
+                    let expected = &by_name[id.as_str().unwrap()];
+                    let gap = row[0].as_f64().unwrap() - expected[0];
+                    assert!(gap.abs() < 1e-9, "{steps}: {gap}");
+                }
+                let warnings = answer["warnings"].as_array().unwrap().iter();
+                let bands = warnings.filter(|text| text.to_string().contains("bands of `nir`"));
+                assert!(
+                    unchecked.is_none_or(|count| bands.count() == count),
+                    "{steps}"
+                );
+            }
+            for row in rows["x"].as_array_mut().unwrap() {
+                row.as_array_mut().unwrap().pop();
+            }
+            for error in [of_archive(&rows).unwrap_err(), of_run(&rows).unwrap_err()] {
+                assert!(error.contains("6 columns where the sources"), "{error}");
+            }
+        }
     }
 }
 

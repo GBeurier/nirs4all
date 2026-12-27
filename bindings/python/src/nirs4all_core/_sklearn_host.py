@@ -119,7 +119,8 @@ class SklearnHost:
         if isinstance(value, Enum):
             return enum_text(value)
         if isinstance(value, dict) and not {"class", "tuple", "dict", "float", "enum"} & value.keys():
-            if not all(isinstance(key, str) for key in value):  # JSON would write the class 0 as "0".
+            # JSON would write the class 0 as "0", and a recipe sorts its keys.
+            if not all(isinstance(key, str) for key in value) or list(value) != sorted(value):
                 value = {"dict": [[self._text(key), self._text(item)] for key, item in value.items()]}
             else:
                 value = {key: self._text(item) for key, item in value.items()}
@@ -180,7 +181,7 @@ class SklearnHost:
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
                 fitted = fitted if state is None else self._continued(fitted, state)
                 y = y.astype(int) if classifies else y
-                weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
+                weight = {} if rows["sample_weight"] is None else _weights(fitted, np.asarray(rows["sample_weight"]))
                 known = {}
                 unit, positions = rows["axis"] or (None, None)
                 if unit == "nm" and getattr(fitted, "_requires_wavelengths", False):
@@ -232,7 +233,7 @@ class SklearnHost:
         return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted)}
 
     def _find(self, name: str) -> Any:
-        """The object or the class of a reference, or None."""
+        """The object or the class of a reference, or None. A module that exists and does not load raises its own error."""
         name = _bare(name)
         if name in self._objects:
             return self._objects[name]
@@ -241,7 +242,10 @@ class SklearnHost:
             return None
         try:
             found = getattr(import_module(module), attribute, None)
-        except (ImportError, TypeError, ValueError):
+        except (ModuleNotFoundError, TypeError, ValueError) as error:
+            absent = getattr(error, "name", None)
+            if absent and not f"{module}.".startswith(f"{absent}."):  # A package that this module imports.
+                raise
             return None
         return found if isinstance(found, type) else None
 
@@ -261,8 +265,8 @@ class SklearnHost:
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
-        capabilities += ["predicts_with_metadata"] if _takes(found, "predict").keys() & {"groups", "metadata"} else []
         capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
+        capabilities += ["labelled_rows"] if role in ("regressor", "classifier", "model") and _reads_labels(found) else []
         # A target that it cuts has classes, with the same points in every fold.
         capabilities += ["discretizer"] if "KBinsDiscretizer" in bases else []
         # Their `warm_start` goes on from the weights of the last fit.
@@ -275,6 +279,7 @@ class SklearnHost:
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight", "groups") if name in reads}
+            inputs |= {"sample_weight": "optional"} if "Pipeline" in bases else {}
             if getattr(found, "takes_sample_weights", True) is False:  # An object that holds a part without weights.
                 inputs.pop("sample_weight", None)
             # A fit such as `fit(self, features, labels)` takes the target under another name.
@@ -315,10 +320,16 @@ class SklearnHost:
             outer, _, inner = key.partition("__")
             held = made.get_params(deep=False).get(outer) if inner else None
             if inner and key not in made.get_params() and not hasattr(held, "set_params"):
-                if held is not None and not isinstance(held, dict):
-                    raise ValueError(f"`{key}` is a setting inside `{outer}`, and `{outer}` is {held!r}: remove one of the two")
-                held = place = copy.deepcopy(held or {})
                 *path, last = inner.split("__")
+                if held is not None and not isinstance(held, dict):  # An object of the user without parameters: `made` has its own copy.
+                    place = held
+                    for part in path:
+                        place = getattr(place, part, None)
+                    if not hasattr(place, last):
+                        raise ValueError(f"`{key}` is a setting inside `{outer}`, and `{outer}` is {held!r}: remove one of the two")
+                    setattr(place, last, item)
+                    continue
+                held = place = copy.deepcopy(held or {})
                 for part in path:
                     place = place.setdefault(part, {})
                 key, place[last], item = outer, item, held
@@ -464,27 +475,51 @@ def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
     return groups
 
 
-def _takes(operator: Any, action: str) -> Mapping[str, Any]:
-    """The arguments of a method. A `Pipeline` predicts with its last step."""
+def _is_pipeline(operator: Any) -> bool:
+    return "Pipeline" in {base.__name__ for base in type(operator).__mro__}
+
+
+def _weights(operator: Any, weights: Any) -> dict[str, Any]:
+    """The weights of the rows as `fit` takes them: a `Pipeline` has one argument for each step that learns."""
+    if not _is_pipeline(operator):
+        return {"sample_weight": weights}
+    given = {}
+    for name, step in operator.steps:
+        if step is None or isinstance(step, str) or _is_stateless(step):
+            continue
+        if _is_pipeline(step) or "sample_weight" in inspect.signature(step.fit).parameters:
+            given.update({f"{name}__{key}": item for key, item in _weights(step, weights).items()})
+        elif (weights != weights[0]).any():
+            raise ValueError(f"the step `{name}` of the pipeline takes no sample weights, and the rows of this fit do not all have the same weight. "
+                             "Choose a step with weights, or give one row for each unit")
+    return given
+
+
+def _taken(operator: Any, action: str) -> Mapping[str, Any]:
+    """The arguments of a call. A `Pipeline` predicts with its last step."""
     while action.startswith("predict") and isinstance(getattr(operator, "steps", None), list):
         operator = operator.steps[-1][1]
-    method = getattr(operator, action, None)
-    return {} if method is None else inspect.signature(method).parameters
+    return inspect.signature(getattr(operator, action)).parameters
+
+
+def _reads_labels(operator: Any) -> bool:
+    """Whether its predictions have an argument for the groups or the metadata of their rows."""
+    return any({"groups", "metadata"} & set(_taken(operator, action)) for action in ("predict", "predict_proba") if hasattr(operator, action))
 
 
 def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
-    """The names, the groups and the metadata of the samples, when the call has an argument for them."""
+    """The names of the samples, the groups and the metadata, as one mapping for each row, when the call has an argument for them."""
     import numpy as np
 
-    takes = _takes(operator, action)
+    takes = _taken(operator, action)
     given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes else {}
-    if action.startswith("predict"):
-        given |= {"groups": np.asarray(rows["group_names"])} if "groups" in takes and rows.get("group_names") else {}
-        given |= {"metadata": {name: np.asarray(cells) for name, cells in rows["metadata"].items()}} if "metadata" in takes and rows["metadata"] else {}
+    groups = rows.get("group_names") or rows.get("groups")
     if action == "fit" and _splits_by_group(operator):
         given["groups"] = _groups(operator, rows)
-    elif action == "fit" and "groups" in takes and rows["groups"] is not None:
-        given["groups"] = np.asarray(rows["groups"])
+    elif "groups" in takes and groups is not None:
+        given["groups"] = np.asarray(groups)
+    if "metadata" in takes and (columns := rows.get("metadata")):
+        given["metadata"] = [dict(zip(columns, cells, strict=True)) for cells in zip(*columns.values(), strict=True)]
     return given
 
 

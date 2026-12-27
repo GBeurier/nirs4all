@@ -277,6 +277,17 @@ fn refit(
     })
 }
 
+/// The recipe with another seed.
+fn seeded(recipe: &Value, seed: Option<u64>) -> Result<Value, String> {
+    match seed {
+        Some(seed) => {
+            let given = json!({"random_state": seed});
+            Ok(crate::written_recipe::read(recipe, &given)?.record)
+        }
+        None => Ok(recipe.clone()),
+    }
+}
+
 /// Full: run the stored recipe again, so folds, selection and refit see the new rows only.
 /// A transfer, or a model without folds, gives one fit of the winner.
 pub(super) fn retrain(
@@ -294,8 +305,10 @@ pub(super) fn retrain(
         (&stored.fit, &request.mode),
         (StoredFit::Scored(_), RetrainMode::Full)
     ) {
-        return refit(stored, recipe, &value, &rows, &request);
+        let recipe = seeded(recipe, request.random_state).map_err(untrained)?;
+        return refit(stored, &recipe, &value, &rows, &request);
     }
+    let recipe = &seeded(recipe, request.random_state).map_err(untrained)?;
     let written = DslTrainingRecipe::deserialize(recipe).map_err(untrained)?;
     let tuning = written.tuning.as_ref();
     if tuning.is_some_and(|tuning| tuning.intervals().is_some()) {

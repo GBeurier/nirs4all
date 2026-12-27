@@ -102,7 +102,8 @@ class Predictions:
         """Rows that have every given value.
 
         The names are `dataset`, `variant_id`, `model_name`, `branch_name`, `partition`,
-        `fold_id`, `refit_context`, `sample_id` and `target_name`.
+        `fold_id`, `refit_context`, `sample_id`, `target_name` and `task_type`: `regression`,
+        `classification`, `binary` or `multiclass`.
         """
         return self._ask("query", filters=filters, arrays=load_arrays)
 
@@ -114,7 +115,7 @@ class Predictions:
         *,
         score_scope: str = "cv",
         ascending: bool | None = None,
-        group_by: str | Sequence[str] = (),
+        group_by: str | Sequence[str] | None = None,
         stack_inputs: bool = False,
         aggregated: bool = False,
         by_repetition: bool | str | None = None,
@@ -123,7 +124,8 @@ class Predictions:
         load_arrays: bool = True,
         **filters: str,
     ) -> list[dict[str, Any]]:
-        """The best rows, by the validation score unless `rank_partition` says otherwise.
+        """The best rows, by the validation score unless `rank_partition` says otherwise. The arrays of a
+        row are those of this partition. A row that has no such score is left out.
 
         `score_scope` is `cv` for one row per model (its average over the folds), `folds`
         for the single folds, or `refit` for the refitted models. The direction comes
@@ -141,11 +143,11 @@ class Predictions:
         return self._ask(
             "top",
             n=n,
-            metric=rank_metric,
+            metric=rank_metric or None,
             partition=rank_partition,
             scope=score_scope,
             ascending=ascending,
-            group_by=[group_by] if isinstance(group_by, str) else list(group_by),
+            group_by=[group_by] if isinstance(group_by, str) else list(group_by or ()),
             stack_inputs=stack_inputs,
             aggregated=aggregated,
             aggregate=_by_sample(by_repetition, repetition_method, repetition_exclude_outliers),
@@ -475,7 +477,7 @@ class RunResult:
         A model whose predictions another one reads, as a base model of a stack, keeps the complete recipe and answers alone.
         A row of one fold of several is refused: a run keeps no model of a fold.
         """
-        runs = [run._record for run in self.pipelines if run._record["results"]["manifest"]["run_id"] == row["run_id"]]
+        runs = [run._record for run in self.pipelines if run._record["results"]["manifest"]["run_id"] == row.get("run_id")]
         wanted = {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name", "fold_id")}
         first = self.pipeline
         try:

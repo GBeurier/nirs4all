@@ -110,6 +110,17 @@ fn the_final_fit_has_its_own_parameters() {
     let turned = of(json!({"train_params": {"alpha": 100}, "refit_params": {"alpha": 1}}));
     assert_eq!(oof(&turned), oof(&hundred));
     assert_eq!(predict(&turned), predict(&one));
+    // Each row shows the parameters of its own fit.
+    let rows = crate::read_results(&turned["results"], &json!({"name": "query"})).unwrap();
+    for row in &rows {
+        let alpha = if row["fold_id"] == "final" {
+            1.0
+        } else {
+            100.0
+        };
+        assert_eq!(row["params"]["alpha"].as_f64(), Some(alpha), "{row}");
+    }
+    assert!(rows.iter().any(|row| row["fold_id"] == "final"));
 
     let refused = run(model(json!({"refit_params": {"alfa": 2.0}})), &data).unwrap_err();
     assert!(
@@ -250,7 +261,7 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let run = |place: &str, samples: [&str; 2]| {
+    let run = |named: Value, place: &str, samples: [&str; 2]| {
         let mut partitions = vec!["train"; 12];
         partitions.extend([place, place, "other", "other"]);
         let mut scans = (0..14).map(|row| format!("p{row}")).collect::<Vec<_>>();
@@ -260,13 +271,16 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
                 .map(|column| ((row * 7 + column * 3) % 11) as f64)
                 .collect::<Vec<_>>()
         };
+        let mut rows = json!({"partitions": partitions,
+            "targets": [(0..16).map(|row| row as f64 / 3.0).collect::<Vec<_>>()],
+            // The number of a group is not the name of a sample.
+            "metadata": {"plot": scans, "lot": (0..16).map(|row| format!("p{}", 14 + row % 3)).collect::<Vec<_>>()},
+            "groups": "lot"});
+        rows.as_object_mut()
+            .unwrap()
+            .extend(named.as_object().unwrap().clone());
         let (dataset, _) = crate::dataset_read::read_dataset(json!({
-            "matrices": [(0..16).map(row).collect::<Vec<_>>()],
-            "rows": {"partitions": partitions, "repetition": "plot",
-                "targets": [(0..16).map(|row| row as f64 / 3.0).collect::<Vec<_>>()],
-                // The number of a group is not the name of a sample.
-                "metadata": {"plot": scans, "lot": (0..16).map(|row| format!("p{}", 14 + row % 3)).collect::<Vec<_>>()},
-                "groups": "lot"},
+            "matrices": [(0..16).map(row).collect::<Vec<_>>()], "rows": rows,
         }))?;
         let model = json!({"class": "n4m:models.transfer.di_pls", "params": {"n_components": 2}});
         let split = json!({"split": "kfold", "n_splits": 3});
@@ -275,12 +289,20 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
         request["pipeline"] = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, step]});
         run_pipeline(&request, "", &library(), "run:reference").map_err(|error| error.to_string())
     };
-    run("test", ["p14", "p15"]).unwrap();
-    for (place, sample) in [("test", "p3"), ("test", "p13"), ("val", "p13")] {
-        let error = run(place, ["p14", sample]).unwrap_err();
-        let expected =
-            format!("the reference rows `other` hold the sample `{sample}`, which the run has too");
-        assert!(error.contains(&expected), "{error}");
+    let mut names = (0..16).map(|row| format!("row{row}")).collect::<Vec<_>>();
+    names[12] = "other:0".into();
+    for (named, letter) in [
+        (json!({"repetition": "plot"}), "p"),
+        (json!({"identity": {"sample_id": "plot"}}), "s"),
+        // A row can have any name: those of the reference rows are numbers of their own.
+        (json!({"repetition": "plot", "sample_ids": names}), "p"),
+    ] {
+        run(named.clone(), "test", ["p14", "p15"]).unwrap();
+        for (place, sample) in [("test", 3), ("test", 13), ("val", 13)] {
+            let error = run(named.clone(), place, ["p14", &format!("p{sample}")]).unwrap_err();
+            let expected = format!("the reference rows `other` hold the sample `{letter}{sample}`, which the run has too");
+            assert!(error.contains(&expected), "{error}");
+        }
     }
 }
 
@@ -428,7 +450,14 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     let mut in_waves = grid.clone();
     in_waves["axis_unit"] = json!("cm-1");
     same(&plain, &at("nm", &nm, &[in_waves]).unwrap());
-    let cropped = json!({"target_wavelengths": [11100.0, 11250.0], "use_crop": true,
+    // In the unit of the spectra, every value of this grid would be the one outside the axis.
+    let beside = at("nm", &nm, std::slice::from_ref(&grid)).unwrap_err();
+    assert!(
+        beside.contains("from 11100 to 11400 of an axis from 862.0"),
+        "{beside}"
+    );
+    assert!(beside.contains("`axis_unit`"), "{beside}");
+    let cropped = json!({"target_wavelengths": [870.0, 900.0], "use_crop": true,
         "crop_min": 11000.0, "crop_max": 11300.0});
     let refused = at("nm", &nm, &[cropped]).unwrap_err();
     assert!(refused.contains("an axis from 909.0909"), "{refused}");
@@ -680,4 +709,41 @@ fn a_consent_that_no_model_reads_is_refused() {
     let refused = run(json!([model]), &data()).unwrap_err();
     let expected = "does not read `allow_training_rows_in_artifact`";
     assert!(refused.contains(expected), "{refused}");
+}
+
+/// The short names of the recipes of 1.10 give the methods, for every language.
+#[test]
+fn a_short_name_stands_for_its_method() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let same = |short: Value, written: Value| {
+        let short = run(short, &data).unwrap();
+        assert_eq!(oof(&short), oof(&run(written, &data).unwrap()));
+    };
+    let pls = json!({"n_components": 2});
+    same(
+        json!(["n4m.SNV", {"model": {"class": "n4m.PLS", "params": pls}}]),
+        json!([SNV, {"model": {"class": "n4m:models.pls.pls_regression", "params": pls}}]),
+    );
+    let unscaled = json!({"class": RIDGE, "params": {"scale_x": false}});
+    same(
+        json!([{"model": "n4m.Ridge"}]),
+        json!([{"model": unscaled}]),
+    );
+    let bands = data["dataset"]["sources"][0]["array"]["shape"][1].as_u64();
+    let groups = (0..bands.unwrap()).map(|band| band / 2).collect::<Vec<_>>();
+    let group = "n4m:models.sparse.group_sparse_pls";
+    same(
+        json!([{"model": {"class": "n4m.GroupSparsePLS", "params": {"n_components": 2, "group_assignment": groups}}}]),
+        json!([{"model": {"class": group, "params": pls}, "fit_inputs": {"feature_groups": groups}}]),
+    );
+    for (name, words) in [
+        ("n4m.VSN", "two methods"),
+        ("n4m.Nothing", "n4m:<method id>"),
+    ] {
+        let error = run(json!([name, {"model": RIDGE}]), &data).unwrap_err();
+        assert!(error.contains(words), "{error}");
+    }
 }

@@ -21,7 +21,7 @@ pub const PORTABLE_CLASSIFICATION_PROFILE: &str = "portable_linear_classificatio
 pub const PORTABLE_CLASSIFIER_CONTROLLER: &str =
     "controller:methods.native.pipeline_steps_classifier";
 pub const PORTABLE_CLASSIFIER_VERSION: &str = "1.0.0";
-const SPARSE_PLS_DA: &str = "models.sparse.sparse_pls_da";
+pub(super) const SPARSE_PLS_DA: &str = "models.sparse.sparse_pls_da";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PortableLinearAdmission {
@@ -40,7 +40,7 @@ pub struct PortableLinearAdmission {
     pub root_seed: Option<u64>,
 }
 
-fn refuse(path: &str, message: impl std::fmt::Display) -> DagMlError {
+pub(super) fn refuse(path: &str, message: impl std::fmt::Display) -> DagMlError {
     DagMlError::GraphValidation(format!("{path}: {message}"))
 }
 
@@ -93,7 +93,7 @@ fn defaults(params: &mut Map<String, Value>, values: Value) {
 }
 
 /// Alias interpretation belongs to this owner profile, never to a binding runner.
-fn method(class: &str) -> Option<&str> {
+pub(super) fn method(class: &str) -> Option<&str> {
     Some(match class {
         "n4m.SNV"
         | "preprocessing.snv"
@@ -141,6 +141,40 @@ fn method(class: &str) -> Option<&str> {
         "n4m.GroupSparsePLS" => "models.sparse.group_sparse_pls",
         _ => canonical_method(class).filter(|id| dag_ml_core::is_portable_procedure_id(id))?,
     })
+}
+
+/// The selector that `n4m.Selector` names. Its parameters become those of the method.
+pub(super) fn selector(params: &mut Map<String, Value>, path: &str) -> Result<String> {
+    keys(
+        params,
+        &["method", "method_id", "n_components", "method_params"],
+        &format!("{path}.params"),
+    )?;
+    if params.contains_key("method") && params.contains_key("method_id") {
+        return Err(refuse(path, "Selector method and method_id conflict"));
+    }
+    let method = params
+        .remove("method_id")
+        .or_else(|| params.remove("method"))
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or_else(|| refuse(path, "Selector method required"))?;
+    let count = params
+        .remove("n_components")
+        .ok_or_else(|| refuse(path, "Selector n_components required"))?;
+    let nested = params.remove("method_params").unwrap_or_else(|| json!({}));
+    *params = object(&nested, &format!("{path}.params.method_params"))?;
+    params.insert("n_components".into(), json!(integer(&count, 1, path)?));
+    if method.starts_with("selection.") {
+        return Ok(method);
+    }
+    if method == "spa_select" && !params.contains_key("preset") && !params.contains_key("procedure")
+    {
+        return Err(refuse(path, "ambiguous historical SPA alias; declare selection.spa with an explicit preset or procedure"));
+    }
+    let name = method
+        .strip_suffix("_select")
+        .ok_or_else(|| refuse(path, "Selector requires a named native selector"))?;
+    Ok(format!("selection.{name}"))
 }
 
 fn canonical_method(class: &str) -> Option<&str> {
@@ -562,39 +596,7 @@ fn admit(value: &Value, classification_allowed: bool) -> Result<PortableLinearAd
             classification = true;
             SPARSE_PLS_DA.to_string()
         } else if class == "n4m.Selector" {
-            keys(
-                &params,
-                &["method", "method_id", "n_components", "method_params"],
-                &format!("{path}.params"),
-            )?;
-            if params.contains_key("method") && params.contains_key("method_id") {
-                return Err(refuse(&path, "Selector method and method_id conflict"));
-            }
-            let method = params
-                .remove("method_id")
-                .or_else(|| params.remove("method"))
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .ok_or_else(|| refuse(&path, "Selector method required"))?;
-            let count = params
-                .remove("n_components")
-                .ok_or_else(|| refuse(&path, "Selector n_components required"))?;
-            let nested = params.remove("method_params").unwrap_or_else(|| json!({}));
-            params = object(&nested, &format!("{path}.params.method_params"))?;
-            params.insert("n_components".into(), json!(integer(&count, 1, &path)?));
-            if method.starts_with("selection.") {
-                method
-            } else {
-                if method == "spa_select"
-                    && !params.contains_key("preset")
-                    && !params.contains_key("procedure")
-                {
-                    return Err(refuse(&path, "ambiguous historical SPA alias; declare selection.spa with an explicit preset or procedure"));
-                }
-                let name = method
-                    .strip_suffix("_select")
-                    .ok_or_else(|| refuse(&path, "Selector requires a named native selector"))?;
-                format!("selection.{name}")
-            }
+            selector(&mut params, &path)?
         } else {
             method(class)
                 .ok_or_else(|| refuse(&path, format!("unsupported profile/operator {class}")))?
@@ -1353,7 +1355,7 @@ fn train_augmentation(node: &Value, path: &str) -> Result<Value> {
 /// Lowers the terminal MBPLS `block_sizes` / GroupSparsePLS
 /// `group_assignment` alias into the reserved fit-input carrier. Methods alone
 /// checks widths and applicability on the actual terminal matrix.
-fn terminal_fit_inputs(step: &mut Value, path: &str) -> Result<Option<Value>> {
+pub(super) fn terminal_fit_inputs(step: &mut Value, path: &str) -> Result<Option<Value>> {
     let Some(model) = step.get_mut("model").and_then(Value::as_object_mut) else {
         return Ok(None);
     };

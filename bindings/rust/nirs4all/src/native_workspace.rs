@@ -277,6 +277,7 @@ workspace_operations! {
     read "predict_matrix" => PredictMatrix {
         run_id: String,
         x: Option<Vec<Vec<f64>>>,
+        // Without them, `predict:1`, `predict:2`...
         sample_ids: Option<Vec<String>>,
         // The text columns that a branch by metadata reads.
         metadata: Option<Value>,
@@ -350,7 +351,7 @@ fn parent_directory(path: &Path) -> &Path {
 
 /// Version 1.10 and earlier ones kept their runs in `store.sqlite`. An empty file holds none.
 /// The first versions had `store.duckdb`, or a manifest in `runs/<run>/<pipeline>`.
-fn refuse_old_workspace(root: &Path) -> Result<()> {
+pub(crate) fn refuse_old_workspace(root: &Path) -> Result<()> {
     if root.join(CATALOG).try_exists()? {
         return Ok(());
     }
@@ -1044,6 +1045,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     {
         return Err("revision_not_applicable".into());
     }
+    // The file of the catalog names its folder.
+    let root = match root.parent() {
+        Some(folder) if root.ends_with(CATALOG) && root.is_file() => folder,
+        _ => root,
+    };
     refuse_old_workspace(root)?;
     match &request.operation {
         Create {
@@ -1460,7 +1466,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             drop(db);
             let rows = match (dataset, x, sample_ids, metadata) {
                 (Some(dataset), None, None, None) => experiment::Rows::Dataset(dataset),
-                (None, Some(x), Some(ids), metadata) => experiment::Rows::Matrix(x, ids, metadata),
+                (None, Some(x), ids, metadata) => {
+                    use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
+                    let ids = names_of_new_rows(&json!(ids), x.len());
+                    experiment::Rows::Matrix(x, Vec::deserialize(ids)?, metadata)
+                }
                 _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),
             };
             experiment::predict_matrix(root, &entry, library, rows)?
@@ -1579,6 +1589,11 @@ mod tests {
         assert!(none.ends_with("holds no workspace"), "{none}");
         assert_eq!(fs::read_dir(first.path())?.count(), 1);
         execute(first.path(), &create, None)?;
+        let by_folder = execute(first.path(), &list, None)?;
+        assert_eq!(
+            execute(&first.path().join(CATALOG), &list, None)?,
+            by_folder
+        );
         // The `sqlite3` command leaves an empty file, which holds no run.
         fs::write(root.join("store.sqlite"), "")?;
         execute(root, &create, None)?;

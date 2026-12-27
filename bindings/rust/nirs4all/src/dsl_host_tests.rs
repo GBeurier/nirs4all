@@ -195,6 +195,7 @@ impl Toy {
                 return Err(HostError {
                     message: "ValueError: too few rows".into(),
                     refused: true,
+                    pruned: false,
                 })
             }
         };
@@ -305,6 +306,7 @@ impl Host for Toy {
                 return Err(HostError {
                     message: "TypeError: slope is a number".into(),
                     refused: true,
+                    pruned: false,
                 })
             }
             HostAction::Describe => {
@@ -338,6 +340,7 @@ impl Host for Toy {
                 return Err(HostError {
                     message: "this library cannot read the state".into(),
                     refused: false,
+                    pruned: false,
                 })
             }
             HostAction::Load => {
@@ -631,7 +634,8 @@ fn a_run_ends_without_the_test_rows_that_a_step_cannot_compute() {
     let (whole, some) = (without(&[]), without(&[5, 11]));
     assert_eq!(names(&some), ["s11", "s5"]);
     let (every, rows) = (tests(&whole), tests(&some));
-    assert_eq!((every.len(), rows.len()), (6, 6));
+    // Three folds and two averages of each model, and the final one.
+    assert_eq!((every.len(), rows.len()), (11, 11));
     for (all, some) in every.iter().zip(&rows) {
         assert_eq!(some["fold_id"], all["fold_id"]);
         assert_eq!(some["sample_indices"], json!([2]));
@@ -1190,6 +1194,38 @@ fn a_wrong_choice_is_refused_before_any_fit() {
         assert!(error.contains(message), "{error}");
         assert!(calls(&toy, "fit").is_empty());
     }
+}
+
+/// A network shows its training when `train_params` ask for it, and another model has no text.
+/// The searched epochs keep their step.
+#[test]
+fn a_network_receives_the_verbose_of_its_training_and_whole_steps_of_epochs() {
+    let data = data();
+    let search = json!({"engine": "n4m", "sampler": "random", "n_trials": 6, "seed": 1,
+        "model_params": {"slope": [1.0, 2.0]},
+        "train_params": {"epochs": {"type": "int", "low": 5, "high": 20, "step": 5}, "verbose": 0}});
+    let recipe = |class: &str, search: Value| json!([{"model": class, "train_params": {"verbose": 2}, "finetune_params": search}]);
+    let host = toy("toy");
+    let record = hosted(&host, recipe("lib.Net", search), &data, json!({})).unwrap();
+    let fits = calls(&host, "fit");
+    let shown = |verbose: u32| {
+        let own = move |call: &&Value| call["params"]["verbose"] == json!(verbose);
+        fits.iter().filter(own).count()
+    };
+    // Six trials for each search on its inner folds, then the three folds and the final model.
+    assert_eq!((shown(0), shown(2)), (6 * (3 * 2 + 3), 4));
+    let epochs = fits.iter().map(|call| call["params"]["epochs"].as_i64());
+    let epochs = epochs.collect::<Option<BTreeSet<_>>>().unwrap();
+    assert!(epochs.len() > 1 && epochs.iter().all(|n| [5, 10, 15, 20].contains(n)));
+    let last = &record["results"]["manifest"]["run"]["searches"][3];
+    let chosen = last["params"].as_object().unwrap().keys();
+    assert_eq!(chosen.collect::<Vec<_>>(), ["epochs", "slope"]);
+
+    let host = toy("toy");
+    let search = json!({"sampler": "grid", "model_params": {"slope": [1.0, 2.0]}, "train_params": {"verbose": 1}});
+    hosted(&host, recipe("lib.Line", search), &data, json!({})).unwrap();
+    let fits = calls(&host, "fit");
+    assert!(fits.iter().all(|call| call["params"]["verbose"].is_null()));
 }
 
 /// The host proposes; Core fits, scores and chooses.

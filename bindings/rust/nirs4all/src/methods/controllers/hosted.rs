@@ -52,6 +52,8 @@ pub(super) struct HostNode {
     seeded: AtomicBool,
     /// What the columns of its rows are, when they are not one matrix.
     pub(super) read: OnceLock<Layout>,
+    /// Where the groups and the metadata of its rows are, when its predictions read them.
+    pub(super) labels: OnceLock<Layout>,
 }
 
 impl HostNode {
@@ -84,6 +86,7 @@ impl HostNode {
             task,
             seeded: AtomicBool::new(false),
             read: OnceLock::new(),
+            labels: OnceLock::new(),
         })))
     }
 
@@ -131,7 +134,8 @@ impl HostNode {
         } = &self.task;
         let watched = call.rows.watch.is_some();
         let answer = operator_clock(|| self.host.call(&call));
-        let mut answer = answer.map_err(|HostError { message, refused }| {
+        let mut answer = answer.map_err(|error: HostError| {
+            let message = error.message;
             let fold = fold_id.as_ref().map(|fold| format!(", fold `{fold}`"));
             let fold = fold.unwrap_or_default();
             // Each level of inner folds leaves fewer rows, and a small dataset can run out of them.
@@ -143,10 +147,14 @@ impl HostNode {
                  inner folds beside the steps, as {{\"inner_cv\": {{\"kind\": \"kfold\", \"n_splits\": 5}}}}"
             ));
             let rows = rows.unwrap_or_default();
-            DagMlError::RuntimeValidation(format!(
+            let failure = DagMlError::RuntimeValidation(format!(
                 "`{id}` failed in {action:?} at step `{node_id}`{fold}: {message}{rows}"
             ))
-            .caused_by_operator(refused.then_some(message))
+            .caused_by_operator(error.refused.then_some(message));
+            match error.pruned {
+                true => failure.that_prunes(),
+                false => failure,
+            }
         })?;
         if watched {
             answer
@@ -297,37 +305,17 @@ impl HostState {
         x: &NumericMatrix,
         sample_ids: &[SampleId],
     ) -> Result<Option<NumericMatrix>> {
-        self.block_of(
-            action,
-            x.rows,
-            HostRows {
-                x: Some(x),
-                sample_ids,
-                ..HostRows::default()
-            },
-        )
-    }
-
-    fn block_of(
-        &self,
-        action: HostAction,
-        count: usize,
-        rows: HostRows<'_>,
-    ) -> Result<Option<NumericMatrix>> {
+        let labels = self.node.labels.get();
+        let rows = HostRows {
+            x: Some(x),
+            sample_ids,
+            group_names: labels.and_then(|layout| layout.group_names(sample_ids)),
+            metadata: labels.map_or_else(BTreeMap::new, |layout| layout.host_metadata(sample_ids)),
+            ..HostRows::default()
+        };
         let answer = self.node.call(action, Some(self.handle), rows, None)?;
-        (self.node).check_rows(action, answer.values.as_ref(), Some(count))?;
+        (self.node).check_rows(action, answer.values.as_ref(), Some(x.rows))?;
         Ok(answer.values)
-    }
-
-    /// A prediction, which some operators make from the groups and the metadata too.
-    fn predicted(
-        &self,
-        action: HostAction,
-        layout: &Layout,
-        rows: &NumericView,
-    ) -> Result<Option<NumericMatrix>> {
-        let given = layout.host_prediction(&self.node.info, rows);
-        self.block_of(action, rows.x.rows, given)
     }
 
     fn required(
@@ -442,7 +430,7 @@ impl Fitted {
             x: Some(x),
             y,
             sample_ids,
-            metadata: layout.host_metadata(rows),
+            metadata: layout.host_metadata(sample_ids),
             ..HostRows::default()
         };
         let answer = state
@@ -475,12 +463,7 @@ impl Fitted {
         }
     }
 
-    pub(super) fn predict(
-        &self,
-        context: &Context,
-        layout: &Layout,
-        rows: &NumericView,
-    ) -> Result<NumericMatrix> {
+    pub(super) fn predict(&self, context: &Context, rows: &NumericView) -> Result<NumericMatrix> {
         match self {
             Self::Native(estimator) => {
                 let x = matrix(&rows.x)?;
@@ -488,19 +471,11 @@ impl Fitted {
                     .map(owned)
                     .map_err(|error| rows_error("predict", error, &rows.sample_ids))
             }
-            Self::Host(state) => {
-                let block = state.predicted(HostAction::Predict, layout, rows)?;
-                state.node.answered(HostAction::Predict, block)
-            }
+            Self::Host(state) => state.required(HostAction::Predict, &rows.x, &rows.sample_ids),
         }
     }
 
-    pub(super) fn predict_labels(
-        &self,
-        context: &Context,
-        layout: &Layout,
-        rows: &NumericView,
-    ) -> Result<Vec<f64>> {
+    pub(super) fn predict_labels(&self, context: &Context, rows: &NumericView) -> Result<Vec<f64>> {
         match self {
             Self::Native(estimator) => {
                 let x = matrix(&rows.x)?;
@@ -508,9 +483,7 @@ impl Fitted {
                     .map(|labels| labels.into_iter().map(|label| label as f64).collect())
                     .map_err(|error| rows_error("predict_labels", error, &rows.sample_ids))
             }
-            Self::Host(_) => self
-                .predict(context, layout, rows)
-                .map(|labels| labels.values),
+            Self::Host(_) => self.predict(context, rows).map(|labels| labels.values),
         }
     }
 
@@ -519,7 +492,6 @@ impl Fitted {
         &self,
         context: &Context,
         method: &NativeMethod,
-        layout: &Layout,
         rows: &NumericView,
     ) -> Result<Option<(Option<Vec<i64>>, NumericMatrix)>> {
         let values = match self {
@@ -530,7 +502,9 @@ impl Fitted {
                 Some(owned(values))
             }
             Self::Native(_) => None,
-            Self::Host(state) => state.predicted(HostAction::PredictProba, layout, rows)?,
+            Self::Host(state) => {
+                state.block(HostAction::PredictProba, &rows.x, &rows.sample_ids)?
+            }
         };
         values
             .map(|values| Ok((self.classes()?, values)))

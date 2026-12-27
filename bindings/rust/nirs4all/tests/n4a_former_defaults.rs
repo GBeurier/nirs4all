@@ -60,6 +60,7 @@ impl Runtime {
     fn retrain(&self, archive: Vec<u8>, record: &[u8]) -> (Vec<u8>, TrainingOutcome) {
         let budget = N4aMemoryBudget::default();
         let request = NativeRetrainRequest {
+            random_state: None,
             mode: RetrainMode::Full,
             record,
             runtime: self.runtime(),

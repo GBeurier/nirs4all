@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::methods::host::{host_session, Hosts};
 use crate::methods::MethodsRuntime;
+use crate::pipeline_workflow::dsl_search::KeptStudy;
 use crate::runs::RunError;
 
 pub(crate) const RUN_OPTIONS: [&str; 4] = ["n_jobs", "checkpoint", "workspace", "results_path"];
@@ -30,6 +31,10 @@ struct Current {
     options: Option<Arc<RunOptions>>,
     /// The recipe and the dataset, in a call with several.
     pair: String,
+    /// Whether the call has several of them.
+    several: bool,
+    /// Where the searches of `finetune_params` keep their trials.
+    study: Option<Arc<KeptStudy>>,
 }
 
 thread_local! {
@@ -47,17 +52,34 @@ fn during<T>(current: Current, run: impl FnOnce() -> T) -> T {
     run()
 }
 
-/// Call `run`, one recipe on one dataset of several.
-pub(crate) fn at_place<T>(pair: &str, run: impl FnOnce() -> T) -> T {
+/// Call `run`, one recipe on one dataset, of `several` in the call.
+pub(crate) fn at_place<T>(pair: &str, several: bool, run: impl FnOnce() -> T) -> T {
     let mut current = CURRENT.with_borrow(Clone::clone);
     current.pair = pair.into();
+    current.several = several;
     during(current, run)
+}
+
+/// Call `run`, whose `finetune_params` keep their trials in `study`.
+pub(crate) fn with_study<T>(study: Option<KeptStudy>, run: impl FnOnce() -> T) -> T {
+    let mut current = CURRENT.with_borrow(Clone::clone);
+    current.study = study.map(Arc::new);
+    during(current, run)
+}
+
+pub(crate) fn study() -> Option<Arc<KeptStudy>> {
+    CURRENT.with_borrow(|current| current.study.clone())
 }
 
 /// The recipe and the dataset of the run of this thread, in a call with several.
 pub(crate) fn pair() -> Option<String> {
     let pair = CURRENT.with_borrow(|current| current.pair.clone());
     (!pair.is_empty()).then_some(pair)
+}
+
+/// Whether the call runs several recipes, or several datasets.
+pub(crate) fn has_several_pairs() -> bool {
+    CURRENT.with_borrow(|current| current.several)
 }
 
 /// Call `run` with the options of this record. Without one, those of the caller stay.
@@ -143,7 +165,7 @@ pub(crate) fn supported<T>(
     runtime: &MethodsRuntime,
     train: impl FnOnce(TrainingSupport<'_>) -> dag_ml_core::Result<T>,
 ) -> dag_ml_core::Result<T> {
-    let Current { options, pair } = CURRENT.with_borrow(Clone::clone);
+    let Current { options, pair, .. } = CURRENT.with_borrow(Clone::clone);
     let Some(options) = options else {
         return train(TrainingSupport::default());
     };

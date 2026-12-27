@@ -124,9 +124,9 @@ const CORE_METHODS_ABI_MAJOR: u64 = 2;
 #[cfg(test)]
 const CORE_METHODS_ABI_MINOR: u64 = crate::methods_contracts::METHODS_RUNTIME_ABI_MINOR as u64;
 
-struct AttestedMethodsLibrary {
+pub(crate) struct AttestedMethodsLibrary {
     source_canonical_path: PathBuf,
-    sha256: String,
+    pub(crate) sha256: String,
     /// Attested bytes of a dynamic library, copied into its private snapshot.
     /// A linked build never reads or copies its image.
     #[cfg(feature = "methods-dynamic")]
@@ -171,6 +171,29 @@ struct ConfiguredMethodsLibrary {
 
 static CONFIGURED_METHODS_LIBRARY: OnceLock<Mutex<Option<ConfiguredMethodsLibrary>>> =
     OnceLock::new();
+
+/// The path, the length and the time of change of a file.
+#[cfg(feature = "methods-dynamic")]
+type FileStamp = (PathBuf, u64, std::time::SystemTime);
+
+/// The file that this process hashed, and its SHA-256.
+#[cfg(feature = "methods-dynamic")]
+static HASHED_METHODS_LIBRARY: Mutex<Option<(FileStamp, String)>> = Mutex::new(None);
+
+/// The library that this process already runs, when its file is the one that was hashed.
+#[cfg(feature = "methods-dynamic")]
+fn running_methods_library(file: &FileStamp) -> Option<AttestedMethodsLibrary> {
+    let hashed = HASHED_METHODS_LIBRARY.lock().ok()?;
+    let (_, sha256) = hashed.as_ref().filter(|(known, _)| known == file)?;
+    let configured = CONFIGURED_METHODS_LIBRARY.get()?.lock().ok()?;
+    let running = configured.as_ref()?;
+    let same = running.source_canonical_path == file.0 && running.sha256 == *sha256;
+    same.then(|| AttestedMethodsLibrary {
+        source_canonical_path: file.0.clone(),
+        sha256: sha256.clone(),
+        bytes: Vec::new(), // The snapshot has them.
+    })
+}
 
 /// Typed current-cohort input for a target-bound Archive V3 full-refit replay.
 ///
@@ -344,7 +367,7 @@ fn windows_verbatim_prefix_matches(canonical: &[u16], requested: &[u16]) -> bool
     drive_absolute && rest == requested
 }
 
-fn read_methods_library_identity(
+pub(crate) fn read_methods_library_identity(
     path: &Path,
 ) -> Result<AttestedMethodsLibrary, NativeMethodsReplayError> {
     if !path.is_absolute() {
@@ -378,6 +401,12 @@ fn read_methods_library_identity(
     }
     #[cfg(feature = "methods-dynamic")]
     {
+        let changed = link_metadata.modified();
+        let changed = changed.unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let read = (source_canonical_path.clone(), link_metadata.len(), changed);
+        if let Some(running) = running_methods_library(&read) {
+            return Ok(running);
+        }
         let file = File::open(path)
             .map_err(|error| replay_error(format!("cannot open attested libn4m: {error}")))?;
         let opened_metadata = file
@@ -389,6 +418,9 @@ fn read_methods_library_identity(
             ));
         }
         let (actual, bytes) = hash_reader(file, "attested libn4m")?;
+        if let Ok(mut hashed) = HASHED_METHODS_LIBRARY.lock() {
+            *hashed = Some((read, actual.clone()));
+        }
         Ok(AttestedMethodsLibrary {
             source_canonical_path,
             sha256: actual,

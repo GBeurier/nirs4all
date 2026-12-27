@@ -22,3 +22,6 @@ expect:
   cross_host:
     fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
     numeric_atol: 0.0
+hosts:
+  browser:
+    pending: {refused: "A page has no folder", gap: "A page has no files: it gives the recipe as an object"}

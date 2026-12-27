@@ -111,6 +111,7 @@ fn in_the_run(record: &Value) -> Rows {
 fn again(archive: &OwnedN4a, data: &Value, mode: RetrainMode) -> Result<NativeRetrained, String> {
     runtime(|runtime| {
         let request = NativeRetrainRequest {
+            random_state: None,
             mode,
             record: &serde_json::to_vec(data).unwrap(),
             runtime,
@@ -410,7 +411,8 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
         for (first, second) in [(&named, &others), (&grouped("a"), &grouped("b"))] {
             let run = run(steps.clone(), first).unwrap();
             let again = |rows| {
-                let made = retrain_pipeline(&run, rows, None, &library(), "folds-again").unwrap();
+                let made =
+                    retrain_pipeline(&run, rows, None, None, &library(), "folds-again").unwrap();
                 made["training_outcome"]["warnings"].to_string()
             };
             let told = [
@@ -443,7 +445,8 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             }
         }
         for (rows, reason) in [(&one, "other samples than"), (&turned, "in another order")] {
-            let made = retrain_pipeline(&first, rows, None, &library(), "folds-again").unwrap();
+            let made =
+                retrain_pipeline(&first, rows, None, None, &library(), "folds-again").unwrap();
             let told = made["training_outcome"]["warnings"].to_string();
             assert!(told.contains(reason), "{told}");
         }
@@ -452,6 +455,46 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             .join(" ");
         assert!(!same.contains("These folds belong"), "{same}");
     }
+}
+
+/// `random_state` of a full training replaces the seed of the first run: here, of its folds.
+#[test]
+fn a_training_again_takes_another_seed() {
+    let data = data();
+    let split = json!({"split": "kfold", "n_splits": 3, "shuffle": true});
+    let seeded = |seed: Option<u64>| {
+        let record = json!({"dataset": data, "random_state": seed,
+            "pipeline": [split, {"model": ridge()}]});
+        run_pipeline(&record, "", &library(), "archive-seed").unwrap()
+    };
+    let (first, other) = (seeded(None), seeded(Some(3)));
+    let scores = |run: &Value| run["training_outcome"]["score_set"]["reports"].clone();
+    assert_ne!(scores(&first), scores(&other));
+    let seed = json!(3);
+    let again = |seed| {
+        let made = retrain_pipeline(&first, &data, None, seed, &library(), "seed-again");
+        scores(&made.unwrap())
+    };
+    assert_eq!(again(None), scores(&first));
+    assert_eq!(again(Some(&seed)), scores(&other));
+
+    let archive = sealed(&first);
+    let bytes = serde_json::to_vec(&data).unwrap();
+    let trained = |archive: &OwnedN4a, mode| {
+        let source = ModelSource::Archive(archive);
+        let made = retrain_model(source, &bytes, mode, Some(3), &library(), "run:seed");
+        made.map_err(|error| error.to_string())
+    };
+    let made = trained(&archive, RetrainMode::Full).unwrap();
+    let outcome = serde_json::to_value(made.outcome.unwrap()).unwrap();
+    assert_eq!(outcome["score_set"]["reports"], scores(&other));
+    assert_eq!(
+        scores(&recipe_record(&made.container).unwrap()),
+        scores(&other)
+    );
+    let transfer = RetrainMode::Transfer { new_model: None };
+    let refused = trained(&archive, transfer).err().unwrap();
+    assert!(refused.contains("the seed of a full training"), "{refused}");
 }
 
 /// A fold lists numbers of rows, so it counts for the same samples only, in the run and in its file.
@@ -477,7 +520,7 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
     let steps = json!([{"split": split}, SCALE, {"model": ridge()}]);
     let told = |first: &Value, second: &Value| {
         let run = run(steps.clone(), first).unwrap();
-        let made = retrain_pipeline(&run, second, None, &library(), "folds-again").unwrap();
+        let made = retrain_pipeline(&run, second, None, None, &library(), "folds-again").unwrap();
         let file = again(&sealed(&run), second, RetrainMode::Full)
             .unwrap()
             .warnings
@@ -498,6 +541,17 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
         row => format!("lot {row}"),
     });
     assert!(told(&named, &swapped).contains("in another order"));
+    // The group of a place says nothing about a sample that is known by its own name.
+    let zoned = |rows: &Value| {
+        let mut rows = rows.clone();
+        let zone = |row| if row < last { row / 2 } else { count };
+        let zones = Vec::from_iter((0..count).map(|row| format!("zone {}", zone(row))));
+        rows["fold_ids"] = json!(vec![Value::Null; count]);
+        rows["dataset"]["groups"] = json!({"dtype": "<U7", "shape": [count], "values": zones});
+        rows
+    };
+    assert!(!told(&zoned(&named), &zoned(&named)).contains("These folds belong"));
+    assert!(told(&zoned(&named), &zoned(&swapped)).contains("in another order"));
     let one = called(&old, &|row| {
         if row == 0 {
             "new".into()
@@ -528,7 +582,7 @@ fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
     let transfer = |source: ModelSource<'_>, new_model: Option<Value>| {
         let mode = RetrainMode::Transfer { new_model };
         with_toys(&[&host], || {
-            retrain_model(source, &bytes, mode, &library(), "run:transfer")
+            retrain_model(source, &bytes, mode, None, &library(), "run:transfer")
         })
         .unwrap_or_else(|error| panic!("{error}"))
         .container
@@ -762,7 +816,12 @@ fn a_saved_run_predicts_from_the_workspace() {
     let error = call(ask.clone()).unwrap_err();
     assert!(error.contains("needs a `toy` host"), "{error}");
     let host = toy("toy");
-    let answer = with_toys(&[&host], || call(ask)).unwrap();
+    let answer = with_toys(&[&host], || call(ask.clone())).unwrap();
+    let mut without_names = ask;
+    without_names["sample_ids"].take();
+    let unnamed = with_toys(&[&host], || call(without_names)).unwrap();
+    assert_eq!(unnamed["y_pred"], answer["y_pred"]);
+    assert_eq!(unnamed["sample_ids"][1], "predict:2");
     let expected = in_the_run(&record);
     for (id, row) in answer["sample_ids"]
         .as_array()

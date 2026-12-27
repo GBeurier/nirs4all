@@ -2,7 +2,8 @@
 //! final fit.
 use dag_ml_core::runtime::{FitObservation, LineageRecord};
 use dag_ml_core::{
-    DslChartPlace, DslChartStep, FoldSet, NodeId, NodeKind, Phase, TrainingOutcome, VariantId,
+    step_text, DslChartPlace, DslChartStep, FoldSet, NodeId, NodeKind, NodeSpec, Phase,
+    TrainingOutcome, VariantId,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,6 +12,7 @@ use super::data::{Block, Change, Table};
 use super::*;
 use crate::methods::{ShownSteps, StepRows};
 use crate::pipeline_workflow::dsl_rows::EXCLUDED_ROWS;
+use crate::run_result::described;
 
 /// What a run reads: the dataset as the user gave it, the one after its repetitions are joined,
 /// and the training rows that an `exclude` step on the metadata removed before the folds.
@@ -121,9 +123,14 @@ impl StepCharts<'_> {
         let excluded = excluded.filter(|(own, _)| steps.contains(own));
         let excluded = excluded.flat_map(|(_, ids)| ids).cloned();
         let excluded = excluded.collect::<BTreeSet<String>>();
-        let result = json!({"training_outcome": {"effective_plan": {
-            "fold_set": self.outcome.effective_plan.fold_set,
-        }}});
+        // Before the splitter of the recipe there is no fold yet.
+        let splits = |steps: &[Value]| steps.iter().any(|step| step.get("split").is_some());
+        let result = match splits(self.steps) && !splits(steps) {
+            true => Value::Null,
+            false => json!({"training_outcome": {"effective_plan": {
+                "fold_set": self.outcome.effective_plan.fold_set,
+            }}}),
+        };
         let mut chart = if matches!(step.chart, "folds" | "targets") {
             let own = self.outcome.lineage.iter().filter(|record| {
                 place.before.contains(&record.node_id)
@@ -139,7 +146,7 @@ impl StepCharts<'_> {
                 .or_default()
                 .removed
                 .extend(excluded);
-            if step.include_excluded {
+            if step.include_excluded && !step.highlight_excluded {
                 changes
                     .values_mut()
                     .for_each(|change| change.removed.clear());
@@ -157,7 +164,7 @@ impl StepCharts<'_> {
             }
             match step.chart {
                 "folds" => data::folds(table.samples, &result),
-                _ => data::targets(table.samples, &result),
+                _ => data::targets(table.samples, &result, step.highlight_excluded),
             }
         } else {
             let marks = step.include_excluded || step.chart == "exclusion_chart";
@@ -224,8 +231,16 @@ impl StepCharts<'_> {
                 }
             })?;
             let mut made = table_of(table, &rows, &copies);
+            let own = graph.nodes.iter().find(|own| own.id == *node);
+            if let Some(own) = own {
+                let name =
+                    |node: &NodeSpec| Some(described(node, &json!(0))?["name"].as_str()?.into());
+                let before = step_text(graph, own, &BTreeSet::new(), &name);
+                let steps = [Some(before), name(own)].into_iter().flatten();
+                let steps = steps.filter(|step: &String| !step.is_empty());
+                made.steps = Vec::from_iter(steps).join(">");
+            }
             if place.shown.len() > 1 {
-                let own = graph.nodes.iter().find(|own| own.id == *node);
                 let name = own.and_then(|own| dag_ml_core::branch_name(&own.metadata));
                 let name = name.map(str::to_owned);
                 made.branch = Some(name.unwrap_or_else(|| format!("branch {}", tables.len() + 1)));
@@ -301,6 +316,7 @@ fn table_of(
     }
     Table {
         branch: None,
+        steps: String::new(),
         samples,
         blocks,
     }

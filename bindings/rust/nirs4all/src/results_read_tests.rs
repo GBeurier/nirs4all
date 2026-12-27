@@ -28,6 +28,7 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
     };
     let best = top(json!({})).unwrap();
     assert_eq!(best.len(), 2);
+    assert!(best[0]["refit_context"].is_null());
     assert_eq!(&best[0]["variant_id"], selected);
     assert!(best[0]["rank_score"].as_f64() < best[1]["rank_score"].as_f64());
     assert!(best
@@ -48,6 +49,19 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
         folds.collect::<BTreeSet<_>>(),
         BTreeSet::from(["f0", "f1", "f2"])
     );
+    // The rows of a partition are those that give its scores.
+    for scope in ["cv", "folds"] {
+        for partition in ["train", "test"] {
+            let request = json!({"scope": scope, "partition": partition, "arrays": true});
+            let rows = top(request).unwrap();
+            assert_eq!(rows.len(), if scope == "cv" { 2 } else { 6 });
+            for row in rows {
+                assert_eq!(row["partition"], partition);
+                let score = row["rank_score"].as_f64().unwrap();
+                assert!((score - rmse(&row)).abs() < 1e-12, "{score}");
+            }
+        }
+    }
     let refit = top(json!({"scope": "refit", "partition": "test"})).unwrap();
     assert_eq!((refit.len(), &refit[0]["partition"]), (1, &json!("test")));
     assert_eq!(refit[0]["rank_score"], refit[0]["test_score"]);
@@ -112,7 +126,7 @@ fn average_row(model: &str, score: Option<f64>) -> Value {
 }
 
 #[test]
-fn a_model_without_a_score_comes_last_and_equal_scores_keep_their_order() {
+fn a_model_without_a_score_has_no_rank_and_equal_scores_keep_their_order() {
     let models = [
         ("a", None),
         ("b", Some(0.5)),
@@ -125,7 +139,7 @@ fn a_model_without_a_score_comes_last_and_equal_scores_keep_their_order() {
     });
     let best = ask(&results, json!({"name": "top"})).unwrap();
     let order = best.iter().map(|row| row["model_name"].as_str().unwrap());
-    assert_eq!(order.collect::<Vec<_>>(), ["c", "b", "d", "a"]);
+    assert_eq!(order.collect::<Vec<_>>(), ["c", "b", "d"]);
     let rows = ask(
         &results,
         json!({"name": "query", "filters": {"model_name": "b"}}),
@@ -362,6 +376,28 @@ fn a_ranking_over_several_datasets_says_that_their_errors_differ() {
     for rows in [inside, ask(&two, one).unwrap()] {
         assert!(rows.iter().all(|row| row.get("rank_notice").is_none()));
     }
+}
+
+/// Two runs on datasets that share the name "corn", with the sample names of their rows.
+#[test]
+fn a_ranking_of_two_datasets_with_one_name_says_so() {
+    let run = |recipe, first: f64| {
+        let mut run = run_with_errors(recipe, 0, &[0.1, 0.2]);
+        run["predictions"][0]["y_true"] = json!([first, 0.0]);
+        results_view(&run).unwrap()
+    };
+    let ranking = serde_json::from_value::<Ranking>(json!({})).unwrap();
+    let notice = |second: f64| {
+        let ranked = top(&[run("a", 0.0), run("b", second)], &ranking).unwrap();
+        assert_eq!(ranked.len(), 2);
+        ranked[1].get("rank_notice").map(Value::to_string)
+    };
+    assert_eq!(notice(0.0), None);
+    let notice = notice(40.0).unwrap();
+    assert!(
+        notice.contains("give each dataset its own name"),
+        "{notice}"
+    );
 }
 
 /// An error on two declared rows and one on the folds of all rows are not one measure.
@@ -630,6 +666,9 @@ fn a_classifier_shows_its_classes_and_probabilities() {
         ),
     ] {
         let results = stored(&run(model.clone(), &classes(labels))["results"]);
+        let count = |task: &str| rows(&results, json!({"task_type": task})).len();
+        assert_eq!(count("multiclass"), rows(&results, json!({})).len());
+        assert_eq!(count("binary"), 0);
         for row in rows(&results, json!({})) {
             let partition = row["partition"].as_str().unwrap();
             let (truth, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
@@ -652,6 +691,32 @@ fn a_classifier_shows_its_classes_and_probabilities() {
 }
 
 #[test]
+fn a_filter_by_task_reads_the_number_of_classes() {
+    let results = |task: &str, names: Value| {
+        let mut row = average_row("a", Some(0.5));
+        row["task_type"] = json!(task);
+        json!({"manifest": {"run": {"metric": "rmse", "target_class_names": names}},
+            "score_set": {}, "predictions": [row]})
+    };
+    let two = results("classification", json!([["a", "b"], ["c", "d"]]));
+    let three = results("classification", json!([["a", "b"], ["c", "d", "e"]]));
+    let numbers = results("regression", Value::Null);
+    for (wanted, expected) in [
+        ("reg", [false, false, true]),
+        ("Regression", [false, false, true]),
+        ("clf", [true, true, false]),
+        ("CLASSIFICATION", [true, true, false]),
+        ("binary", [true, false, false]),
+        ("multiclass_classification", [false, true, false]),
+        ("clustering", [false; 3]),
+    ] {
+        let found = [&two, &three, &numbers]
+            .map(|results| !rows(results, json!({"task_type": wanted})).is_empty());
+        assert_eq!(found, expected, "{wanted}");
+    }
+}
+
+#[test]
 fn the_report_names_its_scores_for_two_audiences() {
     let title = |naming, metric, field: &str| names(naming, metric)[field].clone();
     for (naming, metric, cv, test) in [
@@ -670,6 +735,96 @@ fn the_report_names_its_scores_for_two_audiences() {
         assert_eq!(title(naming, metric, "cv_score"), cv);
         assert_eq!(title(naming, metric, "test_score"), test);
     }
+    for (naming, mean, average, weighted) in [
+        (Naming::Nirs, "MF_Val", "Ens_Test", "W_Ens_Test"),
+        (Naming::Ml, "MF_CV", "Ens_Test_Score", "W_Ens_Test_Score"),
+    ] {
+        assert_eq!(title(naming, "rmse", "cv_fold_mean"), mean);
+        assert_eq!(title(naming, "rmse", "test_average"), average);
+        assert_eq!(title(naming, "rmse", "test_weighted_average"), weighted);
+    }
+}
+
+/// A scored row of one output of the model `variant`, with one line of `errors` for each sample.
+fn output_row(variant: &str, port: &str, fold: &str, score: f64, errors: &[[f64; 2]]) -> Value {
+    let mut row = average_row(variant, None);
+    let (role, partition) = match errors {
+        [] => ("test", "test"),
+        _ => ("val", "validation"),
+    };
+    (row["partition"], row["fold_id"]) = (json!(role), json!(fold));
+    row["score_links"] = json!({role: {"purpose": "measurement", "report": {
+        "producer_node": "model", "producer_port": port, "partition": partition,
+        "fold_id": fold, "variant_id": variant, "level": "sample",
+    }}});
+    row[format!("{role}_score")] = json!(score);
+    row["scores"] = json!({role: {"rmse": score}});
+    row["sample_ids"] = (0..errors.len()).map(|at| format!("s{at}")).collect();
+    row["sample_indices"] = (0..errors.len()).collect();
+    row["y_true"] = json!(vec![0.0; 2 * errors.len()]);
+    row["y_pred"] = json!(errors.concat());
+    row["y_true_shape"] = json!([errors.len(), 2]);
+    row["y_pred_shape"] = json!([errors.len(), 2]);
+    (row["target_width"], row["target_names"]) = (json!(2), json!(["fat", "dry"]));
+    row
+}
+
+fn report_of(rows: impl Iterator<Item = Value>) -> Vec<Value> {
+    let results = json!({
+        "manifest": {"score_links": "dag-ml.native-score-links.v1", "run": {"metric": "rmse"}},
+        "score_set": {}, "predictions": rows.collect::<Vec<_>>(),
+    });
+    ask(&results, json!({"name": "report"})).unwrap()
+}
+
+/// `a` has the errors 1 and 5 on its two targets, and `b` has 3.2 on both.
+#[test]
+fn the_rmsecv_of_several_targets_counts_all_their_values_and_does_not_rank() {
+    let rows = [
+        output_row("b", "oof", "avg", 3.2, &[[3.2, 3.2], [3.2, 3.2]]),
+        output_row("a", "oof", "avg", 3.0, &[[1.0, 5.0], [1.0, 5.0]]),
+    ];
+    let forward = report_of(rows.iter().cloned());
+    assert_eq!(forward, report_of(rows.iter().rev().cloned()));
+    // The mean of the errors of the targets ranks, as in `top`.
+    let scores = forward
+        .iter()
+        .map(|row| (&row["variant_id"], row["cv_score"].as_f64().unwrap()));
+    let [(first, rmsecv), (_, other)] = scores.collect::<Vec<_>>()[..] else {
+        panic!("one line for each model")
+    };
+    assert_eq!(first, "a");
+    assert!((rmsecv - 13.0_f64.sqrt()).abs() < 1e-12, "{rmsecv}");
+    assert!((other - 3.2).abs() < 1e-12, "{other}");
+}
+
+#[test]
+fn each_output_of_a_model_keeps_its_scores_in_any_order_of_the_rows() {
+    let output = |port, cv, test| {
+        let averages = [("avg", test), ("w_avg", test + 0.25)];
+        let tests = averages.map(|(fold, score)| output_row("v", port, fold, score, &[]));
+        let errors = [[cv, cv]];
+        [
+            vec![output_row("v", port, "avg", cv, &errors)],
+            tests.into(),
+        ]
+        .concat()
+    };
+    let mut rows = [output("oof", 0.5, 1.0), output("second", 0.75, 2.0)].concat();
+    // Another score for the same average of the second output.
+    rows.push(output_row("v", "second", "w_avg", 9.0, &[]));
+    let forward = report_of(rows.iter().cloned());
+    assert_eq!(forward, report_of(rows.iter().rev().cloned()));
+    let scores = forward.iter().map(|row| {
+        ["cv_score", "test_average", "test_weighted_average"].map(|name| row[name].as_f64())
+    });
+    assert_eq!(
+        scores.collect::<Vec<_>>(),
+        [
+            [Some(0.5), Some(1.0), Some(1.25)],
+            [Some(0.75), Some(2.0), None]
+        ]
+    );
 }
 
 #[test]
@@ -812,4 +967,90 @@ fn a_saved_run_is_listed_queried_and_removed() {
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+/// The sums of the squares and the means of the folds choose two models here. The expected
+/// numbers are those of `Ridge` and `KFold(3)` of scikit-learn on the same rows.
+#[test]
+fn the_folds_of_two_runs_are_summed_up_apart_and_do_not_choose_the_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let targets = [
+        6.5, -11.5, -13.5, -3.5, -10.5, -5.5, 3.5, 10.5, 2.5, 3.5, 11.5, 7.5,
+    ];
+    let experiment = |first: f64, run_id: &str| {
+        let mut data = crate::test_fixture::dense_training_record();
+        let x = (0..12)
+            .map(|row| [f64::from(row) - 6.0])
+            .collect::<Vec<_>>();
+        data["dataset"]["sources"][0]["array"] =
+            json!({"dtype": "float64", "shape": [12, 1], "values": x});
+        let mut y = targets;
+        y[0] = first;
+        data["dataset"]["y"]["values"] = json!(y);
+        // `KFold(3)`: each third of the rows is held out once.
+        let held = |fold: usize| move |row: &usize| row / 4 == fold;
+        let rows = |fold, own: bool| {
+            (0..12)
+                .filter(move |row| held(fold)(row) == own)
+                .collect::<Vec<_>>()
+        };
+        let folds =
+            [0, 1, 2].map(|fold| json!({"train": rows(fold, false), "val": rows(fold, true)}));
+        let model = |alpha: f64| json!([{"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": alpha, "scale_x": false}}}]);
+        let steps = json!([{"split": {"folds": folds}}, {"branch": {"light": model(0.2), "strong": model(45.0)}}]);
+        let record = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        crate::pipeline_workflow::run_pipeline(&record, "spectra", library.as_ref(), run_id)
+            .unwrap()["results"]
+            .take()
+    };
+    let named = |rows: &[Value], field: &str| -> Vec<String> {
+        rows.iter()
+            .map(|row| row[field].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let close =
+        |found: f64, expected: f64| assert!((found - expected).abs() < 1e-9, "{found} {expected}");
+    let results = stored(&experiment(6.5, "run:first"));
+    let pooled = ask(&results, json!({"name": "top"})).unwrap();
+    assert_eq!(named(&pooled, "branch_name"), ["strong", "light"]);
+    for (row, expected) in pooled.iter().zip([7.299506695997571, 7.687155396793591]) {
+        close(row["rank_score"].as_f64().unwrap(), expected);
+    }
+    let folds = ask(&results, json!({"name": "summary"})).unwrap();
+    assert_eq!(named(&folds, "branch_name"), ["light", "strong"]);
+    for (row, expected) in folds.iter().zip([6.870668263731427, 7.214545991818306]) {
+        close(row["scores"]["rmse"]["mean"].as_f64().unwrap(), expected);
+    }
+    // The second run has the same names, and another target in its first row.
+    let both = json!([results, stored(&experiment(11.5, "run:second"))]);
+    let folds = ask(
+        &both,
+        json!({"name": "summary", "by": ["run_id", "branch_name"]}),
+    )
+    .unwrap();
+    let expected = [
+        ("run:first", "light", 6.870668263731427),
+        ("run:first", "strong", 7.214545991818306),
+        ("run:second", "strong", 8.138903375437696),
+        ("run:second", "light", 8.15840185018352),
+    ];
+    assert_eq!(folds.len(), 4);
+    for (row, (run, branch, mean)) in folds.iter().zip(expected) {
+        assert_eq!(
+            (&row["run_id"], &row["branch_name"], &row["count"]),
+            (&json!(run), &json!(branch), &json!(3))
+        );
+        close(row["scores"]["rmse"]["mean"].as_f64().unwrap(), mean);
+    }
+}
+
+#[test]
+fn no_results_have_no_best_rows() {
+    assert_eq!(
+        ask(&json!([]), json!({"name": "top", "n": 5})).unwrap(),
+        Vec::<Value>::new()
+    );
 }

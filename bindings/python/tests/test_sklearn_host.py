@@ -4,6 +4,7 @@
 import copy
 import json
 import os
+import re
 from enum import IntEnum
 from pathlib import Path
 
@@ -12,14 +13,16 @@ import pytest
 
 pytest.importorskip("sklearn")
 roles = pytest.importorskip("n4m.roles")
-from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, dataset, open_workspace, run_pipeline, write_recipe
+from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, dataset, open_workspace, run_pipeline, run_pipelines, write_recipe
 from scipy.sparse import csr_matrix
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, StackingClassifier, StackingRegressor
 from sklearn.feature_selection import RFE, SelectFromModel, SelectKBest, f_regression
 from sklearn.linear_model import LogisticRegression, RANSACRegressor, Ridge
+from sklearn.manifold import MDS
 from sklearn.model_selection import (
     GridSearchCV,
     GroupKFold,
@@ -33,7 +36,7 @@ from sklearn.model_selection import (
 )
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import FeatureUnion, make_pipeline
-from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler, TargetEncoder
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, Normalizer, StandardScaler, TargetEncoder
 from sklearn.tree import DecisionTreeRegressor
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
@@ -316,6 +319,47 @@ def test_a_class_of_n4m_is_written_by_its_name():
         write_recipe([type("Local", (), {"__module__": "n4m.somewhere"})], refuse)
 
 
+SHORT_NAMES = {
+    "SNV": "preprocessing.scatter.snv", "SavitzkyGolay": "preprocessing.derivatives.savitzky_golay", "PLS": "models.pls.pls_regression",
+    "PLSRegression": "models.pls.pls_regression", "SimplePLS": "models.pls.pls_fit_simple", "LSNV": "preprocessing.scatter.local_snv",
+    "CorrelationWeightedSNV": "preprocessing.scatter.correlation_weighted_snv", "RNV": "preprocessing.scatter.robust_snv",
+    "AreaNormalization": "preprocessing.scatter.area_normalization", "Detrend": "preprocessing.baselines.detrend", "MSC": "preprocessing.scatter.msc",
+    "EMSC": "preprocessing.scatter.emsc", "SPA": "selection.spa", "RidgePLS": "models.regularized.ridge_pls", "RobustPLS": "models.regularized.robust_pls",
+    "CPPLS": "models.pls.cppls", "SparseSIMPLS": "models.sparse.sparse_simpls", "ECR": "models.specialized.ecr",
+    "ContinuumRegression": "models.regularized.continuum_regression", "MIRPLS": "models.multiblock.mir_pls",
+    "FusedSparsePLS": "models.sparse.fused_sparse_pls", "BaggingPLS": "models.ensembles.bagging_pls", "BoostingPLS": "models.ensembles.boosting_pls",
+    "RandomSubspacePLS": "models.ensembles.random_subspace_pls", "NPLS": "models.specialized.tensor_pls", "MBPLS": "models.multiblock.mb_pls",
+    "KennardStone": "splitters.kennard_stone", "SPXY": "splitters.spxy", "SparsePLSDA": "models.sparse.sparse_pls_da",
+    "AomChainScores": "aom_pop.aom_chain_scores", "LinearRidgeGrid": "aom_pop.linear_ridge_grid",
+    "ComponentwiseBoosting": "models.ensembles.componentwise_boosting", "MBPLSStandardizedSIMPLS": "models.multiblock.mb_pls_standardized_simpls",
+    "KernelRosipalTrejo": "models.pls.kernel_rosipal_trejo", "AxisUnitConversion": "preprocessing.resampling.axis_unit_conversion",
+    "FromKubelkaMunk": "preprocessing.signal_conversion.from_kubelka_munk", "EnplsFs": "selection.enpls_fs",
+    "ReflectanceFromReferences": "preprocessing.signal_conversion.reflectance_from_references", "IntervalSelect": "selection.interval_select",
+    "SpliceCorrection": "preprocessing.signal_conversion.splice_correction", "SwpaPLS": "selection.swpa_pls",
+}
+
+
+@pytest.mark.parametrize("name", SHORT_NAMES)
+def test_a_short_name_of_n4m_stands_for_its_method(name):
+    def outcome(operator):
+        model = SHORT_NAMES[name].startswith("models.") or name == "LinearRidgeGrid"
+        recipe = [{"model": operator}] if model else [operator, {"model": Ridge()}]
+        try:
+            result = run_pipeline(RECORD, recipe if name in ("KennardStone", "SPXY") else [{"split": KFold(3)}, *recipe], host=SklearnHost())
+            return result.outcome["oof_averages"]
+        except (RuntimeError, ValueError) as error:  # Some need another input, such as the reference spectra.
+            return str(error)
+
+    assert outcome(f"n4m.{name}") == outcome(f"n4m:{SHORT_NAMES[name]}")
+
+
+def test_the_groups_of_bands_are_a_parameter_of_the_short_name():
+    model = {"class": "n4m.GroupSparsePLS", "params": {"n_components": 1, "group_assignment": [0, 0, 1]}}
+    written = {"model": {"class": "n4m:models.sparse.group_sparse_pls", "params": {"n_components": 1}}, "fit_inputs": {"feature_groups": [0, 0, 1]}}
+    short, full = (run_pipeline(RECORD, [KFold(3), step], host=SklearnHost()) for step in ({"model": model}, written))
+    np.testing.assert_array_equal(held_out(short), held_out(full))
+
+
 def test_a_tuple_of_two_numbers_is_a_range_and_the_choices_of_a_search_are_values():
     def written(values):
         recipe = [{"model": "n4m:models.pls", "finetune_params": {"model_params": {"choices": values, "inner": {"k": values}}}}]
@@ -332,6 +376,13 @@ def test_a_tuple_of_two_numbers_is_a_range_and_the_choices_of_a_search_are_value
     assert written({"type": "categorical", "choices": (1, 6)}) == {"type": "categorical", "choices": [1, 6]}
     tuples = {"type": "sorted_tuple", "low": 0.0, "high": 1.0}
     assert written({**tuples, "length": (2, 4)}) == {**tuples, "length": {"type": "int", "low": 2, "high": 4}}
+
+
+def test_a_tuple_inside_a_training_setting_is_a_value_beside_a_searched_one():
+    recipe = [{"model": "n4m:models.pls", "finetune_params": {
+        "model_params": {"n_components": [1, 2]}, "train_params": {"optimizer": {"betas": (0.9, 0.999)}, "rate": (0.1, 1.0)}}}]
+    params = write_recipe(recipe, None)[0]["finetune_params"]["train_params"]
+    assert params == {"optimizer": {"betas": {"tuple": [0.9, 0.999]}}, "rate": {"type": "float", "low": 0.1, "high": 1.0}}
 
 
 def test_a_classifier_gives_its_probabilities():
@@ -473,12 +524,66 @@ def test_an_error_of_the_library_keeps_its_text():
     assert any("upper bound" in warning for warning in result.outcome["warnings"])
 
 
-def test_the_refusals_name_the_operator():
+class FailsAtTheSecondFit(Ridge):
+    """Keeps count in a list that its copies share."""
+
+    fits: list = []
+    error: Exception = RuntimeError()
+
+    def fit(self, X, y, sample_weight=None):
+        self.fits.append(len(X))
+        if len(self.fits) == 2:
+            raise self.error
+        return super().fit(X, y, sample_weight=sample_weight)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("the input tensor has the wrong shape"), ValueError("too few rows")])
+def test_the_models_that_ended_stay_when_another_one_fails(error, tmp_path, monkeypatch):
+    monkeypatch.setattr(FailsAtTheSecondFit, "fits", [])
+    monkeypatch.setattr(FailsAtTheSecondFit, "error", error)
+    (run,) = run_pipelines([{"dataset": RECORD}], [[Ridge(), FailsAtTheSecondFit()]], host=SklearnHost(), workspace=tmp_path / "workspace")
+    assert any(str(error) in warning for warning in run.outcome["warnings"])
+    expected = Ridge().fit(X, Y).predict(X)
+    np.testing.assert_allclose(predicted(run, X), expected, rtol=1e-9)
+    with open_workspace(tmp_path / "workspace") as workspace:
+        (row,) = workspace.predictions().filter_predictions(partition="val", fold_id="avg")
+        assert row["model_name"] == "Ridge"
+        path = workspace.export_model(row["run_id"], tmp_path / "model.n4a")
+    np.testing.assert_allclose(predicted(NativePipeline.load(path, host=SklearnHost()), X), expected, rtol=1e-9)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("CUDA out of memory"), KeyError("no such column"), RecursionError("too deep")])
+def test_an_error_that_is_not_about_the_rows_stops_the_run(error, monkeypatch):
+    monkeypatch.setattr(FailsAtTheSecondFit, "fits", [])
+    monkeypatch.setattr(FailsAtTheSecondFit, "error", error)
+    with pytest.raises(ValueError, match=str(error.args[0])):
+        run_pipelines([{"dataset": RECORD}], [[Ridge(), FailsAtTheSecondFit()]], host=SklearnHost())
+
+
+@pytest.mark.parametrize(("steps", "message"), [
+    ([MDS(n_components=2), Ridge()], "sklearn.manifold.*MDS"),
+    ([{"y_processing": Normalizer()}, Ridge()], "Normalizer.*it has no inverse"),
+])
+def test_a_step_that_cannot_answer_for_new_rows_is_refused_before_any_fit(steps, message, monkeypatch):
+    for operator, method in ((MDS, "fit_transform"), (MDS, "fit"), (Normalizer, "fit"), (Ridge, "fit")):
+        monkeypatch.setattr(operator, method, lambda *args, **options: pytest.fail("nothing must fit"))
+    with pytest.raises(ValueError, match=message):
+        run_pipeline(RECORD, steps, host=SklearnHost())
+
+
+def test_the_refusals_name_the_operator(tmp_path, monkeypatch):
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": ["sklearn.linear_model.Ridge"]}
     with pytest.raises((RuntimeError, ValueError), match="sklearn.linear_model.Ridge.* has no host for the operators of another library"):
         run_pipeline(RECORD, recipe)
     with pytest.raises(ValueError, match="the `python` host does not have it"):
         run_pipeline(RECORD, ["sklearn.linear_model.NoSuchModel"], host=SklearnHost())
+    with pytest.raises(ValueError, match="windw_length.* it has: window_length, polyorder"):
+        run_pipeline(RECORD, [{"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"windw_length": 5}}, Ridge()], host=SklearnHost())
+    # A module that needs an absent package names the package.
+    (tmp_path / "own_models.py").write_text("import nowhere_package\nclass Model: pass\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    with pytest.raises(ValueError, match="No module named 'nowhere_package'"):
+        run_pipeline(RECORD, ["own_models.Model"], host=SklearnHost())
 
 
 class Mapped(TransformerMixin, BaseEstimator):
@@ -670,6 +775,9 @@ def test_a_dictionary_keeps_the_type_of_its_keys():
     params = recipe[0]["model"]["params"]
     assert params == {"class_weight": {"dict": [[0, 1.0], [1, 40.0]]}}
     assert SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight == {0: 1.0, 1: 40.0}
+    # A recipe sorts the keys of an object. The written order can mean something, such as the place of a source.
+    params = json.loads(json.dumps(host.reference(LogisticRegression(class_weight={"wet": 2.0, "dry": 1.0}))["params"], sort_keys=True))
+    assert list(SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight) == ["wet", "dry"]
 
 
 def test_a_key_beside_the_class_of_an_object_is_refused():
@@ -739,6 +847,81 @@ def test_a_filter_written_in_python_removes_training_rows():
     several = run_pipeline(RECORD, [{"exclude": [Largest(), Largest(share=0.5)]}, Ridge()], host=SklearnHost())
     folds = [([row for row in train if Y[row] <= 0.5 * Y[train].max()], held) for train, held in FOLDS]
     np.testing.assert_allclose(held_out(several), by_hand(Ridge, folds), rtol=0, atol=1e-9)
+
+
+class SeesTargets(BaseEstimator):
+    """Keeps the shape of the targets of each fit, or fails."""
+
+    shapes: list[tuple[int, ...]] = []
+
+    def __init__(self, fails=False):
+        self.fails = fails
+
+    def fit(self, X, y=None):
+        if self.fails:
+            raise ValueError("insufficient data")
+        self.shapes.append(np.shape(y))
+        return self
+
+    def get_mask(self, X, y=None):
+        return np.ones(len(X), dtype=bool)
+
+
+@pytest.mark.parametrize("keyword", ["exclude", "tag"])
+def test_a_filter_reads_two_targets_as_a_matrix_and_its_error_names_it(keyword):
+    record = copy.deepcopy(RECORD)
+    values = np.column_stack([np.ravel(record["dataset"]["y"]["values"]), np.arange(14.0)])
+    record["dataset"]["y"] |= {"values": values.tolist(), "shape": [14, 2]}
+    record["dataset"]["target_names"] = ["a", "b"]
+    SeesTargets.shapes.clear()
+    run_pipeline(record, [{keyword: SeesTargets()}, Ridge()], host=SklearnHost())
+    assert sorted(SeesTargets.shapes) == [(8, 2)] * 3 + [(12, 2)]
+    with pytest.raises(ValueError, match="SeesTargets.*insufficient data"):
+        run_pipeline(record, [{keyword: SeesTargets(fails=True)}, Ridge()], host=SklearnHost())
+
+
+class Marked(BaseEstimator):
+    """Leaves out the rows with these values of the first column."""
+
+    def __init__(self, values=()):
+        self.values = values
+
+    def fit(self, X, y=None):
+        return self
+
+    def get_mask(self, X, y=None):
+        return ~np.isin(X[:, 0], self.values)
+
+
+@pytest.mark.parametrize("splitter", [KFold(2), GroupKFold(2)], ids=lambda splitter: type(splitter).__name__)
+def test_the_scans_of_a_specimen_stay_together_when_a_filter_leaves_some_out(splitter):
+    specimen = np.array([0, 1, 0, 2, 1, 3, 2, 0, 3, 1, 4, 4])
+    record = without_folds()
+    record["origin_ids"] = [f"leaf{number}" for number in [*specimen, 5, 6]]
+    recipe = [
+        {"exclude": Marked(X[[1, 3], 0].tolist())},
+        {"sample_augmentation": {"transformers": [FunctionTransformer(np.copy)], "count": 1}},
+        splitter, Ridge(),
+    ]
+    result = run_pipeline(record, recipe, host=SklearnHost())
+    folds = [(np.array(train), np.array(held)) for train, held in folds_of(result)]
+    assert sorted(np.concatenate([held for _, held in folds])) == list(range(12))
+    expected = np.empty(12)
+    left_out = np.isin(X[:, 0], X[[1, 3], 0])
+    assert 2 <= left_out.sum() < 6
+    for train, held in folds:
+        assert not set(specimen[train]) & set(specimen[held])
+        kept = train[~left_out[train]]
+        expected[held] = np.ravel(Ridge(0.5).fit(X[kept], Y[kept]).predict(X[held]))  # Two equal rows weigh as one with half of the penalty.
+    np.testing.assert_allclose(held_out(result), expected, rtol=0, atol=1e-9)
+
+
+def test_the_folds_and_the_final_model_have_their_own_parameter_of_an_inner_model():
+    inner = lambda alpha: TransformedTargetRegressor(regressor=Ridge(alpha), transformer=StandardScaler())
+    step = {"model": inner(1.0), "train_params": {"regressor__alpha": 2.0}, "refit_params": {"regressor__alpha": 30.0}}
+    result = run_pipeline(RECORD, [step], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: inner(2.0)), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(predicted(result, X), np.ravel(inner(30.0).fit(X, Y).predict(X)), rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize("splitter", [
@@ -1076,10 +1259,11 @@ def test_a_bare_model_is_the_model_of_the_recipe(model):
 class Named(RegressorMixin, BaseEstimator):
     """A model whose methods name the identities of the rows."""
 
-    def fit(self, X, y, sample_ids=None, groups=None):
+    seen: list[list[object]] = []
+
+    def fit(self, X, y, sample_ids=None, groups=None, metadata=None):
         self.model_ = Ridge().fit(X, y)
-        self.seen_ = [list(map(str, sample_ids)), None if groups is None else list(map(str, groups))]
-        assert len(sample_ids) == len(X)
+        self.seen.append([list(sample_ids), None if groups is None else list(groups), metadata and {name: [row[name] for row in metadata] for name in metadata[0]}])
         return self
 
     def predict(self, X, sample_ids=None):
@@ -1087,9 +1271,110 @@ class Named(RegressorMixin, BaseEstimator):
         return self.model_.predict(X)
 
 
-def test_a_model_receives_the_names_and_the_groups_of_its_rows():
-    result = run_pipeline(RECORD, [Named()], host=SklearnHost())
+@pytest.mark.parametrize("folds", [True, False], ids=["folds", "alone"])
+def test_a_model_receives_the_names_the_groups_and_the_metadata_of_its_rows(folds):
+    record = copy.deepcopy(RECORD) if folds else without_folds()
+    sites, lots = [f"site {row % 6}" for row in range(14)], [f"L{row % 4}" for row in range(14)]
+    record["dataset"]["groups"] = {"dtype": "<U8", "shape": [14], "values": sites}
+    record["dataset"]["metadata"] = {"lot": lots}
+    if folds:
+        record["fold_ids"] = [f"fold{row % 6 % 3}" for row in range(12)] + [None, None]
+    Named.seen.clear()
+    result = run_pipeline(record, [Named()], host=SklearnHost())
+    fits = [[row for row in range(12) if row % 3 != fold] for fold in range(3)] if folds else []
+    assert all(columns.keys() <= {"lot", "sample_id"} for _, _, columns in Named.seen)  # Core keeps its own columns.
+    seen = [[names, groups, columns["lot"]] for names, groups, columns in Named.seen]
+    for rows in [*fits, list(range(12))]:
+        assert [[f"r{row}" for row in rows], [sites[row] for row in rows], [lots[row] for row in rows]] in seen
+    np.testing.assert_allclose(predicted(result, X), np.ravel(Ridge().fit(X, Y).predict(X)), rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("scans", [[1, 2, 3, 4, 2], [2] * 6], ids=["other numbers", "two each"])
+def test_every_step_of_a_pipeline_weighs_each_unit_once(scans):
+    """A unit of three scans counts as much in the mean of the scaler as a unit of one."""
+    units = np.repeat(np.arange(len(scans)), scans)
+    weights = 1 / np.asarray(scans)[units]
+    record = without_folds()
+    record["dataset"]["independent_unit_ids"] = [f"u{unit}" for unit in [*units, 8, 9]]
+    y = np.ravel(Y)[np.searchsorted(units, units)]  # One target for each unit.
+    record["dataset"]["y"]["values"] = [*y.tolist(), 1.0, 2.0]
+    record["dataset"]["repetition_ids"] = [f"scan{scan}" for scan in range(14)]
+    model = make_pipeline(make_pipeline(FunctionTransformer(np.tanh), StandardScaler()), Ridge(5.0))
+    expected = clone(model).fit(X, y, pipeline__standardscaler__sample_weight=weights, ridge__sample_weight=weights).predict(X)
+    result = run_pipeline(record, [model], host=SklearnHost())
+    np.testing.assert_allclose(predicted(result, X), np.ravel(expected), rtol=0, atol=1e-9)
+    without = make_pipeline(PCA(2), Ridge(5.0))
+    if len(set(scans)) > 1:
+        assert np.abs(np.ravel(expected) - np.ravel(clone(model).fit(X, y).predict(X))).max() > 1e-3
+        with pytest.raises(ValueError, match="the step `pca` of the pipeline takes no sample weights"):
+            run_pipeline(record, [without], host=SklearnHost())
+    else:  # The weights are all equal, so PCA needs none.
+        expected = clone(without).fit(X, y, ridge__sample_weight=weights).predict(X)
+        np.testing.assert_allclose(predicted(run_pipeline(record, [without], host=SklearnHost()), X), np.ravel(expected), rtol=0, atol=1e-9)
+
+
+class Settings:
+    """An object of the user, without `get_params`."""
+
+    def __init__(self):
+        self.alpha = 1.0
+
+
+class Configured(RegressorMixin, BaseEstimator):
+    def __init__(self, settings=None, limits=None):
+        self.settings, self.limits = settings, limits
+
+    def fit(self, X, y):
+        self.model_ = Ridge(self.settings.alpha if self.limits is None else self.limits["ridge"]["alpha"]).fit(X, y)
+        return self
+
+    def predict(self, X):
+        return self.model_.predict(X)
+
+
+def test_a_search_sets_an_attribute_of_an_object_and_a_whole_dictionary():
+    settings = Settings()
+    limits = [{"ridge": {"alpha": alpha}, "by class": {"a": 1}} for alpha in (0.5, 300.0)]
+    for model, params, expected in (
+        (Configured(settings=settings), {"settings__alpha": [300.0]}, 300.0),
+        (Configured(limits=limits[1]), {"limits": limits[:1]}, 0.5),
+    ):
+        result = run_pipeline(RECORD, [{"model": model, "finetune_params": {"model_params": params}}], host=SklearnHost())
+        np.testing.assert_allclose(predicted(result, X), np.ravel(Ridge(expected).fit(X, Y).predict(X)), rtol=0, atol=1e-9)
+    assert settings.alpha == 1.0  # The object of the user keeps its value.
+
+
+def test_a_parameter_that_is_not_a_number_is_written():
+    step = {"class": "sklearn.impute.SimpleImputer", "params": {"missing_values": float("nan")}}
+    (written,) = json.loads(json.dumps(write_recipe([step], SklearnHost().reference), allow_nan=False))
+    assert np.isnan(SklearnHost()._make(written["class"], written["params"]).missing_values)
+    result = run_pipeline(RECORD, [step, Ridge()], host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
+
+
+class Labelled(Named):
+    """A model that reads the groups and the metadata of the rows that it predicts."""
+
+    def predict(self, X, groups=None, metadata=None):
+        assert [{"lot": name.removeprefix("lot ")} for name in groups] == [{"lot": str(row["lot"])} for row in metadata]
+        assert not {"group_id", "origin_id"} & set(metadata[0])
+        return self.model_.predict(X)
+
+
+def test_a_prediction_receives_the_groups_and_the_metadata_of_its_rows():
+    record = json.loads(json.dumps(RECORD))
+    lots = [*(row % 3 for row in range(12)), 12, 13]
+    record["dataset"]["groups"] = {"dtype": "<U8", "shape": [14], "values": [f"lot {lot}" for lot in lots]}
+    record["dataset"]["metadata"] = {"lot": lots}
+    result = run_pipeline(record, [Labelled()], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
+    # New rows have their own names.
+    later = json.loads(re.sub(r'"r(\d+)"', r'"n\1"', json.dumps(record)))
+    lots = list(range(20, 34))
+    later["dataset"]["groups"]["values"] = [f"lot {lot}" for lot in lots]
+    later["dataset"]["metadata"] = {"lot": lots}
+    values = result.predict(dataset=later)["outputs"][0]["predictions"][0]["values"]
+    np.testing.assert_allclose(np.ravel(values)[:12], Ridge().fit(X, Y).predict(X).ravel(), rtol=0, atol=1e-9)
 
 
 def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():

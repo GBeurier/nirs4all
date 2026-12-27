@@ -27,7 +27,7 @@ fn misses_rows(view: &NativeResultsView) -> bool {
 /// together, because a model of one group predicts its group alone.
 fn predicted(view: &NativeResultsView, row: &NativePredictionRow) -> Result<Rows, String> {
     let aggregated = row.aggregation.is_some();
-    let rows = candidates(view, RankScope::Cv, aggregated).into_iter();
+    let rows = candidates(view, RankScope::Cv, "val", aggregated).into_iter();
     let rows = rows.filter(|one| one.variant_id == row.variant_id);
     let mut ids = BTreeSet::new();
     for row in rows {
@@ -43,7 +43,7 @@ type Rows = BTreeSet<String>;
 
 /// Whether a row of this recipe lacks the value of one of its targets.
 fn lacks_values(view: &NativeResultsView, row: &NativePredictionRow) -> bool {
-    let rows = candidates(view, RankScope::Cv, row.aggregation.is_some()).into_iter();
+    let rows = candidates(view, RankScope::Cv, "val", row.aggregation.is_some()).into_iter();
     let mut rows = rows.filter(|one| one.variant_id == row.variant_id && one.target_width > 1);
     rows.any(|row| (row.y_true_mask.iter()).any(|mask| mask.contains(&false)))
 }
@@ -131,7 +131,7 @@ impl Compared {
         let Some(common) = &self.common[place] else {
             return Ok(shown());
         };
-        let own = candidates(view, RankScope::Cv, row.aggregation.is_some()).into_iter();
+        let own = candidates(view, RankScope::Cv, "val", row.aggregation.is_some()).into_iter();
         let mut own = own.filter(|one| one.variant_id == row.variant_id && node(one) == node(row));
         let Some(own) = own.next() else {
             return Ok(shown());

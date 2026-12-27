@@ -57,6 +57,40 @@ def test_the_model_of_the_host_leaves_alone(tmp_path):
         RunResult(run([NATIVE])).export_model(tmp_path / "native.joblib")
 
 
+def test_a_base_model_of_a_stack_among_several_runs_is_exported_alone(tmp_path):
+    import joblib
+
+    stack = [
+        {"branch": {"high": [{"model": Ridge(alpha=100.0), "name": "high"}], "low": [{"model": Ridge(alpha=0.1), "name": "low"}]}},
+        {"merge": "predictions"}, {"model": Ridge(), "name": "meta"},
+    ]
+    result = RunResult(run([Ridge(alpha=5.0)], stack))
+    row = result.filter(model_name="high", fold_id="avg", partition="val")[0]
+    model = joblib.load(result.export_model(tmp_path / "high.joblib", source=row))
+    expected = Ridge(alpha=100.0).fit(X, Y).predict(X)
+    assert model.alpha == 100.0
+    np.testing.assert_allclose(np.ravel(model.predict(X)), expected, rtol=1e-9)
+    stored = load_model(result.export(tmp_path / "high.n4a", source=row), host=SklearnHost())
+    np.testing.assert_allclose(values(stored, X), expected, rtol=1e-9)
+
+
+def test_an_export_that_stops_in_the_middle_leaves_the_older_file(tmp_path):
+    resource = pytest.importorskip("resource")
+    path = tmp_path / "model.n4a"
+    older, newer = run([Ridge(alpha=0.5)], [Ridge(alpha=50.0)])
+    older.export(path)
+    before, limits = path.read_bytes(), resource.getrlimit(resource.RLIMIT_FSIZE)
+    try:  # A full disk: no file can have more than 1000 bytes.
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1000, limits[1]))
+        with pytest.raises(Exception, match="File too large"):
+            newer.export(path)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+    np.testing.assert_allclose(values(load_model(path, host=SklearnHost()), X), predicted(older, X))
+
+
 def test_the_result_lists_its_models_and_its_rows_hold_their_run(tmp_path):
     result = RunResult(run([Ridge(alpha=0.5)], [NATIVE], results_path=tmp_path / "out"))
     assert set(result.models) == {"Ridge", "ridge"}

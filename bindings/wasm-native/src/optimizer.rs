@@ -89,6 +89,7 @@ pub(crate) fn create_options(config: &HpoOptimizerConfig) -> Value {
 
 pub enum TrialStatus {
     Failed,
+    Pruned,
 }
 pub struct TrialError {
     pub code: String,
@@ -161,12 +162,15 @@ impl Optimizer {
         _: f64,
         error: Option<&TrialError>,
     ) -> Transport<()> {
-        let TrialStatus::Failed = status;
+        let status = match status {
+            TrialStatus::Failed => "failed",
+            TrialStatus::Pruned => "pruned",
+        };
         let error = error.map(|error| {
             let retryable = i32::from(error.retryable);
             format!("n4m.error.v1|{}|{retryable}|{}", error.code, error.message)
         });
-        self.end(trial, "failed", &[JsValue::UNDEFINED, error.into()])
+        self.end(trial, status, &[JsValue::UNDEFINED, error.into()])
     }
     fn end(&self, trial: i64, status: &str, told: &[JsValue]) -> Transport<()> {
         let trial = [self.0.clone(), trial.into(), status.into()];

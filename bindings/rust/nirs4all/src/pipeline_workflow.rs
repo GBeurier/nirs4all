@@ -730,11 +730,13 @@ pub(crate) fn run_pipeline_with_contract(
     serde_json::to_value(run).map_err(|e| e.to_string())
 }
 
-/// Fit the recipe of `model` again on `dataset`.
+/// Fit the recipe of `model` again on `dataset`, with the `operands` and the `random_state` of a
+/// run.
 pub(crate) fn retrain_pipeline(
     model: &Value,
     dataset: &Value,
     operands: Option<&Value>,
+    random_state: Option<&Value>,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
@@ -745,8 +747,10 @@ pub(crate) fn retrain_pipeline(
         None => "pipeline",
     };
     let mut retrain = serde_json::json!({"dataset": dataset, (key): config[key]});
-    if let Some(operands) = operands {
-        retrain["operands"] = operands.clone();
+    for (name, value) in [("operands", operands), ("random_state", random_state)] {
+        if let Some(value) = value {
+            retrain[name] = value.clone();
+        }
     }
     // Release 1.10 wrote this schema. A stack takes no method with a changed default.
     let former = model["schema"] == "nirs4all.native-pipeline.v1";

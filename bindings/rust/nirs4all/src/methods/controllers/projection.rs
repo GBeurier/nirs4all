@@ -1,7 +1,7 @@
 //! Project auxiliary data only after the scheduler, filters and target masks
 //! have fixed the fit matrix. Feature handles retain identities, never fold indices.
 use super::*;
-use crate::methods::host::HostRows;
+use crate::methods::host::{HostRows, LABELLED_ROWS};
 use crate::methods::{
     AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, RowOperand,
     SourceColumns,
@@ -9,6 +9,7 @@ use crate::methods::{
 use crate::methods_contracts::N4mManifestMethod;
 use dag_ml_core::SampleId;
 use nirs4all_io_core::bands::{band_positions, in_unit};
+use nirs4all_io_core::public_dataset::is_reserved;
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -57,6 +58,13 @@ pub(crate) fn reads_positions(method: &N4mManifestMethod, axis_unit: Option<&Val
     let param = method.param("axis_unit");
     param.is_some_and(|param| param.choices.iter().any(|unit| unit == "unspecified"))
         && axis_unit.is_none_or(|unit| unit.is_null() || unit == "unspecified")
+}
+
+/// The lowest and the highest value. Without a value, no comparison with them holds.
+fn ends(values: impl Iterator<Item = f64>) -> (f64, f64) {
+    values.fold((f64::NAN, f64::NAN), |(low, high), value| {
+        (low.min(value), high.max(value))
+    })
 }
 
 impl Layout {
@@ -665,14 +673,14 @@ impl Layout {
         })
     }
 
-    /// The layout on which an augmenter reads the wavelengths of the spectra, and true when
-    /// its columns are in the reverse order. The augmenters of Methods read rising
+    /// The layout on which an augmenter reads the wavelengths of the spectra, and the place of
+    /// each of its columns when they are in another order. The augmenters of Methods read rising
     /// wavelengths in nm; spectra often come in cm-1 or in falling order.
     pub(super) fn for_augmenter(
         &self,
         method: &NativeMethod,
         decl: &FitDeclarations,
-    ) -> Option<(Self, bool)> {
+    ) -> Option<(Self, Option<Vec<usize>>)> {
         let of_source = AxisRef::Source {
             source: true,
             unit: None,
@@ -684,15 +692,17 @@ impl Layout {
         let (unit, values) = self.axis_values(spec).ok()?;
         let mut values = in_unit(&values, unit, "nm")?;
         let mut layout = self.clone();
-        let falls = values.len() > 1 && values.windows(2).all(|pair| pair[0] > pair[1]);
-        if falls {
-            values.reverse();
+        let mut order = (0..values.len()).collect::<Vec<_>>();
+        order.sort_by(|one, other| values[*one].total_cmp(&values[*other]));
+        let order = (!order.is_sorted()).then_some(order);
+        if let Some(order) = &order {
+            values = order.iter().map(|place| values[*place]).collect();
             if let Some(columns) = &mut layout.columns {
-                columns.reverse();
+                *columns = order.iter().map(|place| columns[*place].clone()).collect();
             }
         }
         layout.derived_axis = Some(Arc::new(("nm".into(), values)));
-        Some((layout, falls))
+        Some((layout, order))
     }
 
     fn features<T: Copy>(&self, table: &BTreeMap<String, T>) -> Result<Vec<T>> {
@@ -798,40 +808,32 @@ impl Layout {
         Some(y)
     }
 
-    /// The metadata columns that have a cell for each of these rows.
-    pub fn host_metadata<'a>(&'a self, rows: &NumericView) -> BTreeMap<&'a str, Vec<&'a Value>> {
+    /// The metadata columns of the user that have a cell for each of these rows.
+    pub fn host_metadata<'a>(
+        &'a self,
+        sample_ids: &[SampleId],
+    ) -> BTreeMap<&'a str, Vec<&'a Value>> {
         let of_rows = |column: &'a BTreeMap<String, Value>| {
-            let values = rows.sample_ids.iter().map(|id| self.get(column, id));
+            let values = sample_ids.iter().map(|id| self.get(column, id));
             values.collect::<Result<Vec<_>>>().ok()
         };
+        // The names of IO itself say nothing to an operator.
         let metadata = self.data.metadata.iter();
+        let metadata = metadata.filter(|(name, _)| !is_reserved(name));
         let metadata =
             metadata.filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)));
         metadata.collect()
     }
 
-    /// The rows of a prediction for the host.
-    pub fn host_prediction<'a>(
-        &'a self,
-        method: &NativeMethod,
-        rows: &'a NumericView,
-    ) -> HostRows<'a> {
-        let mut given = HostRows {
-            x: Some(&rows.x),
-            sample_ids: &rows.sample_ids,
-            ..HostRows::default()
-        };
-        if method.capabilities.contains("predicts_with_metadata") {
-            let names = rows.sample_ids.iter();
-            let names = names.map(|id| self.data.groups.get(self.key(id)).map(String::as_str));
-            given.group_names = names.collect();
-            // The columns of the user, without the identity of the rows that IO writes beside them.
-            let identity = ["sample_id", "sample_ids", "origin_id", "group_id", "groups"];
-            let own = |name: &str| !name.starts_with("io.") && !identity.contains(&name);
-            given.metadata = self.host_metadata(rows);
-            given.metadata.retain(|name, _| own(name));
-        }
-        given
+    /// The groups of these rows, when each one has its own.
+    pub fn group_names(&self, sample_ids: &[SampleId]) -> Option<Vec<&str>> {
+        let groups = &self.data.groups;
+        let names = sample_ids
+            .iter()
+            .map(|id| Some(self.get(groups, id).ok()?.as_str()));
+        names
+            .collect::<Option<Vec<_>>>()
+            .filter(|names| !names.is_empty())
     }
 
     /// The rows of a fit or of a split for the host, with what the dataset knows of them.
@@ -851,6 +853,9 @@ impl Layout {
             (None, Some(groups)) => Some(groups.to_vec()),
             (None, None) => self.codes(&RowOperand::Relations(true), rows, false).ok(),
         };
+        let own = groups.is_some() && decl.groups.is_none() && split_groups.is_none();
+        let named = own || method.capabilities.contains(LABELLED_ROWS);
+        let names = named.then(|| self.group_names(&rows.sample_ids));
         let weights = decl.sample_weight.as_ref();
         let whole_axis = AxisRef::Source {
             source: true,
@@ -863,11 +868,11 @@ impl Layout {
             sample_ids: &rows.sample_ids,
             target_names: &rows.target_names,
             groups,
-            group_names: None,
+            group_names: names.flatten(),
             sample_weight: weights
                 .map(|spec| self.numbers(spec, rows, true))
                 .transpose()?,
-            metadata: self.host_metadata(rows),
+            metadata: self.host_metadata(&rows.sample_ids),
             axis: axis.ok().filter(|(unit, _)| !unit.is_empty()).map(
                 |(unit, values)| match in_unit(&values, unit, "nm") {
                     Some(values) => ("nm".to_owned(), values),
@@ -1075,6 +1080,18 @@ impl Layout {
             })
             .transpose()?
             .or(named);
+        // A grid that lies wholly beside the axis gives a table of the fill value.
+        let grid = scope.params.get("target_wavelengths");
+        let grid = grid.and_then(Value::as_array).into_iter().flatten();
+        let (first, last) = ends(grid.filter_map(Value::as_f64));
+        let (low, high) = ends(axis.iter().flatten().copied());
+        if last < low || high < first {
+            return Err(invalid(format!(
+                "{} cannot make spectra from {first} to {last} of an axis from {low} to {high}: when \
+                 the grid has another unit than the spectra, give it in `axis_unit`",
+                method.method_id
+            )));
+        }
         let target = decl
             .target_domain
             .as_ref()

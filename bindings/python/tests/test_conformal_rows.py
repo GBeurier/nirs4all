@@ -63,6 +63,9 @@ def test_refusals_name_the_row():
         core.calibrate_predictions(truth, PREDICTED, SCANS, coverages=[0.5])
     with pytest.raises(Exception, match="coverage 0.9 needs 9"):
         core.calibrate_predictions(MEASURED, PREDICTED, SCANS)
+    for coverages in (True, "0.8", [True], ["0.8"]):  # Not a number, whatever it looks like.
+        with pytest.raises(Exception, match="expected (f64|a sequence)"):
+            core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=coverages)
 
 
 def test_another_process_applies_the_calibration_of_a_file(tmp_path):

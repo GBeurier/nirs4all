@@ -137,10 +137,13 @@ fn each_group_has_its_own_rank() {
     let error = apply(&calibration, new("w")).unwrap_err();
     assert!(error.contains(r#"[\"w\",\"2\"]"#), "{error}");
     let without = |groups: Value| apply(&calibration, with(new("s"), json!({"groups": groups})));
-    let error = without(json!({"year": [2]})).unwrap_err();
-    assert!(error.contains("groups must give the site"), "{error}");
     let error = without(json!({"year": [2], "site": [null]})).unwrap_err();
     assert!(error.contains("null"), "{error}");
+    // Every new row says its group.
+    for groups in [json!({"year": [2]}), json!({"site": [], "year": [2]})] {
+        let error = apply(&calibration, with(new("s"), json!({"groups": groups}))).unwrap_err();
+        assert!(error.contains("must give the site of each row"), "{error}");
+    }
 
     // Three units do not reach 0.8, which needs four.
     let large = with(by_site, json!({"coverages": [0.5, 0.8]}));
@@ -594,8 +597,15 @@ fn a_file_keeps_the_calibration_with_its_model() {
     assert!(read("model.n4a")
         .unwrap_err()
         .contains("no readable calibration"));
-    assert!(keep(scans(), "calibrated.n4a", "twice.n4a").is_err());
-    assert!(!path("twice.n4a").exists());
+    // A second calibration takes the place of the first one: errors of 2, 4 and 6 give 4 and not 2.
+    let wider = with(
+        scans(),
+        json!({"truth": [[12], [10], [24], [20], [36], [30]]}),
+    );
+    let second = keep(wider, "calibrated.n4a", "twice.n4a").unwrap();
+    let read_again = read("twice.n4a").unwrap();
+    assert_eq!(read_again, apply(&second, new.clone()).unwrap());
+    assert_eq!(read_again["results"][0]["cells"][0][0]["upper"], 4.0);
 
     // The file names its own training samples: the caller does not need to give them.
     let known = with(

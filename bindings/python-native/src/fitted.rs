@@ -29,7 +29,7 @@ fn model_file(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Option<&'sta
 /// answer is the archive of the new model, and what the fit warns of. `states` are the fitted
 /// states of the record of a run, whose JSON has `null` for each one.
 #[pyfunction]
-#[pyo3(signature = (model, record, mode, new_model, library, run_id, hosts = Vec::new(), states = Vec::new()))]
+#[pyo3(signature = (model, record, mode, new_model, library, run_id, hosts = Vec::new(), states = Vec::new(), random_state = None))]
 #[allow(clippy::too_many_arguments)]
 fn retrain_model_archive<'py>(
     py: Python<'py>,
@@ -41,6 +41,7 @@ fn retrain_model_archive<'py>(
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
     states: Vec<PyBackedBytes>,
+    random_state: Option<u64>,
 ) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
     let budget = memory_budget(None);
     let (run, archive) = match model.cast::<PyBytes>() {
@@ -61,7 +62,8 @@ fn retrain_model_archive<'py>(
             _ => unreachable!("one of the two"),
         };
         let mode = RetrainMode::parse(mode, new_model, budget).map_err(|e| e.to_string())?;
-        let trained = retrain_model(source, record.as_bytes(), mode, library.as_ref(), run_id);
+        let (record, library) = (record.as_bytes(), library.as_ref());
+        let trained = retrain_model(source, record, mode, random_state, library, run_id);
         trained.map_err(|error| error.to_string())
     };
     let train = || nirs4all::run_states::beside(states, train).0;
