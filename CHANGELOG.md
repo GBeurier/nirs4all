@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
+  and its penalty is in no publication. The new class is the published part, equal to scikit-learn and PyDMD.
 - **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.
 - **`metadata` in a DataFrame or with pandas columns follows the order of the rows** in `score_data` and in the datasets of
   arrays. It followed the labels of the index, so the rows of a slice got the values of others, or none.
@@ -802,7 +804,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.10.0 ignored the seed there, and the result changed at every run:
   - `sample_augmentation` with several transformers, or with `balance`, and
     no `random_state` of its own;
-  - `OKLMPLS` and `RBFFeaturizer` without `random_state`;
   - several models after one shuffled splitter without a seed;
   - `run(tuning=...)` with `score_data`, for models without a seed and for the
     Optuna sampler without `tuning.seed`.

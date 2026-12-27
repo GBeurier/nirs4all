@@ -382,6 +382,8 @@ Write `from n4m import roles` at the top of your script, then copy the middle co
 
 | 1.10 | 1.11 | Same values |
 | --- | --- | --- |
+| `OKLMPLS()` | `roles.KoopmanPLS(n_components=5)`; `featurizer=PolynomialFeaturizer(3)` becomes `feature_map="polynomial", degree=3`, and `RBFFeaturizer(50)` becomes `feature_map="rbf", n_random_features=50` | no: the dynamics of the old class pulled the wrong way, and it could predict worse than a PLS |
+| `RBFFeaturizer(20)` as a step | `RBFSampler(n_components=20)`, from `sklearn.kernel_approximation` | no: other draws |
 | `StandardNormalVariate()`, `SNV()`, `MethodsSNV()` | `roles.SNV()` | yes |
 | `SavitzkyGolay()` | `roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")` | yes |
 | `SavitzkyGolay(window_length=15, polyorder=2, deriv=1)` | `roles.SavitzkyGolay(window_length=15, polyorder=2, deriv=1, mode="interp")` | yes |
@@ -902,7 +904,7 @@ recipe with 1.11. The files of `engine="native"` are read too. One that was trai
 of a record: `predict("model.n4a", {"record": "record.json", "partition": "test"})`. `load_session` opens all these files to
 predict. The objects of scikit-learn or Torch in a file need the versions of these packages that wrote it: another version of scikit-learn
 gives a warning, and can fail. A file of a version before 1.10 is refused, and its message names the version that wrote it: predict with this one, or train again.
-Three kinds of 1.10 are refused, with a message: means of classifiers, AOM models other than
+Four kinds of 1.10 are refused, with a message: means of classifiers, `OKLMPLS` and its featurizers, AOM models other than
 `AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again. A model trained by
 one of the errors above keeps that error: train it again.
 

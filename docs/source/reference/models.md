@@ -224,15 +224,11 @@ To select wavelength intervals, put a selector such as `roles.IntervalSelect()`,
 
 ---
 
-## Kernel PLS with Featurizers
-
-Import these from `nirs4all.operators.models`.
+## PLS for Series in Time
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `OKLMPLS` | `n_components=5`, `featurizer=None` | Online Kernel Learning Machine PLS -- adaptive kernel PLS with pluggable featurizers |
-
-Available featurizers for `OKLMPLS`: `IdentityFeaturizer`, `PolynomialFeaturizer`, `RBFFeaturizer`.
+| `roles.KoopmanPLS` | `n_components=2`, `feature_map="identity"` | PLS on a feature map (`identity`, `polynomial` or `rbf`), then the linear dynamics of its scores, which forecast the next steps of a series |
 
 A PLS on fractional convolutions, which 1.10 called `FCKPLS`, is a recipe of three steps:
 
@@ -292,8 +288,8 @@ Use the smallest adequate component count and inspect fold-to-fold stability.
 The number must be valid in every training fold, including internal CV.
 
 **Nonlinearity and locality.** In KernelPLS and KOPLS, the kernel `gamma`,
-degree and regularization assumptions influence the geometry. OKLMPLS uses a
-featurizer, and LWPLS fits a
+degree and regularization assumptions influence the geometry. KoopmanPLS uses
+a feature map, and LWPLS fits a
 query-dependent local calibration. Local prediction can be substantially more
 expensive than a single global matrix multiplication. Check the fitted
 artifact's supported consumer profile before deploying such an estimator.
