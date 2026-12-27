@@ -19,7 +19,10 @@ to change. No other engine tries it.
 | `PipelineRunner`, `PipelineOrchestrator`, `PipelineConfigs`, `nirs4all.pipeline` | `nirs4all.run(recipe, dataset)` |
 | `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
 | `nirs4all.pipeline.config.generator` | `nirs4all_core.generator`: `expand_spec`, `expand_spec_iter`, `expand_spec_with_choices`, `count_combinations`, `resolve_presets` |
-| `nirs4all.core.metrics.eval_multi` | `nirs4all_core.regression_diagnostics` and `classification_diagnostics` |
+| `nirs4all.core.metrics`: `eval`, `eval_multi`, `eval_list` | `nirs4all_core.regression_diagnostics` and `classification_diagnostics` give a dictionary of the scores: `[scores[name] for name in ("rmse", "r2")]` for a list |
+| `nirs4all.optimization`: `OptunaManager`, `FinetuneResult`, `TrialSummary` | `finetune_params` in a recipe. Each row has the chosen parameters (`best_params`), and `run(..., tuning=...)` gives the trials |
+| `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | `nirs4all.workspace.open_workspace(path)` refuses a folder of 1.10 with a message, and does not change it |
+| `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
 | `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
 | `result.failed_variants` | `result.warnings` |
 | `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |

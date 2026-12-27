@@ -315,7 +315,7 @@ def test_repetitions_and_identities(dataset):
     assert dataset.identity_columns == {"sample_id": "site", "group_id": "scan"}
     assert (dataset.repetition, dataset.groups_column) == ("site", "scan")
     dataset.set_repetition(False)
-    assert dataset.repetition is None
+    assert dataset.repetition == "site"  # rows with one `sample_id` are always scans of one sample
     with pytest.raises(ValueError, match="Unknown metadata column 'farm' for identity role group_id"):
         dataset.set_identity_columns(group_id="farm")
 

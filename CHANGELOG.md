@@ -1264,9 +1264,8 @@ libraries. These parts left it:
   `calibrate` on a dataset with `predictor=`: a scikit-learn `Pipeline`,
   `TransformedTargetRegressor`, bagging or stacking model stopped with an
   error, because its `predict` method does not take them.
-- `run(tuning=...)` warns when no trial completed, and shows the first error.
-  SDK 1.10.0 returned the best value 1e308 without a message. With a `winner`,
-  the run is refused with this error.
+- `run(tuning=...)` stops when no trial completed, and shows the first error and its
+  trial. SDK 1.10.0 returned the best value 1e308 without a message.
 - **Recheck scores read with `result.top(aggregate=...)`.** SDK 1.10.0 ignored
   `aggregate`, `aggregate_method` and `aggregate_exclude_outliers` in `top`
   and returned the score per scan. They now act as `by_repetition`,
@@ -1985,12 +1984,10 @@ refused now get a message that says what to write instead.
   `store.sqlite` workspaces of SDK 1.10.0 and has no converter.** Use a new
   directory, and keep the old environment to read old results.
   `nirs4all workspace convert` and `copy-v5` are removed. So are
-  `nirs4all.workspace.upgrade` (`upgrade_workspace_copy`) and, in
-  `nirs4all.workspace.compat`, `ConversionRequired`, `build_conversion_command`,
-  `default_conversion_output`, `warn_if_legacy_workspace` and
-  `TARGET_WORKSPACE_FORMAT`. Code that caught `ConversionRequired` catches
-  `UnsupportedWorkspace` of the same module. `WorkspaceFormatInfo` has
-  `supported` in place of `conversion_required` and `conversion_command`.
+  `nirs4all.workspace.upgrade` (`upgrade_workspace_copy`) and
+  `nirs4all.workspace.compat` (`inspect_workspace_format`, `WorkspaceFormatInfo`,
+  `ConversionRequired`). `open_workspace(path)` and a run refuse a folder of 1.10
+  with a message, and do not change it.
 - `duration_ms` in `list_pipelines()` is the time of the variant: training and
   prediction of all its steps in every fold, and in the final fit if the variant is
   selected. It leaves out reading, scoring and storage. SDK 1.10.0 gave the time taken to

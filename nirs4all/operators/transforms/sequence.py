@@ -64,6 +64,8 @@ class RaggedSeriesEncoder(TransformerMixin, BaseEstimator):
         """The names of the columns, with other names for the channels on request."""
         check_is_fitted(self, "procedure_")
         channels = self.channel_names_ if input_features is None else self._names(input_features, self.n_features_in_)
+        if self.channel_names is not None and channels != self.channel_names_:
+            raise ValueError(f"input_features must be the channel_names of the fit, in this order: {', '.join(self.channel_names_)}")
         statistics = [_STATISTICS[index] for index in self.procedure_.statistics or range(4)]
         names = [f"{channel}_{statistic}" for channel in channels for statistic in statistics]
         return np.asarray([*names, "length"] if self.procedure_.include_length else names, dtype=object)
