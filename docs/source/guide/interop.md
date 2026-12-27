@@ -163,9 +163,8 @@ closes its child sessions.
 | Browser `runBrowserPipeline` | Browser native pipeline package | `loadBrowserPipeline` |
 | Supported native training/archive | Archive V2 `.n4a` | Its documented archive/workflow consumer |
 | Core workspace export | Native workspace archive `.n4w` | Host workspace import or browser inspection of extracted bytes |
-| Browser tuning | `browser-tuning.v1` study plus predictor package | Its supported browser/CPU transport API |
 
-**Prediction support, retraining support and optimizer resume are separate capabilities.** Loading browser tuning state on CPU can reuse the predictor without continuing the browser optimizer there. Read the precise directions in {doc}`deployment`.
+**Prediction support, retraining support and optimizer resume are separate capabilities.** Read the precise directions in {doc}`deployment`.
 
 ## Do not lose identity while adapting arrays
 
