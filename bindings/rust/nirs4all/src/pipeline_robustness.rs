@@ -622,23 +622,38 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
         return Err("structural_refit needs a model trained by run_pipeline, whose recipe can be fitted again".into());
     }
     let known = audit.training_ids.as_ref();
-    let evaluated = io::normalize_dataset(&audit.dataset)?;
-    let cohort = audit.calibration.as_ref();
-    let cohort = cohort
-        .map(|cohort| io::normalize_dataset(&cohort.dataset))
+    // Each scenario predicts the same rows, even when their spectra change.
+    let dataset = |data: &Value| {
+        let record = io::normalize_dataset(data)?;
+        let identity = RowIdentity::of_dataset(&record);
+        Ok::<_, String>(move |mut points: Points| {
+            points.row_identity.clone_from(&identity);
+            (points, record.clone())
+        })
+    };
+    let evaluated = dataset(&audit.dataset)?;
+    let cohort = audit
+        .calibration
+        .as_ref()
+        .map(|cohort| dataset(&cohort.dataset))
         .transpose()?;
     let calibrate = |points: Option<Points>| {
         if points.is_some() != cohort.is_some() {
             return Err("a calibration needs its dataset and the predictions of its rows".into());
         }
-        audit.calibrate(points.zip(cohort.clone()), known)
+        audit.calibrate(
+            points
+                .zip(cohort.as_ref())
+                .map(|(points, rows)| rows(points)),
+            known,
+        )
     };
     let scenarios = request.scenarios.iter().map(|case| case.scenario.clone());
     let scenarios = scenarios.collect::<Option<Vec<_>>>();
     let mut scenarios = scenarios.ok_or("give the `scenario` of each prediction")?;
     audit.check(&mut scenarios)?;
     let calibration = calibrate(request.reference.calibration)?;
-    let clean = (request.reference.points, evaluated.clone());
+    let clean = evaluated(request.reference.points);
     let reference = audit.read(&clean, calibration.as_ref(), known, false)?;
     let mut results = Vec::new();
     for (scenario, case) in scenarios.iter().zip(request.scenarios) {
@@ -647,7 +662,7 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
             true => None,
             false => calibrate(case.calibration)?,
         };
-        let rows = (case.points, evaluated.clone());
+        let rows = evaluated(case.points);
         let used = own.as_ref().or(calibration.as_ref());
         let mut result = audit.read(&rows, used, known, shifted)?;
         result["scenario"] = json!(scenario);

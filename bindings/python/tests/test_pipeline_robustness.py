@@ -145,6 +145,19 @@ def test_predictions_of_an_outside_model_have_the_same_report(cohorts, mode):
     assert unknown["trained_samples"] is None and unknown["conformal"]["training_overlap"] == "not checked"
 
 
+def test_row_numbers_of_an_outside_model_belong_to_their_dataset(cohorts):
+    x, y = cohorts["new"]
+    held = record("s", x, y) | {"numbered_rows": True}
+    other = record("s", x, y + 1) | {"numbered_rows": True}
+    points = {"sample_ids": held["dataset"]["sample_ids"], "values": y[:, None]}
+    case = {"points": points, "calibration": points}
+    calibration = {"dataset": held, "coverages": 0.8}
+    with pytest.raises(ValueError, match="24 samples or units were used to calibrate"):
+        core.robustness_report(held, case, [], calibration=calibration)
+    report = core.robustness_report(other, case, [], calibration=calibration)
+    assert report["reference"]["conformal"]["guarantee"] == "active"
+
+
 @pytest.mark.parametrize("classifier", [LogisticRegression(), RidgeClassifier()])
 def test_a_classifier_has_the_metrics_of_its_classes(cohorts, classifier):
     from sklearn.metrics import accuracy_score, balanced_accuracy_score

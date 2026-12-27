@@ -1165,9 +1165,10 @@ fn fit_dsl_fields(
     purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
     let mut warnings = Vec::new();
-    let own_rows = super::training_dataset::parent(dataset);
+    let parent = RowIdentity::parent_of(dataset);
+    let own_rows = parent.as_ref().map(super::training_dataset::parent);
     let (mut joined, mut not_given) =
-        super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+        super::dsl_more_rows::join(dataset, parent, &mut recipe, &mut warnings)?;
     let unlabelled = &joined.as_ref().unwrap_or(dataset)["dataset"];
     if let Some((groups, warning)) = nirs4all_io_core::dataset_rows::complete_groups(unlabelled) {
         warnings.extend(warning);
