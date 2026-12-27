@@ -576,14 +576,17 @@ impl Layout {
                     .map(|id| {
                         let value = self.get(column, id)?;
                         if !folds && !groups.is_empty() {
-                            return value
-                                .as_str()
-                                .map(|s| groups[s])
-                                .ok_or_else(|| invalid("ambiguous group metadata"));
+                            return value.as_str().map(|s| groups[s]).ok_or_else(|| {
+                                invalid(format!(
+                                    "the column `{name}` of groups mixes words and numbers"
+                                ))
+                            });
                         }
-                        value
-                            .as_i64()
-                            .ok_or_else(|| invalid("expected exact integer IDs"))
+                        value.as_i64().ok_or_else(|| {
+                            invalid(format!(
+                                "the column `{name}` must hold whole numbers, not {value}"
+                            ))
+                        })
                     })
                     .collect::<Result<_>>()?
             }

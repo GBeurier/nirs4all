@@ -1,141 +1,224 @@
-//! Rank recipes that do not predict the same training rows. DAG-ML has the rule, which also chose
-//! the model inside each run; here are the rows of the results that it reads.
+//! Which rows rank, and whether their scores compare: the one rule of `best`, `top`, `compare`,
+//! `summary` and `report`. DAG-ML has the rule for the common rows, which also chose the model
+//! inside each run; here are the rows of the results that it reads.
+use std::rc::Rc;
+
 use super::results_compare::{cut, score};
 use super::*;
 
+/// A sample of a row, and which of its targets have a true value when some have none.
+type Known<'a> = (&'a String, Option<&'a [bool]>);
+
+/// The samples of a row that its score counts: those with a true value.
+pub(super) fn known(row: &NativePredictionRow) -> impl Iterator<Item = Known<'_>> {
+    let width = row.target_width.max(1) as usize;
+    let ids = row.sample_ids.iter().flatten();
+    let scored = ids.take(row.y_true.len() / width).enumerate();
+    scored.filter_map(move |(at, id)| {
+        let mask = row.y_true_mask.as_ref();
+        let mask = mask.map(|mask| &mask[at * width..][..width]);
+        let mask = mask.filter(|mask| mask.contains(&false));
+        mask.is_none_or(|mask| mask.contains(&true))
+            .then_some((id, mask))
+    })
+}
+
 /// The rows of one ranking: their order can come from other scores than those that a reader sees.
 #[derive(Default)]
-pub(super) struct Compared {
+pub(super) struct Compared<'a> {
+    partition: String,
+    /// For each row, the one that gave its score on the partition. A final model shows its test
+    /// rows beside the validation score of its folds.
+    scored: Vec<Option<Found<'a>>>,
     /// For each row, the samples that all compared recipes predict, when they are not its own.
-    common: Vec<Option<BTreeSet<String>>>,
+    common: Vec<Option<Rc<BTreeSet<&'a String>>>>,
     /// For each row, whether its recipe leaves the comparison.
     pub(super) left_out: Vec<bool>,
     pub(super) warning: Option<String>,
     pub(super) notice: Option<String>,
+    /// Why the scores do not compare at all.
+    pub(super) other_targets: Option<String>,
 }
 
-/// Whether a fold of the run left training rows without a prediction, in the chosen recipe or in
-/// another one.
-fn misses_rows(view: &NativeResultsView) -> bool {
-    let run = &view.manifest["run"];
-    unpredicted(view) > 0 || run[UNCOMPARED_ROWS] == true
+/// The rows of one variant of a run on one dataset, and its places in the ranking.
+struct Recipe<'a> {
+    found: Found<'a>,
+    places: Vec<usize>,
+    rows: Vec<&'a NativePredictionRow>,
 }
 
-/// The training rows that the recipe of `row` predicts in cross-validation: those of its models
-/// together, because a model of one group predicts its group alone.
-fn predicted(view: &NativeResultsView, row: &NativePredictionRow) -> Result<Rows, String> {
-    let aggregated = row.aggregation.is_some();
-    let rows = candidates(view, RankScope::Cv, "val", aggregated).into_iter();
-    let rows = rows.filter(|one| one.variant_id == row.variant_id);
-    let mut ids = BTreeSet::new();
-    for row in rows {
-        if !row.arrays_present {
-            return Err("the recipes do not predict the same training rows, so their order needs the predictions: read the results with their arrays".into());
-        }
-        ids.extend(row.sample_ids.iter().flatten().cloned());
+impl Recipe<'_> {
+    fn has_samples(&self) -> bool {
+        let named = |row: &&NativePredictionRow| {
+            row.arrays_present && row.sample_ids.as_ref().is_some_and(|ids| !ids.is_empty())
+        };
+        self.rows.iter().all(named)
     }
-    Ok(ids)
 }
 
-type Rows = BTreeSet<String>;
-
-/// Whether a row of this recipe lacks the value of one of its targets.
-fn lacks_values(view: &NativeResultsView, row: &NativePredictionRow) -> bool {
-    let rows = candidates(view, RankScope::Cv, "val", row.aggregation.is_some()).into_iter();
-    let mut rows = rows.filter(|one| one.variant_id == row.variant_id && one.target_width > 1);
-    rows.any(|row| (row.y_true_mask.iter()).any(|mask| mask.contains(&false)))
+/// Whether recipes without their samples predict other rows: a run says it of its variants, and
+/// two runs differ when their numbers of rows do.
+fn known_to_differ(recipes: &[Recipe<'_>]) -> bool {
+    let mut runs = BTreeMap::<_, i64>::new();
+    for Recipe { found, rows, .. } in recipes {
+        let count = runs.entry(std::ptr::from_ref(found.0)).or_default();
+        let own = rows.iter().filter_map(|row| row.y_pred_shape.first());
+        *count = own.copied().fold(*count, i64::max);
+    }
+    let missed = |Recipe { found, .. }: &Recipe<'_>| {
+        let run = &found.0.manifest["run"];
+        run[UNPREDICTED_ROWS].as_u64() > Some(0) || run[UNCOMPARED_ROWS] == true
+    };
+    recipes.iter().any(missed) || runs.into_values().collect::<BTreeSet<_>>().len() > 1
 }
 
-impl Compared {
-    pub(super) fn of(rows: &[Found<'_>]) -> Result<Self, String> {
+impl<'a> Compared<'a> {
+    /// The rows of a ranking by the scores of `partition`. Without `on_common_rows`, as for the
+    /// single folds, which never have the same rows, only their targets are compared.
+    pub(super) fn of(
+        rows: &[Found<'a>],
+        partition: &str,
+        on_common_rows: bool,
+    ) -> Result<Self, String> {
         let mut compared = Self {
+            partition: partition.into(),
             common: vec![None; rows.len()],
             left_out: vec![false; rows.len()],
             ..Self::default()
         };
-        let mut groups = BTreeMap::<_, Vec<usize>>::new();
+        // The rows with these scores in each run: the averages over the folds, or the final models.
+        let mut runs = BTreeMap::new();
+        let mut recipes = Vec::<Recipe<'a>>::new();
+        let mut known_recipes = BTreeMap::new();
         for (place, (view, row)) in rows.iter().enumerate() {
+            let scope = match row.source_fold() == REFIT && partition != "val" {
+                true => RankScope::Refit,
+                false => RankScope::Cv,
+            };
+            let run = std::ptr::from_ref(*view);
+            let (by_output, by_recipe) = runs.entry(run).or_insert_with(|| {
+                let own = candidates(view, scope, partition, row.aggregation.is_some());
+                let mut by_recipe = BTreeMap::<_, Vec<_>>::new();
+                for row in &own {
+                    let recipe = by_recipe.entry((&row.dataset, &row.variant_id));
+                    recipe.or_default().push(*row);
+                }
+                let by_output = own.into_iter().rev().map(|row| (output(row), row));
+                (by_output.collect::<BTreeMap<_, _>>(), by_recipe)
+            });
+            let own = match row.partition == partition {
+                true => Some(*row),
+                false => by_output.get(&output(row)).copied(),
+            };
+            compared.scored.push(own.map(|own| (*view, own)));
+            let name = (&row.dataset, &row.variant_id);
+            let recipe = known_recipes.entry((run, name)).or_insert_with(|| {
+                // The models of a recipe together: a model of one group predicts its group alone.
+                let rows = by_recipe.get(&name).cloned().unwrap_or_default();
+                let found = (*view, *row);
+                let places = Vec::new();
+                recipes.push(Recipe {
+                    found,
+                    places,
+                    rows,
+                });
+                recipes.len() - 1
+            });
+            recipes[*recipe].places.push(place);
+        }
+        if on_common_rows {
+            compared.keep_common_rows(recipes)?;
+        }
+        let kept = compared.scored.iter().zip(&compared.left_out);
+        let kept = kept.filter_map(|(found, left_out)| found.filter(|_| !left_out));
+        compared.other_targets = incomparable(&kept.collect::<Vec<_>>());
+        Ok(compared)
+    }
+
+    fn keep_common_rows(&mut self, recipes: Vec<Recipe<'a>>) -> Result<(), String> {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for recipe in recipes {
+            let (view, row) = recipe.found;
             // Rows held out for the validation are no training rows of folds.
-            let group = groups.entry((&row.dataset, held_out(view)));
-            group.or_default().push(place);
+            let held = self.partition == "val" && held_out(view);
+            groups.entry((&row.dataset, held)).or_default().push(recipe);
         }
         let (mut absent, mut told) = (BTreeSet::new(), BTreeSet::new());
-        for places in groups.into_values() {
-            if !places.iter().any(|place| misses_rows(rows[*place].0)) {
-                continue;
-            }
-            let mut recipes = Vec::<(Found<'_>, Vec<usize>)>::new();
-            for place in places {
-                let (view, row) = rows[place];
-                let mut known = recipes.iter_mut();
-                let known = known.find(|((other, first), _)| {
-                    std::ptr::eq(*other, view) && first.variant_id == row.variant_id
-                });
-                match known {
-                    Some((_, own)) => own.push(place),
-                    None => recipes.push(((view, row), vec![place])),
+        for recipes in groups.into_values().filter(|recipes| recipes.len() > 1) {
+            if !recipes.iter().all(Recipe::has_samples) {
+                if known_to_differ(&recipes) {
+                    return Err("the recipes do not predict the same rows, so their order needs the predictions: read the results with their arrays".into());
                 }
-            }
-            if recipes.len() < 2 {
                 continue;
             }
-            let predicted = recipes.iter().map(|((view, row), _)| predicted(view, row));
-            let predicted = predicted.collect::<Result<Vec<_>, _>>()?;
-            let Some(common) = dag_ml_core::common_rows(&predicted) else {
+            // Most variants of a run have the same samples, which are read once.
+            let (mut read, mut sets) = (BTreeMap::new(), Vec::new());
+            let own = recipes.iter().map(|recipe| {
+                let rows = recipe.rows.iter();
+                let samples = rows.map(|row| (&row.sample_ids, &row.y_true_mask, row.y_true.len()));
+                *read.entry(samples.collect::<Vec<_>>()).or_insert_with(|| {
+                    let rows = recipe.rows.iter().flat_map(|row| known(row));
+                    let rows = rows.collect::<BTreeSet<_>>();
+                    // Without any true value, a recipe has no score.
+                    (!rows.is_empty()).then(|| {
+                        sets.push(rows);
+                        sets.len() - 1
+                    })
+                })
+            });
+            let own = own.collect::<Vec<_>>();
+            let Some(common) = dag_ml_core::common_rows(&sets) else {
                 continue;
             };
-            let every = predicted.iter().flatten().collect::<BTreeSet<_>>().len();
+            let every = sets.iter().flatten().collect::<BTreeSet<_>>().len();
+            let ids = Rc::new(
+                common
+                    .rows
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .collect::<BTreeSet<_>>(),
+            );
             let mut cut = false;
-            for (recipe, (((view, row), places), own)) in recipes.iter().zip(&predicted).enumerate()
-            {
-                let left_out = common.left_out.contains(&recipe);
+            for (recipe, own) in recipes.iter().zip(own) {
+                let Some(own) = own else { continue };
+                let left_out = common.left_out.contains(&own);
+                let other = !left_out && common.rows != sets[own];
+                cut |= other;
                 if left_out {
-                    let missing = every - own.len();
-                    let reason = dag_ml_core::not_compared(missing, "recipes");
-                    absent.insert(format!("{} has {reason}", named((view, row))));
-                } else {
-                    cut |= common.rows != *own;
+                    let reason = dag_ml_core::not_compared(every - sets[own].len(), "recipes");
+                    absent.insert(format!("{} has {reason}", named(recipe.found)));
                 }
-                for place in places {
-                    compared.left_out[*place] = left_out;
-                    let other = !left_out && common.rows != *own;
-                    compared.common[*place] = other.then(|| common.rows.clone());
+                for place in &recipe.places {
+                    self.left_out[*place] = left_out;
+                    self.common[*place] = other.then(|| ids.clone());
                 }
             }
             if cut {
-                let mut notice = dag_ml_core::compared_on(common.rows.len());
-                if (recipes.iter()).any(|((view, row), _)| lacks_values(view, row)) {
+                let mut notice = dag_ml_core::compared_on(ids.len());
+                if common.rows.iter().any(|(_, mask)| mask.is_some()) {
                     notice += ". Rows without a value of a target do not count for this target, and the score that ranks is the mean of those of the targets";
                 }
                 told.insert(notice);
             }
         }
         let absent = Vec::from_iter(absent);
-        compared.warning =
-            (!absent.is_empty()).then(|| format!("Not ranked: {}", absent.join("; ")));
-        compared.notice = told.into_iter().reduce(|all, one| format!("{all}. {one}"));
-        Ok(compared)
+        self.warning = (!absent.is_empty()).then(|| format!("Not ranked: {}", absent.join("; ")));
+        self.notice = told.into_iter().reduce(|all, one| format!("{all}. {one}"));
+        Ok(())
     }
 
-    /// The validation score that ranks the row at `place`, which can be the one of a final model.
+    /// The score that ranks `row`, which is at `place`.
     pub(super) fn score(
         &self,
         place: usize,
-        (view, row): Found<'_>,
+        row: &NativePredictionRow,
         metric: &str,
     ) -> Result<Option<f64>, String> {
-        let shown = || row.scores.get("val")?.get(metric)?.as_f64();
-        let Some(common) = &self.common[place] else {
+        let (Some(common), Some((view, own))) = (&self.common[place], self.scored[place]) else {
+            let shown = || row.scores.get(&self.partition)?.get(metric)?.as_f64();
             return Ok(shown());
         };
-        let own = candidates(view, RankScope::Cv, "val", row.aggregation.is_some()).into_iter();
-        let mut own = own.filter(|one| output(one) == output(row));
-        let Some(own) = own.next() else {
-            return Ok(shown());
-        };
-        let ids = own.sample_ids.iter().flatten();
-        let kept = ids.filter(|id| common.contains(*id)).collect();
-        let mut row = cut(own, &kept);
+        let mut row = cut(own, common);
         row.aggregation = None;
         // A target without a known value in these rows has no score, and neither has their mean.
         let width = row.target_width.max(1) as usize;
@@ -143,7 +226,7 @@ impl Compared {
             let mask = row.y_true_mask.as_ref();
             mask.is_none_or(|mask| mask.iter().skip(target).step_by(width).any(|known| *known))
         };
-        if kept.is_empty() || !(0..width).all(known) {
+        if row.y_true.is_empty() || !(0..width).all(known) {
             return Ok(None);
         }
         score(view, row, None, metric)

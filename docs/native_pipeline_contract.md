@@ -687,11 +687,11 @@ the scores of the folds. The answer has no confidence interval.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
 `rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
-when the recipes of a list were validated on different numbers of rows of a dataset, as when one
-recipe has a splitter and another one uses the declared validation rows.
+when one recipe of a list has a splitter and another one uses the declared validation rows.
 
-Recipes that do not predict the same training rows are ranked on the rows that all of them predict, and
-`rank_notice` gives their number. Each row then has two scores: `rank_score` counts every row that its recipe
+Recipes that do not predict the same rows of the ranked partition, whatever the reason, are ranked on the rows that all
+of them predict and know the true value of, and `rank_notice` gives their number. `best`, `top`, `summary`, `report` and
+the command `workspace-best` follow this rule, and `compare` reads the common rows of its two rows. Each row then has two scores: `rank_score` counts every row that its recipe
 predicts, and `rank_score_common` counts the common rows. The second one gave the order, so a row can stand before
 another one with a better `rank_score`. The other rankings have no `rank_score_common`.
 
@@ -699,7 +699,8 @@ The test scores take no part in `best`. Runs with different selection metrics ha
 ranking: give `metric`, or the `dataset` to rank.
 
 Runs on one dataset name compare when their target is the same: the same classes, the same cut points or
-none, and the same true values for the samples that they share. If not, `best` and `compare` refuse with the
+none, and the same true values for the samples that they share, on the partition that ranks. A target and its reading
+as float32 are the same one, and a missing value is no other value. If not, `best` and `compare` refuse with the
 reason, and `top` and `summary` give it in `rank_notice`. A target that one run cuts and that another one reads
 as classes counts as two targets.
 

@@ -1206,11 +1206,36 @@ fn too_little_memory_is_no_refusal() {
         "RangeError: Array buffer allocation failed",
         "RuntimeError: std::bad_alloc",
         "ValueError: [Errno 12] Cannot allocate memory",
+        "ValueError: Unable to allocate 3 GiB",
+        "_ArrayMemoryError: Unable to allocate 512. MiB for an array with shape (8192, 8192) and data type float64",
+        "OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB (GPU 0; 7.79 GiB total capacity)",
+        "RuntimeError: DefaultCPUAllocator: not enough memory: you tried to allocate 8000000000 bytes.",
+        "RuntimeError: CUDA error: CUBLAS_STATUS_ALLOC_FAILED when calling cublasCreate",
+        "RuntimeError: MPS backend out of memory (MPS allocated: 9.00 GB)",
+        "ResourceExhaustedError: {{function_node __wrapped__MatMul}} OOM when allocating tensor with shape[9,9]",
+        "XlaRuntimeError: INTERNAL: Failed to allocate 2147483648 bytes for new constant",
+        "XGBoostError: bad allocation",
+        "cannot allocate buffer",
+        "vector memory exhausted (limit reached?)",
+        "vector memory limit of 16.0 Gb reached, see mem.maxVSize()",
+        "'Calloc' could not allocate memory (1000 of 8 bytes)",
+        "WebAssembly.Memory(): could not allocate memory",
+        "Aborted(Cannot enlarge memory arrays to size 2147483648 bytes (OOM))",
     ] {
         assert!(!refuses(message, false), "{message}");
         assert!(refuses(message, true), "{message}");
     }
-    assert!(refuses("ValueError: too few rows", false));
+    // A word alone says nothing of the memory: these are about the rows.
+    for message in [
+        "ValueError: too few rows",
+        "ValueError: cannot allocate samples to three folds",
+        "ValueError: unable to allocate 3 samples to 5 bins",
+        "RuntimeError: failed to allocate groups to folds",
+        "ValueError: bad allocation of observations",
+        "ValueError: allocation failed for class 2",
+    ] {
+        assert!(refuses(message, false), "{message}");
+    }
 }
 
 #[test]
