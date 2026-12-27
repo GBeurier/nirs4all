@@ -498,7 +498,10 @@ def _is_stateless(found: Any) -> bool:
 def _defaults(cls: type) -> dict[str, Any]:
     named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     found = [item for item in inspect.signature(cls).parameters.values() if item.kind in named]
-    return {item.name: None if item.default is item.empty else item.default for item in found}
+    # The models of XGBoost take `**kwargs`, and only `get_params` names their parameters.
+    built = _takes_any(cls) and hasattr(cls, "get_params") and all(item.default is not item.empty for item in found)
+    others = cls().get_params(deep=False) if built else {}
+    return others | {item.name: None if item.default is item.empty else item.default for item in found}
 
 
 def _takes_any(cls: type) -> bool:

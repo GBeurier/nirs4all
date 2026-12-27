@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- Python: `finetune_params` searches a model that a recipe names by its class when only `get_params` names its
+  parameters, as `xgboost.XGBRegressor`. It was refused: "no model of the recipe has this parameter".
 - A recipe names the usual folds by a word: `{"split": "kfold", "params": {"n_splits": 5}}`. The words are
   `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. They need
   no library and work in every language. See `docs/datasets_and_folds.md`.
