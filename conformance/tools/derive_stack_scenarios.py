@@ -387,6 +387,11 @@ def main() -> None:
     one_level = Stack(ends, Ridge(0.5), [AsIs()])
     anchor(out / "anchors" / "native.merge.all.json", spectra, query, Stack(ends, Ridge(0.5), [Snv(), Msc()]), one_level,
            {"predictions_only": Stack(ends, Ridge(0.5)), "features_before_the_branch": one_level})
+    # A branch that holds only a model gives the columns that enter it.
+    ends_alone = [Ridge(0.1), make_pipeline(Snv(), pls(2)), Ridge(5.0)]
+    once = Stack(ends_alone, Ridge(0.5), [AsIs()])
+    anchor(out / "anchors" / "native.merge.all.models_only.json", spectra, query, Stack(ends_alone, Ridge(0.5), [AsIs(), Snv(), AsIs()]), once,
+           {"predictions_only": Stack(ends_alone, Ridge(0.5)), "the_columns_that_enter_the_branch_once": Stack(ends_alone, Ridge(0.5), [AsIs(), Snv()])})
     anchor(out / "anchors" / "native.merge.predictions.selectors.json", spectra, query, Stack(three, Ridge(0.5), best=2),
            Stack(three, Ridge(0.5)), {"every_model": Stack(three, Ridge(0.5)), "first_model": Stack(three[::2], Ridge(0.5))})
     after = make_pipeline(StandardScaler(), Ridge(5.0))

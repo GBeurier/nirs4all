@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- `merge: all` after branches that hold only a model gives the next step the columns of each branch, then the
+  predictions, as nirs4all 1.10.0 does. The columns came once, or three times with a step between the
+  merge and the model. These recipes give other numbers.
 - The execution profiles name the functions of the R SDK 0.12, which calls the command line for
   everything. `generate_capability_profiles.py` no longer writes a file in `nirs4all-r`, and its options
   `--r-root`, `--no-r` and `--require-r` are gone.
