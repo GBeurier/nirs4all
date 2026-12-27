@@ -559,7 +559,7 @@ def test_declared_folds_follow_every_relation(relation):
     groups[0] = groups[2] = "shared"
     names = [f"f{(i // 2) % 3}" for i in range(24)]
     data = dict(groups=groups, **{relation: units})
-    with pytest.raises(ValueError, match="cannot cross folds"):
+    with pytest.raises(RuntimeError, match="unit cannot cross partitions or folds"):
         core.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE)
     names[2] = names[3] = names[0]
     outcome = core.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE).outcome
@@ -755,6 +755,9 @@ def test_stack_meta_model_sees_only_nested_oof(related):
     declared = {None: {}, "groups": {"groups": groups}, "units": {"groups": ids, "units": groups}}[related]
     if related == "units":  # every declared group is alone; a block has the smallest label in it
         groups = [min(ids[j] for j in range(n) if pair[j] == g) for g in pair]
+        with pytest.raises(RuntimeError, match="has conflicting observed targets"):
+            core.run_pipeline(record(x, y, ids, **declared), RECIPE)
+        y = y[2 * pair]  # a unit is one measured thing, with one value
     parts = ["test" if g in (1, 6) else "train" for g in pair]
     folds = [f"f{g % 3}" if part == "train" else None for g, part in zip(pair, parts)]
     alphas, penalty = [0.05, 20.0], 0.75
