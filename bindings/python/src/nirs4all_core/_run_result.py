@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import math
 import pickle
@@ -28,8 +27,21 @@ class ResultRow(dict[str, Any]):
         return dict, (dict(self),)
 
 
+def _numbers(value: Any) -> Any:
+    """Copy the search values, restoring the numbers that JSON cannot write."""
+    if isinstance(value, list):
+        return [_numbers(item) for item in value]
+    if isinstance(value, dict):
+        if value.keys() == {"float"} and value["float"] in ("nan", "inf", "-inf"):
+            return float(value["float"])
+        return {key: _numbers(item) for key, item in value.items()}
+    return value
+
+
 def _shaped(row: dict[str, Any]) -> dict[str, Any]:
     """Give the arrays of a row their shape. The values of one target are a vector."""
+    if row.get("best_params"):
+        row["best_params"] = _numbers(row["best_params"])
     if "y_pred" in row:
         import numpy as np
 
@@ -402,7 +414,7 @@ class RunResult:
         and `elapsed_ns`.
         """
         manifests = [run._record["results"]["manifest"] for run in self.pipelines]
-        return [{"run_id": manifest["run_id"], **copy.deepcopy(search)} for manifest in manifests for search in manifest["run"]["searches"]]
+        return [{"run_id": manifest["run_id"], **_numbers(search)} for manifest in manifests for search in manifest["run"]["searches"]]
 
     @property
     def _search(self) -> dict[str, Any]:

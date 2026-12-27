@@ -455,6 +455,23 @@ impl<'a> Operators<'a> {
         single.admit(&self.catalog.manifest, self.target_names)?;
         let step = single.steps.remove(0);
         *params = step.bound_params(self.target_names)?;
+        // A search can leave values unknown, but a host with a closed list already knows the names.
+        if searched
+            && method.kind.as_deref() == Some(host::HOST_METHOD_KIND)
+            && !method.capabilities.contains("open_params")
+            && !method.params.is_empty()
+        {
+            for name in host::operator_params(params).keys() {
+                let outer = name.split_once("__").map(|(outer, _)| outer);
+                if method
+                    .param(name)
+                    .or_else(|| method.param(outer?))
+                    .is_none()
+                {
+                    return Err(format!("`{method_id}` has no parameter `{name}`").into());
+                }
+            }
+        }
         let described = match host::describe_step(method_id, role, params) {
             // The values of a search are not known yet.
             Err(_) if searched => None,
@@ -1629,7 +1646,7 @@ fn fit_dsl_fields(
     notices.extend(super::dsl_sources::positions_without_unit(
         &request.graph,
         |id| catalog.method(id).ok(),
-        &features.dataset["dataset"]["sources"],
+        &features,
     ));
     // `aggregate` asks for the scores by unit beside a training that counts every row.
     if units.is_none() {

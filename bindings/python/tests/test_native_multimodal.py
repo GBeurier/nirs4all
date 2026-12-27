@@ -209,6 +209,7 @@ class NativeMultimodalTest(unittest.TestCase):
         replay = model.predict(fresh)
         scaler = StandardScaler().fit(x)
         for target, entry in enumerate(replay["target_results"]):
+            self.assertEqual(entry["replay"]["row_identity"]["numbered_rows"], [])
             oracle = Ridge(alpha=1.0).fit(
                 scaler.transform(x[mask[:, target]]), y[mask[:, target], target]
             )

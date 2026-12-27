@@ -1461,17 +1461,27 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         } => {
             let entry = experiment::select_for_prediction(&db, &run_id)?;
             drop(db);
-            let rows = match (dataset, x, sample_ids, metadata) {
-                (Some(dataset), None, None, None) => experiment::Rows::Dataset(dataset),
+            use crate::conformal_rows::RowIdentity;
+            let (rows, identity) = match (dataset, x, sample_ids, metadata) {
+                (Some(dataset), None, None, None) => {
+                    let identity = RowIdentity::of_dataset(&dataset);
+                    (experiment::Rows::Dataset(dataset), identity)
+                }
                 (None, Some(x), ids, metadata) => {
                     use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
                     let given = json!({"sample_ids": ids, "metadata": metadata});
                     let ids = names_of_new_rows(&given, x.len());
-                    experiment::Rows::Matrix(x, Vec::deserialize(ids)?, metadata)
+                    let identity = RowIdentity::of_new_rows(&given, x.len());
+                    (
+                        experiment::Rows::Matrix(x, Vec::deserialize(ids)?, metadata),
+                        identity,
+                    )
                 }
                 _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),
             };
-            experiment::predict_matrix(root, &entry, library, rows)?
+            let mut answer = experiment::predict_matrix(root, &entry, library, rows)?;
+            identity.write_to(&mut answer);
+            answer
         }
         Predict {
             artifact_id,

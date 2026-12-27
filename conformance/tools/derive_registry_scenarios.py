@@ -258,7 +258,7 @@ def native_anchor(record, query, steps, model, candidates, origin, *, held=None,
         checks["max_abs_replay"] = max(max_abs(a[3], b[3]) for a, b in zip(results[False], results[True], strict=True))
         assert checks["max_abs_oof"] < BOUND and checks["max_abs_replay"] < BOUND, (origin, checks)
         assert all(a[4] == b[4] for a, b in zip(results[False], results[True], strict=True)), "filters disagree"
-    score, patch, oof, replay, removed = results[alone][best]
+    _, patch, oof, replay, removed = results[alone][best]
     source = provenance("independent-reference" if alone else "owner-composition", origin, shares, **checks)
     if alone:
         source["owners"] = {name: version(name) for name in ("numpy", "scikit-learn")}
