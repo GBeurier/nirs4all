@@ -6,6 +6,7 @@ run is the one of the chosen steps, computed again with scikit-learn.
 
 from __future__ import annotations
 
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,10 @@ from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import FunctionTransformer, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, RobustScaler, StandardScaler
 
 import nirs4all
+from tests._core_reads import predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -47,6 +49,22 @@ def test_the_run_is_the_one_of_the_chosen_steps(tmp_path: Path) -> None:
     assert result.best_score == pytest.approx(run([roles.SNV()], x, y, tmp_path / "alone").best_score, abs=1e-12)
     archive = result.export(tmp_path / "model.n4a")
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:5]).y_pred), model.predict(x[:5]), atol=1e-9)
+
+
+def test_a_choice_of_two_steps_predicts_from_the_workspace(tmp_path: Path) -> None:
+    """Each pair of a generator is one candidate, and the pair that was chosen meets three other rows in another order."""
+    x, y = two_instruments()
+    pair = {"_or_": [StandardScaler(with_std=False), RobustScaler(quantile_range=(20.0, 80.0)), roles.SNV()], "pick": 2}
+    result = run([{"auto_transfer_preproc": {"preprocessing_spec": pair, "n_components": 3, "top_k": 1}}], x, y, tmp_path / "search")
+    snv = FunctionTransformer(lambda rows: (rows - rows.mean(1, keepdims=True)) / rows.std(1, keepdims=True))
+    pairs = [make_pipeline(*steps, Ridge(0.1)).fit(x[:TRAIN], y[:TRAIN]) for steps in combinations(
+        (StandardScaler(with_std=False), RobustScaler(quantile_range=(20.0, 80.0)), snv), 2)]
+    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    chosen = [model for model in pairs if np.allclose(model.predict(x[TRAIN:]), np.ravel(final["y_pred"]), rtol=0, atol=1e-9)]
+    assert len(chosen) == 1
+    new = x[TRAIN:][[8, 2, 10]]
+    replayed = predict_stored(tmp_path / "search", result.best["run_id"], new)
+    np.testing.assert_allclose(np.ravel(replayed.y_pred), chosen[0].predict(new), atol=1e-9)
 
 
 def test_the_folds_compare_the_best_chains(tmp_path: Path) -> None:
