@@ -137,6 +137,7 @@ const { attributions } = await explain(model, X.slice(0, 3));
 | --- | --- |
 | train again on new rows, or keep the fitted steps | `retrain(model, data, { mode: 'transfer' })`, `trainedOn` |
 | see the rows after the fitted steps, or the columns of another instrument | `transform`, `trainingColumns` |
+| cut new measured values into the classes of the training, for a score | `scoringTargets` |
 | keep runs, experiments, intervals and reports | `createWorkspace`, `openWorkspace`, `workspace`, `saveExperiment`, `openExperiment`, `importWorkspace` |
 | put intervals in the `.n4a` file of a model | `calibrate(file, data, { archive: true })` answers the bytes of a new file, also in a page |
 | draw a chart | `chart(name, { result, file: 'chart.svg' })` |

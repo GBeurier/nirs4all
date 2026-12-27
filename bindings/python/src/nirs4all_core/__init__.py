@@ -86,6 +86,7 @@ from ._runtime_provider import (
     resolve_r_runtime,
     restore_runtimes,
 )
+from ._scoring_targets import scoring_targets
 from ._sklearn_host import SklearnHost
 from ._topology import (
     CORE_FACADE_EXPORTS,
@@ -179,6 +180,7 @@ __all__ = [
     "generate",
     "pipeline_columns",
     "training_columns",
+    "scoring_targets",
     "retrain_model",
     "import_upstream",
     "import_workspace",

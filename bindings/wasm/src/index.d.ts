@@ -73,7 +73,7 @@ export function run(pipeline: Recipe | readonly Recipe[], data: Data | readonly 
 export function runMultimodal(data: Data, pipeline: Recipe, sourcePolicies: unknown): Promise<Model>;
 export function session(pipeline?: Recipe, options?: RunOptions): Session;
 export interface Prediction extends Answer {
-  y_pred: any[]; sample_ids: string[]; target_names: string[]; y_proba?: number[][]; class_names?: (string | number)[];
+  y_pred: any[]; sample_ids: string[]; target_names: string[]; y_proba?: number[][]; class_names?: (string | number)[]; cut_points?: number[][];
 }
 export function predict(model: ModelSource, data: Data, options?: { sampleIds?: Names }): Promise<Prediction>;
 export interface RowTable extends Answer { sample_ids: string[]; values: number[][] }
@@ -91,6 +91,8 @@ export function loadSession(file: string | Uint8Array): Promise<Session>;
 export function inspectN4a(file: string | Uint8Array): Promise<Answer>;
 export function trainedOn(model: ModelSource, data: Data): Promise<boolean>;
 export function trainingColumns(trained: ModelSource | Data, data: Data): Promise<number[][]>;
+export interface ScoringTargets { values: any[]; validity_mask: any[]; task_type: 'binary_classification' | 'multiclass_classification' }
+export function scoringTargets(prediction: Prediction, values: ArrayLike<any>, validityMask?: ArrayLike<any>): Promise<ScoringTargets | null>;
 export function nativeJSON(value: Model | Answer): string;
 
 export interface CalibrationOptions {

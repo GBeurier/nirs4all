@@ -7,7 +7,7 @@ export { dataset } from './dataset.js';
 export { operator, expandRecipe, generateVariants, getKeywordRegistry, pipelineColumns } from './recipe.js';
 export {
   session, run, runMultimodal, predict, transform, retrain, results, model, explain, exportModel as export, loadModel, loadSession,
-  inspectN4a, trainedOn, trainingColumns, nativeJSON, getActiveWorkspace, setActiveWorkspace,
+  inspectN4a, trainedOn, trainingColumns, scoringTargets, nativeJSON, getActiveWorkspace, setActiveWorkspace,
 } from './model.js';
 export {
   calibrate, calibratePredictions, applyCalibration, predictCalibrated, conformalMetrics, robustness, robustnessReport, robustnessRows, changeSpectra,

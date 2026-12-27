@@ -7,6 +7,7 @@ use crate::methods_contracts::{N4mManifest, N4mManifestMethod};
 use crate::pipeline_workflow::dsl_rows::rows_of;
 use dag_ml_core::{NumericMatrix, SampleId};
 use nirs4all_io_core::fold_rows::target_values;
+use serde_json::json;
 
 /// The points of the cut, in the metadata of the campaign.
 pub(crate) const CUT_POINTS: &str = "cut_points";
@@ -149,5 +150,126 @@ fn refuse_classes(record: &Value) -> Result<(), String> {
                 .into(),
         ),
         false => Ok(()),
+    }
+}
+
+/// The classes of new measured values, for a score of a prediction whose model cuts its target.
+/// `prediction` is the answer of the model, `values` has a number or null for each row, or a
+/// list of them, and `validity_mask` leaves values out. The answer is null without a cut.
+pub fn scoring_targets(request: &Value) -> Result<Value, String> {
+    let points = &request["prediction"][CUT_POINTS];
+    if points.is_null() {
+        return Ok(json!({"scoring": null}));
+    }
+    let points: Vec<Vec<f64>> =
+        Deserialize::deserialize(points).map_err(|e| format!("`{CUT_POINTS}`: {e}"))?;
+    let mut values = request["values"].clone();
+    let rows = values.as_array().ok_or("`values` is a list of rows")?;
+    let predicted = request["prediction"]["outputs"][0]["predictions"][0]["values"].as_array();
+    if let Some(predicted) = predicted.filter(|predicted| predicted.len() != rows.len()) {
+        let (given, wanted) = (rows.len(), predicted.len());
+        return Err(format!(
+            "{given} measured values for {wanted} predicted rows"
+        ));
+    }
+    let width = |row: &Value| row.as_array().map_or(1, Vec::len);
+    if points.len() > 1 && rows.iter().any(|row| width(row) != points.len()) {
+        let targets = points.len();
+        return Err(format!(
+            "the model has {targets} targets: give a value for each of them in every row"
+        ));
+    }
+    let flags = request
+        .get("validity_mask")
+        .filter(|flags| !flags.is_null());
+    let valid = leave_out(&mut values, flags)?;
+    let mut record = json!({"dataset": {"y": {"values": values}}});
+    nirs4all_io_core::training_record::cut_targets(&mut record, &points)?;
+    let task = match points.iter().any(|points| points.len() > 1) {
+        true => "multiclass_classification",
+        false => "binary_classification",
+    };
+    let values = record["dataset"]["y"]["values"].take();
+    Ok(json!({"scoring": {"values": values, "validity_mask": valid, "task_type": task}}))
+}
+
+/// Write null for each value whose flag is false. The answer says which values stay.
+fn leave_out(cell: &mut Value, flag: Option<&Value>) -> Result<Value, String> {
+    if let Value::Array(cells) = cell {
+        let flags = flag.map(|flag| flag.as_array().filter(|flags| flags.len() == cells.len()));
+        let flags = flags.map(|flags| flags.ok_or("`validity_mask` needs one flag for each value"));
+        let flags = flags.transpose()?;
+        let cells = cells.iter_mut().enumerate();
+        return cells
+            .map(|(i, cell)| leave_out(cell, flags.map(|flags| &flags[i])))
+            .collect();
+    }
+    if !cell.is_null() && !cell.is_number() {
+        return Err(format!(
+            "{cell} is not a measured value: write a number, or null for a missing one"
+        ));
+    }
+    let valid = match flag {
+        None => true,
+        Some(flag) => flag
+            .as_bool()
+            .or_else(|| {
+                [0.0, 1.0]
+                    .contains(&flag.as_f64()?)
+                    .then(|| flag.as_f64() == Some(1.0))
+            })
+            .ok_or_else(|| format!("a flag of `validity_mask` is true or false, and not {flag}"))?,
+    };
+    if !valid {
+        *cell = Value::Null;
+    }
+    Ok(json!(!cell.is_null()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scored(values: Value, mask: Value) -> Result<Value, String> {
+        let prediction = json!({"cut_points": [[10.0, 20.0]]});
+        let request = json!({"prediction": prediction, "values": values, "validity_mask": mask});
+        scoring_targets(&request).map(|mut answer| answer["scoring"].take())
+    }
+
+    #[test]
+    fn a_measured_value_that_is_left_out_has_no_class() {
+        let answer = scored(json!([5, 10, null, 30]), json!([true, true, true, false])).unwrap();
+        assert_eq!(answer["values"], json!([0, 1, null, null]));
+        assert_eq!(answer["validity_mask"], json!([true, true, false, false]));
+        assert_eq!(answer["task_type"], "multiclass_classification");
+        let answer = scored(json!([[5], [30]]), json!([[1.0], [0]])).unwrap();
+        assert_eq!(answer["values"], json!([[0], [null]]));
+        for (mask, reason) in [
+            (json!([true, null]), "and not null"),
+            (json!([true, 0.5]), "and not 0.5"),
+            (json!([true]), "one flag for each value"),
+            (json!([[true], [true]]), "and not [true]"),
+        ] {
+            let error = scored(json!([5, 30]), mask).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        assert!(scored(json!(["high"]), Value::Null).is_err());
+    }
+
+    #[test]
+    fn each_target_has_its_points() {
+        let prediction = json!({"cut_points": [[10.0], [1.0]], "outputs": [{"predictions": [
+            {"values": [[0.0, 1.0], [1.0, 0.0]]}]}]});
+        let ask =
+            |values: Value| scoring_targets(&json!({"prediction": prediction, "values": values}));
+        let answer = ask(json!([[5, 5], [11, 0]])).unwrap();
+        assert_eq!(answer["scoring"]["values"], json!([[0, 1], [1, 0]]));
+        assert_eq!(answer["scoring"]["task_type"], "binary_classification");
+        assert!(ask(json!([5, 11])).unwrap_err().contains("2 targets"));
+        assert!(ask(json!([[5, 5]]))
+            .unwrap_err()
+            .contains("2 predicted rows"));
+        let plain = json!({"prediction": {}, "values": [1]});
+        assert_eq!(scoring_targets(&plain).unwrap(), json!({"scoring": null}));
     }
 }

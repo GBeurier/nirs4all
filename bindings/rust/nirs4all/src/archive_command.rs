@@ -95,6 +95,7 @@ fn options(
             | "robustness-datasets"
             | "pipeline-explain"
             | "training-columns"
+            | "scoring-targets"
             | "pipeline-trained-on"
             | "pipeline-columns"
             | "transfer-choice"
@@ -208,7 +209,7 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
-        "training-columns" => &["input", "output"],
+        "training-columns" | "scoring-targets" => &["input", "output"],
         "robustness-predictions" | "robustness-datasets" => &["input", "methods-library", "output"],
         "conformal-pipeline" => &[
             "input",
@@ -1176,11 +1177,14 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         )?;
         return emit_json(values, &result);
     }
-    if command == "training-columns" {
+    if matches!(command, "training-columns" | "scoring-targets") {
+        use crate::pipeline_workflow::{dsl_cut_target, dsl_sources};
         let input = read_json_transport(Path::new(required(values, "input")?))?;
-        let result = crate::pipeline_workflow::dsl_sources::training_columns(
-            &serde_json::from_str(&input)?,
-        )?;
+        let input = serde_json::from_str(&input)?;
+        let result = match command {
+            "scoring-targets" => dsl_cut_target::scoring_targets(&input)?,
+            _ => dsl_sources::training_columns(&input)?,
+        };
         return emit_json(values, &result);
     }
     if command.starts_with("robustness-") {

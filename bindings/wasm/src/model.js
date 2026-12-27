@@ -306,6 +306,18 @@ export async function trainedOn(value, data) {
   return (await call('pipeline-trained-on', { model: (await source(value)).model, dataset: await datasetText(data) })).trained_on;
 }
 
+/** The classes of new measured `values`, for a score of a `prediction` whose model cuts its target: `values`,
+ * with null for a value left out, `validity_mask` and `task_type`. null when no step cuts the target. False in
+ * `validityMask` leaves a value out, as a missing one is. */
+export async function scoringTargets(prediction, values, validityMask) {
+  const { cut_points, outputs } = prediction;
+  const rows = (table) => Array.from(table, (row) => typeof row === 'object' && row !== null ? Array.from(row) : row);
+  return (await call('scoring-targets', {
+    prediction: JSON.stringify({ cut_points, outputs }), values: JSON.stringify(rows(values)),
+    ...(validityMask == null ? {} : { validity_mask: JSON.stringify(rows(validityMask)) }),
+  })).scoring;
+}
+
 /** For each source, the columns of `data`, from 0, that hold the bands of a training, in its order. `trained`
  * is a model or the dataset of a training. A missing band is refused. */
 export async function trainingColumns(trained, data) {

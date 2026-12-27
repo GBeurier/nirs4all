@@ -35,6 +35,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "pipeline_columns",
             "retrain_model",
             "training_columns",
+            "scoring_targets",
             "SklearnHost",
             "HostWorker",
             "HostProgram",

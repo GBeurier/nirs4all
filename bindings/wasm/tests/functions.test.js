@@ -86,6 +86,9 @@ test('new rows after the only step, and the columns of another instrument', { sk
     close(found.values, scaled);
     assert.deepEqual(found.sample_ids, sampleIds);
   }
+  const cut = await n4a.scoringTargets({ cut_points: [[10, 20]] }, Float64Array.of(5, 10, NaN, 30), [true, true, true, false]);
+  assert.deepEqual(cut, { values: [0, 1, null, null], validity_mask: [true, true, false, false], task_type: 'multiclass_classification' });
+  assert.equal(await n4a.scoringTargets(await n4a.predict(best, X, { sampleIds }), X.map(() => 1)), null);
   for (const trained of [best, file, text('train')]) assert.deepEqual(await n4a.trainingColumns(trained, text('wide')), wanted.columns_from_zero);
 });
 
