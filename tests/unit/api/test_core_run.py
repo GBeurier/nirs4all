@@ -279,6 +279,29 @@ def test_tuning_keeps_the_metadata_of_the_rows():
     assert set(samples["metadata"]["site"]) == {"a", "b"}
 
 
+@pytest.mark.parametrize("names", [{"sample_ids": "leaf"}, {"metadata": "leaf", "repetition": "leaf"}, {"groups": "leaf"}], ids=lambda names: "-".join(names))
+def test_an_option_of_the_search_does_not_change_the_reading_of_the_training_rows(names, tmp_path):
+    """Two scans of each leaf, which a fold keeps together with and without `storage`."""
+    leaf = np.repeat([f"leaf {row}" for row in range(10)], 2)
+    data = {"X": X[:20], "y": np.repeat(Y[:10], 2)} | {key: {"leaf": leaf} if key == "metadata" else "leaf" if key == "repetition" else leaf for key in names}
+    recipe = {"pipeline": [KFold(5), Ridge()], "tuning": {"space": {"model.alpha": [0.1, 50.0]}, "sampler": "grid", "metric": "rmse"}}
+
+    def rows(**tuning):
+        result = nirs4all.run(recipe, data, random_state=1, save_artifacts=False, **({"tuning": tuning} if tuning else {}))
+        folds = {row["fold_id"]: list(row["sample_indices"]) for row in result.filter(partition="val")}
+        return result.cv_best_score, folds
+
+    score, folds = rows()
+    stored = rows(storage=str(tmp_path / "trials"))
+    assert stored == (pytest.approx(score, rel=1e-12), folds)
+    assert list((tmp_path / "trials").iterdir())
+    # The rows of the score take the place of the folds.
+    options = {**recipe["tuning"], "score_data": (X[20:], Y[20:])}
+    scored = nirs4all.run([Ridge()], data, tuning=options, random_state=1, save_artifacts=False)
+    expected = [np.sqrt(np.mean((Ridge(alpha=alpha).fit(data["X"], data["y"]).predict(X[20:]) - Y[20:]) ** 2)) for alpha in (0.1, 50.0)]
+    assert scored.tuning_best_value == pytest.approx(min(expected), rel=1e-9)
+
+
 def test_a_search_on_the_width_of_the_intervals():
     """The half width is the residual of rank ceil((6 + 1) * 0.8) of the calibration rows, which no model learns from."""
     alphas = [0.1, 5.0, 500.0]

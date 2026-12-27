@@ -83,16 +83,14 @@ def run_on_core(
 
         if len(pipelines) != 1 or len(datasets) != 1:
             raise UnsupportedRecipe("`tuning` takes one recipe and one dataset.")
-        search = Tuning(datasets[0], tuning)
+        search = Tuning(tuning)
         beside["tuning"] = search.options
         pipelines = [_with_steps(pipelines[0], searched_steps)]
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, datasets)) for pipeline in pipelines]
-    if search is not None and search.rows is not None:
-        records = [search.rows]
-    else:
-        records = [item for data in datasets for item in items_of(data)]
-    records = [{**record, "charts": charts} for record in records]
+    records = [{**item, "charts": charts} for data in datasets for item in items_of(data)]
+    if search is not None:
+        records = [{**record, **search.rows_beside(record)} for record in records]
     try:
         runs = run_pipelines(records, pipelines, options=beside, host=PythonHost(), methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:
