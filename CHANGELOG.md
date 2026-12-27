@@ -53,6 +53,9 @@
   arrays of a host with what it says about their rows. `dataset`, `run` and `predict` of JavaScript and Octave
   use it: they read files too (Node.js), take the rows of each partition, and join the rows without a group
   in one block with a warning, where they refused them before. On a page, the same command takes arrays.
+- `dataset-read` reads one table with names, a target and spectra from its `target` alone: a column of texts is
+  metadata, with a warning. `metadata` beside `target`, or `metadata_columns` of a configuration, names the
+  columns that are no spectra. The shared scenario `dataset.one_table` shows it, with the new route `dataset`.
 - `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
   `--stop FILE`, which stops the run when this file exists. JavaScript and Octave have the function `progress`
   for the finished tasks, also on a page, and `progressCallback` (`progress_callback` in Octave) of `tuning` for the

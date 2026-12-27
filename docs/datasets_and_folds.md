@@ -32,17 +32,26 @@ The request has `input` or `matrices`:
 | --- | --- |
 | `input` | The path of a table, of a file of an instrument, of a folder, or of a configuration in YAML or JSON; a list of paths; or the configuration itself, as `{"train_x": "X.csv", "train_y": "y.csv"}` |
 | `target` | The column of the target, when `input` is one table |
+| `metadata` | Beside `target`, the columns of the table that are metadata: a name or a list. A configuration writes `metadata_columns` beside `target_column` |
 | `base_dir` | The folder of the relative paths of a configuration |
 | `matrices` | One matrix for each source, row after row. `null` is a missing value |
 | `rows` | What you say about the rows: `name`, `sources` (`name`, `headers`, `unit`), `sample_ids`, `targets` (one list for each column), `target_names`, `task_type`, `metadata`, `groups` (a column name, or one value for each row), `repetition`, `independent_unit_ids`, `partitions`, `folds` and `aggregate`. With `input`, they replace what the files say |
 | `operands` | The other inputs of the steps, by name |
+
+The most usual file is one table with names, a target and spectra, as `id;moisture;1000;1010;1020`.
+`target` is enough to read it:
+
+- a column whose cells are all texts, dates or empty is metadata, and a warning names it;
+- a column that mixes numbers and texts is refused, unless `metadata` names it;
+- a column of numbers is a feature. If its name is a word and most names are wavelengths, a warning says so:
+  name the column in `metadata` when it holds the numbers of the samples.
 
 The answer has `dataset`, a record that every command reads, and beside it the members of a run:
 `folds`, `repetition`, `aggregate`, `row_numbers` and `operands`. `summary` counts the rows, and
 `warnings` says what the reading left out. `--record record.json` writes the record in its own file.
 
 In Octave and in JavaScript, `dataset` makes this request, and `run` takes the same values. Your options replace
-what the files say. A table with a column of text needs a configuration, which gives the role of each column:
+what the files say. A configuration can give the role of each column:
 
 ```matlab
 columns = struct('metadata', {{'plot'}}, 'targets', {{'protein'}}, 'features', 'rest');
@@ -58,7 +67,7 @@ const wheat = { sources: [{ id: 'wheat', role: 'mixed', input: 'wheat.csv', para
 const data = await dataset(wheat, undefined, { groups: 'plot' });
 ```
 
-With numbers only, the path is enough: `dataset('wheat.csv', undefined, { target: 'protein' })`.
+Without other roles, the path is enough: `dataset('wheat.csv', undefined, { target: 'protein' })`.
 
 A page in a browser has no files: it gives `dataset` its arrays, and the same rules apply.
 
