@@ -135,6 +135,11 @@
   row of its recipe, and a notice gives the number of compared rows. A recipe leaves the comparison
   when fewer than half of the rows of the fullest recipe are common: `rank_warning` names it.
   `rank_score_common` of a result row is the score on the common rows, which gave the order.
+- Recipes for several targets with missing values are ranked on these rows too. Each target counts its own
+  known values, and the score is the mean of those of the targets, as in a run. `rank_notice` says it. The
+  ranking stopped with `a target value is missing`.
+- The session of a workspace predicts with the model of `workflow-run`. It stopped with `canonical
+  linear pipeline recipe required`.
 - A source of series of different lengths is read by `n4m:utilities.ragged_summary`, as the first
   step of a recipe or of the steps of this source. New rows and the model file go through the same
   summary. Another first step is refused with its name.
@@ -163,6 +168,8 @@
   draws the trials and computes the explanations in its own WebAssembly module, which must be the one of this
   release. `chart` has the option `format: 'svg'`, which gives the text of the picture, also in Node.js; a page
   draws no PNG. The page also reads the calibration that a `.n4a` file holds.
+- With `archive: true`, `calibrate` and `calibratePredictions` of JavaScript answer the bytes of a copy of the `.n4a`
+  file of the model with its calibration, also on a page.
 - `docs/SDK_API_PARITY.md` has a line for each of these functions. A test refuses a name that a language
   does not export.
 - A calibration request can leave out its options: coverage 0.9, `marginal` targets, and `error` for a
@@ -397,7 +404,15 @@
 - `validation_split` and `patience` of a network use training rows that DAG-ML draws: with the
   seed of the fit, by class for a classifier, and with the rows of one sample or group on the
   same side. The host receives them with the fit, as `watch`.
-- The notice of the seeds is one sentence. `random_state.fits` has them all.
+- `calibrate` and `robustness` compare the numbers of rows without names in one dataset only. On another dataset whose
+  rows have no names, R, Octave, JavaScript and Rust said that every calibration row trained the model. The overlap is now
+  "not checked", and names of the user are still compared. `same_names` says that the rows are those of the training.
+- A file that keeps the rows of its training, as `n4a-retrain` writes it, says why `predict` does not open it: the
+  message names `n4a-predict` and `embed_training_record`.
+- Python: an object inside the parameters of an operator, written as `{"class": ..., "params": ...}`, refuses another
+  key beside them. It had no effect.
+- The notice of the seeds is one sentence, and the only one: a draw of the recipe without a seed has no notice of its
+  own any more. `random_state.fits` has the seeds of the steps and of the operators of a host.
 - An operator that a recipe writes alone in a list of steps has the step of its role:
   `split` for a splitter, `model` for a regressor or a classifier, also when it can
   transform. This holds for the methods of Methods and for the operators of a host.
@@ -1075,6 +1090,9 @@
   wrote numbers below 2.2e-16 as 0 and numbers from 9.2e18 on as -9.2e18, without a
   message: with spectra multiplied by 1e-17, a model with SNV predicted the same value
   for every row. Numbers now keep their value. JSON files were not affected.
+- A model fitted under a preset beside a parameter that names the default of its method, such as
+  `missing_aware_nipals` with `preset: mixomics` and `max_iter: 10000`, is read again. It was refused as
+  the model of another recipe. Methods reads such a value as absent, so the preset decides.
 
 ## 0.10.0 (2026-12-19)
 

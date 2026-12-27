@@ -489,9 +489,11 @@ pub(super) fn predict_matrix(
     let library = library.ok_or("methods_library_required")?;
     let run_id = format!("predict:{hash}");
     let campaign = &package.template.campaign;
-    let recipe = StoredRecipe::of(campaign)?;
-    let outcome = if matches!(recipe, StoredRecipe::Dsl(_)) {
+    let of_dag = dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY;
+    // The archive of `workflow-run` has no recipe. It reads a matrix.
+    let outcome = if campaign.metadata.contains_key(of_dag) {
         use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows, with_unread};
+        let recipe = StoredRecipe::of(campaign)?;
         let config = recipe.config(campaign, recipe.bindings(campaign)?.1);
         let config = with_unread(config, &package.template.graph);
         let signed = campaign.metadata.get("raw_source_schema");

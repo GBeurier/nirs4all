@@ -1,7 +1,7 @@
 // How far a model can be trusted: intervals, class sets and robustness. Core calculates them.
-import { ask, call, fullPath, needsNode, warned } from './core.js';
+import { ask, call, fullPath, onPage, warned } from './core.js';
 import { datasetText, matrix, namesOf, options, predictedRows } from './dataset.js';
-import { exactJson, list, object, optional, textOf, tokens } from './json.js';
+import { answered, exactJson, list, object, optional, textOf, tokens } from './json.js';
 import { asModel, isModelFile, source } from './model.js';
 import { saveRecord, loadRecord } from './workspace.js';
 
@@ -12,31 +12,43 @@ const calibrationOptions = ({ coverages = 0.9, multiTargetPolicy = 'marginal', s
   group_by: list(groupBy), training_unit_ids: some(trainingUnitIds), training_ids: some(trainingIds), classes: some(classes),
 });
 
+// `made` asks for a copy of the file of the model with its calibration: a path, or true for its bytes.
+async function onFile(command, request, archive, made) {
+  if (made === true) {
+    const { text, made: bytes } = await ask(command, request, { archive, makes: true });
+    warned(answered(text));
+    return bytes;
+  }
+  if (made !== undefined && onPage()) throw new TypeError('A page writes no file: `archive: true` answers the bytes of the new .n4a file');
+  return warned(await call(command, request, { archive, flags: { destination: await fullPath(made) } }));
+}
+
 // Ask about the model of a run on a dataset with targets. A calibrated file is a copy of the file of the model.
 async function onDataset(command, value, data, partition, request, archive) {
   if (archive !== undefined && !isModelFile(value)) throw new TypeError('Write the model to a .n4a file with export, and give this file as the model');
   const members = { dataset: await datasetText(data), partition: optional(partition), ...request };
-  if (isModelFile(value)) return warned(await call(command, members, { archive: value, flags: { destination: await fullPath(archive) } }));
+  if (isModelFile(value)) return onFile(command, members, value, archive);
   const { kind, model } = await source(value);
   if (kind !== 'run') throw new TypeError('This needs the model of a run');
   return warned(await call(command, { model, ...members }));
 }
 
-/** Intervals or class sets for the predictions of a model, from rows with targets that it never saw. */
+/** Intervals or class sets for the predictions of a model, from rows with targets that it never saw. For the
+ * model of a `.n4a` file, `archive` is the path of a new file with the calibration, or true to answer its bytes. */
 export async function calibrate(value, data, given) {
   const { partition, archive, ...how } = options(given, ['coverages', 'unit', 'groupBy', 'multiTargetPolicy', 'smallSamplePolicy', 'trainingUnitIds', 'partition', 'archive']);
-  if (archive !== undefined) needsNode('a new .n4a file');
   return onDataset('conformal-pipeline', value, data, partition, { options: calibrationOptions(how) }, archive);
 }
 
-/** The same from predictions that you made yourself. `model` and `archive` copy the `.n4a` file of the model with its calibration. */
+/** The same from predictions that you made yourself. `model` and `archive` copy the `.n4a` file of the model with its
+ * calibration, as in `calibrate`. */
 export async function calibratePredictions(yTrue, yPred, sampleIds, given) {
   const o = options(given, ['coverages', 'multiTargetPolicy', 'smallSamplePolicy', 'unit', 'unitIds', 'groupBy', 'groups', 'classes', 'originIds', 'augmented',
     'trainingIds', 'trainingUnitIds', 'model', 'archive']);
-  if (o.model !== undefined || o.archive !== undefined) needsNode('a .n4a file with its calibration');
-  return warned(await call('conformal-predictions', {
+  if (o.model === undefined ? o.archive !== undefined : !isModelFile(o.model)) throw new TypeError('`model` is the .n4a file of the model, its path or its bytes, and `archive` needs it');
+  return onFile('conformal-predictions', {
     rows: predictedRows(yPred, sampleIds, yTrue, Boolean(o.classes), o), options: calibrationOptions({ ...o, groupBy: o.groupBy ?? Object.keys(o.groups ?? {}) }),
-  }, { archive: await fullPath(o.model), flags: { destination: await fullPath(o.archive) } }));
+  }, o.model, o.archive);
 }
 
 /** Apply a calibration, or the one of a `.n4a` file, to new predictions. With `yTrue`, its coverage. */

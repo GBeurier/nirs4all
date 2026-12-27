@@ -19,6 +19,9 @@ nirs4all stack. It aggregates:
 - `nirs4all-datasets`
 - `nirs4all-methods`
 
+Two packages work beside it, and it does not depend on them: `nirs4all-recipes` gives recipes that Core
+runs, and `nirs4all-providers` gives clients of services.
+
 It must not add independent numerical, parsing, or pipeline logic. The upstream
 projects stay the source of truth; this repository provides the canonical
 aggregate package surface, native bindings, release glue, and parity checks.

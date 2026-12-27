@@ -126,12 +126,12 @@ fn archives_of_1_10_retrain_as_1_10() {
             continue;
         }
         // The same model in the JSON of the two run commands, through the command line.
-        for (file, command, outcome) in [
-            ("pipeline", "pipeline-retrain", "/training_outcome"),
+        for (file, command, record) in [
+            ("pipeline", "pipeline-retrain", ""),
             (
                 "multimodal",
                 "native-multimodal-retrain",
-                "/target_models/0/model/training_outcome",
+                "/target_models/0/model",
             ),
         ] {
             let model = published(&format!("robust_pls.{file}.json"));
@@ -158,7 +158,7 @@ fn archives_of_1_10_retrain_as_1_10() {
                 String::from_utf8_lossy(&done.stderr)
             );
             let made: Value = serde_json::from_slice(&std::fs::read(&made).unwrap()).unwrap();
-            let outcome = serde_json::from_value(made.pointer(outcome).unwrap().clone()).unwrap();
+            let outcome = nirs4all::run_states::outcome(made.pointer(record).unwrap()).unwrap();
             let diff = max_diff(&output(&outcome, x), &numbers(&case["retrained"]));
             eprintln!("{name}: {command} vs 1.10 {diff:e}");
             assert!(diff <= 1e-9, "{command}: {diff:e}");

@@ -376,9 +376,9 @@ class MethodsCvRefitInProcessTests(unittest.TestCase):
         for wrong in ((x[0], N_SAMPLES, N_FEATURES + 1), (x[0][:-1], *x[1:]), (x[0], 2**63, 2**63)):
             self.assertIn(rectangular, refusal(names, matrices=(wrong, y)))
         self.assertIn("`y` is not a non-empty", refusal(names, matrices=(x, (y[0], N_SAMPLES, 2))))
-        for value in (math.nan, math.inf, -math.inf):
+        for value, text in ((math.nan, "1 of 4 rows have missing values"), (math.inf, "contains an infinite value"), (-math.inf, "contains an infinite value")):
             broken = (struct.pack("<d", value) + x[0][8:], *x[1:])
-            self.assertIn("contains a non-finite value", refusal(names, matrices=(broken, y)))
+            self.assertIn(text, refusal(names, matrices=(broken, y)))
         self.assertIn("both in JSON and in `matrices`", refusal(source, matrices=(x, y)))
         # Only immutable bytes are accepted: no buffer of the caller can change during or after the call.
         with self.assertRaises(TypeError):

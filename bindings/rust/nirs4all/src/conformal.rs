@@ -1,6 +1,6 @@
 //! Thin public calibration over DAG-ML's authenticated replay and kernels.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::methods::MethodsPlsController;
@@ -14,13 +14,13 @@ use dag_ml_core::{
 use serde_json::{json, Value};
 
 pub(crate) use crate::conformal_rows::CALIBRATION_MEMBER;
+use crate::conformal_rows::{calibrate_container, ConformalRequest};
 pub use crate::conformal_rows::{
     calibrate_predictions, conformal_request, ConformalOptions, ConformalRows,
     PredictionCalibration,
 };
-use crate::conformal_rows::{model_identities, ConformalRequest, PREDICTION_CALIBRATION_SCHEMA};
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
-use crate::n4a::{N4aMember, N4aMemoryBudget};
+use crate::n4a::N4aMemoryBudget;
 use crate::n4a_file::{
     open_n4a_file, write_n4a_file, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
@@ -374,104 +374,18 @@ pub fn calibrate_archive_from_file(
     )
 }
 
-/// Whether equal names mean equal samples in the training rows and in these rows.
-///
-/// A host numbers the rows that have no name: `s12`, or `<content hash>.s12`. Such a number
-/// means something in the same dataset only, which the hash proves and `s12` alone does not.
-fn same_naming(training: &BTreeSet<String>, rows: &[String]) -> bool {
-    fn dataset(name: &str) -> Option<&str> {
-        let (hash, number) = name.rsplit_once('.').unwrap_or(("", name));
-        let digits = number.strip_prefix('s').unwrap_or_default();
-        let numbered = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
-        let hash = hash.strip_prefix("n4a.").unwrap_or(hash);
-        let hashed = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-        match numbered {
-            true if name == number => None,
-            true if hashed => Some(hash),
-            _ => Some(""),
-        }
-    }
-    let known = training.iter().map(|name| dataset(name));
-    let known = known.collect::<Option<BTreeSet<_>>>();
-    known.is_some_and(|known| {
-        rows.iter().all(|name| match dataset(name) {
-            Some(hash) => known.contains(hash),
-            None => known.contains(""),
-        })
-    })
-}
-
 /// Calibrate the model of a `.n4a` from its predictions, and write a new file that holds
 /// both. The training samples and groups that a native model records are added to the ones
 /// of `options`.
 pub fn calibrate_n4a_predictions(
     source: &Path,
     rows: &ConformalRows,
-    mut options: ConformalOptions,
+    options: ConformalOptions,
     destination: &Path,
     budget: N4aMemoryBudget,
 ) -> Result<PredictionCalibration, String> {
     let file = open_n4a_file(source, budget).map_err(|e| e.to_string())?;
-    // A file of a host model has no native owner proof: its training samples stay unknown.
-    let snapshot = crate::n4a_owner::owner_snapshot(&file, budget).ok();
-    let proofs = snapshot
-        .iter()
-        .flat_map(|s| s.context.owner_proofs.values());
-    for proof in proofs {
-        let (mut samples, mut groups) = (BTreeSet::new(), BTreeSet::new());
-        if let Some(package) = proof.predictor_package() {
-            for entry in &package.training_influence.entries {
-                samples.extend(entry.physical_sample_ids.iter().map(ToString::to_string));
-                samples.extend(entry.origin_sample_ids.iter().map(ToString::to_string));
-                groups.extend(entry.group_ids.iter().map(ToString::to_string));
-            }
-        }
-        if let Some(package) = proof.initial_refit_package() {
-            for record in &package.training_relations.records {
-                samples.insert(record.sample_id.to_string());
-                samples.extend(record.origin_sample_id.iter().map(ToString::to_string));
-                groups.extend(record.group_id.iter().map(ToString::to_string));
-            }
-        }
-        let mut names = rows
-            .sample_ids
-            .iter()
-            .chain(rows.origin_ids.iter().flatten());
-        let seen = names.any(|name| samples.contains(name));
-        // Without a shared name, "none" needs names that mean the same thing on both sides.
-        if seen || !samples.is_empty() && same_naming(&samples, &rows.sample_ids) {
-            let known = options.training_ids.get_or_insert_with(BTreeSet::new);
-            known.extend(samples);
-        }
-        if !groups.is_empty() {
-            let known = options.training_unit_ids.get_or_insert_with(BTreeSet::new);
-            known.extend(groups);
-        }
-    }
-    let mut manifest = file.metadata().manifest().clone();
-    let mut calibration = calibrate_predictions(rows, &options)?;
-    calibration.models = model_identities(&manifest);
-    if calibration.models.is_empty() {
-        return Err("the file holds no model to calibrate".into());
-    }
-    let bytes = serde_json::to_vec(&calibration).map_err(|e| e.to_string())?;
-    let sha256 = crate::archive_codec::sha256(&bytes);
-    let artifact = json!({
-        "id": "conformal-calibration", "kind": "attachment", "owner": "nirs4all-core",
-        "content_type": {"id": PREDICTION_CALIBRATION_SCHEMA, "version": 1},
-        "identity": {"owner": "nirs4all-core", "schema": PREDICTION_CALIBRATION_SCHEMA,
-            "schema_version": 1, "fingerprint_profile": "sha256", "fingerprint": sha256},
-        "storage": {"kind": "embedded", "root_member": CALIBRATION_MEMBER,
-            "member_paths": [CALIBRATION_MEMBER]},
-        "requirements": null,
-    });
-    let artifact = serde_json::from_value(artifact).map_err(|e| e.to_string())?;
-    manifest.artifacts.push(artifact);
-    manifest.members.push(N4aMember {
-        path: CALIBRATION_MEMBER.into(),
-        byte_length: bytes.len() as u64,
-        sha256,
-    });
+    let (calibration, manifest, bytes) = calibrate_container(&file, rows, options, budget)?;
     let member = N4aStreamInput {
         path: CALIBRATION_MEMBER,
         source: &bytes,

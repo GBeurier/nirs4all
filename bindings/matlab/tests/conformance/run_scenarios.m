@@ -177,6 +177,11 @@ if strcmp(plan.route, 'portable')
     if given(plan, 'recipe_file'), [~, recipe] = nirs4all.command('recipe-read', struct('input', plan.recipe_file)); end
     fit = portable(recipe, data); return
 end
+if strcmp(plan.route, 'dataset') % A file of a user: the recipe holds the options.
+    options = jsondecode(recipe); options = [fieldnames(options).'; struct2cell(options).']; %#ok<NASGU>
+    said = evalc('table = nirs4all.dataset(plan.data, [], options{:});');
+    fit = object('dataset', table.record, 'warnings', nirs4all.internal.list(strtrim(strsplit(said, 'warning: ')(2:end)))); return
+end
 if strcmp(plan.route, 'conformal-rows')
     source = json(plan.data); o = jsondecode(recipe); options = named(source.calibration);
     if isfield(source.calibration, 'augmented'), options = [options {'augmented', source.calibration.augmented}]; end
@@ -268,7 +273,7 @@ text = object('catalog', member(catalog, 'result'), 'results', member(results, '
 end
 
 output = make_absolute_filename(argv(){1});
-warning('off', 'Octave:shadowed-function');
+warning('off', 'Octave:shadowed-function'); warning('off', 'backtrace');
 package = getenv('NIRS4ALL_MATLAB');
 if isempty(package), package = fullfile(fileparts(mfilename('fullpath')), '..', '..'); end
 addpath(package);

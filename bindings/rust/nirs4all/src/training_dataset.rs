@@ -16,10 +16,15 @@ pub(super) fn identity(dataset: &Value, known: Option<&Value>) -> Option<(String
 /// Whether the run in `model` trained on `dataset`: the same samples, with their names,
 /// values, targets and partitions. A model of an earlier version does not know, and says no.
 pub fn trained_on(request: &Value) -> Result<bool, String> {
-    let campaign = &request["model"]["training_outcome"]["effective_plan"]["campaign"];
-    if !campaign.is_object() {
+    let model = &request["model"];
+    if !model["training_outcome"]["effective_plan"]["campaign"].is_object() {
         return Err("`model` is the record of a run".into());
     }
     let given = io::labelled_dataset_content_identity(&request["dataset"])?;
-    Ok(campaign["metadata"][IDENTITY] == given)
+    Ok(content_of(model) == Some(&given))
+}
+
+/// The content identity of the dataset that trained a model, when it has one.
+pub(crate) fn content_of(model: &Value) -> Option<&Value> {
+    model["training_outcome"]["effective_plan"]["campaign"]["metadata"].get(IDENTITY)
 }

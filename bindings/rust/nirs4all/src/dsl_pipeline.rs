@@ -987,7 +987,7 @@ fn fit_dsl_fields(
             }
             DslDatasetRule::Groups => {
                 groups = input.pipeline.split_groups().map_err(|e| e.to_string())?;
-                warnings.extend(crate::generation::seed_draws(&mut input.pipeline)?);
+                crate::generation::seed_draws(&mut input.pipeline)?;
                 if !groups.is_empty() {
                     let declared = declare_split_groups(given.to_mut(), &groups);
                     warnings.extend(declared.map_err(|reason| format!("`group_by`: {reason}"))?);
