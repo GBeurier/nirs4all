@@ -130,6 +130,9 @@ pub struct HostRows<'a> {
     pub sample_ids: &'a [SampleId],
     pub target_names: &'a [String],
     pub groups: Option<Vec<i64>>,
+    /// For a fit: the groups in the words of the dataset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_names: Option<Vec<&'a str>>,
     pub sample_weight: Option<Vec<f64>>,
     pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
     /// Unit and position of each column. Wavelengths and wavenumbers are in nm.

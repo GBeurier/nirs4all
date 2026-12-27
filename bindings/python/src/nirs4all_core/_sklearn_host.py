@@ -178,7 +178,7 @@ class SklearnHost:
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
                 fitted = fitted if state is None else self._continued(fitted, state)
                 y = y.astype(int) if classifies else y
-                weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
+                weight = {} if rows["sample_weight"] is None else _weights(fitted, np.asarray(rows["sample_weight"]))
                 known = {}
                 unit, positions = rows["axis"] or (None, None)
                 if unit == "nm" and getattr(fitted, "_requires_wavelengths", False):
@@ -267,6 +267,7 @@ class SklearnHost:
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight", "groups") if name in reads}
+            inputs |= {"sample_weight": "optional"} if "Pipeline" in bases else {}
             if getattr(found, "takes_sample_weights", True) is False:  # An object that holds a part without weights.
                 inputs.pop("sample_weight", None)
             # A fit such as `fit(self, features, labels)` takes the target under another name.
@@ -312,6 +313,13 @@ class SklearnHost:
                 for part in path:
                     place = place.setdefault(part, {})
                 key, place[last], item = outer, item, held
+            elif held is not None and not hasattr(held, "set_params"):  # An object of the user without parameters: `made` has its own copy.
+                *path, last = inner.split("__")
+                for part in path:
+                    held = getattr(held, part)
+                getattr(held, last)  # An AttributeError names a wrong one.
+                setattr(held, last, item)
+                continue
             made.set_params(**{key: item})
         return made
 
@@ -454,8 +462,29 @@ def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
     return groups
 
 
+def _is_pipeline(operator: Any) -> bool:
+    return "Pipeline" in {base.__name__ for base in type(operator).__mro__}
+
+
+def _weights(operator: Any, weights: Any) -> dict[str, Any]:
+    """The weights of the rows as `fit` takes them: a `Pipeline` has one argument for each step that learns."""
+    if not _is_pipeline(operator):
+        return {"sample_weight": weights}
+    given = {}
+    for name, step in operator.steps:
+        if step is None or isinstance(step, str) or _is_stateless(step):
+            continue
+        if _is_pipeline(step) or "sample_weight" in inspect.signature(step.fit).parameters:
+            given.update({f"{name}__{key}": item for key, item in _weights(step, weights).items()})
+        elif (weights != weights[0]).any():
+            raise ValueError(f"the step `{name}` of the pipeline takes no sample weights, and the rows of this fit do not all have the same weight. "
+                             "Choose a step with weights, or give one row for each unit")
+    return given
+
+
 def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
-    """The names of the samples and, in a fit, the groups, when the call has an argument for them. A `Pipeline` predicts with its last step."""
+    """The names of the samples and, in a fit, the groups and the metadata, when the call has an argument for them.
+    A `Pipeline` predicts with its last step."""
     import numpy as np
 
     while action.startswith("predict") and isinstance(getattr(operator, "steps", None), list):
@@ -465,7 +494,9 @@ def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any
     if action == "fit" and _splits_by_group(operator):
         given["groups"] = _groups(operator, rows)
     elif action == "fit" and "groups" in takes and rows["groups"] is not None:
-        given["groups"] = np.asarray(rows["groups"])
+        given["groups"] = np.asarray(rows.get("group_names") or rows["groups"])
+    if action == "fit" and "metadata" in takes and rows["metadata"]:
+        given["metadata"] = {column: np.asarray(cells) for column, cells in rows["metadata"].items()}
     return given
 
 

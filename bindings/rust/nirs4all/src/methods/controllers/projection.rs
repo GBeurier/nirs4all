@@ -9,6 +9,7 @@ use crate::methods::{
 use crate::methods_contracts::N4mManifestMethod;
 use dag_ml_core::SampleId;
 use nirs4all_io_core::bands::{band_positions, in_unit};
+use nirs4all_io_core::public_dataset::is_reserved;
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -798,13 +799,14 @@ impl Layout {
         Some(y)
     }
 
-    /// The metadata columns that have a cell for each of these rows.
+    /// The metadata columns of the user that have a cell for each of these rows.
     pub fn host_metadata<'a>(&'a self, rows: &NumericView) -> BTreeMap<&'a str, Vec<&'a Value>> {
         let of_rows = |column: &'a BTreeMap<String, Value>| {
             let values = rows.sample_ids.iter().map(|id| self.get(column, id));
             values.collect::<Result<Vec<_>>>().ok()
         };
         let metadata = self.data.metadata.iter();
+        let metadata = metadata.filter(|(name, _)| !is_reserved(name));
         let metadata =
             metadata.filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)));
         metadata.collect()
@@ -827,6 +829,11 @@ impl Layout {
             (None, Some(groups)) => Some(groups.to_vec()),
             (None, None) => self.codes(&RowOperand::Relations(true), rows, false).ok(),
         };
+        let names = groups
+            .as_ref()
+            .filter(|_| decl.groups.is_none() && split_groups.is_none());
+        let name = |id| self.get(&self.data.groups, id).map(String::as_str);
+        let names = names.map(|_| rows.sample_ids.iter().map(name).collect::<Result<_>>());
         let weights = decl.sample_weight.as_ref();
         let whole_axis = AxisRef::Source {
             source: true,
@@ -839,6 +846,7 @@ impl Layout {
             sample_ids: &rows.sample_ids,
             target_names: &rows.target_names,
             groups,
+            group_names: names.transpose()?,
             sample_weight: weights
                 .map(|spec| self.numbers(spec, rows, true))
                 .transpose()?,
