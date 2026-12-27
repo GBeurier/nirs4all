@@ -157,6 +157,48 @@ fn a_summary_replaces_the_series_in_a_run_and_in_its_file() {
     }
 }
 
+/// A series that no step reads needs no summary, in the run and in its file.
+#[test]
+fn a_series_that_nothing_reads_needs_no_step() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
+    let swir = json!({"merge": {"sources": ["swir"]}});
+    let data = with(series, false);
+    let mut alone = data.clone();
+    alone["dataset"]["sources"].as_array_mut().unwrap().pop();
+    let steps = json!([SNV, swir, ridge]);
+    let record = trained(&steps, &data).unwrap();
+    let expected = trained(&json!([SNV, ridge]), &alone).unwrap();
+    for (left, right) in oof(&record).iter().zip(oof(&expected)) {
+        close(left, &right);
+    }
+    let rows = in_the_run(&record);
+    close(&rows, &in_the_run(&expected));
+    assert_eq!(record["config"]["pipeline"]["dsl"], steps);
+    for data in [&data, &alone] {
+        let answer = asked(&record, data).unwrap();
+        let ids: Vec<String> = serde_json::from_value(answer["sample_ids"].clone()).unwrap();
+        let values: Vec<Vec<f64>> = serde_json::from_value(answer["values"].clone()).unwrap();
+        close(&ids.into_iter().zip(values).collect(), &rows);
+    }
+    let archive = sealed(&record);
+    close(&replayed(&archive, &data).unwrap().0, &rows);
+    let transfer = RetrainMode::Transfer { new_model: None };
+    for mode in [RetrainMode::Full, transfer] {
+        let made = again(&archive, &data, mode).unwrap();
+        close(&replayed(&made.container, &data).unwrap().0, &rows);
+        close(&stored_rows(&made.container).unwrap().0, &rows);
+    }
+    let spxy = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
+    let concat = json!({"merge": {"sources": "concat"}});
+    for steps in [json!([concat, ridge]), json!([spxy, swir, ridge])] {
+        let error = trained(&steps, &data).unwrap_err();
+        assert!(error.contains("different lengths"), "{steps}: {error}");
+    }
+}
+
 #[test]
 fn another_first_step_on_a_series_is_named() {
     if !crate::methods::test_runtime::available() {

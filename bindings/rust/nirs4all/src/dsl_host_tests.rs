@@ -1674,7 +1674,12 @@ fn a_source_that_nothing_reads_can_be_absent() {
         return;
     }
     let host = toy("toy");
-    let complete = two_sources(0..3, 3..7);
+    let mut complete = two_sources(0..3, 3..7);
+    let partition = |row| if row < 9 { "train" } else { "test" };
+    complete["dataset"]["partitions"]["values"] = (0..12).map(partition).collect();
+    for row in 9..12 {
+        complete["fold_ids"][row] = Value::Null;
+    }
     let some = sources::lacking(complete.clone(), &[1, 4]);
     let run = |steps: Value, data: &Value| {
         let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
@@ -1692,27 +1697,47 @@ fn a_source_that_nothing_reads_can_be_absent() {
         answer.map(|answer| answer["outputs"][0]["predictions"][0]["values"].clone())
     };
     let snv = json!({"class": SNV});
-    for steps in [
-        json!([{"merge": {"sources": ["swir"]}}, ridge()]),
-        json!([snv, {"merge": {"sources": ["swir"]}}, ridge()]),
-        json!([{"model": reads(json!(["swir"]))}]),
+    let read = json!({"model": reads(json!(["swir"]))});
+    let swir = json!({"merge": {"sources": ["swir"]}});
+    let views = json!({"feature_augmentation": [snv]});
+    let ask = json!({"auto_transfer_preproc": {
+        "preprocessing_spec": [snv, SCALE], "n_components": 2, "depth": 1, "top_k": 1}});
+    let choice = |record: &Value| {
+        record["package"]["template"]["campaign"]["metadata"]["transfer_choice"].clone()
+    };
+    let mut alone = complete.clone();
+    alone["dataset"]["sources"].as_array_mut().unwrap().pop();
+    for (steps, on_one) in [
+        (json!([swir, ridge()]), json!([ridge()])),
+        (json!([snv, swir, ridge()]), json!([snv, ridge()])),
+        (json!([read]), json!([read])),
+        (json!([views, read]), json!([views, read])),
+        (json!([ask, swir, ridge()]), json!([ask, ridge()])),
+        (json!([ask, read]), json!([ask, read])),
+        (json!([views, ask, read]), json!([views, ask, read])),
     ] {
         let model = run(steps.clone(), &some).unwrap_or_else(|e| panic!("{steps}: {e}"));
-        let mut alone = complete.clone();
-        alone["dataset"]["sources"].as_array_mut().unwrap().pop();
+        let expected = run(on_one, &alone).unwrap();
+        assert_eq!(choice(&model), choice(&expected), "{steps}");
+        assert_eq!(oof(&model), oof(&expected), "{steps}");
         let all = predicted(&model, &complete).unwrap();
         assert_eq!(predicted(&model, &alone).unwrap(), all, "{steps}");
         assert_eq!(predicted(&model, &some).unwrap(), all, "{steps}");
     }
     let spxy = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
-    let read = json!({"model": reads(json!(["swir"]))});
+    let low = json!({"exclude": {"class": "toy:lib.Low"}});
     for steps in [
         json!([ridge()]),
+        json!([ask, ridge()]),
         json!([{"model": reads(json!([]))}]),
         json!([{"model": reads(json!(["nir"]))}]),
         json!([{"_or_": [read, {"model": reads(json!(["nir"]))}]}]),
-        // The folds come from the spectra of both.
+        // A step that joins the sources leaves none of them alone.
+        json!([{"merge": {"sources": "concat"}}, {"class": SCALE}, read]),
+        // The folds or the training rows come from the spectra of both.
         json!([spxy, read]),
+        json!([spxy, ask, swir, ridge()]),
+        json!([low, swir, ridge()]),
     ] {
         let error = run(steps.clone(), &some).unwrap_err().to_string();
         assert!(

@@ -4,12 +4,13 @@
 
 - **A run needs the rows of the sources that its recipe reads, and no others.** A row that another source lacks stopped the
   fit. An operator of a host that takes its sources apart can name them in `reads_sources`: its model then predicts
-  from these sources alone.
+  from these sources alone. `auto_transfer_preproc` compares these sources and no others, and a source of series that
+  nothing reads needs no summary.
 - **`scoring_targets` cuts new measured values into the classes of the training**, for the score of a model that cuts its
   target: `nirs4all_scoring_targets` in R, `scoringTargets` in JavaScript and Octave. A missing or a masked value has no class.
-- Rows of `score_data` with the declared names `s0`, `s1` of training samples stop the run, as other names do.
   Every row needs one value for each predicted target.
 - A search goes on with its trials when the recipe writes the default of a parameter of the searched model.
+- Rows of `score_data` with the declared names `s0`, `s1` of training samples stop the run, as other names do.
 - **Python: the steps of a scikit-learn `Pipeline` receive the names of the samples, the groups and the metadata of their
   rows**, as a model alone does: a model with these arguments was fitted and asked without them inside a `Pipeline`. A
   `GridSearchCV` with `cv=GroupKFold(3)` works as a step too.
