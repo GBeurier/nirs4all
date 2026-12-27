@@ -111,7 +111,10 @@ def run_on_core(
         logger.info(notice)
     result.artifacts_path = workspace
     for run in runs:
-        _draw(run, workspace, visible)
+        try:
+            _draw(run, workspace, visible)
+        except OSError as error:  # The run is complete without its pictures.
+            warnings.warn(f"The charts are not written: {error}", UserWarning, stacklevel=3)
     return result
 
 
