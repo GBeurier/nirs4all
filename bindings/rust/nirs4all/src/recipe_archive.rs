@@ -36,6 +36,7 @@ fn facets(record: &Value) -> ActionResult<(TrainingOutcome, ArtifactFacetExport)
 pub fn recipe_archive(record: &Value, budget: N4aMemoryBudget) -> ActionResult<OwnedN4a> {
     let (outcome, facets) = facets(record)?;
     let id = format!("archive:{}", outcome.run_id);
+    drop(outcome);
     let archive = seal_model_facets(&[], &Value::Null, facets, &id, false, budget)?;
     with_recipe(archive, &record["config"]["pipeline"], budget)
 }

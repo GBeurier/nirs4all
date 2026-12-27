@@ -259,22 +259,46 @@ fn validation() -> String {
 
 /// The `results` of a run record, or the view of a stored experiment. A view that was
 /// read without arrays has rows without them.
-pub(crate) fn results_view(results: &Value) -> Result<NativeResultsView, String> {
-    let rows = results["predictions"].as_array().into_iter().flatten();
-    let rows = rows.map(|row| {
-        let mut row = row.clone();
+#[derive(Deserialize)]
+struct View {
+    #[serde(default)]
+    predictions: Option<Vec<ViewRow>>,
+    #[serde(default)]
+    manifest: Value,
+    #[serde(default)]
+    score_set: Value,
+}
+
+/// Only one row at a time is a tree of values, which takes many times the memory of the row.
+struct ViewRow(NativePredictionRow);
+
+impl<'de> Deserialize<'de> for ViewRow {
+    fn deserialize<D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        let mut row = Value::deserialize(source)?;
         for name in ["sample_indices", "y_true", "y_pred", "y_proba", "weights"] {
             if row[name].is_null() {
                 row[name] = json!([]);
             }
         }
-        serde_json::from_value(row).map_err(|e| format!("results: {e}"))
-    });
-    Ok(NativeResultsView {
-        predictions: rows.collect::<Result<_, _>>()?,
-        manifest: results["manifest"].clone(),
-        score_set: results["score_set"].clone(),
-    })
+        let row = serde_json::from_value(row).map_err(serde::de::Error::custom)?;
+        Ok(Self(row))
+    }
+}
+
+impl From<View> for NativeResultsView {
+    fn from(view: View) -> Self {
+        let rows = view.predictions.into_iter().flatten();
+        Self {
+            predictions: rows.map(|row| row.0).collect(),
+            manifest: view.manifest,
+            score_set: view.score_set,
+        }
+    }
+}
+
+pub(crate) fn results_view(results: &Value) -> Result<NativeResultsView, String> {
+    let view = View::deserialize(results).map_err(|e| format!("results: {e}"))?;
+    Ok(view.into())
 }
 
 /// Answer one request on a result, or on a list of results: `query`, `top`, `best`,
@@ -292,7 +316,17 @@ impl ResultsReader {
             Some(results) => results.iter().map(results_view).collect(),
             None => results_view(results).map(|view| vec![view]),
         };
-        let mut views = views?;
+        Self::of(views?)
+    }
+
+    /// The results of several runs, from the JSON text of their list.
+    pub fn from_json(results: &str) -> Result<Self, String> {
+        let views: Vec<View> =
+            serde_json::from_str(results).map_err(|e| format!("results: {e}"))?;
+        Self::of(views.into_iter().map(NativeResultsView::from).collect())
+    }
+
+    fn of(mut views: Vec<NativeResultsView>) -> Result<Self, String> {
         for view in &mut views {
             // The score by unit selected the model, so it is the score that a reader sees.
             view.show_unit_scores().map_err(|e| e.to_string())?;
