@@ -27,4 +27,6 @@ SWEEPS = pytest.mark.parametrize("sweep", [
 def test_the_error_of_a_run_without_a_variant_that_works_names_the_first(tmp_path, sweep):
     with pytest.raises(Exception, match="n_components` upper bound is") as caught:
         _run(tmp_path, [KFold(FOLDS), sweep(30, 40)])
-    assert "Got 30 instead" in str(caught.value)
+    cause, last = str(caught.value).rstrip().rsplit("\n", 1)
+    assert "Got 30 instead" in cause
+    assert last.startswith("This error occurred in variant ")

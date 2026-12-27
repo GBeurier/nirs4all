@@ -174,6 +174,8 @@ def test_model_that_keeps_training_rows_needs_consent(data, method, params, tmp_
     model = roles.method_class(method)(n_components=2, **params)
     with pytest.raises(Exception, match="allow_training_rows_in_artifact"):
         run([KFold(3), {"model": model}], data)
+    with pytest.raises(Exception, match="Ridge` does not read `allow_training_rows_in_artifact`"):
+        run([KFold(3), {"model": Ridge(), "allow_training_rows_in_artifact": True}], data)
     with run([KFold(3), {"model": model, "allow_training_rows_in_artifact": True}], data) as result:
         archive = result.export(tmp_path / "model.n4a")
     expected = roles.method_class(method)(n_components=2, **params).fit(X, y).predict(X[:5])

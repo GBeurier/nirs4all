@@ -8,7 +8,6 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import SpectroDataset
-from tests._core_reads import score_set
 
 
 def _data(poison=False):
@@ -74,4 +73,18 @@ def test_classification_uses_real_source_predictions_and_native_selection(tmp_pa
         dataset, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
     assert result.cv_best["metric"] == "balanced_accuracy"
     assert 0 <= result.cv_best_score <= 1
+    # The inner folds are stratified: consecutive rows would give folds of one class.
+    inner = [row for row in result.predictions.filter_predictions(partition="val") if ".inner." in row["fold_id"]]
+    assert len(inner) == 12 and all(np.bincount(np.ravel(row["y_true"]).astype(int)).tolist() == [6, 6] for row in inner)
+    # The final model reads the probabilities of the sources, held out by the three folds.
+    held_out, new = np.empty((36, 2)), np.empty((12, 2))
+    for column, block in enumerate((first, second)):
+        for train, validation in KFold(3).split(block[:36]):
+            base = make_pipeline(StandardScaler(), LogisticRegression(C=0.3)).fit(block[train], y[train])
+            held_out[validation, column] = base.predict_proba(block[validation])[:, 1]
+        new[:, column] = make_pipeline(StandardScaler(), LogisticRegression(C=0.7)).fit(block[:36], y[:36]).predict_proba(block[36:])[:, 1]
+    expected = LogisticRegression(C=2).fit(held_out, y[:36]).predict_proba(new)
+    archive = result.export(tmp_path / "classification.n4a")
+    np.testing.assert_allclose(result.final["y_proba"], expected, atol=1e-6)
+    np.testing.assert_allclose(nirs4all.predict(archive, {"X": [first[36:], second[36:]]}).y_proba, expected, atol=1e-6)
     result.close()

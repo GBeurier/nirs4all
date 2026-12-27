@@ -50,3 +50,4 @@ def test_a_classifier_reports_its_test_accuracy(tmp_path: Path) -> None:
     data = _dataset(target, "binary_classification", True)
     with nirs4all.run([KNeighborsClassifier(3)], data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         assert result.best["scores"]["test"]["accuracy"] == accuracy_score(target[TEST], predicted)
+        assert {row["partition"] for row in result.predictions.filter_predictions(fold_id="final")} == {"train", "test"}

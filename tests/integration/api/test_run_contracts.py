@@ -6,18 +6,16 @@ stop at the native execution boundary in host tests and run the public DAG lane.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-from dag_ml import DagMlRuntimeError
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import GroupKFold, KFold
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, Normalizer, StandardScaler
 
 import nirs4all.api  # noqa: F401 - initialize public exports before importing backend modules
@@ -121,16 +119,17 @@ def test_public_random_operator_sweep_keeps_parameters_and_labels_aligned(
             rows = result.predictions.filter_predictions(partition="val")
             cv_rows = [row for row in rows if str(row["fold_id"]) in {"fold0", "fold1", "fold2"}]
             assert len(cv_rows) == 6
-            fold_rows = {(row["config_name"], str(row["fold_id"])): row["val_score"] for row in cv_rows}
-            errors = {}
-            for alpha in expected_alphas:
+            fold_rows = {(row["params"]["alpha"], str(row["fold_id"])): row["val_score"] for row in cv_rows}
+            alphas = list(dict.fromkeys(row["params"]["alpha"] for row in cv_rows))
+            np.testing.assert_allclose(alphas, expected_alphas, rtol=1e-11)
+            assert len({row["config_name"] for row in cv_rows}) == 2
+            for alpha in alphas:
                 for index, (train, validation) in enumerate(KFold(3).split(features)):
                     predicted = Ridge(alpha=alpha).fit(features[train], targets[train]).predict(features[validation])
                     # Keep the dataset dtype for fit and score observations in f64 as DAG-ML does.
                     residuals = predicted.astype(np.float64) - targets[validation].astype(np.float64)
                     rmse = np.sqrt(np.mean(residuals**2))
-                    errors[alpha, f"fold{index}"] = rmse
-            np.testing.assert_allclose(sorted(fold_rows.values()), sorted(errors.values()), rtol=1e-12)
+                    np.testing.assert_allclose(fold_rows[alpha, f"fold{index}"], rmse, rtol=1e-12)
 
 
 def test_random_state_repeats_the_choice_of_transform_combinations(spectro: SpectroDataset) -> None:

@@ -223,6 +223,9 @@ def test_retraining_learns_the_measured_values(mode: str, tmp_path: Path, monkey
     with nirs4all.run([StandardScaler(), Ridge()], _dataset(), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
     with nirs4all.retrain(archive, _dataset(y=PROTEIN), mode=mode, verbose=0) as retrained:
+        if mode == "full":
+            test, = retrained.predictions.filter_predictions(partition="test", fold_id="final")
+            np.testing.assert_array_equal(test["y_true"], PROTEIN[TEST])
         again = retrained.export(tmp_path / "again.n4a")
     predicted = np.ravel(nirs4all.predict(again, X[TEST]).y_pred)
     np.testing.assert_allclose(predicted, make_pipeline(StandardScaler(), Ridge()).fit(X[TRAIN], PROTEIN[TRAIN]).predict(X[TEST]), rtol=1e-4)

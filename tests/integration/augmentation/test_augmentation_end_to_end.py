@@ -14,8 +14,6 @@ These integration tests focus on the dataset and split integration.
 
 import numpy as np
 import pandas as pd
-import pytest
-from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 
 from nirs4all.data.dataset import SpectroDataset
 

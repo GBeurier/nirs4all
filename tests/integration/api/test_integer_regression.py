@@ -23,7 +23,8 @@ def test_integer_regression_keeps_measurements_metrics_and_replay(tmp_path, monk
     assert all(row["metric"] == "rmse" for row in result.predictions.filter_predictions())
     final = result.predictions.filter_predictions(fold_id="final", partition="train")[0]
     np.testing.assert_array_equal(np.sort(final["y_true"].ravel()), y)
+    expected = Ridge().fit(X, y).predict(X)
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("export/replay fitted"))
     archive = result.export(tmp_path / "regression.n4a")
-    predicted = nirs4all.predict(archive, X).y_pred
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X).y_pred), expected, atol=1e-10)
     result.close()

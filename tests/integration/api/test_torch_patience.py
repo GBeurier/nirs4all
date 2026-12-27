@@ -68,19 +68,31 @@ def test_a_trained_network_gives_a_warning_and_given_initial_weights_do_not(tmp_
             warnings.simplefilter("always")
             result = nirs4all.run([*splitter, {"model": network, "train_params": {"epochs": 60 if splitter else 300, "lr": 0.01}}], (X, y),
                                   verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path / name)
+        score = result.cv_best_score
         result.close()
-        return [str(item.message) for item in caught if "trained before this run" in str(item.message)]
+        return score, [str(item.message) for item in caught if "trained before this run" in str(item.message)]
 
     network = torch.nn.Sequential(torch.nn.Linear(20, 64), torch.nn.BatchNorm1d(64), torch.nn.ReLU(), torch.nn.Linear(64, 1))
     with torch.no_grad():
         network[0].weight.mul_(0.5)  # Initial weights that the user chose.
-    assert run(network, KFold(3)) == run(network) == []  # The first run did not train the object of the user.
+    fresh, silent = run(network, KFold(3))
+    assert silent == run(network)[1] == []  # The first run did not train the object of the user.
+
+    fitted = copy.deepcopy(network)
+    optimizer = torch.optim.Adam(fitted.parameters(), lr=0.01)
+    for _ in range(300):
+        optimizer.zero_grad()
+        torch.nn.functional.mse_loss(fitted(torch.from_numpy(X)).ravel(), torch.from_numpy(y)).backward()
+        optimizer.step()
+    seen, messages = run(fitted, KFold(3))
+    assert len(messages) == 1 and "Sequential" in messages[0]
+    assert seen < 0.7 * fresh  # The score that the warning is about.
 
     stepped, normalized = copy.deepcopy(network), copy.deepcopy(network)
     stepped.eval()(torch.from_numpy(X)).sum().backward()
     normalized(torch.from_numpy(X))
     for trained in (stepped, normalized):
-        assert len(run(trained, KFold(3))) == 1
+        assert len(run(trained, KFold(3))[1]) == 1
 
 
 def test_choices_before_a_network_keep_its_layers_and_weights(tmp_path):

@@ -35,6 +35,7 @@ def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypa
     run = nirs4all.run(pipeline, (x, y), refit=False, workspace_path=tmp_path, verbose=0)
     assert isinstance(run, RunResult)
     try:
+        assert not any(row["fold_id"] == "final" for row in run.predictions.filter_predictions())
         for (train, _), (matrix, targets) in zip(KFold(3).split(x), captured, strict=True):
             ordered = np.asarray(sorted(train, key=lambda i: f"s{i}"))
             predicted = np.empty(len(train))

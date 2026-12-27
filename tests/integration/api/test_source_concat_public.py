@@ -8,6 +8,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data import SpectroDataset
+from nirs4all.workspace import open_workspace
 
 DOCUMENTED = {"sources": {"strategy": "concat", "sources": ["source_0", "source_1"], "output_name": "spectra_and_markers", "preserve_source_info": True}}
 
@@ -42,6 +43,8 @@ def test_source_merge_matches_independent_fold_local_oracle(tmp_path, merge, mon
         # All feature sources feed one fitted model and one set of scores.
         points = result.predictions.to_dicts(load_arrays=False)
         assert len({(row["partition"], row["fold_id"]) for row in points}) == len(points)
+        with open_workspace(tmp_path) as workspace:
+            assert len(workspace.predictions(result.run_id).filter_predictions()) == len(points)
 
         archive = result.export(tmp_path / "sources.n4a")
         first, second = StandardScaler().fit(X[:, :3]), MinMaxScaler().fit(X[:, 3:])

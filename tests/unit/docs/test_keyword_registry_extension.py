@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from nirs4all import get_keyword_registry
+
 
 def _load_extension():
     pytest.importorskip("docutils")
@@ -31,6 +33,7 @@ def test_keyword_registry_extension_writes_static_json_artifact(tmp_path) -> Non
 
     static = tmp_path / "html" / "_static"
     words = json.loads((static / "keyword-registry.json").read_text(encoding="utf-8"))
+    assert words == get_keyword_registry()
     assert {"name": "_or_", "place": "generator"}.items() <= next(word for word in words if word["name"] == "_or_").items()
 
 

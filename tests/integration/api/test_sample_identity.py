@@ -99,6 +99,7 @@ def test_merged_multi_target_predictions_keep_every_target(tmp_path: Path, n_tar
     with _run(pipeline, _dataset(x, y), tmp_path / "workspace") as result:
         meta = result.best["model_id"]
         (final,) = [row for row in _rows(result, partition="test", fold_id="final") if row["model_id"] == meta]
+        assert final["n_features"] == oof.shape[1]
         np.testing.assert_array_equal(final["y_true"], y[N_TRAIN:])
         np.testing.assert_allclose(final["y_pred"], expected, **TOLERANCE)
         for fold, (_, held) in enumerate(folds):

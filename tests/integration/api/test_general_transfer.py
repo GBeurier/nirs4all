@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import subprocess
-import sys
-from pathlib import Path
-
 import numpy as np
 import pytest
-from sklearn.base import clone
 from sklearn.decomposition import PCA
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 
@@ -24,7 +19,8 @@ def test_transfer_trains_on_the_training_rows_when_the_data_declare_validation_a
     with nirs4all.run([StandardScaler(), Ridge()], (x, y), workspace_path=tmp_path / "source", verbose=0, save_charts=False) as source:
         bundle = source.export(tmp_path / "source.n4a")
     data = {"train_x": new[:30], "train_y": new_y[:30], "val_x": new[30:40], "val_y": new_y[30:40], "test_x": new[40:], "test_y": new_y[40:]}
-    result = nirs4all.retrain(bundle, data, mode="transfer", verbose=0, save_charts=False)
+    with pytest.warns(UserWarning, match="learns from 30 of 40 training rows"):
+        result = nirs4all.retrain(bundle, data, mode="transfer", verbose=0, save_charts=False)
     with result:
         exported = result.export(tmp_path / "transfer.n4a")
     scaler = StandardScaler().fit(x)
