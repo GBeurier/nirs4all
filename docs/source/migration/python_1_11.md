@@ -31,7 +31,7 @@ to change. No other engine tries it.
 | `StackingConfig(test_aggregation=TestAggregation.MEAN)`, which read new rows with the final base models | Leave `test_aggregation` out. `MEAN` is now the mean of the models of the folds |
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
 | `weights` in a merge of sources | 1.10 did not read them. Multiply the columns of a source in its list of the `by_source` branch |
-| A `RaggedSeriesSource` as a source of a run | Its summary, `RaggedSeriesEncoder(...).fit_transform(source.values)`, as a `TensorSource` |
+| A transform of `MultimodalRegressor` that reads a `RaggedSeriesSource` | `RaggedSeriesEncoder(...)` as a step before the model: `{"branch": {"by_source": True, "steps": {"growth": [RaggedSeriesEncoder(roles.RaggedSummary())]}}}`. The transform then reads the summary |
 | `on_incompatible` in a merge of sources | Sources of several widths have no stack: `{"merge": {"sources": "concat"}}` |
 | `source_0` in a recipe, for a source with an `id` in `DatasetConfigs.from_io` | The `id` |
 | `DatasetConfigs.from_io_infer(path)` | `plan = nirs4all_io.infer(path)`, then `DatasetConfigs.from_io(plan)` |
@@ -82,6 +82,7 @@ of the whole recipe.
 | `result.get("best_rmse")` and other uses of a result as a mapping | The attribute: `result.best_rmse`. A row such as `result.best` is still a mapping |
 | `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
+| `result.export(path, source=row)` with the row of a base model of a stack | The same call. The file keeps the complete recipe, and answers with this base model |
 | `result.artifacts_path` | The same name. It is the folder of the workspace |
 | `result.execution_lane`, `to_rt_result()`, `detach()` | Removed |
 | `result.validate(nan_threshold=...)`, `check_nan_metrics`, `check_empty` | `result.validate()`. It has the option `raise_on_failure` only |

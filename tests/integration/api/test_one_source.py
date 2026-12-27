@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pickle
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +21,6 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVR
 
 import nirs4all
-from nirs4all import UnsupportedRecipe
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalRegressor, TensorPCA
 from nirs4all.operators.transforms import RaggedSeriesEncoder
@@ -88,7 +90,6 @@ def test_scores_and_predictions_are_those_of_scikit_learn(kind: str, values: Any
     assert abs(expected - _rmse(cross_val_predict(Ridge(), encoded, Y, cv=KFold(3)))) > 1e-4
 
 
-@pytest.mark.xfail(raises=UnsupportedRecipe, strict=True, reason="Core does not read series of different lengths yet")
 @pytest.mark.parametrize("form", ["steps", "lane"])
 def test_uneven_series_follow_the_same_rule(form: str, tmp_path: Path) -> None:
     lengths = RNG.integers(3, 8, N)
@@ -103,6 +104,30 @@ def test_uneven_series_follow_the_same_rule(form: str, tmp_path: Path) -> None:
         model = make_pipeline(*chain, Ridge()).fit(series.values.take_rows(train), Y[train])
         expected[held_out] = model.predict(series.values.take_rows(held_out))
     np.testing.assert_allclose(score, _rmse(expected), rtol=1e-9)
+
+
+def test_uneven_series_beside_spectra(tmp_path: Path) -> None:
+    lengths = RNG.integers(2, 9, N)
+    offsets = np.r_[0, lengths.cumsum()]
+    series = RaggedSeriesSource(RNG.normal(size=(offsets[-1], 1)) + np.repeat(Y, lengths)[:, None], offsets, IDS, channel_names=["co2"])
+    dataset = MultimodalDataset({"growth": series, "spectra": TensorSource(SPECTRA, IDS, representation_id="signal_1d")}, sample_ids=IDS, y=Y)
+    encoder = RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False))
+    lanes = {"branch": {"by_source": True, "steps": {"growth": [encoder, StandardScaler()], "spectra": [StandardScaler()]}}}
+    score, predicted = _run([KFold(3), lanes, CONCAT, {"model": Ridge()}], dataset, tmp_path)
+    # The summary of a series reads no other series, so it can be a table here.
+    table = np.hstack([encoder.fit_transform(series.values), SPECTRA.astype(float)])
+    model = make_pipeline(StandardScaler(), Ridge())
+    np.testing.assert_allclose(score, _rmse(cross_val_predict(model, table, Y, cv=KFold(3))), rtol=1e-9)
+    np.testing.assert_allclose(predicted, model.fit(table, Y).predict(table), rtol=1e-9)
+    # Another session has not loaded Methods yet when it reads the series of the new rows.
+    (tmp_path / "rows").write_bytes(pickle.dumps(dataset))
+    code = "import pickle, sys, numpy, nirs4all; numpy.save(sys.argv[3], nirs4all.predict(sys.argv[1], pickle.load(open(sys.argv[2], 'rb'))).y_pred)"
+    files = [str(tmp_path / name) for name in ("model.n4a", "rows", "answer.npy")]
+    shown = subprocess.run([sys.executable, "-c", code, *files], capture_output=True, text=True, check=False)
+    assert shown.returncode == 0, shown.stderr
+    np.testing.assert_array_equal(np.ravel(np.load(files[-1])), predicted)
+    with pytest.raises(ValueError, match="`n4m:utilities.ragged_summary` reads them first: .* the first step reads the other sources too"):
+        nirs4all.run([KFold(3), {"model": MultimodalRegressor({"growth": StandardScaler(), "spectra": PCA(3)}, Ridge())}], dataset, verbose=0, workspace_path=tmp_path)
 
 
 @pytest.mark.parametrize("steps", [

@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sample_indices` count the rows that you gave, also when a partition with your own name stands before the others.
 ### Functions of 1.10 that come back
 
+- A `RaggedSeriesSource` trains a recipe again: `RaggedSeriesEncoder(roles.RaggedSummary(...))` is the first step
+  that reads it, alone or in the steps of this source beside other ones. New rows and `.n4a` files work.
+- `result.export(path, source=row)` and `nirs4all.predict(row, X)` accept a base model of a stack.
+- Pipelines that do not predict the same training rows are ranked on the rows that all of them predict.
+  `result.notices` gives their number. Before, the pipeline with fewer rows was not ranked.
 - `NIRSPipeline.transform(X)` gives the rows that the model reads. The new `nirs4all.transform(model, data, "snv")`
   gives them after one step too, with the names and the wavelengths of the columns, for each branch and
   source. `get_transformers()` describes the steps.

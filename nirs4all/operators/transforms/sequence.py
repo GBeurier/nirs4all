@@ -18,6 +18,7 @@ class RaggedSeriesEncoder(TransformerMixin, BaseEstimator):
     The input is a :class:`nirs4all_io.ragged.RaggedSeriesBatch`: each series has its own number of observations, and all
     have the same channels. The columns follow the channels, then the statistics; the length comes last. The observations
     have equal weights, whatever their times. The fit keeps the channels only, so new series can have other lengths.
+    In a recipe, it is the first step on its source: Core runs the procedure, and the source names the channels.
 
     Args:
         procedure: ``roles.RaggedSummary(include_duration=False, include_presence=False)`` with its other settings. The
@@ -28,6 +29,10 @@ class RaggedSeriesEncoder(TransformerMixin, BaseEstimator):
     def __init__(self, procedure: Any, *, channel_names: Sequence[str] | None = None) -> None:
         self.procedure = procedure
         self.channel_names = channel_names
+
+    def recipe_steps(self, before: list[Any], step: Any) -> list[Any]:
+        """The step of a recipe: the procedure itself."""
+        return [*before, self.procedure]
 
     def fit(self, X: Any, y: Any = None) -> Self:
         """Keep the channels of the training series, which must have a summary."""

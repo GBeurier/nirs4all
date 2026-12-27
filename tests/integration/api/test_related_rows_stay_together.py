@@ -52,7 +52,7 @@ def test_rows_without_a_group_label_stay_together_with_a_warning(values: list[An
     """Unlabelled rows can be replicates of one sample, so no fold separates them, as in SDK 1.10.0."""
     unlabelled = set(range(12))
     labels = [missing if i in unlabelled else value for i, value in enumerate(values)]
-    with pytest.warns(UserWarning, match="12 of 30 rows have no `unit`, so their group is unknown"):
+    with pytest.warns(UserWarning, match="12 of 24 training rows have no label in 'unit', so their sample or group is unknown"):
         result = nirs4all.run(
             [{"split": GroupKFold(3), "group_by": "unit"}, Ridge()], _dataset(24, {"unit": labels}),
             verbose=0, save_artifacts=False, save_charts=False, plots_visible=False,

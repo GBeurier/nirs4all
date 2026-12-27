@@ -106,9 +106,11 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
 
 
 def name_of(model: NativePipeline) -> str:
-    """The name of the final model: the one that the recipe gives, or the one of its operator."""
+    """The name of the model that answers: the one that the recipe gives, or the one of its operator."""
     nodes = model._record["training_outcome"]["effective_plan"]["graph_plan"]["graph"]["nodes"]
+    outputs = {output["node_id"] for output in (model._record.get("package") or {}).get("output_bindings", ())}
     models = [node for node in nodes if node["kind"] == "model"]
+    models = [node for node in models if node["id"] in outputs] or models
     return str(models[-1]["metadata"].get("dsl_name") or models[-1]["operator"].replace(":", ".").rsplit(".", 1)[-1]) if models else ""
 
 
