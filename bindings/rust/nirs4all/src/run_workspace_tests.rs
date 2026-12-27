@@ -114,6 +114,44 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     assert!(command(&root, "workspace-remove-run", &[("run-id", "other")]).is_err());
 }
 
+/// The names of the classes come back from the workspace, for the rows and for its model file.
+#[test]
+fn a_workspace_keeps_the_names_of_the_classes() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let mut data = data();
+    let names = Vec::from_iter((0..12).map(|row| ["Lot é", "b"][(row / 2) % 2]));
+    data["dataset"]["y"] = json!({"dtype": "<U5", "shape": [12], "values": names});
+    data["dataset"]["task_type"] = json!("classification");
+    let model = json!({"model": {"class": "n4m:models.classification.pls_lda"}});
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [model]});
+    let request = json!({"dataset": data, "pipeline": recipe, "workspace": temp.path()});
+    let made = run(&request, "run:named").unwrap();
+    let classes = json!([["Lot é", "b"]]);
+    let query = json!({"name": "query", "run_id": "run:named", "arrays": true});
+    let stored = call(temp.path(), query).unwrap()["result"].take();
+    assert_eq!(stored["predictions"], made["results"]["predictions"]);
+    let axes = stored["manifest"]["classification_axes"]
+        .as_array()
+        .unwrap();
+    assert!(!axes.is_empty());
+    for axis in axes {
+        assert_eq!(axis["label_names"], classes[0]);
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("model.n4a");
+    let named = [
+        ("run-id", "run:named"),
+        ("destination", path.to_str().unwrap()),
+    ];
+    command(temp.path(), "workspace-export-model", &named).unwrap();
+    let archive = crate::n4a_native_package::load_native_predictor_package(&path).unwrap();
+    let output = &archive.predictor_package().unwrap().output_bindings[0];
+    assert_eq!(json!(output.class_labels), classes);
+}
+
 #[test]
 fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
     if !crate::methods::test_runtime::available() {

@@ -17,10 +17,11 @@ use crate::methods_contracts::{NativeLinearPipelineFacts, NativePipelineRecipe};
 use dag_ml_core::artifact_facets::*;
 use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ControllerManifest,
-    ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NumericMatrix, NumericView,
-    Phase, PortablePredictorPackage, PredictCohortConstructionRequest, PredictCohortRole,
-    RefitArtifactRecord, SampleId, SampleRelationSet, StateBytes, TrainingOutcome,
-    TrainingReplayRequest, TrainingRequest, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
+    ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NumericMatrix,
+    NumericView, Phase, PortablePredictorPackage, PredictCohortConstructionRequest,
+    PredictCohortRole, RefitArtifactRecord, SampleId, SampleRelationSet, StateBytes,
+    TrainingOutcome, TrainingReplayRequest, TrainingRequest,
+    TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
 use nirs4all_io_core::{canonical_json::parse_json_value, public_dataset as io};
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
@@ -41,6 +42,7 @@ use io_package_provider::{
 };
 #[path = "stored_recipe.rs"]
 mod stored_recipe;
+use crate::pipeline_workflow::dsl_series::{has_series, tables};
 use crate::pipeline_workflow::dsl_sources::{as_read, with_training_bands};
 pub(crate) use stored_recipe::{StoredRecipe, RECIPE_MEMBER};
 
@@ -168,6 +170,8 @@ pub(crate) struct ActionInput<'a> {
     pub(crate) partition: &'a str,
     pub(crate) schema_policy: NativeSchemaPolicy,
     pub(crate) memory_budget: N4aMemoryBudget,
+    /// Prepares Methods, which summarizes the series of a record before the model reads them.
+    pub(crate) runtime: &'a dyn Fn() -> ActionResult<()>,
 }
 
 /// Calibration carries the host's independent-record policy; WASM never calibrates.
@@ -336,6 +340,10 @@ fn rows_as_read<'a>(
     signed: Option<&Value>,
     value: &'a Value,
 ) -> ActionResult<(Cow<'a, Value>, Vec<String>)> {
+    if let Cow::Owned(value) = tables(value, config).map_err(NativeActionError::Record)? {
+        let (read, warnings) = rows_as_read(config, signed, &value)?;
+        return Ok((Cow::Owned(read.into_owned()), warnings));
+    }
     let Some(schemas) = config["sources"].as_array() else {
         let source_id = config["source_id"].as_str().unwrap_or_default();
         let same = |signed: &&Value| compare_schema(value, source_id, signed).is_ok();
@@ -634,7 +642,8 @@ impl StoredTraining {
         let anchor = self
             .metadata("raw_source_schema")
             .ok_or_else(|| mismatch("the model does not name its bands"))?;
-        compare(normalized, &self.source_id, anchor)
+        let read = tables(normalized, &config).map_err(NativeActionError::Record)?;
+        compare(&read, &self.source_id, anchor)
     }
 
     /// Every fitted step before the model.
@@ -1027,6 +1036,9 @@ pub(crate) fn prepare_action(
     let raw = decode_record(bytes, request.memory_budget)?;
     if let Some(id) = &input_id {
         validate_dataset_descriptor(embedded_record(container, id)?.0, bytes, &raw)?;
+    }
+    if has_series(&raw, source_id) {
+        (request.runtime)()?;
     }
     let metadata_anchor = campaign.metadata.get("raw_source_schema");
     let new = metadata_anchor.filter(|_| input_id.is_none());
@@ -2441,6 +2453,8 @@ pub fn prepare_predict_portable(
                 NativeSchemaPolicy::AllowUnavailable
             },
             memory_budget: request.memory_budget,
+            // The host of a browser has it already.
+            runtime: &|| Ok(()),
         },
         PrepareMode::Predict,
     )?;

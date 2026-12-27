@@ -1,0 +1,34 @@
+schema: nirs4all.test-scenario.v0
+id: native.sources.series
+title: "Series of different lengths beside spectra"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_source_scenarios.py"
+route: native
+data: data/dense_and_series.json
+query_record: data/dense_and_series.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        by_source: true
+        steps:
+          spectra: [{class: "n4m:preprocessing.scatter.snv"}]
+          growth: [{class: "n4m:utilities.ragged_summary", params: {include_duration: false, include_presence: false}}]
+    - {merge: {sources: concat}}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# Each sample has two to six observations of two channels. Their summary is the mean, the standard
+# deviation, the lowest and the highest value of each channel, and the number of observations. The
+# file has the series in another order than the samples.
+expect:
+  outcome: run
+  anchor: anchors/native.sources.series.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}

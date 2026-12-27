@@ -682,7 +682,8 @@ ranking: give `metric`, or the `dataset` to rank.
 
 A request with `model`, the answer of `pipeline-run`, in place of `results` reads the runs that it
 holds, one or several. `notes` needs it. `pipeline-model` takes the same `model`, and a `row` of
-these answers, and gives the record of the model of that row. Without `row`, it is the best model.
+these answers, and gives the record of the model of that row. Without `row`, it is the best model. The record of a base
+model of a stack keeps the complete recipe, and predicts with the base model.
 
 In Python:
 
@@ -846,6 +847,9 @@ objects. The new rows of a prediction bring their own words.
 - A model of the host with the attribute `reads_sources`, such as `MultimodalRegressor` of the
   Python SDK, takes all the sources apart, by their names. A search names its parameters as
   those of any model: `model__alpha`, `transformers__image__n_components`.
+- A source of series of different lengths (`source_kind: ragged_series`) is read by
+  `n4m:utilities.ragged_summary`, as the first step of the recipe or of the list of this source. It
+  gives one row for each series: the statistics of each channel, and the number of observations.
 - Another step refuses the source by its name.
 
 A prediction takes `dataset` instead of `sample_ids` and `x`: a record with these sources by

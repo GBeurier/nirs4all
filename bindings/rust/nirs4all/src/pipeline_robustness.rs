@@ -21,6 +21,7 @@ use crate::n4a_owner_native::recipe_record;
 use crate::n4m_roles::{recipe_step, scalars, uses_axis};
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{training_samples, Observed, Points};
+use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
 use crate::pipeline_workflow::{retrain_pipeline, FittedPipeline};
 
@@ -488,7 +489,8 @@ pub fn robustness_pipeline(
         .chain(audit.calibration.as_mut().map(|cohort| &mut cohort.dataset))
         .chain(&mut request.training);
     for dataset in datasets {
-        let read = with_training_bands(&model["config"], &signed, dataset)?;
+        let given = tables(dataset, &model["config"])?;
+        let read = with_training_bands(&model["config"], &signed, &given)?;
         *dataset = read.0;
         warnings.extend(read.1);
     }

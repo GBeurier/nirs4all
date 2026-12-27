@@ -164,7 +164,7 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
     }
     let (held, warnings) = told(json!({"group_by": "batch"}), &empty);
     assert!(
-        warnings.contains("3 of 12 rows have no `batch`"),
+        warnings.contains("3 of 12 training rows have no label in 'batch'"),
         "{warnings}"
     );
     let unknown = [3, 4, 5].map(|row| held.contains(names[row].as_str().unwrap()));
@@ -396,6 +396,43 @@ fn a_split_reads_the_folds_of_a_file() {
     let refused = run(recipe, &data).unwrap_err();
     let expected = "name 1 of 4 rows that are not training rows of the dataset: 12.";
     assert!(refused.contains(expected), "{refused}");
+}
+
+/// The folds that a splitter made, read in the results and written in a file, make the same run.
+#[test]
+fn the_folds_of_a_run_written_in_a_file_give_the_same_run() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = no_labels(data());
+    let split = json!({"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}});
+    let recipe = |split: Value| json!([{"split": split}, SCALE, {"model": {"class": RIDGE}}]);
+    let made = run(recipe(split), &data).unwrap();
+    let rows = made["results"]["predictions"].as_array().unwrap().iter();
+    let folds = rows.filter(|row| {
+        let fold = row["fold_id"].as_str().unwrap();
+        row["partition"] == "val" && fold.starts_with("fold")
+    });
+    let folds = folds.map(|row| {
+        let val: Vec<usize> = serde_json::from_value(row["sample_indices"].clone()).unwrap();
+        let train = Vec::from_iter((0..12).filter(|row| !val.contains(row)));
+        json!({"train": train, "val": val})
+    });
+    let folds = Vec::from_iter(folds);
+    assert_eq!(folds.len(), 3);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("folds.json");
+    std::fs::write(&path, json!(folds).to_string()).unwrap();
+    let read = run(recipe(json!(path)), &data).unwrap();
+    assert_eq!(oof(&read), oof(&made));
+    assert_eq!(predict(&read), predict(&made));
+    let scores = |record: &Value| {
+        let reports = record["training_outcome"]["score_set"]["reports"]
+            .as_array()
+            .unwrap();
+        Vec::from_iter(reports.iter().map(|report| report["metrics"].clone()))
+    };
+    assert_eq!(scores(&read), scores(&made));
 }
 
 /// The numbers of a file count every row of the dataset, and one in ten can be unknown.

@@ -31,7 +31,7 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         written = {}
         for key, item in value.items():
             if key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
-                written[key] = {name: write_recipe(steps, reference, _steps=_steps) for name, steps in item.items()}
+                written[key] = {name: _named(steps, reference, _steps) if name == "steps" else write_recipe(steps, reference, _steps=_steps) for name, steps in item.items()}
             else:
                 item = _search(item) if key in ("finetune_params", "tuning") else item
                 written[key] = write_recipe(item, reference, _steps=_steps and key in _STEP_LISTS, _transforms=key in _TRANSFORMS)
@@ -56,6 +56,13 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
     if hasattr(value, "test_fold") and _is_splitter(value) and not isinstance(value, type):  # `PredefinedSplit` holds its folds.
         return {"folds": [{"train": train.tolist(), "val": held_out.tolist()} for train, held_out in value.split()]}
     return reference(value, role="transformer") if _transforms and _is_both(value) else reference(value)
+
+
+def _named(steps: Any, reference: Callable[..., Any], expand: bool) -> Any:
+    """The steps of a branch, or those of each of its sources or groups."""
+    if not isinstance(steps, Mapping):
+        return write_recipe(steps, reference, _steps=expand)
+    return {name: write_recipe(item, reference, _steps=expand) for name, item in steps.items()}
 
 
 def _of_one_kind(choices: list[Any]) -> list[Any]:
