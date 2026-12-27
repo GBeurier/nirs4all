@@ -1143,7 +1143,7 @@ In JavaScript it is `model.explain(X, { explain: { group_width: 10 } })`, in Oct
 | `n_background`, `background_indices` | 100 | The number of background rows, drawn with `seed` among all rows or among the ones that you name |
 | `sample_indices` | all | The rows to explain |
 | `group_width`, `group_ranges` | see below | The columns that move together |
-| `n_permutations`, `n_coalitions`, `seed` | 10, automatic, 91 | The draws of `permutation` (`n_permutations`), `kernel` and `lime` (`n_coalitions`) |
+| `n_permutations`, `n_coalitions`, `seed` | 10, automatic, 91 | The draws of `permutation` (`n_permutations`), `kernel` and `lime` (`n_coalitions`). Another method refuses them |
 | `lime_kernel_width`, `lime_ridge` | automatic, 1 | The width of the kernel that weighs the masks of `lime` (0: `0.75 * sqrt(groups)`), and the penalty on its coefficients |
 | `output` | the first | The target or the class that the summary is about, by its index or its name. The values are given for all of them |
 
