@@ -51,6 +51,14 @@ test_that("sample names are exact, unique, and the same for the rows of X and y"
   expect_identical(unlist(record(named, y, ids)$sample_ids), ids)
 })
 
+test_that("training rows without a group are one block, with a warning", {
+  skip_without_core()
+  expect_warning(data <- nirs4all_dataset(X[1:5, ], y[1:5], groups = c("a", NA, NA, "b", "b")), "2 of 5 training rows have no label in 'groups'")
+  block <- unlist(jsonlite::fromJSON(data$record, simplifyVector = FALSE)$dataset$groups$values)
+  expect_identical(block[2], block[3])
+  expect_false(block[2] %in% c("a", "b"))
+})
+
 test_that("factors, text and logical values are classes, and numbers are measured values", {
   skip_without_core()
   known <- record(X, example$label)
