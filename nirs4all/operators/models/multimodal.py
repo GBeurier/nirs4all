@@ -49,9 +49,6 @@ class TensorPCA(TransformerMixin, BaseEstimator):
 class _Multimodal(BaseEstimator):
     """A transform for each source, then one model on what they give."""
 
-    #: Core gives this model each source apart: `X` maps the name of a source to its block.
-    reads_sources = True
-
     def __init__(
         self, transformers: Mapping[str, Any], model: Any, *, fusion: str = "early", source_weights: Mapping[str, float] | None = None,
         missing_source_policy: str = "error",
@@ -89,6 +86,11 @@ class _Multimodal(BaseEstimator):
             else:
                 self.transformers = {**self.transformers, name: value}
         return self
+
+    @property
+    def reads_sources(self) -> tuple[str, ...]:
+        """Core gives this model each source apart: `X` maps the name of a source to its block. It needs these ones only."""
+        return tuple(self.transformers)
 
     @property
     def takes_sample_weights(self) -> bool:
