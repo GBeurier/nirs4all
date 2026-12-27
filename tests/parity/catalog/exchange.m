@@ -5,7 +5,7 @@ f = fopen('probe.bin', 'rb', 'ieee-le');
 x = fread(f, [8, numel(ids)], 'double').';
 fclose(f);
 apply = @(model) nirs4all.nativeJSON(nirs4all.predict(model, x, 'sampleIds', ids));
-received = apply(nirs4all.loadModel('incoming'));
+copyfile('incoming', 'incoming.json'); received = apply(nirs4all.loadModel('incoming.json'));
 trained = nirs4all.run(fileread('pipeline'), fileread('dataset'), 'saveArtifacts', false);
 nirs4all.export(trained, 'outgoing.json'); movefile('outgoing.json', 'outgoing');
 own = apply(trained);
