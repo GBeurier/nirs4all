@@ -24,6 +24,7 @@ Y = X[:, 0] + 0.4 * _RNG.normal(size=40)
 TRAIN, SCORE, HELD_OUT = slice(0, 24), slice(24, 32), slice(32, 40)
 SAMPLES = [f"sample-{index}" for index in range(24)]
 GROUPS = [f"batch-{index % 6}" for index in range(24)]
+NAMED = {"X": X[TRAIN], "y": Y[TRAIN], "sample_ids": SAMPLES, "groups": GROUPS}
 
 
 class _IdentityRidge(RegressorMixin, BaseEstimator):
@@ -76,7 +77,7 @@ def test_training_identities_do_not_reach_a_scikit_learn_model(model: Any, path:
     scores = [_rmse(Y[SCORE], estimator.predict(X[SCORE])) for estimator in fitted]
     expected = fitted[int(np.argmin(scores))].predict(X[HELD_OUT])
 
-    result = _tune([{"model": model}], path, values, tmp_path, (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None))
+    result = _tune([{"model": model}], path, values, tmp_path, NAMED)
 
     assert _trial_scores(result) == pytest.approx(dict(zip(values, scores, strict=True)), rel=1e-9)
     np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[HELD_OUT]).y_pred), expected, rtol=1e-9)
@@ -112,7 +113,7 @@ def test_scored_identities_do_not_reach_a_scikit_learn_model(model: Any, path: s
     scores = [_rmse(Y[SCORE], estimator.predict(X[SCORE])) for estimator in fitted]
     scored = {"X": X[SCORE], "y": Y[SCORE], "sample_ids": [f"scored-{index}" for index in range(8)]}
 
-    result = nirs4all.run([{"model": model}], (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None), workspace_path=tmp_path, verbose=0, tuning={
+    result = nirs4all.run([{"model": model}], NAMED, workspace_path=tmp_path, verbose=0, tuning={
         "engine": "optuna", "sampler": "grid", "n_trials": 2, "space": {path: values}, "metric": "rmse", "direction": "minimize", "score_data": scored,
     })
     assert _trial_scores(result) == pytest.approx(dict(zip(values, scores, strict=True)), rel=1e-9)
@@ -141,7 +142,7 @@ def _calibrated_radius(predictor: Any) -> float:
 
 def test_training_identities_reach_a_model_that_names_them(tmp_path: Path) -> None:
     _IdentityRidge.received.clear()
-    result = _tune([StandardScaler(), {"model": _IdentityRidge()}], "model.alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None))
+    result = _tune([StandardScaler(), {"model": _IdentityRidge()}], "model.alpha", [0.5], tmp_path, NAMED)
     assert [trial["status"] for trial in result.searches[0]["trials"]] == ["scored"]
     assert _IdentityRidge.received and all(list(received) == SAMPLES for received in _IdentityRidge.received)
 

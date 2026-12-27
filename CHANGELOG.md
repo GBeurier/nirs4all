@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   targets, groups, folds and copies. `predict`, `explain`, `calibrate`, `robustness` and the search use the same way.
 - `winner` of `tuning` is gone. Give the rows that score the final model as the test rows of the dataset:
   `(X, y, {"train": rows, "test": rows})`. `tuning` with `score_data` accepts any form of dataset for the training.
+- `tuning` reads the training rows as a run without it. With `storage`, `score_data` or `calibration_data`, `repetition`
+  was refused and repeated `sample_ids` were duplicates. The training rows are a dataset of `run`: write
+  `{"X": X, "y": y, "sample_ids": names, "groups": labels}` in place of a tuple of five, and a dataset with only its
+  training rows in place of `{"dataset": ..., "selector": ...}`. `score_data` and `calibration_data` still take both.
 - The numbers of a metadata column stay whole when another partition does not have this column: the name of
   a sample is `7`, as it is when each partition has the column. It was `7.0`.
 - `sample_indices` count the rows that you gave, also when a partition with your own name stands before the others.

@@ -130,9 +130,10 @@ def test_transfer_reads_the_bands_of_the_frozen_preprocessing(trained, tmp_path)
 def test_tuning_score_data(tmp_path):
     def tune(name, frame, gap=None):
         (tmp_path / name).mkdir()
-        fit, score = ({"dataset": _data(tmp_path / name, *cohort), "selector": {"partition": cohort[0]}} for cohort in (("train", TRAIN, TRAIN_Y, "1300"), ("test", frame, NEW_Y, gap)))
+        fit, score = (_data(tmp_path / name, *cohort) for cohort in (("train", TRAIN, TRAIN_Y, "1300"), ("test", frame, NEW_Y, gap)))
         return nirs4all.run([{"model": Ridge()}], fit, verbose=0, tuning={
-            "space": {"alpha": [1e-6, 1.0]}, "sampler": "grid", "n_trials": 2, "metric": "rmse", "direction": "minimize", "score_data": score,
+            "space": {"alpha": [1e-6, 1.0]}, "sampler": "grid", "n_trials": 2, "metric": "rmse", "direction": "minimize",
+            "score_data": {"dataset": score, "selector": {"partition": "test"}},
         })
 
     tuned = tune("reversed", NEW[BANDS[::-1]])
