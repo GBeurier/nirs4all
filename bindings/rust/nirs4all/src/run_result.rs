@@ -4,12 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::methods::FINAL_MODEL_OF_FOLD;
+use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    branch_name, joins_models, step_text, ClassificationProbabilityBlock, FoldId, GraphSpec,
-    NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
-    RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
-    GROUP_MODELS_METADATA_KEY, UNCOMPARED_ROWS, UNPREDICTED_ROWS,
+    branch_name, joins_models, refit_params, step_text, ClassificationProbabilityBlock, FoldId,
+    GraphSpec, NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition,
+    PredictionUnitId, RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome,
+    VariantId, GROUP_MODELS_METADATA_KEY, UNCOMPARED_ROWS, UNPREDICTED_ROWS,
 };
 use dag_ml_results::{
     NativePredictionRow, NativeResultsView, ScoreLink, ScoreLinks, ScorePurpose,
@@ -111,6 +112,12 @@ fn hidden(masks: &Option<Vec<Vec<bool>>>) -> Option<&[Vec<bool>]> {
     masks.concat().contains(&false).then_some(masks)
 }
 
+/// Whether the probabilities are those of the predicted samples, in any order.
+fn same_samples(probabilities: &ClassificationProbabilityBlock, block: &PredictionBlock) -> bool {
+    let [own, others] = [&probabilities.sample_ids, &block.sample_ids];
+    own == others || BTreeSet::from_iter(own) == BTreeSet::from_iter(others)
+}
+
 /// Predictions of one model for test rows that have no target to score.
 struct UnscoredTest<'a> {
     key: ScoreReportKey,
@@ -166,7 +173,7 @@ fn unscored_tests<'a>(
                         p.producer_node == block.producer_node
                             && p.partition == block.partition
                             && p.fold_id == block.fold_id
-                            && p.sample_ids == block.sample_ids
+                            && same_samples(p, block)
                     }),
                     model,
                     truth: vec![vec![0.0; width]; rows],
@@ -202,7 +209,7 @@ fn scored_arrays(outcome: &TrainingOutcome) -> BTreeMap<ScoreReportKey, Arrays<'
                         && p.producer_port == block.producer_port
                         && p.partition == block.partition
                         && p.fold_id == block.fold_id
-                        && p.sample_ids == block.sample_ids
+                        && same_samples(p, block)
                 }),
             };
             found.insert(key, arrays);
@@ -213,6 +220,9 @@ fn scored_arrays(outcome: &TrainingOutcome) -> BTreeMap<ScoreReportKey, Arrays<'
     let selected = selected.map(|average| (&outcome.selected_variant_id, average));
     let others = outcome.variant_oof_averages.iter();
     let others = others.flat_map(|v| v.oof_averages.iter().map(|a| (&v.variant_id, a)));
+    let measured = outcome.fold_predictions.0.iter();
+    let measured = measured.flat_map(|v| v.oof_averages.iter().map(|a| (&v.variant_id, a)));
+    let others = others.chain(measured);
     for (variant, average) in selected.chain(others) {
         let block = &average.predictions;
         let samples = block.unit_ids.iter().map(|unit| match unit {
@@ -300,11 +310,13 @@ impl<'a> Classes<'a> {
             .ok_or_else(|| format!("the model answers {label}, which is no class of the target: the run reads the target as classes. If it holds measured values, declare the task `regression` in the dataset"))
     }
 
-    /// The probabilities of `block` in the order of the trained classes.
-    fn columns(&self, block: &ClassificationProbabilityBlock, order: &[(i64, usize)]) -> Vec<f64> {
+    /// The probabilities of `samples`, with the trained classes in their order.
+    fn columns(&self, block: &ClassificationProbabilityBlock, samples: &[String]) -> Vec<f64> {
+        let rows = block.sample_ids.iter().map(|id| id.as_str());
+        let rows = rows.zip(&block.values).collect::<BTreeMap<_, _>>();
         let mut found = Vec::new();
-        for (_, at) in order {
-            let row = &block.values[*at];
+        for sample in samples {
+            let row = rows[sample.as_str()];
             for label in &self.values[..self.trained] {
                 let column = block.class_labels.iter().position(|other| other == label);
                 found.push(column.map_or(0.0, |column| row[column]));
@@ -411,11 +423,10 @@ fn residual_name(graph: &GraphSpec, join: &NodeSpec) -> Option<String> {
     };
     let name = |node: &NodeSpec| Some(described(node, &Value::Null)?["name"].as_str()?.to_owned());
     let (base, learner) = (part("residual_base")?, part("residual_learner")?);
-    let own = name(learner)?;
-    if learner.metadata.contains_key("dsl_name") {
-        return Some(own);
+    match join.metadata.get("dsl_name") {
+        Some(own) => own.as_str().map(str::to_owned),
+        None => Some(format!("Residual_{}+{}", name(base)?, name(learner)?)),
     }
-    Some(format!("Residual_{}+{own}", name(base)?))
 }
 
 /// The models of the run: name, operator, parameters and the steps before each one.
@@ -457,6 +468,9 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         if let Some(name) = join.and_then(|join| residual_name(graph, join)) {
             model["name"] = json!(format!("{name} (learner)"));
         }
+        if let Some(own) = own.and_then(|own| refit_params(&own.metadata)) {
+            model["refit_params"] = json!(own);
+        }
         model["steps"] = steps.filter_map(operator).collect();
         model["preprocessings"] = json!(text);
         model["branch"] = json!(own.and_then(|own| branch_name(&own.metadata)));
@@ -490,11 +504,20 @@ pub(crate) fn run_results(
     // A report of an average names no pipeline: it is the one of its outcome.
     let mut pipelines = vec![selected; score_set.reports.len()];
     for other in facts.others {
-        // Every outcome has the validation reports of all the pipelines.
+        // Every outcome has the reports of the folds of all the pipelines.
+        let pipeline = &other.selected_variant_id;
+        let key = |report: &RegressionMetricReport, pipeline: &VariantId| {
+            let mut key = report.key();
+            key.variant_id.get_or_insert_with(|| pipeline.clone());
+            key
+        };
+        let known = score_set.reports.iter().zip(&pipelines);
+        let known = known.map(|(report, pipeline)| key(report, pipeline));
+        let known = known.collect::<BTreeSet<_>>();
         let own = other.score_set.reports.iter();
-        let own = own.filter(|report| report.partition != PredictionPartition::Validation);
+        let own = own.filter(|report| !known.contains(&key(report, pipeline)));
         score_set.reports.extend(own.cloned());
-        pipelines.resize(score_set.reports.len(), &other.selected_variant_id);
+        pipelines.resize(score_set.reports.len(), pipeline);
     }
     for (report, pipeline) in score_set.reports.iter().zip(pipelines) {
         if report.level == PredictionLevel::Sample && role(&report.partition).is_some() {
@@ -610,7 +633,7 @@ pub(crate) fn run_results(
             let shape = vec![order.len() as i64, row.target_width];
             row.arrays_present = true;
             let ids = order.iter().map(|(_, at)| rows.samples[*at].to_owned());
-            row.sample_ids = Some(ids.collect());
+            let ids = ids.collect::<Vec<_>>();
             row.sample_indices = order.iter().map(|(index, _)| *index).collect();
             row.y_pred = numbers(rows.predicted, None)?;
             row.y_true = numbers(rows.truth, rows.observed)?;
@@ -623,10 +646,11 @@ pub(crate) fn run_results(
             row.y_true_mask = rows.observed.map(mask);
             if let Some((classes, block)) = classes.as_ref().zip(rows.probabilities) {
                 if classes.soft.contains(&scope(key)) {
-                    row.y_proba = classes.columns(block, &order);
+                    row.y_proba = classes.columns(block, &ids);
                     row.y_proba_shape = vec![order.len() as i64, classes.trained as i64];
                 }
             }
+            row.sample_ids = Some(ids);
         }
         link_scores(&mut row, key, &reports);
         rows.push(row);
@@ -681,6 +705,9 @@ pub(crate) fn run_results(
     });
     if let Some(choice) = metadata.get(TRANSFER_CHOICE) {
         manifest["run"][TRANSFER_CHOICE] = choice.clone();
+    }
+    if let Some(points) = metadata.get(CUT_POINTS) {
+        manifest["run"][CUT_POINTS] = points.clone();
     }
     let split = outcome.effective_plan.campaign.split_invocation.as_ref();
     if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain) {

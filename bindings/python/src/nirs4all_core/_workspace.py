@@ -106,7 +106,10 @@ class Workspace:
         return deepcopy(self._catalog["runs"])
 
     def find_runs(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        """Return the runs by date: name, `status` (`finished` or `failed`), dates, datasets, models and metrics."""
+        """Return the runs by date: name, `status` (`finished` or `failed`), dates, datasets, models and metrics.
+
+        A failed run has its `error`, and the finished `trials` of its search with `tuning`.
+        """
         return self._read("find_runs", dataset=dataset)["result"]
 
     def predictions(self, *run_ids: str) -> Predictions:
@@ -270,6 +273,7 @@ class WorkspaceSession:
     ) -> dict[str, Any]:
         """Return points, target and sample order, provenance and any intervals.
 
+        Without `sample_ids`, the names of the rows of `X` are `predict:1`, `predict:2`...
         `metadata` gives the text columns that a branch by metadata reads. `dataset`, in place
         of the others, has the rows with their sources, names and metadata. A model that reads
         several sources or repetitions needs it.
@@ -282,7 +286,9 @@ class WorkspaceSession:
         if dataset is not None:
             rows = {"dataset": _record(dataset)}
         else:
-            rows = {"x": X.tolist() if hasattr(X, "tolist") else X, "sample_ids": list(sample_ids)}
+            rows = {"x": X.tolist() if hasattr(X, "tolist") else X}
+            if sample_ids is not None:
+                rows["sample_ids"] = list(sample_ids)
             if metadata is not None:
                 rows["metadata"] = {name: list(metadata[name]) for name in metadata}
         answer = self._workspace._read(
@@ -330,9 +336,15 @@ def open_workspace(path: str | Path, *, cli: str | Path | None = None, snapshot:
     Every read fails with ``revision_conflict`` once another process wrote.
     With ``snapshot=True`` reads keep returning the opened state, until a run
     is removed. ``export`` needs the current revision in both cases.
+    A folder without a workspace raises ``FileNotFoundError``.
     """
     root = Path(path).absolute()
-    receipt = native_workspace(root, "list", read_only=True, verify_objects=True, cli=cli)
+    try:
+        receipt = native_workspace(root, "list", read_only=True, verify_objects=True, cli=cli)
+    except RuntimeError as error:
+        if str(error).endswith("holds no workspace"):
+            raise FileNotFoundError(str(error)) from None
+        raise
     if unsupported := receipt["result"].get("unsupported"):
         warnings.warn(f"{root} holds entries of another version of nirs4all that cannot be read: {unsupported}", stacklevel=2)
     return Workspace(root, receipt, cli, snapshot)

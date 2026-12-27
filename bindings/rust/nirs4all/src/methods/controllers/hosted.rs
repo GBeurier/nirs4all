@@ -52,6 +52,8 @@ pub(super) struct HostNode {
     seeded: AtomicBool,
     /// What the columns of its rows are, when they are not one matrix.
     pub(super) read: OnceLock<Layout>,
+    /// Where the groups and the metadata of its rows are, when its predictions read them.
+    pub(super) labels: OnceLock<Layout>,
 }
 
 impl HostNode {
@@ -84,6 +86,7 @@ impl HostNode {
             task,
             seeded: AtomicBool::new(false),
             read: OnceLock::new(),
+            labels: OnceLock::new(),
         })))
     }
 
@@ -131,7 +134,8 @@ impl HostNode {
         } = &self.task;
         let watched = call.rows.watch.is_some();
         let answer = operator_clock(|| self.host.call(&call));
-        let mut answer = answer.map_err(|HostError { message, refused }| {
+        let mut answer = answer.map_err(|error: HostError| {
+            let message = error.message;
             let fold = fold_id.as_ref().map(|fold| format!(", fold `{fold}`"));
             let fold = fold.unwrap_or_default();
             // Each level of inner folds leaves fewer rows, and a small dataset can run out of them.
@@ -143,10 +147,14 @@ impl HostNode {
                  inner folds beside the steps, as {{\"inner_cv\": {{\"kind\": \"kfold\", \"n_splits\": 5}}}}"
             ));
             let rows = rows.unwrap_or_default();
-            DagMlError::RuntimeValidation(format!(
+            let failure = DagMlError::RuntimeValidation(format!(
                 "`{id}` failed in {action:?} at step `{node_id}`{fold}: {message}{rows}"
             ))
-            .caused_by_operator(refused.then_some(message))
+            .caused_by_operator(error.refused.then_some(message));
+            match error.pruned {
+                true => failure.that_prunes(),
+                false => failure,
+            }
         })?;
         if watched {
             answer
@@ -297,9 +305,12 @@ impl HostState {
         x: &NumericMatrix,
         sample_ids: &[SampleId],
     ) -> Result<Option<NumericMatrix>> {
+        let labels = self.node.labels.get();
         let rows = HostRows {
             x: Some(x),
             sample_ids,
+            group_names: labels.and_then(|layout| layout.group_names(sample_ids)),
+            metadata: labels.map_or_else(BTreeMap::new, |layout| layout.host_metadata(sample_ids)),
             ..HostRows::default()
         };
         let answer = self.node.call(action, Some(self.handle), rows, None)?;
@@ -419,7 +430,7 @@ impl Fitted {
             x: Some(x),
             y,
             sample_ids,
-            metadata: layout.host_metadata(rows),
+            metadata: layout.host_metadata(sample_ids),
             ..HostRows::default()
         };
         let answer = state

@@ -182,6 +182,8 @@ pub struct ChartOptions {
 
 /// A chart name with its options and its source: `result` is the answer of a pipeline run, of an
 /// opened experiment or of [`compare_preprocessings`], `dataset` is a public dataset record.
+/// A list of answers in `result` shows the models of several runs. A chart of one run, such as
+/// `pipeline_diagram`, shows the first of them, or the first on the `dataset` of the options.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChartRequest {
@@ -197,9 +199,23 @@ pub struct ChartRequest {
 /// Describe one chart. Bins, means and quantiles need a configured Methods runtime.
 pub fn describe(request: &ChartRequest) -> Result<Chart> {
     let options = &request.options;
-    let result = || match &options.by_sample {
-        Some(by) => predictions::read(&request.result)?.by_sample(by),
-        None => predictions::read(&request.result),
+    let runs = match &request.result {
+        Value::Array(runs) => runs.as_slice(),
+        run => std::slice::from_ref(run),
+    };
+    let asked = |run: &&Value| {
+        let dataset = &run["results"]["predictions"][0]["dataset"];
+        dataset
+            .as_str()
+            .is_some_and(|name| options.names_dataset(name))
+    };
+    let run = runs.iter().find(asked).or(runs.first());
+    let run = run.unwrap_or(&Value::Null);
+    let read = |run: &Value| predictions::read(run)?.level(options.by_sample.as_ref());
+    let result = || {
+        let mut others = runs.iter().enumerate();
+        let first = others.next().map_or(&Value::Null, |(_, run)| run);
+        others.try_fold(read(first)?, |all, (at, run)| all.with(read(run)?, at))
     };
     let mut chart = match request.chart.as_str() {
         "observed_predicted" => result()?.models(options, true, false),
@@ -210,26 +226,26 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
         "score_distribution" => scores::distribution(&result()?, options),
         "candlestick" => scores::candlestick(&result()?, options),
         "branch_summary" => scores::branches(&result()?, options),
-        "pipeline_diagram" => diagram::pipeline(&result()?, &request.result, options),
+        "pipeline_diagram" => diagram::pipeline(&read(run)?, run, options),
         "spectra" => {
             let table = data::read(&request.dataset, None)?;
             data::spectra(&[table], options.partition.as_deref(), false)
         }
         "spectral_distribution" => {
             let mut table = data::read(&request.dataset, None)?;
-            table.samples.place_validation(&request.result);
-            data::spectral_distribution(&[table], &request.result)
+            table.samples.place_validation(run);
+            data::spectral_distribution(&[table], run)
         }
         name @ ("folds" | "targets") => {
             let mut samples = data::read(&request.dataset, None)?.samples;
-            samples.place_validation(&request.result);
+            samples.place_validation(run);
             match name {
-                "folds" => data::folds(samples, &request.result),
-                _ => data::targets(samples, &request.result),
+                "folds" => data::folds(samples, run),
+                _ => data::targets(samples, run, false),
             }
         }
         name @ ("preprocessing_planes" | "preprocessing_measures" | "dataset_distances") => {
-            let comparison = Deserialize::deserialize(&request.result).map_err(|error| {
+            let comparison = Deserialize::deserialize(run).map_err(|error| {
                 format!("`{name}` draws the answer of `compare_preprocessings`: {error}")
             })?;
             match name {
@@ -238,7 +254,7 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
                 _ => preprocessings::distances(&comparison),
             }
         }
-        "exclusion_chart" => steps::exclusion(&request.dataset, &request.result),
+        "exclusion_chart" => steps::exclusion(&request.dataset, run),
         name @ ("augment_chart" | "augment_details_chart") => Err(format!(
             "`{name}` shows the copies that a run makes, and no result keeps their spectra: write \
              the step `{name}` in the recipe, after its `sample_augmentation`"

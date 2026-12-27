@@ -326,6 +326,7 @@ impl N4aRetrainFacts {
             let made = n4a_owner_native::retrain_stored(
                 &self.stored,
                 n4a_owner_native::NativeRetrainRequest {
+                    random_state: None,
                     mode,
                     record,
                     runtime: loaded(),

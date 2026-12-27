@@ -114,6 +114,124 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     assert!(command(&root, "workspace-remove-run", &[("run-id", "other")]).is_err());
 }
 
+/// The list of runs tells which run left a model out, and why.
+#[test]
+fn a_run_without_one_of_its_models_says_so_in_the_list() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let class = "n4m:models.pls.pls_regression";
+    let model =
+        |components| json!({"model": {"class": class, "params": {"n_components": components}}});
+    let steps = json!([{"class": SCALE}, model(2), model(500)]);
+    let recipe =
+        json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"id": "two", "pipeline": steps}});
+    let request = json!({"dataset": data(), "pipeline": recipe, "workspace": temp.path()});
+    run(&request, "run:two").unwrap();
+    let runs = command(temp.path(), "workspace-runs", &[]).unwrap();
+    assert_eq!(
+        (&runs[0]["status"], &runs[0]["failed_variants"]),
+        (&json!("finished"), &json!(1))
+    );
+    let warnings = runs[0]["warnings"].to_string();
+    assert!(
+        warnings.contains("1 of 2 variants failed") && warnings.contains("500"),
+        "{warnings}"
+    );
+}
+
+/// Hours of trials are not lost when every one of them fails.
+#[test]
+fn a_failed_run_keeps_the_trials_of_its_search() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let model = json!({"class": "n4m:models.pls.pls_regression"});
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": model}],
+        "tuning": {"sampler": "grid", "space": {"model__n_components": [500, 600]}}});
+    let request = json!({"dataset": data(), "pipeline": recipe, "workspace": temp.path()});
+    run(&request, "run:search").unwrap_err();
+    let runs = command(temp.path(), "workspace-runs", &[]).unwrap();
+    assert_eq!(runs[0]["status"], "failed");
+    let trials = runs[0]["trials"].as_array().unwrap();
+    assert_eq!(trials.len(), 2);
+    for (trial, count) in trials.iter().zip([500, 600]) {
+        assert_eq!(trial["params"], json!({"model__n_components": count}));
+        assert_eq!(trial["status"], "failed");
+        assert!(trial["error"]
+            .as_str()
+            .unwrap()
+            .contains(&count.to_string()));
+    }
+}
+
+/// A stored run has the choices, the predictions and the recipe of the run in memory.
+#[test]
+fn a_stored_run_keeps_its_choices_its_predictions_and_every_variant_of_its_recipe() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let pls = |params: Value| json!({"class": "n4m:models.pls.pls_regression", "params": params});
+    let temp = tempfile::tempdir().unwrap();
+    let rows = |id: &str| {
+        let query = json!({"name": "query", "run_id": id, "arrays": true});
+        let stored = call(temp.path(), query).unwrap()["result"].take();
+        crate::results_read::read_results(&stored, &json!({"name": "query", "arrays": true}))
+            .unwrap()
+    };
+    let recipe = |steps: Value| json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
+    let search = json!({"sampler": "grid", "model_params": {"n_components": [1, 2, 3]}});
+    let searched = json!([{"model": pls(json!({})), "finetune_params": search}]);
+    let request =
+        json!({"dataset": data(), "pipeline": recipe(searched), "workspace": temp.path()});
+    let live = run(&request, "run:searched").unwrap();
+    let read = json!({"name": "query", "arrays": true});
+    let live = crate::results_read::read_results(&live["results"], &read).unwrap();
+    assert_eq!(live, rows("run:searched"));
+    let last = |rows: &[Value]| {
+        let mut rows = rows.iter();
+        let found = rows.find(|row| row["fold_id"] == "final" && row["partition"] == "test");
+        found.unwrap().clone()
+    };
+    let (chosen, averaged) = (
+        last(&live),
+        live.iter().find(|row| row["fold_id"] == "avg").unwrap(),
+    );
+    assert_eq!(chosen["refit_context"], "standalone");
+    assert_eq!(averaged["refit_context"], Value::Null);
+    // The same number of components, written by hand, gives the same predictions.
+    let alone = recipe(json!([{"model": pls(chosen["best_params"].clone())}]));
+    run(
+        &json!({"dataset": data(), "pipeline": alone, "workspace": temp.path()}),
+        "run:alone",
+    )
+    .unwrap();
+    assert!(chosen["best_params"]["n_components"].is_number());
+    assert_eq!(last(&rows("run:alone"))["y_pred"], chosen["y_pred"]);
+
+    let variants =
+        json!([{"_or_": [null, {"class": SCALE}]}, {"model": pls(json!({"n_components": 2}))}]);
+    for jobs in [1, 2] {
+        let id = format!("run:jobs.{jobs}");
+        let name = format!("kept.{jobs}");
+        let mut request = json!({"dataset": data(), "pipeline": recipe(variants.clone()),
+            "n_jobs": jobs, "workspace": temp.path()});
+        run(&request, &id).unwrap();
+        let label = [("recipe-id", name.as_str()), ("from-run", id.as_str())];
+        command(temp.path(), "workspace-recipe-save", &label).unwrap();
+        let saved = command(temp.path(), "workspace-recipe", &[("recipe-id", &name)]).unwrap();
+        request["pipeline"] = saved["pipeline"].clone();
+        request.as_object_mut().unwrap().remove("workspace");
+        let again = run(&request, "run:again").unwrap();
+        let found = again["training_outcome"]["variant_records"]
+            .as_array()
+            .unwrap();
+        assert_eq!(found.len(), 2, "{saved}");
+    }
+}
+
 /// The names of the classes come back from the workspace, for the rows and for its model file.
 #[test]
 fn a_workspace_keeps_the_names_of_the_classes() {
@@ -258,6 +376,18 @@ fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
         assert!(last.ends_with("export it to keep it"), "{last}");
         crate::n4a_owner_native::recipe_archive(&made, Default::default()).unwrap();
     }
+    // The error of a run that fails stays the first one.
+    let folder = temp.path().join("failed");
+    let made = crate::run_options::with_options(&json!({ "workspace": folder }), || {
+        kept("run:b", &Value::Null, &Value::Null, || {
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::write(&folder, "a file").unwrap();
+            Err(RunError::from("the model did not fit"))
+        })
+    });
+    let message = made.unwrap_err().message;
+    let first = "the model did not fit. The failed run is not recorded: ";
+    assert!(message.starts_with(first), "{message}");
 }
 
 #[test]

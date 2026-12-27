@@ -1,8 +1,10 @@
 //! Keep a run in the workspace that its option `workspace` names: a finished run with its
 //! results and its model, a failed one with its error. `results_path` names a folder that
 //! gets the same experiment, without a catalog.
+use std::cell::RefCell;
 use std::path::Path;
 
+use dag_ml_core::{HostHpoTerminalTrial, TrialNames};
 use serde_json::{json, Value};
 
 use crate::native_workspace::{self, CATALOG, SCHEMA};
@@ -42,6 +44,32 @@ fn save(root: &Path, record: &Value) -> Result<(), String> {
     call(root, operation).map(drop)
 }
 
+thread_local! {
+    /// The finished trials of the search of the present run.
+    static TRIALS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keep the new ones of the finished trials of a search: a run that fails later still has them.
+pub(crate) fn keep_trials(finished: &[HostHpoTerminalTrial], names: &TrialNames) {
+    use HostHpoTerminalTrial::{Complete, Failed, Pruned};
+    if crate::run_options::workspace().is_none() {
+        return;
+    }
+    let shown = |trial: &HostHpoTerminalTrial| match trial {
+        Complete { evidence } => json!({"status": "scored", "score": evidence.score,
+            "params": names.written(evidence.params.clone())}),
+        Pruned { evidence } => {
+            json!({"status": "pruned", "params": names.written(evidence.params.clone())})
+        }
+        Failed { params, error, .. } => json!({"status": "failed", "error": error,
+            "params": names.written(params.clone())}),
+    };
+    TRIALS.with_borrow_mut(|kept| {
+        let new = finished.iter().skip(kept.len());
+        kept.extend(new.map(shown));
+    });
+}
+
 /// The run whose copy is not written, with a warning: the training can have taken hours.
 fn unsaved(mut record: Value, reason: &str) -> Value {
     if let Some(warnings) = record["results"]["manifest"]["run"]["warnings"].as_array_mut() {
@@ -76,7 +104,10 @@ pub(crate) fn kept(
     };
     ensure(&root)?;
     let started = crate::clock::now();
-    let mut error = match run() {
+    TRIALS.take();
+    let ran = run();
+    let trials = TRIALS.take();
+    let mut error = match ran {
         Ok(record) => {
             return Ok(match save(&root, &record) {
                 Ok(()) => record,
@@ -89,7 +120,7 @@ pub(crate) fn kept(
         let mut failed = json!({
             "name": "record_failed_run", "run_id": run_id, "error": error.message,
             "dataset": dataset_name, "recipe": name,
-            "started_at": started, "completed_at": crate::clock::now(),
+            "started_at": started, "completed_at": crate::clock::now(), "trials": trials,
         });
         let fields = failed.as_object_mut().expect("a mapping");
         fields.retain(|_, value| !value.is_null());

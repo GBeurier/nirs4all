@@ -19,7 +19,6 @@ class OptunaStudy:
             import optuna
         except ImportError as error:
             raise ImportError("`engine: optuna` needs the package optuna; install it, or write `engine: n4m`") from error
-        optuna.logging.set_verbosity(optuna.logging.WARNING)
         pruners = {
             "none": optuna.pruners.NopPruner,
             "median": optuna.pruners.MedianPruner,
@@ -29,11 +28,17 @@ class OptunaStudy:
         self._optuna = optuna
         self._options = options
         self._parameters = {one["name"]: one for one in options["parameters"]}
-        self._phase: int | None = None
+        self._phase = 0
         self._complete = False
         self._trials: dict[int, Any] = {}
         direction, pruner = options["direction"], pruners[options["pruner"]]()
-        self._study = optuna.create_study(direction=direction, sampler=self._sampler(options["sampler"], 0), pruner=pruner)
+        # The brackets of Hyperband follow the name of the study, which has a random one by default.
+        level = optuna.logging.get_verbosity()
+        optuna.logging.set_verbosity(max(level, optuna.logging.WARNING))
+        try:
+            self._study = optuna.create_study(study_name="nirs4all", direction=direction, sampler=self._sampler(options["sampler"], 0), pruner=pruner)
+        finally:
+            optuna.logging.set_verbosity(level)
         # A complete grid stops the study, which here has no loop of its own.
         self._study.stop = self._stop  # type: ignore[method-assign]
         forced = {}
@@ -49,7 +54,7 @@ class OptunaStudy:
         """Another seed for each phase: with the same one, a phase repeats the first values of the one before."""
         samplers, seed = self._optuna.samplers, self._options["seed"] + phase
         if name == "grid":
-            space = {name: range(len(one["labels"])) for name, one in self._parameters.items()}
+            space = {name: range(len(one["labels"])) if one["labels"] else one["grid"] for name, one in self._parameters.items()}
             structures = self._options["structures"]
             space |= {STRUCTURE: range(len(structures))} if len(structures) > 1 else {}
             return samplers.GridSampler(space, seed=seed)
@@ -57,11 +62,14 @@ class OptunaStudy:
 
     def ask(self, trial: int, phase: int | None) -> dict[str, Any] | None:
         """The place of the structure and the values of its parameters, or None when the grid is complete."""
-        if phase != self._phase:
-            self._phase = phase
-            self._study.sampler = self._sampler(self._options["phases"][phase].get("sampler") or "tpe", phase or 0)
-        if self._complete:
-            return None
+        phases, at = self._options["phases"], max(phase or 0, self._phase)
+        if self._complete and at == self._phase:  # The trials that a complete grid leaves go to the next phase.
+            at += 1
+            if at >= len(phases):
+                return None
+        if at != self._phase:
+            self._phase, self._complete = at, False
+            self._study.sampler = self._sampler(phases[at], at)
         asked = self._trials[trial] = self._study.ask()
         structures, structure = self._options["structures"], 0
         if len(structures) > 1:

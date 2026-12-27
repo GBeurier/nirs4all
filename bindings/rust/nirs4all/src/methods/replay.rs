@@ -80,6 +80,8 @@ pub(crate) struct MethodsPredictor {
     store: FeatureStore,
     /// The sources that the model reads. Empty for one row of numbers.
     sources: Vec<SourceColumns>,
+    /// Whether a model reads the groups or the metadata of the rows.
+    labelled: bool,
     /// What the host says of the states that it loads.
     warnings: Vec<String>,
 }
@@ -129,11 +131,13 @@ impl MethodsPredictor {
             runtime.clone(),
         )))?;
         let sources = SourceColumns::signed(&package.template.campaign.metadata)?;
+        let graph = &package.effective_plan.graph_plan.graph;
+        let labelled = reads_labels(graph)?;
         let store = register_methods_for_graph(
             &mut controllers,
             runtime,
             MethodsOperandBindings::new(),
-            Some(&package.effective_plan.graph_plan.graph),
+            Some(graph),
         )?;
         let opened = OpenPredictor::open(
             Arc::new(predictor),
@@ -145,6 +149,7 @@ impl MethodsPredictor {
             opened,
             store,
             sources,
+            labelled,
             warnings: warnings.into_iter().collect(),
         })
     }
@@ -194,8 +199,8 @@ impl MethodsPredictor {
         // The bindings of one recipe share one source, thus the same relations.
         let rows = cohort.envelopes.values().filter_map(new_relations);
         self.store.bind_rows(&rows.collect::<Vec<_>>())?;
-        if !self.sources.is_empty() {
-            let operands = source_operands(&self.sources, &cohort.envelopes)?;
+        if self.labelled || !self.sources.is_empty() {
+            let operands = source_operands(&self.sources, &cohort.envelopes, self.labelled)?;
             self.store.bind_operands(operands)?;
         }
         let provider = MethodsPortableReplayProvider::new(cohort.envelopes.clone(), cohort.inputs)?
@@ -251,13 +256,21 @@ pub(crate) fn new_relations(envelope: &ExternalDataPlanEnvelope) -> Option<&Samp
     new.or(envelope.coordinator_relations.as_ref())
 }
 
-/// The columns of each source, for each input, with the words of its tables. Empty for
-/// one row of numbers.
+/// Whether a prediction of this graph reads the groups or the metadata of its rows.
+pub(crate) fn reads_labels(graph: &dag_ml_core::GraphSpec) -> Result<bool> {
+    let session = crate::methods::host::host_session();
+    let read = session.map_or(Ok(false), |session| session.reads_labels(graph));
+    read.map_err(DagMlError::RuntimeValidation)
+}
+
+/// The columns of each source, for each input, with the words of its tables, or with the groups
+/// and the metadata of the rows when a model is `labelled`. Empty for one row of numbers.
 pub(crate) fn source_operands(
     sources: &[SourceColumns],
     envelopes: &BTreeMap<String, ExternalDataPlanEnvelope>,
+    labelled: bool,
 ) -> Result<MethodsOperandBindings> {
-    if sources.is_empty() {
+    if sources.is_empty() && !labelled {
         return Ok(MethodsOperandBindings::new());
     }
     let table = |source: &SourceColumns| matches!(source.form, Some(SourceForm::Table(_)));
@@ -267,8 +280,8 @@ pub(crate) fn source_operands(
             sources: sources.to_vec(),
             ..MethodsDatasetOperands::default()
         };
-        // The words of the new rows.
-        if let Some(rows) = new_relations(envelope).filter(|_| table) {
+        // The words of the new rows, or their names.
+        if let Some(rows) = new_relations(envelope).filter(|_| table || labelled) {
             data.prepare(rows)?;
         }
         Ok((key.clone(), std::sync::Arc::new(data)))

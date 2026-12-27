@@ -103,7 +103,18 @@ class RunResultTest(unittest.TestCase):
         self.assertEqual((result.run_id, result.execution_engine), ("run:names", "dag-ml"))
         self.assertEqual(result.validate(), {"valid": True, "issues": [], "nan_count": 0, "total_count": result.num_predictions})
         self.assertIn(f"rmse: {result.best_rmse:.4f}", result.summary())
+        scores = [f"    {name}: {score:.4f}" for name, score in result.best["scores"]["test"].items()]
+        self.assertEqual(str(result).split("\n"), [f"RunResult: {result.num_predictions} predictions", "  Datasets: wheat", "  Models: ridge", "  Best: ridge", *scores])
         self.assertEqual(len(result.predictions.to_dataframe()), result.num_predictions)
+
+    def test_a_run_without_a_final_model_lists_its_models_in_validation(self):
+        result = RunResult(run_pipelines([{"dataset": data()}], [{"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": {"class": RIDGE}}], "refit": False}]))
+        entry = result.models["ridge"]
+        self.assertIsNone(result.final)
+        self.assertIsNone(entry["final_entry"])
+        self.assertIsNone(result.cv_best["refit_context"])
+        self.assertEqual(entry["cv_score"], result.cv_best_score)
+        self.assertTrue(math.isnan(result.final_score) and math.isnan(entry["final_score"]))
 
     def test_a_row_names_the_model_to_export(self):
         best, other = self.result.top(2)
@@ -111,6 +122,11 @@ class RunResultTest(unittest.TestCase):
             self.assertTrue(self.result.export(Path(folder) / "best.n4a", source=best).exists())
             with self.assertRaisesRegex(ValueError, "has no final model of its own"):
                 self.result.export(Path(folder) / "other.n4a", source=other)
+            # The same row of another run, and a mapping that is no row of a run.
+            for foreign in ({**best, "run_id": "run:other"}, {"id": "foreign"}):
+                with self.assertRaisesRegex(ValueError, "run"):
+                    self.result.export(Path(folder) / "foreign.n4a", source=foreign)
+            self.assertEqual([path.name for path in Path(folder).iterdir()], ["best.n4a"])
 
     def test_several_recipes_on_several_datasets(self):
         other = data()
@@ -129,7 +145,11 @@ class RunResultTest(unittest.TestCase):
             alone = RunResult(run_pipeline(other, recipes[1]))
             self.assertAlmostEqual(barley.best_score, alone.best_score, places=12)
             self.assertGreater(barley.best_score, result.best_score)
-        self.assertEqual(result.num_predictions, 0)
+        self.assertEqual((result.num_predictions, result.best), (0, {}))
+        with self.assertRaises(ValueError):
+            result.validate()
+        report = result.validate(raise_on_failure=False)
+        self.assertEqual((report["valid"], report["total_count"], len(report["issues"])), (False, 0, 1))
 
     def test_predict_retrain_and_a_workspace(self):
         x = np.asarray(data()["dataset"]["sources"][0]["array"]["values"])[[5, 11, 17, 23]]

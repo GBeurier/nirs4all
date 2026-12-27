@@ -85,7 +85,7 @@ def serve(find_host: Callable[[], Any]) -> None:
                 _answer(answers, "{}")
             else:
                 _answer(answers, *host(text, x, y, None if state is None else bytes(state)))
-        except Exception as error:  # noqa: BLE001
+        except BaseException as error:  # noqa: BLE001
             _answer(answers, *_failure(error))
 
 
@@ -108,10 +108,26 @@ def _answer(answers: IO[bytes], fields: str, block: bytes | None = None) -> None
     answers.flush()
 
 
-def _failure(error: Exception) -> tuple[str]:
-    """A `ValueError` and an `ArithmeticError` refuse the rows or the parameters."""
-    refused = isinstance(error, (ValueError, ArithmeticError))
-    return (json.dumps({"error": {"message": f"{type(error).__name__}: {error}", "refused": refused}}),)
+def refusal(error: BaseException) -> tuple[bool, bool]:
+    """Whether an operator refuses these rows or parameters, and whether it ends a trial with `optuna.TrialPruned`.
+
+    A comparison goes on without what is refused. Torch and n4m raise a `RuntimeError` for a network or a method that
+    these rows do not fit. Too little memory, a missing package or a mistake in the code stops the run.
+    """
+    optuna = sys.modules.get("optuna")
+    pruned = optuna is not None and isinstance(error, optuna.TrialPruned)
+    machine = isinstance(error, (NotImplementedError, RecursionError, AttributeError)) or "out of memory" in str(error).lower()
+    return pruned or isinstance(error, (ValueError, ArithmeticError)) or (isinstance(error, RuntimeError) and not machine), pruned
+
+
+def _failure(error: BaseException) -> tuple[str]:
+    """The answer of an operator that raised. `stop` names an error that is no `Exception`: it stops the run of the caller."""
+    refused, pruned = refusal(error)
+    answer = {"message": f"{type(error).__name__}: {error}", "refused": refused, "pruned": pruned}
+    if not isinstance(error, Exception):
+        code = getattr(error, "code", None)
+        answer |= {"stop": type(error).__name__, "code": code if isinstance(code, int) else code and str(code)}
+    return (json.dumps({"error": answer}),)
 
 
 def installed_host() -> Any:

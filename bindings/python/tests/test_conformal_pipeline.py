@@ -160,6 +160,26 @@ def test_one_partition_calibrates(data):
     found = calibration["calibrators"][0]["[]"]["radii"][0]["value"]
     np.testing.assert_allclose(found, radius(errors, 0.9), rtol=0, atol=1e-9)
 
+    ids = whole["dataset"]["sample_ids"]
+    for part, kept in [
+        ("test", ids[30:]),
+        ({"partition": ["test", "val"]}, ids[30:]),
+        ({"samples": ids[30:50]}, ids[30:50]),
+        ({"partition": "test", "samples": ids[20:50]}, ids[30:50]),
+    ]:
+        made = core.calibrate_pipeline(result, whole, partition=part, coverages=0.8)
+        assert (made["guarantee"], made["sample_ids"]) == ("active", kept)
+        report = core.pipeline_robustness(result, whole, [], partition=part)
+        assert report["reference"]["metrics"][0]["n_samples"] == len(kept)
+    for part, message in [("val", "no row in the partition val. Its partitions are: test, train"),
+                          ({"site": "north"}, "the rows to read: unknown field `site`")]:
+        with pytest.raises(Exception, match=message):
+            core.pipeline_robustness(result, whole, [], partition=part)
+    # Two scans of a sample `t60`, and the row `t60` of another one: the name is the one of the row.
+    whole["origin_ids"] = [{"t30": "t60", "t31": "t60", "t60": "leaf"}.get(name, name) for name in ids]
+    report = core.pipeline_robustness(result, whole, [], partition={"samples": ["t60", "t61"]})
+    assert report["reference"]["metrics"][0]["n_samples"] == 2
+
 
 @pytest.mark.parametrize("step, host", [(NATIVE, None), (Ridge(alpha=1.0), core.SklearnHost())])
 def test_a_file_holds_the_model_and_its_calibration(data, tmp_path, step, host):

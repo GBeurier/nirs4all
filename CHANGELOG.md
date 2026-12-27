@@ -2,6 +2,143 @@
 
 ## [0.11.0] - Unreleased
 
+- **A chart by specimen joins the scans with the method that the dataset declares**, and `by_repetition=True` finds the
+  declared column. It used the mean, so a run with the median showed another RMSE.
+- A chart of several runs shows the models of all of them: the `result` of a request can be a list. The option `dataset`
+  keeps one dataset.
+- `score_summary` leaves out the branches without rows in the partition that it is asked for. They had a rank and no score.
+- The titles of `top_models` tell two models of one name apart by the name of their branch, and `pipeline_diagram` names
+  the metadata column that separates the rows.
+- Python: a recipe reads the short names of Methods, such as `n4m.RidgePLS`, as the classes of `n4m.roles`.
+- **`auto_transfer_preproc` compares its candidates on each view of a `feature_augmentation` before it.** They were compared
+  on all the views side by side, so SNV and MSC mixed the views and another candidate could win.
+- `auto_transfer_preproc` reads a dataset with several sources again, as in nirs4all 1.10: it makes one choice for all of
+  them, and the chosen steps learn from each source alone. It asked for a `source_id` that a recipe does not have.
+- **A model that ends with a `RuntimeError`, as those of PyTorch, no longer stops the other models of a run.** Its error is in
+  the warnings, as for a `ValueError`. A lack of memory still stops the run.
+- The list of the runs of a workspace has `failed_variants` and `warnings`: a run without one of its models looked complete.
+- `workspace-best` has `final_test_score`, the test score of the final model. `test_score` is that of the mean of the folds.
+- `workspace-records` gives the name and the metadata of each record.
+- A command that reads a workspace of nirs4all 1.10 or before says that this version cannot read it, and writes nothing there.
+- A ranking over two datasets with the same name says so: their models were ranked together without a message.
+- `spectral_distribution` in a recipe describes the measured spectra. It counted the copies of an augmentation too.
+- `y_chart` takes `highlight_excluded`, which shows the removed targets in their own colour. It was refused.
+- A chart before the splitter of a recipe shows no fold. It showed those that the splitter makes later.
+- An `exclude` that removes every training row says so with the name of its filter.
+- Python: `result.export(path, source=...)` with a mapping that is no row of the result is a `ValueError`. It was a `KeyError`.
+- **No common best model among recipes that cut the target into other classes**, as two and three quantiles, on one dataset: `best`
+  refuses, as for recipes with other metrics, and a notice says it. It compared their accuracies. `top` lists them all.
+- `y_processing` with more classes in `n_bins` than the repeated values of the target leave is refused. A recipe that asked for three
+  classes gave a model of two.
+- A workspace keeps the trials of `tuning` when all of them or the final fit fail: `trials` of the failed run in `find_runs`.
+- Python: a search with Optuna leaves the logging level of Optuna as it was.
+- `refit_context` of a row of the cross-validation is null, as in 1.10, and not an empty text.
+- **`top(rank_partition="train")` and `"test"` rank the rows of this partition**, and give them, for the averages and for
+  the single folds. They gave the rows of the validation with the score of the other partition. A model without a score there
+  is left out, as in 1.10.
+- **`KeyboardInterrupt` and `SystemExit` raised by an operator reach the caller**, with one worker or several, as a stop of
+  the run. They became a `ValueError`, and the workspace kept a failed run. The error of a step has the exception of its
+  operator as `__cause__`.
+- Python: `Workspace.session(run_id).predict(X)` reads a matrix without names. An operator that cannot be imported because of
+  a missing package of its own gives this error. It was refused as an unknown operator.
+- Python: `top(group_by=None)` and `rank_metric=""` are the default ranking.
+- The title of a chart of spectra in a recipe names the steps before it, such as `spectra after snv`.
+- **`predict` accepts one matrix with the columns of all the sources of a model side by side**, in the order of its
+  sources. Core cuts it when the matrix has no source name and has exactly the columns of the training.
+- **Every variant has the training and test rows of its folds**, with their scores, as `train_score` and `test_score`. Only
+  the chosen one had them. They are information: no selection reads them.
+- The final model shows the values of its own fit in `params` when `refit_params` changes them.
+- `retrain` takes `random_state`, the seed of the new run. A transfer draws nothing and refuses it.
+- A name of n4m in a recipe, as `n4m.SNV` or `n4m.GroupSparsePLS`, stands for its method in every language: one table of Core
+  has the names. An unknown name is refused with the form `n4m:<method id>`.
+- A trial that its model ends with `optuna.TrialPruned` counts as pruned. It stopped the run.
+- **`storage`, `study_name` and `resume` of `finetune_params`** keep the trials of the search of each fold and of the final
+  model in a folder, for every engine, as those of `tuning` do. Optuna databases are refused.
+- A search with the `study_name` of a study that exists and without `resume` is refused, for `tuning` too. It deleted the
+  trials of the study. `resume` of a study that does not exist starts it, with a notice. In a call with several
+  recipes or datasets, each pair has its own trials.
+- `verbose` of `train_params` and `finetune_params` reaches a network again. The other models have no such option.
+- The predictions of a host operator with the capability `labelled_rows` receive the groups and the metadata of their
+  rows. In Python it is a model whose `predict` has an argument `groups` or `metadata`, one mapping for each row.
+- Python: a dictionary in the parameters of an object keeps its written order. A recipe sorts the keys of an object, so the
+  blocks of a fusion of sources reached its model in the order of their names.
+- **The RMSECV of a report on several targets counts all their values together**, as in 1.10: `cv_score` was the mean of
+  the RMSECV of each target, 3.56 in place of 4.79 in one example. The rank of the models still uses the mean over the
+  targets, `cv_best_score`.
+- The test and ensemble scores of a report are those of the same output as its RMSECV, in any order of the rows.
+- The probabilities of a prediction follow the names of its samples: a test row could lose its probabilities and their
+  scores when a model gave the samples in another order.
+- New command `workspace-searches`: the parameter searches of the runs, with the best parameters and the trials.
+- `filter_predictions(task_type=...)` keeps the rows of a task: `regression`, `classification`, `binary` or `multiclass`.
+- `recipe-check` warns about a name in `_mutex_`, `_requires_` or `_exclude_` that no choice has. It no longer says that
+  a choice with `pick` cannot run.
+- A command answers to `--help`, and makes the folder of the file `--output`.
+- A workspace also opens by the path of its file `catalog.sqlite`.
+- **A resampler whose grid lies wholly outside the axis of the spectra is refused**, with both ranges. It gave spectra of
+  zeros, for example for a grid in cm-1 on spectra in nm. Give the unit of the grid in `axis_unit`.
+- An augmenter that reads the wavelengths takes them in any order, as in nirs4all 1.10, and gives the copies of the ordered
+  spectra. It took a rising or a falling order only.
+- `predict_rows`, and `FittedModel.predict` in Python, read the `.n4a` files of `engine="native"` of the Python package
+  1.10 too.
+- The library of Methods is hashed once for each process and file.
+- A complete retraining with declared folds compares the names of the samples first, then the groups, then the origins.
+  Two samples that changed places kept the folds of each other when the groups had the same places.
+- **The rows of a calibration and of a robustness report are those that you ask for.** `partition` takes a name, several
+  names or `{"partition": ..., "samples": ...}`, and refuses other keys. The name of a row selects this row alone: it also
+  selected the scans of a sample with the same name.
+- `balance: y` puts a numeric target that is exactly on a cut in the interval below it, as release 1.10 of `nirs4all` did.
+  It was in the interval above, so the groups and their copies were others.
+- `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
+  too small stopped the run; its rows now take no part, with a warning.
+- A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves
+  the folder as it was, as in a folder with `store.sqlite`.
+- A folder without a workspace is refused with `holds no workspace`. In Python, `open_workspace` raises
+  `FileNotFoundError`.
+- The rows of a residual model have the name that the user gave it. They had the identifier of a node.
+- Python: a splitter of your own with `split(X, y=None)` alone runs in a recipe, without `get_n_splits` and `groups`.
+- **`target_partition` of a transfer method refuses a partition that holds samples of the run**, also when the scans have
+  other row names: the `repetition` or the `sample_id` of the dataset names the samples. The model had read scans of its
+  test samples. A sample of the run can have the name `other:0`, which is a row of the reference `other` there.
+- Python: what `calibrate`, `robustness` and the other commands refuse is a `ValueError` too, as the refusals of a run. It
+  was only a `RuntimeError`.
+- The scenario `spectral_scale` refuses a severity of -1 or less, which made each spectrum zero or upside down.
+- Python: a transformer with a sparse result of more than 2^27 numbers is refused with its shape and its size in bytes.
+  Writing its zeros could fill the memory and stop the process.
+- A transfer method without its reference says to give `target_source` or `target_partition` in `fit_inputs`.
+- A model asked with the row of one fold of several (`fold0`) is refused, in the four languages: a run keeps no model of
+  a single fold, and the final model answered in its place. The rows `final`, `avg` and `w_avg`, and the row of the only
+  fold, give the final model, as before.
+- `by_repetition=True` groups the rows by the `repetition` that the dataset declares, also after a reopening. It
+  was refused.
+- **Seeded searches with `engine: optuna` and the pruner `hyperband` give the same trials each time.** The study had a
+  random name, which decides the bracket of each trial.
+- A search accepts the type `sorted_tuple`, a `grid` on whole numbers or with a `step`, a phase with a `grid`, and a
+  dictionary of parameters that is `None` in the model.
+- `pick` in `auto_transfer_preproc` evaluates its steps side by side, on the spectra of the dataset. They were applied
+  one after the other.
+- `compare_preprocessings` gives in `components` the number of components that each comparison used.
+- A branch can have the name `metadata`, `params` or `name`, a splitter of Methods a short name (`splitters.spxy`), and a
+  `Selector` the identifier of its method.
+- The charts `observed_predicted` and `residuals` show the test rows of the refitted models with `scope="refit"`.
+- A `y_chart` after `y_processing` shows the targets that the model learns, as in nirs4all 1.10. It showed the raw ones.
+  A `spectral_distribution` in a recipe has a panel for each fold: its validation rows were among the training rows.
+- The summary of a series names the unit of its duration (`duration:s`). A model that learned seconds read milliseconds, or
+  a number of observations, without a word: such rows are refused now. New rows of which none has a series are predicted
+  by a model that accepts missing sources, and `include_presence` works with `zero_with_indicator`.
+- A stored calibration has a `fingerprint` of its content, and one that was changed by hand is refused, also when only the names of its groups
+  moved. `sample_ids` gives the calibration rows in the order of the data, each name once.
+- An export makes the folder of its file when it is missing, as in nirs4all 1.10. It failed after the training.
+- Python: `result.searches` lists the searches of every recipe of the run, with their `run_id`. It had those of the best recipe only.
+  `sample_ids` of a prediction can be numbers: they are read as texts, as in the training.
+- **Each step of a scikit-learn `Pipeline` that learns gets the weights of the independent units.** Only the last
+  one did, or none: the mean of a `StandardScaler` counted a unit of three scans three times. A step that takes no
+  weights is refused by its name, unless all units have the same number of rows.
+- An operator of a host gets the names of the groups (`group_names` beside the numbers in `groups`), and the metadata of
+  its rows, one mapping for each row, when its `fit` has the argument `metadata`.
+- The answer of a prediction has `cut_points` when the training cut its target into classes.
+- A second calibration of a `.n4a` file replaces the first one.
+- A search of Python sets an attribute of an object without `set_params`, and a recipe can have NaN and infinite
+  parameters.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the

@@ -1,9 +1,12 @@
 //! What a host reads in the answer of `pipeline-run`, whose text it keeps as it is: the results
 //! of one or several runs, and the final model of one row of them.
+use std::collections::BTreeSet;
+
 use dag_ml_core::{without_states, NodeId};
 use serde_json::{json, Value};
 
 use crate::results_read::read_results;
+use crate::run_result::REFIT;
 
 /// The records of the runs of an answer: those of `runs`, or the record itself.
 fn records(answer: &Value) -> Vec<&Value> {
@@ -94,7 +97,8 @@ pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
 
 /// The record of the final model of the pipeline that `row` of the results names. Without a
 /// row, the run of the best model, with its other refitted pipelines. A row with a `run_id` alone
-/// names a run. A model whose predictions another one reads keeps the complete recipe.
+/// names a run. A model whose predictions another one reads keeps the complete recipe. A row of
+/// one fold is refused, unless the run has no other fold: nothing else has its validation score.
 pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String> {
     let runs = records(answer);
     if let (None, [run]) = (row, runs.as_slice()) {
@@ -126,6 +130,21 @@ pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String>
     let facts = &first["results"]["manifest"]["run"]["models"][named];
     // The model of a group comes with those of the other groups.
     let node = facts["group_of"].as_str().unwrap_or(named);
+    let of_one = |name: &&str| ![REFIT, "avg", "w_avg", "macro"].contains(name);
+    let plain = |name: &'_ str| name.strip_suffix("_agg").unwrap_or(name).to_owned();
+    let fold = plain(wanted["fold_id"].as_str().unwrap_or(REFIT));
+    let rows = first["results"]["predictions"].as_array();
+    let folds = rows.into_iter().flatten();
+    let folds = folds.filter_map(|row| Some(plain(row["fold_id"].as_str()?)));
+    let folds = BTreeSet::from_iter(folds.filter(|name| of_one(&name.as_str())));
+    let inner = fold.contains('.');
+    if row.is_some() && of_one(&fold.as_str()) && (folds.len() > 1 || inner) {
+        return Err(format!(
+            "this row is the model of the fold `{fold}` alone, and a run keeps no model of a single \
+             fold. Take the row `{REFIT}` or `avg` of this pipeline: its model learned every \
+             training row"
+        ));
+    }
     let models = std::iter::once(&first).chain(others.into_iter().flatten());
     let models = models.filter(|model| {
         !model["package"].is_null()

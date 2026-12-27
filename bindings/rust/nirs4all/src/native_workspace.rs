@@ -277,6 +277,7 @@ workspace_operations! {
     read "predict_matrix" => PredictMatrix {
         run_id: String,
         x: Option<Vec<Vec<f64>>>,
+        // Without them, `predict:1`, `predict:2`...
         sample_ids: Option<Vec<String>>,
         // The text columns that a branch by metadata reads.
         metadata: Option<Value>,
@@ -349,9 +350,18 @@ fn parent_directory(path: &Path) -> &Path {
 }
 
 /// Version 1.10 and earlier ones kept their runs in `store.sqlite`. An empty file holds none.
-fn refuse_old_workspace(root: &Path) -> Result<()> {
-    let old = fs::metadata(root.join("store.sqlite")).is_ok_and(|file| file.len() > 0);
-    if old && !root.join(CATALOG).try_exists()? {
+/// The first versions had `store.duckdb`, or a manifest in `runs/<run>/<pipeline>`.
+pub(crate) fn refuse_old_workspace(root: &Path) -> Result<()> {
+    if root.join(CATALOG).try_exists()? {
+        return Ok(());
+    }
+    let folders = |path: PathBuf| fs::read_dir(path).into_iter().flatten().flatten();
+    let store = |name| fs::metadata(root.join(name)).is_ok_and(|file| file.len() > 0);
+    let mut pipelines = folders(root.join("runs")).flat_map(|run| folders(run.path()));
+    let old = store("store.sqlite")
+        || store("store.duckdb")
+        || pipelines.any(|pipeline| pipeline.path().join("manifest.yaml").is_file());
+    if old {
         return Err(
             "nirs4all 1.10 or an earlier version wrote it, and this version cannot read \
                     it. To read its scores or export its models to .n4a, use that version. For \
@@ -1035,6 +1045,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     {
         return Err("revision_not_applicable".into());
     }
+    // The file of the catalog names its folder.
+    let root = match root.parent() {
+        Some(folder) if root.ends_with(CATALOG) && root.is_file() => folder,
+        _ => root,
+    };
     refuse_old_workspace(root)?;
     match &request.operation {
         Create {
@@ -1042,6 +1057,9 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             allow_existing_directory,
         } => create(root, project_id, *allow_existing_directory)?,
         Unpack { archive } => snapshot::unpack(archive, root)?,
+        _ if !root.join(CATALOG).try_exists()? => {
+            return Err(format!("{} holds no workspace", root.display()).into());
+        }
         _ => {}
     }
     // A writer killed during its commit leaves a journal, which SQLite cannot roll back read-only.
@@ -1448,7 +1466,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             drop(db);
             let rows = match (dataset, x, sample_ids, metadata) {
                 (Some(dataset), None, None, None) => experiment::Rows::Dataset(dataset),
-                (None, Some(x), Some(ids), metadata) => experiment::Rows::Matrix(x, ids, metadata),
+                (None, Some(x), ids, metadata) => {
+                    use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
+                    let ids = names_of_new_rows(&json!(ids), x.len());
+                    experiment::Rows::Matrix(x, Vec::deserialize(ids)?, metadata)
+                }
                 _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),
             };
             experiment::predict_matrix(root, &entry, library, rows)?
@@ -1552,6 +1574,26 @@ mod tests {
             );
         }
         assert_eq!(fs::read_dir(root)?.count(), 1);
+        // The first versions had one manifest for each pipeline of a run.
+        let first = tempfile::tempdir()?;
+        let pipeline = first.path().join("runs/run-1/pipeline-1");
+        fs::create_dir_all(&pipeline)?;
+        fs::write(pipeline.join("manifest.yaml"), "run_id: run-1")?;
+        let refused = crate::run_workspace::ensure(first.path()).unwrap_err();
+        assert!(refused.contains("an earlier version wrote it"), "{refused}");
+        assert_eq!(fs::read_dir(first.path())?.count(), 1);
+        // Another folder with the name `runs` is no workspace.
+        fs::remove_file(pipeline.join("manifest.yaml"))?;
+        let list = request(serde_json::json!({"name": "list"}));
+        let none = execute(first.path(), &list, None).unwrap_err().to_string();
+        assert!(none.ends_with("holds no workspace"), "{none}");
+        assert_eq!(fs::read_dir(first.path())?.count(), 1);
+        execute(first.path(), &create, None)?;
+        let by_folder = execute(first.path(), &list, None)?;
+        assert_eq!(
+            execute(&first.path().join(CATALOG), &list, None)?,
+            by_folder
+        );
         // The `sqlite3` command leaves an empty file, which holds no run.
         fs::write(root.join("store.sqlite"), "")?;
         execute(root, &create, None)?;

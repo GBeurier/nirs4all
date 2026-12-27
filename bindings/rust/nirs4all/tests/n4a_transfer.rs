@@ -132,6 +132,7 @@ fn retrain(
     let mode = RetrainMode::parse(mode, new_model.as_deref(), budget).map_err(|e| e.to_string())?;
     runtime(|runtime| {
         let request = NativeRetrainRequest {
+            random_state: None,
             mode,
             record: &serde_json::to_vec(record).unwrap(),
             runtime,

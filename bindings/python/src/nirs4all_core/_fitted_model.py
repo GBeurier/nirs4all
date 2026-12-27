@@ -75,9 +75,9 @@ class FittedModel:
         library = _library(self._methods_library_path)
         return _warned(json.loads(ask(self._archive, json.dumps(rows), library, f"run:predict:{uuid4().hex}", self._hosts)))
 
-    def retrain(self, data: Any) -> FittedModel:
+    def retrain(self, data: Any, *, random_state: int | None = None) -> FittedModel:
         """Fit every step again, once, on all the rows of `data`."""
-        return retrain_model(self, data)
+        return retrain_model(self, data, random_state=random_state)
 
 
 def load_model(path: str | Path, *, methods_library_path: str | Path | None = None, host: Any = None) -> NativePipeline | FittedModel | None:
@@ -91,12 +91,20 @@ def load_model(path: str | Path, *, methods_library_path: str | Path | None = No
 
 
 def retrain_model(
-    model: NativePipeline | FittedModel, data: Any, mode: str = "full", new_model: Any = None, *, methods_library_path: str | Path | None = None, host: Any = None
+    model: NativePipeline | FittedModel,
+    data: Any,
+    mode: str = "full",
+    new_model: Any = None,
+    *,
+    random_state: int | None = None,
+    methods_library_path: str | Path | None = None,
+    host: Any = None,
 ) -> FittedModel:
     """Fit a model again, once, on all the rows of `data`.
 
     ``full`` fits every step. ``transfer`` keeps the fitted steps before the last model and fits this model, or
-    `new_model`, an operator or a step such as ``{"model": ...}``.
+    `new_model`, an operator or a step such as ``{"model": ...}``. `random_state` is the seed of a ``full``
+    training, in place of the one of the recipe.
     """
     from ._native import retrain_model_archive
 
@@ -105,7 +113,7 @@ def retrain_model(
     source = model._archive if isinstance(model, FittedModel) else _states.dumps(model._record, states)
     if new_model is not None:
         new_model = json.dumps(hosts[0].recipe(new_model) if hosts else new_model)
-    archive, said = retrain_model_archive(source, json.dumps(_record(data)), mode, new_model, _library(library), f"run:retrain:{uuid4().hex}", hosts, states)
+    archive, said = retrain_model_archive(source, json.dumps(_record(data)), mode, new_model, _library(library), f"run:retrain:{uuid4().hex}", hosts, states, random_state)
     for text in said:
         warnings.warn(text, stacklevel=3)
     return FittedModel(archive, library, hosts)

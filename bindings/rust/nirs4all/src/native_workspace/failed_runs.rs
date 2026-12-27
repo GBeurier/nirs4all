@@ -23,6 +23,9 @@ pub(super) struct FailedRun {
     started_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     completed_at: Option<String>,
+    /// The finished trials of its search.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trials: Vec<Value>,
 }
 
 impl FailedRun {

@@ -16,6 +16,7 @@ fn retrain(source: &OwnedN4a, record: &Value, label: &str) -> NativeRetrained {
     retrain_n4a_native(
         source,
         NativeRetrainRequest {
+            random_state: None,
             mode: RetrainMode::Full,
             record: &serde_json::to_vec(record).unwrap(),
             runtime: NativeRuntime {

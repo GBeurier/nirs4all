@@ -41,6 +41,7 @@ fn request_budget_refuses_snapshots_before_any_methods_runtime() {
         retrain_n4a_native(
             &source,
             NativeRetrainRequest {
+                random_state: None,
                 mode: RetrainMode::Full,
                 record: b"{}",
                 runtime: NativeRuntime {

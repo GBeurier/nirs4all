@@ -11,8 +11,8 @@ use dag_ml_core::hpo::{
 use dag_ml_core::{
     DagMlError, DslTrainingRecipe, DslTuningDomain, DslTuningEngine, DslTuningOptions,
     DslTuningRangeKind, ExecutionPlan, HostHpoCheckpoint, HostHpoProgress, HostHpoProposalSource,
-    HostHpoSearchStatus, MetricObjective, NodeId, RuntimeControllerRegistry, SearchCheckpoint,
-    StructureSearch, StructureSearchOutcome, STRUCTURE_PARAMETER,
+    HostHpoSearchStatus, KeptTrials, MetricObjective, NodeId, RuntimeControllerRegistry, ScopeHost,
+    SearchCheckpoint, StructureSearch, StructureSearchOutcome, TrialNames, STRUCTURE_PARAMETER,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -59,6 +59,7 @@ struct Progress<'a> {
     file: Option<CheckpointFile<'a>>,
     /// The number of trials that the caller knows.
     told: usize,
+    names: TrialNames,
 }
 
 impl HostHpoProgress for Progress<'_> {
@@ -70,6 +71,7 @@ impl HostHpoProgress for Progress<'_> {
         if let Some(file) = &self.file {
             file.write(checkpoint)?;
         }
+        crate::run_workspace::keep_trials(&checkpoint.trials, &self.names);
         let known = std::mem::replace(&mut self.told, checkpoint.trials.len());
         match known == self.told || crate::run_watch::tell_trials(checkpoint) {
             true => Ok(true),
@@ -81,45 +83,130 @@ impl HostHpoProgress for Progress<'_> {
     }
 }
 
-/// The file of `search_checkpoint`: its path, which a run that finds the file continues, or
-/// `{"storage", "study_name", "resume"}`. `storage` is a folder with one file for each study,
-/// and a search that does not resume starts a new file.
-pub(super) fn trials_file(asked: &Value) -> Result<PathBuf, String> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Study {
-        storage: String,
-        study_name: Option<String>,
-        #[serde(default)]
-        resume: bool,
-    }
-    if let Some(path) = asked.as_str() {
-        return Ok(path.into());
-    }
-    let study = Study::deserialize(asked).map_err(|e| format!("search_checkpoint: {e}"))?;
-    let folder = match study.storage.split_once("://") {
-        None => study.storage,
-        Some(("file", path)) => decoded(path)?,
-        Some((scheme, _)) => {
-            return Err(format!(
-                "the trials of a search are kept in a folder, and `{scheme}:` is not one: \
-                 write the path of a folder in `storage`"
-            ))
+/// The file of the trials of a search, and whether a run continues the trials in it.
+pub(crate) struct KeptStudy {
+    file: PathBuf,
+    resume: bool,
+}
+
+impl KeptStudy {
+    /// The file of the trials of `tuning`. A search that does not resume starts a new one.
+    pub(super) fn trials_file(&self) -> Result<PathBuf, String> {
+        let file = &self.file;
+        if !self.resume && file.exists() {
+            std::fs::remove_file(file).map_err(|error| format!("{}: {error}", file.display()))?;
         }
-    };
-    let name = study.study_name.unwrap_or_else(|| "study".into());
-    if name.is_empty() || name.contains(['/', '\\']) {
-        return Err(format!(
-            "`study_name` is the name of a file, and `{name}` is not one"
-        ));
+        Ok(file.clone())
     }
-    let failed = |error: std::io::Error| format!("`storage` {folder}: {error}");
-    std::fs::create_dir_all(&folder).map_err(failed)?;
-    let file = Path::new(&folder).join(format!("{name}.json"));
-    if !study.resume && file.exists() {
-        std::fs::remove_file(&file).map_err(failed)?;
+
+    /// Whether the folder has the file of a `tuning` or of a scope of this study.
+    fn exists(&self) -> std::io::Result<bool> {
+        let stem = self.file.file_stem().unwrap_or_default().to_string_lossy();
+        for entry in std::fs::read_dir(self.file.parent().unwrap_or(Path::new(".")))? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            let own = name.strip_prefix(&*stem);
+            let own = own.and_then(|own| own.strip_prefix('.')?.strip_suffix("json"));
+            let own = own.map(|own| own.split_terminator('.').collect::<Vec<_>>());
+            // The scope, then the twelve digits of its name. See `of_scope`.
+            if own.is_some_and(|own| {
+                matches!(own[..], []) || matches!(own[..], [_, hash] if hash.len() == 12)
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
-    Ok(file)
+
+    /// `finetune_params` makes several searches, and each has its own file beside this one.
+    fn of_scope(&self, scope: &str) -> dag_ml_core::Result<PathBuf> {
+        let pair = crate::run_options::pair();
+        let hash = dag_ml_core::stable_json_fingerprint(&(scope, pair))?;
+        let fold = scope.split_whitespace().next().unwrap_or_default();
+        let fold = fold.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let name = self.file.file_stem().unwrap_or_default().to_string_lossy();
+        let name = format!("{name}.{fold}.{}.json", &hash[..12]);
+        Ok(self.file.with_file_name(name))
+    }
+
+    /// Read `search_checkpoint`: the path of a file, which a run that finds it continues, or
+    /// `{"storage", "study_name", "resume"}`. `storage` is a folder with the files of each study.
+    /// The trials of a named study are never replaced, and the text says that a study to
+    /// continue is not there.
+    pub(super) fn open(asked: &Value) -> Result<(Self, Option<String>), String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Study {
+            storage: String,
+            study_name: Option<String>,
+            #[serde(default)]
+            resume: bool,
+        }
+        if let Some(path) = asked.as_str() {
+            let (file, resume) = (path.into(), true);
+            return Ok((Self { file, resume }, None));
+        }
+        let study = Study::deserialize(asked).map_err(|e| format!("search_checkpoint: {e}"))?;
+        let folder = match study.storage.split_once("://") {
+            None => study.storage,
+            Some(("file", path)) => decoded(path)?,
+            Some((scheme, _)) => {
+                return Err(format!(
+                    "the trials of a search are kept in a folder, and `{scheme}:` is not one: \
+                     write the path of a folder in `storage`"
+                ))
+            }
+        };
+        let named = study.study_name.is_some();
+        let name = study.study_name.unwrap_or_else(|| "study".into());
+        if name.is_empty() || name.contains(['/', '\\']) {
+            return Err(format!(
+                "`study_name` is the name of a file, and `{name}` is not one"
+            ));
+        }
+        let failed = |error: std::io::Error| format!("`storage` {folder}: {error}");
+        std::fs::create_dir_all(&folder).map_err(failed)?;
+        // Each recipe on each dataset of a call with several has its own trials.
+        let several = crate::run_options::has_several_pairs();
+        let stem = match crate::run_options::pair().filter(|_| several) {
+            Some(pair) => {
+                let hash =
+                    dag_ml_core::stable_json_fingerprint(&pair).map_err(|e| e.to_string())?;
+                format!("{name}.{}", &hash[..12])
+            }
+            None => name.clone(),
+        };
+        let kept = Self {
+            file: Path::new(&folder).join(format!("{stem}.json")),
+            resume: study.resume,
+        };
+        let told = match named && study.resume != kept.exists().map_err(failed)? {
+            false => None,
+            true if study.resume => Some(format!(
+                "no study `{name}` in {folder}: a new search starts"
+            )),
+            true => {
+                return Err(format!(
+                    "the study `{name}` exists in {folder}: write `resume: true` to continue it, \
+                     or another `study_name`"
+                ))
+            }
+        };
+        Ok((kept, told))
+    }
+}
+
+/// The keeper of the trials of one search of `finetune_params`.
+struct ScopeFile(PathBuf);
+
+impl HostHpoProgress for ScopeFile {
+    fn checkpoint(
+        &mut self,
+        checkpoint: &HostHpoCheckpoint,
+        _: HostHpoSearchStatus,
+    ) -> dag_ml_core::Result<bool> {
+        CheckpointFile(&self.0).write(checkpoint)?;
+        Ok(true)
+    }
 }
 
 /// The path of a `file:` address, which writes some bytes as `%20`.
@@ -228,7 +315,8 @@ pub(super) fn search(
         let finished = file.as_ref().map(CheckpointFile::read).transpose()?;
         let finished = finished.flatten();
         let told = finished.as_ref().map_or(0, |found| found.trials.len());
-        let mut progress = Progress { file, told };
+        let names = search.trial_names();
+        let mut progress = Progress { file, told, names };
         let checkpoint = SearchCheckpoint {
             finished,
             progress: &mut progress,
@@ -246,19 +334,34 @@ pub(super) fn search(
     run().map_err(|e: DagMlError| e.to_string())
 }
 
-/// One new optimiser for each search of `finetune_params`, on the folds of its plan.
-pub(crate) fn scope_optimizer() -> impl Fn(
-    &DslTuningOptions,
-    &ExecutionPlan,
-    &NodeId,
-) -> dag_ml_core::Result<Box<dyn HostHpoProposalSource>> {
-    let known = OnceLock::new();
-    move |search, plan, node| {
-        if known.get().is_none() {
-            let json = n4m::roles::manifest_json().map_err(owner)?;
-            let _ = known.set(N4mManifest::from_json(&json)?);
+/// The searches of `finetune_params`: one new optimiser for each, on the folds of its plan.
+pub(crate) struct ScopeSearches {
+    known: OnceLock<N4mManifest>,
+    study: Option<Arc<KeptStudy>>,
+}
+
+impl ScopeSearches {
+    /// `study` keeps the trials.
+    pub(crate) fn new(study: Option<Arc<KeptStudy>>) -> Self {
+        Self {
+            known: OnceLock::new(),
+            study,
         }
-        let manifest = known.get().expect("read above");
+    }
+}
+
+impl ScopeHost for ScopeSearches {
+    fn optimizer(
+        &self,
+        search: &DslTuningOptions,
+        plan: &ExecutionPlan,
+        node: &NodeId,
+    ) -> dag_ml_core::Result<Box<dyn HostHpoProposalSource>> {
+        if self.known.get().is_none() {
+            let json = n4m::roles::manifest_json().map_err(owner)?;
+            let _ = self.known.set(N4mManifest::from_json(&json)?);
+        }
+        let manifest = self.known.get().expect("read above");
         let model = plan.node_plans.get(node).map(|node| &node.params);
         let method = method(manifest, model)?;
         let paths = search.space.keys();
@@ -275,6 +378,18 @@ pub(crate) fn scope_optimizer() -> impl Fn(
         };
         let objective = search.direction.ok_or_else(|| owner("no direction"))?;
         proposals(vec![candidate], search, objective, plan)
+    }
+
+    fn trials(&self, scope: &str) -> dag_ml_core::Result<Option<KeptTrials>> {
+        let Some(study) = &self.study else {
+            return Ok(None);
+        };
+        let file = study.of_scope(scope)?;
+        let finished = study.resume.then(|| CheckpointFile(&file).read());
+        Ok(Some(KeptTrials {
+            finished: finished.transpose()?.flatten(),
+            progress: Box::new(ScopeFile(file)),
+        }))
     }
 }
 
@@ -371,6 +486,8 @@ struct Native {
     phase: Option<u32>,
     /// The number that the optimiser gave to the trial.
     trial: i64,
+    /// The pruner ended this trial.
+    stopped: bool,
     /// Each trial that ended, for the optimiser of the next phase.
     ended: Vec<Ended>,
 }
@@ -412,6 +529,7 @@ impl Native {
             optimizer,
             phase,
             trial: 0,
+            stopped: false,
             ended: Vec::new(),
         })
     }
@@ -525,7 +643,12 @@ impl HostHpoProposalSource for Native {
         }
         let mut drawn = BTreeMap::new();
         for path in self.study.candidates[structure].parameters.keys() {
-            if !trial.is_active(path).map_err(owner)? {
+            // The optimiser knows a tuple by its elements.
+            let first = match &self.study.tuning.space[path].domain {
+                DslTuningDomain::SortedTuple { .. } => format!("{path}#0"),
+                _ => path.clone(),
+            };
+            if !trial.is_active(&first).map_err(owner)? {
                 continue;
             }
             let mut read = |name: String, integer: bool| {
@@ -561,9 +684,11 @@ impl HostHpoProposalSource for Native {
     }
 
     fn report_intermediate(&mut self, _: u32, step: u32, score: f64) -> dag_ml_core::Result<bool> {
-        self.optimizer
-            .tell_intermediate(self.trial, step as i32, score)
-            .map_err(owner)
+        let told = self
+            .optimizer
+            .tell_intermediate(self.trial, step as i32, score);
+        self.stopped = told.map_err(owner)?;
+        Ok(self.stopped)
     }
 
     fn tell(&mut self, _: u32, score: f64) -> dag_ml_core::Result<()> {
@@ -572,8 +697,14 @@ impl HostHpoProposalSource for Native {
     }
 
     fn pruned(&mut self, _: u32) -> dag_ml_core::Result<()> {
-        // `tell_intermediate` closed the trial.
-        Ok(())
+        // `tell_intermediate` closed the trial that the pruner ended, and not one that its
+        // operator ended.
+        if std::mem::take(&mut self.stopped) {
+            return Ok(());
+        }
+        self.optimizer
+            .tell_result(self.trial, n4m::TrialStatus::Pruned, 0.0, None)
+            .map_err(owner)
     }
 
     fn fail(&mut self, _: u32, error: &str) -> dag_ml_core::Result<()> {
@@ -611,7 +742,7 @@ impl Hosted {
         let tuning = &study.tuning;
         let parameters = tuning.space.iter().map(|(path, values)| {
             Ok(json!({
-                "name": path, "values": values, "labels": values.labels(),
+                "name": path, "values": values, "labels": values.labels(), "grid": values.grid().ok(),
                 "condition": tuning.condition(path)?,
             }))
         });
@@ -620,9 +751,11 @@ impl Hosted {
             json!({"name": one.structure, "parameters": names})
         });
         let forced = study.forced().collect::<BTreeMap<_, _>>();
+        let phases = tuning.phases.iter();
+        let phases = phases.map(|phase| tuning.phase_sampler(phase));
         let config = json!({
             "sampler": tuning.sampler(), "pruner": tuning.pruner(), "seed": tuning.seed(),
-            "direction": study.objective, "phases": tuning.phases,
+            "direction": study.objective, "phases": phases.collect::<Vec<_>>(),
             "parameters": parameters.collect::<dag_ml_core::Result<Vec<_>>>()?,
             "structures": structures.collect::<Vec<_>>(), "force_params": forced,
         });

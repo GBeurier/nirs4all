@@ -11,12 +11,12 @@ pub(crate) const RECIPE_OPTIONS: [&str; 5] =
     ["name", "random_state", "refit", "selection", "tuning"];
 /// The parts of a record beside `dsl`.
 const BESIDE: [&str; 4] = ["refit", "selection", "tuning", "generation"];
-/// The options of `tuning` for the file of its trials.
+/// The options of a search for the file of its trials.
 const STUDY: [&str; 3] = ["storage", "study_name", "resume"];
 const NO_STEPS: &str =
     "a recipe is a list of steps, or an object with this list under `pipeline` or `steps`";
 
-/// The recipe of a run, and the file of the trials of its `tuning`.
+/// The recipe of a run, and the file of the trials of its `tuning` or `finetune_params`.
 #[derive(Debug)]
 pub(crate) struct WrittenRecipe {
     pub(crate) record: Value,
@@ -104,7 +104,8 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
             _ => place.insert(key.into(), value),
         };
     }
-    let study = take_study(&mut record["tuning"])?;
+    let mut study = take_study(&mut record["tuning"], "tuning")?;
+    take_step_studies(&mut record["dsl"], &mut study)?;
     let fields = record.as_object_mut().ok_or(NO_STEPS)?;
     fields.retain(|name, value| name == "dsl" || !(value.is_null() || is_default(name, value)));
     Ok(WrittenRecipe { record, study })
@@ -209,9 +210,46 @@ fn is_comment_step(value: &Value) -> bool {
     matches!(value, Value::Object(map) if map.len() == 1 && map.contains_key("_comment"))
 }
 
-/// Take the options of the file of the trials out of `tuning`.
-fn take_study(tuning: &mut Value) -> Result<Option<Value>, String> {
-    let Some(options) = tuning.as_object_mut() else {
+/// Whether a step has `finetune_params`.
+pub(crate) fn has_finetune_params(steps: &Value) -> bool {
+    match steps {
+        Value::Array(items) => items.iter().any(has_finetune_params),
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            (name == "finetune_params" && !value.is_null())
+                || (name != "params" && has_finetune_params(value))
+        }),
+        _ => false,
+    }
+}
+
+/// Take the options of the file of the trials out of the `finetune_params` of each step.
+fn take_step_studies(steps: &mut Value, found: &mut Option<Value>) -> Result<(), String> {
+    match steps {
+        Value::Array(items) => items
+            .iter_mut()
+            .try_for_each(|item| take_step_studies(item, found)),
+        Value::Object(fields) => fields.iter_mut().try_for_each(|(name, value)| {
+            if name == "params" {
+                return Ok(());
+            }
+            if name != "finetune_params" {
+                return take_step_studies(value, found);
+            }
+            let Some(own) = take_study(value, name)? else {
+                return Ok(());
+            };
+            match found.replace(own.clone()).filter(|before| *before != own) {
+                None => Ok(()),
+                Some(_) => Err("the searches of one recipe have the same `storage`, `study_name` and `resume`: each search has its own file there".into()),
+            }
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Take the options of the file of the trials out of those of a search.
+fn take_study(search: &mut Value, key: &str) -> Result<Option<Value>, String> {
+    let Some(options) = search.as_object_mut() else {
         return Ok(None);
     };
     let study = STUDY.iter().filter_map(|name| options.remove_entry(*name));
@@ -219,7 +257,7 @@ fn take_study(tuning: &mut Value) -> Result<Option<Value>, String> {
     let study = Map::from_iter(study);
     match study.keys().next() {
         Some(name) if !study.contains_key("storage") => Err(format!(
-            "`{name}` of `tuning` needs `storage`, the folder that keeps the trials"
+            "`{name}` of `{key}` needs `storage`, the folder that keeps the trials"
         )),
         first => Ok(first.is_some().then(|| study.clone().into())),
     }

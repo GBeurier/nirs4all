@@ -464,13 +464,13 @@ they come from models that did not see the row:
 | Merge | What the next model reads |
 | --- | --- |
 | `"predictions"` | Every model of the branches, or every model before the merge without a branch |
-| `{"predictions": [...]}` | The entries, in their order. `select` is `all`, `best`, `{"top_k": 2}` or a list of names; `aggregate: mean` gives one column. An entry without `branch` names models of the whole recipe |
+| `{"predictions": [...]}` | The entries, in their order. `select` is `all`, `best`, `{"top_k": 2}` or a list of names; `{"names": [...], "strict": false}` leaves out the names that no model has, and `{"previous": {"exclude_classes": ["ridge"], "stacks": false}}` reads every model before the merge, or in the branch step before it, without these classes and stacks; `aggregate: mean` gives one column. An entry without `branch` names models of the whole recipe |
 | `"all"` | The features of the branches, then the predictions |
 | `"predictions"` with `include_original: true` | The features that enter the branch, then the predictions |
 | `"mean"`, as the last step | No model: the result is the mean, or the class with the highest mean probability |
 
-- `best` and `top_k` rank the models on the inner folds of each fit, by RMSE or balanced
-  accuracy, or by the `metric` of the entry. No validation or test row takes part.
+- `best` and `top_k` rank the models on the inner folds of each fit, by the `metric` of the
+  entry, else that of the run, else RMSE or balanced accuracy. No validation or test row takes part.
 - Classifiers always give their probabilities, never class numbers, which have no order.
 - A model that no later step reads is a final model. `[PLS, Ridge]` has two, and each one has
   its own scores and rank. The best one is refitted, and is the model of the run.

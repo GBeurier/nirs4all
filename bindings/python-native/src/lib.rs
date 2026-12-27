@@ -1055,6 +1055,7 @@ fn retrain_n4a_native_with_view<'py>(
             let produced = core_retrain_n4a_native(
                 &container,
                 NativeRetrainRequest {
+                    random_state: None,
                     mode: RetrainMode::parse(mode, new_model, budget).map_err(|e| e.to_string())?,
                     record,
                     runtime: NativeRuntime {
@@ -1251,7 +1252,7 @@ fn execute_archive_command<'py>(
         host::attempt(py, hosts, || {
             nirs4all::archive_command::execute_archive_command(args).map_err(|e| e.to_string())
         })?
-        .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+        .map_err(|message| host::command_refused(py, message))
     };
     let Some(states) = states else {
         return run().map(|()| None);

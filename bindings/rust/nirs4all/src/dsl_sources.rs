@@ -302,6 +302,8 @@ pub(crate) struct NewRows {
     pub sample_ids: Vec<String>,
     /// The independent unit of each row, when the dataset names them.
     pub units: Option<Vec<String>>,
+    /// The group of each row, when the dataset names them.
+    pub groups: Option<Vec<String>>,
     pub x: NumericMatrix,
     pub metadata: Value,
     pub warnings: Vec<String>,
@@ -626,49 +628,147 @@ fn same_variables(record: &Value, name: &str, schema: &Value) -> Result<(), Stri
     Ok(())
 }
 
-/// The matrix of the only source that a model reads, among zeros for the other ones.
-fn only_source(
-    sources: &[Value],
-    presence: bool,
-    x: NumericMatrix,
-) -> Result<NumericMatrix, String> {
-    let read = sources.iter().filter(|source| source[UNREAD] != true);
-    let read = read.map(|source| &source["name"]).collect::<Vec<_>>();
-    if presence || read.len() != 1 {
-        return Err(format!(
-            "this model reads the sources {}; give `dataset`, with each source by its name",
-            json!(read)
-        ));
+/// How `cols` columns without names spread over the `sources` of a model: the width of each one,
+/// and whether the matrix has its columns. The matrix holds all the sources side by side, in the
+/// order of the training, or the only source that the model reads.
+fn layout(sources: &[Value], cols: usize) -> Result<Vec<(usize, bool)>, String> {
+    let read = |source: &&Value| source[UNREAD] != true;
+    let names = Vec::from_iter(sources.iter().filter(read).map(|source| &source["name"]));
+    let width = |schema| SourceColumns::of_schema(schema, false).map(|source| source.columns);
+    let widths = sources.iter().map(width).collect::<Option<Vec<_>>>();
+    let refused = |what: String| {
+        let names = json!(names);
+        format!("this model reads the sources {names}{what}; give a dataset with each source by its name")
+    };
+    let widths = widths.ok_or_else(|| refused(", and one is a series".into()))?;
+    let spread = |given: &dyn Fn(&Value) -> bool| {
+        let spread = widths.iter().zip(sources);
+        let spread = Vec::from_iter(spread.map(|(width, source)| (*width, given(source))));
+        let given = spread.iter().filter(|(_, given)| *given);
+        let total = given.map(|(width, _)| width).sum::<usize>();
+        (total == cols).then_some(spread)
+    };
+    let alone = names.len() == 1;
+    if let Some(alone) = spread(&|source| source[UNREAD] != true).filter(|_| alone) {
+        return Ok(alone);
     }
-    let mut parts = [0; 3];
-    for schema in sources {
-        let width = SourceColumns::of_schema(schema, false);
-        let width = width.ok_or("a source has no name or no shape")?.columns;
-        let part = match schema[UNREAD] == true {
-            false => 1,
-            true if parts[1] == 0 => 0,
-            true => 2,
-        };
-        parts[part] += width;
+    if sources.iter().any(io::is_table) {
+        return Err(refused(", and a matrix holds no words".into()));
     }
-    let [before, width, after] = parts;
-    if x.cols != width {
-        return Err(format!(
-            "the matrix has {} columns; the source {} of the training has {width}",
-            x.cols, read[0]
-        ));
-    }
-    let rows = x.values.chunks(width);
-    let rows = rows.map(|row| [&vec![0.0; before], row, &vec![0.0; after]].concat());
-    Ok(NumericMatrix {
-        values: rows.flatten().collect(),
-        cols: before + width + after,
-        rows: x.rows,
+    spread(&|_| true).ok_or_else(|| {
+        let widths = widths.iter().map(usize::to_string);
+        let widths = widths.collect::<Vec<_>>().join(" + ");
+        refused(format!(
+            ", and the matrix has {cols} columns where the sources of the training have {widths}"
+        ))
     })
 }
 
-/// The rows of one matrix for the model of `config`, when it reads one source. A matrix has no
-/// names, so a warning says when the model has bands, `signed`, that nobody can check.
+/// The joined matrix of the `sources` of a model from the columns of [`layout`], and where
+/// each source starts. A source that is not given holds zeros: no step reads it. With `presence`,
+/// each source ends with its column of 1.
+fn joined_matrix(
+    sources: &[Value],
+    presence: bool,
+    x: NumericMatrix,
+) -> Result<(NumericMatrix, Vec<usize>), String> {
+    let layout = layout(sources, x.cols)?;
+    let starts = layout.iter().scan(0, |next, (width, _)| {
+        let start = *next;
+        *next += width + usize::from(presence);
+        Some(start)
+    });
+    let starts = starts.collect();
+    if !presence && layout.iter().all(|(_, given)| *given) {
+        return Ok((x, starts));
+    }
+    let cols = layout
+        .iter()
+        .map(|(width, _)| width + usize::from(presence));
+    let cols = cols.sum::<usize>();
+    let mut values = Vec::with_capacity(x.rows * cols);
+    for mut row in x.values.chunks(x.cols) {
+        for (width, given) in &layout {
+            if *given {
+                let (own, rest) = row.split_at(*width);
+                values.extend_from_slice(own);
+                row = rest;
+            } else {
+                values.resize(values.len() + width, 0.0);
+            }
+            values.extend(presence.then_some(1.0));
+        }
+    }
+    let x = NumericMatrix {
+        values,
+        cols,
+        rows: x.rows,
+    };
+    Ok((x, starts))
+}
+
+/// The sources of a dataset record from `rows`, whose columns are those of [`layout`]. A source
+/// with bands has no labels here, so the reader of the record warns that nobody can check them.
+pub(crate) fn sources_of_rows(
+    schemas: &[Value],
+    rows: &[Value],
+    sample_ids: &Value,
+) -> Result<Vec<Value>, String> {
+    fn nested(cells: &[Value], lengths: &[usize]) -> Value {
+        match lengths {
+            [] | [_] => json!(cells),
+            [_, inner @ ..] => {
+                let parts = cells.chunks(inner.iter().product::<usize>().max(1));
+                parts.map(|part| nested(part, inner)).collect()
+            }
+        }
+    }
+    let rows = rows.iter().map(|row| row.as_array().map(Vec::as_slice));
+    let rows = rows.collect::<Option<Vec<_>>>();
+    let rows = rows.ok_or("the matrix is a list of rows")?;
+    let cols = rows.first().map_or(0, |row| row.len());
+    if rows.iter().any(|row| row.len() != cols) {
+        return Err("the rows of the matrix need the same columns".into());
+    }
+    let mut start = 0;
+    let mut sources = Vec::new();
+    for (schema, (width, given)) in schemas.iter().zip(layout(schemas, cols)?) {
+        let mut source = match given {
+            true => schema.clone(),
+            false => zeros(schema, sample_ids).ok_or("a source that no step reads has words")?,
+        };
+        if given {
+            let lengths = schema["shape"].as_array().into_iter().flatten().skip(1);
+            let lengths = lengths.filter_map(Value::as_u64).map(|n| n as usize);
+            let lengths = lengths.collect::<Vec<_>>();
+            let own = rows.iter().map(|row| &row[start..start + width]);
+            let own = own.map(|cells| nested(cells, &lengths)).collect::<Value>();
+            let shape = [&[rows.len()][..], &lengths].concat();
+            let fields = source.as_object_mut().ok_or("a source has no schema")?;
+            fields.retain(|key, _| !["shape", "dtype", UNREAD].contains(&key.as_str()));
+            source["sample_ids"] = sample_ids.clone();
+            source["array"] = json!({"dtype": schema["dtype"], "shape": shape, "values": own});
+            if unchecked_bands("", schema).is_some() {
+                source["feature_names"] = Value::Null;
+                source["axis_units"] = json!({});
+                source["axis_coordinates"] = json!({});
+            }
+            start += width;
+        }
+        sources.push(source);
+    }
+    Ok(sources)
+}
+
+/// Why a model that reads the repetitions of a sample refuses a matrix.
+pub(crate) fn several_repetitions(count: u64) -> String {
+    format!(
+        "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
+    )
+}
+
+/// The rows of one matrix for the model of `config`, with the columns of [`layout`]. A matrix has
+/// no names, so a warning says when the model has bands, `signed`, that nobody can check.
 pub(crate) fn matrix_rows(
     config: &Value,
     signed: &Value,
@@ -677,27 +777,30 @@ pub(crate) fn matrix_rows(
     metadata: Value,
 ) -> Result<NewRows, String> {
     if let Some(count) = config["repetitions"].as_u64() {
-        return Err(format!(
-            "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
-        ));
+        return Err(several_repetitions(count));
     }
-    let (x, source, signed) = match config["sources"].as_array() {
-        Some(sources) => {
-            let x = only_source(sources, config["presence"] == true, x)?;
-            let read = sources.iter().find(|source| source[UNREAD] != true);
-            let read = read.unwrap_or(&Value::Null);
-            (x, &read["name"], read)
-        }
-        None => (x, &config["source_id"], signed),
+    let unchecked = |source: &Value, schema: &Value| {
+        unchecked_bands(source.as_str().unwrap_or_default(), schema)
     };
-    let source = source.as_str().unwrap_or_default();
+    let mut columns = Columns::default();
+    let (x, warnings) = match config["sources"].as_array() {
+        Some(sources) => {
+            let (x, starts) = joined_matrix(sources, config["presence"] == true, x)?;
+            columns.starts = starts;
+            let read = sources.iter().filter(|source| source[UNREAD] != true);
+            let warnings = read.filter_map(|source| unchecked(&source["name"], source));
+            (x, warnings.collect())
+        }
+        None => (x, Vec::from_iter(unchecked(&config["source_id"], signed))),
+    };
     Ok(NewRows {
         sample_ids,
         units: None,
+        groups: None,
         x,
         metadata,
-        warnings: Vec::from_iter(unchecked_bands(source, signed)),
-        columns: Columns::default(),
+        warnings,
+        columns,
     })
 }
 
@@ -724,6 +827,7 @@ pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Resul
         start += io::source_width(source)? + usize::from(read.presence);
     }
     let raw = &joined["dataset"];
+    let groups = raw["groups"]["values"].as_array();
     let names = raw["sources"][0]["feature_names"]
         .as_array()
         .into_iter()
@@ -751,6 +855,7 @@ pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Resul
             .map_err(|e: serde_json::Error| e.to_string())?,
         units: Deserialize::deserialize(&raw["independent_unit_ids"])
             .map_err(|e: serde_json::Error| e.to_string())?,
+        groups: groups.and_then(|groups| groups.iter().map(io::metadata_text).collect()),
         x: read_matrix(&raw["sources"][0]["array"]["values"])?,
         metadata: raw["metadata"].clone(),
         warnings: read.warnings,

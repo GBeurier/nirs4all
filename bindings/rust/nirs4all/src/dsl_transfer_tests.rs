@@ -134,6 +134,70 @@ fn the_candidates_follow_the_steps_before_them() {
     assert!(after["raw"]["centroid_distance"].as_f64().unwrap() < 1e-9);
 }
 
+/// A candidate changes each view of `feature_augmentation` alone, in the choice and in the run.
+#[test]
+fn the_candidates_change_each_view_before_them() {
+    let data = two_instruments();
+    let scatter = |ddof: usize| json!({"class": SNV, "params": {"ddof": ddof}});
+    let options = json!({"top_k": 1, "depth": 1, "preprocessing_spec": [scatter(0)]});
+    let views = json!({"feature_augmentation": [scatter(1)]});
+    let mut steps = listed(options);
+    steps.as_array_mut().unwrap().insert(0, views.clone());
+    let record = run(steps.clone(), &data).unwrap();
+    assert_eq!(choice(&record)["chosen"], json!([[scatter(0)]]));
+    let written = run(json!([views, scatter(0), steps[2]]), &data).unwrap();
+    assert_eq!(oof(&record), oof(&written));
+    assert_eq!(predict(&record), predict(&written));
+    let ranking = choice(&record)["ranking"].as_array().unwrap().clone();
+    let measures = |steps: Value| {
+        let found = ranking.iter().find(|one| one["steps"] == steps);
+        found.unwrap()["measures"].clone()
+    };
+    let raw = |row: &[f64]| [row.to_vec(), snv(row, 1)].concat();
+    assert_same_measures(&measures(json!([])), &data, raw);
+    let changed = |row: &[f64]| [snv(row, 0), snv(&snv(row, 1), 0)].concat();
+    assert_same_measures(&measures(json!([scatter(0)])), &data, changed);
+}
+
+/// One choice for all the sources: a candidate changes each one alone, as in the run.
+#[test]
+fn the_candidates_change_each_source() {
+    let mut data = two_instruments();
+    let second = |row: &[f64]| {
+        let cut = row.iter().take(4).enumerate();
+        cut.map(|(at, v)| v * v + at as f64).collect::<Vec<_>>()
+    };
+    let mut source = data["dataset"]["sources"][0].clone();
+    let rows: Vec<Vec<f64>> = serde_json::from_value(source["array"]["values"].clone()).unwrap();
+    let rows = rows.iter().map(|row| second(row)).collect::<Vec<_>>();
+    source["array"]["shape"][1] = json!(rows[0].len());
+    source["array"]["values"] = json!(rows);
+    source["feature_names"] = Value::Null;
+    source["axis_coordinates"] = json!({});
+    source["axis_units"] = json!({});
+    source["name"] = json!("mir");
+    let sources = data["dataset"]["sources"].as_array_mut().unwrap();
+    sources[0]["name"] = json!("nir");
+    sources.push(source);
+    let trained = |steps: Value, data: &Value| {
+        let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
+        let record = json!({"dataset": data, "pipeline": pipeline});
+        run_pipeline(&record, "", &library(), "dsl-test")
+    };
+    let centred = json!({"class": SNV, "params": {"ddof": 0}});
+    let steps = listed(json!({"top_k": 1, "depth": 1, "preprocessing_spec": [centred]}));
+    let record = trained(steps.clone(), &data).unwrap();
+    assert_eq!(choice(&record)["chosen"], json!([[centred]]));
+    let written = trained(json!([centred, steps[1]]), &data).unwrap();
+    assert_eq!(oof(&record), oof(&written));
+    let changed = |row: &[f64]| [snv(row, 0), snv(&second(row), 0)].concat();
+    let ranking = choice(&record)["ranking"].as_array().unwrap().clone();
+    let picked = ranking.iter().find(|one| one["steps"] == json!([centred]));
+    data["dataset"]["sources"].as_array_mut().unwrap().pop();
+    data["dataset"]["sources"][0]["name"] = json!("spectra");
+    assert_same_measures(&picked.unwrap()["measures"], &data, changed);
+}
+
 #[test]
 fn a_default_candidate_that_needs_more_columns_is_left_out() {
     let record = run(search(json!({"n_components": 3})), &two_instruments()).unwrap();
@@ -206,4 +270,94 @@ fn the_comparison_alone_is_the_one_of_the_run() {
         choice(&record)
     );
     assert_eq!(oof(&run(json!(steps), &data).unwrap()), oof(&record));
+}
+
+/// The steps of each ranked candidate.
+fn ranked(record: &Value) -> Vec<Value> {
+    let ranking = choice(record)["ranking"].as_array().unwrap().clone();
+    ranking.iter().map(|one| one["steps"].clone()).collect()
+}
+
+#[test]
+fn a_generator_gives_its_candidates_and_no_other() {
+    let data = two_instruments();
+    let step = |class: &str| json!({"class": class});
+    let (snv, first, msc) = (
+        step(SNV),
+        step(FIRST),
+        step("n4m:preprocessing.scatter.msc"),
+    );
+    let ordered = json!({"_or_": [snv, first, msc], "arrange": 2, "_mutex_": [[snv, msc]]});
+    let any = json!({"_or_": [snv, msc]});
+    for (spec, expected) in [
+        (any, json!([[], [snv], [msc]])),
+        (
+            ordered,
+            json!([[], [snv, first], [first, snv], [first, msc], [msc, first]]),
+        ),
+    ] {
+        let record = run(
+            listed(json!({"preprocessing_spec": spec, "depth": 1})),
+            &data,
+        )
+        .unwrap();
+        let found = ranked(&record);
+        let expected = expected.as_array().unwrap();
+        assert_eq!(found.len(), expected.len(), "{found:?}");
+        assert!(expected.iter().all(|one| found.contains(one)), "{found:?}");
+    }
+}
+
+/// `pick` gives steps that read the same spectra, as in a branch: their columns side by side.
+#[test]
+fn picked_steps_are_views_side_by_side() {
+    let data = two_instruments();
+    let scatter = |ddof: usize| json!({"class": SNV, "params": {"ddof": ddof}});
+    let views = json!([scatter(0), scatter(1)]);
+    let spec = json!({"_or_": views, "pick": 2});
+    let options = json!({"preprocessing_spec": spec, "depth": 1, "top_k": 2});
+    let record = run(listed(options), &data).unwrap();
+    let ranking = choice(&record)["ranking"].as_array().unwrap().clone();
+    let together = json!([{"concat_transform": views}]);
+    let picked = ranking.iter().find(|one| one["steps"] == together);
+    let picked = picked.unwrap_or_else(|| panic!("{:?}", ranked(&record)));
+
+    let views = |row: &[f64]| [snv(row, 0), snv(row, 1)].concat();
+    assert_same_measures(&picked["measures"], &data, views);
+}
+
+fn snv(row: &[f64], ddof: usize) -> Vec<f64> {
+    let mean = row.iter().sum::<f64>() / row.len() as f64;
+    let square = row.iter().map(|v| (v - mean).powi(2)).sum::<f64>();
+    let spread = (square / (row.len() - ddof) as f64).sqrt();
+    row.iter().map(|v| (v - mean) / spread).collect()
+}
+
+/// `measures` are those of the columns that `made` gives by hand for each row.
+fn assert_same_measures(measures: &Value, data: &Value, made: impl Fn(&[f64]) -> Vec<f64>) {
+    let mut joined = data.clone();
+    let source = &mut joined["dataset"]["sources"][0];
+    let read: Vec<Vec<f64>> = serde_json::from_value(source["array"]["values"].clone()).unwrap();
+    let rows: Vec<_> = read.iter().map(|row| made(row)).collect();
+    source["array"]["shape"][1] = json!(rows[0].len());
+    source["array"]["values"] = json!(rows);
+    source["feature_names"] = Value::Null;
+    source["axis_coordinates"] = json!({});
+    source["axis_units"] = json!({});
+    let options = json!({"preprocessing_spec": [{"class": SNV}], "depth": 1});
+    let raw = choice(&run(listed(options), &joined).unwrap())["raw"].clone();
+    // The measures that compare with the spectra before the steps have no value for these.
+    let raw = raw.as_object().unwrap().iter();
+    let raw: Vec<_> = raw.filter(|(_, value)| value.is_f64()).collect();
+    assert!(raw.len() > 2, "{raw:?}");
+    for (name, value) in raw {
+        let (found, value) = (measures[name].as_f64().unwrap(), value.as_f64().unwrap());
+        // The angle of two equal planes is the arc cosine of a number near 1.
+        let close = if name == "grassmann_distance" {
+            1e-6
+        } else {
+            1e-9
+        };
+        assert!((found - value).abs() < close, "{name}: {found}, {value}");
+    }
 }

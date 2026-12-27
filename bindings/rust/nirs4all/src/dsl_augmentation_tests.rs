@@ -91,12 +91,13 @@ fn close_oof(left: &Value, right: &Value) {
 }
 
 /// The intervals come from the training rows of each fit, and all of them reach one size.
+/// The target 3 is on the first cut of the final model, and belongs to the interval below.
 #[test]
 fn a_numeric_target_is_balanced_by_intervals() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let targets = [0.0, 0.2, 0.3, 0.9, 1.1, 1.4, 1.5, 2.0, 2.2, 5.0, 5.0, 9.0];
+    let targets = [0.0, 0.2, 0.3, 0.9, 1.1, 1.4, 1.5, 2.0, 3.0, 5.0, 5.0, 9.0];
     let mut data = data();
     let shape = data["dataset"]["y"]["shape"].as_array().unwrap().len();
     data["dataset"]["y"]["values"] = targets
@@ -131,7 +132,7 @@ fn a_numeric_target_is_balanced_by_intervals() {
             let row = |id: &String| ids.iter().position(|one| one == id).unwrap();
             let own = rows.iter().map(|id| targets[row(id)]).collect::<Vec<_>>();
             let edges = edges(&own, strategy == "quantile");
-            let interval = |y: f64| edges.iter().filter(|edge| **edge <= y).count();
+            let interval = |y: f64| edges.iter().filter(|edge| **edge < y).count();
             let mut sizes = BTreeMap::<usize, usize>::new();
             let mut shares = BTreeMap::<(usize, String), usize>::new();
             for id in &rows {
@@ -692,29 +693,28 @@ fn an_augmenter_reads_the_wavelengths_in_nm_when_the_spectra_have_them() {
     }
 }
 
-/// The copies of a spectrum written from the last wavelength to the first are the same copies.
+/// The copies of a spectrum whose columns are in another order are the same copies.
 #[test]
-fn the_direction_of_the_wavelengths_changes_no_copy() {
+fn the_order_of_the_wavelengths_changes_no_copy() {
     if !crate::methods::test_runtime::available() {
         return;
     }
     let nm = [1100.0, 1110.0, 1130.0, 1160.0, 1200.0, 1250.0, 1310.0];
     let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 1.0, "scale_x": false}}});
-    let of = |falling: bool, recipe: Value| {
+    let rising = [0, 1, 2, 3, 4, 5, 6];
+    let of = |order: [usize; 7], recipe: Value| {
         let mut data = data();
         let source = &mut data["dataset"]["sources"][0];
-        let mut positions = nm.to_vec();
-        if falling {
-            positions.reverse();
-            for row in source["array"]["values"].as_array_mut().unwrap() {
-                row.as_array_mut().unwrap().reverse();
-            }
+        for row in source["array"]["values"].as_array_mut().unwrap() {
+            *row = order.map(|column| row[column].clone()).to_vec().into();
         }
-        source["axis_units"] = json!({"wavelength": "nm"});
-        source["axis_coordinates"] = json!({"wavelength": positions});
+        source["representation_id"] = json!("tabular_numeric");
+        source["axes"] = json!(["sample", "feature"]);
+        source["axis_units"] = json!({"feature": "nm"});
+        source["axis_coordinates"] = json!({"feature": order.map(|column| nm[column])});
         oof(&run(recipe, &data).unwrap())
     };
-    let plain = of(false, json!([ridge]));
+    let plain = of(rising, json!([ridge]));
     for (id, params) in [
         (
             "wavelength.wavelength_shift",
@@ -731,13 +731,15 @@ fn the_direction_of_the_wavelengths_changes_no_copy() {
         let step = json!({"sample_augmentation": {
             "transformers": [{"class": class, "params": params}], "random_state": 5}});
         let recipe = json!([step, ridge]);
-        let rising = of(false, recipe.clone());
-        for (left, right) in of(true, recipe).iter().zip(&rising) {
-            for (row, value) in right {
-                assert!((left[row][0] - value[0]).abs() < 1e-9, "{id} {row}");
+        let expected = of(rising, recipe.clone());
+        for order in [[6, 5, 4, 3, 2, 1, 0], [3, 0, 6, 1, 5, 2, 4]] {
+            for (left, right) in of(order, recipe.clone()).iter().zip(&expected) {
+                for (row, value) in right {
+                    assert!((left[row][0] - value[0]).abs() < 1e-9, "{id} {row}");
+                }
             }
         }
-        assert_ne!(rising, plain, "{id}");
+        assert_ne!(expected, plain, "{id}");
     }
 }
 

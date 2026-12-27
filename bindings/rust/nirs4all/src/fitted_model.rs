@@ -1,9 +1,13 @@
 //! A model of a DAG-ML recipe outside its run: what its file holds, its training on new
 //! rows, and its answer in the shape of `pipeline-predict`.
 use super::*;
-use crate::archive_codec::sha256;
+use crate::n4a_native_package::{read_native_package_for_operation, NATIVE_PACKAGE_FEATURE};
+use crate::native_methods_replay::{matrix_request, read_methods_library_identity, replay_matrix};
 use crate::pipeline_workflow::class_names;
-use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
+use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
+use crate::pipeline_workflow::dsl_sources::{
+    names_of_new_rows, several_repetitions, sources_of_rows, with_unread,
+};
 use crate::pipeline_workflow::pipeline_steps::{asked_step, StoredSteps};
 use dag_ml_core::{GraphSpec, NodeId, NodeKind, NodeSpec, StateBytes};
 use serde_json::{json, Value};
@@ -44,10 +48,12 @@ pub enum ModelSource<'a> {
 
 /// Train `model` on the rows of `record`, the JSON of a dataset: [`RetrainMode::Transfer`]
 /// keeps its fitted steps and fits its last model, or a new one, once on all the rows.
+/// `random_state` is the seed of a full training, in place of the one of the recipe.
 pub fn retrain_model(
     model: ModelSource<'_>,
     record: &[u8],
     mode: RetrainMode,
+    random_state: Option<u64>,
     library: &Path,
     run_id: &str,
 ) -> ActionResult<NativeRetrained> {
@@ -62,6 +68,7 @@ pub fn retrain_model(
     };
     let request = NativeRetrainRequest {
         mode,
+        random_state,
         record,
         runtime: NativeRuntime {
             library,
@@ -75,8 +82,8 @@ pub fn retrain_model(
     retrain_n4a_native(container, request)
 }
 
-/// [`retrain_model`] from a request with `dataset`, `mode`, `new_model` and, without an
-/// archive, `model`.
+/// [`retrain_model`] from a request with `dataset`, `mode`, `new_model`, `random_state` and,
+/// without an archive, `model`.
 pub fn retrain_request(
     archive: Option<&OwnedN4a>,
     request: &Value,
@@ -99,7 +106,13 @@ pub fn retrain_request(
     let budget = N4aMemoryBudget::host_allocator();
     let mode = RetrainMode::parse(mode, new_model.as_deref(), budget)?;
     let rows = serde_json::to_vec(&request["dataset"]).map_err(FacetRefusal::from)?;
-    retrain_model(source, &rows, mode, library, run_id)
+    let seed = request.get("random_state").filter(|seed| !seed.is_null());
+    let seed = seed.map(|seed| {
+        let whole = seed.as_u64();
+        whole.ok_or_else(|| refused("`random_state` is a whole number from 0"))
+    });
+    let seed = seed.transpose()?;
+    retrain_model(source, &rows, mode, seed, library, run_id)
 }
 
 /// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a
@@ -124,6 +137,9 @@ pub fn predict_rows(
             record["fold_ids"] = json!(vec![Value::Null; count]);
             record
         }
+        (false, true) if is_package(container.manifest()) => {
+            return predict_package(container, rows, library, run_id);
+        }
         (false, true) => matrix_dataset(container, rows)?,
         _ => {
             let text = "give `dataset`, or `x` with `sample_ids` and `metadata`";
@@ -133,6 +149,33 @@ pub fn predict_rows(
     let record = serde_json::to_vec(&record).map_err(FacetRefusal::from)?;
     let answer = predict_model(container, &record, library, run_id)?.answer_json();
     answer.map_err(|error| refused(&error))
+}
+
+/// Whether the archive is a package of Methods without the recipe and the schema of its rows, as
+/// those of `engine="native"` in release 1.10 of the Python package.
+fn is_package(manifest: &N4aManifest) -> bool {
+    let entries = manifest.entrypoints.iter();
+    let mut features = entries.flat_map(|entry| &entry.required_features);
+    features.any(|feature| feature == NATIVE_PACKAGE_FEATURE)
+}
+
+/// [`predict_rows`] for a matrix and the package of [`is_package`].
+fn predict_package(
+    container: &OwnedN4a,
+    rows: &Value,
+    library: &Path,
+    run_id: &str,
+) -> ActionResult<Value> {
+    let refused = |e: Box<dyn std::error::Error>| NativeActionError::Record(e.to_string());
+    let budget = container.memory_budget();
+    let package = read_native_package_for_operation(container, None, "predict-external", budget)
+        .map_err(NativeActionError::Container)?;
+    let x: Vec<Vec<f64>> = serde_json::from_value(rows["x"].clone()).map_err(FacetRefusal::from)?;
+    let ids = names_of_new_rows(&rows["sample_ids"], x.len());
+    let ids = serde_json::from_value(ids).map_err(FacetRefusal::from)?;
+    let request = matrix_request(&package, ids, x, library, None, run_id, BTreeMap::new());
+    let replay = replay_matrix(&package, request.map_err(refused)?);
+    Ok(json!(replay.map_err(refused)?))
 }
 
 /// The rows of [`predict_rows`] through the fitted steps of the model: see
@@ -230,44 +273,54 @@ fn predicted(rows: usize) -> Value {
     json!({"dtype": "<U7", "shape": [rows], "values": vec!["predict"; rows]})
 }
 
-/// The record of a matrix for the only source of a model. Its columns have no names, so the
-/// reader of the dataset warns when the model knows its bands.
+/// The record of a matrix for a model of one source, or of several ones side by side. Its columns
+/// have no names, so the reader of the dataset warns when the model knows its bands.
 fn matrix_dataset(container: &OwnedN4a, rows: &Value) -> ActionResult<Value> {
     let refused = |text: &str| NativeActionError::Record(text.into());
     let stored = read_stored_training(container, container.memory_budget())?;
-    if stored.source_id.is_empty() {
-        let text = "this model reads several sources; give `dataset`, with each source by its name";
-        return Err(refused(text));
-    }
     let x = rows["x"].as_array();
     let x = x.ok_or_else(|| refused("`x` is a list of rows"))?;
     let ids = names_of_new_rows(&rows["sample_ids"], x.len());
-    let ids = ids.as_array();
-    let ids = ids.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;
-    let width = x.first().and_then(Value::as_array).map_or(0, Vec::len);
-    let trained = stored.fit.plan().campaign.metadata.get("raw_source_schema");
-    let trained = |name: &str, other: Value| match trained.map(|schema| &schema[name]) {
-        Some(value) if !value.is_null() => value.clone(),
-        _ => other,
-    };
-    let mut dataset = json!({
-        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows",
-        "sample_ids": ids, "task_type": "regression", "groups": null, "y": null, "target_names": [],
-        "sources": [{
+    let count = ids.as_array().map(Vec::len);
+    let count =
+        count.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;
+    let plan = stored.fit.plan();
+    let sources = if stored.source_id.is_empty() {
+        let config = StoredRecipe::of(&plan.campaign)?.config(&plan.campaign, "");
+        let config = with_unread(config, &plan.graph_plan.graph);
+        if let Some(count) = config["repetitions"].as_u64() {
+            return Err(NativeActionError::Record(several_repetitions(count)));
+        }
+        let schemas = config["sources"].as_array();
+        let schemas = schemas.ok_or_else(|| refused("the model names no source"))?;
+        sources_of_rows(schemas, x, &ids).map_err(NativeActionError::Record)?
+    } else {
+        let width = x.first().and_then(Value::as_array).map_or(0, Vec::len);
+        let trained = plan.campaign.metadata.get("raw_source_schema");
+        let trained = |name: &str, other: Value| match trained.map(|schema| &schema[name]) {
+            Some(value) if !value.is_null() => value.clone(),
+            _ => other,
+        };
+        vec![json!({
             "name": stored.source_id, "sample_ids": ids, "feature_names": null,
             "representation_id": trained("representation_id", json!("tabular_numeric")),
             "axes": trained("axes", json!(["sample", "feature"])),
             "axis_units": {}, "axis_coordinates": {},
             "array": {"dtype": "float64", "shape": [x.len(), width], "values": x},
-        }],
-        "partitions": predicted(ids.len()),
+        })]
+    };
+    let mut dataset = json!({
+        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows",
+        "sample_ids": ids, "task_type": "regression", "groups": null, "y": null, "target_names": [],
+        "sources": sources,
+        "partitions": predicted(count),
     });
     if let Some(metadata) = rows.get("metadata") {
         dataset["metadata"] = metadata.clone();
     }
     Ok(json!({
         "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
-        "fold_ids": vec![Value::Null; ids.len()], "dataset": dataset,
+        "fold_ids": vec![Value::Null; count], "dataset": dataset,
     }))
 }
 
@@ -300,9 +353,12 @@ fn library_sha256(library: &Path) -> ActionResult<String> {
     if cfg!(target_arch = "wasm32") {
         return Ok(String::new()); // The page has loaded its module, which is no file.
     }
-    let bytes = std::fs::read(library);
-    let bytes = bytes.map_err(|e| NativeActionError::Record(format!("{}: {e}", library.display())));
-    Ok(sha256(&bytes?))
+    let refused = |e: &dyn std::fmt::Display| {
+        NativeActionError::Record(format!("{}: {e}", library.display()))
+    };
+    let library = std::fs::canonicalize(library).map_err(|e| refused(&e))?;
+    let read = read_methods_library_identity(&library).map_err(|e| refused(&e))?;
+    Ok(read.sha256)
 }
 
 impl ModelPrediction {
@@ -322,6 +378,9 @@ impl ModelPrediction {
         let fields = answer.as_object_mut().expect("an object");
         fields.extend(names);
         fields.insert("warnings".into(), replay["warnings"].take());
+        if let Some(points) = &self.cut_points {
+            fields.insert(CUT_POINTS.into(), points.clone());
+        }
         Ok(answer)
     }
 

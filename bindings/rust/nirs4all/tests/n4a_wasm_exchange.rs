@@ -810,6 +810,7 @@ fn stored_recipe_retrain_works_in_both_directions() {
         let produced = retrain_n4a_native(
             wasm_container,
             NativeRetrainRequest {
+                random_state: None,
                 mode: RetrainMode::Full,
                 record,
                 runtime: runtime(&q),
@@ -869,6 +870,7 @@ fn a_transfer_works_in_both_directions() {
     let native = retrain_n4a_native(
         &wasm_produced(&q, fixture).1,
         NativeRetrainRequest {
+            random_state: None,
             mode: RetrainMode::Transfer { new_model: None },
             record: &fixture.train,
             runtime: runtime(&q),

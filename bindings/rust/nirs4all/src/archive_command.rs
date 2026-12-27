@@ -406,6 +406,10 @@ fn named_values(
         let key = key
             .into_string()
             .map_err(|_| "option names must be UTF-8")?;
+        if ["--help", "-h"].contains(&key.as_str()) {
+            let usage = project::usage(&command, allowed);
+            return Ok(("help".into(), [("usage".into(), usage.into())].into()));
+        }
         let key = key.strip_prefix("--").ok_or_else(|| {
             format!("expected a named --option, not `{key}`; `help` lists the commands")
         })?;
@@ -1291,10 +1295,9 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     .into());
                 }
                 if record.as_object().is_none_or(|fields| {
-                    fields.len()
-                        != 2 + usize::from(
-                            command == "pipeline-retrain" && fields.contains_key("operands"),
-                        )
+                    let beside = ["operands", "random_state"].iter();
+                    let beside = beside.filter(|name| fields.contains_key(**name));
+                    fields.len() != 2 + beside.filter(|_| command == "pipeline-retrain").count()
                         || !fields.contains_key("model")
                         || !fields.contains_key("dataset")
                 }) {
@@ -1308,6 +1311,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                         model,
                         &record["dataset"],
                         record.get("operands"),
+                        record.get("random_state"),
                         library,
                         run_id,
                     )?
@@ -1668,7 +1672,9 @@ fn emit_json(values: &BTreeMap<String, OsString>, value: &Value) -> Result<()> {
 
 fn emit_bytes(values: &BTreeMap<String, OsString>, output: &[u8]) -> Result<()> {
     if let Some(path) = values.get("output") {
-        write_new(Path::new(path), output)
+        let path = Path::new(path);
+        std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
+        write_new(path, output)
     } else {
         // A host process does not flush the buffer of Rust at its end.
         let mut stdout = std::io::stdout();
@@ -2662,6 +2668,7 @@ fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
     let retrained = retrain_n4a_native(
         &source,
         NativeRetrainRequest {
+            random_state: None,
             mode: RetrainMode::parse(mode, new_model.as_deref(), budget)?,
             record: &record,
             runtime: NativeRuntime {

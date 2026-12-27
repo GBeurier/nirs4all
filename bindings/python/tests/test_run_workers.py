@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+import traceback
 from pathlib import Path
 
 import numpy as np
@@ -19,7 +20,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all_core import SklearnHost, run_pipeline, run_pipelines
+from nirs4all_core import SklearnHost, open_workspace, run_pipeline, run_pipelines
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 
@@ -213,6 +214,24 @@ def test_an_interruption_stops_the_run(tmp_path):
     finally:
         signal.signal(signal.SIGINT, before)
     assert signed(run(steps, checkpoint=path)) == signed(run(steps))
+
+
+@pytest.mark.parametrize("n_jobs", [1, 2])
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_a_stop_of_an_operator_reaches_the_caller(tmp_path, stop, n_jobs):
+    options = {"host": SklearnHost(), "workspace": tmp_path / "project", "n_jobs": n_jobs}
+    with pytest.raises(stop, match="no fit here"):
+        run_pipeline(RECORD, [SNV, {"model": Refuses(stop)}], run_id="run:stopped", **options)
+    # An error of an operator is the cause of the failure, with the line that raised it.
+    with pytest.raises(ValueError, match="failed in Fit") as failure:
+        run_pipeline(RECORD, [SNV, {"model": Refuses(KeyError)}], run_id="run:failed", **options)
+    cause = failure.value.__cause__
+    assert type(cause).__name__ == "KeyError"
+    if n_jobs == 1:
+        assert traceback.extract_tb(cause.__traceback__)[-1].name == "fit"
+    run_pipeline(RECORD, [SNV, {"model": Ridge()}], run_id="run:after", **options)
+    with open_workspace(tmp_path / "project") as workspace:
+        assert {entry["run_id"]: entry["status"] for entry in workspace.find_runs()} == {"run:failed": "failed", "run:after": "finished"}
 
 
 def test_several_runs_tell_their_pair(tmp_path):

@@ -151,9 +151,17 @@ fn a_chart_shows_the_rows_of_the_step_before_it_in_the_final_fit() {
     let (charts, ids, raw) = (charts(&run_drawn), ids(&data), rows(&data, 0));
     assert_eq!(charts.len(), 4);
     let (after_snv, scaled) = (snv(&raw), scale(&snv(&raw), &trains));
-    for (chart, expected) in charts.iter().zip([&raw, &after_snv, &scaled, &scaled]) {
+    let steps = [
+        "",
+        " after snv",
+        " after snv>standard_scale",
+        " after snv>standard_scale",
+    ];
+    let expected = [&raw, &after_snv, &scaled, &scaled].into_iter().zip(steps);
+    for (chart, (expected, steps)) in charts.iter().zip(expected) {
         assert_eq!(chart.panels.len(), 1);
-        assert_eq!(chart.panels[0].title, "spectra (12 samples × 7 features)");
+        let title = format!("spectra{steps} (12 samples × 7 features)");
+        assert_eq!(chart.panels[0].title, title);
         check(&lines(chart, 0, None), &ids, expected);
     }
     // The model file and the results have no spectra of a chart.
@@ -198,8 +206,8 @@ fn each_source_and_each_branch_has_its_panel() {
     let chart = &charts(&run_drawn)[0];
     let titles = chart.panels.iter().map(|panel| panel.title.as_str());
     let expected = [
-        "swir (12 samples × 3 features)",
-        "nir (12 samples × 4 features)",
+        "swir after snv (12 samples × 3 features)",
+        "nir after snv (12 samples × 4 features)",
     ];
     assert_eq!(titles.collect::<Vec<_>>(), expected);
     for source in 0..2 {
@@ -454,4 +462,390 @@ fn a_run_gives_its_diagram_its_branches_and_its_removed_rows() {
             "{middle}"
         );
     }
+}
+
+/// The run ranks its models by RMSE, and the diagram shows R² when it is asked.
+#[test]
+fn a_diagram_shows_the_groups_of_a_split_and_the_metric_of_the_call() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let sites = (0..12).map(|i| ["A", "B"][i % 2]);
+    data["dataset"]["metadata"] = json!({"site": sites.collect::<Vec<_>>()});
+    for row in 8..12 {
+        data["dataset"]["partitions"]["values"][row] = json!("test");
+        data["fold_ids"][row] = Value::Null;
+    }
+    let steps = json!({"A": [SNV, SCALE], "B": [SCALE]});
+    let by_site = json!({"branch": {"by_metadata": "site", "steps": steps}});
+    let made = run(json!([by_site, {"merge": "features"}, model()]), &data).unwrap();
+    let shown = described("pipeline_diagram", &made, None, json!({"metric": "r2"}));
+    let Marks::Boxes { texts, links, .. } = &shown.panels[0].series[0].marks else {
+        panic!("boxes")
+    };
+    let names = texts.iter().skip(1).map(|lines| lines[0].as_str());
+    let names = names.collect::<Vec<_>>();
+    let at = |start: &str| {
+        1 + names
+            .iter()
+            .position(|name| name.starts_with(start))
+            .unwrap()
+    };
+    assert_eq!(
+        names.len(),
+        5,
+        "three steps, the join and the model: {names:?}"
+    );
+    let (join, last) = (at("join"), texts.len() - 1);
+    let (snv, first, alone) = (at("site A: snv"), 1 + at("site A: snv"), at("site B: "));
+    assert!(names[first - 1].starts_with("site A: "), "{names:?}");
+    let mut links = links.clone();
+    links.sort_unstable();
+    let mut expected = vec![
+        [0, snv],
+        [0, alone],
+        [snv, first],
+        [first, join],
+        [alone, join],
+        [join, last],
+    ];
+    expected.sort_unstable();
+    assert_eq!(links, expected);
+
+    let rows = made["results"]["predictions"].as_array().unwrap();
+    let r2 = |partition: &str, fold: &str| {
+        let of = |row: &&Value| row["partition"] == partition && row["fold_id"] == fold;
+        let row = rows.iter().find(of).unwrap();
+        let [truth, predicted] = ["y_true", "y_pred"]
+            .map(|name| serde_json::from_value::<Vec<f64>>(row[name].clone()).unwrap());
+        let mean = truth.iter().sum::<f64>() / truth.len() as f64;
+        let total = truth.iter().map(|y| (y - mean).powi(2)).sum::<f64>();
+        let pairs = truth.iter().zip(&predicted);
+        1.0 - pairs.map(|(y, p)| (y - p).powi(2)).sum::<f64>() / total
+    };
+    let expected = format!(
+        "r2 {:.4} [val], {:.4} [test]",
+        r2("val", "avg"),
+        r2("test", "final")
+    );
+    assert_eq!(texts[last].last().unwrap(), &expected);
+}
+
+/// A target chart after a scaler has the targets that the model learns, also for the test rows.
+#[test]
+fn a_target_chart_shows_the_targets_after_the_steps_before_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let y = Vec::from_iter((0..12).map(|row| 0.123 + 3.0 * row as f64));
+    data["dataset"]["y"]["values"] = json!(y);
+    for row in [2, 7] {
+        data["dataset"]["partitions"]["values"][row] = json!("test");
+        data["fold_ids"][row] = Value::Null;
+    }
+    let steps = json!(["y_chart", {"y_processing": {"class": SCALE}}, "y_chart", model()]);
+    let run_drawn = drawn(steps, &data);
+    let plain = json!([{"y_processing": {"class": SCALE}}, model()]);
+    same_training(&run_drawn, &run(plain, &data).unwrap());
+    let trained = Vec::from_iter(
+        (0..12)
+            .filter(|row| ![2, 7].contains(row))
+            .map(|row| y[row]),
+    );
+    let (mean, spread) = spread(&trained);
+    let scaled = Vec::from_iter(y.iter().map(|value| (value - mean) / spread));
+    for (chart, expected) in charts(&run_drawn).iter().zip([&y, &scaled]) {
+        let names = chart.panels[0].x.categories.as_ref().unwrap();
+        let found = names.iter().map(|name| name.parse::<f64>().unwrap());
+        let found = found.collect::<Vec<_>>();
+        assert_eq!(found.len(), 12);
+        for (found, expected) in found.iter().zip(expected) {
+            assert!((found - expected).abs() < 1e-12, "{found} {expected}");
+        }
+    }
+}
+
+/// The rows that validate have their own panel, apart from the test rows.
+#[test]
+fn a_distribution_has_the_folds_of_the_run_and_a_chart_the_copies_before_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    data["dataset"]["partitions"]["values"][11] = json!("test");
+    let split = json!({"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}});
+    let steps = json!([{"split": split}, "spectral_distribution", model()]);
+    let run_drawn = drawn(steps, &data);
+    let folds = &run_drawn["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+    let validation: Vec<String> =
+        serde_json::from_value(folds[0]["validation_sample_ids"].clone()).unwrap();
+    let chart = &charts(&run_drawn)[0];
+    let titles = chart.panels.iter().map(|panel| panel.title.as_str());
+    let count = validation.len();
+    let own = format!("spectra, fold 1 ({} train, {count} validation)", 11 - count);
+    let expected = [own.as_str(), "spectra, test rows (11 train, 1 test)"];
+    assert_eq!(titles.collect::<Vec<_>>(), expected);
+    let (ids, raw) = (ids(&data), rows(&data, 0));
+    let own = ids
+        .iter()
+        .zip(&raw)
+        .filter(|(id, _)| validation.contains(id));
+    let first = own.map(|(_, row)| row[0]).collect::<Vec<_>>();
+    let series = &chart.panels[0].series;
+    let mean = series.iter().filter_map(|series| match &series.marks {
+        Marks::Lines { y, .. } => y[0][0],
+        _ => None,
+    });
+    let mean = mean.collect::<Vec<_>>();
+    assert!((mean[1] - spread(&first).0).abs() < 1e-12, "{mean:?}");
+
+    // The copies are no measured spectra: the numbers are those of the 11 training rows.
+    let copies = json!({"sample_augmentation": {"transformers": [NOISE], "count": 1}});
+    let run_drawn = drawn(json!([copies, "spectral_distribution", model()]), &data);
+    let chart = &charts(&run_drawn)[0];
+    let last = chart.panels.last().unwrap();
+    assert_eq!(last.title, "spectra, test rows (11 train, 1 test)");
+    let mean = last.series.iter().find_map(|series| match &series.marks {
+        Marks::Lines { y, .. } => Some(y[0].clone()),
+        _ => None,
+    });
+    for (column, mean) in mean.unwrap().into_iter().enumerate() {
+        let cells = raw[..11].iter().map(|row| row[column]).collect::<Vec<_>>();
+        assert!((mean.unwrap() - spread(&cells).0).abs() < 1e-12);
+    }
+
+    // Between two augmentations, the copies of the first one only.
+    let steps = json!([
+        copies,
+        "augment_chart",
+        SCALE,
+        "augment_chart",
+        copies,
+        "augment_chart",
+        model()
+    ]);
+    let run_drawn = drawn(steps, &data);
+    let charts = charts(&run_drawn);
+    let copied = |chart: &Chart| lines(chart, 0, Some("copy")).len();
+    assert_eq!(charts.iter().map(copied).collect::<Vec<_>>(), [11, 11, 22]);
+    let before = lines(&charts[0], 0, None);
+    let (names, before): (Vec<_>, Vec<_>) = before.into_iter().unzip();
+    let trains = vec![true; names.len()];
+    check(
+        &lines(&charts[1], 0, None),
+        &names,
+        &scale(&before, &trains),
+    );
+}
+
+/// The folds start at the splitter. Before it, there are training rows and test rows.
+#[test]
+fn a_chart_before_the_splitter_has_no_fold() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    for row in 9..12 {
+        data["dataset"]["partitions"]["values"][row] = json!("test");
+    }
+    let split = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    let steps = json!([
+        "fold_chart",
+        "spectral_distribution",
+        split,
+        "fold_chart",
+        "spectral_distribution",
+        model()
+    ]);
+    let run_drawn = drawn(steps, &data);
+    let charts = charts(&run_drawn);
+    let bars = |chart: &Chart| {
+        let names = chart.panels[0].x.categories.clone().unwrap();
+        let bars = 0..names.len();
+        names
+            .into_iter()
+            .zip(bars.map(|at| heights(chart, at)))
+            .map(|(name, count)| {
+                assert!(name.ends_with(&format!("({count})")), "{name}: {count}");
+                name
+            })
+            .collect::<Vec<_>>()
+    };
+    let titles = |chart: &Chart| {
+        let titles = chart.panels.iter().map(|panel| panel.title.clone());
+        titles.collect::<Vec<_>>()
+    };
+    assert_eq!(bars(&charts[0]), ["Train (9)", "Test (3)"]);
+    assert_eq!(titles(&charts[1]), ["spectra (9 train, 3 test)"]);
+    let folds = ["T0 (6)", "V0 (3)", "T1 (6)", "V1 (3)", "T2 (6)", "V2 (3)"];
+    assert_eq!(bars(&charts[2]), [&folds[..], &["Test (3)"]].concat());
+    let fold = |at: usize| format!("spectra, fold {at} (6 train, 3 validation)");
+    let last = "spectra, test rows (9 train, 3 test)".to_string();
+    assert_eq!(titles(&charts[3]), [fold(1), fold(2), fold(3), last]);
+}
+
+/// Each `exclude` adds its rows to those of the filters before it.
+#[test]
+fn a_chart_shows_the_rows_removed_up_to_its_place() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let mut y = Vec::from_iter((0..12).map(f64::from));
+    (y[5], y[8]) = (1000.0, 40.0);
+    data["dataset"]["y"]["values"] = json!(y);
+    let exclude = |threshold: f64| json!({"exclude": {"class": Y_OUTLIER, "params": {"method": "iqr", "threshold": threshold}}});
+    let highlight = json!({"y_chart": {"highlight_excluded": true}});
+    let steps = json!([
+        exclude(10.0), "exclusion_chart", highlight, exclude(1.5), "exclusion_chart", highlight,
+        {"y_chart": {"include_excluded": true}}, "y_chart", model()
+    ]);
+    let run_drawn = drawn(steps, &data);
+    let plain = run(json!([exclude(10.0), exclude(1.5), model()]), &data).unwrap();
+    same_training(&run_drawn, &plain);
+    let (charts, ids) = (charts(&run_drawn), ids(&data));
+    let removed = |chart: &Chart| match &chart.panels[0].series[1] {
+        series if matches!(series.marks, Marks::Points { .. }) => {
+            let mut names = series.names.clone();
+            names.sort();
+            names
+        }
+        _ => panic!("points"),
+    };
+    let named = |rows: &[usize]| {
+        let mut names = Vec::from_iter(rows.iter().map(|row| ids[*row].clone()));
+        names.sort();
+        names
+    };
+    assert_eq!(removed(&charts[0]), named(&[5]));
+    assert_eq!(removed(&charts[2]), named(&[5, 8]));
+    // The targets of each colour, by the bars that are not empty.
+    let shown = |chart: &Chart, color: &str| {
+        let panel = &chart.panels[0];
+        let levels = panel.x.categories.as_ref().unwrap();
+        let own = panel
+            .series
+            .iter()
+            .filter(|series| matches!(&series.color, Color::Category(name) if name == color));
+        let mut found = Vec::new();
+        for series in own {
+            let Marks::Bars { height, .. } = &series.marks else {
+                panic!("bars")
+            };
+            let counted = levels.iter().zip(height).filter(|(_, count)| **count > 0.0);
+            found.extend(counted.map(|(level, _)| level.parse::<f64>().unwrap()));
+        }
+        found
+    };
+    let aberrant = |chart: usize, color: &str| {
+        let shown = shown(&charts[chart], color).into_iter();
+        Vec::from_iter(shown.filter(|value| [40.0, 1000.0].contains(value)))
+    };
+    for (chart, excluded, train) in [
+        (1, vec![1000.0], vec![40.0]),
+        (3, vec![40.0, 1000.0], vec![]),
+        (4, vec![], vec![40.0, 1000.0]),
+        (5, vec![], vec![]),
+    ] {
+        assert_eq!(aberrant(chart, "excluded"), excluded, "{chart}");
+        assert_eq!(aberrant(chart, "train"), train, "{chart}");
+    }
+}
+
+/// The copies of each operator have their own panel, beside the rows that they come from.
+#[test]
+fn the_details_of_an_augmentation_keep_each_operator_apart() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let offset = "n4m:augmentation.drift.linear_drift";
+    let steps = json!([
+        {"sample_augmentation": {"transformers": [NOISE, offset], "count": 2, "selection": "all"}},
+        "augment_details_chart", model()
+    ]);
+    let run_drawn = drawn(steps, &data);
+    let chart = &charts(&run_drawn)[0];
+    let titles = Vec::from_iter(chart.panels.iter().map(|panel| panel.title.as_str()));
+    assert_eq!(
+        titles,
+        [
+            "spectra originals (12 samples)",
+            "spectra linear_drift (12 copies)",
+            "spectra multiplicative_noise (12 copies)"
+        ]
+    );
+    let (ids, rows) = (ids(&data), rows(&data, 0));
+    check(&lines(chart, 0, None), &ids, &rows);
+    // A drift adds a straight line to the spectrum of its sample, and noise does not.
+    let straight = |copy: &Vec<f64>| {
+        let bent = |row: &Vec<f64>| {
+            let added = Vec::from_iter(copy.iter().zip(row).map(|(a, b)| a - b));
+            let mut bends = added.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs());
+            bends.any(|bend| bend > 1e-9)
+        };
+        rows.iter().filter(|row| !bent(row)).count()
+    };
+    // Each panel has the originals behind the copies.
+    let lines = |panel| {
+        let mut lines = lines(chart, panel, None);
+        lines.retain(|name, _| !ids.contains(name));
+        Vec::from_iter(lines.values().map(straight))
+    };
+    assert_eq!(lines(1), [1; 12]);
+    assert_eq!(lines(2), [0; 12]);
+}
+
+/// A scaler keeps the wavelengths. The columns of a PCA are components, also when their number
+/// is the one of the wavelengths.
+#[test]
+fn a_chart_after_a_pca_has_no_wavelength() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let nm = Vec::from_iter((0..7).map(|at| 1100.0 + 200.0 * f64::from(at)));
+    let source = &mut data["dataset"]["sources"][0];
+    let axis = source["axes"][1].as_str().unwrap().to_owned();
+    source["feature_names"] = Value::Null;
+    source["axis_coordinates"] = json!({&axis: nm});
+    source["axis_units"] = json!({axis: "nm"});
+    let pca = json!({"class": "n4m:preprocessing.feature_selection.flexible_pca", "params": {"n_components": 7}});
+    let steps = json!([{"class": SCALE}, "chart_2d", pca, "chart_2d", model()]);
+    let run_drawn = drawn(steps, &data);
+    let charts = charts(&run_drawn);
+    let axis = |chart: &Chart| {
+        let panel = &chart.panels[0];
+        let Marks::Lines { x, .. } = &panel.series[0].marks else {
+            panic!("lines")
+        };
+        (x.clone(), panel.x.unit.clone())
+    };
+    assert_eq!(axis(&charts[0]), (nm, Some("nm".into())));
+    let places = Vec::from_iter((0..7).map(f64::from));
+    assert_eq!(axis(&charts[1]), (places, None));
+}
+
+/// A unit says nothing about columns such as `fat` and `ash`.
+#[test]
+fn names_that_are_no_bands_are_drawn_by_their_places() {
+    let mut data = crate::test_fixture::dense_training_record();
+    let source = &mut data["dataset"]["sources"][0];
+    source["feature_names"] = json!(["a", "b", "c", "d", "e", "f", "g"]);
+    source["axis_units"] = json!({"wavelength": "nm"});
+    let drawn = |data: &Value| {
+        let chart = described("spectra", &Value::Null, Some(data), json!({}));
+        let Marks::Lines { x, .. } = &chart.panels[0].series[0].marks else {
+            panic!("no lines");
+        };
+        (x.clone(), chart.panels[0].x.unit.clone())
+    };
+    assert_eq!(drawn(&data), ((0..7).map(f64::from).collect(), None));
+    let bands = [1000.0, 1010.0, 1020.0, 1030.0, 1040.0, 1050.0, 1060.0];
+    data["dataset"]["sources"][0]["axis_coordinates"] = json!({"wavelength": bands});
+    assert_eq!(drawn(&data), (bands.to_vec(), Some("nm".into())));
 }

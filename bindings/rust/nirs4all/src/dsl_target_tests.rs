@@ -385,6 +385,22 @@ fn points_learned_from_the_training_rows_give_the_run_of_the_written_points() {
             assert!((point - edge).abs() < 1e-9, "{told}");
         }
     }
+    // Half of the rows have the lowest value: two of the three classes would be the same one.
+    let mut repeated = data.clone();
+    for row in everything().into_iter().filter(|row| !tested(*row)) {
+        repeated["dataset"]["y"]["values"][row] = json!([0.0, 1.0, 0.0, 2.0, 0.0, 3.0][row % 6]);
+    }
+    let asked = |bins: usize, strategy: &str| {
+        let params = json!({"n_bins": bins, "strategy": strategy});
+        run(json!([cut("kbins_discretizer", params), model]), &repeated)
+    };
+    let error = asked(3, "quantile").unwrap_err();
+    assert!(
+        error.contains("asks for 3 classes, and the repeated values of the target leave 2"),
+        "{error}"
+    );
+    asked(2, "quantile").unwrap();
+    asked(3, "uniform").unwrap();
     let onehot = cut(
         "kbins_discretizer",
         json!({"n_bins": 3, "encode": "onehot"}),

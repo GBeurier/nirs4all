@@ -166,7 +166,6 @@ impl MethodsDatasetOperands {
                 }
             }
             if let Some(group) = &r.group_id {
-                self.population.insert(group.to_string());
                 self.groups.insert(id.clone(), group.to_string());
             }
             if let Some(weight) = r.sample_influence_weight {
@@ -200,6 +199,10 @@ impl MethodsDatasetOperands {
                 "ambiguous feature IDs".into(),
             ));
         }
+        // Whether a name is the one of a sample, and not only of a row of another sample.
+        let is_sample = |name: &&String| {
+            !self.origins.contains_key(*name) || self.origins.values().any(|own| own == *name)
+        };
         for (name, domain) in &mut self.domains {
             if domain.feature_ids.is_empty() {
                 domain.feature_ids.clone_from(&self.feature_ids);
@@ -212,15 +215,22 @@ impl MethodsDatasetOperands {
                         || row.len() != domain.feature_ids.len()
                         || row.iter().any(|x| !x.is_finite())
                 })
-                || (domain.mode != DomainMode::Paired
-                    && domain
-                        .rows
-                        .keys()
-                        .chain(domain.origins.values())
-                        .any(|id| self.population.contains(id)))
             {
                 return Err(DagMlError::RuntimeValidation(format!(
-                    "invalid or overlapping reference domain `{name}`"
+                    "invalid reference domain `{name}`"
+                )));
+            }
+            // The names of rows that have a sample say nothing: `other:0` can be a row of the run.
+            let shared = domain
+                .rows
+                .keys()
+                .find_map(|row| match domain.origins.get(row) {
+                    Some(sample) => self.population.get(sample).filter(is_sample),
+                    None => self.population.get(row),
+                });
+            if let (false, Some(sample)) = (domain.mode == DomainMode::Paired, shared) {
+                return Err(DagMlError::RuntimeValidation(format!(
+                    "the reference rows `{name}` hold the sample `{sample}`, which the run has too: take it out of one of them"
                 )));
             }
             // Match source coordinates once. A genuinely different width

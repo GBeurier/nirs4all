@@ -219,3 +219,78 @@ fn invalid(task: &NodeTask, detail: &str) -> DagMlError {
     let node = &task.node_plan.node_id;
     DagMlError::RuntimeValidation(format!("the final model `{node}` of a stack {detail}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// The features that a final model reads from two models of three classes, for the rows
+    /// `s0`, `s1` and `s2`. The second model gives its rows in another order.
+    fn read(second: Value, column: Option<usize>, presence: Option<[[bool; 3]; 2]>) -> Vec<f64> {
+        let input = |producer: &str, ids: [&str; 3], values: Value, presence: Option<[bool; 3]>| {
+            json!({
+                "producer_node": producer, "source_port": "proba", "target_port": "x",
+                "partition": "validation", "fold_id": "fold0", "sample_ids": ids, "values": values,
+                "feature_validity_masks": presence.map(|rows| rows.map(|row| [row; 3])),
+                "source_presence": presence, "prediction_width": 3
+            })
+        };
+        let last = presence.map_or([0.7, 0.2, 0.1], |_| [0.0; 3]);
+        let first = json!([[0.2, 0.3, 0.5], [0.4, 0.2, 0.4], last]);
+        let task = json!({
+            "run_id": "run:stack", "phase": "FIT_CV", "variant_id": null, "fold_id": "fold0",
+            "seed": null,
+            "node_plan": {
+                "node_id": "model:meta", "kind": "model", "controller_id": "controller:meta",
+                "controller_version": "1", "supported_phases": ["FIT_CV"],
+                "fit_scope": "fold_train", "rng_policy": "uses_core_seed",
+                "artifact_policy": "serializable", "input_nodes": [], "output_nodes": [],
+                "shape_plan": null, "params_fingerprint": "f"
+            },
+            "prediction_inputs": {
+                "a": input("model:a", ["s0", "s1", "s2"], first, presence.map(|rows| rows[0])),
+                "b": input("model:b", ["s2", "s0", "s1"], second, presence.map(|rows| rows[1]))
+            },
+            "stacking_features": {"outer": [
+                {"key": "a", "column": column}, {"key": "b", "row_indices": [1, 2, 0], "column": column}
+            ]}
+        });
+        let task = serde_json::from_value(task).unwrap();
+        let rows = NumericView {
+            sample_ids: ["s0", "s1", "s2"]
+                .map(|id| SampleId::new(id).unwrap())
+                .to_vec(),
+            x: NumericMatrix {
+                rows: 3,
+                cols: 1,
+                values: vec![9.0; 3],
+            },
+            y: None,
+            y_validity_masks: None,
+            target_names: vec!["class".into()],
+        };
+        let read = table(&task, (StackingDelivery::Outer, Some(&rows)));
+        read.unwrap().unwrap().x.values
+    }
+
+    #[test]
+    fn one_probability_of_each_classifier_belongs_to_its_sample() {
+        let second = json!([[0.3, 0.2, 0.5], [0.1, 0.3, 0.6], [0.6, 0.3, 0.1]]);
+        let columns = read(second, Some(0), None);
+        assert_eq!(columns, [0.2, 0.1, 0.4, 0.6, 0.7, 0.3]);
+    }
+
+    /// `s0` has both sources, `s1` the first one, and `s2` none.
+    #[test]
+    fn a_flag_follows_the_probabilities_of_each_source() {
+        let second = json!([[0.0, 0.0, 0.0], [0.1, 0.3, 0.6], [0.0, 0.0, 0.0]]);
+        let presence = [[true, true, false], [false, true, false]];
+        let rows = [
+            [0.2, 0.3, 0.5, 1.0, 0.1, 0.3, 0.6, 1.0],
+            [0.4, 0.2, 0.4, 1.0, 0.0, 0.0, 0.0, 0.0],
+            [0.0; 8],
+        ];
+        assert_eq!(read(second, None, Some(presence)), rows.concat());
+    }
+}

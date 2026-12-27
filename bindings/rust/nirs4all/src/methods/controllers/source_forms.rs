@@ -3,7 +3,7 @@
 //! them, and the host gives them their form back.
 
 use super::*;
-use crate::methods::host::HostSource;
+use crate::methods::host::{HostSource, LABELLED_ROWS};
 use crate::methods::SourceForm;
 use dag_ml_core::NodeId;
 
@@ -50,6 +50,9 @@ fn first_form(layout: &Layout) -> Option<(&str, &SourceForm)> {
 
 impl HostNode {
     pub(super) fn reads(&self, layout: &Layout) -> Result<()> {
+        if self.info.capabilities.contains(LABELLED_ROWS) {
+            let _ = self.labels.set(layout.clone());
+        }
         let apart = self.info.capabilities.contains(READS_SOURCES);
         if !apart {
             if layout.sources.len() > 1 {

@@ -167,18 +167,19 @@ export async function transform(value, data, step, given) {
 }
 
 /** Fit a model again on new rows. `mode: 'transfer'` keeps its fitted steps and fits its last model, or
- * `newModel`, a step of the recipe language. */
+ * `newModel`, a step of the recipe language. `randomState` is the seed of a full training. */
 export async function retrain(value, data, given) {
-  const { mode = 'full', newModel } = options(given, ['mode', 'newModel']), { kind, model: text, archive } = await source(value);
+  const { mode = 'full', newModel, randomState } = options(given, ['mode', 'newModel', 'randomState']), { kind, model: text, archive } = await source(value);
   const { record, beside: { operands } } = await asDataset(data);
   let made;
   if (kind === 'multimodal') {
     if (mode !== 'full') throw new TypeError('A multimodal model has no transfer');
+    if (randomState !== undefined) throw new TypeError('A multimodal model takes no randomState');
     made = new Model(kind, await ask('native-multimodal-retrain', { model: text, dataset: record }));
   } else if (kind === 'run' && mode === 'full' && newModel === undefined) {
-    made = new Model(kind, await ask('pipeline-retrain', { model: text, dataset: record, operands }));
+    made = new Model(kind, await ask('pipeline-retrain', { model: text, dataset: record, operands, random_state: optional(randomState) }));
   } else {
-    const answer = await ask('model-retrain', { mode: optional(mode), model: text, dataset: record, new_model: newModel && await recipeText(newModel) }, { archive, makes: true });
+    const answer = await ask('model-retrain', { mode: optional(mode), model: text, dataset: record, new_model: newModel && await recipeText(newModel), random_state: optional(randomState) }, { archive, makes: true });
     warned(JSON.parse(answer.text));
     made = new Model('fit', { archive: answer.made });
   }
@@ -245,7 +246,7 @@ export async function model(from, row = {}) {
   }
   const read = from instanceof Session ? from.model : from;
   if (!(read instanceof Model) || read.text === undefined) throw new TypeError('model reads the result of run');
-  const names = ['run_id', 'variant_id', 'model_id', 'model_name'].filter((name) => place[name] !== undefined && place[name] !== null);
+  const names = ['run_id', 'variant_id', 'model_id', 'model_name', 'fold_id'].filter((name) => place[name] !== undefined && place[name] !== null);
   return new Model('run', await ask('pipeline-model', { model: read.text, row: names.length ? exactJson(Object.fromEntries(names.map((name) => [name, place[name]]))) : undefined }));
 }
 

@@ -115,7 +115,8 @@ pub(crate) fn execute_ranked_training(
         warnings: provider.unused_input_warnings(),
         diagnostics: BTreeMap::new(),
     };
-    let search = crate::pipeline_workflow::dsl_search::scope_optimizer();
+    let study = crate::run_options::study();
+    let search = crate::pipeline_workflow::dsl_search::ScopeSearches::new(study);
     let search: Option<&dag_ml_core::ScopeOptimizer> = Some(&search);
     let trained = crate::run_options::supported(training_request, &runtime, |support| {
         dag_ml_core::execute_ranked_training(input, search, top_k, support)

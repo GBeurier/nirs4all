@@ -42,8 +42,8 @@ pub(crate) fn summary(series: &PackedSeries, step: &Value) -> Result<Matrix, Str
 }
 
 /// The names of the columns of a summary: the statistics of each channel, then those of the
-/// whole series.
-fn columns(channels: &[String], params: &Value) -> Result<Vec<String>, String> {
+/// whole series. The name of the duration has its unit, so a model refuses new rows in another one.
+fn columns(series: &PackedSeries, unit: &Value, params: &Value) -> Result<Vec<String>, String> {
     const STATISTICS: [&str; 4] = ["mean", "std", "min", "max"];
     let manifest = manifest_json().map_err(|error| error.to_string())?;
     let manifest = N4mManifest::from_json(&manifest).map_err(|error| error.to_string())?;
@@ -63,12 +63,20 @@ fn columns(channels: &[String], params: &Value) -> Result<Vec<String>, String> {
     if chosen.is_empty() {
         chosen = STATISTICS.to_vec();
     }
-    let names = channels
+    let names = series
+        .channels
         .iter()
         .flat_map(|channel| chosen.iter().map(move |name| format!("{channel}:{name}")));
     let whole = ["length", "duration", "presence"].into_iter();
     let whole = whole.filter(|name| asked(&format!("include_{name}")));
-    Ok(names.chain(whole.map(String::from)).collect())
+    let whole = whole.map(|name| match (name, &series.times, unit.as_str()) {
+        ("duration", None, _) => "duration:observations".into(),
+        ("duration", Some(_), Some(unit)) => format!("duration:{unit}"),
+        // `presence` is the column of `missing_source_policy: zero_with_indicator`.
+        ("presence", ..) => "has_series".into(),
+        _ => name.to_owned(),
+    });
+    Ok(names.chain(whole).collect())
 }
 
 /// `step` as `{"class", "params"}`, when it is a summary.
@@ -150,12 +158,21 @@ pub(crate) fn summarized(
         };
         let mut step = as_summary(name, step)?;
         let packed = PackedSeries::of(source)?;
-        let columns = columns(&packed.channels, &step["params"])?;
+        let columns = columns(&packed, &source["time_unit"], &step["params"])?;
         if !step["params"].is_object() {
             step["params"] = json!({});
         }
         // An absent sample keeps its mark, and the merge of the sources decides about it.
         step["params"]["missing_policy"] = json!("zero_with_indicator");
+        if packed.values.is_empty() {
+            // Methods needs one observation, and no sample of these rows has a series.
+            write_table(
+                source,
+                &columns,
+                &vec![0.0; packed.present.len() * columns.len()],
+            );
+            continue;
+        }
         let table = summary(&packed, &step);
         let table = table.map_err(|error| format!("the source `{name}`: {error}"))?;
         if columns.len() != table.cols {

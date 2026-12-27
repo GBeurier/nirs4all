@@ -2,7 +2,8 @@
 //! final fit.
 use dag_ml_core::runtime::{FitObservation, LineageRecord};
 use dag_ml_core::{
-    DslChartPlace, DslChartStep, FoldSet, NodeId, NodeKind, Phase, TrainingOutcome, VariantId,
+    step_text, DslChartPlace, DslChartStep, FoldSet, NodeId, NodeKind, NodeSpec, Phase,
+    TrainingOutcome, VariantId,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,6 +12,7 @@ use super::data::{Block, Change, Table};
 use super::*;
 use crate::methods::{ShownSteps, StepRows};
 use crate::pipeline_workflow::dsl_rows::EXCLUDED_ROWS;
+use crate::run_result::described;
 
 /// What a run reads: the dataset as the user gave it, the one after its repetitions are joined,
 /// and the training rows that an `exclude` step on the metadata removed before the folds.
@@ -26,6 +28,27 @@ impl Rows {
             given: given.clone(),
             read: read.cloned(),
             excluded: Vec::new(),
+        }
+    }
+
+    /// The targets of every row, where a missing one is NaN.
+    pub(crate) fn targets(&self) -> dag_ml_core::NumericMatrix {
+        let data = &self.read.as_ref().unwrap_or(&self.given)["dataset"];
+        let list = |of: &Value| of.as_array().cloned().unwrap_or_else(|| vec![of.clone()]);
+        let [rows, known] = [&data["y"], &data["target_mask"]].map(|of| list(&of["values"]));
+        let mut values = Vec::new();
+        for (row, cells) in rows.iter().enumerate() {
+            let known = known.get(row).map(list).unwrap_or_default();
+            for (column, cell) in list(cells).iter().enumerate() {
+                let hidden = known.get(column) == Some(&json!(false));
+                let cell = cell.as_f64().filter(|_| !hidden);
+                values.push(cell.unwrap_or(f64::NAN));
+            }
+        }
+        dag_ml_core::NumericMatrix {
+            rows: rows.len(),
+            cols: values.len() / rows.len().max(1),
+            values,
         }
     }
 }
@@ -100,6 +123,14 @@ impl StepCharts<'_> {
         let excluded = excluded.filter(|(own, _)| steps.contains(own));
         let excluded = excluded.flat_map(|(_, ids)| ids).cloned();
         let excluded = excluded.collect::<BTreeSet<String>>();
+        // Before the splitter of the recipe there is no fold yet.
+        let splits = |steps: &[Value]| steps.iter().any(|step| step.get("split").is_some());
+        let result = match splits(self.steps) && !splits(steps) {
+            true => Value::Null,
+            false => json!({"training_outcome": {"effective_plan": {
+                "fold_set": self.outcome.effective_plan.fold_set,
+            }}}),
+        };
         let mut chart = if matches!(step.chart, "folds" | "targets") {
             let own = self.outcome.lineage.iter().filter(|record| {
                 place.before.contains(&record.node_id)
@@ -115,18 +146,25 @@ impl StepCharts<'_> {
                 .or_default()
                 .removed
                 .extend(excluded);
-            if step.include_excluded {
+            if step.include_excluded && !step.highlight_excluded {
                 changes
                     .values_mut()
                     .for_each(|change| change.removed.clear());
             }
             table.samples.changes = changes;
-            let result = json!({"training_outcome": {"effective_plan": {
-                "fold_set": self.outcome.effective_plan.fold_set,
-            }}});
+            let nodes = self.outcome.effective_plan.graph_plan.graph.nodes.iter();
+            let own = nodes.filter(|node| node.kind == NodeKind::YTransform);
+            let steps = own.filter(|node| place.before.contains(&node.id)).count();
+            if step.chart == "targets" && step.column.is_none() && steps > 0 {
+                let after = [Some(self.variant()), None];
+                let mut after = after.iter().map(|own| self.shown.targets(*own, steps));
+                table.samples.values = after.find_map(|values| values).ok_or(
+                    "it shows the targets of the final fit, and no model of this run gave them",
+                )?;
+            }
             match step.chart {
                 "folds" => data::folds(table.samples, &result),
-                _ => data::targets(table.samples, &result),
+                _ => data::targets(table.samples, &result, step.highlight_excluded),
             }
         } else {
             let marks = step.include_excluded || step.chart == "exclusion_chart";
@@ -136,7 +174,7 @@ impl StepCharts<'_> {
             };
             match step.chart {
                 "spectra" => data::spectra(&tables, None, step.highlight_excluded),
-                "spectral_distribution" => data::spectral_distribution(&tables, &Value::Null),
+                "spectral_distribution" => data::spectral_distribution(&tables, &result),
                 "exclusion_chart" => data::exclusion(&tables),
                 name => data::augmentation(&tables, name == "augment_details_chart"),
             }
@@ -193,8 +231,16 @@ impl StepCharts<'_> {
                 }
             })?;
             let mut made = table_of(table, &rows, &copies);
+            let own = graph.nodes.iter().find(|own| own.id == *node);
+            if let Some(own) = own {
+                let name =
+                    |node: &NodeSpec| Some(described(node, &json!(0))?["name"].as_str()?.into());
+                let before = step_text(graph, own, &BTreeSet::new(), &name);
+                let steps = [Some(before), name(own)].into_iter().flatten();
+                let steps = steps.filter(|step: &String| !step.is_empty());
+                made.steps = Vec::from_iter(steps).join(">");
+            }
             if place.shown.len() > 1 {
-                let own = graph.nodes.iter().find(|own| own.id == *node);
                 let name = own.and_then(|own| dag_ml_core::branch_name(&own.metadata));
                 let name = name.map(str::to_owned);
                 made.branch = Some(name.unwrap_or_else(|| format!("branch {}", tables.len() + 1)));
@@ -270,6 +316,7 @@ fn table_of(
     }
     Table {
         branch: None,
+        steps: String::new(),
         samples,
         blocks,
     }

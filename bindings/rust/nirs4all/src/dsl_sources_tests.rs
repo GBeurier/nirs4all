@@ -225,12 +225,20 @@ fn new_rows_need_the_sources_of_the_training() {
     }
     let data = two();
     let record = fit(json!([{"class": SNV}, ridge()]), &data).unwrap();
-    let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4, 5, 6, 7]]});
-    let error = predict_pipeline(&request, &library(), "sources-replay").unwrap_err();
-    assert!(
-        error.contains(r#"["swir","nir"]; give `dataset`"#),
-        "{error}"
+    // The columns of the sources side by side, in the order of the training, are the same rows.
+    let joined = &super::data()["dataset"]["sources"][0];
+    let request = json!({
+        "model": record, "sample_ids": joined["sample_ids"], "x": joined["array"]["values"],
+    });
+    let given = predict_pipeline(&request, &library(), "sources-replay").unwrap();
+    assert_eq!(
+        given["outputs"][0]["predictions"][0]["values"],
+        ask(&record, &data).unwrap()
     );
+    let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4]]});
+    let error = predict_pipeline(&request, &library(), "sources-replay").unwrap_err();
+    let text = r#"["swir","nir"], and the matrix has 4 columns where the sources of the training have 3 + 4; give a dataset"#;
+    assert!(error.contains(text), "{error}");
     let refused = |change: &dyn Fn(&mut Value), text: &str| {
         let mut new = data.clone();
         change(&mut new["dataset"]["sources"]);

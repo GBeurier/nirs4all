@@ -38,8 +38,13 @@ fn title(node: &NodeSpec) -> String {
         NodeKind::PredictionJoin => "join of the predictions",
         _ => node.id.as_str(),
     });
+    // The column that separates the rows, before the value of this group.
+    let columns = node.metadata.get("dsl_branch_selector");
+    let columns = columns.and_then(|by| by["metadata"].as_object());
+    let column = columns.and_then(|columns| columns.keys().next());
+    let column = column.map_or(String::new(), |column| format!("{column} "));
     match dag_ml_core::branch_name(&node.metadata) {
-        Some(branch) => format!("{branch}: {name}"),
+        Some(branch) => format!("{column}{branch}: {name}"),
         None => name.to_owned(),
     }
 }

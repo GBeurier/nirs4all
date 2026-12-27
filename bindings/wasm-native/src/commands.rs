@@ -144,7 +144,9 @@ fn execute(
         "pipeline-predict" => predict_pipeline(&input, library, run)?,
         "pipeline-retrain" => {
             let (model, dataset) = (&input["model"], &input["dataset"]);
-            retrain_pipeline(model, dataset, input.get("operands"), library, run)?
+            let beside = |name| input.get(name);
+            let (operands, seed) = (beside("operands"), beside("random_state"));
+            retrain_pipeline(model, dataset, operands, seed, library, run)?
         }
         "portable-pipeline-plan" | "portable-pipeline-run" => {
             portable_execution::check_json_keys(request)?;

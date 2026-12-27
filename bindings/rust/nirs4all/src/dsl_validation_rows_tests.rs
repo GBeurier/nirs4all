@@ -192,7 +192,7 @@ fn a_transfer_does_not_learn_from_the_validation_rows() {
     let transfer = |data: Value| {
         let mode = RetrainMode::Transfer { new_model: None };
         let (model, data) = (ModelSource::Run(&made), bytes(&data));
-        retrain_model(model, &data, mode, &library(), "run:transfer").unwrap()
+        retrain_model(model, &data, mode, None, &library(), "run:transfer").unwrap()
     };
     let predicted = |model: &crate::n4a_owner_native::NativeRetrained| {
         let rows = bytes(&dataset(&[(0, "predict"), (5, "predict")]));

@@ -36,7 +36,8 @@ use std::sync::Arc;
 
 use crate::methods::{host, ShownSteps};
 use crate::methods_contracts::{
-    N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts, NativeParam,
+    write_method_ids, N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
+    NativeParam,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 use crate::runs::RunError;
@@ -63,7 +64,7 @@ struct Input {
     folds: Option<Value>,
     /// `holdout_train`: the final model does not learn from the validation rows of the only fold.
     refit_scope: Option<RefitScope>,
-    /// The file of the finished trials of `tuning`. See `dsl_search::trials_file`.
+    /// The file of the finished trials of `tuning` or `finetune_params`. See `dsl_search::trials_file`.
     search_checkpoint: Option<Value>,
     /// Scores by sample beside the scores by row.
     aggregate: Option<Aggregate>,
@@ -504,6 +505,14 @@ fn write_searched(
     params: &mut BTreeMap<String, Value>,
 ) -> Result<(), String> {
     for (name, values) in searched {
+        // `verbose` beside a model is the text of a network that trains by epochs. Another
+        // model has it among its own parameters only.
+        if name == "verbose"
+            && matches!(values, DslSearchedParameter::Value(_))
+            && !method.capabilities.contains(host::WATCHED_TRAINING)
+        {
+            continue;
+        }
         if RESERVED.contains(&name) {
             return Err(format!(
                 "`{name}` is written by Core; a search cannot change it"
@@ -954,9 +963,12 @@ fn read_operators(
 ) -> Result<BTreeMap<String, N4mManifestMethod>, String> {
     let mut hosted = BTreeMap::new();
     let session = host::host_session();
-    let mut bind = |value: &mut Value| match &session {
-        Some(session) => host::bind_references(value, session, &mut hosted),
-        None => Ok(()),
+    let mut bind = |value: &mut Value| {
+        write_method_ids(value).map_err(|error| error.to_string())?;
+        match &session {
+            Some(session) => host::bind_references(value, session, &mut hosted),
+            None => Ok(()),
+        }
     };
     let Some(dsl) = pipeline.get_mut("dsl") else {
         return Ok(hosted);
@@ -1044,13 +1056,15 @@ fn fit_dsl_fields(
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     if cfg!(target_arch = "wasm32") && input.search_checkpoint.is_some() {
         return Err(RunError::unsupported(
-            "a page has no file for the trials of `tuning`: leave out `storage`, or use \
+            "a page has no file for the trials of a search: leave out `storage`, or use \
              Node.js",
         ));
     }
-    if input.search_checkpoint.is_some() && input.pipeline.tuning.is_none() {
+    let finetuned = input.pipeline.tuning.is_none()
+        && crate::written_recipe::has_finetune_params(&recipe["pipeline"]["dsl"]);
+    if input.search_checkpoint.is_some() && input.pipeline.tuning.is_none() && !finetuned {
         return Err(
-            "`search_checkpoint` keeps the trials of `tuning`, and this recipe has none".into(),
+            "`search_checkpoint` keeps the trials of `tuning` or `finetune_params`, and this recipe has none".into(),
         );
     }
     if input.pipeline.tuning.is_some()
@@ -1200,7 +1214,7 @@ fn fit_dsl_fields(
                 repetitions = one_row_per_sample(&given, &dsl, source_id, None)?;
                 warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
                 let made = repetitions.as_ref().map(|made| &made.record);
-                unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline)?;
+                unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline, &excluded)?;
                 if !input.pipeline.charts.is_empty() {
                     drawn_rows = Some(crate::charts::Rows::new(&given, made));
                 }
@@ -1217,10 +1231,7 @@ fn fit_dsl_fields(
                     }
                     applied_steps.push(step);
                 }
-                for (id, reason) in &excluded {
-                    let known = unplaced.training.entry(id.clone());
-                    known.or_insert_with(|| reason.clone());
-                }
+                unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline, &excluded)?;
             }
             DslDatasetRule::CutTarget => {
                 let cut = needs.target.as_ref();
@@ -1547,12 +1558,14 @@ fn fit_dsl_fields(
         columns.admit()?;
     }
     let charts = std::mem::take(&mut input.pipeline.charts);
-    let nodes = places
-        .charts
-        .iter()
-        .flatten()
-        .flat_map(|place| place.shown.iter().cloned());
-    let shown = Arc::new(ShownSteps::of(nodes.collect()));
+    let nodes = places.charts.iter().flatten();
+    let nodes = nodes.flat_map(|place| place.shown.iter().cloned());
+    let mut steps = request.graph.nodes.iter();
+    let scaled = steps.any(|node| node.kind == NodeKind::YTransform);
+    let scaled = scaled && charts.iter().any(|chart| chart.chart == "targets");
+    let targets = drawn_rows.as_ref().filter(|_| scaled);
+    let targets = targets.map(crate::charts::Rows::targets);
+    let shown = Arc::new(ShownSteps::of(nodes.collect(), targets));
     provider.shown = Some(Arc::clone(&shown));
     split_rows(&mut request, &provider, library)?;
     if let Purpose::Split = purpose {
@@ -1562,13 +1575,17 @@ fn fit_dsl_fields(
     }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
+    let study = input.search_checkpoint.as_ref();
+    let study = study.map(dsl_search::KeptStudy::open).transpose()?;
+    let (study, told) = study.unzip();
+    notices.extend(told.flatten());
     let search = input
         .pipeline
         .tuning
         .as_ref()
         .map(|_| {
-            let file = input.search_checkpoint.as_ref();
-            let file = file.map(dsl_search::trials_file).transpose()?;
+            let file = study.as_ref().map(dsl_search::KeptStudy::trials_file);
+            let file = file.transpose()?;
             let (recipe, manifest) = (&input.pipeline, &catalog.manifest);
             dsl_search::search(
                 &request,
@@ -1589,8 +1606,10 @@ fn fit_dsl_fields(
     let unmatched = unmatched.into_iter().flatten();
     warnings.extend(unmatched.filter_map(Value::as_str).map(String::from));
     let top_k = input.pipeline.refit.top_k();
-    let (mut training, others) =
-        execute_ranked_training(&provider, library, run_id, &request, top_k)?;
+    let study = study.filter(|_| finetuned);
+    let (mut training, others) = crate::run_options::with_study(study, || {
+        execute_ranked_training(&provider, library, run_id, &request, top_k)
+    })?;
     let ranks = others
         .iter()
         .map(|member| member.request.options.selection.requested_rank);

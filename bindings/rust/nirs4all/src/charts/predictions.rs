@@ -43,8 +43,6 @@ pub(super) fn read(result: &Value) -> Result<Results> {
     }
     let mut predictions: Vec<Row> = serde_json::from_value(source["predictions"].take())
         .map_err(|_| "this chart needs the `result` of a run or of an experiment")?;
-    // The charts show the scores by row.
-    predictions.retain(|row| row.aggregation.is_none());
     predictions
         .iter_mut()
         .for_each(|row| row.independent_units = None);
@@ -140,6 +138,12 @@ fn is_class(row: &Row) -> bool {
 }
 
 impl ChartOptions {
+    /// Whether the option `dataset` is this one.
+    pub(super) fn names_dataset(&self, name: &str) -> bool {
+        let asked = self.dataset.as_ref();
+        asked.is_some_and(|asked| asked.eq_ignore_ascii_case(name))
+    }
+
     pub(super) fn keeps(&self, dataset: &str, model: &str) -> bool {
         let same = |asked: &Option<String>, name: &str| {
             asked
@@ -155,11 +159,42 @@ impl ChartOptions {
 }
 
 impl Results {
-    /// The rows by sample in the place of the scored rows.
-    pub(super) fn by_sample(mut self, by: &crate::results_read::BySample) -> Result<Self> {
-        self.view = by.view(&self.view)?;
+    /// These rows and those of another run, whose nodes can have the same names.
+    pub(super) fn with(mut self, mut other: Self, number: usize) -> Result<Self> {
+        let own = |node: &str| format!("{node}.run{number}");
+        for row in &mut other.view.predictions {
+            let links = row.score_links.iter_mut();
+            let links = links.flat_map(|links| [&mut links.train, &mut links.val, &mut links.test]);
+            for link in links.flatten() {
+                let node = own(link.report.producer_node.as_str());
+                link.report.producer_node =
+                    dag_ml_core::NodeId::new(node).map_err(|error| error.to_string())?;
+            }
+        }
+        self.view.predictions.append(&mut other.view.predictions);
+        let models = other.view.manifest["run"]["models"].take();
+        for (node, model) in models.as_object().into_iter().flatten() {
+            self.view.manifest["run"]["models"][own(node)] = model.clone();
+        }
+        let axes = &mut self.view.manifest["classification_axes"];
+        let mut all = items(axes).to_vec();
+        for axis in items(&other.view.manifest["classification_axes"]) {
+            let mut axis = axis.clone();
+            axis["producer_node"] = own(axis["producer_node"].as_str().unwrap_or_default()).into();
+            all.push(axis);
+        }
+        *axes = all.into();
+        Ok(self)
+    }
+
+    /// The scored rows, or with `by` the rows by sample in their place.
+    pub(super) fn level(mut self, by: Option<&crate::results_read::BySample>) -> Result<Self> {
+        // The rows by sample of the run say how it joins them.
+        if let Some(by) = by {
+            self.view = by.view(&self.view)?;
+        }
         let rows = &mut self.view.predictions;
-        rows.retain(|row| row.aggregation.is_some());
+        rows.retain(|row| row.aggregation.is_some() == by.is_some());
         for row in rows {
             row.fold_id = row.fold_id.trim_end_matches("_agg").into();
         }
@@ -319,8 +354,12 @@ impl Results {
         let [model, config] = self.name(&row.variant_id, &row.model_name, &row.config_name);
         let same = shown.iter().filter(|other| other.model_name == model);
         let same: Vec<&Row> = same.copied().collect();
-        let marks: [&dyn Fn(&Row) -> String; 4] = [
+        // DAG-ML numbers the branches of a list, and their steps say more.
+        let named = |name: &&str| !name.starts_with("branch_");
+        let branch = |row: &Row| self::model(&self.view, row)["branch"].as_str();
+        let marks: [&dyn Fn(&Row) -> String; 5] = [
             &|row| row.dataset.clone(),
+            &|row| branch(row).filter(named).unwrap_or_default().to_owned(),
             &|row| steps(&self.view, row).unwrap_or_default(),
             &|row| row.config_name.clone(),
             &|row| node(row).unwrap_or_default().to_owned(),
@@ -337,7 +376,7 @@ impl Results {
         } else if same.len() == 1 {
             model
         } else {
-            let mark = marks.iter().find(distinct).unwrap_or(&marks[3]);
+            let mark = marks.iter().find(distinct).unwrap_or(&marks[4]);
             format!("{model} [{}]", mark(row))
         };
         for partition in partitions {
@@ -354,7 +393,9 @@ impl Results {
             self.metric(o),
             if fit && rest { o.k.unwrap_or(5) } else { 1 },
         );
-        let best = self.best(o, &[o.rank()], &["cv", "average", "refit"], false, k)?;
+        // A refitted model has test rows and no validation rows.
+        let partitions = [o.rank(), "test", "train"];
+        let best = self.best(o, &partitions, &["cv", "average", "refit"], false, k)?;
         let mut panels = Vec::new();
         for row in &best {
             fn run(row: &Row) -> ([&str; 4], &str) {

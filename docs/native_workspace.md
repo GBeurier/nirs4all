@@ -138,7 +138,7 @@ another process can write while you read. In JavaScript, pass `atRevision` to
 | remove_recipe | `recipe_id`. Remove a named recipe. Its name is free again. |
 | append | `run_id`, `recipe_id`, local `artifact` path and optional `dataset_id`. Core checks the package, DAG outcomes, ordered per-target run IDs and recipe. The original bytes are copied by SHA-256. |
 | import_experiment | `artifact`, a closed experiment directory. Core validates the DAG results and optional model before retaining the original members. |
-| record_failed_run | `run_id` and `error`, optional `recipe` (its name), `dataset`, `started_at` and `completed_at`. List a run that ended with an error. The option `workspace` of a run does it. |
+| record_failed_run | `run_id` and `error`, optional `recipe` (its name), `dataset`, `started_at`, `completed_at` and `trials`, the finished trials of its search. List a run that ended with an error. The option `workspace` of a run does it. |
 | merge | `source`, the folder of another workspace. See [Merge two workspaces](#merge-two-workspaces). |
 | import_host_experiment | `artifact` and `workspace_id`. Publish a closed experiment and its opaque host REFIT in one revision. Optional `inventories` keep the measured installations. |
 | import_training | `outcome`, `package` and `requirements`, optional `workspace_id`, `inventories`, `binding` and `training_request`. Retain a linked DAG training outcome and predictor package under the run ID supplied by DAG. |
@@ -191,7 +191,7 @@ native_workspace("fruit", "find_runs", read_only=True)["result"]
 
 It is `'workspace', 'fruit'` in Octave, `{ workspace: 'fruit' }` in JavaScript and the field
 `workspace` of the record of `pipeline-run`. `find_runs` shows the name, the status and the
-dates of each run. A run that ended with an error has the status `failed` and its error. It has
+dates of each run. A run that ended with an error has the status `failed`, its error, and in `trials` the finished trials of `tuning`. It has
 no result, so no ranking reads it, and `list` has it in `failed_runs`, apart from `runs`. When
 a run with the same ID finishes later, for example from its checkpoint, only the finished run
 is listed.

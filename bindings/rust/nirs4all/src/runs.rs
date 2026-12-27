@@ -112,6 +112,7 @@ pub(crate) fn run_pairs(
     }
     let (mut runs, mut failed, mut texts, mut first) = (Vec::new(), Vec::new(), Vec::new(), None);
     let names = distinct_names(datasets);
+    let several = datasets.len() * pipelines.len() > 1;
     for (d, dataset) in datasets.iter().enumerate() {
         if let Some(key) = keys(dataset).find(|key| key.starts_with("pipeline") || *key == "stack")
         {
@@ -145,7 +146,9 @@ pub(crate) fn run_pairs(
                 one.insert("dataset".into(), numbers);
                 crate::pipeline_workflow::run_pipeline(&one.into(), source_id, library, &run_id)
             };
-            let run = at_place(&pair, || crate::methods::host::with_same_hosts(run));
+            let run = at_place(&pair, several, || {
+                crate::methods::host::with_same_hosts(run)
+            });
             let error = match run {
                 Ok(run) => {
                     runs.push(run);
