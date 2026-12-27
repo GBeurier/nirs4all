@@ -206,6 +206,10 @@ fn runs_are_ranked_on_the_rows_that_all_of_them_predict() {
         // Each score counts all the rows of its recipe.
         assert!((ranked[0]["rank_score"].as_f64().unwrap() - expected).abs() < 1e-12);
         assert_eq!(ranked[1]["rank_score"].as_f64().unwrap(), 0.2);
+        // These ones gave the order.
+        for (row, common) in ranked.iter().zip([0.1, 0.2]) {
+            assert!((row["rank_score_common"].as_f64().unwrap() - common).abs() < 1e-12);
+        }
         let notice = ranked[0]["rank_notice"].as_str().unwrap();
         assert!(
             notice.contains("the 6 rows that all of them predict"),
@@ -223,6 +227,7 @@ fn runs_are_ranked_on_the_rows_that_all_of_them_predict() {
     let ranked = ask(&alike, json!({"name": "top"})).unwrap();
     assert_eq!(names(&ranked), ["others", "groups"]);
     assert!(ranked[0].get("rank_notice").is_none());
+    assert!(ranked[0].get("rank_score_common").is_none());
     let mut bare = json!([groups, plain]);
     bare[0]["predictions"][0]["arrays_present"] = json!(false);
     let refused = ask(&bare, json!({"name": "top"})).unwrap_err();

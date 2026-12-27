@@ -96,6 +96,7 @@ A recipe names the usual folds by a word. They need no library: DAG-ML makes the
   beside `split`. The repetitions of a sample stay together too.
 - `group_kfold` and `leave_one_group_out` need groups, and `stratified_kfold` needs classes. They refuse a
   dataset without them.
+- `stratified_kfold` runs when a class has fewer samples than folds, and a warning gives each such class with its count.
 - Without `shuffle`, the folds are those of scikit-learn on the same rows. With `shuffle`, or for
   `shuffle_split`, the seed is `random_state`, or else the one of the run, and the result records it.
 - A splitter of a library stays available: `{"split": {"class": "n4m:splitters.spxy_fold", "params":

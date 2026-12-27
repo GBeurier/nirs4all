@@ -684,6 +684,11 @@ Errors on several datasets, such as an RMSE, have no common scale. `best` and `t
 when the recipes of a list were validated on different numbers of rows of a dataset, as when one
 recipe has a splitter and another one uses the declared validation rows.
 
+Recipes that do not predict the same training rows are ranked on the rows that all of them predict, and
+`rank_notice` gives their number. Each row then has two scores: `rank_score` counts every row that its recipe
+predicts, and `rank_score_common` counts the common rows. The second one gave the order, so a row can stand before
+another one with a better `rank_score`. The other rankings have no `rank_score_common`.
+
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
 
