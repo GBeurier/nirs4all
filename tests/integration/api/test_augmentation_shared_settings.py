@@ -95,3 +95,23 @@ def test_batch_scope_draws_again_for_each_copy_of_each_augmenter(tmp_path, monke
     np.testing.assert_allclose(ratios, np.broadcast_to(ratios[:, :1, :1], ratios.shape), rtol=1e-5)
     assert len(np.unique(ratios[:, 0, 0].round(4))) == 4
     assert len(np.unique(rows.round(6), axis=0)) == 4 * 24
+
+
+class _Shift(TransformerMixin, BaseEstimator):
+    """One draw for each call."""
+
+    def __init__(self, random_state: int = 0) -> None:
+        self.random_state = random_state
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return X + np.random.default_rng(self.random_state).normal()
+
+
+@pytest.mark.parametrize(("scope", "draws"), [("sample", 24), ("batch", 1)])
+def test_an_augmenter_without_the_parameter_gets_one_row_or_all_of_them(tmp_path, monkeypatch, scope, draws) -> None:
+    rows, origins = _generated(tmp_path, monkeypatch, transformers=[_Shift(random_state=3)], count=1, variation_scope=scope)
+    np.testing.assert_array_equal(origins, np.arange(24))
+    assert len(np.unique((rows - SPECTRA).round(8), axis=0)) == draws

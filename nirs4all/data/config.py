@@ -62,7 +62,7 @@ class DatasetConfigs:
             task_type: "regression", "binary_classification" or "multiclass_classification". "auto" lets the targets decide.
             signal_type: The signal of every source, as "absorbance" or "reflectance%".
             repetition: The metadata column whose equal values are scans of one sample. The folds keep them together. By default the
-                column of `aggregate`, and False for none.
+                column of `aggregate`, and False for none. Rows with the same `sample_ids` are scans of one sample in any case.
             aggregate: The metadata column whose rows get one prediction. By default the column of `repetition`, and False for none.
             aggregate_method: "mean", "median" or "vote". By default, the mean of amounts and the vote of classes.
             aggregate_exclude_outliers: Leave out a prediction with a modified z-score above 3.5, in samples with more than two scans.

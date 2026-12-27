@@ -1,39 +1,15 @@
 {
   "schema": "nirs4all.node-battery-host.v0",
   "host": "python",
-  "augmentation_scope": "once, before the folds; row i of an augmenter without a variation_scope parameter draws with seed i",
+  "augmentation_scope": "training rows of each fit; one call with its own seed for each copy, or one call for all of them with `variation_scope: batch` and for a method that reads several rows",
   "refusals": {
-    "augmentation.mixup.local_mixup#augmenter": {
-      "stage": "pipeline",
-      "message": "Controller mixup is unsupported: joint X/y mixing and multiple-parent sample identities are required",
-      "kind": "scope",
-      "reason": "The SDK states that it does not mix targets and parent identities."
-    },
-    "augmentation.mixup.mixup#augmenter": {
-      "stage": "pipeline",
-      "message": "Controller mixup is unsupported: joint X/y mixing and multiple-parent sample identities are required",
-      "kind": "scope",
-      "reason": "The SDK states that it does not mix targets and parent identities."
-    },
     "models.heads.pls_cox#regressor": {
       "stage": "pipeline",
       "message": "predicted 1 targets for 2 target names",
       "kind": "defect",
       "reason": "The dag-ml engine selects by a score and a survival risk has none. A Core recipe works: `nirs4all.run(recipe, record, engine='native', prediction_names=['risk'])` returns the risk per fold and the fitted model."
-    },
-    "models.ensembles.componentwise_boosting#regressor.multitarget": {
-      "stage": "pipeline",
-      "message": "libn4m ShapeMismatch (3)",
-      "kind": "scope",
-      "reason": "Methods refuses three targets without a detail text."
     }
   },
   "defects": {},
-  "tolerances": {
-    "role:augmenter": {
-      "rtol": 0,
-      "atol": 1e-12,
-      "reason": "The row order of an augmented fit is not a public contract, and the sums of the downstream ridge depend on it in the last bits (observed: 2e-14)."
-    }
-  }
+  "tolerances": {}
 }

@@ -99,38 +99,17 @@ The filter learns from the training rows, then tags every row. A saved model kee
 
 **Worked source:** [sample filtering tutorial](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py). Filter masks and thresholds are detailed in {doc}`/reference/filters`.
 
-## Run the recipe on the downloadable observations
+## Run the recipe
 
-The node recipe above performs a preprocessing/diagnostic operation. The execution box adds three-fold validation and a two-component PLS learner so you can run a complete calibration. Install the nirs4all Python library as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric Python arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
-
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} Run in Python
-:sync: python
+Take `dataset.json` and `spectra.csv` of {doc}`/guide/start`. After the Python tab of the worked recipe, run this block. A run also needs folds and a model.
 
 ```python
-import json
-from pathlib import Path
-import numpy as np
 import nirs4all
-from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
 
-# Download dataset.json, then run the Python tab in the Worked recipe section.
-observations = json.loads(Path("dataset.json").read_text())["dataset"]
-X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
-y = np.asarray(observations["y"]["values"], dtype=float)
-complete_pipeline = [*pipeline, KFold(n_splits=3),
-                     {"model": PLSRegression(n_components=2)}]
-result = nirs4all.run(
-    complete_pipeline, (X, y), 
-    workspace_path="workspace-node-example", verbose=0,
-)
-validation = result.predictions.filter_predictions(partition="val")
-print(validation[0]["val_score"])
+result = nirs4all.run([*pipeline, KFold(n_splits=3), {"model": PLSRegression(n_components=2)}], "dataset.json", random_state=17)
+print(result.cv_best_score)
 ```
-:::
-::::
 
-**Expected:** a completed three-fold calibration, finite validation scores, and stored results in `workspace-node-example`. With no independent test rows in this teaching fixture, inspect `val_score`; a final-test convenience score may be absent/NaN. The chart recipe also saves its diagnostics. Keep your own study's sample/source identities and group metadata when replacing this simple fixture.
+**Expected result:** the RMSE of the cross-validation.

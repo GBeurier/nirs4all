@@ -11,9 +11,7 @@ pip install nirs4all
 ```
 
 The base package includes the `nirs4all` command and installs the Python
-bindings for Core, DAG-ML, IO, Formats and Methods. The `[native]` extra
-is optional. For shared multimodal models, native projects and mixed
-Python/R runs, follow the {ref}`native-runtime-setup` instructions.
+bindings for Core, DAG-ML, IO, Formats and Methods. For R, Octave and Node.js, see {ref}`native-runtime-setup`.
 
 TensorFlow is optional and available through extras (for example:
 `pip install nirs4all[tensorflow]` or `pip install nirs4all[all]`).

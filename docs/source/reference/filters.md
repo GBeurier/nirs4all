@@ -56,7 +56,7 @@ pipeline = [{"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)}]
 
 ::::
 
-Use these operators with the nirs4all Python library. For recipes based on method IDs in R, Octave or WebAssembly, see {doc}`/guide/languages`.
+These are names of Python. A recipe of `n4m` steps runs in every language: see {doc}`/guide/languages`.
 
 ---
 

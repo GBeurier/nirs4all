@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-import importlib
+import importlib.util
 import json
 import re
 import textwrap
@@ -15,12 +15,17 @@ from typing import Any
 import pytest
 import yaml
 
+import nirs4all
+
 ROOT = Path(__file__).resolve().parents[3]
 DOCS = ROOT / "docs" / "source"
-PAGES = [ROOT / "README.md", *(page for folder in ("getting_started", "user_guide", "reference", "examples", "migration") for page in sorted((DOCS / folder).rglob("*.md")))]
+PAGES = [ROOT / "README.md", *(page for folder in ("guide", "getting_started", "user_guide", "reference", "examples", "migration") for page in sorted((DOCS / folder).rglob("*.md")))]
 SAMPLES = sorted(path for path in (ROOT / "examples" / "pipeline_samples").rglob("*") if path.suffix in {".json", ".yaml"})
 SCRIPTS = sorted(path for folder in ("user", "developer", "reference") for path in (ROOT / "examples" / folder).rglob("*.py"))
 BLOCK = re.compile(r"^(?P<indent>[ \t]*)```(?P<language>python|json|yaml)\b[^\n]*\n(?P<body>.*?)^(?P=indent)```", re.S | re.M)
+
+
+FUNCTION = re.compile(r"(?<![\w./@:-])nirs4all\.([A-Za-z_]\w*)")
 
 
 def _blocks(page: Path, *languages: str) -> Iterator[tuple[int, str, str]]:
@@ -28,6 +33,16 @@ def _blocks(page: Path, *languages: str) -> Iterator[tuple[int, str, str]]:
     for match in BLOCK.finditer(text):
         if match["language"] in languages:
             yield text.count("\n", 0, match.start()) + 1, match["language"], textwrap.dedent(match["body"])
+
+
+def test_functions_of_the_guide() -> None:
+    """A name that the guide writes as `nirs4all.<name>` is a public name or a module of the package."""
+    missing = []
+    for page in sorted((DOCS / "guide").glob("*.md")):
+        text = re.sub(r"^```matlab\n.*?^```", "", page.read_text(encoding="utf-8"), flags=re.S | re.M)
+        code = "\n".join(re.findall(r"^```python\n.*?^```|`[^`\n]+`", text, flags=re.S | re.M))
+        missing += [f"{page.name}: nirs4all.{name}" for name in sorted(set(FUNCTION.findall(code))) if name not in nirs4all.__all__ and not importlib.util.find_spec(f"nirs4all.{name}")]
+    assert missing == []
 
 
 def test_imports_of_the_pages() -> None:

@@ -1,40 +1,27 @@
-# 7. Read the result and keep a useful experiment record
+# 7. Read the result and keep a useful record
 
-**Your goal:** identify which recipe won, inspect held-out predictions, and save enough evidence to explain the result later.
+**Your goal:** find which recipe won, look at its predictions, and keep enough to explain the result later.
 
-A result should answer four questions: **What data? Which recipe? Which evaluation? Which model can I reuse?** Start with one completed run before combining several experiments.
+A result answers four questions: **What data? Which recipe? Which evaluation? Which model can I use?**
 
-## Inspect the first native experiment
+## Read the first experiment
 
-This continues {doc}`start`. Reload the CPU export in Python/R/Octave, or the browser export in WASM. Read its effective plan and learned final nodes.
+Run this after step 3 of {doc}`start`, in the same program:
 
 ::::{tab-set}
 :sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-JSON/YAML are recipe and data formats, not result-query languages. Inspect the outcome with one of the language APIs in this box; keep the original exported package intact.
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-JSON/YAML are recipe and data formats, not result-query languages. Inspect the outcome with one of the language APIs in this box; keep the original exported package intact.
-
-:::
 
 :::{tab-item} Python
 :sync: python
 
 ```python
-from nirs4all_core import NativePipeline
-model = NativePipeline.load("ridge.native.json")
-plan = model.outcome["effective_plan"]
-print("Candidates:", len(plan["variants"]))
-print("Folds:", len(plan["fold_set"]["folds"]))
-print("Learned final nodes:", len(model.outcome["execution_bundle"]["refit_artifacts"]))
+import nirs4all
+
+result = nirs4all.run("ridge.recipe.json", "dataset.json", random_state=17)
+for row in result.top(2):
+    print(row["model_name"], row["params"]["alpha"], row["val_score"])
+best = result.cv_best
+print(best["sample_ids"][:3], best["y_true"][:3], best["y_pred"][:3])
 ```
 
 :::
@@ -44,11 +31,12 @@ print("Learned final nodes:", len(model.outcome["execution_bundle"]["refit_artif
 
 ```r
 library(nirs4all)
-model <- nirs4all_pipeline_load("ridge.native.json")
-plan <- model$outcome$effective_plan
-print(length(plan$variants))
-print(length(plan$fold_set$folds))
-print(length(model$outcome$execution_bundle$refit_artifacts))
+
+result <- nirs4all_run("ridge.recipe.json", "dataset.json", random_state = 17)
+for (row in nirs4all_results(result, "top", n = 2))
+  cat(row$model_name, row$params$alpha, row$rank_score, "\n")
+best <- nirs4all_results(result, "top", n = 1)[[1]]
+head(data.frame(sample = unlist(best$sample_ids), measured = unlist(best$y_true), predicted = unlist(best$y_pred)), 3)
 ```
 
 :::
@@ -57,185 +45,84 @@ print(length(model$outcome$execution_bundle$refit_artifacts))
 :sync: matlab
 
 ```matlab
-model = nirs4all.NativePipeline.load('ridge.native.json');
-plan = model.outcome.effective_plan;
-disp(numel(plan.variants));
-disp(numel(plan.fold_set.folds));
-disp(model.outcome.execution_bundle.refit_artifacts);
+result = nirs4all.run('ridge.recipe.json', 'dataset.json', 'randomState', 17);
+rows = nirs4all.results(result, 'top', 'n', 2);
+for k = 1:2, fprintf('%s %g %g\n', rows{k}.model_name, rows{k}.params.alpha, rows{k}.rank_score); end
+best = rows{1}; disp(best.sample_ids(1:3)); disp([best.y_true(1:3), best.y_pred(1:3)])
 ```
 
 :::
 
-:::{tab-item} WASM / JavaScript
+:::{tab-item} JavaScript
 :sync: javascript
 
 ```javascript
-import {loadBrowserPipeline} from 'nirs4all';
-const model = await loadBrowserPipeline(localStorage.getItem('ridge-model'));
-const plan = model.outcome.effective_plan;
-console.log('Candidates:', plan.variants.length);
-console.log('Folds:', plan.fold_set.folds.length);
-console.log('Learned final nodes:', model.outcome.execution_bundle.refit_artifacts.length);
+import { run, results } from 'nirs4all';
+
+const result = await run('ridge.recipe.json', 'dataset.json', { randomState: 17 });
+const rows = await results(result, 'top', { n: 2 });
+for (const row of rows) console.log(row.model_name, row.params.alpha, row.rank_score);
+console.log(rows[0].sample_ids.slice(0, 3), rows[0].y_true.slice(0, 3), rows[0].y_pred.slice(0, 3));
 ```
 
 :::
 
 ::::
 
-**Expected result:** two candidate variants and two learned refit nodes, the scaler and Ridge. Inspect the effective fold count from the actual outcome rather than guessing it from the number of candidates. A candidate, a fold and an observation are different counts.
+**Expected result:** two rows, one for each `alpha`. The predictions of the best row are those of the cross-validation: each scan was predicted by a model that did not see its seed.
 
-## Interpret scores before ranking models
+In Python, `result` has these members, and {doc}`/reference/predictions_api` lists the others:
 
-| Field in the Python result | What it tells you | Check |
+| Member | What it says | Check |
 |---|---|---|
-| `execution_engine` | Which runtime executed the recipe | Matches the intended example |
-| `cv_best` | Candidate selected using CV evidence | Recipe parameters and ranking metric |
-| `cv_best_score` | Its selection score | Metric direction and CV aggregation |
-| `final` | Final refit prediction entry, where present | Distinct from the temporary fold fits |
-| `final_score` | Refit test score, when an external test cohort exists | The test set was not used to select candidates |
-| `top(...)` | Ranked stored entries | Ranking partition and metric |
-| `num_predictions` | Number of stored prediction entries | Not the number of independent specimens |
+| `cv_best`, `cv_best_score` | The candidate that won the cross-validation, and its score | This score chose the recipe, so it is a little optimistic |
+| `final`, `final_score` | The model that learned on all the training rows, and its score on the test rows | It is `nan` without test rows |
+| `top(n)` | The best rows, by the validation score | The metric, and what one row is |
+| `warnings`, `notices` | What Core says about the run, and what it set for you | Read them before the scores |
 
-For the Python example in {doc}`start`, inspect the result inside its `try` block before `result.close()`:
+A missing test score is no failure: the data had no test rows.
 
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} Python
-:sync: python
-
-```python
-print("Engine:", result.execution_engine)
-print("Stored prediction entries:", result.num_predictions)
-print("Datasets:", result.get_datasets())
-print("Models:", result.get_models())
-print("CV winner:", result.cv_best)
-print("CV score:", result.cv_best_score)
-print("Final entry:", result.final)
-print("Final test score:", result.final_score)
-for entry in result.top(n=3):
-    print(entry)
-```
-
-:::
-
-:::{tab-item} R
-:sync: r
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} Octave / MATLAB
-:sync: matlab
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} WASM / JavaScript
-:sync: javascript
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-::::
-
-A stored entry identifies a model/variant, fold and partition. Read its sample IDs and target names before extracting row-level values. An absent external test score does not mean training failed; it means that no such external evidence was supplied.
-
-## Use figures to ask specific questions
+## Use figures to ask a question
 
 ```{figure} /assets/guide/results.svg
 :alt: Observed-versus-predicted values reveal agreement and residuals reveal systematic errors across the target range.
 
-**Two complementary diagnostics.** Points near the identity line have small prediction errors. Residuals should be inspected for bias, concentration-dependent patterns and acquisition-group differences. The teaching values are observed `[5, 8, 11]`, predicted `[4.8, 8.2, 10.9]`, and residuals `[-0.2, 0.2, -0.1]`; their RMSE is approximately 0.173 in arbitrary target units. Inspect your actual held-out observations the same way.
+**Two figures that complete each other.** Points near the line have small errors. The residuals show a bias, or an error that grows with the concentration. The values are an example: measured `[5, 8, 11]`, predicted `[4.8, 8.2, 10.9]`, residuals `[-0.2, 0.2, -0.1]`, with an RMSE of 0.173.
 ```
 
-| Diagnostic | What to look for | Report beside it |
+| Figure | Look for | Write beside it |
 |---|---|---|
-| Predicted versus observed | Offset, slope bias, poor extremes | Target unit, partition, sample count and RMSE |
-| Residual versus observed | Error changing with concentration | Residual sign and target range |
-| Residual by batch/instrument | Acquisition-specific errors | Group counts and group-specific metric |
-| Fold-score comparison | Variation and candidate consistency | Values, fold sizes and pooled/mean convention |
-| Confusion matrix | Which classes are mistaken for which | Class names, counts and class recall |
-| Coverage/interval width | Uncertainty useful for decisions | Requested/observed coverage and width units |
+| Predicted against measured | A shift, a wrong slope, poor extremes | Unit, rows, their number and the RMSE |
+| Residuals against measured | An error that changes with the concentration | The sign of a residual |
+| Residuals by batch or instrument | An error of one acquisition | The number of rows of each group |
+| Scores of the folds | How much they vary | The size of the folds |
+| Confusion matrix, for classes | Which classes are mixed up | The number of rows of each class |
 
-The {doc}`prediction-chart guide </user_guide/visualization/prediction_charts>` gives plotting APIs. A classification result is needed for a confusion matrix; a regression outcome is not its input.
+{doc}`/user_guide/visualization/prediction_charts` draws them in Python. In the other languages, use `chart`: {doc}`languages`.
 
-## What should you save?
+## Keep the runs
 
-| You want to… | Save… | Contains |
-|---|---|---|
-| Reproduce the scientific comparison | Dataset declaration, recipe and experiment | Folds, predictions, metrics and candidate identities |
-| Predict new observations | Complete fitted model export | Learned preprocessing/model state and expected input schema |
-| Compare many runs | Workspace or result collection | Runs, score tables and prediction arrays |
-| Resume a supported optimizer | Its actual checkpoint | Search identity, completed history and optimizer state |
-| Explain intervals | Calibrator with the fixed predictor | Coverage settings and calibration evidence |
+Python, Octave and Node.js keep each run in a workspace: the folder `workspace` of the current folder, or the one that you name with `workspace_path`. In R, a run stays in memory unless you name a workspace. {doc}`interop` reads a workspace in each language, and {doc}`/reference/storage` describes it.
 
-A model archive is smaller than the full workspace because deployment does not need every candidate's historical predictions. Retain both when your scientific report needs traceability and your application needs a standalone predictor.
-
-## Make a report someone else can read
-
-Use a small record like this before adding plots:
-
-| Field | Example description |
+| You want to… | Keep… |
 |---|---|
-| Question | Predict moisture, in percent, for a new specimen |
-| Data | NIR wavelengths and laboratory markers; acquisition campaign identified |
-| Independent unit | Specimen; three scans remain grouped |
-| Evaluation | Three group folds; separate later-campaign test set |
-| Search | SNV/MSC × 2/4/6 PLS components; eighteen fold fits |
-| Selection | Minimize pooled validation RMSE |
-| Selected recipe | Record the actual winning settings |
-| Final assessment | Record external test RMSE and specimen count |
-| Saved model | Export path, required source order and runtime |
+| Predict new samples | The model, `model.n4a` |
+| Explain or compare the runs | The workspace |
+| Run the work again | The data, the recipe, the seed and the versions |
 
-This is an example reporting template, not a measured experimental result. Supply your actual counts, scores and settings. A single model name and score are insufficient to explain a comparison.
+## Write a report that others can read
 
-## Workspaces and sessions
+| Field | Example |
+|---|---|
+| Question | Predict the moisture, in percent, of a new specimen |
+| Data | NIR spectra and laboratory markers, with their campaign |
+| Independent unit | The specimen: its three scans stay together |
+| Evaluation | Three folds, and a later campaign as test |
+| Search | SNV or MSC × 2, 4 or 6 components: eighteen fits |
+| Choice | The smallest RMSE of the cross-validation |
+| Result | The recipe that won, its test RMSE and the number of specimens |
+| Model | The file, the order of its sources and the versions |
 
-A native Core **project** stores a catalog and the objects retained for its
-runs. A workspace **session** replays a run's fitted Methods predictor. Use
-`Workspace.export(destination)` to pack the pinned project as a native
-`.n4w` and import it into a fresh directory. See the
-{doc}`interoperability exercise <interop>` for the relocation workflow.
+The name of a model and one score do not explain a comparison.
 
-```{dropdown} Advanced: inspect and replay a native workspace
-
-In Python, use `nirs4all_core.open_workspace(path)`,
-`save_workspace(experiments, destination)` or
-`import_workspace(archive, destination)`. Each accepts an optional `cli=`.
-`runs()` exposes native `run_id` values. `query_predictions(run_id)` returns
-the native prediction blocks with their original array values, shape fields
-such as `y_pred_shape`, ordered `sample_ids` and `target_names`.
-
-For replay, open `workspace.session(run_id)` and call
-`session.predict(X, sample_ids=ids)`. Its prediction dictionary includes
-`y_pred`, `shape`, `sample_ids`, `intervals`, `metadata` and `model_name`.
-Pass `methods_library_path=` when creating the session to select the Methods
-library explicitly. Close the parent workspace with `close()` when finished.
-
-Each read submits `expected_workspace_id` and `expected_revision` to Core
-and requires a match on both. R
-`nirs4all_workspace_*` functions and MATLAB/Octave workspace methods use
-the Core CLI. The browser's `openWorkspace(indexBytes, members)` validates raw
-inventory hashes and native experiment closures, treating the SQLite catalog
-as opaque bytes.
-```
-
-**Checkpoint:** write a report naming the ranking metric, validation data, winner and saved predictor. Continue to {doc}`deployment`.
+**Checkpoint:** write this report for the first experiment. Continue to {doc}`deployment`.

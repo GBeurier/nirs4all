@@ -6,8 +6,10 @@ Its README defines the rule, the pipelines and the reference composition.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -125,11 +127,53 @@ def downstream() -> Any:
     return methods_node(model["method_id"], model["parameters"])
 
 
+def draws_per_row(case: dict[str, Any]) -> bool:
+    """Whether each copy is a call with its own seed: not for a method that reads the other rows, nor with the scope ``batch``."""
+    return case.get("scope") != "batch" and "batch_dependent" not in nodes()[case["node"]]["capabilities"]
+
+
+def copy_seed(seed: int, original: str) -> int:
+    """The seed of the first copy of a row, for the first augmenter of the first step.
+
+    The rule is the one of the ``sample_augmentation`` scenarios of Core. ``original`` is the
+    name of the row, or nothing when one call makes all the copies.
+    """
+    digest = hashlib.sha256(struct.pack("<Q", seed))
+    for part in ("sample_augmentation", "0", "0"):
+        digest.update(b"\0" + part.encode())
+    digest.update(b"\xff" + f"{original}\0{0}".encode())
+    return struct.unpack("<Q", digest.digest()[:8])[0] >> 11
+
+
+def augmented_rows(case: dict[str, Any], data: Fixture, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """One copy of each of ``rows``, with the seed 91 of a run without one."""
+    x, y, operands = data.x[rows], data.y[rows], fit_inputs(case, data, rows)
+    start = case["parameters"].get("seed", 91)
+
+    def node(original: str) -> Any:
+        scope = {"variation_scope": case["scope"]} if "scope" in case and own_scope(case) else {}
+        return methods_node(case["node"], {**case["parameters"], **scope, "seed": copy_seed(start, original)})
+
+    if "y" in case["inputs"]:
+        return node("").augment(x, y, **operands)
+    if draws_per_row(case):
+        names = [f"s{place}" for place in np.searchsorted(data.train, rows)]  # the training rows come first in the dataset
+        return np.vstack([node(name).augment(x[i : i + 1], **operands) for i, name in enumerate(names)]), y
+    return node("").augment(x, **operands), y
+
+
+def own_scope(case: dict[str, Any]) -> bool:
+    return any(p["name"] == "variation_scope" for p in nodes()[case["node"]]["parameters"])
+
+
 def direct_predict(case: dict[str, Any], data: Fixture, fit: np.ndarray, query: np.ndarray, *, output: str = "predict", node: Any = None) -> np.ndarray:
     """Fit on ``fit`` rows only with direct calls, then predict ``query`` rows."""
     x, y = data.x, data.y
     if case["role"] == "splitter":
         return downstream().fit(x[fit], y[fit]).predict(x[query])
+    if case["role"] == "augmenter":
+        copies, targets = augmented_rows(case, data, fit)
+        return downstream().fit(np.vstack([x[fit], copies]), np.concatenate([y[fit], targets])).predict(x[query])
     node = methods_node(case["node"], case["parameters"]) if node is None else node
     given = y[fit] if {"y", "labels"} & set(case["inputs"]) else None
     node.fit(x[fit], given, **fit_inputs(case, data, fit))
@@ -231,9 +275,12 @@ def pipeline(case: dict[str, Any], data: Fixture, *, sources: bool = True) -> li
     if role == "filter":
         return [{"exclude": token}, declared, final]
     if role == "augmenter":
-        return [{"sample_augmentation": {"transformers": [token], "count": 1}}, declared, final]
+        scope = {"variation_scope": case["scope"]} if "scope" in case else {}
+        return [{"sample_augmentation": {"transformers": [token], "count": 1, **scope}}, declared, final]
     if "transform" in case["compare"]:
-        return [{"preprocessing": token, **extra}, declared, final]
+        # A step reads each source alone, so a transform of several blocks comes after their join.
+        join = [{"merge": {"sources": "concat"}}] if "blocks" in case["inputs"] and sources else []
+        return [*join, {"preprocessing": token, **extra}, declared, final]
     if "retains_training_rows" in nodes()[case["node"]]["capabilities"]:
         extra["allow_training_rows_in_artifact"] = True
     return [declared, {"model": token, **extra}]
@@ -283,13 +330,16 @@ class ReplayProcess:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=directory,
         )
 
-    def predict(self, archive: Path, x: np.ndarray) -> dict[str, np.ndarray]:
-        """``predict``, and for a classifier with probabilities ``predict_proba`` and ``classes``."""
+    def predict(self, archive: Path, x: np.ndarray, blocks: list[int] | None = None) -> dict[str, np.ndarray]:
+        """``predict``, and for a classifier with probabilities ``predict_proba`` and ``classes``.
+
+        ``blocks`` gives the width of each source of a model that reads several.
+        """
         assert self.process.stdin is not None and self.process.stdout is not None
         inputs, output = self.directory / "inputs.npz", self.directory / "output.npz"
         output.unlink(missing_ok=True)
         np.savez(inputs, x=x)
-        self.process.stdin.write(json.dumps({"archive": str(archive), "inputs": str(inputs), "output": str(output)}) + "\n")
+        self.process.stdin.write(json.dumps({"archive": str(archive), "inputs": str(inputs), "output": str(output), "blocks": blocks}) + "\n")
         self.process.stdin.flush()
         answer = json.loads(self.process.stdout.readline())
         if answer["status"] != "ok":

@@ -1,0 +1,10 @@
+{
+  "pipeline": [
+    {"_or_": [
+      {"class": "n4m:preprocessing.scatter.snv"},
+      {"class": "n4m:preprocessing.scatter.msc"}
+    ]},
+    {"split": "kfold", "params": {"n_splits": 3, "shuffle": true, "random_state": 17}},
+    {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": {"_range_": [2, 6, 2]}}}}
+  ]
+}
