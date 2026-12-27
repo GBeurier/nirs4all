@@ -62,6 +62,14 @@ With numbers only, the path is enough: `dataset('wheat.csv', undefined, { target
 
 A page in a browser has no files: it gives `dataset` its arrays, and the same rules apply.
 
+A `.npz` or `.mat` file with several arrays needs the name of the one to read: `key` for `.npz`, `variable`
+for `.mat`. An array holds numbers or texts, as the names of classes.
+
+```json
+{"input": {"train_x": "wheat.npz", "train_x_params": {"key": "X"},
+           "train_y": "wheat.npz", "train_y_params": {"key": "y"}}}
+```
+
 ## Name the folds in a recipe
 
 A recipe names the usual folds by a word. They need no library: DAG-ML makes them.

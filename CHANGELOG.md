@@ -53,6 +53,8 @@
   arrays of a host with what it says about their rows. `dataset`, `run` and `predict` of JavaScript and Octave
   use it: they read files too (Node.js), take the rows of each partition, and join the rows without a group
   in one block with a warning, where they refused them before. On a page, the same command takes arrays.
+  It reads the numbers and texts of `.npy`, `.npz` and `.mat` files in every language, and the shared scenario
+  `dataset.arrays` compares the languages on them.
 - `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
   `--stop FILE`, which stops the run when this file exists. JavaScript and Octave have the function `progress`
   for the finished tasks, also on a page, and `progressCallback` (`progress_callback` in Octave) of `tuning` for the

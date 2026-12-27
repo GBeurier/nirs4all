@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import subprocess
 import sys
@@ -692,6 +693,18 @@ def c_no_warning(o):
     outcome(o["fit"])["warnings"].pop(0)
 
 
+def c_read_columns(o):
+    # The MATLAB matrix is read by rows: the values of the two test rows are mixed.
+    rows = o["dataset"]["dataset"]["sources"][0]["array"]["values"]
+    a, b = rows[-2:]
+    rows[-2:] = [[a[0], a[2], b[1]], [a[1], b[0], b[2]]]
+
+
+def c_read_target(o):
+    values = o["dataset"]["dataset"]["y"]["values"]
+    values[-1] = math.nextafter(values[-1], 0)
+
+
 CONTROLS = [
     ("native.ridge.candidates", "OOF value + 1e-9", c_oof, ["oof.values_by_id"]),
     ("native.ridge.candidates", "Test row s13 added to a fold fit", c_test_row, ["fit_scope.no_excluded_rows"]),
@@ -836,6 +849,8 @@ CONTROLS = [
     ("native.conformal.training_overlap@rust", "Overlap forgotten by the prediction", c_overlap_forgotten, ["conformal_rows.guarantee"]),
     ("native.conformal.training_overlap@rust", "Overlap without a warning", c_warning_lost, ["conformal_rows.warnings"]),
     ("native.conformal.class_sets@rust", "One of two tied classes dropped", c_top_class_alone, ["conformal_rows.sets[0.5]"]),
+    ("dataset.arrays", "MATLAB matrix read by rows", c_read_columns, ["dataset.sources"]),
+    ("dataset.arrays", "Last bit of a target read from the MATLAB file", c_read_target, ["dataset.targets"]),
     ("native.multimodal.absent_source", "Rows without the source dropped from the fit", c_rows_without_source_dropped, ["response/replay.values"]),
 ]
 
