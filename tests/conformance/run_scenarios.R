@@ -4,7 +4,7 @@
 #
 # Reads each <output-dir>/<id>/plan.json and writes the observation next to it.
 # The owner JSON goes into the observation unchanged. Nothing is judged here:
-# the verifier of the pack does that. No Python is involved. Start it with run.sh.
+# the verifier of the pack does that. Start it with run.sh.
 
 suppressPackageStartupMessages(library(nirs4all))
 
@@ -90,8 +90,8 @@ quietly <- function(recipe, dataset, ..., save_artifacts = FALSE) nirs4all_run(r
 
 # The out-of-fold rows of the selected variant.
 cross_validation <- function(result, folds) {
-  selected <- nirs4all_results(result, "best")$cv$variant_id
-  rows <- nirs4all_results(result, "query", filters = list(partition = "val", variant_id = selected))
+  selected <- nirs4all_results(result, "best")$cv
+  rows <- nirs4all_results(result, "query", filters = list(partition = "val", variant_id = selected$variant_id, model_name = selected$model_name))
   names(rows) <- vapply(rows, `[[`, "", "fold_id")
   block <- function(row, ...) list(..., sample_ids = as.list(unlist(row$sample_ids)), values = as.list(as.numeric(row$y_pred)))
   list(folds = lapply(folds, function(fold) block(rows[[fold$fold_id]], fold_id = fold$fold_id)),
@@ -104,7 +104,6 @@ user_run <- function(plan, work) {
   data <- json_of(plan$data)
   folds <- json_of(plan$folds)$folds
   recipe <- plan$recipe
-  if (grepl("\"sklearn[.]", to_json(recipe))) stop("the R SDK has no public function for this recipe")
   pipeline <- if (!is.null(recipe$method_id)) list(list(model = nirs4all_operator(paste0("n4m:", recipe$method_id)))) else recipe$pipeline
   if (!is.null(recipe$method_id)) pipeline[[1L]]$model$params <- recipe$params
   rows <- function(data, folds = NULL) nirs4all_dataset(matrix_of(data), vapply(data$y, cell, 0), unlist(data$sample_ids), folds = folds,
