@@ -904,8 +904,10 @@ recipe with 1.11. The files of `engine="native"` are read too. One that was trai
 of a record: `predict("model.n4a", {"record": "record.json", "partition": "test"})`. `load_session` opens all these files to
 predict. The objects of scikit-learn or Torch in a file need the versions of these packages that wrote it: another version of scikit-learn
 gives a warning, and can fail. A file of a version before 1.10 is refused, and its message names the version that wrote it: predict with this one, or train again.
-Four kinds of 1.10 are refused, with a message: means of classifiers, `OKLMPLS` and its featurizers, AOM models other than
-`AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again. A model trained by
+Six kinds of 1.10 are refused, with a message: means of classifiers, `OKLMPLS` and its featurizers, AOM models other than
+`AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, a stack whose `test_aggregation` is `BEST_FOLD` or `WEIGHTED_MEAN`,
+a `MultimodalRegressor` with `backend="methods"`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again.
+A model on the named sources of a `MultimodalDataset` finds them by name, in any order. A model trained by
 one of the errors above keeps that error: train it again.
 
 ### Recipes in JSON or YAML

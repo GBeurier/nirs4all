@@ -3,6 +3,7 @@
     python make_archives.py <folder>            one archive per recipe of DAG that has none
     python make_archives.py <folder> retrain    a model retrained with mode="transfer"
     python make_archives.py <folder> defaults   models of n4m whose defaults changed later, and their full retrain
+    python make_archives.py <folder> sources    stacks and multimodal models on named sources
     python make_archives.py <folder> native     the two profiles of engine="native", whose models Core reads
     python make_archives.py <folder> examples   the multimodal examples U07 and U24 (Torch); run it in the
                                                 folder of the examples of that version
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 from n4m.roles import MBPLS, IntegerKBinsDiscretizer
+from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
@@ -94,6 +96,7 @@ DAG = {
     "blocks_of_sources": ([StandardScaler(), FOLDS, {"model": MBPLS(n_components=2)}], THREE),
     "branches_without_merge": ([FOLDS, TWO], {}),
     "stacked_branches": ([FOLDS, TWO, {"merge": "predictions"}, Ridge()], {}),
+    "weighted_mean_in_a_stack": ([FOLDS, {"branch": [[Ridge(), Ridge(9.0)], [PLSRegression(2)]]}, {"merge": {"predictions": [{"branch": 0, "aggregate": "weighted_mean", "metric": "rmse"}, {"branch": 1, "select": "best"}]}}, Ridge()], {}),
     "features_and_predictions": ([FOLDS, TWO, {"merge": "all"}, Ridge()], {}),
     "stacked_probabilities_two_classes": ([CLASS_FOLDS, KNeighborsClassifier(3), LogisticRegression(), meta(use_proba=True)], {"target": "binary"}),
     "stacked_probabilities_three_classes": ([CLASS_FOLDS, KNeighborsClassifier(3), LogisticRegression(), meta(use_proba=True)], {"target": "three"}),
@@ -185,6 +188,56 @@ def defaults_exports(folder: Path, expected: dict) -> None:
             expected[f"{name}/retrained"] = np.asarray(nirs4all.predict(again, wide_spectra(2)[:NEW]).y_pred)
 
 
+def named_sources(train: bool, *, target: str = "number", missing: bool = False) -> MultimodalDataset:
+    """A table, a wider table and a series of 36 samples. Samples 1, 5 and 9 can lack the second table. Without `train`, the first 12 as new rows."""
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(ROWS, 5))
+    y = x[:, 0] + x[:, 3] + rng.normal(scale=0.4, size=ROWS)
+    series = rng.normal(size=(ROWS, 2, 3)) + y[:, None, None]
+    rows = np.arange(ROWS if train else 12)
+    targets = {"number": y, "two": np.column_stack([y, 1 - y / 2]), "classes": np.array(["low", "mid", "top"], dtype=object)[np.argsort(np.argsort(y)) * 3 // ROWS]}
+    sources = {}
+    for name, values, kind in (("z", x[:, :2], "tabular_numeric"), ("a", x[:, 2:], "tabular_numeric"), ("t", series, "series_mv")):
+        kept = [row for row in rows if not (missing and name == "a" and row in (1, 5, 9))]
+        sources[name] = TensorSource(values[kept], [f"n{row}" for row in kept], representation_id=kind)
+    return MultimodalDataset(
+        sources, sample_ids=[f"n{row}" for row in rows], y=targets[target] if train else None, target_names=("p", "q") if target == "two" else None,
+        task_type="classification" if target == "classes" else "regression", source_alignment="left" if missing else "strict",
+        partitions=["predict" if not train else "train" if row < TRAIN else "test" for row in rows],
+    )
+
+
+#: The archives on named sources, with the options of their data.
+SOURCE_STACKS = {
+    "stacked_sources": {}, "stacked_sources_missing_rows": {"target": "classes", "missing": True}, "stacked_sources_per_target": {"target": "two"},
+    "joined_named_sources": {}, "multimodal_missing_rows": {"missing": True}, "multimodal_per_target": {"target": "two"}, "multimodal_classifier": {"target": "classes"},
+}
+
+
+def source_exports(folder: Path, expected: dict) -> None:
+    from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
+
+    def stack(model, **options):  # noqa: ANN001, ANN003, ANN202
+        body = {"z": [StandardScaler(), {"model": model}], "a": [{"model": model}], "t": [TensorPCA(2), {"model": model}]}
+        return [{"branch": {"by_source": True, "steps": body, **options}}, {"merge": "predictions"}, {"model": model}]
+
+    encoders = {"z": StandardScaler(), "a": None, "t": TensorPCA(2)}
+    recipes = {
+        "stacked_sources": [FOLDS, *stack(Ridge())],
+        "stacked_sources_missing_rows": [CLASS_FOLDS, *stack(LogisticRegression(), missing_source_policy="zero_with_indicator")],
+        "stacked_sources_per_target": [FOLDS, *stack(Ridge(), target_policy="per_target")],
+        "joined_named_sources": [FOLDS, {"branch": {"by_source": True, "steps": {"z": [StandardScaler()], "a": [StandardScaler()], "t": [TensorPCA(2)]}}}, {"merge": "concat"}, Ridge()],
+        "multimodal_missing_rows": [FOLDS, {"model": MultimodalRegressor(encoders, MBPLS(n_components=2), fusion="intermediate", source_weights={"a": 2.0}, missing_source_policy="zero_with_indicator")}],
+        "multimodal_per_target": [FOLDS, {"model": MultimodalRegressor(encoders, Ridge(), target_policy="per_target")}],
+        "multimodal_classifier": [CLASS_FOLDS, {"model": MultimodalClassifier(encoders, LogisticRegression())}],
+    }
+    for name, steps in recipes.items():
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+            nirs4all.run(steps, named_sources(True, **SOURCE_STACKS[name]), workspace_path=root, random_state=1, verbose=0, save_charts=False).export(folder / f"{name}.n4a")
+        values = np.asarray(nirs4all.predict(folder / f"{name}.n4a", named_sources(False, **SOURCE_STACKS[name])).y_pred)
+        expected[f"{name}/y_pred"] = values.astype(str) if values.dtype == object else values
+
+
 def record(rows: np.ndarray, y: np.ndarray | None, partition: str) -> dict:
     """The rows as the record that the canonical profile reads."""
     names = [f"{partition}{at}" for at in range(len(rows))]
@@ -229,6 +282,8 @@ def main(folder: Path, mode: str) -> None:
         example_exports(folder, expected)
     if mode == "retrain":
         retrain_exports(folder, expected)
+    if mode == "sources":
+        source_exports(folder, expected)
     if mode == "native":
         native_exports(folder, expected)
     if mode == "defaults":

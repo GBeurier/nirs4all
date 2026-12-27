@@ -74,6 +74,8 @@ class Archive:
             given = block["sample_ids"]
         else:
             rows, given = _rows(data)
+            if rows.x is None:
+                raise ValueError(f"The model of `{self.path}` reads a matrix or a record. This version does not read a multimodal model of 1.10 with `backend='methods'`: predict with nirs4all 1.10, or train again.")
             (block,) = self._native.predict(rows.x, sample_ids=given)["outputs"][0]["predictions"]
         values = np.asarray(block["values"])
         return PredictResult(y_pred=values[:, 0] if values.shape[1] == 1 else values, sample_ids=given, metadata={"target_names": block["target_names"]})
@@ -159,7 +161,7 @@ def _rows(data: Any) -> tuple[Any, list[str] | None]:
     from .models import Rows
 
     if isinstance(data, MultimodalDataset):
-        return Rows(None, {name: np.asarray(source.values) for name, source in data.sources.items()}, {}), list(data.sample_ids)
+        return Rows(None, {name: np.asarray(source.values) for name, source in data.sources.items()}, present=data.source_presence()), list(data.sample_ids)
     names: list[str] | None = None
     metadata: dict[str, np.ndarray] = {}
     if isinstance(data, Mapping) and "X" in data:
@@ -170,4 +172,4 @@ def _rows(data: Any) -> tuple[Any, list[str] | None]:
         table = dataset.metadata({})
         metadata, data = {name: table[name].to_numpy() for name in table.columns}, dataset.x({}, layout="2d", concat_source=True)
     matrix = np.concatenate([np.asarray(block, dtype=float) for block in data], axis=1) if isinstance(data, list) else np.asarray(data, dtype=float)
-    return Rows(matrix.reshape(1, -1) if matrix.ndim == 1 else matrix, {}, metadata), names
+    return Rows(matrix.reshape(1, -1) if matrix.ndim == 1 else matrix, metadata=metadata), names

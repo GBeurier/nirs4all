@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- **The files of 1.10 with a model on named sources predict the values of 1.10**: stacks of `by_source` branches, also with
+  probabilities, missing rows or a model for each target, sources joined for one model, and `MultimodalClassifier`. They were
+  refused or stopped on an internal error. A stack with a `weighted_mean` is read too, and a new row that lacks a source stops a
+  model that needs it: it was predicted from the filling values.
 - **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
   and its penalty is in no publication. The new class is the published part, equal to scikit-learn and PyDMD.
 - **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.
