@@ -145,7 +145,13 @@ def test_series_of_other_lengths_are_learned_and_predicted(tmp_path: Path) -> No
         return _with(cohort, series=TensorSource(table, series.sample_ids, representation_id="tabular_numeric"))
 
     model = MultimodalRegressor(_transforms(series=StandardScaler()), Ridge(0.2))
-    with pytest.raises(ValueError, match="`series` have different lengths. Give their summary"):
-        _run(ragged(_cohort(), 2), tmp_path / "workspace", model)
-    file = _run(summarized(ragged(_cohort(), 2)), tmp_path / "workspace", model).export(tmp_path / "model.n4a")
-    assert np.isfinite(np.ravel(nirs4all.predict(file, summarized(ragged(_cohort(new=True), 9))).y_pred)).sum() == 5
+    summary = RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False))
+    lane = {"branch": {"by_source": True, "steps": {"series": [summary]}}}
+    answers = []
+    for name, steps, form in (("series", [lane], lambda cohort: cohort), ("table", [], summarized)):
+        result = nirs4all.run([GroupKFold(3), *steps, {"model": model}], form(ragged(_cohort(), 2)), workspace_path=tmp_path / name, **QUIET)
+        file = result.export(tmp_path / f"{name}.n4a")
+        answers.append((result.cv_best_score, np.ravel(nirs4all.predict(file, form(ragged(_cohort(new=True), 9))).y_pred)))
+    assert answers[0][0] == pytest.approx(answers[1][0], rel=1e-9)
+    np.testing.assert_allclose(answers[0][1], answers[1][1], rtol=1e-9)
+    assert len(answers[0][1]) == 5

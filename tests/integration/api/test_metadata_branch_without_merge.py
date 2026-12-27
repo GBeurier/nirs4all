@@ -125,8 +125,8 @@ def test_a_group_that_no_fold_can_score_keeps_its_final_model(tmp_path: Path) ->
 
 @pytest.mark.parametrize("branch_first", [False, True])
 @pytest.mark.filterwarnings("ignore:16 training rows cannot be predicted", "ignore:The workspace keeps the scores")
-def test_a_recipe_scored_on_fewer_rows_does_not_win(tmp_path: Path, branch_first: bool) -> None:
-    """The rows of "west" are hard, and only the plain model predicts them in cross-validation."""
+def test_recipes_are_ranked_on_the_rows_that_both_predict(tmp_path: Path, branch_first: bool) -> None:
+    """The rows of "west" are hard, and only the plain model predicts them in cross-validation. Each score counts the rows of its recipe."""
     rng = np.random.default_rng(5)
     x = rng.normal(size=(60, 5))
     site = np.array(["west"] * 16 + ["north", "south"] * 22)
@@ -141,18 +141,22 @@ def test_a_recipe_scored_on_fewer_rows_does_not_win(tmp_path: Path, branch_first
     plain = [KFold(3), {"model": Ridge()}]
     branch = [KFold(3), {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}]
     recipes = [branch, plain] if branch_first else [plain, branch]
-    with pytest.warns(UserWarning, match="Not ranked.*no prediction for 16 training rows"):
-        result = nirs4all.run(recipes, data, workspace_path=tmp_path, save_charts=False, verbose=0)
+    result = nirs4all.run(recipes, data, workspace_path=tmp_path, save_charts=False, verbose=0)
 
-    predicted = np.empty(48)
+    whole = np.empty(48)
     for fit, validation in KFold(3).split(x[:48]):
-        predicted[validation] = Ridge().fit(x[fit], y[fit]).predict(x[validation])
-    expected = Ridge().fit(x[:48], y[:48]).predict(x[48:])
-    assert len(result.cv_best["sample_indices"]) == 48
-    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((predicted - y[:48]) ** 2)), abs=2e-5)
-    np.testing.assert_allclose(np.ravel(result.best["y_pred"]), expected, rtol=0, atol=2e-5)
-    archive = result.export(tmp_path / "best.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[48:]).y_pred), expected, rtol=0, atol=2e-5)
+        whole[validation] = Ridge().fit(x[fit], y[fit]).predict(x[validation])
+    parts = np.concatenate([_by_group(Ridge(), x, y, site, fit, validation) for fit, validation in KFold(3).split(x[:48])])
+    common = np.arange(16, 48)
+    np.testing.assert_array_equal(np.flatnonzero(np.isfinite(parts)), common)
+    assert _rmse(parts[common], y[common]) < _rmse(whole[common], y[common]) < _rmse(whole, y[:48])
+    first, second = result.top(2)
+    assert first["val_score"] == pytest.approx(_rmse(parts[common], y[common]), abs=2e-5)
+    assert second["val_score"] == pytest.approx(_rmse(whole, y[:48]), abs=2e-5)
+    assert result.cv_best_score == first["val_score"]
+    assert any("their order comes from the 32 rows that all of them predict" in notice for notice in result.notices)
+    expected = _by_group(Ridge(), x, y, site, np.arange(48), np.arange(48, 60))
+    assert result.best_score == pytest.approx(_rmse(expected, y[48:]), abs=2e-5)
 
 
 @pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])

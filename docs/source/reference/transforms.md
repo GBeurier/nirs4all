@@ -347,6 +347,21 @@ Educational one-channel example. Sequences of length 2, 3 and 4 keep their sampl
 The summary uses equally weighted observations. It ignores time-coordinate spacing and loses the ordering of measurements. With several channels, summaries are constructed per channel and channel identity must remain fixed. The observation-count feature is optional; it is not elapsed time.
 
 
+In a recipe, it is the first step that reads a source of series: the first step of the recipe when the dataset has this source
+alone, else the first step of the source in a `by_source` branch. New rows and the exported model go through it too.
+
+```python
+steps = [
+    KFold(3),
+    {"branch": {"by_source": True, "steps": {
+        "growth": [RaggedSeriesEncoder(roles.RaggedSummary()), StandardScaler()],
+        "spectra": [roles.SNV()],
+    }}},
+    {"merge": {"sources": "concat"}},
+    Ridge(),
+]
+```
+
 `RaggedSeriesEncoder` with `roles.RaggedSummary(include_duration=False, include_presence=False)` accepts an IO `RaggedSeriesBatch`: one variable-length
 multichannel series per sample. It computes an ordered subset of `mean`,
 `std`, `min` and `max` for each channel, optionally appending observation count.

@@ -23,11 +23,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a sample stay in one fold and count as one. 1.10 described this in its files, and refused to run them.
 ### Functions of 1.10 that come back
 
+- A `RaggedSeriesSource` trains a recipe again: `RaggedSeriesEncoder(roles.RaggedSummary(...))` is the first step
+  that reads it, alone or in the steps of this source beside other ones. New rows and `.n4a` files work.
+- `result.export(path, source=row)` and `nirs4all.predict(row, X)` accept a base model of a stack.
+- Pipelines that do not predict the same training rows are ranked on the rows that all of them predict.
+  `result.notices` gives their number. Before, the pipeline with fewer rows was not ranked.
 - `NIRSPipeline.transform(X)` gives the rows that the model reads. The new `nirs4all.transform(model, data, "snv")`
   gives them after one step too, with the names and the wavelengths of the columns, for each branch and
   source. `get_transformers()` describes the steps.
 - `tuning` chooses the parameters by the width or the coverage of the intervals: a `metric` such as
-  `conformal_mean_width`, `coverage`, and the rows of `calibration_data` and `score_data`.
+  `conformal_mean_width`, `coverage`, and the rows of `calibration_data`. The interval score and the measures
+  of the coverage also need `score_data`. A measure of the coverage gives a warning: it cannot rank models.
+- The metadata column `sample_id` names the rows of `tuning` and of `calibrate` too, as in a run. A search lost these
+  names: `calibrate` then found no overlap on the rows that chose the parameters. When some rows of the search have
+  no name, it says `not checked`, unless a name is in both.
 - `result.score_summary()` gives the count, mean and spread of the scores of each branch, and
   `result.compare({"branch_name": "a"}, {"branch_name": "b"})` the difference of two rows on the samples that both
   predict.

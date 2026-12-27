@@ -273,8 +273,37 @@ def test_a_search_on_the_width_of_the_intervals():
     best = int(np.argmin(widths))
     assert result.tuning_best_params == {"model.alpha": alphas[best]}
     np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[28:]).y_pred), models[best].predict(X[28:]), rtol=1e-9)
+    assert any("the 8 score rows do not take part in the choice" in text for text in result.warnings)
+    data = {"X": X[:14], "y": Y[:14], "metadata": {"sample_id": [f"leaf {row}" for row in range(14)]}}
+    named = {"X": X[held], "y": Y[held], "metadata": {"sample_id": [f"leaf {row}" for row in range(14, 20)]}}
+    alone = nirs4all.run([Ridge()], data, tuning={**tuning, "calibration_data": named, "score_data": None}, save_artifacts=False)
+    assert alone.tuning_best_value == pytest.approx(min(widths), rel=1e-10)
+    assert any("6 rows calibrated the intervals of each trial and chose the parameters" in text for text in alone.notices)
+    with pytest.warns(UserWarning, match="6 of 6 calibration samples were used to train or select this model"):
+        same = nirs4all.calibrate(alone, named, coverages=[0.8])
+    assert same["guarantee"] == "invalidated"
+    new = {"X": X[28:], "y": Y[28:], "metadata": {"sample_id": [f"leaf {row}" for row in range(28, len(X))]}}
+    assert nirs4all.calibrate(alone, new, coverages=[0.5])["training_overlap"] == "none"
+    with pytest.warns(UserWarning, match="ranks the draw of the score rows"):
+        nirs4all.run([Ridge()], (X[:14], Y[:14]), tuning={**tuning, "metric": "conformal_missed_rate"}, save_artifacts=False)
     with pytest.raises(Exception, match="calibration_sample_ids"):
         nirs4all.run([Ridge()], (X[:14], Y[:14]), tuning={**tuning, "calibration_data": None}, save_artifacts=False)
+
+
+@pytest.mark.parametrize("part", ["training", "calibration_data", "both"])
+def test_a_calibration_does_not_promise_what_a_search_without_names_cannot_say(part):
+    def rows(start, stop, named=True):
+        return {"X": X[start:stop], "y": Y[start:stop]} | ({"metadata": {"sample_id": [f"leaf {row}" for row in range(start, stop)]}} if named else {})
+
+    tuning = {"space": {"model.alpha": [0.1, 5.0]}, "sampler": "grid", "metric": "conformal_mean_width", "coverage": 0.8,
+              "calibration_data": rows(14, 20, part == "training")}
+    result = nirs4all.run([Ridge()], rows(0, 14, part == "calibration_data"), tuning=tuning, save_artifacts=False)
+    with pytest.warns(UserWarning, match="nobody could check"):
+        assert nirs4all.calibrate(result, rows(20, 28), coverages=[0.5])["training_overlap"] == "not checked"
+    found = {"training": rows(14, 20), "calibration_data": rows(0, 14)}.get(part)
+    if found is not None:
+        with pytest.warns(UserWarning, match="were used to train or select this model"):
+            assert nirs4all.calibrate(result, found, coverages=[0.5])["guarantee"] == "invalidated"
 
 
 def test_the_progress_callback_follows_a_search_and_can_stop_it(tmp_path):

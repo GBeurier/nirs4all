@@ -15,8 +15,9 @@ import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.feature_selection import SelectKBest, f_regression
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline, make_pipeline, make_union
 from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
@@ -232,7 +233,7 @@ def test_generated_branch_count_keeps_that_many_distinct_alternatives(cohort, tm
 def test_a_named_stack_replays_from_its_archive(cohort: Any, tmp_path: Path, monkeypatch: Any) -> None:
     """The last model reads named bases and their meta models, and predicts the same values cold, whatever the batch size.
 
-    Each of them has a row for the test samples. The file of the run holds them all, and only the last one answers."""
+    Each of them has a row for the test samples. The file of the run holds them all, and the row names the one that answers."""
     x, y, _ = cohort
     selection = [{"branch": index, "select": "best", "metric": "rmse"} for index in range(2)]
     meta = {"name": "Meta", "model": MetaModel(Ridge(alpha=1.0))}
@@ -246,18 +247,33 @@ def test_a_named_stack_replays_from_its_archive(cohort: Any, tmp_path: Path, mon
     with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(partition="test", fold_id="final")
         last = next(row for row in rows if row["model_name"] == "Last")
-        archive = result.export(tmp_path / "last.n4a", source=last)
-        for row in rows:
-            if row is not last:
-                with pytest.raises(ValueError, match="is a part of the model that reads its predictions"):
-                    result.export(tmp_path / "base.n4a", source=row)
+        files = [(row, result.export(tmp_path / f"{index}.n4a", source=row)) for index, row in enumerate(rows)]
     assert {(row["branch_name"], row["model_name"]) for row in rows} == {
         ("latent", "PLS"), ("latent", "Meta"), ("ridge", "Base"), ("ridge", "Meta"), (None, "Last")}
     for model in (PLSRegression, PCA, SelectKBest, Ridge, StandardScaler, MinMaxScaler):
         monkeypatch.setattr(model, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
-    spectra, expected = x[last["sample_indices"]], np.ravel(last["y_pred"])
-    for batch in (slice(None), slice(0, 1), slice(1, None), slice(None, None, -1)):
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, spectra[batch]).y_pred), expected[batch], rtol=1e-6)
+    for row, archive in files:
+        spectra, expected = x[row["sample_indices"]], np.ravel(row["y_pred"])
+        for batch in (slice(None), slice(0, 1), slice(1, None), slice(None, None, -1)) if row is last else (slice(None),):
+            np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, spectra[batch]).y_pred), expected[batch], rtol=1e-6)
+
+
+def test_a_base_model_answers_alone_and_after_a_training_on_other_rows(cohort: Any, tmp_path: Path) -> None:
+    x, y, _ = cohort
+    labels = np.where(y > np.median(y), "high", "low")
+    models = {"A": (StandardScaler(), LogisticRegression()), "B": (MinMaxScaler(), KNeighborsClassifier(5))}
+    branches = {name: [scaler, {"name": name, "model": model}] for name, (scaler, model) in models.items()}
+    steps = [KFold(3), {"branch": branches}, {"merge": "predictions"}, {"model": LogisticRegression(), "name": "Last"}]
+    with nirs4all.run(steps, (x[:TRAIN], labels[:TRAIN]), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions(fold_id="final")
+        files = {row["model_name"]: result.export(tmp_path / f"{row['model_name']}.n4a", source=row) for row in rows}
+    assert files.keys() == {"A", "B", "Last"}
+    for name, chain in models.items():
+        for file, first in ((files[name], 0), (nirs4all.retrain(files[name], (x[10:], labels[10:])), 10)):
+            alone = make_pipeline(*chain).fit(x[first:TRAIN if first == 0 else None], labels[first:TRAIN if first == 0 else None])
+            answer = nirs4all.predict(file, x)
+            np.testing.assert_array_equal(np.ravel(answer.y_pred), alone.predict(x))
+            assert answer.model_name == name
 
 
 # id: (steps, base models, whether the last model also reads the scaled spectra). Two models of "homonyms" share a name.
