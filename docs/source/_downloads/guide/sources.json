@@ -1,0 +1,10 @@
+{
+  "sources": [
+    {"id": "spectra", "role": "mixed", "input": "spectra.csv", "params": {"delimiter": ","},
+     "columns": {"metadata": ["sample_id", "specimen"], "targets": ["protein"], "features": "rest"}},
+    {"id": "markers", "role": "mixed", "input": "markers.csv", "params": {"delimiter": ","},
+     "columns": {"metadata": ["sample_id"], "features": "rest"},
+     "join": {"to": "spectra", "on": "sample_id", "how": "1:1"}}
+  ],
+  "repetition": "specimen"
+}

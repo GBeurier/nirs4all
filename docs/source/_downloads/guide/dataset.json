@@ -1,0 +1,7 @@
+{
+  "sources": [{
+    "id": "spectra", "role": "mixed", "input": "spectra.csv", "params": {"delimiter": ","},
+    "columns": {"metadata": ["sample_id", "specimen"], "targets": ["protein"], "features": "rest"}
+  }],
+  "repetition": "specimen"
+}

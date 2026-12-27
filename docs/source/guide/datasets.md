@@ -1,222 +1,51 @@
 # 4. Describe your measurements and align your sources
 
-**Your goal:** know what one row represents, separate features from targets, and join multiple measurements of the same sample correctly.
+**Your goal:** know what one row is, tell the features from the target, and join several measurements of the same sample.
 
-A **source** is one kind of measurement: a spectrum, an image, a time series or a metadata table. A **sample ID** names the observation consistently across files. A **group** names related observations that must stay together during validation, such as scans of the same specimen.
+A **source** is one kind of measurement: a spectrum, an image, a series or a table. A **sample ID** names a row in all the files. A **repetition** names the sample of several scans, and a **group** the samples that must stay together in the folds, such as those of one field.
 
-Start with a simple table: rows are observations, columns are features, and a separate target column contains the concentration or class to predict. Describe those meanings before choosing CSV, NumPy, MATLAB or another file format.
+## Read a table
 
-A **representation** describes what the numbers mean: an ordered spectrum is different from pixels or a time series. A **schema** records their feature names, axes, units and expected shape so a saved predictor can check new measurements. A **cohort** is simply the set of observations used at a particular stage, such as training or calibration.
+A dataset file says what each column is. This is the one of {doc}`start`:
 
-## Separate inputs from representations
+```{literalinclude} ../_downloads/guide/dataset.json
+:language: json
+:caption: dataset.json
+```
 
-| Input | Reader/assembly route | Required decisions |
-|---|---|---|
-| Matrix or array | In-memory input to `nirs4all` or `nirs4all-io` in Python | Rows, feature axes, source IDs and dtype |
-| CSV/Parquet/Excel | IO loaders and table assembly | ID columns, targets, metadata and join rules |
-| Vendor instrument payload | Formats reader then IO | Representation, physical coordinates and units |
-| Catalog dataset | DOI-pinned catalog then IO | Dataset/version and the intended evaluation cohort |
-| Image or tensor | Typed IO tensor source | Non-sample dimensions, axis names and encoder recipe |
-| Variable-length series | Ragged source contract | Offsets, time coordinates, presence and the chosen processing policy |
-| JSON/YAML definition | Configuration/parser route | Schema/version and resolved source references |
+`features: "rest"` takes all the other columns. Their names are the wavelengths. `repetition` keeps the two scans of a seed together in the folds. In Python, `print` shows what is read:
 
-An array shape does not establish feature equivalence. Two equally shaped spectra with reordered wavelength columns or changed units are different inputs. Reload verifies source identity, feature order and coordinate schema independently of prediction values.
+```python
+from nirs4all.data import DatasetConfigs
 
-## Define identity and masks
+print(DatasetConfigs("dataset.json").get_dataset_at(0))
+```
 
-Use unique sample IDs and declare the alignment of every source. Groups define the validation unit when related observations must stay together. Repetition and origin IDs express repeated or derived observations. A partition declares intended use: training, held-out test, prediction or calibration according to the profile.
+**Expected result:** 60 samples, one source of 31 columns, one target, and the metadata `sample_id` and `specimen`. For every language, the command `dataset-check --input dataset.json` lists the missing files and the words that nothing reads: {doc}`/reference/cli`.
 
-Missing modalities, invalid feature values and unobserved targets are different cases. Keep their masks separate. A target-free prediction cohort is not a training cohort with invented zeros. Ragged offsets must describe real row boundaries and time coordinates; padding or aggregation requires an explicit supported recipe, not an implicit loader decision.
+Other forms are a folder, one table with its target, separate files for X and y, a file of an instrument, and the arrays of your language: {doc}`languages` shows arrays, {doc}`/user_guide/data/loading_data` the files, and {doc}`/reference/configuration` each field.
 
-## Several sources
+## Keep test rows
 
-{doc}`/user_guide/pipelines/multi_source` shows how to load several sources, how to align them by sample, and how to give a transform to each one. Every transform learns from the training rows of its fold.
-
-## Build a declaration step by step
-
-1. Choose stable observation/sample IDs and the experimental validation unit.
-2. Declare each source's role, representation, axes, dtype, units and coordinates.
-3. Align by IDs and record missing-source masks; never rely on file ordering alone.
-4. Attach targets and their masks, metadata and groups.
-5. Assign train/test/calibration/predict partitions without leaking labels into fitting.
-6. Validate the declaration and select a workflow profile that accepts it.
-
-The {doc}`configuration reference </reference/configuration>` lists the fields, defaults and file formats the Python library accepts. {doc}`/user_guide/data/loading_data` covers practical assembly; {doc}`/user_guide/data/aggregation` covers repeated observations; {doc}`/user_guide/data/signal_types` describes signal semantics. The [IO reference](https://github.com/GBeurier/nirs4all-io) owns native source and public-dataset contracts; the [Formats reference](https://github.com/GBeurier/nirs4all-formats) owns reader parameters.
-
-
-## Start with a matrix and an explicit external test cohort
-
-A numeric matrix has one observation per row and one feature per column. The
-following declaration shows how to pass flexible inputs to the nirs4all Python library.
+Test rows take no part in the folds, the choice and the final fit. Give them beside the training rows:
 
 ::::{tab-set}
 :sync-group: language
 
-:::{tab-item} JSON
-:sync: json
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
 :::{tab-item} Python
 :sync: python
 
-
-
 ```python
+import nirs4all
 import numpy as np
 
 rng = np.random.default_rng(17)
 X = rng.normal(size=(80, 16))
 y = 1.5 * X[:, 0] - 0.5 * X[:, 3] + rng.normal(scale=0.2, size=80)
-dataset = {
-    "name": "declared-holdout",
-    "train_x": X[:60],
-    "train_y": y[:60],
-    "test_x": X[60:],
-    "test_y": y[60:],
-}
-# Pass the dataset to nirs4all.run(pipeline, dataset, ...).
-```
+data = {"train_x": X[:60], "train_y": y[:60], "test_x": X[60:], "test_y": y[60:]}
 
-:::
-
-:::{tab-item} R
-:sync: r
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} Octave / MATLAB
-:sync: matlab
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} WASM / JavaScript
-:sync: javascript
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-::::
-
-The first 60 rows form the training cohort; CV subdivides only that cohort.
-The last 20 rows are an external test cohort. Choosing candidate parameters
-from the last 20 labels would defeat this separation. For real experiments,
-replace this illustrative row slicing with a split justified by the acquisition
-protocol, groups, chronology or independent acquisition campaign.
-
-A tuple `(X, y)` is convenient for a first experiment. A declaration becomes
-more valuable when it must preserve source identity, multiple targets,
-partitions, metadata or repetitions. See
-[U01_flexible_inputs.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U01_flexible_inputs.py)
-for the complete array/dictionary/SpectroDataset alternatives.
-
-## Align modalities by meaning
-
-```{figure} /assets/guide/datasets.svg
-:alt: Source tables ordered differently are joined by sample IDs before their features are passed to encoders.
-
-**Align by ID, not row number.** NIR, image and metadata rows can occur in different orders. The join restores the same A/B/C order, so each model input describes one specimen.
-```
-
-Explanation: The four files can contain the same
-observations in different orders. Joining by stable IDs restores the same
-observation order before encoding. Joining row 1 to row 1 would combine
-measurements from different samples.
-
-Consider a record with `sample_id="A"`, a NIR spectrum with 400 wavelengths,
-an image with shape `(32, 32, 3)`, a series with shape `(50, 2)`, and metadata
-`[temperature, instrument]`. These widths and shapes describe distinct
-representations; flattening and concatenating everything without a declared
-encoder would erase their semantics and may give a large source unintended
-weight.
-
-| Source | Preserve in the raw schema | Typical encoder question |
-|---|---|---|
-| NIR | Ordered wavelength coordinates, units and signal type | Scale, correct scatter or derive the signal? |
-| Image | Height/width/channel axes, dtype and coordinates where applicable | Learn a compact tensor representation? |
-| Series | Time axis, channels, length/offsets and time units | Fixed-shape tensor PCA or an explicit ragged policy? |
-| Metadata | Numeric/categorical column identity and string values | Learn scaling and a category vocabulary? |
-| Target | Name, unit, task and validity mask | Which observations can fit and score this target? |
-
-A feature axis changing from nanometres to wavenumbers is a schema change,
-even if its length stays the same. A change in categorical spelling can create
-an unseen category. Keep these decisions in the declaration and inspect the
-saved predictor's accepted schema before serving predictions.
-
-### Try the alignment yourself
-
-These marker measurements are deliberately out of order. The JSON/YAML tabs show inputs and expected output; the language tabs perform the same join. This is host array code, which you can run before loading data into nirs4all.
-
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-```json
-{
-  "spectrum_ids": [
-    "A",
-    "B",
-    "C"
-  ],
-  "marker_ids": [
-    "C",
-    "A",
-    "B"
-  ],
-  "marker_values": [
-    30,
-    10,
-    20
-  ],
-  "aligned_marker_values": [
-    10,
-    20,
-    30
-  ]
-}
-```
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-```yaml
-spectrum_ids: [A, B, C]
-marker_ids: [C, A, B]
-marker_values: [30, 10, 20]
-aligned_marker_values: [10, 20, 30]
-```
-
-:::
-
-:::{tab-item} Python
-:sync: python
-
-```python
-spectrum_ids = ["A", "B", "C"]
-marker_ids = ["C", "A", "B"]
-marker_values = [30, 10, 20]
-lookup = dict(zip(marker_ids, marker_values))
-aligned = [lookup[sample] for sample in spectrum_ids]
-assert aligned == [10, 20, 30]
-print(aligned)
+result = nirs4all.run([{"split": "kfold"}, {"model": {"class": "n4m:models.regularized.ridge"}}], data)
+print(result.cv_best_score, result.final_score)
 ```
 
 :::
@@ -225,13 +54,16 @@ print(aligned)
 :sync: r
 
 ```r
-spectrum_ids <- c("A", "B", "C")
-marker_ids <- c("C", "A", "B")
-marker_values <- c(30, 10, 20)
-positions <- match(spectrum_ids, marker_ids)
-stopifnot(!anyNA(positions))
-aligned <- marker_values[positions]
-print(aligned) # 10 20 30
+library(nirs4all)
+
+set.seed(17)
+X <- matrix(rnorm(80 * 16), 80)
+y <- 1.5 * X[, 1] - 0.5 * X[, 4] + rnorm(80, sd = 0.2)
+data <- list(X = X, y = y, partition = rep(c("train", "test"), c(60, 20)))
+
+result <- nirs4all_run(list(list(split = "kfold"), list(model = "n4m:models.regularized.ridge")), data)
+best <- nirs4all_results(result, "best")
+print(c(best$cv$val_score, best$final$test_score))
 ```
 
 :::
@@ -240,77 +72,66 @@ print(aligned) # 10 20 30
 :sync: matlab
 
 ```matlab
-spectrum_ids = {'A', 'B', 'C'};
-marker_ids = {'C', 'A', 'B'};
-marker_values = [30, 10, 20];
-[found, positions] = ismember(spectrum_ids, marker_ids);
-assert(all(found));
-aligned = marker_values(positions);
-disp(aligned); % 10 20 30
+randn('state', 17); X = randn(80, 16);
+y = 1.5 * X(:, 1) - 0.5 * X(:, 4) + 0.2 * randn(80, 1);
+partition = [repmat({'train'}, 1, 60), repmat({'test'}, 1, 20)];
+data = struct('X', X, 'y', y, 'partition', {partition});
+
+result = nirs4all.run('[{"split": "kfold"}, {"model": "n4m:models.regularized.ridge"}]', data);
+best = nirs4all.results(result, 'best'); disp([best.cv.val_score, best.final.test_score])
 ```
 
 :::
 
-:::{tab-item} WASM / JavaScript
+:::{tab-item} JavaScript
 :sync: javascript
 
 ```javascript
-const spectrumIds = ['A', 'B', 'C'];
-const markerIds = ['C', 'A', 'B'];
-const markerValues = [30, 10, 20];
-const lookup = new Map(markerIds.map((id, i) => [id, markerValues[i]]));
-if (spectrumIds.some(id => !lookup.has(id))) throw Error('Missing marker ID');
-const aligned = spectrumIds.map(id => lookup.get(id));
-console.log(aligned); // [10, 20, 30]
+import { run, results } from 'nirs4all';
+
+const X = Array.from({ length: 80 }, (_, i) => Array.from({ length: 16 }, (_, j) => Math.sin(i * (j + 1) * 0.7)));
+const y = X.map((row, i) => 1.5 * row[0] - 0.5 * row[3] + 0.2 * Math.sin(i * 9));
+const partition = X.map((_, i) => (i < 60 ? 'train' : 'test'));
+
+const result = await run([{ split: 'kfold' }, { model: 'n4m:models.regularized.ridge' }], { X, y, partition });
+const best = await results(result, 'best');
+console.log(best.cv.val_score, best.final.test_score);
 ```
 
 :::
 
 ::::
 
-**Expected result:** marker values become `[10, 20, 30]` beside spectra A, B and C. Without the join, A would be assigned C's value 30. Before a real join, also reject duplicate IDs and choose an explicit policy for missing IDs; the tiny exercise assumes unique complete IDs.
+**Expected result:** two scores, the one that chose the model and the one on the 20 test rows. In a real study, the test rows are another campaign, another field or another instrument, and not the last rows of a file.
 
-## Missingness is part of the modeling problem
+## Join sources by name, not by position
 
-| Situation | Example | Decision required |
-|---|---|---|
-| Missing source | Sample A has no image | Choose a profile supporting missing modalities and its fusion policy |
-| Missing feature | One wavelength value is invalid | Choose an explicit imputation/validity policy accepted by the operator |
-| Missing target | A reference assay was not performed | Keep the sample: training excludes it from fitting and scoring and predicts it |
-| Ragged source | Series A has 45 points and B has 61 | Preserve offsets/time, then choose an explicit encoder/aggregation policy |
-| Repetition | Three spectra of the same specimen | Preserve origin/group IDs and keep the specimen within one CV side |
-| Derived sample | A noise-augmented version of A | Preserve origin identity and restrict fitting/evaluation accordingly |
+```{figure} /assets/guide/datasets.svg
+:alt: Source tables ordered differently are joined by sample IDs before their features are passed to encoders.
 
-Zero-filling a missing modality turns absence into a measurement. Zero-filling
-an unobserved target changes the scientific outcome. Even if a loader can
-assemble the data, the chosen training profile must accept the masks and
-representations.
+**Join by the sample ID.** The rows of the files can have different orders. The join gives them one order, so each row describes one sample.
+```
 
-## Read the portable JSON document
+The laboratory table `markers.csv` has the 60 scans of `spectra.csv` in another order. `sources.json` joins them: `"join": {"to": "spectra", "on": "sample_id", "how": "1:1"}`. A name that appears twice is refused. Section 4 of {doc}`pipelines` trains on these two sources.
 
-The common download in {doc}`start` is a complete runnable example of two
-nested declarations: the outer `nirs4all.dataset.v1` wrapper carries origin and
-fold identities; its `dataset` member is a `nirs4all.multimodal-dataset` value.
-The source contains a typed array with `dtype`, `shape` and `values`, ordered
-`sample_ids`, `representation_id`, `axes`, and coordinate metadata. `y` and
-`partitions` are also typed arrays.
+Photos, series and tables with words are also sources: {doc}`/user_guide/data/multimodal`.
 
+## Missing is not zero
 
-Explanation: The wrapper keeps execution
-identities, while the dataset describes the aligned observations, source
-schemas, targets and partitions. A pipeline recipe remains a separate object.
+| What is missing | What to do |
+|---|---|
+| The target of a sample | Keep the row, without a value. It is predicted, and no fit and no score uses it |
+| Some wavelengths of a row | Choose an `na_policy`: {doc}`/reference/configuration` |
+| A whole source of a sample | Choose a model that accepts it: {doc}`/user_guide/data/multimodal` |
 
-The Python Core, R, WASM and Octave tabs in {doc}`start` consume this document
-through their dataset APIs. Keep the complete downloaded JSON when running
-that tutorial; this diagram is a schema-reading aid, not a replacement file.
+A zero in place of a missing value is a measurement that nobody made.
 
-## Dataset checklist before training
+## Check before you train
 
-1. State what one row represents and the independent validation unit.
-2. Count rows and features; keep target values outside the feature table.
-3. Join sources by unique sample IDs; compare IDs after the join.
-4. Preserve wavelength/time coordinates, feature names and units.
-5. Keep missing sources, missing feature values and missing labels distinct.
-6. Declare train/test partitions before comparing recipes.
+1. Say what one row is, and what the independent unit is.
+2. Count the rows and the features, and see that the target is not a feature.
+3. Compare the names after a join.
+4. Keep the wavelengths and their unit.
+5. Name the repetitions, the groups and the test rows.
 
-**Checkpoint:** explain why image row 1 might not belong beside spectrum row 1. Continue to {doc}`pipelines`.
+**Checkpoint:** explain why row 1 of a photo table may not belong beside row 1 of the spectra. Continue to {doc}`pipelines`.
