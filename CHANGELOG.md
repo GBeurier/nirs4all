@@ -41,6 +41,8 @@
 | `upstreams`, `requireUpstream`, `upstream`, `importUpstream`, `loadPortableStack`, `formats`, `io`, `datasets`, `methods`, `dagMl`, `dagMlData` and their `load` functions | `upstreams` and `loadDagMlWasm`, `loadDagMlDataWasm`, `loadDataIoWasm`, `loadDatasetsWasm`, `loadMethodsWasm` in JavaScript, or an `import` of the package. Octave has none: `+dagml` and `+n4m` are packages of their own |
 | the other functions of `+nirs4all`, as `nativeCli`, `workflowCli`, `matrixJSON` | none: they were parts of the functions above |
 
+- Charts of a run whose recipe has `steps`, or of `run_multimodal`, work when some targets are missing. They show the
+  measured values only. They were refused: "dense result projection cannot represent masked targets".
 - `merge: all` after branches that hold only a model gives the next step the columns of each branch, then the
   predictions, as nirs4all 1.10.0 does. The columns came once, or three times with a step between the
   merge and the model. These recipes give other numbers.
