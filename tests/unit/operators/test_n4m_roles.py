@@ -293,5 +293,5 @@ def test_a_recipe_reads_the_short_names_of_methods(tmp_path):
     assert not np.allclose(expected(groups), expected(np.sort(groups)), atol=1e-3)
     for trained in (result, result.export(tmp_path / "model.n4a")):
         np.testing.assert_allclose(nirs4all.predict(trained, x).y_pred, expected(groups), rtol=1e-10)
-    with pytest.raises(ValueError, match="`n4m.PLS`, which n4m does not have"):
-        run([{"model": {"class": "n4m.PLS"}}], (x, y))
+    with pytest.raises(ValueError, match="`n4m.PLSX` is no name of an operator of Methods"):
+        run([{"model": {"class": "n4m.PLSX"}}], (x, y))

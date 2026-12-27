@@ -12,6 +12,7 @@ import json
 import platform
 import zlib
 from collections.abc import Mapping
+from functools import cached_property
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -55,26 +56,26 @@ class Archive:
             y_proba=None if probabilities is None else probabilities[0], class_names=None if probabilities is None else probabilities[1],
         )
 
+    @cached_property
+    def _native(self) -> core.FittedModel:
+        from nirs4all.api.core_run import methods_library
+
+        return core.FittedModel(self._content, methods_library())
+
     def _predict_native(self, data: Any) -> PredictResult:
         """Predict rows, or the partition of a record: ``{"record": record, "partition": name}``."""
-        from nirs4all.api.core_run import methods_library
         from nirs4all.api.results import PredictResult
 
-        model = core.FittedModel(self._content, methods_library())
         if isinstance(data, Mapping) and "record" in data:
-            record, name = data["record"], data["partition"]
+            record = data["record"]
             if isinstance(record, (str, Path, bytes)):
                 record = json.loads(record if isinstance(record, bytes) else Path(record).read_bytes())
-            record = core.dataset(record).to_dict()
-            kept = np.asarray(record["dataset"]["partitions"]["values"]) == name
-            if not kept.any():
-                raise ValueError(f"the record has no row in the partition {name!r}")
-            (block,) = model.predict(dataset=record)["outputs"][0]["predictions"]
-            values, given = np.asarray(block["values"])[kept], np.asarray(block["sample_ids"])[kept].tolist()
+            (block,) = self._native.predict(dataset=record, partition=data["partition"])["outputs"][0]["predictions"]
+            given = block["sample_ids"]
         else:
             rows, given = _rows(data)
-            (block,) = model.predict(rows.x, sample_ids=given)["outputs"][0]["predictions"]
-            values = np.asarray(block["values"])
+            (block,) = self._native.predict(rows.x, sample_ids=given)["outputs"][0]["predictions"]
+        values = np.asarray(block["values"])
         return PredictResult(y_pred=values[:, 0] if values.shape[1] == 1 else values, sample_ids=given, metadata={"target_names": block["target_names"]})
 
     def export(self, path: str | Path) -> Path:
