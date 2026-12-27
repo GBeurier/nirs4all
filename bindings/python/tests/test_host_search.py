@@ -213,6 +213,30 @@ def test_an_optuna_study_has_phases_a_first_trial_and_a_pruner():
         assert found["status"] == ("pruned" if stopped else "scored")
 
 
+class Ends(Ridge):
+    """A model that ends its trial, as with the pruning callbacks of XGBoost or Keras."""
+
+    def fit(self, X, y):
+        if self.alpha == 0.9:
+            import optuna
+
+            raise optuna.TrialPruned("no use")
+        if self.alpha == 0.5:
+            raise ValueError("no fit")
+        return super().fit(X, y)
+
+
+@pytest.mark.parametrize("engine", ["n4m", "optuna"])
+def test_a_trial_that_its_model_ends_is_pruned_and_not_failed(engine):
+    pytest.importorskip("optuna")
+    options = {"engine": engine, "sampler": "grid", "model_params": {"alpha": [0.9, 0.2, 0.5]}}
+    _, searches = searched(Ends(), options)
+    for search in searches:
+        found = {trial["params"]["alpha"]: (trial["status"], trial.get("score") is None) for trial in search["trials"]}
+        assert found == {0.9: ("pruned", True), 0.2: ("scored", False), 0.5: ("failed", True)}
+        assert search["params"] == {"alpha": 0.2}
+
+
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])
 def test_a_search_chooses_a_step_and_its_parameters(engine):
     if engine == "optuna":

@@ -64,7 +64,7 @@ struct Input {
     folds: Option<Value>,
     /// `holdout_train`: the final model does not learn from the validation rows of the only fold.
     refit_scope: Option<RefitScope>,
-    /// The file of the finished trials of `tuning`. See `dsl_search::trials_file`.
+    /// The file of the finished trials of `tuning` or `finetune_params`. See `dsl_search::trials_file`.
     search_checkpoint: Option<Value>,
     /// Scores by sample beside the scores by row.
     aggregate: Option<Aggregate>,
@@ -990,13 +990,15 @@ fn fit_dsl_fields(
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     if cfg!(target_arch = "wasm32") && input.search_checkpoint.is_some() {
         return Err(RunError::unsupported(
-            "a page has no file for the trials of `tuning`: leave out `storage`, or use \
+            "a page has no file for the trials of a search: leave out `storage`, or use \
              Node.js",
         ));
     }
-    if input.search_checkpoint.is_some() && input.pipeline.tuning.is_none() {
+    let finetuned = input.pipeline.tuning.is_none()
+        && crate::written_recipe::has_finetune_params(&recipe["pipeline"]["dsl"]);
+    if input.search_checkpoint.is_some() && input.pipeline.tuning.is_none() && !finetuned {
         return Err(
-            "`search_checkpoint` keeps the trials of `tuning`, and this recipe has none".into(),
+            "`search_checkpoint` keeps the trials of `tuning` or `finetune_params`, and this recipe has none".into(),
         );
     }
     if input.pipeline.tuning.is_some()
@@ -1505,13 +1507,17 @@ fn fit_dsl_fields(
     }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
+    let study = input.search_checkpoint.as_ref();
+    let study = study.map(dsl_search::KeptStudy::open).transpose()?;
+    let (study, told) = study.unzip();
+    notices.extend(told.flatten());
     let search = input
         .pipeline
         .tuning
         .as_ref()
         .map(|_| {
-            let file = input.search_checkpoint.as_ref();
-            let file = file.map(dsl_search::trials_file).transpose()?;
+            let file = study.as_ref().map(dsl_search::KeptStudy::trials_file);
+            let file = file.transpose()?;
             let (recipe, manifest) = (&input.pipeline, &catalog.manifest);
             dsl_search::search(
                 &request,
@@ -1532,8 +1538,10 @@ fn fit_dsl_fields(
     let unmatched = unmatched.into_iter().flatten();
     warnings.extend(unmatched.filter_map(Value::as_str).map(String::from));
     let top_k = input.pipeline.refit.top_k();
-    let (mut training, others) =
-        execute_ranked_training(&provider, library, run_id, &request, top_k)?;
+    let study = study.filter(|_| finetuned);
+    let (mut training, others) = crate::run_options::with_study(study, || {
+        execute_ranked_training(&provider, library, run_id, &request, top_k)
+    })?;
     let ranks = others
         .iter()
         .map(|member| member.request.options.selection.requested_rank);

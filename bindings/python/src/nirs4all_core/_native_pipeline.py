@@ -424,7 +424,9 @@ def run_pipeline(
     counts these rows.
     ``search_checkpoint`` names a file that keeps the finished trials of ``tuning``, or is
     a mapping with ``storage``, ``study_name`` and ``resume``. A
-    run that finds this file continues its search.
+    run that finds this file continues its search. A ``study_name`` that exists is refused
+    without ``resume``. ``finetune_params`` takes these three
+    options itself, and each fold has its file.
 
     ``score_data`` is a dataset with the rows that score the trials of ``tuning``, in place of
     folds: no model learns from them. ``calibration_data`` is a dataset with the rows that

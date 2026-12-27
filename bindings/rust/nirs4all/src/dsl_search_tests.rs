@@ -1076,6 +1076,120 @@ fn the_caller_receives_each_trial_and_can_stop_the_search() {
     assert_eq!(oof(&resumed.unwrap()), oof(&whole));
 }
 
+/// Each search of `finetune_params` has a file in `storage`, which another run continues.
+#[test]
+fn the_searches_of_the_folds_continue_their_trials() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let data = data();
+    let named = |data: &Value, n_trials: u32, study: Option<(Option<&str>, bool)>| {
+        let mut search = json!({"n_trials": n_trials, "sampler": "tpe", "seed": 3,
+            "model_params": {"alpha": {"type": "float", "low": 0.001, "high": 100, "log": true}}});
+        if let Some((name, resume)) = study {
+            search["storage"] = json!(folder.path());
+            search["study_name"] = json!(name);
+            search["resume"] = json!(resume);
+        }
+        let steps =
+            json!([{"class": SCALE}, {"model": {"class": RIDGE}, "finetune_params": search}]);
+        let written = crate::written_recipe::read(&steps, &json!({})).unwrap();
+        let mut fields = data.as_object().unwrap().clone();
+        fields = serde_json::Map::from_iter([("dataset".to_owned(), Value::Object(fields))]);
+        crate::written_recipe::place(written, &mut fields).unwrap();
+        run_pipeline(&fields.into(), "spectra", &library(), "search-test")
+    };
+    let search = |data: &Value, n_trials: u32, resume: Option<bool>| {
+        named(data, n_trials, resume.map(|resume| (Some("ridge"), resume)))
+    };
+    let known = |record: &Value| {
+        let searches = searches(record).iter().map(|one| {
+            let trials = one["trials"].as_array().unwrap().iter();
+            let trials = trials.map(|trial| json!([trial["params"], trial["score"]]));
+            json!([one["fold_id"], one["params"], trials.collect::<Value>()])
+        });
+        searches.collect::<Vec<_>>()
+    };
+    let timed = |record: &Value| {
+        let trials = searches(record).iter();
+        let trials = trials.flat_map(|one| one["trials"].as_array().unwrap());
+        trials.filter(|one| one["elapsed_ns"].is_number()).count()
+    };
+    let whole = search(&data, 14, None).unwrap();
+    search(&data, 11, Some(false)).unwrap();
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 4);
+    let resumed = search(&data, 14, Some(true)).unwrap();
+    assert_eq!(known(&resumed), known(&whole));
+    assert_eq!(oof(&resumed), oof(&whole));
+    // Three new trials in each of the four searches.
+    assert_eq!(timed(&resumed), 12);
+    // The trials belong to their data, and a study without a name starts again.
+    let mut other = data.clone();
+    other["dataset"]["y"]["values"][0] = json!(99.0);
+    assert!(search(&other, 14, Some(true)).is_err());
+    for data in [&data, &other] {
+        assert_eq!(timed(&named(data, 14, Some((None, false))).unwrap()), 56);
+    }
+}
+
+/// The trials of a named study are only continued, and a name without a study is told.
+#[test]
+fn a_named_study_is_never_replaced_and_a_missing_one_is_told() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let files = || {
+        let entries = std::fs::read_dir(folder.path()).unwrap();
+        let entries = entries.map(|entry| entry.unwrap().path());
+        let read = entries.map(|path| (path.clone(), std::fs::read(path).unwrap()));
+        read.collect::<BTreeMap<_, _>>()
+    };
+    let search = |tuning: bool, study: &str, resume: bool| {
+        let space = json!({"alpha": [0.125, 800.0]});
+        let kept = json!({"storage": folder.path(), "study_name": study, "resume": resume});
+        let mut finetune = json!({"sampler": "grid", "model_params": space});
+        let mut options = json!({});
+        if tuning {
+            options["tuning"] = json!({"sampler": "grid", "space": space});
+        }
+        let searched = if tuning {
+            &mut options["tuning"]
+        } else {
+            &mut finetune
+        };
+        let own = kept.as_object().unwrap().clone();
+        searched.as_object_mut().unwrap().extend(own);
+        let mut model = json!({"model": {"class": RIDGE}});
+        if !tuning {
+            model["finetune_params"] = finetune;
+        }
+        let written = crate::written_recipe::read(&json!([model]), &options).unwrap();
+        let mut fields = serde_json::Map::from_iter([("dataset".to_owned(), data())]);
+        crate::written_recipe::place(written, &mut fields).unwrap();
+        run_pipeline(&fields.into(), "spectra", &library(), "search-test")
+    };
+    let told = |record: &Value| {
+        let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+        notices.contains(": a new search starts")
+    };
+    for (tuning, name) in [(true, "tuned"), (false, "finetuned")] {
+        assert!(!told(&search(tuning, name, false).unwrap()));
+        let before = files();
+        let error = search(tuning, name, false).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("the study `{name}` exists in")),
+            "{error}"
+        );
+        assert_eq!(files(), before);
+        assert!(!told(&search(tuning, name, true).unwrap()));
+        assert!(told(
+            &search(tuning, &format!("{name}.other"), true).unwrap()
+        ));
+    }
+}
+
 /// The names of the recipe are those of the results, and a study is a file of a folder.
 #[test]
 fn a_study_keeps_the_names_of_the_user_and_its_file() {
@@ -1110,7 +1224,7 @@ fn a_study_keeps_the_names_of_the_user_and_its_file() {
     let address = format!("file://{}", path.replace(' ', "%20"));
     let resumed = search("model.alpha", 6, study(true, address)).unwrap();
     assert_eq!(timed(&resumed), 2);
-    let anew = search("alpha", 6, study(false, path.clone())).unwrap();
+    let anew = search("alpha", 6, json!({"storage": path})).unwrap();
     assert_eq!(timed(&anew), 6);
     assert_eq!(
         summary(&anew)["best_value"],
