@@ -59,7 +59,10 @@
   fit, from a dataset or from the numbers of columns alone. Each number is exact, the largest possible one, or unknown.
   Methods answers for its methods, and a host for its operators with `columns` in the answer to `describe`. The
   function is `pipeline_columns` in Python, `pipelineColumns` in JavaScript and Octave, and a controller of these
-  languages declares `columns`.
+  languages declares `columns`. An exact number is a promise for every fit, and what a host declares is passed as it
+  is. `SklearnHost` promises it for a short list of classes, as `PCA`; `KernelPCA`, `Nystroem`, `TruncatedSVD` and
+  `SelectKBest` give at most their number, and `FastICA` is unknown. From numbers of columns alone, the targets, the
+  classes and the rows are unknown, and nothing is refused for them. No table is made: 200,000 columns take no memory.
 - A recipe whose pipelines all ask for more than their columns can give, such as 50 components of 20 columns, is
   refused before the first fit. The text names the step, the number asked and the columns that it receives. When one
   pipeline of a comparison can be fitted, the run goes on without the others, as before.

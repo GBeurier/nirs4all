@@ -1589,8 +1589,8 @@ fn a_host_says_how_many_columns_its_operators_give() {
     let unknown = json!({"form": "unknown"});
     let expected = [exact(7), exact(3), most(3), unknown.clone(), unknown];
     assert_eq!(gives(steps, 7), expected);
-    // Three columns of two: a library refuses, or gives the two.
+    // A promise of the host holds for more columns than the step receives, too.
     let steps = json!([{"class": "lib.Best"}, {"model": ridge()}]);
-    assert_eq!(gives(steps, 2), [most(3)]);
+    assert_eq!(gives(steps, 2), [exact(3)]);
     assert!(calls(&toy, "fit").is_empty());
 }

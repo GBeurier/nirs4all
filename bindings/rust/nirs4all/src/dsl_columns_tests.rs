@@ -60,8 +60,9 @@ fn each_step_gives_the_columns_that_a_run_gives() {
     let mut given = given.map(|shape| shape[1].as_u64()).collect::<Vec<_>>();
     given.sort();
     assert_eq!(given, [Some(3), Some(7), Some(7)], "{shapes}");
-    // The numbers of columns alone give the same answer.
-    assert_eq!(rows(&asked(dsl, json!({"columns": 7})).unwrap()), lines);
+    // The numbers of columns alone give the same answer, without the number of targets.
+    let alone = rows(&asked(dsl, json!({"columns": 7})).unwrap());
+    assert_eq!(alone, ["1: 7 > 7", "2: 7 > 7", "3: 7 > <=3", "4: <=3 > ?"]);
 }
 
 #[test]
@@ -128,6 +129,9 @@ fn the_steps_of_a_source_receive_its_columns() {
     let lines = rows(&answer);
     assert!(lines.contains(&"1: 20 > 20 of nir".into()), "{answer:#}");
     assert!(lines.contains(&"1: 30 > <=4 of raman".into()), "{answer:#}");
+    // The merge joins them.
+    let joined = "2: <=24 > <=24 of nir".to_string();
+    assert!(lines.contains(&joined), "{answer:#}");
     let after = lines.iter().any(|line| line.starts_with("3: <=24 > <=24"));
     assert!(after, "{answer:#}");
 }
@@ -156,4 +160,53 @@ fn the_columns_are_numbers_or_a_dataset() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn numbers_of_columns_say_nothing_of_the_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let ridge = json!({"model": {"class": RIDGE}});
+    // Two targets give four columns, so three components can be right.
+    let stack = json!([{"branch": [[ridge], [ridge]]}, {"merge": "predictions"}, pls(3)]);
+    let answer = asked(stack, json!({"columns": 8})).unwrap();
+    assert_eq!(answer["refusal"], Value::Null, "{answer:#}");
+    assert_eq!(rows(&answer).last().unwrap(), "3: ? > ?");
+    // Folds of rows that nobody gave, and a target that nobody named.
+    let folds = json!({"split": {"folds": [{"train": [0, 1, 30], "val": [31, 32]}]}});
+    let named = json!({"model": {"class": PLS, "params":
+        {"n_components": 2, "fit_inputs": {"y": {"target": "protein"}}}}});
+    // No table of this width can be made.
+    let answer = asked(
+        json!([folds, {"class": SNV}, named]),
+        json!({"columns": 1u64 << 50}),
+    );
+    let lines = rows(&answer.unwrap());
+    let wide = 1u64 << 50;
+    assert_eq!(
+        lines,
+        [format!("2: {wide} > {wide}"), format!("3: {wide} > ?")]
+    );
+}
+
+#[test]
+fn a_step_after_new_views_has_its_own_columns() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let derive = json!({"class": "n4m:preprocessing.derivatives.derivate", "params": {"order": 1}});
+    let dsl = json!([{"feature_augmentation": [{"class": SNV}]}, derive, pls(2)]);
+    let expected = [
+        "1: 7 > 7",
+        "2: 7 > 6",
+        "2: 7 > 6",
+        "2: 12 > 12",
+        "3: 12 > 1",
+    ];
+    let mut lines = rows(&asked(dsl, json!({"dataset": data()})).unwrap());
+    lines.sort();
+    let mut expected = expected.map(String::from);
+    expected.sort();
+    assert_eq!(lines, expected);
 }

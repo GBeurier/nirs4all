@@ -138,7 +138,8 @@ test('each step of a recipe says its number of columns, and too many components 
   const snv = n4a.operator('n4m:preprocessing.scatter.snv'), pls = (n_components) => ({ model: n4a.operator('n4m:models.pls.pls_regression', { n_components }) });
   const exact = (columns) => ({ form: 'exact', columns });
   const { steps, refusal } = await n4a.pipelineColumns([snv, pls(3)], 200000);
-  assert.deepEqual(steps.map(({ step, reads, gives }) => [step, reads, gives]), [[1, exact(200000), exact(200000)], [2, exact(200000), exact(1)]]);
+  assert.deepEqual(steps.map(({ step, reads, gives }) => [step, reads, gives]), [[1, exact(200000), exact(200000)], [2, exact(200000), { form: 'unknown' }]]);
+  for (const width of [2.5, { nir: 2.5 }, 0]) await assert.rejects(n4a.pipelineColumns([snv, pls(3)], width), /is a number of columns/);
   assert.equal(refusal, null);
   const refused = /receives 4 columns, and n_components upper bound is 4; got 50/;
   assert.match((await n4a.pipelineColumns([snv, pls(50)], text('train'))).refusal, refused);
