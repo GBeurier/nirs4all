@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`metadata` in a DataFrame or with pandas columns follows the order of the rows** in `score_data` and in the datasets of
   arrays. It followed the labels of the index, so the rows of a slice got the values of others, or none.
 - `MultimodalRegressor` and `MultimodalClassifier` need the sources that their `transformers` name, and no others: they
-  predict from these sources alone, and a row that another source lacks stops no fit.
+  predict from these sources alone, and a row that another source lacks stops no fit. `auto_transfer_preproc` before them
+  compares these sources only: other values of an unused sensor could change its choice.
 - `prediction.scoring_targets` gives no class to a masked value, and refuses a `validity_mask` with a missing flag. A masked
   value and a NaN flag counted as measured.
 - `predict` reads `groups` and `metadata` beside `sources` with their own `sample_ids`. They raised a `TypeError`.
