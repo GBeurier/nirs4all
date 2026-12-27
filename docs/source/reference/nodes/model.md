@@ -87,7 +87,7 @@ pipeline = [
 
 ::::
 
-The JSON and YAML recipes refer to Python classes. The Python tab creates the same operators directly. For R, Octave and WebAssembly, see {doc}`/guide/languages` for recipes that use native method IDs and {doc}`/guide/interfaces` for package names.
+The JSON and YAML recipes refer to Python classes. The Python tab creates the same operators directly. A recipe of `n4m` steps runs in every language: see {doc}`/guide/start`.
 
 ## Choices and controls
 
@@ -142,146 +142,19 @@ A sequence of two `model` nodes records/evaluates successive models on the activ
 
 **Worked source:** [stacking configuration](https://github.com/GBeurier/nirs4all/blob/main/examples/pipeline_samples/05_stacking_merge.yaml). See {doc}`/guide/results` to select and interpret results and {doc}`/guide/deployment` for export/replay contracts.
 
-## A portable model recipe in all six representations
+## The same model in every language
 
-This alternative uses **feature standardization followed by Ridge**, as an alternative to the Python PLS example. Standardization learns each feature's mean and scale from the training rows; Ridge shrinks its coefficients by `alpha=1`. This operation is available through the finite native facade in every host below. Use method IDs in this recipe. The Python PLS example refers to Python classes by their import paths.
+A recipe of `n4m` steps, such as `standard_scale` then `ridge`, runs in Python, R, Octave and JavaScript with the same numbers: {doc}`/guide/start` runs one.
 
-Use `dataset.json` from {doc}`/guide/start`. Save the JSON tab as `ridge.recipe.json`. YAML expresses the same mapping; parse it with your host YAML library before calling the facade. CPU hosts need the Core CLI and Methods library configured as in {doc}`/guide/interop`; the browser needs the matching WASM assets served over HTTP. This example defines one candidate; its dataset carries the validation assignment.
+## Run the recipe
 
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-```json
-{
-  "steps": [
-    {
-      "method_id": "preprocessing.scaling.standard_scale",
-      "role": "transformer",
-      "params": {}
-    },
-    {
-      "method_id": "models.regularized.ridge",
-      "role": "regressor",
-      "params": {
-        "scale_x": false
-      }
-    }
-  ],
-  "candidates": [
-    {
-      "alpha": 1.0
-    }
-  ]
-}
-```
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-```yaml
-steps:
-- method_id: preprocessing.scaling.standard_scale
-  role: transformer
-  params: {}
-- method_id: models.regularized.ridge
-  role: regressor
-  params:
-    scale_x: false
-candidates:
-- alpha: 1.0
-```
-:::
-
-:::{tab-item} Python Core
-:sync: python
+Take `dataset.json` and `spectra.csv` of {doc}`/guide/start`. After the Python tab of the worked recipe, run:
 
 ```python
-import json
-from pathlib import Path
-from nirs4all_core import run_pipeline
-
-training = json.loads(Path("dataset.json").read_text())
-recipe = json.loads(Path("ridge.recipe.json").read_text())
-model = run_pipeline(training, recipe)
-model.export("ridge.native.json")
-```
-:::
-
-:::{tab-item} R native
-:sync: r
-
-```r
-library(nirs4all)
-training <- jsonlite::fromJSON("dataset.json", simplifyVector = FALSE)
-recipe <- jsonlite::fromJSON("ridge.recipe.json", simplifyVector = FALSE)
-model <- nirs4all_run_pipeline(training, recipe)
-nirs4all_pipeline_export(model, "ridge.native.json")
-```
-:::
-
-:::{tab-item} Octave / MATLAB
-:sync: matlab
-
-```matlab
-training = fileread('dataset.json');
-recipe = fileread('ridge.recipe.json');
-model = nirs4all.runPipeline(training, recipe);
-model.export('ridge.native.json');
-```
-:::
-
-:::{tab-item} WASM browser
-:sync: javascript
-
-```javascript
-import {runBrowserPipeline} from 'nirs4all';
-
-const training = await (await fetch('./dataset.json')).json();
-const recipe = await (await fetch('./ridge.recipe.json')).json();
-const model = await runBrowserPipeline(training, {pipeline: recipe});
-localStorage.setItem('ridge-native', model.export());
-```
-:::
-
-::::
-
-**Expected result:** a fitted native model and its exported native JSON package. For a future matrix with `m` rows and one target, prediction returns `m` target values with their sample identities. This export is the finite native package; its filename does not make it an Archive V2 `.n4a` bundle. Follow {doc}`/guide/languages` for verified reload/predict calls in the same languages.
-
-## Run the recipe on the downloadable observations
-
-Install the nirs4all Python library as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric Python arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
-
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} Run in Python
-:sync: python
-
-```python
-import json
-from pathlib import Path
-import numpy as np
 import nirs4all
-from sklearn.model_selection import KFold
-from sklearn.cross_decomposition import PLSRegression
 
-# Download dataset.json, then run the Python tab in the Worked recipe section.
-observations = json.loads(Path("dataset.json").read_text())["dataset"]
-X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
-y = np.asarray(observations["y"]["values"], dtype=float)
-complete_pipeline = pipeline
-result = nirs4all.run(
-    complete_pipeline, (X, y), 
-    workspace_path="workspace-node-example", verbose=0,
-)
-validation = result.predictions.filter_predictions(partition="val")
-print(validation[0]["val_score"])
+result = nirs4all.run(pipeline, "dataset.json", random_state=17)
+print(result.cv_best_score)
 ```
-:::
-::::
 
-**Expected:** a completed three-fold calibration, finite validation scores, and stored results in `workspace-node-example`. With no independent test rows in this teaching fixture, inspect `val_score`; a final-test convenience score may be absent/NaN. The chart recipe also saves its diagnostics. Keep your own study's sample/source identities and group metadata when replacing this simple fixture.
+**Expected result:** the RMSE of the cross-validation.

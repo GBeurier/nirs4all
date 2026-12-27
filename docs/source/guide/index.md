@@ -1,6 +1,6 @@
 # Learn to build, understand and reuse pipelines
 
-**Start with one complete experiment. End with several sources, branches, a model search and a saved predictor.** This course is for people who know their measurements and want to understand every step between a raw observation and a prediction. Follow it from Python, R, Octave or a browser.
+**Start with one complete experiment. End with several sources, branches, a model search and a saved predictor.** This course is for people who know their measurements and want to understand every step between a raw observation and a prediction. Follow it from Python, R, Octave or JavaScript.
 
 Our question is **“Can these measurements predict the concentration of a sample?”** A pipeline is the recipe: prepare inputs, train a model, check predictions on observations it has not seen, and save the selected model. Images, time series and laboratory metadata can join the spectrum later.
 
@@ -33,7 +33,7 @@ Read rows, columns, IDs, groups and multiple sources. Align them correctly.
 :link: /reference/nodes/index
 :link-type: doc
 
-A clickable catalogue: purpose, input/output, example and illustration.
+One page for each family: purpose, input, output, example and illustration.
 :::
 
 :::{grid-item-card} 4 · Build and compare recipes
@@ -54,7 +54,7 @@ Know which score answers your question and what your figures should reveal.
 :link: languages
 :link-type: doc
 
-Use a shared recipe in Python, R, Octave and WASM; export and reload.
+The same functions in Python, R, Octave and JavaScript, with your arrays or in a web page.
 :::
 ::::
 
@@ -62,28 +62,26 @@ Use a shared recipe in Python, R, Octave and WASM; export and reload.
 
 | Chapter | You will learn to… | Check before continuing |
 |---|---|---|
-| {doc}`interfaces` | Choose your language's installed product | Identify the package you actually call |
+| {doc}`interfaces` | Install the package of your language | Name the package that you call |
 | {doc}`start` | Train and save a predictor | Find two candidates and a saved model |
 | {doc}`principles` | Explain learning, validation and refit | Distinguish settings from learned coefficients |
-| {doc}`tasks` | Choose run, generate, predict or retrain | State what you have and what you need |
+| {doc}`tasks` | Choose to run, predict, retrain or calibrate | State what you have and what you need |
 | {doc}`datasets` | Describe one or several measurement sources | Match IDs and explain one row |
 | {doc}`pipelines` | Combine nodes and compare alternatives | Draw the data reaching each model |
 | {doc}`evaluation` | Choose folds and interpret scores | Keep a specimen on one side of a split |
 | {doc}`results` | Make a scientific report | Identify the winner and its evaluation data |
 | {doc}`deployment` | Reload the complete predictor | Predict without fitting again |
 | {doc}`catalog` | Choose preprocessing and models | Explain the expected signal change |
-| {doc}`languages` | Run the shared example in your language | Compare values and row identities |
-| {doc}`tutorials` | Assemble an advanced workflow | Complete branching and source-fusion exercises |
+| {doc}`languages` | Find a function in your language, and use your arrays | Run your own matrix |
+| {doc}`tutorials` | Add one mechanism at a time | Explain why the scans of a seed stay together |
 | {doc}`contributing` | Add an operation when needed | Locate numerical code and its tests |
 | {doc}`reference` | Look up exact keywords and parameters | Reach the relevant example directly |
 
 ## How to read the examples
 
-Each code box groups **all applicable languages** in synchronized tabs: JSON/YAML recipes and Python, R, Octave/MATLAB or WASM/JavaScript execution where supported. Your selection follows you between chapters. Runtime limitations and executable alternatives are explained beside the examples; installation tabs contain only actual language tools.
+The code has one tab for each language, and your choice follows you from page to page. The examples of these pages use the files of {doc}`start`, and give the same numbers in each language. A recipe of `n4m` steps runs everywhere. A recipe with objects or classes of a Python library runs in Python: {doc}`interfaces` explains the names.
 
-The shared recipe uses native method IDs. Advanced Python recipes use sklearn-compatible objects. They are two supported ways to work with different operator coverage; {doc}`interfaces` explains the choice.
-
-Figures explain changes to data and expected results. Synthetic examples make arithmetic inspectable; their curves and scores are teaching examples, not claims about your instrument.
+The data are synthetic. Their scores show how the work goes, and say nothing about your instrument.
 
 ```{toctree}
 :maxdepth: 2
