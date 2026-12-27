@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The numbers of a metadata column stay whole when another partition does not have this column: the name of
   a sample is `7`, as it is when each partition has the column. It was `7.0`.
 - `sample_indices` count the rows that you gave, also when a partition with your own name stands before the others.
+- A dataset can have sources that measured a sample another number of times. `repetitions` in the file or in
+  `MultimodalDataset` says how to join the scans: `mean`, `median`, `combinations`, `columns` or `rows`. The rows of
+  a sample stay in one fold and count as one. 1.10 described this in its files, and refused to run them.
 ### Functions of 1.10 that come back
 
 - `NIRSPipeline.transform(X)` gives the rows that the model reads. The new `nirs4all.transform(model, data, "snv")`

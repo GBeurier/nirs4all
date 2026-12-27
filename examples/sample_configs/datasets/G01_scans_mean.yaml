@@ -1,0 +1,25 @@
+# One row for each sample: the mean of its scans in each source.
+name: G01_scans_mean
+task_type: regression
+
+sources:
+  - name: MIR
+    train_x: ../../sample_data/heterogeneous/MIR_train.csv
+    test_x: ../../sample_data/heterogeneous/MIR_test.csv
+  - name: RAMAN
+    train_x: ../../sample_data/heterogeneous/RAMAN_train.csv
+    test_x: ../../sample_data/heterogeneous/RAMAN_test.csv
+  - name: NIRS
+    train_x: ../../sample_data/heterogeneous/NIRS_train.csv
+    test_x: ../../sample_data/heterogeneous/NIRS_test.csv
+
+shared_targets:
+  path: ../../sample_data/heterogeneous/Y.csv
+
+global_params:
+  delimiter: ","
+
+repetitions:
+  sample: sample_id
+  repetition: rep
+  join: mean
