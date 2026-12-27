@@ -4,7 +4,7 @@
 #   run.sh [<output-dir>]
 #
 # NIRS4ALL_CONFORMANCE locates the scenario pack (default: the nirs4all-core checkout next to this one).
-# RSCRIPT selects Rscript. No Python is involved.
+# RSCRIPT selects Rscript. NIRS4ALL_HOST_PYTHON names the Python for recipes with scikit-learn operators.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 pack="${NIRS4ALL_CONFORMANCE:-$here/../../../nirs4all-core/conformance}"
