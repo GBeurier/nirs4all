@@ -104,6 +104,7 @@ nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_
 #' @param classes The classes, in the order of the columns of `y_pred`.
 #' @param origin_ids,augmented For rows made from others: the name of their origin, and whether each row is one.
 #' @param training_ids,training_unit_ids The samples and the units of the training, to check the guarantee.
+#' @param given_ids Names supplied after the prediction.
 #' @param row_identity The `row_identity` of the result of [nirs4all_predict()]. It tells rows without names from the calibration rows.
 #' @param model,archive The `.n4a` file of the model, and a new one that also holds the calibration.
 #' @param calibration What a function of this page or [nirs4all_calibrate()] returned, or the `.n4a` file that holds it.
@@ -125,14 +126,21 @@ nirs4all_calibrate_predictions <- function(y_true, y_pred, sample_ids, coverages
 #' @rdname nirs4all_calibrate_predictions
 #' @export
 nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true = NULL, unit_ids = NULL, groups = NULL,
-                                       origin_ids = NULL, row_identity = NULL) {
+                                       origin_ids = NULL, row_identity = NULL, given_ids = NULL) {
+  if (!is.null(given_ids)) given_ids <- .nirs4all_id_strings(given_ids, NROW(y_pred))
+  if (is.null(sample_ids)) {
+    if (is.null(given_ids)) stop("give `sample_ids`, the names of the new samples", call. = FALSE)
+    sample_ids <- given_ids
+    given_ids <- NULL
+  }
   stored <- .nirs4all_is_path(calibration)
   classes <- if (!stored && length(calibration$options$classes)) calibration$options$classes
   if (stored && !is.numeric(y_true)) classes <- y_true
   rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids)
   rows$row_identity <- row_identity
   .nirs4all_call("conformal-predictions", list(archive = if (stored) normalizePath(calibration, mustWork = TRUE)),
-    .nirs4all_object(rows = .nirs4all_json(rows), calibration = if (!stored) .nirs4all_untouched(calibration)))
+    .nirs4all_object(rows = .nirs4all_json(rows), given_ids = .nirs4all_maybe(.nirs4all_names(given_ids)),
+                     calibration = if (!stored) .nirs4all_untouched(calibration)))
 }
 
 #' Prediction intervals of new samples
@@ -147,12 +155,12 @@ nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true =
 #' @export
 nirs4all_predict_calibrated <- function(calibration, prediction, sample_ids = NULL, unit_ids = NULL, groups = NULL) {
   if (!inherits(prediction, "nirs4all_prediction")) prediction <- structure(list(y_pred = prediction), class = "nirs4all_prediction")
-  ids <- .nirs4all_ids_of(prediction, sample_ids)
-  applied <- nirs4all_apply_calibration(calibration, prediction$y_pred, ids, unit_ids = unit_ids, groups = groups,
+  applied <- nirs4all_apply_calibration(calibration, prediction$y_pred, prediction$sample_ids, given_ids = sample_ids, unit_ids = unit_ids, groups = groups,
                                         row_identity = prediction$row_identity)
   if (length(applied$classes)) stop("this calibration gives sets of classes: use nirs4all_apply_calibration()", call. = FALSE)
   limit <- function(value, missing) if (is.null(value)) missing else value
-  prediction$sample_ids <- ids
+  prediction$sample_ids <- ids <- as.character(unlist(applied$sample_ids))
+  prediction$row_identity <- applied$row_identity
   prediction$intervals <- do.call(rbind, lapply(applied$results, function(result) do.call(rbind, lapply(seq_along(result$columns), function(i) {
     cells <- lapply(result$cells, `[[`, i)
     data.frame(sample_id = ids, target = result$columns[[i]] + 1L, coverage = result$coverage,
@@ -162,23 +170,11 @@ nirs4all_predict_calibrated <- function(calibration, prediction, sample_ids = NU
   prediction
 }
 
-# Names that the user gives again must be the same.
-.nirs4all_ids_of <- function(prediction, sample_ids) {
-  known <- prediction$sample_ids
-  if (is.null(sample_ids)) {
-    if (is.null(known)) stop("give `sample_ids`, the names of the new samples", call. = FALSE)
-    return(known)
-  }
-  ids <- .nirs4all_id_strings(sample_ids, NROW(prediction$y_pred))
-  if (!is.null(known) && !identical(known, ids)) stop("`sample_ids` must match the names of the predictions, in their order", call. = FALSE)
-  ids
-}
-
 #' @rdname nirs4all_predict_calibrated
 #' @export
 nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, unit_ids = NULL, groups = NULL) {
   if (is.null(prediction$calibration)) stop("this prediction has no calibration: use the result of nirs4all_predict_calibrated()", call. = FALSE)
-  applied <- nirs4all_apply_calibration(prediction$calibration, prediction$y_pred, .nirs4all_ids_of(prediction, sample_ids),
+  applied <- nirs4all_apply_calibration(prediction$calibration, prediction$y_pred, prediction$sample_ids, given_ids = sample_ids,
                                         y_true = y_true, unit_ids = unit_ids, groups = groups, row_identity = prediction$row_identity)
   lapply(applied$results, function(result) result[names(result) != "cells"])
 }

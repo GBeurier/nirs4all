@@ -122,6 +122,7 @@ test_that("rows without names are known in their dataset, and a matrix has the n
   bare <- list(X = X, y = y)
   calibration <- suppressWarnings(nirs4all_calibrate(run, bare, coverages = 0.8))
   expect_error(nirs4all_predict_calibrated(calibration, predicted(bare)), "20 samples or units were used to calibrate")
+  expect_error(nirs4all_predict_calibrated(suppressWarnings(nirs4all_calibrate_predictions(y, y, paste0("predict:", 1:20))), predicted(X[1:4, ]), paste0("predict:", 1:4)), "4 samples or units were used to calibrate")
   others <- nirs4all_predict_calibrated(calibration, predicted(list(X = X[1:4, ] + 1, y = y[1:4])))
   expect_length(nirs4all_conformal_metrics(others, y[1:4]), 1L)
   named <- list(X = X[1:2, ], metadata = data.frame(sample_id = c("a", "b")))
