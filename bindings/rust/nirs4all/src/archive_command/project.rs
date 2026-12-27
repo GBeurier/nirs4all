@@ -300,15 +300,7 @@ fn document(path: &Path) -> Result<Value> {
 
 /// The steps of a recipe file.
 fn written_steps(path: &Path) -> Result<Value> {
-    let mut recipe = document(path)?;
-    match &mut recipe {
-        Value::Array(_) => Ok(recipe),
-        Value::Object(fields) => Ok(["pipeline", "steps", "dsl"]
-            .iter()
-            .find_map(|name| fields.remove(*name))
-            .ok_or("the recipe has no list `pipeline`")?),
-        _ => Err("a recipe is a list of steps, or a mapping with the list `pipeline`".into()),
-    }
+    Ok(crate::written_recipe::steps(&document(path)?)?)
 }
 
 /// The first `count` variants, all of them by default.
@@ -786,7 +778,7 @@ mod tests {
         assert!(warning.contains("pipeline[0]"), "{warning}");
         for (recipe, reason) in [
             ("pipeline: []", "at least one step"),
-            ("name: x", "no list `pipeline`"),
+            ("name: x", "under `pipeline` or `steps`"),
             ("7", "a recipe is a list of steps"),
             ("[{_range_: [1]}]", "Range array"),
             ("[", "recipe.yaml"),

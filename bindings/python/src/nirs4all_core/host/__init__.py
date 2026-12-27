@@ -41,7 +41,7 @@ class HostProgram:
 
     def recipe(self, value: Any) -> Any:
         """A recipe that already is text."""
-        return dict(value)
+        return value
 
 
 def write_call(calls: IO[bytes], fields: str, x: Any = None, y: Any = None, state: bytes | None = None) -> None:

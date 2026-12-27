@@ -2,7 +2,7 @@
 import { ask, call, fullPath, isPath, needsNode, onPage, warned } from './core.js';
 import { asDataset, dataset, datasetText, members, newRows, options } from './dataset.js';
 import { answered, exactJson, isAnswer, list, object, optional, snake, textOf, tokens } from './json.js';
-import { isComplete, isStep, recipeRecord, recipeText } from './recipe.js';
+import { isRecipe, recipeText } from './recipe.js';
 
 /** What `run`, `retrain`, `runMultimodal` and `loadModel` give. `kind` is `run`, `runs` for several
  * recipes or datasets, `fit` for the model of a transfer, or `multimodal`. */
@@ -68,7 +68,6 @@ export async function source(value) {
 
 const RUN = ['name', 'randomState', 'refit', 'selection', 'tuning', 'nJobs', 'checkpoint', 'saveArtifacts', 'workspacePath', 'saveCharts',
   'resultsPath', 'testData', 'sourceId', 'predictionNames', 'progress'];
-const isRecipe = (value) => !isStep(value) && (typeof value === 'string' || Array.isArray(value) || isComplete(value) || Boolean(value?.pipeline ?? value?.steps));
 
 /** Train a recipe on a dataset: cross-validation, choice, and the final model. Lists of recipes or of
  * datasets give every pair, ranked together. */
@@ -76,27 +75,25 @@ export async function run(pipeline, data, given) {
   const o = options(given, RUN), { nJobs, checkpoint, resultsPath, saveArtifacts = !onPage(), saveCharts = true } = o;
   for (const [name, value] of Object.entries({ nJobs, checkpoint, resultsPath, workspacePath: o.workspacePath, saveArtifacts: saveArtifacts || undefined, storage: o.tuning?.storage }))
     if (value !== undefined) needsNode(name);
-  const { storage, study_name, resume, score_data, calibration_data, progressCallback, ...tuning } = o.tuning ?? {}, follow = { task: o.progress };
+  const { score_data, calibration_data, progressCallback, ...tuning } = o.tuning ?? {}, follow = { task: o.progress };
   if (progressCallback) follow.trials = (checkpoint) => progressCallback({ checkpoint });
   for (const [name, one] of Object.entries({ progress: o.progress, progressCallback })) if (one !== undefined && typeof one !== 'function') throw new TypeError(`${name} is a function`);
-  if (storage === undefined && (study_name !== undefined || resume !== undefined)) throw new TypeError('resume and study_name need storage, the folder of the trials');
-  const search = storage === undefined ? undefined : exactJson({ storage: await fullPath(storage), study_name, resume });
+  if (tuning.storage !== undefined) tuning.storage = await fullPath(tuning.storage);
   const recipes = !o.tuning && Array.isArray(pipeline) && pipeline.length && pipeline.every(isRecipe) ? pipeline : [pipeline];
   const datasets = Array.isArray(data) && data.length && !isNumeric(data[0]) ? data : [data];
-  const records = await Promise.all(recipes.map((one) => recipeRecord(one, { ...o, tuning: o.tuning && tuning })));
+  const texts = await Promise.all(recipes.map(recipeText));
+  const beside = { name: optional(o.name), random_state: optional(o.randomState), refit: exactJson(o.refit === undefined ? true : o.refit ?? false), selection: optional(o.selection),
+    tuning: o.tuning && exactJson(tuning) };
   const workspace = saveArtifacts ? await fullPath(o.workspacePath ?? await getActiveWorkspace()) : undefined;
   const extra = {
-    charts: String(Boolean(saveCharts && saveArtifacts)), search_checkpoint: search, score_data: score_data && await datasetText(score_data),
+    charts: String(Boolean(saveCharts && saveArtifacts)), score_data: score_data && await datasetText(score_data),
     calibration_data: calibration_data && await datasetText(calibration_data), test_data: o.testData && await datasetText(o.testData),
   };
   const items = await Promise.all(datasets.map(async (one) => ({ ...await members(one), ...extra })));
   const computing = { n_jobs: optional(nJobs), checkpoint: optional(await fullPath(checkpoint)), workspace: optional(workspace), results_path: optional(await fullPath(resultsPath)) };
   let request;
-  if (records.length === 1 && items.length === 1) {
-    const [{ text, stack, own }] = records, item = items[0];
-    if (stack || own) { delete item.charts; delete item.repetition; }
-    request = { ...item, [stack ? 'stack' : 'pipeline']: text, prediction_names: o.predictionNames && list(o.predictionNames), ...computing };
-  } else request = { datasets: `[${items.map(object)}]`, pipelines: `[${records.map(({ text }) => text)}]`, ...computing };
+  if (texts.length === 1 && items.length === 1) request = { ...items[0], pipeline: texts[0], prediction_names: o.predictionNames && list(o.predictionNames), ...beside, ...computing };
+  else request = { datasets: `[${items.map(object)}]`, pipelines: `[${texts}]`, ...beside, ...computing };
   const { text } = await ask('pipeline-run', request, { flags: { source_id: o.sourceId }, follow });
   const made = new Model('datasets' in request ? 'runs' : 'run', { text });
   if (saveCharts && saveArtifacts) made.charts = await draw(text, workspace);
@@ -174,13 +171,11 @@ export async function transform(value, data, step, given) {
 export async function retrain(value, data, given) {
   const { mode = 'full', newModel } = options(given, ['mode', 'newModel']), { kind, model: text, archive } = await source(value);
   const { record, beside: { operands } } = await asDataset(data);
-  if (!['full', 'transfer'].includes(mode)) throw new TypeError('mode is full or transfer');
-  if (mode === 'full' && newModel !== undefined) throw new TypeError('newModel needs mode transfer');
   let made;
   if (kind === 'multimodal') {
     if (mode !== 'full') throw new TypeError('A multimodal model has no transfer');
     made = new Model(kind, await ask('native-multimodal-retrain', { model: text, dataset: record }));
-  } else if (kind === 'run' && mode === 'full') {
+  } else if (kind === 'run' && mode === 'full' && newModel === undefined) {
     made = new Model(kind, await ask('pipeline-retrain', { model: text, dataset: record, operands }));
   } else {
     const answer = await ask('model-retrain', { mode: optional(mode), model: text, dataset: record, new_model: newModel && await recipeText(newModel) }, { archive, makes: true });

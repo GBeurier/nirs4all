@@ -1,0 +1,22 @@
+# A recipe file as a user writes it: its options stand beside the steps.
+name: scaled or not
+description: Two topologies, two models and their parameters
+random_state: 11
+refit: false
+generation: {profile: ordered-python-v1, seed: 42}
+tuning:
+  engine: n4m
+  sampler: random
+  seed: 17
+  metric: rmse
+  direction: minimize
+  n_trials: 24
+  space:
+    model.alpha: [0.125, 8.0]
+    model.n_components: {type: int, low: 1, high: 2}
+steps:
+  - _or_: [null, {class: "n4m:preprocessing.scaling.standard_scale"}]
+  - model:
+      _or_:
+        - {class: "n4m:models.regularized.ridge", params: {scale_x: false}}
+        - {class: "n4m:models.pls.pls_regression", params: {scale_x: false, scale_y: false}}

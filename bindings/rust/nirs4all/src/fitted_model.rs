@@ -3,6 +3,7 @@
 use super::*;
 use crate::archive_codec::sha256;
 use crate::pipeline_workflow::class_names;
+use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
 use crate::pipeline_workflow::pipeline_steps::{asked_step, StoredSteps};
 use dag_ml_core::{GraphSpec, NodeId, NodeKind, NodeSpec, StateBytes};
 use serde_json::{json, Value};
@@ -102,7 +103,7 @@ pub fn retrain_request(
 }
 
 /// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a
-/// run. `rows` has the record `dataset`, whose rows are all read, or `x`, `sample_ids` and `metadata`.
+/// run. `rows` has the record `dataset`, whose rows are all read, or `x` with `sample_ids` and `metadata`.
 pub fn predict_rows(
     container: &OwnedN4a,
     rows: &Value,
@@ -146,8 +147,11 @@ pub fn transform_rows(
     let step = asked_step(step.as_ref()).map_err(NativeActionError::Record)?;
     let stored = read_stored_training(container, container.memory_budget())?;
     let ids = match rows.get("dataset") {
-        Some(dataset) => &dataset["dataset"]["sample_ids"],
-        None => &rows["sample_ids"],
+        Some(dataset) => dataset["dataset"]["sample_ids"].clone(),
+        None => names_of_new_rows(
+            &rows["sample_ids"],
+            rows["x"].as_array().map_or(0, Vec::len),
+        ),
     };
     let ids = ids.as_array().into_iter().flatten();
     let ids = ids.filter_map(Value::as_str).map(str::to_owned);
@@ -235,10 +239,11 @@ fn matrix_dataset(container: &OwnedN4a, rows: &Value) -> ActionResult<Value> {
         let text = "this model reads several sources; give `dataset`, with each source by its name";
         return Err(refused(text));
     }
-    let ids = rows["sample_ids"].as_array();
-    let ids = ids.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;
     let x = rows["x"].as_array();
     let x = x.ok_or_else(|| refused("`x` is a list of rows"))?;
+    let ids = names_of_new_rows(&rows["sample_ids"], x.len());
+    let ids = ids.as_array();
+    let ids = ids.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;
     let width = x.first().and_then(Value::as_array).map_or(0, Vec::len);
     let trained = stored.fit.plan().campaign.metadata.get("raw_source_schema");
     let trained = |name: &str, other: Value| match trained.map(|schema| &schema[name]) {

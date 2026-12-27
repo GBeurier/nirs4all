@@ -26,8 +26,7 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
     ),
   );
   const { sample_ids: sampleIds, x: X, y: Y } = shared;
-  const targetNames = ['y'],
-    seed = 19;
+  const targetNames = ['y'];
   const index = new Map(sampleIds.map((id, i) => [id, i]));
   const dense = (values) => ({
     data: Float64Array.from(values.flat()),
@@ -59,7 +58,7 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
   };
   const modelParams = shared.learner.params;
   useWasm({ methods, onTrainingAugmentation: (r) => receipts.push(r) });
-  const result = await run({ ...pipeline, seed }, input);
+  const result = await run(pipeline, input);
   const oof = result.outcome.oof_averages[0].predictions;
   const predictions = new Map(oof.unit_ids.map(({ id }, i) => [id, oof.values[i]]));
   assert.equal(receipts.length, 4);

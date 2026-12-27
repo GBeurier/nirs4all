@@ -10,6 +10,7 @@ use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
 use crate::pipeline_workflow::dsl_rows::recipe_for_rows;
 use crate::pipeline_workflow::run_pipeline;
 use dag_ml_core::{DslTrainingRecipe, GraphSpec, NodeKind, StateBytes, DSL_TRAINING_RECIPE_SCHEMA};
+use nirs4all_io_core::source_scans::joined_record;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -242,7 +243,8 @@ fn refit(
         RetrainMode::Full => None,
     };
     let recipe = winning_recipe(stored, recipe, new_model).map_err(NativeActionError::Record)?;
-    let (recipe, _) = recipe_for_rows(&json!(recipe), rows, false).map_err(untrained)?;
+    let (recipe, _) =
+        recipe_for_rows(&json!(recipe), rows, &Value::Null, false).map_err(untrained)?;
     let transfer = matches!(request.mode, RetrainMode::Transfer { .. });
     let keep = |graph: &GraphSpec| match transfer {
         true => kept_states(stored, graph),
@@ -305,7 +307,10 @@ pub(super) fn retrain(
         0 => recipe.clone(),
         _ => json!(written),
     };
-    let (recipe, other_folds) = recipe_for_rows(&recipe, &rows, true).map_err(untrained)?;
+    let first = json!(stored.fit.plan().fold_set);
+    let joined = joined_record(&rows).map_err(untrained)?;
+    let read = joined.as_ref().map_or(&*rows, |(rows, _)| rows);
+    let (recipe, other_folds) = recipe_for_rows(&recipe, read, &first, true).map_err(untrained)?;
     let recipe = &recipe;
     let run = run_pipeline(
         &json!({"dataset": rows, "pipeline": recipe}),

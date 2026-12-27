@@ -145,7 +145,7 @@ export async function newRows(data) {
   if (!given || !isMatrix(given.X) || !Object.keys(given).every((name) => ['X', 'sampleIds', 'metadata'].includes(name))) return { dataset: await datasetText(data) };
   const X = matrix(given.X);
   return {
-    x: exactJson(X), sample_ids: list(given.sampleIds ? namesOf(given.sampleIds, 'sampleIds', X.length) : X.map((_, row) => `predict:${row + 1}`)),
+    x: exactJson(X), sample_ids: given.sampleIds && list(namesOf(given.sampleIds, 'sampleIds', X.length)),
     metadata: given.metadata && optional(columns(given.metadata)),
   };
 }
