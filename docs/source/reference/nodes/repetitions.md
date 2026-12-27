@@ -268,7 +268,7 @@ For counts 4, 4 and 3 across three materials:
 | Policy | What happens | Consequence |
 |---|---|---|
 | `error` | Stop and report mismatch | You can inspect the acquisition issue |
-| `pad` | Add missing values to the short group | Model must handle missing input |
+| `pad` | Add missing values to the short group | Needs an imputer before the model, such as `SimpleImputer(keep_empty_features=True)`, or a model that reads missing values |
 | `drop` | Remove incomplete groups | Population changes |
 | `truncate` | Keep three scans per group | Two acquired scans are discarded |
 
