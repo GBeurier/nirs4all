@@ -13,6 +13,7 @@ from zipfile import ZipFile
 
 import numpy as np
 import pytest
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -126,3 +127,21 @@ def test_a_changed_model_of_1_10_is_refused(tmp_path: Path) -> None:
             target.writestr(name, zlib.compress(zlib.decompress(content), 1) if name.endswith(".joblib") and content[:1] == b"x" else content + b" " * name.endswith(".joblib"))
     with pytest.raises(ValueError, match="is not the one that nirs4all wrote"):
         nirs4all.predict(changed, np.zeros((2, 5)))
+
+
+class _Near:
+    def get_mask(self, X: np.ndarray, y: np.ndarray | None = None) -> np.ndarray:
+        return np.asarray(np.abs(X).mean(axis=1) < 1.0)
+
+
+def test_the_router_of_a_1_10_archive_sends_each_row_to_its_branch() -> None:
+    """The class is written with the fitted state of a file of 1.10 as its attributes."""
+    from nirs4all.archive_1_10.models import CLASSES
+
+    x = np.random.default_rng(42).normal(size=(12, 3)) * np.where(np.arange(12) % 3 == 0, 5.0, 0.5)[:, None]
+    near, far = StandardScaler().fit(x), MinMaxScaler().fit(x)
+    router = CLASSES["FilterRouter"]()
+    vars(router).update(predicate_=_Near(), branches_=[[near], [far]], width_=3, dtype_=np.dtype(float))
+    expected = np.where(_Near().get_mask(x)[:, None], near.transform(x), far.transform(x))
+    np.testing.assert_allclose(router.transform(x), expected, rtol=1e-12)
+    np.testing.assert_allclose(router.transform(x[:1]), expected[:1], rtol=1e-12)
