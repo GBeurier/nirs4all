@@ -87,7 +87,7 @@ nirs4all_load_model <- function(path) {
   ids <- .nirs4all_prediction_ids(X, data$sample_ids)
   # Core finds the bands of the training data by the names that a dataset has.
   if (!is.null(colnames(X))) return(list(dataset = .nirs4all_dataset_text(list(X = X, sample_ids = ids, metadata = data$metadata))))
-  metadata <- .nirs4all_columns(data$metadata, nrow(X))
+  metadata <- .nirs4all_columns(data$metadata)
   list(x = .nirs4all_values(X), sample_ids = .nirs4all_quote(as.list(ids)),
        metadata = if (length(metadata)) do.call(.nirs4all_object, lapply(metadata, .nirs4all_values)))
 }
@@ -106,7 +106,7 @@ nirs4all_load_model <- function(path) {
 #' \dontrun{
 #' X <- matrix(rnorm(300), 30)
 #' y <- X[, 1] - X[, 2]
-#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), save_artifacts = FALSE)
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
 #' model <- tempfile(fileext = ".n4a")
 #' nirs4all_export(result, model)
 #' nirs4all_predict(model, X)$y_pred
@@ -157,6 +157,46 @@ print.nirs4all_prediction <- function(x, ...) {
   invisible(x)
 }
 
+#' New rows after the fitted steps of a model
+#'
+#' The rows are those that a prediction of the model makes: nothing is fitted.
+#' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
+#' @param data The new rows, as in [nirs4all_predict()].
+#' @param step The name of a step, as `"snv"`, or its `node`: `nirs4all_results(model, "steps")` lists them. By default the
+#'   rows as the model reads them.
+#' @return A list with one table for each place that the rows come from: one for a plain recipe, one for each model of a
+#'   stack, and one for each branch that has the step. `values` is a matrix with the names of the rows and those of the columns. `node`,
+#'   `name` and `branch` say where the rows come from, and `sources` has the names and the positions of the columns of each source.
+#' @examples
+#' \dontrun{
+#' X <- matrix(rnorm(300), 30)
+#' recipe <- list(n4m::n4m_snv(), list(model = n4m::n4m_pls_regression(n_components = 2L)))
+#' result <- nirs4all_run(recipe, list(X = X, y = X[, 1]))
+#' nirs4all_transform(result, X[1:3, ], "snv")[[1]]$values
+#' }
+#' @export
+nirs4all_transform <- function(model, data, step = NULL) {
+  model <- .nirs4all_as_model(model)
+  if (inherits(model, "nirs4all_multimodal")) stop("a multimodal model has no steps to show", call. = FALSE)
+  rows <- c(.nirs4all_new_rows(data), list(step = .nirs4all_maybe(step, .nirs4all_quote)))
+  answer <- .nirs4all_warn(.nirs4all_with_archive(model, function(archive) .nirs4all_call(
+    "pipeline-transform", c(.nirs4all_ask("transform"), archive = archive), do.call(.nirs4all_object, c(list(model = model$native_json), rows)))))
+  lapply(answer$tables, function(table) {
+    names <- unlist(lapply(table$sources, function(source) {
+      names <- if (length(source$feature_names)) source$feature_names else rep(list(NULL), source$columns)
+      vapply(names, function(name) if (is.null(name)) "" else name, "")
+    }))
+    table$sample_ids <- as.character(unlist(table$sample_ids))
+    table$values <- matrix(.nirs4all_result_numbers(unlist(table$values, recursive = FALSE)), length(table$sample_ids), byrow = TRUE,
+                           dimnames = list(table$sample_ids, if (any(nzchar(names))) names))
+    table$sources <- lapply(table$sources, function(source) {
+      for (part in c("feature_names", "coordinates")) source[part] <- list(unlist(source[[part]]))
+      source
+    })
+    table
+  })
+}
+
 #' Train a model again on new data
 #' @param source The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
 #' @param data The new data, with its target.
@@ -180,7 +220,7 @@ nirs4all_retrain <- function(source, data, mode = c("full", "transfer"), new_mod
     destination <- tempfile(fileext = ".n4a")
     on.exit(unlink(destination))
     record <- .nirs4all_object(mode = .nirs4all_quote(mode), dataset = .nirs4all_dataset_text(data), model = model$native_json,
-      new_model = if (!is.null(new_model)) .nirs4all_json(.nirs4all_write(new_model, in_model = TRUE)))
+      new_model = if (!is.null(new_model)) .nirs4all_json(.nirs4all_write(new_model, "model")))
     .nirs4all_with_archive(model, function(archive) .nirs4all_call("model-retrain",
       c(.nirs4all_ask("retrain"), destination = destination, archive = archive), record))
     made <- .nirs4all_fitted_of(destination)

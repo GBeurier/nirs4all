@@ -1,12 +1,14 @@
 # Workspaces, experiments, charts and runtimes. Core reads and writes all of them.
 
 #' The workspace that the runs use
-#' @param path A folder, or `NULL` for the default. The environment variable `NIRS4ALL_WORKSPACE` has the same effect.
-#' @return The folder: the one that you set, or `workspace` in the working directory.
+#'
+#' A run is saved only when there is one: the package writes in no folder that you did not name.
+#' @param path A folder, or `NULL` for none. The environment variable `NIRS4ALL_WORKSPACE` has the same effect.
+#' @return The folder that you set, or `NULL`.
 #' @export
 nirs4all_get_active_workspace <- function() {
   path <- Sys.getenv("NIRS4ALL_WORKSPACE")
-  .nirs4all_full_path(if (nzchar(path)) path else "workspace")
+  if (nzchar(path)) .nirs4all_full_path(path)
 }
 
 #' @rdname nirs4all_get_active_workspace
@@ -187,7 +189,7 @@ nirs4all_open_experiment <- function(path) {
 #' \dontrun{
 #' X <- matrix(rnorm(300), 30)
 #' y <- X[, 1] - X[, 2]
-#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), save_artifacts = FALSE)
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
 #' nirs4all_chart("observed_predicted", result, file = tempfile(fileext = ".png"))
 #' }
 #' @export
