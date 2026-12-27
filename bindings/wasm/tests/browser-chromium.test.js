@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
-import * as nirs4all from 'nirs4all';
+import * as nirs4all from '../src/index.js';
 import { recipes } from './browser-recipes.mjs';
 
 // Runs the package in an installed Chromium. NIRS4ALL_PLAYWRIGHT names a local playwright-core/index.mjs.
@@ -53,6 +53,7 @@ test('Chromium trains, saves and reloads five recipes with the values of Node', 
   const [methods, dagMl, io] = await Promise.all([NIRS4ALL_METHODS_JS, NIRS4ALL_DAG_JS, NIRS4ALL_IO_JS].map((path) => import(pathToFileURL(path))));
   dagMl.initSync({ module: readFileSync(resolve(dirname(NIRS4ALL_DAG_JS), 'dag_ml_wasm_bg.wasm')) });
   await methods.loadModule();
+  nirs4all.useWasm({ methods });
   const { chromium } = await import(pathToFileURL(NIRS4ALL_PLAYWRIGHT)), browser = await chromium.launch({ executablePath: NIRS4ALL_CHROMIUM, args: ['--disable-gpu'] });
   t.after(() => browser.close());
   const context = await browser.newContext(), serve = server();
@@ -71,6 +72,7 @@ test('Chromium trains, saves and reloads five recipes with the values of Node', 
     for (const block of [trained, reloaded, await recipes[name].reload(node.saved, { methods, dagMl, io }, nirs4all)]) {
       assert.deepEqual(block.sample_ids, node.predictions.sample_ids);
       assert.deepEqual(block.values, node.predictions.values);
+      assert.deepEqual(block.probabilities, node.predictions.probabilities);
     }
   });
 });

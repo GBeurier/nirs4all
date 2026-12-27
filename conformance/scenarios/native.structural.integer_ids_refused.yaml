@@ -19,5 +19,3 @@ expect:
     refused:
       default: "Nonempty string identities required"
       python: "source sample_ids must contain non-empty string IDs"
-      node: "Nonempty distinct string identities required"
-      browser: "Nonempty distinct string identities required"

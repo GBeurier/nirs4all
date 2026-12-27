@@ -6,15 +6,12 @@ use dag_ml_core::generation::template::{
     TemplateValue, ORDERED_PYTHON_V1,
 };
 use dag_ml_core::{
-    DslTrainingRecipe, GenerationChoice, GenerationConstraints, GenerationDimension,
-    GenerationSpec, GenerationStrategy,
+    step_words, variant_changes, DslTrainingRecipe, GenerationChoice, GenerationConstraints,
+    GenerationDimension, GenerationSpec, GenerationStrategy,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-
-#[path = "variant_changes.rs"]
-mod variant_changes;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -219,9 +216,9 @@ impl RecipeExpansion {
         let first = self.page(0, Some(1))?;
         let first = serde_json::to_value(first.variants.first().map(|one| &one.value));
         let first = first.map_err(text)?;
-        page["first"] = variant_changes::steps(&first).into();
+        page["first"] = step_words(&first).into();
         for variant in page["variants"].as_array_mut().into_iter().flatten() {
-            variant["changes"] = variant_changes::changes(&first, &variant["value"]).into();
+            variant["changes"] = variant_changes(&first, &variant["value"]).into();
         }
         serde_json::to_string(&page).map_err(text)
     }

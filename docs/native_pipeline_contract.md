@@ -232,11 +232,16 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
 - `metric` in `tuning` can be a measure of the prediction intervals: `conformal_mean_width`,
   `conformal_median_width`, `conformal_mean_interval_score` (also `conformal_interval_score`),
   `conformal_abs_coverage_gap`, `conformal_missed_rate` or `conformal_observed_coverage`. It needs
-  `score_sample_ids`, and `calibration_sample_ids` with other training rows. Each trial predicts the
-  calibration rows, takes from them the half width for `coverage` (0.9), measures the intervals on
-  the score rows, and drops this calibrator. No model learns from the calibration rows, and they
-  are in no score. The results keep the ordinary metrics. For intervals on new rows, calibrate the
-  final model with `pipeline-calibrate` and other rows.
+  `calibration_sample_ids`, training rows from which no model learns. Each trial predicts them, takes
+  from them the half width for `coverage` (0.9), and drops this calibrator. The rows of one sample or
+  group give one score. The two widths need nothing else: the calibration rows then validate the only
+  fold. The other metrics are measured on `score_sample_ids`, which are other training rows, and the
+  calibration rows are in no score. The results keep the ordinary metrics.
+- A search on the coverage gap, the missed rate or the observed coverage runs with a warning: every
+  trial has the asked coverage by construction, so the metric ranks the draw of the score rows. Use
+  `conformal_interval_score` or a width.
+- A notice says which rows chose the parameters. They cannot calibrate the final intervals:
+  `pipeline-calibrate` on them gives a warning and the guarantee `invalidated`. Give it other rows.
 - `score_data` beside `pipeline` is a dataset with these rows, when they are not in the first
   one, `calibration_data` is the same for `calibration_sample_ids`, and `test_data` is a
   dataset with test rows. They have the sources of the first dataset
@@ -494,10 +499,10 @@ The recipe is the same as for classes given as integers. The prediction holds th
 - R: `result <- nirs4all_run(recipe, data)`, then
   `nirs4all_predict(result, X, ids)$y_pred`. The classes can be a factor; the order
   of its levels is not used.
-- Octave: `model = nirs4all.runPipeline(data, recipe);`, then
-  `result = model.predict(X, 'sampleIds', ids); result.labels`
-- JavaScript: `const model = await runPipeline(data, recipe)`, then
-  `(await model.predict(X, { sampleIds: ids })).labels`
+- Octave: `result = nirs4all.run(recipe, data);`, then
+  `answer = nirs4all.predict(result, X, 'sampleIds', ids); answer.y_pred`
+- JavaScript: `const result = await run(recipe, data)`, then
+  `(await predict(result, X, { sampleIds: ids })).y_pred`
 - Rust: `predict_pipeline(&request, &library, "run:predict")?["labels"]`, or `class_labels`
   of the result of `predict_n4a_model`
 
@@ -683,7 +688,8 @@ ranking: give `metric`, or the `dataset` to rank.
 
 A request with `model`, the answer of `pipeline-run`, in place of `results` reads the runs that it
 holds, one or several. `notes` needs it. `pipeline-model` takes the same `model`, and a `row` of
-these answers, and gives the record of the model of that row. Without `row`, it is the best model.
+these answers, and gives the record of the model of that row. Without `row`, it is the best model. The record of a base
+model of a stack keeps the complete recipe, and predicts with the base model.
 
 In Python:
 
@@ -741,7 +747,8 @@ JavaScript, and `--progress stderr` on the command line, one line with `nirs4all
 JSON for each task. `--trials stderr` writes the finished trials of a search after each new
 one, in a line with `nirs4all-trials` and JSON, and the run stops when the file of
 `--stop <file>` exists. In R, `nirs4all_run()` has `progress`, and `tuning` has
-`progress_callback`, whose `FALSE` stops the search. An error of the `progress` function stops
+`progress_callback`, whose `FALSE` stops the search. JavaScript has the same options, with
+`progressCallback` (a page follows its tasks too, and has no search), and Octave has those of R. An error of the `progress` function stops
 the run, and Ctrl-C does so in Python. A stopped run is an error (`RunError::stopped`): there is no partial result.
 
 `n_jobs` is `nJobs` in JavaScript and Octave. The browser engine has one worker and no file.
@@ -850,6 +857,9 @@ objects. The new rows of a prediction bring their own words.
 - A model of the host with the attribute `reads_sources`, such as `MultimodalRegressor` of the
   Python SDK, takes all the sources apart, by their names. A search names its parameters as
   those of any model: `model__alpha`, `transformers__image__n_components`.
+- A source of series of different lengths (`source_kind: ragged_series`) is read by
+  `n4m:utilities.ragged_summary`, as the first step of the recipe or of the list of this source. It
+  gives one row for each series: the statistics of each channel, and the number of observations.
 - Another step refuses the source by its name.
 
 A prediction takes `dataset` instead of `sample_ids` and `x`: a record with these sources by
@@ -1020,9 +1030,8 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 | --- | --- |
 | Python | `run_pipeline(dataset, recipe, folds=folds)` |
 | R | `nirs4all_run(recipe, nirs4all_dataset(X, y, folds = folds))` |
-| MATLAB/Octave | `nirs4all.runPipeline(dataset, recipe, 'folds', folds)` |
-| Node | `runPipeline(dataset, recipe, { folds })` |
-| Browser | `runBrowserPipeline(dataset, { pipeline: recipe, folds })` |
+| MATLAB/Octave | `nirs4all.run(recipe, nirs4all.dataset(X, y, 'folds', folds))` |
+| JavaScript | `await run(recipe, await dataset(X, y, { folds }))` |
 
 - The out-of-fold value of a row is the mean over its validation visits. The score
   is computed on these means. A row without a visit has no value and no score.
@@ -1048,7 +1057,7 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 ## Stacks
 
 For a single-response stack, use `run_pipeline(dataset, stack=recipe)` in
-Python or `runPipeline(dataset, { stack: recipe })` in Node. The stack recipe
+Python. The other languages give the stack recipe to `run` as its pipeline. The stack recipe
 contains `method_id`, ordered `bases`, `inner_folds` and `ridge_lambda`.
 For example, the following recipe fits two native Ridge bases with distinct
 penalties:
@@ -1069,9 +1078,9 @@ DAG builds the inner out-of-fold features within each outer training pool.
 Methods fits the meta-model to those predictions and persists three refitted
 states for this recipe. The resulting `nirs4all.native-stack.v1` JSON supports
 the same `NativePipeline` export, load and predict operations. Supply any
-recipe-specific fit inputs as `operands=` in Python or `{ operands }` in
-Node's options. Retraining takes fresh operands when the recipe needs them.
-Both façades refuse requests that supply a stack together with a linear
+recipe-specific fit inputs as `operands=` in Python, or in the `operands` of the dataset in
+JavaScript and Octave. Retraining takes fresh operands when the recipe needs them.
+Core refuses requests that supply a stack together with a linear
 pipeline. The Core CLI validates the stack recipe and its fit inputs.
 
 ## Rows after the steps of a model
@@ -1083,8 +1092,8 @@ prediction, in which each step notes the rows that it gives.
 [spectra] = model.transform(X, step="snv")
 ```
 
-In JavaScript it is `pipelineTransform(model, X, { step: 'snv' })`, in Octave
-`nirs4all.pipelineTransform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
+In JavaScript it is `await transform(model, X, 'snv')`, in Octave
+`nirs4all.transform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
 or `--archive`, and the rows as `pipeline-predict`, with `step`. Without `step`, the answer has the rows as
 each model of the pipeline reads them.
 

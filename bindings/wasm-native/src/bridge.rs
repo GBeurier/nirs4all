@@ -42,7 +42,7 @@ pub(crate) mod native_methods_replay {
 #[path = "../../rust/nirs4all/src/methods/controllers/pls.rs"]
 mod pls;
 #[path = "../../rust/nirs4all/src/portable_execution.rs"]
-mod portable_execution;
+pub(crate) mod portable_execution;
 #[path = "../../rust/nirs4all/src/methods/replay.rs"]
 mod replay;
 #[path = "../../rust/nirs4all/src/methods/controllers/residual.rs"]
@@ -172,16 +172,6 @@ pub(crate) fn call(name: &str, args: &[JsValue]) -> Transport<JsValue> {
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(v: JsValue) -> Transport<T> {
     serde_json::from_str(&v.as_string().ok_or("expected JSON from Methods")?)
         .map_err(|e| e.to_string())
-}
-#[wasm_bindgen]
-pub fn browser_methods_json(
-    op: &str,
-    request: &str,
-    source: &str,
-    run: &str,
-    host: Function,
-) -> std::result::Result<String, JsError> {
-    with_host(host, || execute(op, request, source, run))
 }
 pub(crate) fn with_host<T, E: fmt::Display>(
     host: Function,
@@ -425,38 +415,6 @@ impl N4aPredictPlan {
         })
     }
 }
-fn execute(op: &str, request: &str, source: &str, run: &str) -> Transport<String> {
-    use procedure_charts as charts;
-    let input: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
-    let runtime = Path::new("wasm");
-    let result = match op {
-        "portable" => {
-            portable_execution::check_json_keys(request)?;
-            // Validate the full catalog once before step lookups use the host index.
-            methods::N4mManifest::from_json(&roles::manifest_json()?)
-                .map_err(|error| error.to_string())?;
-            portable_execution::run(&input, runtime)?
-        }
-        "train" => pipeline_workflow::run_pipeline(&input, source, runtime, run)?,
-        "predict" => pipeline_workflow::predict_pipeline(&input, runtime, run)?,
-        "procedure" => {
-            let source =
-                serde_json::from_value(input["source"].clone()).map_err(|e| e.to_string())?;
-            let procedure =
-                serde_json::from_value(input["operation"].clone()).map_err(|e| e.to_string())?;
-            let chart =
-                charts::run_procedure(&source, &procedure, run).map_err(|e| e.to_string())?;
-            json!({"record_json":chart.record_json,"package_json":chart.package_json,"effective_input":chart.effective_input,"calls":chart.calls,"runtime":chart.runtime,"dsl_json":chart.dsl_json,"controller_manifests_json":chart.controller_manifests_json,"training_envelope_json":chart.training_envelope_json,"training_sample_ids_json":chart.training_sample_ids_json})
-        }
-        "numerical" => charts::run_numerical_procedure(
-            &serde_json::from_value(input).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?,
-        _ => return Err("unknown browser operation".into()),
-    };
-    Ok(result.to_string())
-}
-
 pub(crate) struct Context;
 pub(crate) struct Config {
     scale_x: Option<bool>,
@@ -648,36 +606,4 @@ pub(crate) fn observing() -> bool {
         .ok()
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
-}
-pub(crate) fn browser_options(req: &mut TrainingRequest, automatic: bool) -> Transport<()> {
-    let opts: Value = decode(call("options", &[])?)?;
-    if let Some(schema) = opts.get("schema") {
-        req.campaign
-            .metadata
-            .insert("raw_source_schema".into(), schema.clone());
-    }
-    if let Some(seed) = opts["seed"].as_u64() {
-        req.campaign.root_seed = Some(seed);
-        req.options.seed = seed;
-    }
-    if automatic {
-        if let Some(n) = opts["folds"].as_u64() {
-            let split = req
-                .campaign
-                .split_invocation
-                .as_mut()
-                .and_then(|s| s.fold_set.as_mut())
-                .ok_or("fold count requires automatic CV")?;
-            let spec = KFoldSpec {
-                n_splits: n as usize,
-                shuffle: false,
-                seed: None,
-            };
-            // Rows are dealt in dataset order, like the default folds.
-            *split = spec
-                .split_in_input_order("native:folds", &split.sample_ids)
-                .map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
 }

@@ -1,0 +1,41 @@
+// The commands of Core on a page: Core compiled to WebAssembly, which calls the loaded Methods module.
+import { loadArchiveV2Native } from './archive-v2.js';
+import { loadMethodsWasm } from './upstreams.js';
+import { N4mWasmEstimatorControllers } from './methods/n4m_estimator_controller.mjs';
+
+/** Core's callback into Methods. `settings` are those of `useWasm`. */
+export async function methodsHost(native, settings = {}) {
+  const methods = settings.methods ?? await loadMethodsWasm();
+  await methods.loadModule();
+  return N4mWasmEstimatorControllers.bindMethods(methods, native, settings);
+}
+
+export async function pageCommand(command, request, { archive, run, source, numeric, settings, progress }) {
+  const native = await loadArchiveV2Native();
+  if (command === 'recipe-expand') return { text: native.expand_recipe_json(request) };
+  if (command === 'recipe-keywords') return { text: native.recipe_keywords_json() };
+  const host = numeric ? await methodsHost(native, settings) : undefined;
+  let thrown;
+  const followed = progress && ((name, ...args) => {
+    if (name !== 'nirs4all-task') return host(name, ...args);
+    try { progress(JSON.parse(args[0])); } catch (error) { thrown = { error }; throw error; }
+  });
+  let answer;
+  try { answer = native.browser_command(command, request, source ?? '', run ?? '', archive, followed ?? host, Boolean(followed)); }
+  catch (error) { throw thrown ? thrown.error : error; }
+  const [text, made] = answer;
+  // The program shows these warnings itself.
+  if (command === 'pipeline-run' || command === 'pipeline-retrain') {
+    const read = JSON.parse(text);
+    for (const one of [...read.runs ?? [], read]) for (const warning of one.training_outcome?.warnings ?? []) console.warn(warning);
+    for (const warning of read.warnings ?? []) console.warn(warning);
+  }
+  return { text, made };
+}
+
+/** The results of an experiment from the bytes of its files. */
+export async function pageResults(files) {
+  const read = ['manifest.json', 'score_set.json', 'predictions.parquet'].map((name) => files[`results/${name}`]);
+  if (!read.every((bytes) => bytes instanceof Uint8Array)) throw new TypeError('An experiment has the files results/manifest.json, results/score_set.json and results/predictions.parquet');
+  return (await loadArchiveV2Native()).read_native_results_json(...read);
+}

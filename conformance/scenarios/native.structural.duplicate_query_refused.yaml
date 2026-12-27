@@ -16,4 +16,4 @@ recipe:
   candidates:
     - {alpha: 1.0}
 expect:
-  outcome: {refused: {default: "sample ids must be unique", r: "must be unique ('a' is repeated)", browser: "distinct string identities required"}}
+  outcome: {refused: {default: "sample ids must be unique", r: "must be unique ('a' is repeated)"}}

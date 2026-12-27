@@ -1,6 +1,6 @@
 schema: nirs4all.test-scenario.v0
 id: native.groups.units_need_weights_refused
-title: "A step that takes no sample weights is refused when a unit has several rows"
+title: "A method without sample weights is refused when the units have different numbers of rows"
 families: [T05, T16]
 origin:
   kind: definition
@@ -16,4 +16,4 @@ recipe:
     - {}
 # SNV learns nothing from the rows. The Ridge would count a unit of four rows four times.
 expect:
-  outcome: {refused: "`models.regularized.ridge` learns from every row and takes no sample weights"}
+  outcome: {refused: "`models.regularized.ridge` takes no sample weights, and `independent_unit_ids` gives 4 rows to"}

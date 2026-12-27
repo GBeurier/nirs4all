@@ -1,26 +1,12 @@
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const { openWorkspace } = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE));
-const request = JSON.parse(readFileSync('retirement.json'));
-const indexBytes = readFileSync('workspace.json');
-const index = JSON.parse(indexBytes);
-const members = Object.fromEntries(
-  Object.keys(index.files).map(name => [name, readFileSync(`snapshot/${name}`)]),
-);
-const workspace = await openWorkspace(indexBytes, members);
-try {
-  assert.equal(workspace.workspaceId, request.workspace_id);
-  assert.equal(workspace.revision, request.revision);
-  assert.deepEqual(workspace.catalog, request.catalog);
-  assert.deepEqual(workspace.runs(), []);
-  request.keys.forEach(({profile, record_id}, i) => {
-    assert.deepEqual(workspace.record(profile, record_id), request.records[i]);
-  });
-  for (const receipt of workspace.catalog.removed_runs) {
-    assert.throws(() => workspace.predictions(receipt.run_id), /Unknown run/);
-  }
-} finally {
-  workspace.close();
-}
+const { command, nativeJSON } = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE).href);
+/** The exact text of one operation. */
+const receipt = async (workspace, name, { expected_revision, expected_workspace_id, ...fields } = {}) => nativeJSON(await command('workspace', { workspace },
+  { schema: 'nirs4all.native-workspace.v1', read_only: true, expected_revision, expected_workspace_id, operation: { name, ...fields } }));
+
+const request = JSON.parse(readFileSync('retirement.json')), pin = { expected_workspace_id: request.workspace_id, expected_revision: request.revision };
+writeFileSync('node-retirement-list.json', await receipt('restored', 'list', pin));
+writeFileSync('node-retirement-verify.json', await receipt('restored', 'verify_objects', pin));
+for (const [i, { profile, record_id }] of request.keys.entries()) writeFileSync(`node-retirement-${i}.json`, await receipt('restored', 'read_record', { ...pin, profile, record_id }));

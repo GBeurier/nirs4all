@@ -112,11 +112,10 @@ step arrays and `pipeline` / `steps` envelopes for manifest-resolved
 `n4m:<method id>` role recipes. Pass `{methods}` or first await
 `loadMethodsWasm()`. Legacy Python class aliases are refused. `portableClassNames`
 only extracts names from supplied content; it does not list executable operators.
-`N4mRolePipeline` delegates fit and replay to Methods. Browser/native workflow
-and package APIs retain their separately documented owner contracts.
+`run` trains a recipe, on a page and in Node.js.
 
-The retained Core portable runner is the MATLAB/Octave
-`nirs4all.runPortablePipeline()` route through the Core executable.
+The Core portable runner is the command `portable-pipeline-run` of the program, which
+`nirs4all.command` calls in MATLAB/Octave and in JavaScript.
 Its KS/SNV/Savitzky-Golay/PLS fixtures and full-Python oracle remain unchanged,
 including Savitzky-Golay boundary modes and the training-count refusal.
 The retired JS runner has no execution or coefficient-replay export. Its original

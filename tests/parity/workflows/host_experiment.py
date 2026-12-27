@@ -202,20 +202,17 @@ def retirement(root):
         executable = shutil.which(exe)
         assert executable, exe
         subprocess.run([executable, *args], cwd=root, env=env, check=True, timeout=30)
-        if host != "node":
-            catalog = json.loads((root / f"{host}-retirement-list.json").read_bytes())
-            assert catalog == after
-            objects = json.loads((root / f"{host}-retirement-verify.json").read_bytes())
-            assert objects == verified
-            for i, record in enumerate(expected["records"]):
-                receipt = json.loads(
-                    (root / f"{host}-retirement-{i}.json").read_bytes()
-                )
-                assert (receipt["workspace_id"], receipt["revision"]) == (
-                    workspace_id,
-                    revision,
-                )
-                assert receipt["result"] == record
+        catalog = json.loads((root / f"{host}-retirement-list.json").read_bytes())
+        assert catalog == after
+        objects = json.loads((root / f"{host}-retirement-verify.json").read_bytes())
+        assert objects == verified
+        for i, record in enumerate(expected["records"]):
+            receipt = json.loads((root / f"{host}-retirement-{i}.json").read_bytes())
+            assert (receipt["workspace_id"], receipt["revision"]) == (
+                workspace_id,
+                revision,
+            )
+            assert receipt["result"] == record
     print(
         f"Fresh retirement snapshot verified by Python, R, Octave and Node for {len(children)} retired runs"
     )

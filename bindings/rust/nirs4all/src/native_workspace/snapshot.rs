@@ -489,7 +489,6 @@ mod tests {
         }
     }
 
-    /// `bindings/wasm/tests/workspace-snapshots.test.js` runs the same cases.
     #[test]
     fn shared_cases_are_accepted_or_refused() -> Result<()> {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))

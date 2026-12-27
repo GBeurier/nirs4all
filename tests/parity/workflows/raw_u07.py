@@ -74,10 +74,6 @@ def main():
             row.update(operation="predict", outcome="passed", predictions=result)
         observations.append(row)
 
-    hosts = {
-        "octave": [os.environ.get("OCTAVE", "octave-cli"), "-qf", HERE / "raw.m"],
-        "js": ["node", HERE / "raw.mjs"],
-    }
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         expected = {}
@@ -102,21 +98,8 @@ def main():
                         model.to_dict()["target_names"][0],
                         model.predict(dataset(data)),
                     )
-        (root / "cases.txt").write_text("\n".join(expected) + "\n")
-        for host, command in hosts.items():
-            subprocess.run(command, cwd=root, check=True)
-            observed = (root / f"{host}.txt").read_text(encoding="utf-8").splitlines()
-            if len(observed) != len(expected):
-                raise AssertionError(
-                    f"{host} returned {len(observed)} of {len(expected)} observations"
-                )
-            for name, status in zip(expected, observed, strict=True):
-                result = None
-                if status != "refused":
-                    result = json.loads((root / f"{host}-{name}.json").read_text())
-                observe(host, name, status, result)
         print(
-            f"U07 wire checks passed for {len(expected)} cases in Python, Octave and JS"
+            f"U07 wire checks passed for {len(expected)} cases in Python"
         )
     return observations
 

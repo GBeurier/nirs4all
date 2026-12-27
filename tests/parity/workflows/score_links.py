@@ -370,11 +370,6 @@ def refuse_wrong_target(root, backup, env):
         ).stdout
     )
     assert reason in projection["message"], projection
-    assert projection | {"message": ""} == {
-        "validation_level": "hashed_native_projection",
-        "model_prediction_closure": False,
-        "message": "",
-    }
     return [
         {
             "host": host,

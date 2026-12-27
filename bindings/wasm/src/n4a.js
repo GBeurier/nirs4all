@@ -4,7 +4,7 @@
 // native hosts. This module passes exact bytes and text to it and binds the
 // loaded Methods module. It reads no recipe, row, score or package.
 import { loadArchiveV2Native } from './archive-v2.js';
-import { loadMethodsWasm } from './index.js';
+import { methodsHost as pageHost } from './page.js';
 
 const requireValue = (ok, message) => { if (!ok) throw new TypeError(message); };
 
@@ -56,17 +56,7 @@ function admit(native, budget, ...lengths) {
 }
 
 // The callback through which Core reaches the loaded Methods module.
-async function methodsHost(options, native) {
-  const [methods, adapter] = await Promise.all([
-    options.methods ?? loadMethodsWasm(),
-    options.estimatorAdapter ?? import('./methods/n4m_estimator_controller.mjs'),
-  ]);
-  if (typeof methods.loadModule === 'function') await methods.loadModule();
-  const controllers = adapter?.N4mWasmEstimatorControllers;
-  requireValue(typeof native.n4a_produce === 'function' && typeof controllers?.bindMethods === 'function',
-    'The loaded Core/Methods WASM cohort does not expose the canonical .n4a actions.');
-  return controllers.bindMethods(methods, native, {});
-}
+const methodsHost = ({ methods }, native) => pageHost(native, { methods });
 
 const identity = (options) => [options.runId ?? `run:wasm-n4a:${globalThis.crypto.randomUUID()}`,
   options.containerId ?? `container:${globalThis.crypto.randomUUID()}`, options.embedTrainingRecord ?? true];

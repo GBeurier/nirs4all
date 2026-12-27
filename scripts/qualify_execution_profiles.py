@@ -60,7 +60,7 @@ SCOPE = (
 STATUSES = ("executed", "unavailable", "unsupported", "failed")
 KINDS = ("metadata_source", "scientific_replay")
 TAIL_CHARS = 3000
-MATLAB_SENTINEL = "nirs4all MATLAB/Octave smoke passed"
+MATLAB_SENTINEL = "functions: results, models, files"
 # The ONLY startup error that is a known, positively identified environment mismatch.
 WEB_ASSET_MISMATCH = "Vitest DAG npm asset and staged browser asset must match authenticated DAG 0.3.44 bytes."
 SCOPE_QUALI = (
@@ -93,8 +93,10 @@ CORE_INPUTS = [
     "bindings/wasm/src/capability-profiles.js",
     "bindings/wasm/src/index.js",
     "bindings/wasm/src/index.d.ts",
-    "bindings/wasm/src/browser-native-pipeline.js",
-    "bindings/wasm/src/conformal.js",
+    "bindings/wasm/src/core.js",
+    "bindings/wasm/src/page.js",
+    "bindings/wasm/src/model.js",
+    "bindings/wasm/src/audit.js",
     "bindings/wasm/src/onnx-linear.js",
     "bindings/rust/nirs4all/src/capability_profiles_data.rs",
     "bindings/rust/nirs4all/src/lib.rs",
@@ -103,13 +105,11 @@ CORE_INPUTS = [
     "bindings/rust/nirs4all/src/conformal.rs",
     "bindings/rust/nirs4all/src/conformal_json.rs",
     "bindings/rust/nirs4all/src/n4a_onnx_linear.rs",
-    "bindings/matlab/+nirs4all/executionProfiles.m",
-    "bindings/matlab/+nirs4all/executionProfilesJson.m",
-    "bindings/matlab/+nirs4all/capabilityManifest.m",
-    "bindings/matlab/+nirs4all/runtimeSurfaces.m",
-    "bindings/matlab/+nirs4all/NativePipeline.m",
-    "bindings/matlab/tests/smoke.m",
-    "bindings/wasm/tests/index.test.js",
+    "bindings/matlab/+nirs4all/command.m",
+    "bindings/matlab/+nirs4all/run.m",
+    "bindings/matlab/tests/functions.m",
+    "bindings/wasm/tests/products.test.js",
+    "bindings/wasm/tests/functions.test.js",
     "bindings/wasm/tests/types/consumer.ts",
     *PY_TEST_FILES,
     "docs/EXECUTION_PROFILES.md",
@@ -457,10 +457,10 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
 
     # 6. JavaScript/WASM.
     if node is None:
-        for step_id, kind in (("js_metadata_tests", meta), ("js_removed_api_refusal", meta), ("js_runner_regression", sci), ("js_typecheck", meta)):
+        for step_id, kind in (("js_metadata_tests", meta), ("js_removed_api_refusal", meta), ("js_functions", sci), ("js_typecheck", meta)):
             steps.append(unavailable(new_step(step_id, kind, "javascript_wasm", None, None), "node executable not found (use --node)"))
     else:
-        command = [node, "--test", "--test-reporter=tap", "tests/index.test.js", "tests/browser-native-pipeline.test.js"]
+        command = [node, "--test", "--test-reporter=tap", "tests/products.test.js"]
         step = new_step("js_metadata_tests", meta, "javascript_wasm", command, node)
         result = run(command, cwd=wasm, env=node_env)
         steps.append(step_from_tests(step, result, parse_tap(result["output"])))
@@ -474,10 +474,9 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
             step.update(status="failed", reason="a retired capability API is still exposed by the JavaScript/WASM entry")
         steps.append(step)
 
-        # The temporary portable runner/compiler regression: proves live callers still run. It is
-        # reported as scientific replay and never as a supported profile.
-        command = [node, "--test", "--test-reporter=tap", "tests/execution.test.js", "tests/parity.test.js"]
-        step = new_step("js_runner_regression", sci, "javascript_wasm", command, node)
+        # The public functions on a run, against the shared answers of conformance/functions.
+        command = [node, "--test", "--test-reporter=tap", "tests/functions.test.js"]
+        step = new_step("js_functions", sci, "javascript_wasm", command, node)
         result = run(command, cwd=wasm, env=node_env)
         steps.append(step_from_tests(step, result, parse_tap(result["output"])))
 
@@ -587,8 +586,8 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
 
     # 11. MATLAB and Octave are reported separately; Octave never stands in for MATLAB.
     for step_id, executable, argv in (
-        ("octave_smoke", octave, lambda exe: [exe, "--quiet", "--eval", "run('bindings/matlab/tests/smoke.m')"]),
-        ("matlab_smoke", matlab, lambda exe: [exe, "-batch", "run('bindings/matlab/tests/smoke.m')"]),
+        ("octave_functions", octave, lambda exe: [exe, "--quiet", "--eval", "run('bindings/matlab/tests/functions.m')"]),
+        ("matlab_functions", matlab, lambda exe: [exe, "-batch", "run('bindings/matlab/tests/functions.m')"]),
     ):
         step = new_step(step_id, meta, "matlab_octave", argv(executable) if executable else None, executable)
         if executable is None:
@@ -597,9 +596,9 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
         result = run(argv(executable), cwd=ROOT)
         step.update(exit_code=result["exit_code"], duration_s=result["duration_s"], output_tail=tail(result["output"]))
         if result["exit_code"] != 0:
-            step.update(status="failed", reason="smoke script failed")
+            step.update(status="failed", reason="the script failed")
         elif MATLAB_SENTINEL not in result["output"]:
-            step.update(status="failed", reason="exit 0 without the smoke sentinel: assertions did not all run")
+            step.update(status="failed", reason="exit 0 without the last line of the script: assertions did not all run")
         else:
             step.update(status="executed", reason=None, evidence="script_sentinel", counts={"scripts_passed": 1})
         steps.append(step)

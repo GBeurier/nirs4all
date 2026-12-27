@@ -119,36 +119,36 @@ EXPECTED_STATUS = {
 # Exact entrypoint symbols per surface (None = unsupported); a tuple lists several symbols.
 EXPECTED_SYMBOLS = {
     ("native-workflow", "compile"): (None, None, "validate_pipeline", None),
-    ("native-workflow", "fit"): ("run_pipeline", "runBrowserPipeline", "run_pipeline", "runPipeline"),
+    ("native-workflow", "fit"): ("run_pipeline", "run", "run_pipeline", "run"),
     ("native-workflow", "predict"): (
         "NativePipeline.predict",
-        ("BrowserNativePipeline.predict", "predictBrowserPipeline"),
+        "predict",
         "predict_pipeline",
-        "NativePipeline.predict",
+        "predict",
     ),
-    ("native-workflow", "import"): ("NativePipeline.load", "loadBrowserPipeline", None, "NativePipeline.load"),
-    ("native-workflow", "export"): ("NativePipeline.export", "BrowserNativePipeline.export", None, "NativePipeline.export"),
+    ("native-workflow", "import"): ("NativePipeline.load", "loadModel", None, "loadModel"),
+    ("native-workflow", "export"): ("NativePipeline.export", "export", None, "export"),
     ("native-conformal", "fit"): ("calibrate", "calibrate", "calibrate_archive", "calibrate"),
     ("native-conformal", "predict"): ("predict_calibrated", "predictCalibrated", "calibrated_prediction_json", "predictCalibrated"),
-    ("native-conformal", "import"): ("load_calibrated", "loadCalibrated", None, "loadCalibrated"),
-    ("native-conformal", "export"): ("export_calibrated", "exportCalibrated", None, "exportCalibrated"),
+    ("native-conformal", "import"): ("load_calibrated", "applyCalibration", None, "applyCalibration"),
+    ("native-conformal", "export"): ("export_calibrated", "calibrate", None, "calibrate"),
     (NATIVE_PACKAGE, "predict"): ("predict_methods_archive_v2_matrix", "replayMethodsArchiveV2", "predict_methods_archive_v2_matrix", None),
     (NATIVE_PACKAGE, "import"): (("open_native_package", "read_archive_v2_payloads"), "readPortableArchiveV2", "read_native_package", None),
     (NATIVE_PACKAGE, "export"): (
         ("write_native_predictor_package", "write_native_refit_package"),
-        ("writeNativePredictorPackage", "writeNativeRefitPackage"),
+        "export",
         "write_native_package_file",
         None,
     ),
-    (CANONICAL, "predict"): ("predict_n4a_native", "predictN4aNative", "predict_n4a_native", "n4aPredict"),
-    (CANONICAL, "produce"): ("produce_n4a_native", "produceN4aNative", "produce_n4a_native", "n4aProduce"),
-    (CANONICAL, "inspect"): ("inspect_n4a_bytes", "inspectN4aBytes", "inspect_n4a_view_json", "n4aInspect"),
+    (CANONICAL, "predict"): ("predict_n4a_native", "predictN4aNative", "predict_n4a_native", "command"),
+    (CANONICAL, "produce"): ("produce_n4a_native", "produceN4aNative", "produce_n4a_native", "command"),
+    (CANONICAL, "inspect"): ("inspect_n4a_bytes", "inspectN4aBytes", "inspect_n4a_view_json", "inspectN4a"),
     (CANONICAL, "calibrate"): (None, None, "calibrate_n4a_native", None),
-    (CANONICAL, "retrain"): ("retrain_n4a_native", "retrainN4aNative", "retrain_n4a_native", "n4aRetrain"),
-    (STORAGE, "inspect"): ("open_n4a_container", "openN4aContainer", "n4a_container_view", "n4aInspect"),
-    (STORAGE, "read"): ("N4aContainer.member", "openN4aContainer", "open_owned_n4a_bytes", "n4aRead"),
-    (STORAGE, "write"): ("write_n4a_container", "writeN4aContainer", "write_n4a_bytes", "n4aWrite"),
-    (STORAGE, "update"): ("write_n4a_container", "writeN4aContainer", "write_n4a_update", "n4aWrite"),
+    (CANONICAL, "retrain"): ("retrain_n4a_native", "retrainN4aNative", "retrain_n4a_native", "command"),
+    (STORAGE, "inspect"): ("open_n4a_container", "openN4aContainer", "n4a_container_view", "inspectN4a"),
+    (STORAGE, "read"): ("N4aContainer.member", "openN4aContainer", "open_owned_n4a_bytes", "command"),
+    (STORAGE, "write"): ("write_n4a_container", "writeN4aContainer", "write_n4a_bytes", "command"),
+    (STORAGE, "update"): ("write_n4a_container", "writeN4aContainer", "write_n4a_update", "command"),
     (ONNX_LINEAR, "write"): ("write_onnx_linear", "writeOnnxLinear", "write", None),
     (ONNX_LINEAR, "inspect"): ("inspect_onnx_linear", "inspectOnnxLinear", "inspect", None),
     (ONNX_LINEAR, "predict"): ("predict_onnx_linear", "predictOnnxLinear", None, None),
@@ -162,14 +162,14 @@ EXPECTED_REQUIREMENTS = {
     profile_id: {
         "python": [_LIBRARY_CLI[0].format(lib="methods_library_path argument or N4M_LIBRARY_PATH"), _LIBRARY_CLI[1]],
         "javascript_wasm": [
-            "Matching Core, DAG-ML, Methods and IO WASM builds loaded in the browser; no native library path and no CLI",
+            "The Core program (NIRS4ALL_CORE_CLI) and the Methods native library (N4M_LIBRARY_PATH) in Node.js; matching Core and Methods WASM builds in a browser",
         ],
         "rust": [
             "Methods native library path passed as "
             + ("the library argument" if profile_id == "native-workflow" else "methods_library_path")
             + "; no CLI"
         ],
-        "matlab_octave": [_LIBRARY_CLI[0].format(lib="methodsLibrary argument or N4M_LIBRARY_PATH"), _LIBRARY_CLI[1]],
+        "matlab_octave": ["Methods native library (N4M_LIBRARY_PATH)", "nirs4all-core-archive CLI (NIRS4ALL_CORE_CLI)"],
     }
     for profile_id in ("native-workflow", "native-conformal")
 }
@@ -206,7 +206,7 @@ EXPECTED_REQUIREMENTS[STORAGE] = {
     ],
     "rust": ["No runtime library and no CLI; the functions run in process over caller bytes"],
     "matlab_octave": [
-        "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (cli argument or NIRS4ALL_CORE_CLI); no Methods library",
+        "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (NIRS4ALL_CORE_CLI); no Methods library",
     ],
 }
 EXPECTED_REQUIREMENTS[ONNX_LINEAR] = {
@@ -287,8 +287,8 @@ EXPECTED_CONTENT_TYPES = {
             "owner": "nirs4all-core",
             "carried_in": (
                 "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust "
-                "calibrate_archive return value, the CLI fit/load responses and the MATLAB struct. The JS/WASM host "
-                "object and the Python host object carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) "
+                "calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, "
+                "MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) "
                 "carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
             ),
         },
@@ -303,18 +303,14 @@ EXPECTED_ROUTES = [
     ("fit", "python", "cli_response", "wrapper_json", _S, _WRAPPER_FIELDS),
     ("fit", "python", "public_return", "host_object", None, ("archive", "calibration")),
     ("fit", "python", "archive_transfer", "native_archive_v2", None, None),
-    ("fit", "matlab_octave", "cli_response", "wrapper_json", _S, _WRAPPER_FIELDS),
-    ("fit", "matlab_octave", "public_return", "host_object", _S, ("archive", "calibration", "native_json", "cli")),
+    ("fit", "matlab_octave", "public_return", "host_object", None, ("calibration", "calibrators")),
     ("fit", "matlab_octave", "archive_transfer", "native_archive_v2", None, None),
-    ("fit", "javascript_wasm", "public_return", "host_object", None, ("archive", "calibration")),
+    ("fit", "javascript_wasm", "public_return", "host_object", None, ("calibration", "calibrators")),
     ("fit", "javascript_wasm", "archive_transfer", "native_archive_v2", None, None),
     ("import", "python", "cli_response", "wrapper_json", _S, ("calibration",)),
     ("import", "python", "public_return", "host_object", None, ("archive", "calibration")),
     ("import", "python", "archive_transfer", "native_archive_v2", None, None),
-    ("import", "matlab_octave", "cli_response", "wrapper_json", _S, ("calibration",)),
-    ("import", "matlab_octave", "public_return", "host_object", _S, ("archive", "calibration", "native_json", "cli")),
     ("import", "matlab_octave", "archive_transfer", "native_archive_v2", None, None),
-    ("import", "javascript_wasm", "public_return", "host_object", None, ("archive", "calibration")),
     ("import", "javascript_wasm", "archive_transfer", "native_archive_v2", None, None),
     ("export", "python", "archive_transfer", "native_archive_v2", None, None),
     ("export", "matlab_octave", "archive_transfer", "native_archive_v2", None, None),
@@ -399,8 +395,6 @@ def _host_payloads() -> dict[str, dict]:
     out["wasm"] = json.loads(re.search(r"deepFreeze\((\{.*\})\);\s*$", wasm, re.DOTALL).group(1))
     rust = _read(ROOT / GENERATOR.RUST_TARGET)
     out["rust"] = json.loads(re.search(r'r######"\n(.*)"######;', rust, re.DOTALL).group(1))
-    matlab_lines = re.findall(r"^lines\{end \+ 1\} = '(.*)';$", _read(ROOT / GENERATOR.MATLAB_TARGET), re.MULTILINE)
-    out["matlab"] = json.loads("\n".join(line.replace("''", "'") for line in matlab_lines))
     out["canonical"] = json.loads(_read(ROOT / GENERATOR.CANONICAL_JSON))
     return out
 
@@ -421,6 +415,7 @@ def _defines(source: Path, symbol: str) -> bool:
         return False
     if suffix == ".js":
         if not member:
+            owner = "exportModel" if owner == "export" else owner  # `export` is a word of the language: index.js gives the name
             return bool(re.search(rf"^export (async )?function {owner}\b|^export class {owner}\b", text, re.MULTILINE))
         cls = re.search(rf"^export class {owner}\b", text, re.MULTILINE)
         return bool(cls) and bool(re.search(rf"^  (async |static )?{member}\(", text[cls.end():], re.MULTILINE))
@@ -630,7 +625,6 @@ class ExecutionProfileContentTests(unittest.TestCase):
         self.assertIn("open_native_package(", selected)
         self.assertIn("archive.predictor_package()?;", selected)
         self.assertIn(".conformal_calibration", load)
-        self.assertEqual(fields("python", "import", "cli_response"), fields("matlab_octave", "import", "cli_response"))
         self.assertEqual(fields("python", "fit", "cli_response"), fields("rust", "fit", "public_return"))
         # Package schema 2 (DAG-ML predictor package) is independent of the Core V1 container schema:
         # the native package reports the root content version and refuses any root that is not Package2.
@@ -651,43 +645,6 @@ class ExecutionProfileContentTests(unittest.TestCase):
         self.assertIn("copyfileobj", ast.unparse(export))
         self.assertIn("model.archive.open", ast.unparse(export))
 
-        # JS/WASM: never emits the wrapper schema; archive bytes out, conformal_calibration read from the DAG package.
-        js = _read(ROOT / "bindings/wasm/src/conformal.js")
-        self.assertNotIn("calibrated.v1", js)
-        self.assertIn("this.archive = new Uint8Array(archive)", js)
-        self.assertIn("this.calibration = structuredClone(calibration)", js)
-        self.assertIn("return new Uint8Array(this.archive)", js)
-        self.assertIn("JSON.parse(packageJson).conformal_calibration", js)
-        # The immutable base is carried by the Core calibrateNativePackage route, which calls the
-        # native calibrate_native_package_bytes; no fresh Archive V2 write remains in this file.
-        self.assertIn("calibrateNativePackage(source", js)
-        self.assertNotIn("writePortableArchiveV2(", js)
-
-        # MATLAB: struct keys are exactly the declared host-object fields; export is a byte copy of model.archive.
-        for name, operation in (("calibrate", "fit"), ("loadCalibrated", "import")):
-            text = _read(ROOT / f"bindings/matlab/+nirs4all/{name}.m")
-            start = text.index("struct('schema', 'nirs4all.calibrated.v1'")
-            args, depth, current = [], 0, ""
-            for char in text[start + len("struct("):].replace("...", ""):
-                if char == "(":
-                    depth += 1
-                elif char == ")":
-                    if depth == 0:
-                        break
-                    depth -= 1
-                if char == "," and depth == 0:
-                    args.append(current.strip())
-                    current = ""
-                else:
-                    current += char
-            args.append(current.strip())
-            keys = [a.strip("'") for a in args[0::2]]
-            self.assertEqual(args[1], "'nirs4all.calibrated.v1'")
-            self.assertEqual(keys[0], "schema")
-            self.assertEqual(set(keys[1:]), fields("matlab_octave", operation, "public_return"), name)
-            self.assertEqual(len(args) % 2, 0, name)
-        self.assertIn("copyfile(model.archive, path)", _read(ROOT / "bindings/matlab/+nirs4all/exportCalibrated.m"))
-
     def test_generator_required_targets_fail_instead_of_counting_fewer_targets(self) -> None:
         import subprocess
         import sys
@@ -704,7 +661,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
             self.assertNotIn("ok  ", done.stdout)  # fails before checking or writing anything
             optional = run("--web-root", empty)
             self.assertEqual(optional.returncode, 0, optional.stderr)
-            self.assertEqual(optional.stdout.count("\nok ") + optional.stdout.startswith("ok "), 5)
+            self.assertEqual(optional.stdout.count("\nok ") + optional.stdout.startswith("ok "), 4)
             self.assertIn("unavailable web:", optional.stdout)
 
     def _generator_fixture(self, stack):
@@ -745,7 +702,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
                 code, out, err = self._run_generator(core, *extra)
                 self.assertEqual(code, 0, err)
                 self.assertEqual(sentinel.read_text(encoding="utf-8"), "web sentinel\n")
-                self.assertEqual(out.count("written     "), 5, out)
+                self.assertEqual(out.count("written     "), 4, out)
                 self.assertIn("skipped     web:", out)
                 self.assertNotIn("unavailable web", out)
                 with self._patched_root(core):
@@ -769,7 +726,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
             base, core, web_root, sentinel = self._generator_fixture(stack)
             code, out, err = self._run_generator(core, "--include-web", "--require-web")
             self.assertEqual(code, 0, err)
-            self.assertEqual(out.count("written     "), 6, out)
+            self.assertEqual(out.count("written     "), 5, out)
             with self._patched_root(core):
                 expected = GENERATOR.targets(_owner_payload(), web_root)
             for name, (path, content) in expected.items():
@@ -777,7 +734,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
                 self.assertEqual(path.read_text(encoding="utf-8"), content, name)
             self.assertNotEqual(sentinel.read_text(encoding="utf-8"), "web sentinel\n")
 
-    def test_generator_check_covers_six_targets_read_only_without_include_web(self) -> None:
+    def test_generator_check_covers_five_targets_read_only_without_include_web(self) -> None:
         import contextlib
 
         with contextlib.ExitStack() as stack:
@@ -785,13 +742,13 @@ class ExecutionProfileContentTests(unittest.TestCase):
             self.assertEqual(self._run_generator(core, "--include-web")[0], 0)
             clean = self._snapshot(base)
             code, out, err = self._run_generator(core, "--check", "--require-web")
-            self.assertEqual((code, out.count("ok          ")), (0, 6), err)
+            self.assertEqual((code, out.count("ok          ")), (0, 5), err)
             self.assertEqual(self._snapshot(base), clean)
             sentinel.write_text("web sentinel\n", encoding="utf-8")
             drifted = self._snapshot(base)
             code, out, err = self._run_generator(core, "--check", "--require-web")
             self.assertEqual(code, 1)
-            self.assertEqual((out.count("ok          "), out.count("DRIFT       ")), (5, 1), out)
+            self.assertEqual((out.count("ok          "), out.count("DRIFT       ")), (4, 1), out)
             self.assertIn("DRIFT       web:", out)
             self.assertIn("1 generated target(s) drifted", err)
             self.assertIn("--include-web", err)
@@ -829,8 +786,8 @@ class ExecutionProfileContentTests(unittest.TestCase):
                             self.assertTrue(source.exists(), source)
                             self.assertTrue(_defines(source, entry["symbol"]))
                             checked += 1
-        # 83 supported entrypoints declared by the six-profile registry (generated fixture count).
-        self.assertEqual(checked, 83)
+        # 81 supported entrypoints declared by the six-profile registry (generated fixture count).
+        self.assertEqual(checked, 81)
 
     def test_r_is_externally_federated_and_never_a_core_runtime_surface(self) -> None:
         payload = _owner_payload()
@@ -868,12 +825,13 @@ class ExecutionProfileContentTests(unittest.TestCase):
         for operation in ("compile", "fit", "import", "export"):
             for surface, cell in canonical["operations"][operation].items():
                 self.assertEqual(cell["status"], U, f"{operation}.{surface}")
-        # Per surface, no symbol serves two operations.
+        # Per surface, no symbol serves two operations; the argument of `command` names the command.
         for surface in EXPECTED_SURFACES:
             symbols = [
                 entry["symbol"]
                 for operation in EXPECTED_OPERATIONS
                 for entry in canonical["operations"][operation][surface].get("entrypoints", [])
+                if entry["symbol"] != "command"
             ]
             self.assertEqual(len(symbols), len(set(symbols)), surface)
         # The CLI behind MATLAB/Octave and R really has exactly these n4a commands, and none for calibration.
@@ -996,12 +954,10 @@ class HostDataAndApiTests(unittest.TestCase):
                     checked.add(owner)
         self.assertEqual(
             checked,
-            {"runBrowserPipeline", "BrowserNativePipeline", "predictBrowserPipeline", "loadBrowserPipeline",
-             "calibrate", "predictCalibrated", "loadCalibrated", "exportCalibrated",
+            {"run", "predict", "loadModel", "export", "calibrate", "predictCalibrated", "applyCalibration",
              "produceN4aNative", "inspectN4aBytes", "predictN4aNative", "retrainN4aNative",
              "openN4aContainer", "writeN4aContainer",
-             "readPortableArchiveV2", "writeNativePredictorPackage", "writeNativeRefitPackage",
-             "replayMethodsArchiveV2",
+             "readPortableArchiveV2", "replayMethodsArchiveV2",
              "writeOnnxLinear", "inspectOnnxLinear", "predictOnnxLinear"},
         )
 
@@ -1022,8 +978,7 @@ class HostDataAndApiTests(unittest.TestCase):
         wasm_exports = set(re.findall(r"^export (?:async )?(?:const|function|class) (\w+)", _read(ROOT / "bindings/wasm/src/index.js"), re.MULTILINE))
         for name in ("runtimeContracts", "artifactContracts", "controllerCapabilities", "requiredKeywordRegistryEntries", "portableOperatorClasses"):
             self.assertNotIn(name, wasm_exports)
-        for name in ("executionProfiles", "capabilityManifest", "runtimeSurfaces"):
-            self.assertIn(name, wasm_exports)
+        self.assertIn("capabilityManifest", _read(ROOT / "bindings/wasm/src/index.js"))
         rust_public = set(re.findall(r"^pub (?:const|fn|struct) (\w+)", _read(ROOT / "bindings/rust/nirs4all/src/lib.rs"), re.MULTILINE))
         for name in ("RUNTIME_CONTRACTS", "RuntimeContract", "runtime_contracts", "ARTIFACT_CONTRACTS", "ArtifactContract",
                      "artifact_contracts", "CONTROLLER_CAPABILITIES", "ControllerCapability", "PORTABLE_OPERATOR_CLASSES",
@@ -1034,8 +989,6 @@ class HostDataAndApiTests(unittest.TestCase):
         matlab = {path.stem for path in (ROOT / "bindings/matlab/+nirs4all").glob("*.m")}
         for name in ("runtimeContracts", "artifactContracts", "controllerCapabilities", "requiredKeywordRegistryEntries"):
             self.assertNotIn(name, matlab)
-        for name in ("executionProfiles", "executionProfilesJson", "capabilityManifest", "runtimeSurfaces"):
-            self.assertIn(name, matlab)
 
 
 if __name__ == "__main__":

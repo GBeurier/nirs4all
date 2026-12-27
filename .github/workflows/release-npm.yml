@@ -128,7 +128,7 @@ jobs:
         run: npm pack --dry-run
 
       - name: Smoke the built WASM facade
-        run: node --input-type=module -e "import * as core from './bindings/wasm/src/index.js'; if (typeof core.runBrowserPipeline !== 'function') throw new Error('missing public browser workflow');"
+        run: node --input-type=module -e "import * as core from './bindings/wasm/src/index.js'; if (typeof core.run !== 'function') throw new Error('the package has no run');"
 
       - name: Validate tag matches package.json version
         if: startsWith(github.ref, 'refs/tags/v')

@@ -37,6 +37,8 @@ struct Toy {
     code: &'static str,
     models: Mutex<BTreeMap<u64, Vec<f64>>>,
     calls: Mutex<Vec<Value>>,
+    /// The samples and the columns of each fit.
+    tables: Mutex<Vec<(Vec<String>, NumericMatrix)>>,
     study: Mutex<BTreeMap<String, Value>>,
     prunes: bool,
     /// Those of `n_jobs`.
@@ -50,6 +52,7 @@ fn toy(language: &'static str) -> Arc<Toy> {
         code: "a1",
         models: Mutex::default(),
         calls: Mutex::default(),
+        tables: Mutex::default(),
         study: Mutex::default(),
         prunes: language == "python",
         workers: Mutex::default(),
@@ -124,6 +127,9 @@ fn column(x: &NumericMatrix, col: usize) -> impl Iterator<Item = f64> + Clone + 
 impl Toy {
     fn fit(&self, call: &HostCall<'_>) -> Result<HostAnswer, HostError> {
         let x = call.rows.x.unwrap();
+        let ids = call.rows.sample_ids.iter().map(ToString::to_string);
+        let table = (ids.collect(), x.clone());
+        self.tables.lock().unwrap().push(table);
         let mut answer = HostAnswer::default();
         let model = match acting(call) {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
@@ -1375,6 +1381,81 @@ fn a_host_step_reads_each_source_alone() {
         predict_pipeline(&new, &library(), "host-replay")
     })
     .unwrap();
+}
+
+/// The table after `merge: all`: the columns of each branch in the written order, then the
+/// predictions in the same order. The models of published 1.10.0 read them so.
+#[test]
+fn merge_all_keeps_the_written_order_of_the_branches() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let snv = json!({"class": SNV});
+    // The spread of its predictions tells a model: 1, 100 or 10000 times that of the line.
+    let line = |slope: f64| json!({"model": {"class": LINE, "params": {"slope": slope}}});
+    let neutral = super::stack::neutral();
+    let (r, s) = ("raw", "snv");
+    for (branches, columns, slopes) in [
+        (
+            json!([[line(100.)], [snv, line(1.)], [line(1e4)]]),
+            vec![r, s, r],
+            vec![1, 0, 2],
+        ),
+        (
+            json!([[snv, line(1e4)], [line(1.)]]),
+            vec![s, r],
+            vec![2, 0],
+        ),
+        (
+            json!([[line(1.)], [snv, line(1e4)]]),
+            vec![r, s],
+            vec![0, 2],
+        ),
+        (
+            json!({"b": [line(1e4)], "a": [snv, line(1.)]}),
+            vec![r, s],
+            vec![2, 0],
+        ),
+    ] {
+        for between in [None, Some(&neutral)] {
+            let host = toy("toy");
+            let mut dsl = vec![json!({"branch": branches}), json!({"merge": "all"})];
+            dsl.extend(between.cloned());
+            dsl.push(line(1.));
+            hosted(&host, json!(dsl), &data, json!({})).unwrap();
+            let width = 7 * columns.len() + slopes.len();
+            let tables = host.tables.lock().unwrap();
+            let read = tables.iter().filter(|(_, table)| table.cols > 7);
+            let read = Vec::from_iter(read);
+            assert!(read.len() > 1, "the folds and the refit");
+            for (ids, table) in read {
+                assert_eq!(table.cols, width);
+                for (id, found) in ids.iter().zip(table.values.chunks(width)) {
+                    let at = (0..12).find(|at| row(*at) == *id).unwrap();
+                    let raw = values(&data, at);
+                    for (name, block) in columns.iter().zip(found.chunks(7)) {
+                        // SNV gives each row the mean 0.
+                        let own = block.iter().zip(&raw).all(|(a, b)| (a - b).abs() < 1e-12);
+                        let centred = block.iter().sum::<f64>().abs() < 1e-9;
+                        assert_eq!((own, centred), (*name == r, *name == s), "{branches}");
+                    }
+                }
+                let spread = |col: usize| {
+                    let centre = mean(column(table, col));
+                    let far = column(table, col).map(|v| (v - centre).abs());
+                    far.fold(0., f64::max)
+                };
+                let mut order = Vec::from_iter(0..slopes.len());
+                order.sort_by(|a, b| {
+                    spread(width - slopes.len() + a).total_cmp(&spread(width - slopes.len() + b))
+                });
+                let mut expected = Vec::from_iter(0..slopes.len());
+                expected.sort_by_key(|at| slopes[*at]);
+                assert_eq!(order, expected, "{branches}");
+            }
+        }
+    }
 }
 
 /// A stack gives an array of sources x columns to an operator that reads it, and a list keeps

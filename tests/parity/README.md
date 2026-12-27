@@ -13,8 +13,8 @@ The initial shared cases are:
   `_range_` / `param`.
 
 `expected/portable_python_oracle.json` is frozen from the full Python
-`nirs4all` library. It remains the retained MATLAB/Octave portable runner's
-reference and historical Python/R/Rust evidence. The former JS execution
+`nirs4all` library. It is the reference of the portable runner of Core
+and historical Python/R/Rust evidence. The former JS execution
 comparison is preserved verbatim as non-executable `.txt` under
 [`reference/core-js-runner`](reference/core-js-runner/README.md), with source
 provenance and hashes. No production test imports the retired JS runner.
@@ -27,13 +27,6 @@ with Methods 1.10.0, SciPy 1.17.1 and sklearn 1.9.1 using
 SciPy computes the smooth and the Methods role partitions the declared
 coordinates. sklearn fits each PLS candidate on the resulting train rows.
 The generator also writes the identical Rust crate copy.
-
-Active JS `bindings/wasm/tests/parity.test.js` checks the independent R/Python
-MBPLS and corrected Python n4m GroupSparsePLS held-out vectors directly through
-Methods, preserving `<1e-10`. `native-augmentation.test.js` preserves the 22
-native/R cases in `fixtures/native_x_augmentation_cases.json`, their input/seed,
-provenance and `1e-10 * max(1, abs(expected))` tolerance. These primitive checks
-do not establish DAG workflow parity.
 
 The [installed workflow tests](workflows/README.md) exercise native project
 history, ragged data with two targets, and U07 predictor interchange. Run

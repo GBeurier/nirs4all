@@ -20,7 +20,7 @@ class MatlabPackageTest(unittest.TestCase):
             archive = Path(first.stdout.strip())
             expected = archive.read_bytes()
             with zipfile.ZipFile(archive) as package:
-                self.assertIn("nirs4all/tests/native_runtime.m", package.namelist())
+                self.assertIn("nirs4all/tests/functions.m", package.namelist())
                 self.assertIn("nirs4all/tests/fixtures/workflow_dense.json", package.namelist())
                 self.assertEqual(
                     package.read("nirs4all/tests/fixtures/procedure_charts_v1.json"),

@@ -581,6 +581,60 @@ fn a_final_model_reads_features_and_chosen_models() {
     assert_anchor("native.merge.predictions.selectors", dsl, data, QUERY);
 }
 
+/// A step that changes no value.
+pub(super) fn neutral() -> Value {
+    json!({"class": SCALE, "params": {"with_mean": false, "with_std": false}})
+}
+
+/// Each branch gives its columns to `merge: all`, also one that holds only a model. A neutral
+/// step after the merge changes nothing.
+#[test]
+fn a_final_model_reads_the_columns_of_a_branch_without_a_step() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let steps = json!([[ridge(0.1)], [{"class": SNV}, pls(2)], [ridge(5.0)]]);
+    let named = json!({"weak": steps[0], "snv": steps[1], "strong": steps[2]});
+    let all = json!({"features": "all", "predictions": "all"});
+    for (branch, merge) in [
+        (&steps, json!("all")),
+        (&named, json!("all")),
+        (&named, all),
+    ] {
+        let name = "native.merge.all.models_only";
+        let direct = json!([{"branch": branch}, {"merge": merge}, ridge(0.5)]);
+        let after = json!([{"branch": branch}, {"merge": merge}, neutral(), ridge(0.5)]);
+        for dsl in [direct, after] {
+            assert_anchor(name, dsl, "native_spectra_40x28", QUERY);
+        }
+    }
+}
+
+/// The same for classes: a neutral step in the branches or after the merge changes nothing.
+#[test]
+fn a_final_classifier_reads_the_columns_of_a_branch_without_a_step() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = graded(three);
+    let models = [classifier(LOGISTIC, 1), classifier(LOGISTIC, 2)];
+    let last = classifier(LOGISTIC, 2);
+    let scores = |dsl: Value| class_scores(&run(dsl, &data).unwrap(), &data);
+    let branch = json!({"branch": models.each_ref().map(|model| json!([model]))});
+    let stepped = json!({"branch": models.each_ref().map(|model| json!([neutral(), model]))});
+    let expected = scores(json!([stepped, {"merge": "all"}, last]));
+    let once = json!({"merge": {"predictions": "all", "include_original": true}});
+    assert_ne!(scores(json!([branch, once, last])).1, expected.1);
+    for dsl in [
+        json!([branch, {"merge": "all"}, last]),
+        json!([branch, {"merge": "all"}, neutral(), last]),
+    ] {
+        let found = scores(dsl);
+        assert_eq!(found.0, expected.0);
+        assert_near(found.1, expected.1);
+    }
+}
+
 /// With `test_aggregation`, the record has the branch models of the folds, and new rows are
 /// read with them alone.
 #[test]

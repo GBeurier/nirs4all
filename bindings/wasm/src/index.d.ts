@@ -1,50 +1,148 @@
-export { runBrowserNumericalProcedure, runBrowserPipeline, loadBrowserPipeline, predictBrowserPipeline, BrowserNativePipeline } from './browser-native-pipeline.js';
-export type { BrowserStackRecipe, BrowserRuntimeOptions, BrowserOperands, BrowserOperation, ProcedureMatrix } from "./browser-native-pipeline.js";
-/** Run staged Methods estimators and nested stacks with the Core controller. */
-export function runStagedSelectionPipeline(
-  dataset: import("./browser-native-pipeline.js").BrowserNativeDatasetRecord,
-  options: import("./browser-native-pipeline.js").BrowserRuntimeOptions & {stack: import("./browser-native-pipeline.js").BrowserStackRecipe}
-): Promise<import("./browser-native-pipeline.js").BrowserNativePipeline>;
-export function runStagedSelectionPipeline(
-  dataset: import("./browser-native-pipeline.js").BrowserNativeDatasetRecord,
-  options: import("./browser-native-pipeline.js").BrowserNativePipelineOptions
-): ReturnType<typeof import("./browser-native-pipeline.js").runBrowserPipeline>;
-/** Run a DAG-ranked selection recipe with a registered host task controller. */
-export function runStagedSelectionPipeline(
-  recipe: string,
-  invoke: (taskJson: string) => string,
-  options?: { dagMl?: { execute_staged_selection_json(recipe: string, invoke: (taskJson: string) => string): string } }
-): Promise<string>;
+// The functions of every language, then the parts that the products read.
+import type { Controller, ControllerFunctions } from './host.js';
 
-export { openExperiment } from './result-view.js';
-export type {
-  ExperimentResult, NativeLinkedScoreSummary, NativePredictionRow, NativeResultReport,
-  NativeResultsManifest, OofAverageBlock,
-} from './result-view.js';
-export { Workflow, run, predict, retrain, exportWorkflow, load } from './workflow.js';
-export type { WorkflowOptions, WorkflowExport, WorkflowPrediction, DagWorkflowReplayResult } from './workflow.js';
+export type Numbers = readonly number[] | Float32Array | Float64Array;
+/** The rows of a matrix. `NaN` and `null` are missing values. */
+export type Matrix = readonly (Numbers | readonly (number | null | bigint)[])[] | { data: Numbers; rows: number; cols: number };
+export type Targets = Numbers | readonly (string | boolean | number | null)[] | Matrix | Record<string, readonly (string | number | null)[]>;
+export type Names = readonly (string | number | bigint)[];
+export type Metadata = Record<string, readonly (string | number | boolean | null | undefined)[]>;
+/** An answer of Core, with the names of docs/. `nativeJSON` gives its exact text. */
+export type Answer = Record<string, any>;
+
+export interface Fold { fold_id: string; train_sample_ids: readonly string[]; validation_sample_ids: readonly string[] }
+export interface DatasetOptions {
+  sampleIds?: Names; metadata?: Metadata; groups?: string | readonly (string | number | null)[]; repetition?: string;
+  /** The metadata column of a unit larger than the sample: its rows count once in the scores. */
+  independentUnitIds?: string;
+  /** One name for all rows, one for each, or the numbers of the rows of each partition, from 0. */
+  partition?: string | readonly string[] | Record<string, Numbers>;
+  /** The column of the target, when `X` is the path of one table. */
+  target?: string; wavelengths?: Numbers; unit?: string; featureNames?: Names; targetNames?: readonly string[];
+  taskType?: 'regression' | 'classification'; folds?: readonly Fold[]; aggregate?: unknown; operands?: unknown; name?: string;
+}
+export interface Dataset { readonly record: string; toJSON(): Answer }
+/** Files that IO reads (not on a page): a table, a file of an instrument, a folder, several files, or a configuration. */
+export type Files = string | readonly string[] | Record<string, unknown>;
+/** A dataset, its record, its files, a matrix, or the arguments of `dataset` in one object. */
+export type Data = Dataset | string | Matrix | { X: Matrix | Record<string, Matrix> | Files; y?: Targets } & DatasetOptions | Answer;
+export function dataset(X: Data | Record<string, Matrix> | Files, y?: Targets | null, options?: DatasetOptions): Promise<Dataset>;
+
+/** A recipe: its steps, an object that holds them, JSON text, or the path of a JSON or YAML file. */
+export type Recipe = string | readonly unknown[] | Record<string, unknown>;
+export interface Step { class: string; params: Record<string, unknown> }
+export function operator(name: string, params?: Record<string, unknown>): Step;
+export function controller(functions: ControllerFunctions): Controller;
+export interface ExpandOptions { seed?: number; sample?: number; start?: number; stop?: number; changes?: boolean }
+export function expandRecipe(recipe: Recipe, options?: ExpandOptions): Promise<Answer>;
+export function generateVariants(recipe: unknown, options?: ExpandOptions): Promise<unknown[]>;
+export function getKeywordRegistry(): Promise<Answer[]>;
+
+export interface Tuning {
+  /** Receives the finished trials after each new one. `false` stops the search. */
+  progressCallback?: (found: { checkpoint: Answer }) => boolean | void;
+  [option: string]: unknown;
+}
+export interface RunOptions {
+  name?: string; randomState?: number | bigint; refit?: unknown; selection?: unknown; tuning?: Tuning; nJobs?: number;
+  checkpoint?: string; saveArtifacts?: boolean; workspacePath?: string; saveCharts?: boolean; resultsPath?: string; testData?: Data;
+  sourceId?: string; predictionNames?: readonly string[];
+  /** Receives each finished task. An error that it throws stops the run. */
+  progress?: (task: Answer) => void;
+}
+export interface Model {
+  readonly kind: 'run' | 'runs' | 'fit' | 'multimodal'; readonly runId: string | string[] | undefined; readonly charts: string[];
+  readonly config: Answer | undefined; readonly outcome: Answer; readonly run: Answer | undefined; readonly blocks: Answer[] | undefined;
+  readonly failed: Answer[] | undefined; toJSON(): Answer;
+}
+export interface Session {
+  model: Model | undefined; readonly pipeline: Recipe | undefined; readonly options: RunOptions | undefined;
+  run(data: Data | readonly Data[], options?: RunOptions): Promise<Model>;
+}
+/** A result, a session, or the path or the bytes of a `.n4a` file. */
+export type ModelSource = Model | Session | string | Uint8Array;
+export function run(pipeline: Recipe | readonly Recipe[], data: Data | readonly Data[], options?: RunOptions): Promise<Model>;
+export function runMultimodal(data: Data, pipeline: Recipe, sourcePolicies: unknown): Promise<Model>;
+export function session(pipeline?: Recipe, options?: RunOptions): Session;
+export interface Prediction extends Answer {
+  y_pred: any[]; sample_ids: string[]; target_names: string[]; y_proba?: number[][]; class_names?: (string | number)[];
+}
+export function predict(model: ModelSource, data: Data, options?: { sampleIds?: Names }): Promise<Prediction>;
+export interface RowTable extends Answer { sample_ids: string[]; values: number[][] }
+export function transform(model: ModelSource, data: Data, step?: string, options?: { sampleIds?: Names }): Promise<RowTable[]>;
+export function retrain(model: ModelSource, data: Data, options?: { mode?: 'full' | 'transfer'; newModel?: Recipe }): Promise<Model>;
+export type ResultKind = 'top' | 'best' | 'query' | 'report' | 'models' | 'classes' | 'notes' | 'validate' | 'compare' | 'summary' | 'steps';
+export function results(from: Model | Session | Workspace | Experiment, what?: ResultKind, options?: Record<string, unknown>): Promise<any>;
+export function model(from: Model | Session | Workspace, row?: string | Answer): Promise<Model>;
+export function explain(model: ModelSource, data: Data, options?: Record<string, unknown>): Promise<Answer>;
+declare function exportModel(model: ModelSource): Promise<Uint8Array>;
+declare function exportModel(model: ModelSource, path: string): Promise<string>;
+export { exportModel as export };
+export function loadModel(file: string | Uint8Array): Promise<Model>;
+export function loadSession(file: string | Uint8Array): Promise<Session>;
+export function inspectN4a(file: string | Uint8Array): Promise<Answer>;
+export function trainedOn(model: ModelSource, data: Data): Promise<boolean>;
+export function trainingColumns(trained: ModelSource | Data, data: Data): Promise<number[][]>;
+export function nativeJSON(value: Model | Answer): string;
+
+export interface CalibrationOptions {
+  coverages?: number | readonly number[]; unit?: string; groupBy?: string | readonly string[]; multiTargetPolicy?: string; smallSamplePolicy?: string;
+  trainingUnitIds?: Names;
+}
+export interface RowNames { unitIds?: Names; groups?: Metadata; originIds?: Names }
+export function calibrate(model: ModelSource, data: Data, options?: CalibrationOptions & { partition?: string; archive?: string }): Promise<Answer>;
+export function calibratePredictions(yTrue: Targets, yPred: Numbers | Matrix, sampleIds: Names, options?: CalibrationOptions & RowNames & {
+  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; trainingIds?: Names; model?: string; archive?: string }): Promise<Answer>;
+export function applyCalibration(calibration: Answer | string, yPred: Numbers | Matrix, sampleIds: Names, options?: RowNames & { yTrue?: Targets }): Promise<Answer>;
+export interface Interval { coverage: number; target: number; lower: number[]; upper: number[] }
+export interface CalibratedPrediction extends Prediction { intervals: Interval[]; calibration: Answer | string }
+export function predictCalibrated(calibration: Answer | string, prediction: Prediction | Numbers | readonly Numbers[],
+  options?: { sampleIds?: Names; unitIds?: Names; groups?: Metadata }): Promise<CalibratedPrediction>;
+export function conformalMetrics(prediction: CalibratedPrediction, yTrue: Targets, options?: { sampleIds?: Names; unitIds?: Names; groups?: Metadata }): Promise<Answer[]>;
+export interface AuditOptions {
+  mode?: string; partition?: string; sliceBy?: string | readonly string[]; trainingIds?: Names; calibration?: Answer | { data: Data; partition?: string } & CalibrationOptions;
+}
+export function robustness(model: ModelSource, data: Data, scenarios: string | Answer | readonly Answer[],
+  options?: AuditOptions & { training?: Data; sources?: string | readonly string[]; operands?: unknown }): Promise<Answer>;
+export interface Points { sample_ids: Names; values: Numbers | Matrix; classes?: readonly (string | number)[] }
+export interface Case { points: Points; calibration?: Points; scenario?: Answer }
+export function robustnessReport(data: Data, reference: Case, scenarios: readonly Case[], options?: AuditOptions): Promise<Answer>;
+export function robustnessRows(report: Answer): Promise<Answer[]>;
+export function changeSpectra(datasets: Data | readonly Data[], scenario: Answer, options?: { sources?: string | readonly string[] }): Promise<string[]>;
+
+export interface Workspace { readonly kind: 'workspace'; readonly path: string; readonly workspaceId: string; readonly revision: number }
+export interface Experiment extends Answer { readonly kind: 'experiment'; readonly path?: string; readonly model?: string | Uint8Array }
+export type WorkspacePlace = Workspace | string;
+export function getActiveWorkspace(): Promise<string>;
+export function setActiveWorkspace(path?: string): Promise<string>;
+export function workspace(workspace: WorkspacePlace, operation: string, fields?: Record<string, unknown>): Promise<any>;
+export function createWorkspace(path: string, projectId?: string): Promise<Workspace>;
+export function openWorkspace(path: string): Promise<Workspace>;
+export function importWorkspace(archive: string, path: string): Promise<Workspace>;
+export function saveExperiment(run: ModelSource, destination: string, modelArchive?: string): Promise<Experiment>;
+export function openExperiment(from: string | Record<string, Uint8Array>): Promise<Experiment>;
+export interface RecordOptions { name?: string; id?: string; metadata?: Record<string, unknown> }
+export function saveWorkspaceCalibratedResult(workspace: WorkspacePlace, calibration: Answer, options?: RecordOptions): Promise<string>;
+export function loadWorkspaceCalibratedResult(workspace: WorkspacePlace, id: string): Promise<Answer>;
+export function saveWorkspaceRobustnessReport(workspace: WorkspacePlace, report: Answer, options?: RecordOptions): Promise<string>;
+export function loadWorkspaceRobustnessReport(workspace: WorkspacePlace, id: string): Promise<Answer>;
+
+export function command(name: string, options?: Record<string, unknown>, record?: unknown): Promise<any>;
+export function chart(name: string | Answer, options?: { result?: unknown; dataset?: Data; [option: string]: unknown }): Promise<any>;
+export function resolvePythonRuntime(requirements: unknown, python: string, uv: string, wheelhouse: string): Promise<Answer>;
+export function resolveRRuntime(requirements: unknown, bundle: string): Promise<Answer>;
+export function preparePythonRuntime(lock: unknown, destination: string, python: string, uv: string, wheelhouse: string, restoreInventorySha256?: string): Promise<Answer>;
+export function prepareRRuntime(lock: unknown, destination: string, bundle: string, restoreInventorySha256?: string): Promise<Answer>;
+export function bindTrainingRuntimes(trainingRequest: string, request: unknown): Promise<Answer>;
+export function restoreRuntimes(workspace: string, request: unknown, destination: string): Promise<Answer>;
+/** Use Core and Methods compiled to WebAssembly also in Node.js, as a page does. */
+export function useWasm(settings?: false | { methods?: unknown; onTrainingAugmentation?: (receipt: Answer) => void }): void;
 
 export interface Upstream {
   key: 'dag_ml' | 'dag_ml_data' | 'formats' | 'io' | 'datasets' | 'methods';
   candidates: readonly string[];
   role: string;
 }
-
-export interface UpstreamProxy {
-  key: Upstream['key'];
-  import(): Promise<unknown>;
-}
-
-export interface LocalImplementationRegistry {
-  register_loss(lossReference: unknown, implementation: unknown): unknown;
-  register_metric(metricReference: unknown, implementation: unknown): unknown;
-  bind_training_loss(nodeTask: unknown, roleIndex?: number): unknown;
-}
-
-export interface LocalImplementationRegistryModule<T extends LocalImplementationRegistry = LocalImplementationRegistry> {
-  LocalImplementationRegistry: new () => T;
-}
-
 export interface PipelineDefinition {
   name: string;
   description: string;
@@ -238,26 +336,6 @@ export function createDagMlModelManifest(options: {
 export function createJsEstimatorController(options: JsEstimatorControllerOptions): JsEstimatorController;
 /** Host async phase adapter; not accepted by DAG-ML's synchronous WASM callback. */
 export function createAsyncJsEstimatorController(options: AsyncJsEstimatorControllerOptions): AsyncJsEstimatorController;
-export function createN4mModelController(
-  options: Omit<JsEstimatorControllerOptions, 'controllerId' | 'createEstimator' | 'restoreEstimator'> & {
-    controllerId?: string;
-    modelType: string;
-    methods: {
-      fitModel(modelType: string, X: { data: Float64Array; rows: number; cols: number },
-        y: { data: Float64Array; rows: number; cols: number }, nComponents: number,
-        params: number[]): unknown;
-      predictModel(model: unknown, X: { data: Float64Array; rows: number; cols: number }):
-        { data: Float64Array; rows: number; cols: number };
-    };
-  },
-): JsEstimatorController;
-export function createRandomForestController(
-  options: Omit<JsEstimatorControllerOptions, 'controllerId' | 'createEstimator' | 'restoreEstimator'> & {
-    controllerId?: string;
-    task?: 'regression' | 'classification';
-  },
-): Promise<JsEstimatorController>;
-
 export interface NativePredictorDescriptorV1 {
   descriptor_type: 'dagml.native_predictor_descriptor.v1';
   schema_version: 1;
@@ -308,79 +386,13 @@ export interface ArchiveV2ReplayResult {
 }
 
 export const upstreams: readonly Upstream[];
-export const runtimeSurfaces: readonly RuntimeSurface[];
 export function capabilityManifest(): CapabilityManifest;
-export function executionProfiles(): ExecutionProfiles;
-
-export function upstream(name: string): Upstream | null;
-export function importUpstream(name: string): Promise<unknown>;
-export function loadFormats(): Promise<unknown>;
-export function loadIo(): Promise<unknown>;
-/** IO-owned assembled schema 3 decoder; requires the optional IO 0.4 peer. */
-export function loadIoAssembledWire(): Promise<{ decodeAssembledFull(value: unknown): unknown }>;
-export function loadDatasets(): Promise<unknown>;
-export function loadMethods(): Promise<unknown>;
-export function loadDagMl(): Promise<unknown>;
-export function loadDagMlData(): Promise<unknown>;
-export function localImplementationRegistry<T extends LocalImplementationRegistry = LocalImplementationRegistry>(
-  dagMlModule?: LocalImplementationRegistryModule<T> | null,
-): Promise<T>;
-export function loadPortableStack(keys?: readonly string[]): Promise<Record<string, unknown>>;
 export function loadMethodsWasm(): Promise<unknown>;
 export function methodsWasm(): unknown;
 export function loadDagMlWasm(): Promise<unknown>;
 export function loadDagMlDataWasm(): Promise<unknown>;
 export function loadDatasetsWasm(): Promise<unknown>;
 export function loadDataIoWasm(): Promise<{ formats: unknown; io: unknown }>;
-
-export const formats: UpstreamProxy;
-export const io: UpstreamProxy;
-export const datasets: UpstreamProxy;
-export const methods: UpstreamProxy;
-export const dagMl: UpstreamProxy;
-export const dagMlData: UpstreamProxy;
-
-export interface BrowserPortableVariant {
-  n_components: number;
-  predictions: number[];
-  /** Regression score. */
-  rmse?: number;
-  /** Classification score. */
-  accuracy?: number;
-  params: Record<string, unknown>;
-  ordinal: string;
-  variant_id: string;
-}
-
-export interface BrowserPortableEvaluation {
-  profile: 'portable_linear_regression.v1' | 'portable_feature_regression.v1'
-    | 'portable_linear_classification.v1' | 'portable_feature_classification.v1';
-  owner_profile: 'pipeline_steps.v1';
-  name: string;
-  rows: number;
-  cols: number;
-  split: { kind: 'all' | 'KennardStone' | 'SPXY'; trainIndices: number[]; testIndices: number[] };
-  splitter?: {
-    type: 'KennardStone' | 'SPXY';
-    params: { test_size: number };
-    distance_prefix_length?: number;
-  };
-  identities: { sample_ids: string[]; training_sample_ids: string[]; evaluation_sample_ids: string[] };
-  targets: number[];
-  variants: BrowserPortableVariant[];
-  selected: BrowserPortableVariant;
-  /** Classification only: evaluated classes absent from the training rows. */
-  unseen_validation_classes?: unknown;
-  owner: { profile: string; decision: { selected_candidate_id: string; selected_score: number }; evidence: unknown };
-}
-
-/** Run the Core portable evaluator (regression or classification, linear or branched) with Methods WASM and return the full decision. */
-export declare function runBrowserPortablePipeline(
-  source: string | Record<string, unknown>,
-  dataset: { X: number[][] | number[]; y: number[]; rows?: number; cols?: number }
-    | import('./browser-native-pipeline.js').BrowserNativeDatasetRecord,
-  options?: { sourceId?: string; methods?: unknown },
-): Promise<BrowserPortableEvaluation>;
 
 export function loadPipelineDefinition(
   source: string | unknown[] | Record<string, unknown>,
@@ -433,26 +445,6 @@ export function readPortableArchiveV2(
   options?: NativePackageReadOptions,
 ): Promise<PortableArchiveV2Payloads>;
 /** Calibration by immutable-base carry through Core (`calibrate-external`); never a fresh writer. */
-export function calibrateNativePackage(
-  baseBytes: ArrayBuffer | ArrayBufferView,
-  outcomeBytes: ArrayBuffer | ArrayBufferView,
-  packageBytes: ArrayBuffer | ArrayBufferView,
-  containerId: string,
-  options?: { entrypoint?: string; memoryBudgetBytes?: number | bigint },
-): Promise<Uint8Array>;
-/** New native Package V2 container bytes from exact TrainingOutcome and Package V2 JSON bytes. */
-export function writeNativePredictorPackage(
-  containerId: string,
-  outcomeBytes: ArrayBuffer | ArrayBufferView,
-  packageBytes: ArrayBuffer | ArrayBufferView,
-  options?: { memoryBudgetBytes?: number | bigint },
-): Promise<Uint8Array>;
-/** New native Package V3 container bytes (storage and inspection only in WASM). */
-export function writeNativeRefitPackage(
-  containerId: string,
-  packageBytes: ArrayBuffer | ArrayBufferView,
-  options?: { memoryBudgetBytes?: number | bigint },
-): Promise<Uint8Array>;
 export function inspectMethodsArchiveV2Predictors(
   archiveBytes: ArrayBuffer | ArrayBufferView,
   options?: NativePackageReadOptions,
@@ -464,264 +456,9 @@ export function replayMethodsArchiveV2(
 ): Promise<ArchiveV2ReplayResult>;
 
 /** Prefix of the language-neutral n4m role step token `n4m:<catalog method id>`. */
-export const N4M_ROLE_PREFIX: 'n4m:';
-/** Schema of the trained n4m role pipeline envelope shared with Python, R and Rust. */
-export const N4M_TRAINED_PIPELINE_SCHEMA: 'nirs4all.n4m.trained_pipeline.v8';
-
-/** A recipe step: `"n4m:<method id>"` or `{ class: "n4m:<method id>", params }`. */
-export type N4mRoleStep = string | { class: string; params?: Record<string, unknown> };
-
-export interface N4mRoleRecipe {
-  pipeline: N4mRoleStep[];
-}
-
-export interface N4mRoleState {
-  method_id: string;
-  n4me_base64: string;
-  sha256: string;
-  /** The state embeds training rows (exported only with `allowTrainingRows`); absent in older envelopes. */
-  contains_training_rows?: boolean;
-  class_names?: (string | number)[];
-}
-
-export interface N4mTrainedPipelineEnvelope {
-  schema: 'nirs4all.n4m.trained_pipeline.v8';
-  recipe: N4mRoleRecipe;
-  n_features: number;
-  /** Fitted input column names, in order, when the fit had names. */
-  feature_names?: string[];
-  states: N4mRoleState[];
-}
-
-export interface N4mRoleDataset {
-  X: Float64Array | number[] | readonly number[] | readonly (readonly number[])[];
-  rows: number;
-  cols: number;
-  /** Column names: stored at fit, then renamed or reordered columns are refused. Without them, columns are positional. */
-  featureNames?: string[];
-}
-
-export interface N4mRoleTrainingDataset extends N4mRoleDataset {
-  /**
-   * Responses of a final regressor (a vector, or one row of targets per sample) or labels of a
-   * final classifier (integer ids, or names mapped in sorted order).
-   */
-  y?: Float64Array | readonly number[] | readonly (readonly number[])[] | readonly (string | number)[];
-  sampleIds?: readonly string[];
-  rowInputs?: N4mFitRowInputs;
-  targetDomain?: N4mTargetDomain;
-  orderedDraws?: N4mOrderedDraws;
-  /** Named Methods fit inputs. Methods refuses inputs the recipe does not consume. */
-  fitInputs?: {
-    sampleWeight?: Float64Array | number[];
-    groups?: number[];
-    featureGroups?: number[];
-    blocks?: number[];
-    axis?: Float64Array | number[];
-    XTarget?: { data: Float64Array; rows: number; cols: number };
-    foldIds?: number[];
-    /** Methods ABI 2.28: the measured value of each training row (the external d of EPO), in row order. */
-    externalParameter?: Float64Array | number[];
-    draws?: readonly (Float64Array | readonly number[])[];
-  };
-}
-
-/** Spectra on a declared axis. X and axis are binary64: a Float64Array or JS numbers (nothing is coerced). */
-export interface N4mSpectra {
-  /** One unique, non-empty ID per row, in row order. */
-  sampleIds: string[];
-  /** Row-major values (sampleIds.length x axis.length), or one row per sample. */
-  X: Float64Array | readonly number[] | readonly (readonly number[])[];
-  /** One finite coordinate per column. */
-  axis: Float64Array | readonly number[];
-  /** Unit label of the axis, for example 'nm' or 'cm-1'. */
-  axisUnit: string;
-  /** Column names, as in N4mRoleDataset. */
-  featureNames?: string[];
-  /** Named per-sample inputs, routed by Methods to the steps that declare them. */
-  rowInputs?: N4mRowInputs;
-}
-
-/** One value per sample, keyed by sample ID: the spectra sampleIds, in the same order. */
-export interface N4mRowValues {
-  sampleIds: readonly string[];
-  values: Float64Array | readonly number[];
-}
-
-export interface N4mRowInputs {
-  /**
-   * The Methods `external_parameter` input (ABI 2.28): the measured value of each sample, the
-   * external d of EPO, at fit and at transform. A misaligned input is refused, never reordered.
-   */
-  externalParameter?: N4mRowValues;
-}
-
-export interface N4mFitRowInputs extends N4mRowInputs {
-  sampleWeight?: N4mRowValues;
-  groups?: { sampleIds: readonly string[]; values: readonly number[] };
-  foldIds?: { sampleIds: readonly string[]; values: readonly number[] };
-}
-
-export interface N4mTargetDomain {
-  alignment: 'paired' | 'independent';
-  sampleIds: readonly string[];
-  values: { data: Float64Array; rows: number; cols: number };
-}
-
-export interface N4mOrderedDraws {
-  sampleIds: readonly string[];
-  values: readonly (Float64Array | readonly number[])[];
-}
-
-/** The `component_scores` result of a projection (N4mRolePipeline.componentScores). */
-export interface N4mComponentScores {
-  name: 'component_scores';
-  /** The input sample IDs, in input order. */
-  sampleIds: string[];
-  /** Row-major scores, rows x cols. */
-  values: Float64Array;
-  rows: number;
-  cols: number;
-  /** The Methods output order of each column, from 1 (not a spectral coordinate). */
-  axis: Float64Array;
-  axisUnit: 'component index';
-  axisProvenance: 'One-based output order';
-}
-
-export interface N4mTrainingSpectra extends N4mSpectra {
-  y?: N4mRoleTrainingDataset['y'];
-  rowInputs?: N4mFitRowInputs;
-  targetDomain?: N4mTargetDomain;
-  orderedDraws?: N4mOrderedDraws;
-  /** Column operands accompany the declared spectra axis. */
-  fitInputs?: Pick<NonNullable<N4mRoleTrainingDataset['fitInputs']>, 'featureGroups' | 'blocks'>;
-}
-
-/** The Methods fact that gives one transformer or selector its output axis. */
-export interface N4mSpectralAxisStep {
-  /** Recipe step index. */
-  step: number;
-  methodId: string;
-  /** `column_aligned`: output column j keeps input position j; `owner_fit_result`: the state publishes `axis`. */
-  basis: 'column_aligned' | 'owner_fit_result';
-  /** The state's `fit_axis` (and `fit_axis_unit`, when published) matched the input axis. */
-  fitAxisVerified: boolean;
-  /**
-   * Input columns that `fit_axis_columns` names: every one, or a subset (for example a resampler
-   * crop). Unnamed columns are not checked; null when the step does not take the axis.
-   */
-  fitAxisCoverage: 'all_columns' | 'partial' | null;
-}
-
-export interface N4mTransformedSpectra {
-  /** The input sample IDs, in input order. */
-  sampleIds: string[];
-  X: Float64Array;
-  rows: number;
-  cols: number;
-  /** Output coordinates, read from Methods (never computed by Core). */
-  axis: Float64Array;
-  axisUnit: string;
-  axisSteps: N4mSpectralAxisStep[];
-}
-
-export type N4mRolePrediction =
-  | { data: number[]; rows: number; cols: number }
-  | { labels: (string | number)[]; rows: number };
-
-export interface N4mRoleCapability {
-  token: string;
-  methodId: string;
-  roles: string[];
-  nodeKinds: string[];
-  parameters: string[];
-}
-
-/**
- * A fitted recipe of n4m role steps, portable as N4ME states. The recipe runs in the native
- * Methods role pipeline (ABI 2.14); this class reads and writes the envelope.
- */
-export class N4mRolePipeline {
-  readonly recipe: N4mRoleRecipe;
-  readonly nFeatures: number;
-  /** Fitted input column names, in order (undefined: positional input). */
-  readonly featureNames: string[] | undefined;
-  /** The fitted `@nirs4all/methods` RolePipeline (transform, decisionFunction, predictProba, stepsInfo). */
-  readonly pipeline: unknown;
-  static fit(recipe: N4mRoleRecipe, dataset: N4mRoleTrainingDataset, options?: { methods?: unknown }): Promise<N4mRolePipeline>;
-  static fromJSON(source: string | N4mTrainedPipelineEnvelope, options?: { methods?: unknown }): Promise<N4mRolePipeline>;
-  /** The envelope; a state embedding training rows is refused unless `allowTrainingRows` is set. */
-  toJSON(options?: { allowTrainingRows?: boolean } | string): N4mTrainedPipelineEnvelope;
-  predict(dataset: N4mRoleDataset): N4mRolePrediction;
-  /**
-   * Fits on typed spectra. The axis reaches the steps whose Methods manifest declares the `axis`
-   * fit input; the fit axis and unit are kept in memory only (not in the envelope).
-   */
-  static fitSpectra(
-    recipe: N4mRoleRecipe,
-    spectra: N4mTrainingSpectra,
-    options?: { methods?: unknown; output?: 'spectra' | 'component_scores' },
-  ): Promise<N4mRolePipeline>;
-  /**
-   * Transforms typed spectra and labels the output with the axis and unit that Methods states.
-   * After fitSpectra the input must be on the fit axis and unit. A restored (or untyped-fitted)
-   * pipeline is refused unless Methods state proves every output axis value and the output unit.
-   * Steps whose coordinates come from their fitted state need `RolePipeline.exportState` in the
-   * Methods runtime (checked at run time) and a state that publishes `fit_axis`.
-   */
-  transformSpectra(spectra: N4mSpectra): N4mTransformedSpectra;
-  /**
-   * Component scores of held-out spectra when the last transformer projects onto components
-   * (for example the LVSE / GCU spectral encoding role), after
-   * `fitSpectra(..., { output: 'component_scores' })` (it records the fit axis).
-   */
-  componentScores(spectra: N4mSpectra): N4mComponentScores;
-  retrain(dataset: N4mRoleTrainingDataset, options?: { methods?: unknown }): Promise<N4mRolePipeline>;
-  dispose(): void;
-}
-
-/** Methods estimators usable as role recipe steps, read from the Methods manifest. */
-export function n4mRoleCapabilities(options?: { methods?: unknown }): Promise<N4mRoleCapability[]>;
-export { dataset, MultimodalPredictor } from './multimodal.js';
-export { generate, tune, NativeTuningResult, loadTuning } from './tuning.js';
-export { tuneBrowser, loadBrowserTuning, BrowserTuningResult } from './browser-tuning.js';
-export type { BrowserTuneOptions } from './browser-tuning.js';
-export type { GenerateOptions, GenerationConstraints, TuneOptions } from './tuning.js';
-export { CalibratedWorkflow, calibrate, predictCalibrated, conformalMetrics, exportCalibrated, loadCalibrated, calibratePredictions, applyCalibration, ConformalRows, ConformalOptions } from './conformal.js';
-export type { PublicDatasetRecord, PublicDataset, MultimodalOptions, MultimodalPrediction } from './multimodal.js';
-
-export { robustness } from './robustness.js';
-
 export { N4aContainer, inspectN4aBytes, openN4aContainer, predictN4aNative, produceN4aNative, retrainN4aNative, writeN4aContainer, writeN4aStream } from './n4a.js';
 export { inspectN4aContainer, N4aInspectionSession } from './n4a-inspection.js';
 export { writeOnnxLinear, inspectOnnxLinear, predictOnnxLinear } from './onnx-linear.js';
 export type { OnnxLinearAxes, OnnxLinearInput, OnnxLinearInspection, OnnxLinearOrt, OnnxLinearPrediction } from './onnx-linear.js';
 export type { N4aInspectionDocument, N4aInspectionPort, N4aInspectionArtifact, N4aOwnerPreview } from './n4a-inspection.js';
 export type { N4aBytes, N4aChunkStream, N4aContainerView, N4aMemberBytes, N4aMemoryOptions, N4aOpenOptions, N4aPrediction, N4aProduction, N4aRuntimeOptions, N4aRandomAccessSource, N4aSink, N4aSource, N4aTrainOptions, N4aView, N4aWriteOptions, N4aWriteReceipt, N4aWriteResult, PredictN4aOptions, ProduceN4aOptions } from './n4a.js';
-
-export { predictMultimodalArchive } from './multimodal-archive.js';
-
-export { openWorkspace } from './workspace.js';
-export { nativeWorkspace, nativeWorkspaceCapabilities, openWorkspaceExperiment } from './native-workspace.js';
-export type {
-  NativeWorkspaceOptions, NativeWorkspaceResponse, NativeWorkspaceCapabilities,
-  NativeWorkspaceExperiment, NativeWorkspaceExperimentView,
-} from './native-workspace.js';
-export type { WorkspaceExperimentEvidence, WorkspaceSnapshot } from './workspace.js';
-export {
-  openProcedureChartResults, replayProcedureCharts, reproduceProcedureChartResults,
-  runProcedureCharts, sealProcedureChartResults, validateProcedureChartRecord,
-} from './procedure-charts.js';
-export type {
-  ProcedureChartInput, ProcedureChartOptions, ProcedureChartRecipe, ProcedureChartResults, ProcedureChartRun,
-  ProcedureChartRuntime, ProcedureChartSource,
-} from './procedure-charts.js';
-export { NativePipeline, runPipeline } from "./native-pipeline.js";
-export { PipelineRuns, FittedModel, runPipelines, pipelineResults, pipelineModel, pipelineSave, pipelineTransform, pipelineExplain, loadModel, transfer, trainedOn, trainingColumns, expandRecipe, recipeKeywords, calibratePipeline, predictIntervals, pipelineRobustness, changeSpectra, robustnessReport } from "./pipeline-functions.js";
-export type { ResultRow, ResultRequest, CalibrationOptions, SpectraScenario, RobustnessOptions, PredictedCase, PredictedPoints } from "./pipeline-functions.js";
-
-export { NativeMultimodal, runMultimodal } from "./native-multimodal.js";
-
-export type { NativePipelineStep, NativePipelineRecipe, NativePipelineOptions, NativeStackRecipe, NativeStackRequest, PipelineAggregate, PipelineFold } from "./native-pipeline.js";
-export type { NativeSourcePolicy } from "./native-multimodal.js";
-export type { BrowserNativeDatasetRecord, BrowserNativeStep, BrowserNativeRecipe, BrowserNativePipelineOptions } from "./browser-native-pipeline.js";

@@ -1,67 +1,30 @@
-// Node parity adapter for the ragged multimodal workflow: fit, or cold reopen with explicit retraining.
+// The ragged multimodal workflow in Node.js: fit, or read the models of each language and train them again.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const specifier = process.env.NIRS4ALL_RAGGED_NODE;
-const modulePath = specifier
-  ? pathToFileURL(specifier).href
-  : '../../../bindings/wasm/src/native-multimodal.js';
-const { NativeMultimodal, runMultimodal } = await import(modulePath);
+const { command, nativeJSON } = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE).href);
+const text = (name) => readFileSync(name, 'utf8'), read = (name) => JSON.parse(text(name)), action = process.env.NIRS4ALL_RAGGED_ACTION;
+const ask = async (name, runId, members) => nativeJSON(await command(name, { methodsLibrary: process.env.N4M_LIBRARY_PATH, runId },
+  `{${Object.entries(members).map(([key, value]) => `"${key}":${value}`).join(',')}}`));
+const write = (name, value) => writeFileSync(name, value, { flag: 'wx' });
+const fit = (data, pipeline, runId) => ask('native-multimodal-run', runId, { dataset: text(data), pipeline: text(pipeline), source_policies: text('policies.json') });
+const predict = (model, data, runId) => ask('native-multimodal-predict', runId, { model: text(model), dataset: text(data) });
 
-if (!process.env.NIRS4ALL_IO_JS) throw new Error('NIRS4ALL_IO_JS is required');
-const io = await import(process.env.NIRS4ALL_IO_JS);
-
-const readJson = name => JSON.parse(readFileSync(name, 'utf8'));
-const action = process.env.NIRS4ALL_RAGGED_ACTION;
-
-if (action === 'fit') {
-  const data = readJson('train.json');
-  const policies = readJson('policies.json');
-  const fit = pipeline => runMultimodal(data, pipeline, policies, { io, runId: 'run:node' });
-  await assert.rejects(fit('[]'), /pipeline JSON object/);
-  await assert.rejects(fit('{},"dataset":{}'), SyntaxError);
-  const model = await fit(readFileSync('pipeline.json', 'utf8'));
-  await model.export(resolve('node.json'));
-} else if (action === 'reopen') {
-  const datasets = [['original', readJson('predict.json')], ['fresh', readJson('predict-fresh.json')]];
-  const models = new Map();
+if (action === 'fit') write('node.json', await fit('train.json', 'pipeline.json', 'run:node'));
+else if (action === 'reopen') {
   for (const producer of ['python', 'r', 'octave', 'node']) {
-    const model = await NativeMultimodal.load(readFileSync(`selected-${producer}.json`, 'utf8'));
-    models.set(producer, model);
-    for (const [label, data] of datasets) {
-      const result = await model.predict(data, { io, runId: `run:node:${producer}:${label}` });
-      writeFileSync(`node-from-${producer}-${label}.json`, JSON.stringify(result), { flag: 'wx' });
-    }
+    const model = `selected-${producer}.json`;
+    write(`node-from-${producer}-original.json`, await predict(model, 'predict.json', `run:node:${producer}:original`));
+    write(`node-from-${producer}-fresh.json`, await predict(model, 'predict-fresh.json', `run:node:${producer}:fresh`));
+    write(`retrained-node-from-${producer}.json`, await ask('native-multimodal-retrain', `run:retrain:node:from:${producer}`, { model: text(model), dataset: text('train.json') }));
   }
-  const training = readJson('train.json');
-  for (const [producer, model] of models) {
-    const retrained = await model.retrain(training, { io, runId: `run:retrain:node:from:${producer}` });
-    await retrained.export(resolve(`retrained-node-from-${producer}.json`));
+  for (const name of read('scope-cases.json')) {
+    write(`scope-node-${name}.json`, await fit(`scope-${name}.json`, 'scope-pipeline.json', `run:scope:node:${name}`));
+    if (name === 'target_refit') write('refit-node.json', await predict('scope-node-target_refit.json', 'predict-fresh.json', 'run:node:refit:fresh'));
   }
-  for (const name of readJson('scope-cases.json')) {
-    const model = await runMultimodal(readJson(`scope-${name}.json`),
-      readFileSync('scope-pipeline.json', 'utf8'), readJson('policies.json'),
-      { io, runId: `run:scope:node:${name}` });
-    await model.export(resolve(`scope-node-${name}.json`));
-    if (name === 'target_refit') {
-      const restored = await NativeMultimodal.load(readFileSync('scope-node-target_refit.json', 'utf8'));
-      const result = await restored.predict(readJson('predict-fresh.json'), { io, runId: 'run:node:refit:fresh' });
-      writeFileSync('refit-node.json', JSON.stringify(result), { flag: 'wx' });
-    }
+  for (const name of read('scope-refusals.json')) {
+    const refusal = await fit(`scope-${name}.json`, 'scope-pipeline.json', `run:scope:node:${name}`).then(() => assert.fail(`Accepted invalid origin for ${name}`), (error) => error.message);
+    write(`scope-node-${name}.txt`, refusal);
   }
-  for (const name of readJson('scope-refusals.json')) {
-    try {
-      await runMultimodal(readJson(`scope-${name}.json`),
-        readFileSync('scope-pipeline.json', 'utf8'), readJson('policies.json'),
-        { io, runId: `run:scope:node:${name}` });
-    } catch (error) {
-      writeFileSync(`scope-node-${name}.txt`, error.message, { flag: 'wx' });
-      continue;
-    }
-    assert.fail(`Accepted invalid origin for ${name}`);
-  }
-} else {
-  throw new Error(`Unknown NIRS4ALL_RAGGED_ACTION: ${JSON.stringify(action)} (expected "fit" or "reopen")`);
-}
+} else throw new Error(`Unknown NIRS4ALL_RAGGED_ACTION: ${JSON.stringify(action)} (expected "fit" or "reopen")`);

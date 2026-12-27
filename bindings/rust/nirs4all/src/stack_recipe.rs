@@ -83,8 +83,6 @@ impl StackRecipe {
         };
         let mut request =
             crate::methods_contracts::lower_native_pipeline(facts, &first, &manifests)?;
-        #[cfg(target_arch = "wasm32")]
-        crate::bridge::browser_options(&mut request, facts.declared_folds.is_empty())?;
         let old = &request.graph.nodes[0];
         let meta = "model:ridge";
         for (i, step) in self.bases.iter().enumerate() {
@@ -162,8 +160,6 @@ impl StackRecipe {
             .metadata
             .insert("native_stack_recipe".into(), json!(self));
         request.options.outputs[0].node_id = request.graph.nodes.last().unwrap().id.clone();
-        #[cfg(target_arch = "wasm32")]
-        crate::bridge::browser_options(&mut request, facts.declared_folds.is_empty())?;
         request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
         request.validate().map_err(|e| e.to_string())?;
         Ok(request)

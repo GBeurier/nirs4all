@@ -247,6 +247,61 @@ def bands(data: Path, anchors: Path) -> None:
     case.anchor(anchors / "native.sources.other_bands.json", ([x], steps, [given]), {"no_step_and_two_bands_less": ([x[:, 2:]], [[]], [given[:, 2:]])})
 
 
+def series(data: Path, anchors: Path) -> None:
+    """Spectra, and a growth curve of two to six observations for each sample."""
+    record, query = (json.loads((data / f"dense_three_sources{end}.json").read_text()) for end in ("", ".query_record"))
+    raw, asked = record["dataset"], query["dataset"]
+
+    def curves(count, first):
+        """The observations of the samples in dataset order: one list of [height, colour] for each."""
+        made = []
+        for i in range(first, first + count):
+            level = float(i * 7 % 11) / 5
+            made.append([[round(level + 0.3 * t + 0.1 * (i * t % 3), 6), round(np.cos(0.9 * i + t), 6)] for t in range(2 + i * 5 % 5)])
+        return made
+
+    def with_series(part, first):
+        dataset = part["dataset"]
+        part |= {"schema": "nirs4all.dataset.v2", "schema_version": 2}
+        ids, made = dataset["sample_ids"], curves(len(dataset["sample_ids"]), first)
+        # The file has the series in another order than the samples.
+        order = list(range(len(ids)))[::-1]
+        packed = [row for i in order for row in made[i]]
+        lengths = [len(made[i]) for i in order]
+        numbers = lambda shape, values: {"dtype": "float64", "shape": shape, "values": values}
+        dataset["sources"] = [next(entry for entry in dataset["sources"] if entry["name"] == raw_name), {
+            "source_kind": "ragged_series", "name": "growth", "sample_ids": [ids[i] for i in order],
+            "representation_id": "series_mv", "axes": ["sample", "time", "variable"],
+            "array": numbers([len(packed), 2], packed),
+            "offsets": {"dtype": "int64", "shape": [len(ids) + 1], "values": [0, *np.cumsum(lengths).tolist()]},
+            "time_coordinates": numbers([len(packed)], [float(t) for length in lengths for t in range(length)]),
+            "channel_names": ["height", "colour"], "time_unit": "d",
+            "presence_mask": {"dtype": "bool", "shape": [len(ids)], "values": [True] * len(ids)},
+        }]
+        return made
+
+    raw_name = raw["sources"][0]["name"]
+
+    def table(part):
+        entry = part["dataset"]["sources"][0]
+        place = {name: i for i, name in enumerate(entry["sample_ids"])}
+        return np.array(entry["array"]["values"], dtype=float)[[place[name] for name in part["dataset"]["sample_ids"]]]
+
+    made, new = with_series(record, 0), with_series(query, 100)
+    write(data / "dense_and_series.json", record)
+    write(data / "dense_and_series.query_record.json", query)
+    # For each channel: mean, standard deviation, lowest and highest value. Then the number of observations.
+    statistics = lambda rows: [f(np.array(rows)[:, k]) for k in (0, 1) for f in (np.mean, np.std, np.min, np.max)]
+    summary = lambda curves: np.array([[*statistics(rows), len(rows)] for rows in curves], dtype=float)
+    first = lambda curves: np.array([rows[0] for rows in curves], dtype=float)
+    case = Case(raw["sample_ids"], raw["y"]["values"], record["fold_ids"], raw["partitions"]["values"], asked["sample_ids"])
+    x, other = table(record), table(query)
+    form = lambda read: ([x, read(made)], [[snv], []], [other, read(new)])
+    turned = ([x, summary(made)[::-1]], [[snv], []], [other, summary(new)[::-1]])
+    wrong = {"spectra_alone": ([x], [[snv]], [other]), "first_observation": form(first), "series_of_other_samples": turned}
+    case.anchor(anchors / "native.sources.series.json", form(summary), wrong)
+
+
 def scan(x, r):
     """The scan `r` of each sample: another gain, and a wave of its own."""
     i, j = np.arange(len(x))[:, None], np.arange(x.shape[1])[None, :]
@@ -331,6 +386,7 @@ def repetitions(data: Path, anchors: Path) -> None:
 def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
     sources(out / "data", out / "anchors")
+    series(out / "data", out / "anchors")
     bands(out / "data", out / "anchors")
     repetitions(out / "data", out / "anchors")
 

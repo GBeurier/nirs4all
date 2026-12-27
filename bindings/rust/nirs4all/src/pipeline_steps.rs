@@ -7,7 +7,7 @@ use dag_ml_core::{ExecutionPlan, GraphSpec, NodeId, NodeKind, NodeSpec, DSL_SOUR
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{read_rows, FittedPipeline};
+use super::{read_rows, runtime_for_series, FittedPipeline};
 use crate::methods::{ReadColumns, ShownSteps, StepRows};
 use crate::run_result::{described, RANDOM_STATE};
 
@@ -221,6 +221,7 @@ fn transform(
         metadata: &metadata,
     };
     let step = asked_step(record.get("step"))?;
+    runtime_for_series(record, library)?;
     let rows = read_rows(record, "pipeline-transform", &["step"], x)?;
     let order = rows.sample_ids.clone();
     steps.rows(step, &order, || {

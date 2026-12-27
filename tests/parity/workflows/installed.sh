@@ -61,12 +61,11 @@ RS
     "${OCTAVE:-octave-cli}" --version
 } > "$out/runtimes.txt"
 cp "$NODE_CLIENT/package-lock.json" "$out/"
-sha256sum "$NIRS4ALL_CORE_CLI" "$N4M_LIBRARY_PATH" "$NIRS4ALL_MATLAB/+nirs4all/MultimodalPredictor.m" \
-    "$NIRS4ALL_METHODS_MATLAB/+n4m/n4m_multimodal_pipeline_mex.mex" \
+sha256sum "$NIRS4ALL_CORE_CLI" "$N4M_LIBRARY_PATH" "$NIRS4ALL_MATLAB/+nirs4all/run.m" \
     "$NIRS4ALL_RAGGED_NODE" "$NIRS4ALL_IO_JS" "$NIRS4ALL_METHODS_JS" "$NIRS4ALL_DAG_JS" > "$out/clients.sha256"
 
 # A missing installed adapter must fail at import, before the fixture is opened.
-if NIRS4ALL_RAGGED_NODE="$work/missing.mjs" node tests/parity/workflows/raw.mjs >"$out/missing.log" 2>&1; then
+if NIRS4ALL_RAGGED_NODE="$work/missing.mjs" node tests/parity/workflows/stacking.mjs >"$out/missing.log" 2>&1; then
     echo "Missing installed Node client was accepted" >&2
     exit 1
 fi

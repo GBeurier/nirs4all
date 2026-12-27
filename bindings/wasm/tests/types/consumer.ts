@@ -1,90 +1,44 @@
+// The types of the package, as a program that uses it sees them.
+import * as nirs4all from 'nirs4all';
 import {
-  dagMl,
-  dagMlData,
-  datasets,
-  formats,
-  importUpstream,
-  inspectMethodsArchiveV2Predictors,
-  inspectN4aBytes,
-  io,
-  loadDagMlDataWasm,
-  loadDagMlWasm,
-  loadDataIoWasm,
-  loadDatasets,
-  loadDatasetsWasm,
-  loadFormats,
-  loadIo,
-  loadIoAssembledWire,
-  localImplementationRegistry,
-  loadMethods,
-  loadMethodsWasm,
-  loadPipelineDefinition,
-  loadPortableStack,
-  methods,
-  methodsWasm,
-  portableClassNames,
-  predictN4aNative,
-  produceN4aNative,
-  retrainN4aNative,
-  openN4aContainer,
-  writeN4aStream,
-  type N4aChunkStream,
-  type N4aContainer,
-  type N4aPrediction,
-  type N4aRandomAccessSource,
-  type N4aSink,
-  type N4aProduction,
-  type N4aView,
-  executionProfiles,
-  type ExecutionProfiles,
-  upstream,
-  upstreams,
-  N4mRolePipeline,
-  n4mRoleCapabilities,
-  type N4mRoleCapability,
-  type N4mRolePrediction,
-  type N4mTrainedPipelineEnvelope,
-  type PipelineDefinition,
-  type NativePredictorDescriptorV1,
-  type Upstream,
-  type UpstreamProxy,
+  capabilityManifest, inspectMethodsArchiveV2Predictors, inspectN4aBytes, loadDataIoWasm, loadPipelineDefinition, openN4aContainer, portableClassNames,
+  predictN4aNative, produceN4aNative, readPortableArchiveV2, retrainN4aNative, upstreams, writeN4aStream,
+  type CapabilityManifest, type ExecutionProfiles, type Model, type N4aChunkStream, type N4aContainer, type N4aPrediction, type N4aProduction,
+  type N4aRandomAccessSource, type N4aSink, type N4aView, type NativePredictorDescriptorV1, type PipelineDefinition, type PortableArchiveV2Payloads,
+  type Prediction, type Upstream,
 } from 'nirs4all';
+import { controller, serve } from 'nirs4all/host';
 
-const definition: PipelineDefinition = loadPipelineDefinition({
-  name: 'typed-consumer',
-  pipeline: [
-    'n4m:preprocessing.scatter.snv',
-    { class: 'n4m:models.pls.cppls', params: { n_components: 2 } },
-  ],
-}, { methods: { methodClass: () => class {} } });
+async function common(): Promise<void> {
+  const data = { X: [Float64Array.of(1, 2), [3, null]], y: [1, 2], metadata: { site: ['n', 's'] } };
+  const recipe = [nirs4all.operator('n4m:preprocessing.scatter.snv'), { model: nirs4all.operator('./models.mjs#line', { alpha: 1 }) }];
+  const model: Model = await nirs4all.run(recipe, data, { randomState: 1, progress: (task) => console.log(task) });
+  const found: Prediction = await nirs4all.predict(model, { data: Float32Array.of(1, 2), rows: 1, cols: 2 }, { sampleIds: [1n] });
+  const bytes: Uint8Array = await nirs4all.export(model), path: string = await nirs4all.export(model, 'model.n4a');
+  const calibration = await nirs4all.calibrate(bytes, data, { coverages: [0.8, 0.9] });
+  const { intervals } = await nirs4all.predictCalibrated(calibration, found);
+  const lower: number[] = intervals[0]!.lower;
+  const session = nirs4all.session(recipe, { refit: false });
+  await session.run(data);
+  await nirs4all.saveExperiment(session, 'folder');
+  // @ts-expect-error The option is randomState.
+  await nirs4all.run(recipe, data, { random_state: 1 });
+  void [path, lower];
+}
+const model = controller({ fit: (x, y, params, { seed, weights }) => [x.cols, seed, weights?.length], predict: (state, x) => Array(x.rows).fill(0), params: { alpha: 1 } });
+// @ts-expect-error A task is regression or classification.
+controller({ task: 'ranking' });
+void [common, model, serve];
 
-const classes: string[] = portableClassNames(definition);
-const upstreamList: readonly Upstream[] = upstreams;
-const firstUpstream: Upstream | null = upstream('methods');
-const localRegistry: Promise<unknown> = localImplementationRegistry();
-const proxy: UpstreamProxy = methods;
-const allProxyKeys: string[] = [formats.key, io.key, datasets.key, dagMl.key, dagMlData.key, proxy.key];
-const profiles: ExecutionProfiles = executionProfiles();
-const profileIds: readonly ('native-workflow' | 'native-conformal' | 'native-methods-package'
-  | 'native-n4a-canonical' | 'n4a-container' | 'onnx-linear-regression')[] = profiles.profiles.map((item) => item.id);
-
-const loaders: Promise<unknown>[] = [
-  importUpstream('methods'),
-  loadFormats(),
-  loadIo(),
-  loadIoAssembledWire(),
-  loadDatasets(),
-  loadMethods(),
-  loadDagMlWasm(),
-  loadDagMlDataWasm(),
-  loadDatasetsWasm(),
-  loadMethodsWasm(),
-];
-const stackPromise: Promise<Record<string, unknown>> = loadPortableStack(['methods', 'formats']);
-const dataIoPromise: Promise<{ formats: unknown; io: unknown }> = loadDataIoWasm();
-const maybeLoadedMethods: unknown = methodsWasm();
-const inspectedPredictors: Promise<readonly NativePredictorDescriptorV1[]> =
-  inspectMethodsArchiveV2Predictors(new Uint8Array());
+const definition: PipelineDefinition = loadPipelineDefinition({ name: 'typed-consumer', pipeline: ['n4m:preprocessing.scatter.snv'] }, { methods: { methodClass: () => class {} } });
+const classes: string[] = portableClassNames(definition), peers: readonly Upstream[] = upstreams;
+const manifest: CapabilityManifest = capabilityManifest(), profiles: ExecutionProfiles = manifest.executionProfiles;
+const io: Promise<{ formats: unknown; io: unknown }> = loadDataIoWasm();
+const predictors: Promise<readonly NativePredictorDescriptorV1[]> = inspectMethodsArchiveV2Predictors(new Uint8Array());
+const payloads: Promise<PortableArchiveV2Payloads> = readPortableArchiveV2(new Uint8Array(), { entrypoint: 'predict-external' });
+// @ts-expect-error Archives are bytes, not JSON text.
+void readPortableArchiveV2('{}');
+void [classes, peers, profiles, io, predictors, payloads];
 
 const n4aRecipe = {
   steps: [
@@ -103,39 +57,7 @@ const n4aPredicted: Promise<N4aPrediction> = predictN4aNative(new Uint8Array(), 
   entrypoint: 'predict-external', sourceId: 'spectra', record: new Uint8Array(),
 });
 
-void classes;
-void upstreamList;
-void firstUpstream;
-void localRegistry;
-void allProxyKeys;
-void profileIds;
-void loaders;
-void stackPromise;
-void dataIoPromise;
-void maybeLoadedMethods;
-void inspectedPredictors;
-void n4aProduced;
-void n4aRetrained;
-void n4aTransferred;
-void n4aInspected;
-void n4aPredicted;
-
-async function roleRecipe(): Promise<void> {
-  const fitted: N4mRolePipeline = await N4mRolePipeline.fit(
-    { pipeline: ['n4m:preprocessing.scatter.snv', { class: 'n4m:models.pls.cppls', params: { n_components: 3 } }] },
-    { X: [[1, 2], [3, 4]], rows: 2, cols: 2, y: [[1, 0], [2, 1]], featureNames: ['a', 'b'] },
-  );
-  const envelope: N4mTrainedPipelineEnvelope = fitted.toJSON({ allowTrainingRows: false });
-  const names: string[] | undefined = envelope.feature_names ?? fitted.featureNames;
-  const retainsRows: boolean | undefined = envelope.states[0]?.contains_training_rows;
-  const replayed = await N4mRolePipeline.fromJSON(JSON.stringify(envelope));
-  const prediction: N4mRolePrediction = replayed.predict({ X: [[1, 2]], rows: 1, cols: 2, featureNames: names });
-  void retainsRows;
-  const steps: N4mRoleCapability[] = await n4mRoleCapabilities();
-  void prediction;
-  void steps;
-}
-void roleRecipe;
+void [n4aProduced, n4aRetrained, n4aTransferred, n4aInspected, n4aPredicted];
 
 // Streaming `.n4a` storage: external random-access source, verified chunks, sink and budget.
 async function streamingStorage(): Promise<void> {

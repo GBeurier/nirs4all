@@ -20,23 +20,10 @@
       "types": "./src/methods/n4m_controller.d.ts",
       "default": "./src/methods/n4m_controller.mjs"
     },
-    "./methods/n4m-estimator-controller": {
-      "types": "./src/methods/n4m_estimator_controller.d.ts",
-      "default": "./src/methods/n4m_estimator_controller.mjs"
-    },
     "./methods/n4m-source-controller": {
       "types": "./src/methods/n4m_source_controller.d.ts",
       "default": "./src/methods/n4m_source_controller.mjs"
-    },
-    "./methods/n4m-optimizer": {
-      "types": "./src/methods/n4m_hpo_optimizer.d.ts",
-      "default": "./src/methods/n4m_hpo_optimizer.mjs"
-    },
-    "./methods/n4m-procedure-chart": {
-      "types": "./src/methods/n4m_procedure_chart.d.ts",
-      "default": "./src/methods/n4m_procedure_chart.mjs"
-    },
-    "./methods/multimodal_dataset_replay": "./src/methods/multimodal_dataset_replay.mjs"
+    }
   },
   "types": "./src/index.d.ts",
   "files": [
@@ -54,7 +41,7 @@
     "test": "npm run build:native && npm run test:js && npm run typecheck",
     "test:js": "node --test tests/*.test.js tests/test_n4m_*.mjs",
     "qualify:archive-v2": "node scripts/qualify-archive-v2.mjs",
-    "test:v1-surface": "npm run build:native && node --test tests/index.test.js tests/archive-v2.test.js && npm run typecheck",
+    "test:v1-surface": "npm run build:native && node --test tests/values.test.js tests/products.test.js tests/archive-v2.test.js && npm run typecheck",
     "typecheck": "tsc --project tsconfig.typecheck.json"
   },
   "license": "(CECILL-2.1 OR AGPL-3.0-or-later)",

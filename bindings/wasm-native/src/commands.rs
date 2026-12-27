@@ -1,6 +1,8 @@
 //! The commands of the Core program that a page runs: the same functions, with the bytes of a
 //! `.n4a` file in place of its path.
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use js_sys::{Array, Function, Uint8Array};
 use serde_json::{json, Value};
@@ -10,12 +12,19 @@ use crate::bridge::n4a_owner_native::{
     predict_rows, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
 };
 use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
+use crate::n4a_owner_portable::n4a_container_view;
 use crate::pipeline_workflow::dsl_sources::training_columns;
-use crate::pipeline_workflow::{run_pipeline, trained_on, transform_pipeline};
-use crate::{conformal, pipeline_robustness, pipeline_uncertainty, read_run};
+use crate::pipeline_workflow::{
+    predict_pipeline, retrain_pipeline, run_pipeline, trained_on, transform_pipeline,
+    validate_pipeline,
+};
+use crate::{conformal, conformal_rows, results_read, robustness_page};
+use crate::{dataset_read, procedure_charts, procedure_page, read_run};
+use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
 
 /// `[answer, archive]`: the JSON answer of `command`, and the `.n4a` file that it makes. A
-/// command that needs Methods has its `host`.
+/// command that needs Methods has its `host`. With `follow`, the host also receives each finished
+/// task of a run, and its error stops the run.
 #[wasm_bindgen]
 pub fn browser_command(
     command: &str,
@@ -24,8 +33,9 @@ pub fn browser_command(
     run: &str,
     archive: Option<Vec<u8>>,
     host: Option<Function>,
+    follow: bool,
 ) -> Result<Array, JsError> {
-    let act = || execute(command, request, source, run, archive);
+    let act = || execute(command, request, source, run, archive, follow);
     let (answer, made) = match host {
         Some(host) => crate::bridge::with_host(host, act)?,
         None => act().map_err(|error| JsError::new(&error))?,
@@ -38,6 +48,24 @@ pub fn browser_command(
 
 type Made = (String, Option<Box<[u8]>>);
 
+/// Call `run`, whose finished tasks go to the host. An error of the host stops the run.
+fn followed<T>(run: impl FnOnce() -> T) -> T {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&stopped);
+    let listener = dag_ml_core::RunListener {
+        on_task: Arc::new(move |event| {
+            let event = serde_json::to_string(event).map_err(text);
+            let told =
+                event.and_then(|event| crate::bridge::call("nirs4all-task", &[event.into()]));
+            if told.is_err() {
+                stopped.store(true, Ordering::SeqCst);
+            }
+        }),
+        stop: Arc::new(move || asked.load(Ordering::SeqCst)),
+    };
+    dag_ml_core::observe_tasks(listener, run)
+}
+
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
@@ -48,6 +76,7 @@ fn execute(
     source: &str,
     run: &str,
     archive: Option<Vec<u8>>,
+    follow: bool,
 ) -> Result<Made, String> {
     let budget = N4aMemoryBudget::host_allocator();
     let library = Path::new("wasm");
@@ -63,21 +92,54 @@ fn execute(
         _ => serde_json::from_str(request).map_err(text)?,
     };
     let answer = match command {
+        "pipeline-run" if follow => followed(|| run_pipeline(&input, source, library, run))?,
         "pipeline-run" => run_pipeline(&input, source, library, run)?,
         "pipeline-model" => {
             let row = input.get("row").filter(|row| !row.is_null());
             read_run::final_model(&input["model"], row)?
         }
-        "pipeline-load" => {
-            let archive = archive.ok_or("pipeline-load reads the bytes of a file")?;
-            recipe_record(&archive).map_err(text)?
-        }
+        "pipeline-load" => match archive {
+            Some(archive) => recipe_record(&archive).map_err(text)?,
+            None => {
+                validate_pipeline(&input).map_err(text)?;
+                input
+            }
+        },
         "pipeline-export" => {
             let made = recipe_archive(&input, budget).map_err(text)?;
             return Ok(("{}".into(), Some(made.into_archive_bytes())));
         }
+        "pipeline-predict" => predict_pipeline(&input, library, run)?,
+        "pipeline-retrain" => {
+            let (model, dataset) = (&input["model"], &input["dataset"]);
+            retrain_pipeline(model, dataset, input.get("operands"), library, run)?
+        }
+        "portable-pipeline-plan" | "portable-pipeline-run" => {
+            portable_execution::check_json_keys(request)?;
+            match command {
+                "portable-pipeline-plan" => portable_execution::plan(&input)?,
+                _ => portable_execution::run(&input, library)?,
+            }
+        }
+        "numerical-procedure-run" => {
+            let request = serde_json::from_value(input).map_err(text)?;
+            procedure_charts::run_numerical_procedure(&request).map_err(text)?
+        }
+        "dataset-read" => {
+            let (mut answer, warnings) = dataset_read::read_dataset(input)?;
+            answer["summary"] = dataset_read::summary(&answer["dataset"]);
+            answer["warnings"] = json!(warnings);
+            answer
+        }
+        "procedure-charts-run" => procedure_page::run(request).map_err(text)?,
+        "n4a-inspect" => {
+            n4a_container_view(&archive.ok_or("n4a-inspect reads the bytes of a file")?)
+        }
         "pipeline-trained-on" => json!({"trained_on": trained_on(&input)?}),
-        "results-read" => json!({"rows": read_run::read_run(&input["model"], &input["request"])?}),
+        "results-read" => json!({"rows": match input.get("model") {
+            Some(run) => read_run::read_run(run, &input["request"])?,
+            None => results_read::read_results(&input["results"], &input["request"])?,
+        }}),
         "training-columns" => training_columns(&input)?,
         "model-predict" => {
             let archive = archive.ok_or("model-predict reads the bytes of a file")?;
@@ -107,6 +169,8 @@ fn execute(
                 }
             }
         }
+        "conformal-predictions" => conformal_rows::conformal_request(request)?,
+        "robustness-report" => json!({"rows": robustness_page::rows(&input)?}),
         "robustness-datasets" => pipeline_robustness::robustness_datasets(request, library)?,
         "robustness-predictions" => pipeline_robustness::robustness_predictions(request, library)?,
         _ => return Err(refusal(command)),
@@ -119,7 +183,7 @@ fn with_model(input: &mut Value, archive: &OwnedN4a) -> Result<(), String> {
     let given = |name: &str| input.get(name).is_some_and(|value| !value.is_null());
     let own = given("calibration") || given("calibrated") || given("options");
     if !own && archive.member(conformal::CALIBRATION_MEMBER).is_some() {
-        return Err("a page does not read the calibration of a .n4a file: give the result of calibratePipeline, or use Node.js".into());
+        return Err("a page does not read the calibration of a .n4a file: give the result of calibrate, or use Node.js".into());
     }
     let model = recipe_record(archive).map_err(text)?;
     let fields = input.as_object_mut().ok_or("the request is an object")?;

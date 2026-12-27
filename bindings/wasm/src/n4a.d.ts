@@ -1,4 +1,4 @@
-import type { NativePipelineRecipe } from './native-pipeline.js';
+import type { Recipe } from './index.js';
 
 /** Exact bytes only: text and objects are refused so identities stay byte-exact. */
 export type N4aBytes = Uint8Array | ArrayBuffer | ArrayBufferView;
@@ -7,9 +7,8 @@ export type N4aBytes = Uint8Array | ArrayBuffer | ArrayBufferView;
 export interface N4aRuntimeOptions {
   /** A loaded `@nirs4all/methods` module. Default: the installed package. */
   methods?: unknown;
-  /** Accepted for existing calls and not used. */
+  /** `dagMl` and `estimatorAdapter` are not used: the inspector of nirs4all-ui still passes them. */
   dagMl?: unknown;
-  /** Module that binds Methods. Default: `./methods/n4m_estimator_controller`. */
   estimatorAdapter?: unknown;
 }
 
@@ -37,7 +36,7 @@ export interface N4aTrainOptions extends N4aRuntimeOptions, N4aMemoryOptions {
 export interface ProduceN4aOptions extends N4aTrainOptions {
   sourceId: string;
   /** Native pipeline recipe, or its exact JSON text. Core parses and either preserves or refuses it. */
-  recipe: NativePipelineRecipe | string;
+  recipe: Recipe | string;
   /**
    * Names of the outputs when the target columns are not what the model predicts: `['risk']` for a
    * survival model, whose targets are time and event. The recipe is one fixed regressor, fitted on
@@ -53,7 +52,7 @@ export interface RetrainN4aOptions extends N4aTrainOptions {
    */
   mode?: 'full' | 'transfer';
   /** Regressor or classifier step, or its JSON text, that replaces the model of a transfer. */
-  newModel?: NativePipelineRecipe['steps'][number] | string;
+  newModel?: Record<string, unknown> | string;
 }
 
 /**

@@ -1,0 +1,118 @@
+// The same functions as on a web page: Core and Methods compiled to WebAssembly, without the program of Core.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { after, before } from 'node:test';
+import * as n4a from '../src/index.js';
+
+const methods = await import('@nirs4all/methods').catch(() => null);
+const skip = !methods && '@nirs4all/methods is not installed', both = skip || !process.env.NIRS4ALL_CORE_CLI && 'needs NIRS4ALL_CORE_CLI, the program of Core';
+const near = (found, expected, limit = 1e-12) => {
+  const [a, b] = [found, expected].map((values) => Array.from(values).flat());
+  assert.equal(a.length, b.length);
+  a.forEach((value, i) => assert.ok(Math.abs(value - b[i]) <= limit * Math.max(1, Math.abs(b[i])), `${value} is not ${b[i]}`));
+};
+const X = Array.from({ length: 24 }, (_, i) => Array.from({ length: 6 }, (_, c) => Math.sin(i * 0.7 + c) + 0.1 * i)), y = X.map((row, i) => 2 * row[0] - row[3] + (i % 3) * 0.1);
+const recipe = [n4a.operator('n4m:preprocessing.scatter.snv'), { split: { class: 'n4m:splitters.spxy_fold', params: { n_splits: 3 } } },
+  { model: { class: 'n4m:models.pls.pls_regression' }, _range_: [1, 3], param: 'n_components' }];
+const queries = X.slice(0, 5).map((row) => row.map((value) => value + 0.01));
+
+before(() => { if (!skip) n4a.useWasm({ methods }); });
+after(() => n4a.useWasm(false));
+
+test('a page and the program of Core train the same model and read the file of each other', { skip: both }, async () => {
+  const page = await n4a.run(recipe, { X, y }, { randomState: 4 }), bytes = await n4a.export(page), found = await n4a.predict(page, queries);
+  const [top] = await n4a.results(page);
+  n4a.useWasm(false);
+  try {
+    const native = await n4a.run(recipe, { X, y }, { randomState: 4, saveArtifacts: false });
+    assert.equal(native.outcome.selected_variant_id, page.outcome.selected_variant_id);
+    near([(await n4a.results(native))[0].rank_score], [top.rank_score]);
+    near((await n4a.predict(native, queries)).y_pred, found.y_pred);
+    near((await n4a.predict(bytes, queries)).y_pred, found.y_pred);
+    const other = await n4a.export(native);
+    n4a.useWasm({ methods });
+    near((await n4a.predict(other, queries)).y_pred, found.y_pred);
+  } finally { n4a.useWasm({ methods }); }
+});
+
+test('a page trains again, transfers, calibrates and measures robustness', { skip }, async () => {
+  const made = await n4a.run(recipe, { X, y }, { randomState: 4 }), names = X.map((_, i) => `n${i}`);
+  const again = await n4a.retrain(await n4a.loadModel(n4a.nativeJSON(made)), { X, y });
+  near((await n4a.predict(again, queries)).y_pred, (await n4a.predict(made, queries)).y_pred);
+  const moved = await n4a.retrain(made, { X, y: y.map((value) => value + 1) }, { mode: 'transfer' });
+  near((await n4a.predict(moved, queries)).y_pred, (await n4a.predict(made, queries)).y_pred.map((value) => value + 1), 1e-9);
+  const fresh = { X: X.map((row) => row.map((value) => value * 1.01)), y, sampleIds: names }, calibration = await n4a.calibrate(made, fresh, { coverages: 0.8 });
+  const { intervals: [first] } = await n4a.predictCalibrated(calibration, await n4a.predict(made, queries));
+  assert.ok(first.lower.every((value, i) => value < first.upper[i]));
+  const report = await n4a.robustness(made, fresh, { kind: 'spectral_offset', severity: 0.1 });
+  assert.ok((await n4a.robustnessRows(report)).length > 1);
+  assert.equal((await n4a.transform(made, queries))[0].sample_ids.length, 5);
+  assert.ok((await n4a.getKeywordRegistry()).length > 10);
+});
+
+test('a page reads the rows of a user as IO does, and follows its run', { skip }, async () => {
+  const data = await n4a.dataset(X, y, { groups: X.map((_, row) => row % 4), partition: { train: X.map((_, row) => row).slice(1), test: [0] } });
+  assert.deepEqual([data.toJSON().dataset.partitions.values.at(-1), data.toJSON().dataset.y.values.at(-1)], ['test', y[0]]);
+  const seen = [], folds = { split: 'group_kfold', params: { n_splits: 3 } }, model = n4a.operator('n4m:models.regularized.ridge');
+  await n4a.run([folds, { model }], data, { progress: (task) => seen.push(task) });
+  assert.equal(seen.at(-1).folds_total, 3);
+  await assert.rejects(n4a.run([folds, { model }], data, { progress: () => { throw new Error('enough'); } }), /enough/);
+  await n4a.run([folds, { model }], data);
+});
+
+test('a page says what it cannot do', { skip }, async () => {
+  for (const call of [() => n4a.run(recipe, { X, y }, { saveArtifacts: true }), () => n4a.openWorkspace('ws'), () => n4a.chart('top_k'), () => n4a.loadModel('model.n4a'),
+    () => n4a.run('recipe.yaml', { X, y })]) await assert.rejects(call(), /use Node\.js/);
+});
+
+test('a page opens the files of an experiment', { skip: both }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'n4a-test-'));
+  n4a.useWasm(false);
+  try {
+    const run = await n4a.run(recipe, { X, y }, { saveArtifacts: false }), saved = await n4a.saveExperiment(run, join(folder, 'one'));
+    const files = Object.fromEntries(['results/manifest.json', 'results/score_set.json', 'results/predictions.parquet', 'model.n4a']
+      .map((name) => [name, new Uint8Array(readFileSync(join(saved.path, name)))]));
+    n4a.useWasm({ methods });
+    const opened = await n4a.openExperiment(files);
+    assert.deepEqual((await n4a.results(opened, 'best')).final.y_pred, (await n4a.results(run, 'best')).final.y_pred);
+    near((await n4a.predict(opened.model, queries)).y_pred, (await n4a.predict(run, queries)).y_pred);
+    await assert.rejects(n4a.openExperiment({}), /results\/manifest\.json/);
+  } finally { n4a.useWasm({ methods }); await rm(folder, { recursive: true }); }
+});
+
+test('SHAP values add up to the predictions of a linear model and of a fitted pipeline', { skip }, async () => {
+  // The rows are stored in another order than the requested one.
+  const source = { sample_ids: ['b', 'a', 'c'], x: [1, 2, 0, 4, 3, -1], cols: 2 };
+  const explain = (model) => n4a.command('numerical-procedure-run', {}, { source, sample_ids: ['a', 'c'], operation: { method_id: 'diagnostics.explain.linear_shap', model, groups: null } });
+  // y = 2 x1 - 3 x2 + 1 with the reference (0.5, 1): each value is coefficient * (x - reference).
+  const { sample_ids: ids, outputs } = await explain({ kind: 'affine', coefficients: [2, -3], intercept: [1], reference: [0.5, 1] });
+  assert.deepEqual(ids, ['a', 'c']);
+  near([...outputs.attributions, ...outputs.expected.data, ...outputs.predictions.data], [-1, -9, 5, 6, -1, -1, -11, 10]);
+
+  const rows = [0, 0, 0, 1, 1, 0, 1, 1], pipeline = [{ class: 'n4m:models.regularized.ridge', params: {} }];
+  const model = methods.RolePipeline.fromSteps(pipeline).fit({ data: Float64Array.from(rows), rows: 4, cols: 2 }, { data: Float64Array.of(0, 1, 2, 6), rows: 4, cols: 1 });
+  const { n4me, methodId } = model.exportStates({ allowTrainingRows: false })[0], { sha256_bytes: digest } = await n4a.loadArchiveV2Native();
+  const fitted = { schema: 'nirs4all.n4m.trained_pipeline.v8', recipe: { pipeline }, n_features: 2,
+    states: [{ method_id: methodId, n4me_base64: Buffer.from(n4me).toString('base64'), sha256: digest(n4me), contains_training_rows: false }] };
+  const background = { sample_ids: ['b0', 'b1', 'b2', 'b3'], x: rows, cols: 2 };
+  const { attributions: a, expected, predictions } = (await explain({ kind: 'pipeline', fitted, background })).outputs;
+  near([a[0] + a[1] + expected.data[0], a[2] + a[3] + expected.data[1]], predictions.data);
+  near(model.predict({ data: Float64Array.of(0, 4, 3, -1), rows: 2, cols: 2 }).data, predictions.data);
+  fitted.states[0].sha256 = '0'.repeat(64);
+  await assert.rejects(explain({ kind: 'pipeline', fitted, background }), /checksum/);
+  model.dispose();
+});
+
+test('a changed descriptor of a fitted state is refused', { skip }, async () => {
+  const fixtures = new URL('../../rust/nirs4all/tests/fixtures/methods/', import.meta.url), text = (name) => readFileSync(new URL(name, fixtures), 'utf8');
+  const pipeline = text('estimator_pipeline.json'), changes = JSON.parse(text('estimator_mutations.json'));
+  assert.deepEqual(JSON.parse(n4a.nativeJSON(await n4a.loadModel(pipeline))), JSON.parse(pipeline));
+  for (const [name, message] of [['role', /cannot be owned/], ['format', /unsupported native estimator descriptor/], ['missing', /must carry a native estimator descriptor/]]) {
+    // Rust checks these exact substitutions against freshly signed artifacts.
+    const edited = changes[name].reduce((whole, [from, to]) => whole.replaceAll(from, to), pipeline);
+    await assert.rejects(n4a.loadModel(edited), message);
+  }
+});

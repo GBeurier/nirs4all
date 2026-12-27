@@ -1,0 +1,152 @@
+//! The rows of a dataset record, as DAG-ML reads them to decide on its folds. DAG-ML decides, and
+//! IO writes the record.
+use std::borrow::Cow;
+
+use dag_ml_core::plan::RefitScope;
+use dag_ml_core::{
+    DeclaredValidation, DslDatasetRows, DslHostNeeds, DslListedFolds, DslTrainingRecipe,
+    FoldAssignment, FoldSet, HeldOutRows, UnplacedRows, ValidationRows,
+};
+use nirs4all_io_core::fold_rows::{declared_folds, hold_out, leave_out_folds};
+use nirs4all_io_core::training_record::{leave_out_partition, partitions, rename_partition};
+#[cfg(not(target_arch = "wasm32"))]
+use nirs4all_io_crate::materialize::{fold_file_format, parse_fold_file};
+use serde_json::Value;
+
+/// The rows that an `exclude` on the metadata removed, by sample ID with the reason, in the
+/// metadata of the campaign.
+pub(crate) const EXCLUDED_ROWS: &str = "excluded_rows";
+
+/// The rows of a record. `group_columns` are the metadata columns that give its groups.
+pub(crate) fn rows_of<'a>(record: &'a Value, group_columns: &'a [String]) -> DslDatasetRows<'a> {
+    let data = &record["dataset"];
+    let list = |values: &'a Value| values.as_array().into_iter().flatten();
+    let known = |mask: &Value| match mask {
+        Value::Array(cells) => {
+            let missing = cells.iter().filter(|cell| **cell == false).count();
+            (cells.len() - missing, cells.len())
+        }
+        mask => (usize::from(*mask != false), 1),
+    };
+    DslDatasetRows {
+        ids: list(&data["sample_ids"])
+            .map(|id| id.as_str().unwrap_or_default())
+            .collect(),
+        partitions: partitions(record).collect(),
+        groups: list(&data["groups"]["values"])
+            .map(Value::to_string)
+            .collect(),
+        group_columns,
+        samples: list(&record["origin_ids"]).map(Value::as_str).collect(),
+        copies: list(&record["copy_of"])
+            .map(|copied| !copied.is_null())
+            .collect(),
+        targets: list(&data["target_mask"]["values"]).map(known).collect(),
+    }
+}
+
+pub(crate) fn unplaced_rows(
+    record: &Value,
+    recipe: &DslTrainingRecipe,
+) -> Result<UnplacedRows, String> {
+    let cells = |column: &str| {
+        let cells = record["dataset"]["metadata"][column].as_array();
+        cells.map(Vec::as_slice)
+    };
+    let unplaced = recipe.unplaced_rows(&rows_of(record, &[]), &cells);
+    unplaced.map_err(|e| e.to_string())
+}
+
+/// The dataset that the recipe trains on: the rows that it keeps for the validation (partition
+/// `val`) and the folds that it declares, as the recipe reads them. `folds` and `refit_scope` are
+/// those of the request.
+pub(super) fn read_validation<'a>(
+    needs: &DslHostNeeds,
+    record: &'a Value,
+    folds: &mut Option<Vec<FoldAssignment>>,
+    refit_scope: &mut Option<RefitScope>,
+    warnings: &mut Vec<String>,
+) -> Result<Cow<'a, Value>, String> {
+    if refit_scope.is_some() && folds.is_none() {
+        return Err("`refit_scope` belongs beside `folds`".into());
+    }
+    let count = |part: &str| partitions(record).filter(|value| *value == part).count();
+    let labels = declared_folds(record).len();
+    let declared = DeclaredValidation {
+        folds: folds.as_ref().map_or(labels, Vec::len),
+        rows: count("val"),
+        test_rows: count("test"),
+    };
+    let choice = needs.validation(declared);
+    let mut given = Cow::Borrowed(record);
+    if !choice.uses_folds {
+        (*folds, *refit_scope) = (None, None);
+        if labels > 0 {
+            leave_out_folds(given.to_mut());
+        }
+    }
+    warnings.extend(choice.warnings);
+    if declared.rows == 0 {
+        return Ok(given);
+    }
+    match choice.rows {
+        ValidationRows::Holdout => {
+            let fold = rows_of(record, &[]).holdout("val");
+            *folds = Some(vec![fold.map_err(|e| e.to_string())?]);
+            *refit_scope = Some(RefitScope::HoldoutTrain);
+            rename_partition(given.to_mut(), "val", "train");
+        }
+        ValidationRows::Test => rename_partition(given.to_mut(), "val", "test"),
+        ValidationRows::Unused => leave_out_partition(given.to_mut(), "val"),
+    }
+    Ok(given)
+}
+
+/// The rows that the first of two splitters holds out become test rows. Gives what the user reads.
+pub(super) fn hold_out_split(record: &mut Value, folds: &FoldSet) -> Result<Vec<String>, String> {
+    let held = rows_of(record, &[]).held_out_by_splitter(folds)?;
+    Ok(write_held_out(record, held))
+}
+
+/// The same for the validation rows of the only fold of a file.
+pub(super) fn hold_out_fold(
+    record: &mut Value,
+    fold: &FoldAssignment,
+) -> Result<Vec<String>, String> {
+    let held = rows_of(record, &[]).held_out_by_file(fold)?;
+    Ok(write_held_out(record, held))
+}
+
+fn write_held_out(record: &mut Value, held: HeldOutRows) -> Vec<String> {
+    hold_out(record, &held.test, &held.unused);
+    held.notices
+}
+
+/// The browser has no files: the recipe or the dataset gives the folds.
+#[cfg(target_arch = "wasm32")]
+fn folds_of_file(_: &str) -> Result<Option<DslListedFolds>, String> {
+    Ok(None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn folds_of_file(path: &str) -> Result<Option<DslListedFolds>, String> {
+    let path = std::path::Path::new(path);
+    if fold_file_format(path).is_none() {
+        return Ok(None);
+    }
+    let folds = parse_fold_file(path, "auto");
+    folds
+        .map(|folds| Some(DslListedFolds(folds)))
+        .map_err(|e| e.to_string())
+}
+
+/// The folds that the splitter step of the recipe declares, in a file or in a list.
+pub(super) fn listed_folds_of(step: Option<&Value>) -> Result<Option<DslListedFolds>, String> {
+    let Some(step) = step else {
+        return Ok(None);
+    };
+    match step["split"].as_str() {
+        Some(path) => folds_of_file(path),
+        None => DslListedFolds::of_step(step),
+    }
+}

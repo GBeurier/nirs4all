@@ -19,5 +19,3 @@ expect:
     refused:
       default: "Array scalar incompatible with dtype"
       python: "y.values must contain numbers for dtype float64"
-      node: "Numeric dtype mismatch"
-      browser: "Numeric dtype mismatch"

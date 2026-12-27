@@ -248,8 +248,8 @@ it measured, and marks the guarantee `invalidated`.
 
 ## The portable runner
 
-`run_portable_pipeline` in `nirs4all_core`, `runPortablePipeline` in MATLAB/Octave and `runBrowserPortablePipeline` in JavaScript
-execute a short list of Methods steps, the same way in every language. They use one
+The command `portable-pipeline-run` (`run_portable_pipeline` in `nirs4all_core`, `command` in MATLAB/Octave and JavaScript)
+executes a short list of Methods steps, the same way in every language. They use one
 split, for example Kennard-Stone or SPXY, or no split at all.
 
 - With a split, candidates are compared on the reserved rows. That score has chosen

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { inspectN4aBytes, predictN4aNative, produceN4aNative, retrainN4aNative } from '../src/n4a.js';
+import { inspectN4aBytes, openN4aContainer, predictN4aNative, produceN4aNative, retrainN4aNative } from '../src/n4a.js';
 import { requireMethodsArtifact } from './methods-artifact.js';
 
 // Boundary checks run before any WASM module is loaded. Exchange behaviour is
@@ -88,9 +88,9 @@ test('archives of 1.10 retrain as 1.10', async t => {
   const expected = JSON.parse(fs.readFileSync(new URL('retrained.json', folder), 'utf8'));
   const rows = expected.predict.dataset.sources[0].array.values;
   const x = { data: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length };
-  const check = (label, outcome, numbers) => {
-    const [state] = Object.values(outcome.execution_bundle.raw_artifact_payloads);
-    const model = methods.NativeEstimator.fromN4me(Buffer.from(state, 'base64'));
+  const check = async (label, archive, numbers) => {
+    const container = await openN4aContainer(archive), { members } = container.view().readability.manifest;
+    const model = methods.NativeEstimator.fromN4me(container.member(members.find(({ path }) => path.includes('/states/')).path));
     const { data } = model.decisionFunction ? model.decisionFunction(x) : model.predict(x);
     const difference = Math.max(...numbers.map((value, i) => Math.abs(value - data[i])));
     model.dispose();
@@ -101,6 +101,6 @@ test('archives of 1.10 retrain as 1.10', async t => {
   for (const [name, task] of [['robust_pls', 'regression'], ['sparse_pls_da', 'classification'], ['lw_pls', 'regression']]) {
     const record = new TextEncoder().encode(JSON.stringify(expected.train[task]));
     const made = await retrainN4aNative(fs.readFileSync(new URL(`${name}.n4a`, folder)), record, options);
-    check(`${name}.n4a`, made.view.training.outcome, expected.cases[name].retrained);
+    await check(`${name}.n4a`, made.archiveBytes, expected.cases[name].retrained);
   }
 });

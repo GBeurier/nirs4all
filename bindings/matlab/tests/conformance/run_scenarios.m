@@ -2,389 +2,284 @@
 %
 %   octave-cli -qf run_scenarios.m <output-dir>
 %
-% Reads each <output-dir>/<id>/plan.json and writes the observation next to it.
-% The owner JSON goes into the observation unchanged, and the recipe is the
-% exact JSON text of the plan. Nothing is judged here: the verifier of the pack does that. Start it with run.sh.
-% NIRS4ALL_MATLAB is the folder of +nirs4all (default: this binding). The Core
-% CLI and the Methods library come from their usual environment variables.
+% Reads each <output-dir>/<id>/plan.json and writes the observation next to it. The owner JSON goes into the
+% observation unchanged, and a complete recipe is the exact JSON text of the plan. Nothing is judged here:
+% the verifier of the pack does that. No Python is involved. Start it with run.sh.
 1;
 
-function stop = value_end(text, i)
-% Index of the last character of the JSON value that starts at text(i).
-if text(i) ~= '{' && text(i) ~= '[' && text(i) ~= '"'
-    stop = i + regexp(text(i:end), '[,}\]\s]', 'once') - 2;
-    return
-end
-depth = 0;
-while true
-    c = text(i);
-    if c == '"'
-        i = i + 1;
-        while text(i) ~= '"'
-            if text(i) == '\', i = i + 1; end
-            i = i + 1;
-        end
-    elseif c == '{' || c == '['
-        depth = depth + 1;
-    elseif c == '}' || c == ']'
-        depth = depth - 1;
-    end
-    if depth == 0, stop = i; return; end
-    i = i + 1;
-end
+function text = read(path), text = fileread(path); end
+function value = json(path), value = nirs4all.internal.fromJSON(fileread(path)); end
+function text = member(text, name), text = nirs4all.internal.member(text, name); end
+function list = cells(value), list = nirs4all.internal.cells(value); end
+function text = object(varargin), text = nirs4all.internal.object(varargin{:}); end
+function text = owner(result), text = nirs4all.nativeJSON(result); end
+function answer = asks(plan, name), answer = any(strcmp(plan.operations, name)); end
+
+function answer = given(plan, name)
+answer = isfield(plan, name) && ~isempty(plan.(name));
 end
 
-function raw = raw_member(text, key)
-% Exact text of a top-level member of a JSON object, without re-encoding.
-i = find(text == '{', 1) + 1;
-while true
-    i = i + regexp(text(i:end), '\S', 'once') - 1;
-    stop = value_end(text, i);
-    name = jsondecode(text(i:stop));
-    i = stop + regexp(text(stop + 1:end), ':', 'once') + 1;
-    i = i + regexp(text(i:end), '\S', 'once') - 1;
-    stop = value_end(text, i);
-    if strcmp(name, key), raw = text(i:stop); return; end
-    i = stop + regexp(text(stop + 1:end), ',', 'once') + 1;
-end
-end
+function id = digest(), id = getenv('N4M_EXPECTED_LIBRARY_SHA256'); end
+function path = methods_library(), path = getenv('N4M_LIBRARY_PATH'); end
 
-function write_text(path, text)
-file = fopen(path, 'w');
-fprintf(file, '%s', text);
-fclose(file);
-end
-
-function value = optional(plan, key)
-% Optional plan path, or '' when the scenario does not declare it.
-value = '';
-if isfield(plan, key) && ischar(plan.(key)), value = plan.(key); end
-end
-
-function fit = saved_file(plan, work, host)
 % A file of an earlier release: each operation answers with JSON text or refuses.
-answers = cell(1, numel(plan.operations));
-for i = 1:numel(plan.operations)
-    name = plan.operations{i};
+function fit = saved_file(plan, work)
+answers = {};
+for name = cells(plan.operations)
     try
-        answer = ['{"status":"ok","value":' saved_operation(name, plan, work, host) '}'];
+        answer = ['{"status":"ok","value":' saved_operation(name{1}, plan, work) '}'];
     catch err
         answer = ['{"status":"refused","message":' jsonencode(err.message) '}'];
     end
-    answers{i} = [jsonencode(name) ':' answer];
+    answers = [answers {name{1}, answer}]; %#ok<AGROW>
 end
-fit = ['{' strjoin(answers, ',') '}'];
+fit = object(answers{:});
 end
 
-function value = saved_operation(name, plan, work, host)
-retrain = strcmp(name, 'retrain');
-opening = strcmp(name, 'open');
-model_json = 'null';
+function value = saved_operation(name, plan, work)
+file = plan.file; opening = strcmp(name, 'open'); retrain = strcmp(name, 'retrain'); model = 'null';
+path = @(suffix) fullfile(work, ['octave.' suffix]);
 switch plan.kind
     case {'recipe', 'canonical', 'host'}
-        archive = nirs4all.n4aInspect(plan.file);
-        value = archive.nativeJson;
-        if opening, return; end
+        if opening, value = owner(nirs4all.inspectN4a(file)); return; end
         if strcmp(plan.kind, 'recipe')
-            members = nirs4all.n4aRead(plan.file, fullfile(work, [host '.members']), 'artifact', 'recipe');
-            [~, value] = nirs4all.runPortablePipeline(fileread(members.memberFiles{1}), fileread(plan.data));
+            nirs4all.command('n4a-read', struct('archive', file, 'destination', path('members'), 'artifact', 'recipe'));
+            found = glob(fullfile(path('members'), 'member*')); value = portable(read(found{1}), read(plan.data));
             return
         end
+        native = struct('methods_library', methods_library(), 'methods_library_sha256', digest());
         if retrain
-            archive = nirs4all.n4aRetrain(archive, plan.data, fullfile(work, [host '.retrained.n4a']));
-            model_json = archive.nativeJson;
+            flags = native; flags.archive = file; flags.input = plan.data; flags.destination = path('retrained.n4a');
+            flags.run_id = 'run:retrain'; flags.container_id = 'retrain';
+            model = owner(nirs4all.command('n4a-retrain', flags)); file = flags.destination;
         end
-        prediction = nirs4all.n4aPredict(archive, 'record', plan.query, 'partition', 'test');
-        prediction_json = prediction.nativeJson;
-    case 'pipeline'
-        model = nirs4all.NativePipeline.load(plan.file);
-        value = model.nativeJson;
-        if opening, return; end
-        if retrain, model = model.retrain(fileread(plan.data)); end
-        model_json = model.nativeJson;
-        query = nirs4all.fromNativeJSON(fileread(plan.query));
-        [~, prediction_json] = model.predict(query.x, 'sampleIds', query.sample_ids);
-    case 'multimodal'
-        model = nirs4all.NativeMultimodal.load(plan.file);
-        value = model.nativeJson;
-        if opening, return; end
-        if retrain, model = model.retrain(fileread(plan.data)); end
-        model_json = model.nativeJson;
-        [~, prediction_json] = model.predict(fileread(plan.query));
+        flags = native; flags.archive = file; flags.entrypoint = 'predict-external'; flags.input = plan.query;
+        flags.source_id = 'spectra'; flags.partition = 'test'; flags.request_id = 'request'; flags.run_id = 'run:predict';
+        prediction = nirs4all.command('n4a-predict', flags);
+    case {'pipeline', 'multimodal'}
+        loaded = nirs4all.loadModel(file);
+        if opening, value = owner(loaded); return; end
+        if retrain, loaded = nirs4all.retrain(loaded, read(plan.data)); end
+        model = owner(loaded);
+        rows = read(plan.query); query = json(plan.query);
+        if isfield(query, 'x'), rows = struct('X', query.x, 'sampleIds', {query.sample_ids}); end
+        prediction = nirs4all.predict(loaded, rows);
     case 'roles'
-        fitted = fileread(plan.file);
+        fitted = read(file);
         if opening
-            [~, loaded] = nirs4all.roleOperation('apply', ['{"fitted":' fitted '}']);
-            value = ['{"envelope":' fitted ',"loaded":' loaded '}'];
-            return
+            [~, loaded] = nirs4all.command('role-apply', library_only(), object('fitted', fitted));
+            value = object('envelope', fitted, 'loaded', loaded); return
         end
-        query = fileread(plan.query);
+        query = read(plan.query);
         if retrain
-            data = fileread(plan.data);
-            request = ['{"recipe":' raw_member(fitted, 'recipe') ',"sample_ids":' raw_member(data, 'sample_ids') ...
-                ',"x":' raw_member(data, 'x') ',"labels":' raw_member(data, 'y') '}'];
-            [~, fitted] = nirs4all.roleOperation('fit', request);
+            data = read(plan.data);
+            [~, fitted] = nirs4all.command('role-fit', library_only(), object('recipe', member(fitted, 'recipe'), ...
+                'sample_ids', member(data, 'sample_ids'), 'x', member(data, 'x'), 'labels', member(data, 'y')));
         end
-        [~, prediction_json] = nirs4all.roleOperation('apply', ['{"fitted":' fitted ',"x":' raw_member(query, 'x') '}']);
-        prediction_json = ['{"sample_ids":' raw_member(query, 'sample_ids') ',"values":' raw_member(prediction_json, 'values') '}'];
-    case 'experiment'
-        view = nirs4all.resultView(plan.file);
-        value = nirs4all.nativeJSON(struct('score_set', view.score_set, 'predictions', view.predictions));
+        [~, applied] = nirs4all.command('role-apply', library_only(), object('fitted', fitted, 'x', member(query, 'x')));
+        value = object('model', model, 'prediction', object('sample_ids', member(query, 'sample_ids'), 'values', member(applied, 'values')));
         return
-    otherwise
-        if retrain, error('the Octave SDK has no function that retrains a model of a workspace'); end
-        workspace = nirs4all.openWorkspace(plan.file);
+    case 'experiment'
+        value = owner(nirs4all.openExperiment(file)); return
+    case 'workspace'
+        workspace = nirs4all.openWorkspace(file);
         if opening
-            group = workspace.record('nirs4all.python.run-group.v1', plan.interrupted_run_id);
-            [~, run] = nirs4all.nativeWorkspace(plan.file, 'query', struct('run_id', plan.run_id), 'readOnly', true);
-            value = ['{"run":' run ',"interrupted":' jsonencode(group) '}'];
-            return
+            [~, run] = nirs4all.workspace(workspace, 'query', 'runId', plan.run_id, 'readOnly', true);
+            [~, group] = nirs4all.workspace(workspace, 'read_record', 'profile', 'nirs4all.python.run-group.v1', ...
+                'recordId', plan.interrupted_run_id, 'readOnly', true);
+            value = object('run', member(run, 'result'), 'interrupted', member(group, 'result')); return
         end
-        query = nirs4all.fromNativeJSON(fileread(plan.query));
-        prediction_json = nirs4all.nativeJSON(workspace.session(plan.run_id).predict(query.x, query.sample_ids));
+        loaded = nirs4all.model(workspace, plan.run_id);
+        if retrain, loaded = nirs4all.retrain(loaded, read(plan.data)); end
+        query = json(plan.query); value = owner(nirs4all.predict(loaded, query.x, 'sampleIds', query.sample_ids)); return
+    otherwise
+        error('this file is of an engine that Octave does not have any more');
 end
-value = ['{"model":' model_json ',"prediction":' prediction_json '}'];
-end
-
-function path = record_file(source, path, partition, folds)
-% The dataset record of a document {sample_ids, x, y}, with the text of its numbers.
-% FOLDS validates each row once.
-text = fileread(source);
-data = nirs4all.fromNativeJSON(text);
-ids = raw_member(text, 'sample_ids'); rows = numel(data.sample_ids);
-quoted = @(name) ['"' name '"'];
-fold_ids = repmat({'null'}, 1, rows);
-for i = 1:numel(folds)
-    fold_ids(ismember(data.sample_ids, folds(i).validation_sample_ids)) = {quoted(folds(i).fold_id)};
-end
-y = '"target_names":[],"y":null';
-if isfield(data, 'y')
-    y = sprintf('"target_names":["y"],"y":{"dtype":"float64","shape":[%d],"values":%s}', rows, raw_member(text, 'y'));
-end
-write_text(path, ['{"schema":"nirs4all.dataset.v1","schema_version":1,"origin_ids":' ids ...
-    ',"fold_ids":[' strjoin(fold_ids, ',') '],"dataset":{"schema":"nirs4all.multimodal-dataset","schema_version":1,' ...
-    '"name":"scenario","sample_ids":' ids ',"groups":null,"sources":[{"name":"spectra","sample_ids":' ids ...
-    ',"representation_id":"tabular_numeric","axes":["sample","feature"],"feature_names":null,"axis_units":{},' ...
-    '"axis_coordinates":{},"array":{"dtype":"float64","shape":' sprintf('[%d,%d]', rows, size(data.x, 2)) ...
-    ',"values":' raw_member(text, 'x') '}}],' y ',"partitions":{"dtype":"<U5","shape":' sprintf('[%d]', rows) ...
-    ',"values":[' strjoin(repmat({quoted(partition)}, 1, rows), ',') ']}}}']);
+value = object('model', model, 'prediction', owner(prediction));
 end
 
-function step = native_step(role, token)
-% A token {class: "n4m:<method_id>", params} as a step of a native recipe.
-if ~isfield(token, 'class') || ~strncmp(token.class, 'n4m:', 4)
-    error('the Octave SDK has no public function for this recipe');
-end
-step = struct('method_id', token.class(5:end), 'role', role, 'params', struct());
-if isfield(token, 'params'), step.params = token.params; end
+function flags = library_only(), flags = struct('methods_library', methods_library()); end
+
+% A holdout recipe goes to its own command of Core, as in the other languages.
+function text = portable(recipe, dataset)
+plan = nirs4all.command('portable-pipeline-plan', struct(), object('schema_version', '1', 'definition', recipe));
+request = object('schema_version', '1', 'definition', recipe, 'profile', jsonencode(plan.profile), 'dataset', dataset);
+text = owner(nirs4all.command('portable-pipeline-run', library_only(), request));
 end
 
-function value = block(ids, values, keep)
-value = struct('sample_ids', {ids(keep)}, 'values', {num2cell(values(keep))});
+% The rows of a document {x, y, sample_ids}, with the partition of each one.
+function data = rows_of(path)
+source = json(path); data = struct('X', source.x, 'y', source.y, 'sampleIds', {source.sample_ids}); n = numel(source.sample_ids);
+if isfield(source, 'metadata'), data.metadata = source.metadata; end
+if isfield(source, 'train_rows'), data.partition = [repmat({'train'}, 1, source.train_rows) repmat({'test'}, 1, n - source.train_rows)]; end
 end
 
-function [fit, replay] = retrained(plan, recipe, work, host)
-% A saved model that is retrained: {"pipeline": [...], "retrain": options}, with a list
-% of options for several retrains in a row.
-recipe = jsondecode(recipe);
-if ~isfield(recipe, 'retrain'), error('the Octave SDK has no public function for this recipe'); end
-as_cells = @(list) reshape(num2cell(list), 1, []);
-tokens = recipe.pipeline; if ~iscell(tokens), tokens = as_cells(tokens); end
-steps = cell(1, numel(tokens));
-for i = 1:numel(tokens)
-    if isfield(tokens{i}, 'model'), steps{i} = native_step('regressor', tokens{i}.model);
-    else, steps{i} = native_step('transformer', tokens{i}); end
-end
-file = @(suffix) fullfile(work, [host '.' suffix]);
-folds = jsondecode(fileread(plan.folds)).folds;
-model = nirs4all.n4aProduce(record_file(plan.data, file('data.json'), 'train', folds), ...
-    struct('steps', {steps}, 'candidates', {{struct()}}), file('n4a'));
-outcome = model.trainingOutcome;
-average = outcome.oof_averages(1).predictions;
-ids = {average.unit_ids.id}; values = average.values(:)';
-% Each row is validated once, so its average is the value of its fold.
-held = cell(1, numel(folds));
-for i = 1:numel(folds)
-    held{i} = block(ids, values, ismember(ids, folds(i).validation_sample_ids));
-    held{i}.fold_id = folds(i).fold_id;
-end
-selections = struct2cell(outcome.execution_bundle.selections);
-fit = nirs4all.nativeJSON(struct('folds', {held}, 'average', block(ids, values, true(size(ids))), ...
-    'rmse', selections{1}.selected_score));
-data = record_file(plan.retrain_data, file('retrain.json'), 'train', []);
-options = recipe.retrain; if ~iscell(options), options = as_cells(options); end
-for i = 1:numel(options)
-    arguments = {'mode', options{i}.mode};
-    if isfield(options{i}, 'new_model')
-        arguments = [arguments {'newModel', native_step('regressor', options{i}.new_model)}];
-    end
-    model = nirs4all.n4aRetrain(model, data, file(sprintf('retrained.%d.n4a', i)), arguments{:});
-end
-predicted = nirs4all.n4aPredict(model, 'record', record_file(plan.query, file('query.json'), 'test', []), ...
-    'partition', 'test');
-replay = nirs4all.nativeJSON(block(reshape(cellstr(predicted.sampleIds), 1, []), predicted.values(:)', ...
-    true(1, numel(predicted.values))));
+function text = block(row, varargin)
+import_list = @nirs4all.internal.list;
+text = object(varargin{:}, 'sample_ids', import_list(row.sample_ids), 'values', import_list(row.y_pred));
 end
 
-function [fit, replay, retrain] = observe(plan, plan_text, work, host)
-if strcmp(plan.route, 'archive')
-    fit = saved_file(plan, work, host); replay = 'null'; retrain = 'null';
-    return
+% A recipe of the user: {"pipeline": [...], "run": options, "retrain": options}, where a list of options is for
+% several retrains in a row; or one model on declared folds.
+function [fit, replay] = user_run(plan, recipe, work)
+if ~isempty(strfind(recipe, '"sklearn.')), error('the Octave SDK has no public function for this recipe'); end %#ok<STREMP>
+data = rows_of(plan.data); folds = cells(getfield(json(plan.folds), 'folds')); options = {}; replay = 'null'; %#ok<GFLD>
+if isempty(member(recipe, 'method_id'))
+    steps = member(recipe, 'pipeline'); run = member(recipe, 'run'); if ~isempty(run), options = option_pairs(run); end
+else
+    steps = ['[' object('model', object('class', jsonencode(['n4m:' jsondecode(member(recipe, 'method_id'))]), 'params', member(recipe, 'params'))) ']'];
 end
-recipe = raw_member(plan_text, 'recipe');
-data_text = fileread(plan.data);
-replay = 'null'; retrain = 'null';
-options = {};
-if ~isempty(optional(plan, 'operands'))
-    options = {'operands', nirs4all.fromNativeJSON(fileread(plan.operands))};
+if isempty(strfind(steps, '"split"')), data.folds = folds; end %#ok<STREMP>
+result = nirs4all.run(steps, data, 'saveArtifacts', false, options{:});
+best = nirs4all.results(result, 'best');
+found = nirs4all.results(result, 'query', 'filters', struct('partition', 'val', 'variant_id', best.cv.variant_id));
+names = cellfun(@(row) row.fold_id, found, 'UniformOutput', false);
+parts = cellfun(@(fold) block(found{strcmp(names, fold.fold_id)}, 'fold_id', jsonencode(fold.fold_id)), folds, 'UniformOutput', false);
+average = found{strcmp(names, 'avg')};
+fit = object('folds', ['[' strjoin(parts, ',') ']'], 'average', block(average), 'rmse', nirs4all.internal.toJSON(average.val_score));
+if ~asks(plan, 'predict'), return; end
+file = nirs4all.export(result, fullfile(work, 'octave.n4a')); again = member(recipe, 'retrain'); turns = {};
+if ~isempty(again), turns = {again}; if again(1) == '[', turns = nirs4all.internal.parts(again); end, end
+for i = 1:numel(turns)
+    options = option_pairs(turns{i}); model = nirs4all.retrain(file, rows_of(plan.retrain_data), options{:});
+    file = nirs4all.export(model, fullfile(work, sprintf('octave.retrained.%d.n4a', i)));
 end
-if strcmp(plan.route, 'fold-cv')
-    % runPipeline takes a fold list as `folds`, for catalog models. This route asks for a model of the host.
-    nirs4all.runPipeline(data_text, recipe, 'foldSet', jsondecode(fileread(plan.folds)));
-    error('this route has no Octave function');
+query = json(plan.query); predicted = nirs4all.predict(file, query.x);
+predicted.sample_ids = query.sample_ids; replay = block(predicted);
 end
-if strcmp(plan.route, 'host')
-    [fit, replay] = retrained(plan, recipe, work, host);
-    return
+
+% Options as pairs with the names of Octave.
+function list = option_pairs(text)
+values = jsondecode(text); list = {};
+for name = fieldnames(values).'
+    key = name{1}; places = find(key == '_'); key(places + 1) = upper(key(places + 1)); key(places) = [];
+    list = [list {key, values.(name{1})}]; %#ok<AGROW>
 end
+end
+
+function list = named(part)
+list = {}; keys = {'unit_ids', 'unitIds'; 'origin_ids', 'originIds'; 'groups', 'groups'};
+for i = 1:size(keys, 1), if isfield(part, keys{i, 1}), list = [list {keys{i, 2}, part.(keys{i, 1})}]; end, end %#ok<AGROW>
+end
+
+% Classes are lists of one name in the file, and a column of names in Octave.
+function values = truth(part)
+values = part.truth; if iscell(values), values = cellfun(@(row) row{1}, values(:), 'UniformOutput', false); end
+end
+
+function [fit, replay, retrain] = observe(plan, plan_text, work)
+replay = 'null'; retrain = 'null'; recipe = member(plan_text, 'recipe');
+if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
+if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
+data = read(plan.data);
 if strcmp(plan.route, 'portable')
-    source = optional(plan, 'recipe_file');
-    if isempty(source), source = recipe; end
-    [~, fit] = nirs4all.runPortablePipeline(source, data_text);
-    return
+    if given(plan, 'recipe_file'), [~, recipe] = nirs4all.command('recipe-read', struct('input', plan.recipe_file)); end
+    fit = portable(recipe, data); return
 end
 if strcmp(plan.route, 'conformal-rows')
-    calibration = nirs4all.calibratePredictions(raw_member(data_text, 'calibration'), recipe);
-    fit = calibration.native_json;
-    [~, replay] = nirs4all.applyCalibration(calibration, raw_member(data_text, 'query'));
+    source = json(plan.data); o = jsondecode(recipe); options = named(source.calibration);
+    if isfield(source.calibration, 'augmented'), options = [options {'augmented', source.calibration.augmented}]; end
+    names = {'coverages', 'coverages'; 'multi_target_policy', 'multiTargetPolicy'; 'small_sample_policy', 'smallSamplePolicy'; ...
+        'unit', 'unit'; 'group_by', 'groupBy'; 'classes', 'classes'};
+    for i = 1:size(names, 1), if isfield(o, names{i, 1}) && ~isempty(o.(names{i, 1})), options = [options {names{i, 2}, o.(names{i, 1})}]; end, end %#ok<AGROW>
+    if isfield(o, 'training_ids'), options = [options {'trainingIds', cells(o.training_ids)}]; end
+    if isfield(o, 'training_unit_ids'), options = [options {'trainingUnitIds', cells(o.training_unit_ids)}]; end
+    calibration = nirs4all.calibratePredictions(truth(source.calibration), source.calibration.predictions, source.calibration.sample_ids, options{:});
+    options = named(source.query); if isfield(source.query, 'truth'), options = [options {'yTrue', truth(source.query)}]; end
+    fit = owner(calibration); replay = owner(nirs4all.applyCalibration(calibration, source.query.predictions, source.query.sample_ids, options{:}));
     return
+end
+if any(strcmp(plan.route, {'native-conformal', 'native-tune'}))
+    archive = fullfile(work, 'octave.n4a'); flags = library_only(); flags.source_id = 'spectra'; flags.archive = archive; named = '';
+    if given(plan, 'query'), named = read(plan.query); query = object('x', member(named, 'x'), 'sample_ids', member(named, 'sample_ids')); end
+    using = struct('archive', archive, 'methods_library', methods_library(), 'run_id', 'run:predict');
 end
 if strcmp(plan.route, 'native-conformal')
-    o = jsondecode(recipe);
-    archive = fullfile(work, [host '.n4a']);
-    calibrated = fullfile(work, [host '.calibrated.n4a']);
-    workflow = nirs4all.run(data_text, 'components', o.components, 'preprocessing', o.preprocessing, 'archive', archive);
-    receipt = nirs4all.calibrate(workflow, fileread(plan.calibration), 'coverages', o.coverages, ...
-        'smallSamplePolicy', o.small_sample_policy, 'archive', calibrated);
-    fit = ['{"calibration":' receipt.native_json];
-    if any(strcmp(plan.operations, 'predict'))
-        model = nirs4all.loadCalibrated(calibrated);
-        query = nirs4all.fromNativeJSON(fileread(plan.query));
-        prediction = nirs4all.predictCalibrated(model, query.x, query.sample_ids);
-        fit = [fit ',"prediction":' prediction.native_json];
-        if any(strcmp(plan.operations, 'metrics'))
-            [~, metrics] = nirs4all.conformalMetrics(model, prediction, query.y, query.sample_ids);
-            reversed = 'accepted';
-            try
-                nirs4all.conformalMetrics(model, prediction, query.y, flipud(query.sample_ids));
-            catch err
-                reversed = err.message;
-            end
-            fit = [fit ',"metrics":' metrics ',"reversed_truth_refusal":' jsonencode(reversed)];
+    flags.run_id = 'run:workflow'; flags.preprocessing = jsondecode(member(recipe, 'preprocessing'));
+    flags.components = member(recipe, 'components'); flags.results_directory = fullfile(work, 'octave.results');
+    nirs4all.command('workflow-run', flags, data);
+    using.archive = fullfile(work, 'octave.calibrated.n4a'); 
+    receipt = nirs4all.command('conformal-calibrate', struct('archive', archive, 'destination', using.archive, 'source_id', 'spectra', ...
+        'methods_library', methods_library(), 'run_id', 'run:calibrate', 'coverages', member(recipe, 'coverages'), ...
+        'small_sample_policy', member(recipe, 'small_sample_policy')), read(plan.calibration));
+    fit = {'calibration', owner(receipt)};
+    if asks(plan, 'predict')
+        loaded = owner(nirs4all.command('conformal-load', struct('archive', using.archive)));
+        prediction = owner(nirs4all.command('conformal-predict', using, query)); fit = [fit {'prediction', prediction}];
+        if asks(plan, 'metrics')
+            values = json(plan.query); measured = nirs4all.internal.matrixJSON(values.y(:));
+            measure = @(ids) nirs4all.command('conformal-metrics', struct(), object('calibration_json', jsonencode(loaded), ...
+                'prediction_json', jsonencode(prediction), 'truth', object('sample_ids', nirs4all.internal.list(ids), 'values', measured)));
+            fit = [fit {'metrics', owner(measure(values.sample_ids))}]; reversed = 'accepted';
+            try, measure(flipud(values.sample_ids(:))); catch err, reversed = err.message; end
+            fit = [fit {'reversed_truth_refusal', jsonencode(reversed)}];
         end
     end
-    fit = [fit '}'];
-    return
+    fit = object(fit{:}); return
 end
 if strcmp(plan.route, 'native-tune')
-    o = jsondecode(recipe);
-    model = nirs4all.tune(data_text, 'trials', o.trials, 'seed', o.seed, 'metric', o.metric, ...
-        'archive', fullfile(work, [host '.n4a']));
-    fit = model.native_json;
-    if any(strcmp(plan.operations, 'predict'))
-        query = nirs4all.fromNativeJSON(fileread(plan.query));
-        [~, replay] = nirs4all.predict(model, query.x, 'sampleIds', query.sample_ids);
-    end
+    o = jsondecode(recipe); flags.trials = o.trials; flags.seed = o.seed; flags.sampler = 'random'; flags.metric = o.metric; flags.run_id = 'run:tuning';
+    fit = owner(nirs4all.command('tuning-run', flags, data));
+    if asks(plan, 'predict'), replay = owner(nirs4all.command('workflow-predict', using, query)); end
     return
 end
 if strcmp(plan.route, 'native-multimodal')
-    policies = jsondecode(raw_member(recipe, 'source_policies'));
-    model = nirs4all.runMultimodal(data_text, raw_member(recipe, 'pipeline'), policies);
-    fit = model.nativeJson;
-    if any(strcmp(plan.operations, 'export'))
-        archive = fullfile(work, [host '.model.json']);
-        model.export(archive);
-        model = nirs4all.NativeMultimodal.load(archive);
+    model = nirs4all.runMultimodal(data, member(recipe, 'pipeline'), jsondecode(member(recipe, 'source_policies'))); more = {};
+elseif any(strcmp(plan.route, {'native', 'native-stack'}))
+    more = {}; own = fullfile(work, 'octave.workspace'); saved = {'saveArtifacts', false};
+    if given(plan, 'operands'), more = {'operands', json(plan.operands)}; end
+    if given(plan, 'folds'), more = [more {'folds', getfield(json(plan.folds), 'folds')}]; end %#ok<GFLD>
+    if asks(plan, 'workspace'), saved = {'workspacePath', own}; end
+    model = nirs4all.run(recipe, nirs4all.dataset(data, [], more{:}), 'saveCharts', false, saved{:});
+else
+    error('unknown route %s', plan.route);
+end
+fit = owner(model);
+if asks(plan, 'workspace')
+    nirs4all.workspace(own, 'save_recipe', 'recipeId', 'shared', 'pipeline', recipe); parts = {};
+    for folder = glob(fullfile(work, '*.workspace')).'
+        [~, writer] = fileparts(folder{1}); parts = [parts {writer, stored(folder{1})}]; %#ok<AGROW>
     end
-    if any(strcmp(plan.operations, 'retrain'))
-        retrained = model.retrain(fileread(plan.retrain_data));
-        retrain = retrained.nativeJson;
-    end
-    if any(strcmp(plan.operations, 'predict'))
-        [~, replay] = model.predict(fileread(plan.query_record));
-    end
-    return
+    replay = object(parts{:}); return
 end
-if ~any(strcmp(plan.route, {'native', 'native-stack'})), error('unknown route %s', plan.route); end
-folds = {};
-if ~isempty(optional(plan, 'folds')), folds = {'folds', jsondecode(fileread(plan.folds)).folds}; end
-% The Octave API detects a stack recipe from its content.
-shared = any(strcmp(plan.operations, 'workspace'));
-own = fullfile(work, [host '.workspace']);
-if shared, options = [options {'workspace', own}]; end
-model = nirs4all.runPipeline(data_text, recipe, options{:}, folds{:});
-fit = model.nativeJson;
-if shared
-    nirs4all.nativeWorkspace(own, 'save_recipe', ['{"name":"save_recipe","recipe_id":"shared","pipeline":' recipe '}']);
-    found = glob(fullfile(work, '*.workspace'));
-    parts = cell(1, numel(found));
-    for i = 1:numel(found)
-        [~, writer] = fileparts(found{i});
-        parts{i} = [jsonencode(writer) ':' read_workspace(found{i})];
-    end
-    replay = ['{' strjoin(parts, ',') '}'];
-    return
+if asks(plan, 'export'), model = nirs4all.loadModel(nirs4all.export(model, fullfile(work, 'octave.model.json'))); end
+if asks(plan, 'retrain')
+    if given(plan, 'operands'), more = {'operands', json(plan.operands)}; else, more = {}; end
+    retrain = owner(nirs4all.retrain(model, nirs4all.dataset(read(plan.retrain_data), [], more{:})));
 end
-if any(strcmp(plan.operations, 'export'))
-    archive = fullfile(work, [host '.model.json']);
-    model.export(archive);
-    model = nirs4all.NativePipeline.load(archive);
+if ~asks(plan, 'predict'), return; end
+if given(plan, 'query_record'), new = read(plan.query_record); else
+    query = json(plan.query); new = struct('X', query.x, 'sampleIds', {query.sample_ids});
+    if isfield(query, 'metadata'), new.metadata = query.metadata; end
 end
-if any(strcmp(plan.operations, 'retrain'))
-    retrained = model.retrain(fileread(plan.retrain_data), options{:});
-    retrain = retrained.nativeJson;
-end
-if any(strcmp(plan.operations, 'predict')) && ~isempty(optional(plan, 'query_record'))
-    [~, replay] = model.predict([], 'dataset', fileread(plan.query_record));
-elseif any(strcmp(plan.operations, 'predict'))
-    query = nirs4all.fromNativeJSON(fileread(plan.query));
-    metadata = {};
-    if isfield(query, 'metadata'), metadata = {'metadata', query.metadata}; end
-    [~, replay] = model.predict(query.x, 'sampleIds', query.sample_ids, metadata{:});
-end
+replay = owner(nirs4all.predict(model, new));
 end
 
-function text = read_workspace(folder)
 % What a workspace holds, whichever language wrote it: its catalog, its run and its recipe.
-[list, catalog] = nirs4all.nativeWorkspace(folder, 'list', struct(), 'readOnly', true);
-run = list.result.runs;
-if iscell(run), run = run{1}; end
-[~, results] = nirs4all.nativeWorkspace(folder, 'query', struct('run_id', run(1).run_id), 'readOnly', true);
-[~, recipe] = nirs4all.nativeWorkspace(folder, 'read_recipe', struct('recipe_id', 'shared'), 'readOnly', true);
-text = ['{"catalog":' raw_member(catalog, 'result') ',"results":' raw_member(results, 'result') ...
-    ',"recipe":' raw_member(recipe, 'result') '}'];
+function text = stored(folder)
+[list, catalog] = nirs4all.workspace(folder, 'list', 'readOnly', true); run = cells(list.runs);
+[~, results] = nirs4all.workspace(folder, 'query', 'runId', run{1}.run_id, 'readOnly', true);
+[~, recipe] = nirs4all.workspace(folder, 'read_recipe', 'recipeId', 'shared', 'readOnly', true);
+text = object('catalog', member(catalog, 'result'), 'results', member(results, 'result'), 'recipe', member(recipe, 'result'));
 end
 
-host = 'octave';
 output = make_absolute_filename(argv(){1});
 warning('off', 'Octave:shadowed-function');
 package = getenv('NIRS4ALL_MATLAB');
 if isempty(package), package = fullfile(fileparts(mfilename('fullpath')), '..', '..'); end
 addpath(package);
-versions = nirs4all.nativeJSON(struct('octave', version()));
 
 for path = sort(glob(fullfile(output, '*', 'plan.json'))).'
-    work = fileparts(path{1});
-    plan_text = fileread(path{1});
-    plan = jsondecode(plan_text);
+    work = fileparts(path{1}); plan_text = fileread(path{1}); plan = jsondecode(plan_text);
     status = 'ok'; message = '';
     try
-        [fit, replay, retrain] = observe(plan, plan_text, work, host);
+        [fit, replay, retrain] = observe(plan, plan_text, work);
     catch err  % A public API refusal is an observation.
         status = 'refused'; message = err.message; fit = 'null'; replay = 'null'; retrain = 'null';
     end
-    observation = ['{"schema":"nirs4all.test-observation.v0","scenario":' jsonencode(plan.id) ...
-        ',"host":' jsonencode(host) ',"versions":' versions ',"status":' jsonencode(status) ...
-        ',"message":' jsonencode(message) ',"fit":' fit ',"replay":' replay ',"retrain":' retrain '}'];
-    write_text(fullfile(work, [host '.observation.json']), observation);
+    file = fopen(fullfile(work, 'octave.observation.json'), 'w');
+    fprintf(file, '%s', object('schema', '"nirs4all.test-observation.v0"', 'scenario', jsonencode(plan.id), 'host', '"octave"', ...
+        'versions', object('octave', jsonencode(version())), 'status', jsonencode(status), 'message', jsonencode(message), ...
+        'fit', fit, 'replay', replay, 'retrain', retrain));
+    fclose(file);
 end

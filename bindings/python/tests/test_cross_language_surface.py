@@ -14,7 +14,7 @@ Native execution profiles are gated separately by ``test_capability_matrix.py``.
 These checks run in pure Python by reading the binding source files, so surface
 drift in *any* binding is caught in the required Python gate even on machines
 where Node, Octave, or ``cargo`` are unavailable. They complement (do not
-duplicate) the WASM/MATLAB/Rust gates in ``tests/index.test.js``, ``tests/smoke.m``, and the ``cargo test`` unit tests,
+duplicate) the tests of ``bindings/wasm``, ``bindings/matlab`` and ``cargo test``,
 which additionally require the respective runtimes.
 """
 
@@ -36,14 +36,12 @@ except ModuleNotFoundError:  # pragma: no cover - local Python < 3.11 fallback
 ROOT = Path(__file__).resolve().parents[3]
 PYTHON_INIT = ROOT / "bindings/python/src/nirs4all_core/__init__.py"
 PYTHON_UPSTREAMS = ROOT / "bindings/python/src/nirs4all_core/_upstreams.py"
-WASM_INDEX = ROOT / "bindings/wasm/src/index.js"
+WASM_UPSTREAMS = ROOT / "bindings/wasm/src/upstreams.js"
 WASM_TYPES = ROOT / "bindings/wasm/src/index.d.ts"
 WASM_PACKAGE = ROOT / "bindings/wasm/package.json"
 WASM_PACKAGE_LOCK = ROOT / "bindings/wasm/package-lock.json"
 WASM_NATIVE_CARGO = ROOT / "bindings/wasm-native/Cargo.toml"
 PYPROJECT = ROOT / "bindings/python/pyproject.toml"
-MATLAB_UPSTREAMS = ROOT / "bindings/matlab/+nirs4all/upstreams.m"
-MATLAB_LOCAL_REGISTRY = ROOT / "bindings/matlab/+nirs4all/localImplementationRegistry.m"
 MATLAB_README = ROOT / "bindings/matlab/README.md"
 MATLAB_BUILDER = ROOT / "scripts/build-matlab-package.sh"
 RUST_CARGO = ROOT / "bindings/rust/nirs4all/Cargo.toml"
@@ -66,29 +64,12 @@ def _bracketed(text: str, pattern: str) -> str:
 
 def _wasm_upstreams() -> tuple[list[str], dict[str, str]]:
     block = _bracketed(
-        _read(WASM_INDEX),
+        _read(WASM_UPSTREAMS),
         r"export const upstreams\s*=\s*Object\.freeze\(\[(.*?)\]\);",
     )
     keys = re.findall(r"key:\s*'([^']+)'", block)
     roles = re.findall(r"role:\s*'([^']+)'", block)
     return keys, dict(zip(keys, roles))
-
-
-def _matlab_upstreams() -> tuple[list[str], dict[str, str]]:
-    text = _read(MATLAB_UPSTREAMS)
-    keys = re.findall(r"'([^']+)'", _bracketed(text, r"'key'\s*,\s*\{(.*?)\}"))
-    roles = re.findall(r"'([^']+)'", _bracketed(text, r"'role'\s*,\s*\{(.*?)\}"))
-    return keys, dict(zip(keys, roles))
-
-
-def _matlab_upstream_packages() -> dict[str, str]:
-    text = _read(MATLAB_UPSTREAMS)
-    keys = re.findall(r"'([^']+)'", _bracketed(text, r"'key'\s*,\s*\{(.*?)\}"))
-    packages = re.findall(
-        r"'([^']*)'",
-        _bracketed(text, r"'package'\s*,\s*\{(.*?)\}"),
-    )
-    return dict(zip(keys, packages))
 
 
 def _rust_upstreams() -> tuple[list[str], dict[str, str]]:
@@ -175,13 +156,11 @@ class UpstreamRegistryParityTests(unittest.TestCase):
         self.assertEqual(len(python), EXPECTED_UPSTREAM_COUNT)
 
         wasm_keys, _ = _wasm_upstreams()
-        matlab_keys, _ = _matlab_upstreams()
         rust_keys, _ = _rust_upstreams()
         compat_keys, _ = _compat_upstreams()
 
         bindings = {
             "wasm": wasm_keys,
-            "matlab": matlab_keys,
             "rust": rust_keys,
             "compat": compat_keys,
         }
@@ -194,38 +173,17 @@ class UpstreamRegistryParityTests(unittest.TestCase):
         self.assertEqual(len(python), EXPECTED_UPSTREAM_COUNT)
 
         _, wasm_roles = _wasm_upstreams()
-        _, matlab_roles = _matlab_upstreams()
         _, rust_roles = _rust_upstreams()
         _, compat_roles = _compat_upstreams()
 
         bindings = {
             "wasm": wasm_roles,
-            "matlab": matlab_roles,
             "rust": rust_roles,
             "compat": compat_roles,
         }
         for label, roles in bindings.items():
             with self.subTest(binding=label):
                 self.assertEqual(roles, python)
-
-    def test_matlab_upstream_packages_are_matlab_candidates_or_metadata_only(
-        self,
-    ) -> None:
-        packages = _matlab_upstream_packages()
-
-        self.assertEqual(len(packages), EXPECTED_UPSTREAM_COUNT, packages)
-        self.assertEqual(packages["methods"], "+n4m")
-        self.assertEqual(packages["dag_ml"], "+dagml")
-        metadata_only = {"dag_ml_data", "formats", "io", "datasets"}
-        self.assertEqual(
-            {key for key, package in packages.items() if package == ""},
-            metadata_only,
-        )
-        for key, package in packages.items():
-            with self.subTest(upstream=key):
-                self.assertNotIn("wasm", package.lower())
-                self.assertFalse(package.startswith("@"))
-                self.assertNotIn("/", package)
 
 
 class LocalImplementationRegistryFacadeParityTests(unittest.TestCase):
@@ -237,23 +195,7 @@ class LocalImplementationRegistryFacadeParityTests(unittest.TestCase):
                 r"(?s)def local_implementation_registry\(\).*require_upstream\(\"dag_ml\"\)",
             ),
             "python-task-bound-loss": (PYTHON_UPSTREAMS, r"\bbind_training_loss\b"),
-            "wasm-export": (
-                WASM_INDEX,
-                r"export async function localImplementationRegistry\(",
-            ),
-            "wasm-type": (
-                WASM_TYPES,
-                r"localImplementationRegistry(?:<[^>]+>)?\(",
-            ),
-            "wasm-task-bound-loss": (WASM_TYPES, r"\bbind_training_loss\b"),
-            "matlab-delegation": (
-                MATLAB_LOCAL_REGISTRY,
-                r"function registry = localImplementationRegistry\(\)",
-            ),
-            "matlab-task-bound-loss": (
-                MATLAB_LOCAL_REGISTRY,
-                r"\binvokeTrainingLoss\b",
-            ),
+            "wasm-module": (WASM_TYPES, r"loadDagMlWasm\("),
             "rust-reexport": (RUST_LIB, r"pub use dag_ml_crate::\*;"),
             "rust-facade": (
                 RUST_LIB,

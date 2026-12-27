@@ -1,13 +1,20 @@
-function model = loadModel(path, varargin)
-%LOADMODEL Read the .n4a file of a run (a NativePipeline) or of one fit (a FittedModel).
-%   MODEL is [] when another part of the ecosystem wrote the file.
-p = inputParser(); addParameter(p, 'cli', ''); addParameter(p, 'methodsLibrary', '');
-parse(p, varargin{:});
-[answer, ~, cli] = nirs4all.workflowCli(p.Results.cli, 'model-file', '', struct('archive', path));
-library = nirs4all.methodsLibrary(p.Results.methodsLibrary);
+function model = loadModel(path)
+%LOADMODEL Read a model that nirs4all.export wrote, in any language.
+%   A model with operators of Octave, Python or R holds objects of this language. Reading them can run
+%   code: open only a file that you trust.
+path = nirs4all.internal.fullPath(path);
+if exist(path, 'file') ~= 2, error('nirs4all:Argument', 'There is no file %s', path); end
+[~, ~, suffix] = fileparts(path);
+if strcmpi(suffix, '.json')
+    text = fileread(path);
+    if ~isempty(nirs4all.internal.member(text, 'target_models')), model = nirs4all.internal.Model('multimodal', nirs4all.internal.call('native-multimodal-load', struct(), text));
+    else, model = nirs4all.internal.Model('run', nirs4all.internal.call('pipeline-load', struct(), text)); end
+    return
+end
+answer = nirs4all.internal.call('model-file', struct('archive', path));
 switch char(answer.kind)
-    case 'run', model = nirs4all.NativePipeline.load(path, 'cli', cli, 'methodsLibrary', library);
-    case 'fit', model = nirs4all.FittedModel(path, cli, library);
-    otherwise, model = [];
+    case 'run', model = nirs4all.internal.Model('run', nirs4all.internal.call('pipeline-load', struct('archive', path)));
+    case 'fit', model = nirs4all.internal.Model('fit', path);
+    otherwise, error('nirs4all:Argument', '%s holds no model of a run: nirs4all.inspectN4a lists what a .n4a file has', path);
 end
 end

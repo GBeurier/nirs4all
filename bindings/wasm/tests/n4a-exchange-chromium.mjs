@@ -41,10 +41,6 @@ function serve(route) {
 
 export async function inChromium(job) {
   const { chromium } = await import(pathToFileURL(process.env.NIRS4ALL_PLAYWRIGHT));
-  const adapter = resolve('src/methods/n4m_estimator_controller.mjs');
-  if (resolve(process.env.NIRS4ALL_ESTIMATOR_ADAPTER_JS) !== adapter) {
-    throw new Error('Chromium exchange requires the controller shipped in the tested Core package');
-  }
   const inputs = new Set([job.archive, job.recipe, job.record, job.trainRecord, job.externalRecord]);
   for (const item of job.cases ?? []) inputs.add(item.record);
   const bytes = {};
@@ -59,11 +55,10 @@ export async function inChromium(job) {
       const { exchange } = await import('/cases.mjs');
       const actions = await import('/core/src/index.js');
       const { loadArchiveV2Native } = await import('/core/src/archive-v2.js');
-      const adapter = await import('/core/src/methods/n4m_estimator_controller.mjs');
       const methods = await actions.loadMethodsWasm();
       let archive;
       const result = await exchange(job, {
-        methods, adapter, actions, loadArchiveV2Native,
+        methods, actions, loadArchiveV2Native,
         read: path => Uint8Array.fromBase64(bytes[path]),
         writeArchive: data => { archive = data.toBase64(); },
       });

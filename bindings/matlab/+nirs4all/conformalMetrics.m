@@ -1,9 +1,9 @@
-function [result, nativeJson] = conformalMetrics(model, prediction, y, sampleIds, varargin)
-%CONFORMALMETRICS Evaluate identity-aligned truth using the native policy.
-p = inputParser(); addParameter(p, 'cli', ''); parse(p, varargin{:});
-cli = p.Results.cli;
-if isempty(cli) && isfield(model,'cli'), cli = model.cli; end
-record = ['{"calibration_json":' jsonencode(model.native_json) ',"prediction_json":' jsonencode(prediction.native_json) ...
-    ',"truth":{"sample_ids":' nirs4all.sampleIdsJSON(sampleIds) ',"values":' nirs4all.truthJSON(y, sampleIds) '}}'];
-[result, nativeJson] = nirs4all.workflowCli(cli, 'conformal-metrics', record, struct());
+function metrics = conformalMetrics(prediction, yTrue, varargin)
+%CONFORMALMETRICS Coverage and width of the intervals of nirs4all.predictCalibrated on rows with known targets.
+%   Options: sampleIds, the names of the rows of YTRUE when they are not in PREDICTION; unitIds and groups.
+o = nirs4all.internal.options(struct('sampleIds', {{}}, 'unitIds', {{}}, 'groups', []), varargin);
+if ~isfield(prediction, 'calibration'), error('nirs4all:Argument', 'This prediction has no calibration: use the result of nirs4all.predictCalibrated'); end
+applied = nirs4all.applyCalibration(prediction.calibration, prediction.y_pred, nirs4all.internal.namesOf(prediction, o.sampleIds), ...
+    'yTrue', yTrue, 'unitIds', o.unitIds, 'groups', o.groups);
+metrics = cellfun(@(result) rmfield(result, 'cells'), nirs4all.internal.cells(applied.results), 'UniformOutput', false);
 end

@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 268 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 270 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -49,8 +49,8 @@ conformance/run_all.sh <out>
 - `NIRS4ALL_CONFORMANCE` locates this folder. Its default is the `nirs4all-core`
   checkout next to the SDK. If the folder is absent, `run.sh` prints `SKIP` and
   exits with 0. A CI job must therefore check that the folder is there.
-- In Node, `runPipeline` starts the native Core program. `NIRS4ALL_JS_ROUTE=browser` with the `run.sh` of Node
-  gives the same scenarios to `runBrowserPipeline`, the engine compiled to WebAssembly that a web page uses.
+- In Node, `run` starts the native Core program. `NIRS4ALL_JS_ROUTE=browser` with the `run.sh` of Node
+  gives the same scenarios to `run` with `useWasm()`, the engine compiled to WebAssembly that a web page uses.
   Use another `<out>` folder. The host is then named `browser`.
 - The scripts build the verifier with Cargo. `N4T_VERIFY` names one that is already
   built.

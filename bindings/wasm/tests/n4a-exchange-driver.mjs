@@ -10,18 +10,16 @@ import { pathToFileURL } from 'node:url';
 
 import { exchange } from './n4a-exchange-cases.mjs';
 
-const required = ['NIRS4ALL_METHODS_JS', 'NIRS4ALL_ESTIMATOR_ADAPTER_JS'];
-const missing = required.filter((name) => !process.env[name]);
-if (missing.length > 0) throw new Error(`Qualification environment incomplete: ${missing.join(', ')}`);
+if (!process.env.NIRS4ALL_METHODS_JS) throw new Error('Qualification environment incomplete: NIRS4ALL_METHODS_JS');
 
 async function inNode(job) {
   const { loadArchiveV2Native } = await import(pathToFileURL('src/archive-v2.js'));
   const actions = await import(pathToFileURL('src/n4a.js'));
-  const [methods, adapter] = await Promise.all(required.map((name) => import(pathToFileURL(process.env[name]))));
+  const methods = await import(pathToFileURL(process.env.NIRS4ALL_METHODS_JS));
   await methods.loadModule();
 
   return exchange(job, {
-    methods, adapter, actions, loadArchiveV2Native,
+    methods, actions, loadArchiveV2Native,
     read: path => new Uint8Array(fs.readFileSync(path)),
     writeArchive: bytes => fs.writeFileSync(job.archiveOut, bytes),
   });
