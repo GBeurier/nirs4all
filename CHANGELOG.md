@@ -45,6 +45,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Functions of 1.10 that come back
 
+- `predict` accepts one matrix with the columns of all the sources side by side, in the order of the training.
+- `train_score` and `test_score` of every variant and fold, and not of the chosen variant only.
+- `row["params"]` of the final model shows the values of its own fit when `refit_params` changes them.
+- `retrain(..., random_state=3)` gives the seed of the new run. A transfer refuses it: it draws nothing.
+- The short names of n4m in a recipe, as `n4m.GroupSparsePLS`.
+- A model that raises `optuna.TrialPruned` ends its trial of `finetune_params` as pruned, and the search goes on.
+- `storage`, `study_name` and `resume` of `finetune_params` keep the trials of each search and continue them, now for
+  both engines. `storage` is a folder, and 1.10 took the URL of an Optuna database.
+- A `study_name` that exists is refused without `resume`, as in 1.10. `resume` of a study that does not exist starts it
+  with a notice, and 1.10 stopped.
+- `verbose` of `train_params` reaches a network: 1 reports an early stop, and 2 the losses.
+- The groups and the metadata of the rows reach a model whose `predict` has an argument for them, in `tuning` with
+  `score_data`, `predict` and `calibrate`. `calibrate` takes `groups` beside `X` and `y`.
+- A multimodal file of 1.10 that needs a missing or an older package is refused with the name of the package, before its
+  models are loaded.
 - A `RaggedSeriesSource` trains a recipe again: `RaggedSeriesEncoder(roles.RaggedSummary(...))` is the first step
   that reads it, alone or in the steps of this source beside other ones. New rows and `.n4a` files work.
 - `result.export(path, source=row)` and `nirs4all.predict(row, X)` accept a base model of a stack.
