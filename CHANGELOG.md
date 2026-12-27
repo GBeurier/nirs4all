@@ -2,6 +2,12 @@
 
 ## [0.11.0] - Unreleased
 
+- `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
+  too small stopped the run; its rows now take no part, with a warning.
+- A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves
+  the folder as it was, as in a folder with `store.sqlite`.
+- A folder without a workspace is refused with `holds no workspace`. In Python, `open_workspace` raises
+  `FileNotFoundError`.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the
