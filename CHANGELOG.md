@@ -57,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Recipes and messages
 
 - A recipe file can have `name`, `random_state`, `refit`, `selection`, `tuning` and `generation` beside its steps. An
-  argument of `run` with another value than the file is refused. It replaced the one of the file without a word.
+  argument of `run` replaces the one of the file.
 - `finetune_params` on a `MetaModel` searches the parameters of its model in each fold.
 - `nirs4all.run` takes a recipe in the form of the workspace, `{"schema": ..., "dsl": ...}`, and
   `save_recipe` takes Python objects.

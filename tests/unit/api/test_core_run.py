@@ -358,10 +358,8 @@ def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
 
     steps = [{"split": "kfold"}, {"class": "sklearn.linear_model.Ridge"}]
     recipe = write({"name": "corn", "random_state": 7, "pipeline": steps})
-    for given in (None, 7):
-        assert nirs4all.run(recipe, (X, Y), save_artifacts=False, random_state=given).random_state["seed"] == 7
-    with pytest.raises(ValueError, match="`random_state` is given twice, as 7 and as 3"):
-        nirs4all.run(recipe, (X, Y), save_artifacts=False, random_state=3)
+    for given, seed in ((None, 7), (3, 3)):
+        assert nirs4all.run(recipe, (X, Y), save_artifacts=False, random_state=given).random_state["seed"] == seed
     with pytest.raises(ValueError, match="under `pipeline` or under `steps`, not both"):
         nirs4all.run(write({"steps": steps, "pipeline": steps}), (X, Y), save_artifacts=False)
 
