@@ -54,17 +54,15 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   for (given in list(progress, callback)) if (!is.null(given) && !is.function(given)) stop("`progress` and `progress_callback` are functions", call. = FALSE)
   if (!is.null(callback)) tuning$progress_callback <- NULL
   follow <- c(if (!is.null(progress)) list(task = progress), if (!is.null(callback)) list(trials = function(found) callback(list(checkpoint = found))))
-  kept <- names(tuning) %in% c("storage", "study_name", "resume")
-  if (any(kept) && is.null(tuning$storage)) stop("`resume` and `study_name` need `storage`, the folder of the trials", call. = FALSE)
   apart <- lapply(tuning[intersect(c("score_data", "calibration_data"), names(tuning))], .nirs4all_dataset_text)
-  kept <- kept[!names(tuning) %in% names(apart)]
   if (length(apart)) tuning[names(apart)] <- NULL
-  if (any(kept)) tuning$storage <- .nirs4all_full_path(tuning$storage)
-  study <- if (any(kept)) .nirs4all_json(tuning[kept])
-  tuning <- if (!is.null(tuning)) tuning[!kept]
+  if (!is.null(tuning$storage)) tuning$storage <- .nirs4all_full_path(tuning$storage)
   recipes <- if (is.null(tuning) && .nirs4all_are_recipes(pipeline)) as.list(pipeline) else list(pipeline)
   datasets <- if (.nirs4all_are_datasets(dataset)) as.list(dataset) else list(dataset)
-  recipes <- lapply(recipes, .nirs4all_recipe, name, random_state, refit, selection, tuning)
+  recipes <- lapply(recipes, .nirs4all_recipe)
+  write <- function(value) .nirs4all_json(.nirs4all_write(value))
+  beside <- list(name = .nirs4all_quote(name), random_state = .nirs4all_maybe(random_state, write), refit = if (is.null(refit)) "false" else write(refit),
+                 selection = .nirs4all_maybe(selection, write), tuning = .nirs4all_maybe(tuning, write))
   items <- lapply(datasets, .nirs4all_dataset_members)
   workspace <- if (save_artifacts) if (is.null(workspace_path)) nirs4all_get_active_workspace() else .nirs4all_full_path(workspace_path)
   path <- function(value) .nirs4all_maybe(.nirs4all_full_path(value), .nirs4all_quote)
@@ -72,17 +70,10 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   computing <- list(n_jobs = .nirs4all_maybe(n_jobs), checkpoint = path(checkpoint), workspace = path(workspace),
                     results_path = path(results_path))
   single <- length(recipes) == 1L && length(items) == 1L
-  # A record with `steps` is for DAG-ML alone: it knows no chart and no repetition.
-  members <- function(item) {
-    item <- c(item, apart, list(charts = charts, search_checkpoint = study))
-    if (single && !grepl("\"schema\"", recipes[[1L]], fixed = TRUE)) item[c("charts", "repetition")] <- list(NULL)
-    item
-  }
-  request <- if (single) {
-    recipe <- stats::setNames(list(as.vector(recipes[[1L]])), if (isTRUE(attr(recipes[[1L]], "stack"))) "stack" else "pipeline")
-    c(members(items[[1L]]), recipe, computing)
-  } else c(list(datasets = .nirs4all_list(lapply(items, function(item) do.call(.nirs4all_object, members(item)))),
-                pipelines = .nirs4all_list(recipes)), computing)
+  members <- function(item) c(item, apart, list(charts = charts))
+  request <- c(if (single) c(members(items[[1L]]), list(pipeline = recipes[[1L]])) else
+    list(datasets = .nirs4all_list(lapply(items, function(item) do.call(.nirs4all_object, members(item)))), pipelines = .nirs4all_list(recipes)),
+    beside, computing)
   answer <- .nirs4all_call("pipeline-run", list(source_id = source_id, methods_library = .nirs4all_library(), run_id = .nirs4all_run_id("pipeline")),
                            do.call(.nirs4all_object, request), follow = follow)
   result <- if (single) .nirs4all_run_of(answer) else .nirs4all_runs_of(answer)
@@ -103,7 +94,7 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   if (is.character(value)) return(length(value) > 1L)
   if (!is.list(value) || !length(value) || !is.null(names(value))) return(FALSE)
   all(vapply(value, function(item) !.nirs4all_is_step(item) &&
-    (.nirs4all_is_path(item) || is.list(item) && (is.null(names(item)) || .nirs4all_is_complete(item) || any(c("pipeline", "steps") %in% names(item)))),
+    (.nirs4all_is_path(item) || is.list(item) && (is.null(names(item)) || any(c("pipeline", "steps", "schema", "dsl", "candidates", "bases") %in% names(item)))),
     logical(1)))
 }
 

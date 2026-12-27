@@ -25,8 +25,8 @@
 #' @param unit The unit of `wavelengths`: `"nm"` or `"cm-1"`.
 #' @param task_type `"regression"` or `"classification"`, for a target whose type does not say it.
 #' @param folds Your folds: a list of `list(fold_id =, train_sample_ids =, validation_sample_ids =)`.
-#' @param aggregate `list(column =, method =, exclude_outliers =)`: also score the joined predictions of the rows with
-#'   the same value in this metadata column.
+#' @param aggregate The name of a metadata column, or `list(column =, method =, exclude_outliers =)`: also score the joined
+#'   predictions of the rows with the same value in this column. Without `repetition`, the folds keep these rows together too.
 #' @param operands Other inputs of the steps, by name, as the recipe language describes them.
 #' @param target For one table: the column of the target.
 #' @param name The name of the dataset in the results. By default that of the file.
@@ -49,7 +49,7 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
     if (!is.null(y) || !is.null(sample_ids) || !is.null(metadata) || !is.null(groups) || !is.null(partition) || !is.null(independent_unit_ids))
       stop("this dataset already holds its target, its names, its partitions and its metadata", call. = FALSE)
     return(structure(list(record = record, folds = .nirs4all_maybe(folds, .nirs4all_folds), operands = .nirs4all_maybe(operands),
-      aggregate = .nirs4all_maybe(aggregate), repetition = .nirs4all_maybe(repetition, .nirs4all_quote)), class = "nirs4all_dataset"))
+      aggregate = .nirs4all_maybe(aggregate, .nirs4all_name_or), repetition = .nirs4all_maybe(repetition, .nirs4all_quote)), class = "nirs4all_dataset"))
   }
   files <- .nirs4all_files(X)
   sources <- if (is.null(files)) .nirs4all_sources(X, wavelengths, unit)
@@ -66,7 +66,7 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
     metadata = if (length(metadata)) do.call(.nirs4all_object, lapply(metadata, .nirs4all_values)),
     groups = if (.nirs4all_is_path(groups) && n != 1L) quoted(groups) else .nirs4all_maybe(groups, function(groups) .nirs4all_values(.nirs4all_cells(groups, "groups"))),
     partitions = .nirs4all_maybe(partition, .nirs4all_partitions), repetition = quoted(repetition), independent_unit_ids = quoted(independent_unit_ids),
-    folds = .nirs4all_maybe(folds, .nirs4all_folds), aggregate = .nirs4all_maybe(aggregate))
+    folds = .nirs4all_maybe(folds, .nirs4all_folds), aggregate = .nirs4all_maybe(aggregate, .nirs4all_name_or))
   text <- tempfile(fileext = ".json")
   on.exit(unlink(text))
   read <- .nirs4all_warn(.nirs4all_call("dataset-read", list(record = text), .nirs4all_object(input = files, target = quoted(target), rows = rows,

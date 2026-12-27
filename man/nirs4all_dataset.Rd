@@ -54,8 +54,8 @@ each partition. The rows of \code{"val"} choose the variant, in the place of fol
 
 \item{folds}{Your folds: a list of \code{list(fold_id =, train_sample_ids =, validation_sample_ids =)}.}
 
-\item{aggregate}{\code{list(column =, method =, exclude_outliers =)}: also score the joined predictions of the rows with
-the same value in this metadata column.}
+\item{aggregate}{The name of a metadata column, or \code{list(column =, method =, exclude_outliers =)}: also score the joined
+predictions of the rows with the same value in this column. Without \code{repetition}, the folds keep these rows together too.}
 
 \item{operands}{Other inputs of the steps, by name, as the recipe language describes them.}
 
