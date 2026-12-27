@@ -190,3 +190,30 @@ test_that("columns with names are matched to the bands of the training data", {
   expect_type(listed, "list")
   expect_match(nirs4all_native_json(listed), "sha256")
 })
+
+test_that("two rows are compared, groups are summed up, and the folds have their weights", {
+  run <- example_run(nirs4all_operator("n4m:models.regularized.ridge", alpha = list(`_or_` = list(0.1, 1000))))
+  names <- unique(vapply(nirs4all_results(run, "query", filters = list(partition = "val", fold_id = "avg")), `[[`, "", "variant_id"))
+  expect_length(names, 2L)
+  compared <- nirs4all_results(run, "compare", rows = lapply(names, function(name) list(variant_id = name)), metric = "rmse")
+  expect_gt(length(compared), 0L)
+  summed <- nirs4all_results(run, "summary", by = "variant_id", metrics = "rmse")
+  expect_gt(length(summed), 0L)
+  # Several models predict a test row, so their mean has weights.
+  tested <- quiet_run(list(list(split = "kfold", params = list(n_splits = 3L)), list(model = ridge())),
+    nirs4all_dataset(example$X, example$y, example$ids, partition = rep(c("train", "test"), c(27L, 9L))))
+  weighted <- nirs4all_results(tested, "query", filters = list(partition = "test", fold_id = "w_avg"))[[1L]]$weights
+  expect_equal(sum(weighted), 1, tolerance = 1e-12)
+  expect_length(weighted, 3L)
+  expect_length(names(weighted), 3L)
+  classes <- example_run(nirs4all_operator("n4m:models.sparse.sparse_pls_da", n_components = 2L), example$label)
+  expect_setequal(unlist(nirs4all_results(classes, "classes")), levels(example$label))
+})
+
+test_that("new rows go through the fitted steps", {
+  center <- nirs4all_controller(fit = function(X) colMeans(X), transform = function(model, X) sweep(X, 2L, model))
+  run <- example_run(ridge(), before = list(center))
+  table <- suppressWarnings(nirs4all_transform(run, example$new))[[1L]]
+  expect_equal(unname(table$values), sweep(example$new, 2L, colMeans(example$X)), tolerance = 1e-12)
+  expect_length(nirs4all_results(run, "steps"), 1L)
+})

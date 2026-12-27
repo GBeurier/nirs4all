@@ -10,7 +10,9 @@ nirs4all_controller(
   predict_proba = NULL,
   transform = NULL,
   task = "regression",
-  multi_output = FALSE
+  multi_output = FALSE,
+  keep = NULL,
+  split = NULL
 )
 }
 \arguments{
@@ -25,11 +27,19 @@ from this seed in any case. A transformation without \code{fit} learns nothing.}
 column for each class, named as the levels of \code{y}. \code{predict} then has a default.}
 
 \item{transform}{A function of the fitted model and \code{X}, for a transformation: a matrix with the same
-rows. Without \code{fit}, a function of \code{X}.}
+rows. Without \code{fit}, a function of \code{X}. Under \code{sample_augmentation} in a recipe, the function receives the training rows
+to copy, and gives the copies: its random numbers start from another seed for each copy.}
 
 \item{task}{\code{"regression"}, \code{"classification"}, or both, for a model.}
 
 \item{multi_output}{Whether the model learns several targets together.}
+
+\item{keep}{For a filter, under \code{exclude} or \code{tag} in a recipe: a function of the fitted model and \code{X} that says for each row
+whether it stays. Without \code{fit}, a function of \code{X}. It can also have the argument \code{y}. Or a function of \code{metadata} alone, a
+list of columns: its rows then leave the run before the folds.}
+
+\item{split}{For the folds of a run: a function of \code{X} that returns a list with one entry for each fold, the numbers of its
+validation rows, or \code{list(train =, validation =)}. It can also have the arguments \code{y}, \code{groups}, a number for each row, and \code{seed}.}
 }
 \value{
 The operator, for a step of a recipe.

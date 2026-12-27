@@ -107,12 +107,11 @@ user_run <- function(plan, work) {
   if (grepl("\"sklearn[.]", to_json(recipe))) stop("the R SDK has no public function for this recipe")
   pipeline <- if (!is.null(recipe$method_id)) list(list(model = nirs4all_operator(paste0("n4m:", recipe$method_id)))) else recipe$pipeline
   if (!is.null(recipe$method_id)) pipeline[[1L]]$model$params <- recipe$params
-  rows <- function(data) nirs4all_dataset(matrix_of(data), vapply(data$y, cell, 0), unlist(data$sample_ids),
+  rows <- function(data, folds = NULL) nirs4all_dataset(matrix_of(data), vapply(data$y, cell, 0), unlist(data$sample_ids), folds = folds,
     metadata = if (!is.null(data$metadata)) lapply(data$metadata, unlist),
     partition = if (is.null(data$train_rows)) "train" else rep(c("train", "test"), c(data$train_rows, length(data$y) - data$train_rows)))
-  dataset <- rows(data)
   splits <- any(vapply(pipeline, function(step) "split" %in% names(step), logical(1)))
-  if (!splits) dataset$folds <- folds
+  dataset <- rows(data, if (!splits) folds)
   result <- do.call(quietly, c(list(pipeline, dataset), recipe$run))
   fit <- cross_validation(result, folds)
   replay <- raw("null")

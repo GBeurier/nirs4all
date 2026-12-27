@@ -10,11 +10,11 @@ nirs4all_get_active_workspace()
 nirs4all_set_active_workspace(path)
 }
 \arguments{
-\item{path}{A folder, or \code{NULL} for the default. The environment variable \code{NIRS4ALL_WORKSPACE} has the same effect.}
+\item{path}{A folder, or \code{NULL} for none. The environment variable \code{NIRS4ALL_WORKSPACE} has the same effect.}
 }
 \value{
-The folder: the one that you set, or \code{workspace} in the working directory.
+The folder that you set, or \code{NULL}.
 }
 \description{
-The workspace that the runs use
+A run is saved only when there is one: the package writes in no folder that you did not name.
 }

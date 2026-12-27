@@ -43,7 +43,13 @@ nirs4all_operator <- function(name, ...) {
 #' @param predict_proba A function of the fitted model and `X`, for a classifier: a matrix with one
 #'   column for each class, named as the levels of `y`. `predict` then has a default.
 #' @param transform A function of the fitted model and `X`, for a transformation: a matrix with the same
-#'   rows. Without `fit`, a function of `X`.
+#'   rows. Without `fit`, a function of `X`. Under `sample_augmentation` in a recipe, the function receives the training rows
+#'   to copy, and gives the copies: its random numbers start from another seed for each copy.
+#' @param keep For a filter, under `exclude` or `tag` in a recipe: a function of the fitted model and `X` that says for each row
+#'   whether it stays. Without `fit`, a function of `X`. It can also have the argument `y`. Or a function of `metadata` alone, a
+#'   list of columns: its rows then leave the run before the folds.
+#' @param split For the folds of a run: a function of `X` that returns a list with one entry for each fold, the numbers of its
+#'   validation rows, or `list(train =, validation =)`. It can also have the arguments `y`, `groups`, a number for each row, and `seed`.
 #' @param task `"regression"`, `"classification"`, or both, for a model.
 #' @param multi_output Whether the model learns several targets together.
 #' @return The operator, for a step of a recipe.
@@ -54,13 +60,16 @@ nirs4all_operator <- function(name, ...) {
 #' recipe <- list(n4m::n4m_snv(), list(model = ridge))
 #' @export
 nirs4all_controller <- function(fit = NULL, predict = NULL, predict_proba = NULL, transform = NULL,
-                                task = "regression", multi_output = FALSE) {
+                                task = "regression", multi_output = FALSE, keep = NULL, split = NULL) {
   task <- match.arg(task, c("regression", "classification"), several.ok = TRUE)
-  given <- list(fit = fit, predict = predict, predict_proba = predict_proba, transform = transform)
+  given <- list(fit = fit, predict = predict, predict_proba = predict_proba, transform = transform, keep = keep, split = split)
   for (name in names(given)) if (!is.null(given[[name]]) && !is.function(given[[name]]))
     stop("`", name, "` must be a function", call. = FALSE)
-  if (is.null(transform) && (is.null(fit) || is.null(predict) && is.null(predict_proba)))
-    stop("a model needs `fit`, and `predict` or `predict_proba`; a transformation needs `transform`", call. = FALSE)
+  model <- !is.null(predict) || !is.null(predict_proba)
+  if (sum(model, !is.null(transform), !is.null(keep), !is.null(split)) != 1L || model && is.null(fit))
+    stop("a model needs `fit`, and `predict` or `predict_proba`; a transformation needs `transform`, a filter `keep`, and folds `split`", call. = FALSE)
+  if (!is.null(keep) && "metadata" %in% names(formals(keep)) && (length(formals(keep)) > 1L || !is.null(fit)))
+    stop("a filter reads `X`, or `metadata` alone: write two filters", call. = FALSE)
   structure(c(given, list(task = task, multi_output = multi_output)), class = "nirs4all_controller")
 }
 
@@ -240,12 +249,16 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
       task = c("regression", "classification"), multi_output = TRUE)
   })
 
+# Several outputs are a matrix from version 3 of xgboost, and before it one vector, row after row. The version that
+# predicts decides, which may not be the one that trained.
+.nirs4all_xgboost_rows <- function(found, rows) if (is.matrix(found)) unname(found) else matrix(found, rows, byrow = TRUE)
+
 .nirs4all_xgboost <- list(
   defaults = list(nrounds = 100), reserved = c("params", "data", "objective", "num_class", "evals", "watchlist"), open = TRUE,
   make = function(given) {
     values <- function(model, X) {
       booster <- xgboost::xgb.load.raw(model$booster)
-      matrix(stats::predict(booster, xgboost::xgb.DMatrix(X)), nrow(X), byrow = !model$columns)
+      .nirs4all_xgboost_rows(stats::predict(booster, xgboost::xgb.DMatrix(X)), nrow(X))
     }
     probabilities <- function(model, X) {
       found <- values(model, X)
@@ -261,9 +274,7 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
         if (length(classes) > 2L) params$num_class <- length(classes)
         rows <- xgboost::xgb.DMatrix(X, label = if (is.null(classes)) y else as.integer(y) - 1L, weight = weights)
         booster <- do.call(xgboost::xgb.train, c(list(params = params, data = rows, verbose = 0L), given[of_library]))
-        list(booster = xgboost::xgb.save.raw(booster), classes = classes,
-             # Before version 3, several outputs come as one vector, row after row.
-             columns = utils::packageVersion("xgboost") >= "3.0")
+        list(booster = xgboost::xgb.save.raw(booster), classes = classes)
       },
       predict = function(model, X) {
         if (is.null(model$classes)) return(values(model, X))
@@ -343,19 +354,20 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
 
 # R objects as steps ----------------------------------------------------------------------------
 
-# Core asks for the roles of a name before it knows the parameters: a model and a transformation have two names.
-.nirs4all_saved <- c(model = "nirs4all::saved_model", transformation = "nirs4all::saved_transformation")
+# Core asks for the roles of a name before it knows the parameters: each kind of object has its name.
+.nirs4all_saved <- c(model = "nirs4all::saved_model", transformation = "nirs4all::saved_transformation",
+                     filter = "nirs4all::saved_filter", splitter = "nirs4all::saved_splitter")
+
+.nirs4all_kind <- function(value) if (!inherits(value, "nirs4all_controller")) if (is.function(value)) "transformation" else "model" else
+  if (!is.null(value$split)) "splitter" else if (!is.null(value$keep)) "filter" else if (!is.null(value$transform)) "transformation" else "model"
 
 .nirs4all_is_object <- function(value) is.function(value) || inherits(value, c("nirs4all_controller", "model_spec", "Learner"))
 
-.nirs4all_is_model <- function(value) inherits(value, c("model_spec", "Learner")) ||
-  inherits(value, "nirs4all_controller") && is.null(value$transform)
-
-.nirs4all_save_object <- function(value, model) {
+.nirs4all_save_object <- function(value, kind = .nirs4all_kind(value)) {
   # The text of a function is not in the model file: only its code is.
   bare <- function(f) if (is.function(f) && !is.primitive(f)) utils::removeSource(f) else f
   value <- if (inherits(value, "nirs4all_controller")) structure(lapply(value, bare), class = "nirs4all_controller") else bare(value)
-  list(class = paste0("r:", .nirs4all_saved[[if (model) "model" else "transformation"]]), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
+  list(class = paste0("r:", .nirs4all_saved[[kind]]), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
 }
 
 .nirs4all_open_object <- function(text) {

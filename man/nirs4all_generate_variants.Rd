@@ -12,7 +12,8 @@ nirs4all_expand_recipe(
   seed = NULL,
   sample = NULL,
   start = 0,
-  stop = NULL
+  stop = NULL,
+  changes = FALSE
 )
 }
 \arguments{
@@ -23,6 +24,8 @@ nirs4all_expand_recipe(
 \item{sample}{The number of variants to draw.}
 
 \item{start, stop}{The first variant of the page, from 0, and the one after the last.}
+
+\item{changes}{Also say in \code{changes} of each variant what it changes from the first one, as \verb{step 2 (ridge): alpha 10, was 0.1}.}
 }
 \value{
 \code{nirs4all_generate_variants()}: a list of values. \code{nirs4all_expand_recipe()}: \code{total}, \code{variants} and \code{warnings}.

@@ -18,7 +18,9 @@ nirs4all_run(
   tuning = NULL,
   n_jobs = NULL,
   checkpoint = NULL,
-  results_path = NULL
+  results_path = NULL,
+  progress = NULL,
+  source_id = NULL
 )
 }
 \arguments{
@@ -32,9 +34,10 @@ or the record of IO. An unnamed list gives several datasets.}
 
 \item{session}{A \code{\link[=nirs4all_session]{nirs4all_session()}}, whose options apply unless they are given here.}
 
-\item{save_artifacts}{Keep the scores, the predictions and the models in the workspace.}
+\item{save_artifacts}{\code{FALSE} keeps nothing in the workspace.}
 
-\item{workspace_path}{The folder of the workspace. By default the active one: see \code{\link[=nirs4all_get_active_workspace]{nirs4all_get_active_workspace()}}.}
+\item{workspace_path}{The folder of the workspace that keeps the scores, the predictions and the models. By default the active
+one, that you set with \code{\link[=nirs4all_set_active_workspace]{nirs4all_set_active_workspace()}}. Without one, the run writes nothing: the result has all of it.}
 
 \item{save_charts}{Draw the chart steps of the recipe, in \verb{charts/} of the workspace.}
 
@@ -48,13 +51,21 @@ and \code{FALSE} none.}
 \code{rmse}, or \code{balanced_accuracy} for classes.}
 
 \item{tuning}{A search of the parameters of named steps, with \code{space}, \code{metric}, \code{n_trials} and its other options.
-\code{storage}, a folder, keeps the trials, and \code{resume = TRUE} goes on with them.}
+\code{storage}, a folder, keeps the trials, and \code{resume = TRUE} goes on with them. \code{progress_callback}, a function, receives
+\code{list(checkpoint =)} after each trial, with all the finished ones in \code{checkpoint$trials}: when it returns \code{FALSE}, the search
+stops. The trial that runs at this moment is not kept. \code{score_data}, a dataset, has the rows that score the trials in
+the place of folds, and \code{calibration_data} those that calibrate their intervals: no model learns from them.}
 
 \item{n_jobs}{How many folds train at the same time, and -1 for one per processor. The scores do not depend on it.}
 
 \item{checkpoint}{A file that keeps each finished fold. The same call with the same file goes on after a stop.}
 
 \item{results_path}{A folder that gets one folder with the scores, the predictions and the model of each run.}
+
+\item{progress}{A function that receives each finished task as a list: its step in \code{node_id}, \code{phase}, \code{variant_id}, \code{fold_id},
+and \code{folds_done} of \code{folds_total}. An error of this function stops the run.}
+
+\item{source_id}{The name of the one source to read. By default a recipe reads every source.}
 }
 \value{
 The result: \code{\link[=nirs4all_results]{nirs4all_results()}} reads its scores, \code{\link[=nirs4all_predict]{nirs4all_predict()}} predicts with its model and

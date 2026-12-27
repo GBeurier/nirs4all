@@ -11,7 +11,7 @@ nirs4all_dataset(
   metadata = NULL,
   groups = NULL,
   repetition = NULL,
-  partition = "train",
+  partition = NULL,
   wavelengths = NULL,
   unit = "nm",
   task_type = NULL,
@@ -19,19 +19,22 @@ nirs4all_dataset(
   aggregate = NULL,
   operands = NULL,
   target = NULL,
-  name = "dataset"
+  name = NULL,
+  independent_unit_ids = NULL
 )
 }
 \arguments{
-\item{X}{The spectra: a numeric matrix or data frame with one row for each sample, a named list
-of them for several sources, a file of an instrument, an object of \code{nirs4allformats}, or the record
-of IO as a list or as JSON text. \code{NA} is a missing value, which the \code{na_policy} of a recipe
-reads. The column names become the names of the features.}
+\item{X}{The spectra: a numeric matrix or data frame with one row for each sample, or a list of them for
+several sources. Or files, which IO reads: the path of a table or of a file of an instrument, of a folder, or of a
+configuration in YAML or JSON; several paths; or the configuration as a list, as \code{list(train_x = "X.csv", train_y = "y.csv")}.
+Or the record of IO, as a list or as JSON text. \code{NA} is a missing value, which the \code{na_policy} of a recipe reads.
+The column names become the names of the features.}
 
 \item{y}{The target: numbers (\code{NA} when not measured), or the classes as a factor, text or
 logical values. A matrix or a data frame has one column for each target.}
 
-\item{sample_ids}{The names of the rows: unique text or whole numbers. By default \code{s0}, \code{s1}...}
+\item{sample_ids}{The names of the rows: unique text or whole numbers. By default those of the metadata column
+\code{sample_id}, or \code{s0}, \code{s1}...}
 
 \item{metadata}{A data frame, or a named list of columns: numbers, text, factors or dates.}
 
@@ -40,7 +43,8 @@ metadata column.}
 
 \item{repetition}{The metadata column that names the sample of each row, when a sample has several scans.}
 
-\item{partition}{\code{"train"}, \code{"val"} or \code{"test"}, for all rows or for each of them.}
+\item{partition}{\code{"train"}, \code{"val"} or \code{"test"}, for all rows or for each of them, or a list with the numbers of the rows of
+each partition. The rows of \code{"val"} choose the variant, in the place of folds. By default all the rows train.}
 
 \item{wavelengths}{The position of each column, for one source.}
 
@@ -50,23 +54,32 @@ metadata column.}
 
 \item{folds}{Your folds: a list of \code{list(fold_id =, train_sample_ids =, validation_sample_ids =)}.}
 
-\item{aggregate}{\code{list(column =, method =)}: also score the joined predictions of the rows with
+\item{aggregate}{\code{list(column =, method =, exclude_outliers =)}: also score the joined predictions of the rows with
 the same value in this metadata column.}
 
 \item{operands}{Other inputs of the steps, by name, as the recipe language describes them.}
 
-\item{target}{For a file or an object of \code{nirs4allformats}: the column of the target.}
+\item{target}{For one table: the column of the target.}
 
-\item{name}{The name of the dataset in the results.}
+\item{name}{The name of the dataset in the results. By default that of the file.}
+
+\item{independent_unit_ids}{The metadata column of a unit larger than the sample, as the plot. The rows of one unit count
+once in the scores.}
 }
 \value{
-An object that every function of this package reads as a dataset.
+An object that every function of this package reads as a dataset. With files, the other arguments replace
+what the files say.
 }
 \description{
-You rarely need this function: \code{\link[=nirs4all_run]{nirs4all_run()}} and \code{\link[=nirs4all_predict]{nirs4all_predict()}} read
-\code{list(X = X, y = y)} with the arguments below, a file, and the datasets of \code{nirs4allformats}.
+You rarely need this function: \code{\link[=nirs4all_run]{nirs4all_run()}} and \code{\link[=nirs4all_predict]{nirs4all_predict()}} read a file, a folder, a
+configuration, or \code{list(X = X, y = y)} with the arguments below.
 }
 \examples{
+\dontrun{
 X <- matrix(rnorm(40), 10, dimnames = list(NULL, c("1100", "1102", "1104", "1106")))
 nirs4all_dataset(X, y = rnorm(10), metadata = data.frame(site = rep(c("a", "b"), 5)))
+file <- tempfile(fileext = ".csv")
+write.csv(data.frame(X, protein = rnorm(10), check.names = FALSE), file, row.names = FALSE)
+nirs4all_dataset(file, target = "protein")
+}
 }

@@ -1,7 +1,8 @@
 # The tests that run a recipe need the program of Core and the library of Methods.
+core_ready <- function() (nzchar(Sys.getenv("NIRS4ALL_CORE_CLI")) || nzchar(Sys.which("nirs4all-core-archive"))) &&
+  nzchar(Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH")))
 skip_without_core <- function() {
-  ready <- (nzchar(Sys.getenv("NIRS4ALL_CORE_CLI")) || nzchar(Sys.which("nirs4all-core-archive"))) &&
-    nzchar(Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH")))
+  ready <- core_ready()
   if (!ready && identical(Sys.getenv("NIRS4ALL_REQUIRE_CORE"), "1")) stop("this job needs Core and Methods")
   skip_if_not(ready, "nirs4all-core-archive and Methods")
 }

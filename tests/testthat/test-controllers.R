@@ -65,6 +65,14 @@ libraries <- list(
 host_call <- function(host, action, operator, ..., x = NULL, y = NULL, state = NULL)
   host(c(list(action = action, operator = operator), list(...)), x, y, state)
 
+test_that("the outputs of xgboost keep their rows in both forms that its versions give", {
+  expected <- rbind(c(0.7, 0.2, 0.1), c(0.1, 0.3, 0.6))
+  rows <- getFromNamespace(".nirs4all_xgboost_rows", "nirs4all")
+  expect_identical(rows(c(0.7, 0.2, 0.1, 0.1, 0.3, 0.6), 2L), expected)
+  expect_identical(rows(`colnames<-`(expected, c("a", "b", "c")), 2L), expected)
+  expect_identical(rows(c(1.5, 2.5), 2L), cbind(c(1.5, 2.5)))
+})
+
 for (number in seq_along(libraries)) local({
   operator <- names(libraries)[[number]]
   case <- libraries[[number]]

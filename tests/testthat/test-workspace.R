@@ -1,14 +1,27 @@
 # Workspaces, experiments and charts: Core keeps and draws them.
 place <- tempfile("workspace-")
 dir.create(place)
-data <- nirs4all_dataset(example$X, example$y, example$ids, folds = example_folds)
+if (core_ready()) data <- nirs4all_dataset(example$X, example$y, example$ids, folds = example_folds)
 
-test_that("the active workspace is the one of the variable or of the working directory", {
+test_that("a run is saved only in a workspace that the user names", {
   before <- Sys.getenv("NIRS4ALL_WORKSPACE", NA)
   on.exit(if (is.na(before)) Sys.unsetenv("NIRS4ALL_WORKSPACE") else Sys.setenv(NIRS4ALL_WORKSPACE = before))
-  expect_identical(nirs4all_set_active_workspace(NULL), normalizePath("workspace", mustWork = FALSE))
+  expect_null(nirs4all_set_active_workspace(NULL))
   nirs4all_set_active_workspace(place)
   expect_identical(nirs4all_get_active_workspace(), normalizePath(place))
+  skip_without_core()
+  empty <- tempfile("folder-")
+  dir.create(empty)
+  back <- setwd(empty)
+  on.exit(setwd(back), add = TRUE)
+  run <- function(...) suppressWarnings(nirs4all_run(list(list(chart_2d = structure(list(), names = character())), list(model = ridge())), data, ...))
+  nirs4all_set_active_workspace(NULL)
+  expect_null(run()$charts)
+  expect_length(list.files(empty, all.files = TRUE, no.. = TRUE), 0L)
+  nirs4all_set_active_workspace("mine")
+  made <- run()
+  expect_length(nirs4all_workspace("mine", "find_runs"), 1L)
+  expect_true(all(startsWith(made$charts, normalizePath("mine"))))
 })
 
 test_that("a run keeps its scores, its model and its charts, and the workspace moves", {

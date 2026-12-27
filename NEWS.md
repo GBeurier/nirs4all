@@ -17,7 +17,8 @@ of the DAG functions) cannot be read. Train its recipe again, or keep version 0.
 | `nirs4all_torch_mlp()`, `nirs4all_torch_module()` and their classifiers | `nirs4all_torch()`, `nirs4all_torch(module = )` |
 | `nirs4all_recipes_normalize()` | `nirs4all_recipes(function(recipe) recipes::step_normalize(recipe, recipes::all_predictors()))` |
 | `nirs4all_concat()` | a step `list(concat_transform = list(...))` |
-| `nirs4all_from_formats()` | `nirs4all_dataset(records, target = )` |
+| `nirs4all_from_formats()` | `nirs4all_dataset("corn.spc", target = )`: Core reads the file |
+| `nirs4all_preprocess()` | `nirs4all_transform(result, X)`: new rows after the fitted steps of a model |
 | `nirs4all_pipeline_predict()`, `nirs4all_native_predict()`, `nirs4all_dag_predict()`, `nirs4all_n4a_predict()`, `nirs4all_predict_proba()` and the other `_predict` | `nirs4all_predict()`, whose `y_proba` has the probabilities |
 | `nirs4all_pipeline_retrain()`, `nirs4all_transfer()`, `nirs4all_n4a_retrain()` | `nirs4all_retrain()`, with `mode = "transfer"` to keep the fitted steps |
 | `nirs4all_save()`, `nirs4all_pipeline_save()`, `nirs4all_pipeline_export()`, `nirs4all_export_trained_pipeline()`, `nirs4all_dag_export()` | `nirs4all_export(result, "model.n4a")` |
@@ -37,7 +38,6 @@ of the DAG functions) cannot be read. Train its recipe again, or keep version 0.
 
 ## Without a new form
 
-- `nirs4all_preprocess()`: the matrix after the steps of a fitted model. The steps of `n4m` give it alone.
 - `nirs4all_native_export()` of a bare model of Methods: `n4m` writes these files.
 - `dag_ml()`, `formats()`, `io()`, `methods()`, `nirs4all_upstreams()`, `nirs4all_execution_profiles()`: load the package that
   you need.
@@ -45,6 +45,18 @@ of the DAG functions) cannot be read. Train its recipe again, or keep version 0.
 
 ## Also new
 
+- **A run stays in memory** when you name no workspace. `workspace_path`, or `nirs4all_set_active_workspace()`, gives the folder
+  that keeps the runs. The package writes in no other folder.
+- `nirs4all_dataset()` takes a file, a folder, a configuration, or arrays with `metadata`, `groups`, `folds`, `repetition`,
+  `aggregate` and validation rows. Core and IO read them, so `nirs4allformats` and `nirs4allio` are not needed.
+- The recipe has words for the usual folds: `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`,
+  `leave_one_group_out` and `shuffle_split`. Without `shuffle`, the folds are those of scikit-learn.
+- `nirs4all_controller()` also makes a filter (`keep`) and folds (`split`). Your transformation runs under
+  `sample_augmentation` too.
+- `nirs4all_run(progress = )` calls your function after each task, and `tuning$progress_callback` after each trial of a search.
+  `FALSE` from the second one stops the search.
+- `nirs4all_results()` reads `compare`, `summary`, `classes` and `steps`, and the weights of the folds.
+- `nirs4all_expand_recipe(changes = TRUE)` says what each variant changes.
 - `nirs4all_operator()` names a function of an R package, and a search can change its parameters. `mixOmics`
   and `pls` have controllers. A model of R receives the weights of the rows, and several targets.
 - A target may be a factor or text. Core orders the classes by name, whatever the order of the levels.

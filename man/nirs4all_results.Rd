@@ -6,7 +6,8 @@
 \usage{
 nirs4all_results(
   object,
-  what = c("top", "best", "query", "report", "models", "notes", "validate"),
+  what = c("top", "best", "query", "report", "models", "compare", "summary", "classes",
+    "steps", "notes", "validate"),
   ...
 )
 }
@@ -22,6 +23,12 @@ scores take no part.
 \item \code{"query"}: the rows that have each value of \code{filters}, as \code{list(partition = "test")}.
 \item \code{"report"}: one row for each model. With \code{naming = "ml"}, the scores have the names of machine learning.
 \item \code{"models"}: for each model name, its row in cross-validation and the one of its final model.
+\item \code{"compare"}: for each pair of \code{rows}, their scores on the samples that both predict, their \code{difference} and which one is \code{better}.
+\code{rows} is a list of filters that each name one row, as \code{list(list(branch_name = "snv"), list(branch_name = "msc"))}. The other
+options are \code{metric}, \code{partition} and \code{aggregate}.
+\item \code{"summary"}: the mean, the spread and the number of the scores of each group of rows, the best mean first. \code{by} names the
+fields that make a group, by default \code{"branch_name"}. The other options are \code{metrics}, \code{partition}, \code{scope} and \code{filters}.
+\item \code{"classes"}: the classes of the final model, in the order of its probabilities. \code{"steps"}: its steps before the models.
 \item \code{"notes"}: the \code{warnings}, and in \code{notices} what Core set for you. \code{"validate"}: scores that are no numbers.
 }}
 
@@ -29,6 +36,7 @@ scores take no part.
 }
 \value{
 A list of rows. A row has the names of its model and dataset, its \code{scores}, and \code{sample_ids}, \code{y_true} and \code{y_pred}.
+In the row of the weighted mean of the folds, \code{weights} has the weight of each fold.
 \code{as.data.frame(result)} is the report as a table.
 }
 \description{
@@ -38,7 +46,7 @@ The scores and the predictions of a run
 \dontrun{
 X <- matrix(rnorm(300), 30)
 y <- X[, 1] - X[, 2]
-result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), save_artifacts = FALSE)
+result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
 nirs4all_results(result, "best")
 nirs4all_results(result, "top", n = 3, group_by = "dataset")
 }

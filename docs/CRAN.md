@@ -4,10 +4,9 @@
 
 Before a submission of `nirs4all`:
 
-1. `n4m`, `nirs4allformats` and `nirs4allio` are optional packages (`Suggests`), which
-   `Additional_repositories` names. The [CRAN policies](https://stat.ethz.ch/CRAN/web/packages/policies.html) allow this.
+1. `n4m` is an optional package (`Suggests`), which `Additional_repositories` names. The [CRAN policies](https://stat.ethz.ch/CRAN/web/packages/policies.html) allow this.
 2. The program `nirs4all-core-archive` and the library `libn4m` are system requirements. The tests and
    examples that need them are skipped without them. A reviewer needs a public address where each one is available.
-3. `nirs4all_run()` writes in `./workspace` by default, as in the other languages. The CRAN policies refuse a package that writes in the
-   working directory by default: this default needs a decision of the maintainer.
+3. `nirs4all_run()` keeps its result in memory. It writes only in the workspace that the user names, in the call or with
+   `nirs4all_set_active_workspace()`, as the CRAN policies ask.
 4. `R CMD check --as-cran` passes on Linux, macOS and Windows with R-devel, on the tarball that is sent.
