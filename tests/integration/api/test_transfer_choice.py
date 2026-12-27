@@ -65,3 +65,38 @@ def test_a_candidate_that_learns_from_the_target_is_refused(tmp_path: Path) -> N
     x, y = two_instruments()
     with pytest.raises(ValueError, match="target"):
         run([{"auto_transfer_preproc": {"preprocessing_spec": [roles.OSC()]}}], x, y, tmp_path)
+
+
+class Center:
+    """A transformer without ``get_params``."""
+
+    def fit(self, x: np.ndarray, y: Any = None) -> Center:
+        self.mean = x.mean(axis=0)
+        return self
+
+    def transform(self, x: np.ndarray) -> np.ndarray:
+        return x - self.mean
+
+
+class Third:
+    def fit(self, x: np.ndarray, y: Any = None) -> Third:
+        return self
+
+    def transform(self, x: np.ndarray) -> np.ndarray:
+        return x / 3
+
+
+@pytest.mark.parametrize(("spec", "expected"), [({"_or_": [Center(), Third()]}, [["Center"], ["Third"]]), ([[Center(), Third()]], [["Center", "Third"]])])
+def test_objects_of_the_user_are_candidates(tmp_path: Path, spec: Any, expected: list[list[str]]) -> None:
+    x, y = two_instruments()
+    before = x.copy()
+    result = run([{"auto_transfer_preproc": {"preprocessing_spec": spec, "n_components": 3}}], x, y, tmp_path)
+    np.testing.assert_array_equal(x, before)
+    choice = result.predictions._results[0]["manifest"]["run"]["transfer_choice"]
+    ranking = {tuple(step["class"].rsplit(".")[-1] for step in one["steps"]): one for one in choice["ranking"]}
+    assert sorted(ranking) == sorted([(), *map(tuple, expected)])
+    assert np.isfinite([one["score"] for one in ranking.values()]).all()
+    # A center moves both sets by the same vector, and a third of all values is a third of the distance.
+    distance = choice["raw"]["centroid_distance"]
+    for steps, one in ranking.items():
+        assert one["measures"]["centroid_distance"] == pytest.approx(distance / (3 if "Third" in steps else 1), rel=1e-9)
