@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Recipes and messages
 
 - `finetune_params` on a `MetaModel` searches the parameters of its model in each fold.
+- A transfer method with `fit_inputs: {"target_source": 1}` runs on a dataset of two sources: the steps read the
+  other one. `n4m:models.neural.multibranch_regressor` has one branch for each source. 1.10 refused both.
 - `nirs4all.run` takes a recipe in the form of the workspace, `{"schema": ..., "dsl": ...}`, and
   `save_recipe` takes Python objects.
 - `{"model": {"_or_": [MetaModel(...), MetaModel(...)]}}` runs, with or without a merge before it.
