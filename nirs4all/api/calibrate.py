@@ -46,7 +46,7 @@ def calibrate(
             ``nirs4all_core.run_pipeline``.
         data: The rows to calibrate with: ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids`` and
             ``metadata``, or a dataset with ``selector``. A result of Core also accepts a public
-            dataset record.
+            dataset record, with ``partition`` and ``samples`` in the selector.
         coverages: One coverage or several, such as ``0.9``.
         unit: Metadata column of a unit larger than the sample, such as ``"plot"``, when the rows of one
             plot are not independent. Each unit gives one score. For a dataset with a declared
