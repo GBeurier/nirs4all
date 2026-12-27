@@ -249,6 +249,7 @@ another order.
 | `best_params` of a variant of `_grid_` or `_or_` in the store | `row["params"]`, such as `{"alpha": 2, ...}`. `best_params` has what a search chose |
 | `query_top_aggregated_predictions(metric="rmse")` ranked by the mean of the errors of the folds | `result.top()` ranks by the error of all the validation rows together, which can give another order. For the mean of the folds: `sorted(result.report(), key=lambda row: row["cv_fold_mean"])` |
 | A `UserWarning` for a ranking of errors over several datasets | `result.top(1)[0].get("rank_notice")` is the text, or `None`. `result.top(1, group_by=["dataset"])` ranks inside each dataset |
+| `best` over runs of one dataset name with other targets, as other classes or other values of the same samples | A `ValueError` with the reason, because their scores do not compare. `result.top()` lists them with a `rank_notice`, and `result.runs[0].best` is the best model of one run |
 | `row["preprocessings"] == "SNV"` for `roles.SNV()` | `"snv"`, the name of the method of n4m |
 | `filter_predictions(partition="val")` had the outer folds of a stack | The rows of the inner folds are there too, as `fold0.inner.fold1`. For the outer ones: `[row for row in rows if ".inner." not in row["fold_id"]]` |
 | `best_params` on the rows of the final model only | The row of each fold has the parameters of its own search too. `result.final["best_params"]` has those of the final model |
