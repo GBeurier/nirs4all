@@ -120,7 +120,8 @@ pub struct HostCall<'a> {
 
 /// Rows of one call, borrowed from the store of Core. The JSON fields hold the shapes of
 /// `x` and `y`; their values are blocks. All but `x` and `sample_ids` is for `Fit`,
-/// `Split` and `Mask`, and only when the dataset has it.
+/// `Split` and `Mask`, and only when the dataset has it. A prediction also has `group_names`
+/// and `metadata` for an operator with `predicts_with_metadata`.
 #[derive(Default, Serialize)]
 pub struct HostRows<'a> {
     #[serde(serialize_with = "shape")]
@@ -130,6 +131,9 @@ pub struct HostRows<'a> {
     pub sample_ids: &'a [SampleId],
     pub target_names: &'a [String],
     pub groups: Option<Vec<i64>>,
+    /// The groups as the dataset names them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_names: Option<Vec<&'a str>>,
     pub sample_weight: Option<Vec<f64>>,
     pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
     /// Unit and position of each column. Wavelengths and wavenumbers are in nm.
@@ -239,6 +243,7 @@ pub struct HostOperator {
     /// `validation_split` and `patience`, and the default of the parameter `validation_split`
     /// is the part of a fit without them. `reads_sources`: the operator takes each source
     /// apart, in the form that it has. `stateless`: a fit learns nothing from the rows.
+    /// `predicts_with_metadata`: a prediction reads the groups or the metadata of its rows.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required`, `optional` or `none`, for `x`, `y`, `sample_weight`, `groups` and

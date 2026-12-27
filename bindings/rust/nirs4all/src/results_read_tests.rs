@@ -738,6 +738,21 @@ fn the_report_table_has_the_statistics_of_the_rows() {
     }
 }
 
+/// One row with a score of validation, and two targets for each of its 16 samples.
+#[test]
+fn a_summary_leaves_out_a_model_without_rows_in_the_partition() {
+    let mut row = average_row("a", Some(0.5));
+    row["fold_id"] = "fold0".into();
+    let results = |row: &Value| json!({"manifest": {"run": {"metric": "rmse"}}, "score_set": {}, "predictions": [row]});
+    let count = |partition: &str| {
+        let request = json!({"name": "summary", "by": ["model_name"], "partition": partition});
+        let lines = ask(&results(&row), request).unwrap();
+        let counts = lines.iter().map(|line| line["count"].as_u64().unwrap());
+        counts.collect::<Vec<_>>()
+    };
+    assert_eq!((count("val"), count("test")), (vec![1], vec![]));
+}
+
 #[test]
 fn a_saved_run_is_listed_queried_and_removed() {
     if !crate::methods::test_runtime::available() {

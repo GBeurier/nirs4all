@@ -2867,7 +2867,7 @@ impl MethodsEstimatorController {
         let predict = |rows: &NumericView| -> Result<Vec<Vec<f64>>> {
             refuse_missing(&method.info, layout, &rows.x)?;
             if self.role == N4mRole::Classifier {
-                let labels = estimator.predict_labels(context, rows)?;
+                let labels = estimator.predict_labels(context, layout, rows)?;
                 if labels.len() != rows.sample_ids.len() * names.len() {
                     return Err(DagMlError::RuntimeValidation(format!(
                         "the classifier `{node_id}` predicted {} classes for {} rows and {} targets",
@@ -2878,7 +2878,7 @@ impl MethodsEstimatorController {
                 }
                 return Ok(labels.chunks(names.len()).map(<[f64]>::to_vec).collect());
             }
-            let predicted = estimator.predict(context, rows)?;
+            let predicted = estimator.predict(context, layout, rows)?;
             if predicted.cols != names.len() {
                 return Err(DagMlError::RuntimeValidation(format!(
                     "native Methods regressor `{node_id}` predicted {} targets for {} target names",
@@ -2928,7 +2928,7 @@ impl MethodsEstimatorController {
         // The classes of several targets have no common axis of probabilities.
         let one_target = names.len() == 1;
         let probabilities = (self.role == N4mRole::Classifier && one_target && (scored || several))
-            .then(|| estimator.predict_proba(context, &method.info, &rows))
+            .then(|| estimator.predict_proba(context, &method.info, layout, &rows))
             .transpose()?;
         let given = probabilities.flatten();
         let probabilities = given.as_ref().and_then(|(classes, values)| {

@@ -13,7 +13,9 @@ from ._run_result import RunResult
 
 def _record(value: Any) -> Any:
     if isinstance(value, RunResult):
-        return _record(value.pipeline)
+        best = value.pipeline
+        others = [run for run in value.pipelines if run is not best]
+        return [_record(run) for run in (best, *others)] if others else _record(best)
     if isinstance(value, NativePipeline) and "results" in value._record:
         # A chart reads no fitted state.
         return {key: value._record[key] for key in ("config", "training_outcome", "results")}
@@ -31,7 +33,8 @@ def chart(name: str, result: Any = None, dataset: Any = None, *,
     spectral_distribution, folds, targets and exclusion_chart, and those of
     ``compare_preprocessings``. ``options`` are those of Core's
     ``ChartOptions``. Core computes every number; bins, means and quantiles use Methods.
-    With a ``result``, ``dataset`` can be the name of the dataset to show.
+    A ``result`` of several recipes or datasets shows the models of all its runs, and ``pipeline_diagram`` its
+    best run. With a ``result``, ``dataset`` can be the name of the dataset to show.
     """
     from ._native import chart_json
 

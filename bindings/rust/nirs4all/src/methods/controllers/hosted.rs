@@ -297,14 +297,37 @@ impl HostState {
         x: &NumericMatrix,
         sample_ids: &[SampleId],
     ) -> Result<Option<NumericMatrix>> {
-        let rows = HostRows {
-            x: Some(x),
-            sample_ids,
-            ..HostRows::default()
-        };
+        self.block_of(
+            action,
+            x.rows,
+            HostRows {
+                x: Some(x),
+                sample_ids,
+                ..HostRows::default()
+            },
+        )
+    }
+
+    fn block_of(
+        &self,
+        action: HostAction,
+        count: usize,
+        rows: HostRows<'_>,
+    ) -> Result<Option<NumericMatrix>> {
         let answer = self.node.call(action, Some(self.handle), rows, None)?;
-        (self.node).check_rows(action, answer.values.as_ref(), Some(x.rows))?;
+        (self.node).check_rows(action, answer.values.as_ref(), Some(count))?;
         Ok(answer.values)
+    }
+
+    /// A prediction, which some operators make from the groups and the metadata too.
+    fn predicted(
+        &self,
+        action: HostAction,
+        layout: &Layout,
+        rows: &NumericView,
+    ) -> Result<Option<NumericMatrix>> {
+        let given = layout.host_prediction(&self.node.info, rows);
+        self.block_of(action, rows.x.rows, given)
     }
 
     fn required(
@@ -452,7 +475,12 @@ impl Fitted {
         }
     }
 
-    pub(super) fn predict(&self, context: &Context, rows: &NumericView) -> Result<NumericMatrix> {
+    pub(super) fn predict(
+        &self,
+        context: &Context,
+        layout: &Layout,
+        rows: &NumericView,
+    ) -> Result<NumericMatrix> {
         match self {
             Self::Native(estimator) => {
                 let x = matrix(&rows.x)?;
@@ -460,11 +488,19 @@ impl Fitted {
                     .map(owned)
                     .map_err(|error| rows_error("predict", error, &rows.sample_ids))
             }
-            Self::Host(state) => state.required(HostAction::Predict, &rows.x, &rows.sample_ids),
+            Self::Host(state) => {
+                let block = state.predicted(HostAction::Predict, layout, rows)?;
+                state.node.answered(HostAction::Predict, block)
+            }
         }
     }
 
-    pub(super) fn predict_labels(&self, context: &Context, rows: &NumericView) -> Result<Vec<f64>> {
+    pub(super) fn predict_labels(
+        &self,
+        context: &Context,
+        layout: &Layout,
+        rows: &NumericView,
+    ) -> Result<Vec<f64>> {
         match self {
             Self::Native(estimator) => {
                 let x = matrix(&rows.x)?;
@@ -472,7 +508,9 @@ impl Fitted {
                     .map(|labels| labels.into_iter().map(|label| label as f64).collect())
                     .map_err(|error| rows_error("predict_labels", error, &rows.sample_ids))
             }
-            Self::Host(_) => self.predict(context, rows).map(|labels| labels.values),
+            Self::Host(_) => self
+                .predict(context, layout, rows)
+                .map(|labels| labels.values),
         }
     }
 
@@ -481,6 +519,7 @@ impl Fitted {
         &self,
         context: &Context,
         method: &NativeMethod,
+        layout: &Layout,
         rows: &NumericView,
     ) -> Result<Option<(Option<Vec<i64>>, NumericMatrix)>> {
         let values = match self {
@@ -491,9 +530,7 @@ impl Fitted {
                 Some(owned(values))
             }
             Self::Native(_) => None,
-            Self::Host(state) => {
-                state.block(HostAction::PredictProba, &rows.x, &rows.sample_ids)?
-            }
+            Self::Host(state) => state.predicted(HostAction::PredictProba, layout, rows)?,
         };
         values
             .map(|values| Ok((self.classes()?, values)))

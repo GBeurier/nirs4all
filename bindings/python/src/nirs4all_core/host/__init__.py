@@ -109,8 +109,8 @@ def _answer(answers: IO[bytes], fields: str, block: bytes | None = None) -> None
 
 
 def _failure(error: Exception) -> tuple[str]:
-    """A `ValueError` and an `ArithmeticError` refuse the rows or the parameters."""
-    refused = isinstance(error, (ValueError, ArithmeticError))
+    """A `ValueError` and an `ArithmeticError` refuse the rows or the parameters. `TrialPruned` of Optuna ends a trial."""
+    refused = isinstance(error, (ValueError, ArithmeticError)) or type(error).__name__ == "TrialPruned"
     return (json.dumps({"error": {"message": f"{type(error).__name__}: {error}", "refused": refused}}),)
 
 

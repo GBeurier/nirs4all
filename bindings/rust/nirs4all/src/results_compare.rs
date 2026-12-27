@@ -72,7 +72,9 @@ impl Summary {
         for view in views {
             let rows = candidates(view, self.scope, false).into_iter();
             let rows = rows.filter(|row| {
-                self.filters.matches(view, row) && model(view, row)["feeds_model"] != true
+                row.scores.contains_key(&self.partition)
+                    && self.filters.matches(view, row)
+                    && model(view, row)["feeds_model"] != true
             });
             for row in rows {
                 let value = shown(view, row, false)?;

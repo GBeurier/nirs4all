@@ -456,6 +456,74 @@ fn a_run_gives_its_diagram_its_branches_and_its_removed_rows() {
     }
 }
 
+/// The run ranks its models by RMSE, and the diagram shows R² when it is asked.
+#[test]
+fn a_diagram_shows_the_groups_of_a_split_and_the_metric_of_the_call() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let sites = (0..12).map(|i| ["A", "B"][i % 2]);
+    data["dataset"]["metadata"] = json!({"site": sites.collect::<Vec<_>>()});
+    for row in 8..12 {
+        data["dataset"]["partitions"]["values"][row] = json!("test");
+        data["fold_ids"][row] = Value::Null;
+    }
+    let steps = json!({"A": [SNV, SCALE], "B": [SCALE]});
+    let by_site = json!({"branch": {"by_metadata": "site", "steps": steps}});
+    let made = run(json!([by_site, {"merge": "features"}, model()]), &data).unwrap();
+    let shown = described("pipeline_diagram", &made, None, json!({"metric": "r2"}));
+    let Marks::Boxes { texts, links, .. } = &shown.panels[0].series[0].marks else {
+        panic!("boxes")
+    };
+    let names = texts.iter().skip(1).map(|lines| lines[0].as_str());
+    let names = names.collect::<Vec<_>>();
+    let at = |start: &str| {
+        1 + names
+            .iter()
+            .position(|name| name.starts_with(start))
+            .unwrap()
+    };
+    assert_eq!(
+        names.len(),
+        5,
+        "three steps, the join and the model: {names:?}"
+    );
+    let (join, last) = (at("join"), texts.len() - 1);
+    let (snv, first, alone) = (at("site A: snv"), 1 + at("site A: snv"), at("site B: "));
+    assert!(names[first - 1].starts_with("site A: "), "{names:?}");
+    let mut links = links.clone();
+    links.sort_unstable();
+    let mut expected = vec![
+        [0, snv],
+        [0, alone],
+        [snv, first],
+        [first, join],
+        [alone, join],
+        [join, last],
+    ];
+    expected.sort_unstable();
+    assert_eq!(links, expected);
+
+    let rows = made["results"]["predictions"].as_array().unwrap();
+    let r2 = |partition: &str, fold: &str| {
+        let of = |row: &&Value| row["partition"] == partition && row["fold_id"] == fold;
+        let row = rows.iter().find(of).unwrap();
+        let [truth, predicted] = ["y_true", "y_pred"]
+            .map(|name| serde_json::from_value::<Vec<f64>>(row[name].clone()).unwrap());
+        let mean = truth.iter().sum::<f64>() / truth.len() as f64;
+        let total = truth.iter().map(|y| (y - mean).powi(2)).sum::<f64>();
+        let pairs = truth.iter().zip(&predicted);
+        1.0 - pairs.map(|(y, p)| (y - p).powi(2)).sum::<f64>() / total
+    };
+    let expected = format!(
+        "r2 {:.4} [val], {:.4} [test]",
+        r2("val", "avg"),
+        r2("test", "final")
+    );
+    assert_eq!(texts[last].last().unwrap(), &expected);
+}
+
 /// A target chart after a scaler has the targets that the model learns, also for the test rows.
 #[test]
 fn a_target_chart_shows_the_targets_after_the_steps_before_it() {

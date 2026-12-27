@@ -2,6 +2,16 @@
 
 ## [0.11.0] - Unreleased
 
+- **A chart by specimen joins the scans with the method that the dataset declares**, and `by_repetition=True` finds the
+  declared column. It used the mean, so a run with the median showed another RMSE.
+- A chart of several runs shows the models of all of them: the `result` of a request can be a list. The option `dataset`
+  keeps one dataset.
+- `score_summary` leaves out the branches without rows in the partition that it is asked for. They had a rank and no score.
+- The titles of `top_models` tell two models of one name apart by the name of their branch, and `pipeline_diagram` names
+  the metadata column that separates the rows.
+- Python: `predict` and `predict_proba` of a model receive the `groups` and the `metadata` of the rows when they have
+  arguments for them, as in nirs4all 1.10. They had the names of the samples alone.
+- Python: a recipe reads the short names of Methods, such as `n4m.RidgePLS`, as the classes of `n4m.roles`.
 - `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
   too small stopped the run; its rows now take no part, with a warning.
 - A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves

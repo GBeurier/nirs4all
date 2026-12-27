@@ -136,6 +136,11 @@ fn each_group_has_its_own_rank() {
     assert_eq!(result["results"][0]["cells"][0][0]["upper"], 20.0);
     let error = apply(&calibration, new("w")).unwrap_err();
     assert!(error.contains(r#"[\"w\",\"2\"]"#), "{error}");
+    let without = |groups: Value| apply(&calibration, with(new("s"), json!({"groups": groups})));
+    let error = without(json!({"year": [2]})).unwrap_err();
+    assert!(error.contains("groups must give the site"), "{error}");
+    let error = without(json!({"year": [2], "site": [null]})).unwrap_err();
+    assert!(error.contains("null"), "{error}");
 
     // Three units do not reach 0.8, which needs four.
     let large = with(by_site, json!({"coverages": [0.5, 0.8]}));
@@ -334,9 +339,22 @@ fn a_stored_calibration_is_complete() {
     groups["[\"b\"]"] = first;
     let error = PredictionCalibration::from_value(other).unwrap_err();
     assert!(error.contains("was changed after it was made"), "{error}");
-    assert!(
-        PredictionCalibration::from_value(with(calibration, json!({"calibrators": []}))).is_err()
+    // Rows that trained the model leave no guarantee, and a file cannot give it back.
+    let trained = with(options(json!([0.5])), json!({"training_ids": ["a"]}));
+    let trained = calibrate(&scans(), &trained).unwrap();
+    assert_eq!(
+        (&trained["guarantee"], &calibration["guarantee"]),
+        (&json!("invalidated"), &json!("active"))
     );
+    for change in [
+        json!({"guarantee": calibration["guarantee"]}),
+        json!({"sample_ids": []}),
+        json!({"unit_ids": []}),
+        json!({"calibrators": []}),
+    ] {
+        let changed = PredictionCalibration::from_value(with(trained.clone(), change.clone()));
+        assert!(changed.is_err(), "{change}");
+    }
 }
 
 /// Normal numbers from SplitMix64, by the Box-Muller transform.

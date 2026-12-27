@@ -235,8 +235,9 @@ def is_splitter(operator: Any) -> bool:
 
 
 def _imported(name: str) -> Any:
+    """The class of `n4m.roles.RidgePLS`, or of its short name `n4m.RidgePLS`."""
     module, _, attribute = name.rpartition(".")
     try:
-        return getattr(import_module(module), attribute)
+        return getattr(import_module("n4m.roles" if module == "n4m" else module), attribute)
     except (ImportError, AttributeError) as error:
         raise ValueError(f"The recipe names `{name}`, which n4m does not have.") from error

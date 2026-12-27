@@ -810,6 +810,30 @@ impl Layout {
         metadata.collect()
     }
 
+    /// The rows of a prediction for the host.
+    pub fn host_prediction<'a>(
+        &'a self,
+        method: &NativeMethod,
+        rows: &'a NumericView,
+    ) -> HostRows<'a> {
+        let mut given = HostRows {
+            x: Some(&rows.x),
+            sample_ids: &rows.sample_ids,
+            ..HostRows::default()
+        };
+        if method.capabilities.contains("predicts_with_metadata") {
+            let names = rows.sample_ids.iter();
+            let names = names.map(|id| self.data.groups.get(self.key(id)).map(String::as_str));
+            given.group_names = names.collect();
+            // The columns of the user, without the identity of the rows that IO writes beside them.
+            let identity = ["sample_id", "sample_ids", "origin_id", "group_id", "groups"];
+            let own = |name: &str| !name.starts_with("io.") && !identity.contains(&name);
+            given.metadata = self.host_metadata(rows);
+            given.metadata.retain(|name, _| own(name));
+        }
+        given
+    }
+
     /// The rows of a fit or of a split for the host, with what the dataset knows of them.
     /// The host selects; only declared weights are weights.
     pub fn host_rows<'a>(
@@ -839,6 +863,7 @@ impl Layout {
             sample_ids: &rows.sample_ids,
             target_names: &rows.target_names,
             groups,
+            group_names: None,
             sample_weight: weights
                 .map(|spec| self.numbers(spec, rows, true))
                 .transpose()?,

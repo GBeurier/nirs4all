@@ -261,6 +261,7 @@ class SklearnHost:
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
+        capabilities += ["predicts_with_metadata"] if _takes(found, "predict").keys() & {"groups", "metadata"} else []
         capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
         # A target that it cuts has classes, with the same points in every fold.
         capabilities += ["discretizer"] if "KBinsDiscretizer" in bases else []
@@ -463,14 +464,23 @@ def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
     return groups
 
 
-def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
-    """The names of the samples and, in a fit, the groups, when the call has an argument for them. A `Pipeline` predicts with its last step."""
-    import numpy as np
-
+def _takes(operator: Any, action: str) -> Mapping[str, Any]:
+    """The arguments of a method. A `Pipeline` predicts with its last step."""
     while action.startswith("predict") and isinstance(getattr(operator, "steps", None), list):
         operator = operator.steps[-1][1]
-    takes = inspect.signature(getattr(operator, action)).parameters
+    method = getattr(operator, action, None)
+    return {} if method is None else inspect.signature(method).parameters
+
+
+def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
+    """The names, the groups and the metadata of the samples, when the call has an argument for them."""
+    import numpy as np
+
+    takes = _takes(operator, action)
     given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes else {}
+    if action.startswith("predict"):
+        given |= {"groups": np.asarray(rows["group_names"])} if "groups" in takes and rows.get("group_names") else {}
+        given |= {"metadata": {name: np.asarray(cells) for name, cells in rows["metadata"].items()}} if "metadata" in takes and rows["metadata"] else {}
     if action == "fit" and _splits_by_group(operator):
         given["groups"] = _groups(operator, rows)
     elif action == "fit" and "groups" in takes and rows["groups"] is not None:

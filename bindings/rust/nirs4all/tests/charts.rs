@@ -677,3 +677,185 @@ fn a_preprocessing_is_compared_with_the_raw_spectra_and_between_datasets() {
     other["raw"][1][1] = json!(first(&b));
     assert!(run(&other).unwrap_err().contains("same axis first"));
 }
+
+/// The titles of the panels that show models, once for the panels side by side of one model.
+fn titles(chart: &Chart) -> Vec<&str> {
+    let titles = chart.panels.iter().map(|panel| panel.title.as_str());
+    let mut titles = Vec::from_iter(titles.filter(|title| title.contains('|')));
+    titles.dedup();
+    titles
+}
+
+/// `a` has the best validation scores and `b` the best test scores, in their folds and as final
+/// models.
+#[test]
+fn the_rank_partition_chooses_between_models_and_a_missing_rank_score_excludes_none() {
+    let truth: &[f64] = &[1.0, 2.0, 4.0];
+    let mut rows = Vec::new();
+    for (model, val, test) in [("b", -3.5, 0.9), ("a", 0.8, 0.2)] {
+        for (partition, fold) in [("val", "0"), ("test", "0"), ("test", "final")] {
+            let mut row = row(
+                model,
+                partition,
+                fold,
+                [None, Some(9.0), None],
+                [truth, truth],
+            );
+            row["scores"] = json!({"val": {"r2": val, "mse": 1.5e-6}, "test": {"r2": test}});
+            rows.push(row);
+        }
+    }
+    let shown = |options: Value| {
+        chart(
+            json!({"chart": "top_models", "result": experiment(rows.clone()), "options": options}),
+        )
+    };
+    for scope in ["cv", "refit"] {
+        let top = shown(json!({"metric": "r2", "k": 1, "scope": scope}));
+        assert_eq!(
+            titles(&top),
+            ["a | r2 0.8000 [val] | r2 0.2000 [test]"],
+            "{scope}"
+        );
+        let top = shown(json!({"metric": "r2", "k": 1, "scope": scope, "rank_partition": "test"}));
+        assert_eq!(
+            titles(&top),
+            ["b | r2 -3.5000 [val] | r2 0.9000 [test]"],
+            "{scope}"
+        );
+    }
+    // The heatmap keeps a negative R² and a small error as they are, beside the metric of the run.
+    let _runtime = methods();
+    for (metric, expected) in [("r2", [-3.5, 0.8]), ("mse", [1.5e-6; 2])] {
+        let options = json!({"metric": metric, "scope": "cv", "partition": "val"});
+        let request = json!({"chart": "score_heatmap", "result": experiment(rows.clone()), "options": options});
+        let mut values: Vec<f64> = cells(&chart(request)).into_iter().flatten().collect();
+        values.sort_by(f64::total_cmp);
+        assert_eq!(values, expected);
+    }
+}
+
+/// Without a metric in the options and in the run, the task of the rows gives it.
+#[test]
+fn each_chart_shows_the_models_of_its_task_with_the_metric_of_the_task() {
+    let mut rows = Vec::new();
+    for (model, task) in [
+        ("ridge", "regression"),
+        ("logistic", "multiclass_classification"),
+    ] {
+        let mut row = row(model, "val", "0", [None; 3], [&[0.0, 1.0], &[0.0, 1.0]]);
+        row["task_type"] = task.into();
+        row["metric"] = "".into();
+        row["scores"] = json!({"val": {"rmse": 0.25, "balanced_accuracy": 0.75}});
+        rows.push(row);
+    }
+    let shown = |name: &str, rows: &[Value]| {
+        titles(&chart(
+            json!({"chart": name, "result": experiment(rows.to_vec())}),
+        ))
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(shown("top_models", &rows), ["ridge | rmse 0.2500 [val]"]);
+    assert_eq!(
+        shown("confusion_matrix", &rows),
+        ["logistic | rmse 0.2500 [val]"]
+    );
+    let own = &rows[1..];
+    assert_eq!(
+        shown("confusion_matrix", own),
+        ["logistic | balanced_accuracy 0.7500 [val]"]
+    );
+}
+
+/// The nodes of two runs have the same names, and each run knows the names of its own classes.
+#[test]
+fn a_chart_of_several_runs_shows_the_models_of_all_of_them() {
+    let run = |dataset: &str, score: f64, classes: [&str; 2]| {
+        let mut row = row(
+            "m",
+            "val",
+            "avg",
+            [None, Some(score), None],
+            [&[0.0, 1.0], &[0.0, 1.0]],
+        );
+        let report = json!({"producer_node": "model:0", "producer_port": null, "variant_id": "v-m",
+            "partition": "validation", "fold_id": "avg", "level": "sample"});
+        row["dataset"] = dataset.into();
+        row["task_type"] = "classification".into();
+        row["score_links"] = json!({"val": {"report": report, "purpose": "model_selection"}});
+        let mut result = experiment(vec![row]);
+        result["manifest"] = json!({"score_links": "dag-ml.score-links.v1",
+            "run": {"metric": "rmse", "models": {"model:0": {"name": "m", "steps": [{"name": dataset}]}}},
+            "classification_axes": [{"schema_version": 1, "producer_node": "model:0",
+                "producer_port": null, "variant_id": "v-m", "label_type": "string",
+                "class_labels": [0, 1], "label_names": classes, "ensemble": "mean_probability"}]});
+        json!({"results": result})
+    };
+    let both = json!([
+        run("soil", 0.3, ["clay", "sand"]),
+        run("corn", 0.2, ["low", "high"])
+    ]);
+    let shown = chart(json!({"chart": "confusion_matrix", "result": both}));
+    assert_eq!(
+        titles(&shown),
+        [
+            "m [corn] | rmse 0.2000 [val]",
+            "m [soil] | rmse 0.3000 [val]"
+        ]
+    );
+    let classes = shown
+        .panels
+        .iter()
+        .map(|panel| panel.x.categories.clone().unwrap());
+    assert_eq!(
+        classes.collect::<Vec<_>>(),
+        [["low", "high"], ["clay", "sand"]]
+    );
+
+    let _runtime = methods();
+    let options = json!({"x": "steps", "y": "dataset"});
+    let map = chart(json!({"chart": "score_heatmap", "result": both, "options": options}));
+    assert_eq!(cells(&map), [Some(0.2), None, None, Some(0.3)]);
+    let options = json!({"dataset": "Soil"});
+    let shown = chart(json!({"chart": "confusion_matrix", "result": both, "options": options}));
+    assert_eq!(titles(&shown), ["m | rmse 0.3000 [val]"]);
+}
+
+/// Three folds score 1, 2 and 3 in one branch: their sample deviation is 1. One final score has
+/// no deviation.
+#[test]
+fn a_branch_has_the_sample_deviation_of_its_folds() {
+    let _runtime = methods();
+    let row = |branch: &str, fold: &str, score: f64| {
+        let mut row = row(
+            branch,
+            "val",
+            fold,
+            [None, Some(score), Some(score)],
+            [&[], &[]],
+        );
+        let report = json!({"producer_node": branch, "producer_port": null, "partition": "validation",
+            "variant_id": format!("v-{branch}"), "fold_id": fold, "level": "sample"});
+        row["partition"] = if fold == "final" { "test" } else { "val" }.into();
+        row["score_links"] = json!({"val": {"report": report, "purpose": "model_selection"}});
+        row
+    };
+    let folds = [("0", 1.0), ("1", 2.0), ("2", 3.0)].map(|(fold, score)| row("snv", fold, score));
+    let lines = |rows: Vec<Value>, scope: &str| {
+        let mut result = experiment(rows);
+        result["manifest"] = json!({"score_links": "dag-ml.score-links.v1",
+            "run": {"metric": "rmse", "models": {"snv": {"name": "m", "branch": "snv"}}}});
+        let options = json!({"scope": scope});
+        let shown = chart(json!({"chart": "branch_summary", "result": result, "options": options}));
+        let Marks::Cells { texts } = shown.panels[0].series[0].marks.clone() else {
+            panic!("a table")
+        };
+        texts
+    };
+    let expected = [["3", "2.0000", "1.0000", "1.0000", "3.0000"]];
+    assert_eq!(lines(folds.to_vec(), "cv"), expected);
+    let last = lines(vec![row("snv", "final", 4.0)], "refit");
+    assert_eq!(last, [["1", "4.0000", "", "4.0000", "4.0000"]]);
+}

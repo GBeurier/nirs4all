@@ -107,9 +107,12 @@ impl Host for PythonHost {
         let answer = Python::attach(|py| {
             self.frame(py, call, &fields).map_err(|error| {
                 use pyo3::exceptions::PyArithmeticError;
-                // As a status of Methods: these rows or parameters, not the machine.
+                // As a status of Methods: these rows or parameters, not the machine. An operator
+                // ends its trial with `TrialPruned` of Optuna.
+                let name = error.get_type(py).name();
                 let refused = error.is_instance_of::<PyValueError>(py)
-                    || error.is_instance_of::<PyArithmeticError>(py);
+                    || error.is_instance_of::<PyArithmeticError>(py)
+                    || name.is_ok_and(|name| name == "TrialPruned");
                 HostError {
                     message: error.to_string(),
                     refused,

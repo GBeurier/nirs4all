@@ -9,7 +9,7 @@ use dag_ml_core::hpo::{
     HpoDirection, HpoMetric, HpoOptimizerConfig, HpoParameter, HpoPruner, HpoSearchSpace,
 };
 use dag_ml_core::{
-    DagMlError, DslTrainingRecipe, DslTuningDomain, DslTuningEngine, DslTuningOptions,
+    stops_trial, DagMlError, DslTrainingRecipe, DslTuningDomain, DslTuningEngine, DslTuningOptions,
     DslTuningRangeKind, ExecutionPlan, HostHpoCheckpoint, HostHpoProgress, HostHpoProposalSource,
     HostHpoSearchStatus, MetricObjective, NodeId, RuntimeControllerRegistry, SearchCheckpoint,
     StructureSearch, StructureSearchOutcome, STRUCTURE_PARAMETER,
@@ -719,7 +719,10 @@ impl HostHpoProposalSource for Hosted {
         self.call(HostAction::TellTrial, told).map(drop)
     }
 
-    fn fail(&mut self, trial: u32, _: &str) -> dag_ml_core::Result<()> {
+    fn fail(&mut self, trial: u32, error: &str) -> dag_ml_core::Result<()> {
+        if stops_trial(error) {
+            return self.pruned(trial);
+        }
         let told = json!({"trial": trial, "state": "fail"});
         self.call(HostAction::TellTrial, told).map(drop)
     }
