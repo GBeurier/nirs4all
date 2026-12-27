@@ -45,6 +45,8 @@
 - **The rows of a calibration and of a robustness report are those that you ask for.** `partition` takes a name, several
   names or `{"partition": ..., "samples": ...}`, and refuses other keys. The name of a row selects this row alone: it also
   selected the scans of a sample with the same name.
+- `balance: y` puts a numeric target that is exactly on a cut in the interval below it, as release 1.10 of `nirs4all` did.
+  It was in the interval above, so the groups and their copies were others.
 - `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
   too small stopped the run; its rows now take no part, with a warning.
 - A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves

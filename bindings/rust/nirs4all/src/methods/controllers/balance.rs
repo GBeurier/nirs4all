@@ -53,14 +53,15 @@ impl SharedState {
     }
 }
 
-/// The number of the interval of each value, from these values only.
+/// The number of the interval of each value, from these values only. A value on a cut is in the
+/// interval below it.
 fn interval_of(context: &Context, options: &TargetIntervals, values: &[f64]) -> Result<Vec<f64>> {
     let strategy = match options.strategy {
         IntervalStrategy::EqualWidth => "uniform",
         IntervalStrategy::Quantile => "quantile",
     };
     let points = bin_points(context, options.bins, strategy, values)?;
-    let interval = |value: &f64| points.partition_point(|point| point <= value) as f64;
+    let interval = |value: &f64| points.partition_point(|point| point < value) as f64;
     Ok(values.iter().map(interval).collect())
 }
 
