@@ -27,6 +27,7 @@ def test_tensorflow_customizable_decon_run_export_replay(tmp_path, monkeypatch) 
     assert np.isfinite(result.cv_best_score)
 
     archive = result.export(tmp_path / "tensorflow_decon.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), np.ravel(result.final["y_pred"]), rtol=1e-6, atol=1e-6)
     result.close()
 
 
@@ -50,6 +51,7 @@ def test_jax_customizable_decon_run_export_replay(tmp_path, monkeypatch) -> None
     assert np.isfinite(result.cv_best_score)
 
     archive = result.export(tmp_path / "jax_decon.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), np.ravel(result.final["y_pred"]), rtol=1e-6, atol=1e-6)
     result.close()
 
 

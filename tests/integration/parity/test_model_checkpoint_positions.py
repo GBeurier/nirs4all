@@ -172,6 +172,7 @@ def test_shared_branch_terminal_fits_and_replays_its_own_preprocessing(tmp_path,
             np.testing.assert_allclose(finals[name], expected, rtol=2e-5, atol=2e-5)
             assert not np.allclose(finals[name], Ridge().fit(x[:80], y[:80]).predict(x[80:]))
         if named:
+            assert not np.allclose(finals["z-range"], finals["a-scale"])
             assert scores["a-scale"] < scores["z-range"]
         winner = native.cv_best["branch_name"]
         assert winner == min(scores, key=scores.__getitem__)

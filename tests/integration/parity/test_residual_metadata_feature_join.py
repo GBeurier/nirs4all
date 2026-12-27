@@ -31,8 +31,6 @@ def test_residual_after_metadata_feature_join_refits_and_replays(tmp_path) -> No
     assert np.isfinite(native.best_rmse)
     archive = native.export(tmp_path / "residual_metadata_concat.n4a")
     dataset = DatasetConfigs(source).get_dataset_at(0)
-    x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
-    train_groups = np.asarray(dataset.metadata_column("group", {"partition": "train"})).astype(str)
     features = dataset.x({"partition": "test"}, layout="2d")
     metadata = dataset.metadata_column("group", {"partition": "test"})
     replay = nirs4all.predict(archive, {"X": features, "metadata": {"group": metadata}})

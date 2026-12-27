@@ -6,9 +6,7 @@ Replaces 1.10.0 integration tests that checked file names, private column names 
 from __future__ import annotations
 
 import json
-from collections import Counter
 from collections.abc import Callable
-from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +17,7 @@ from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian
 from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import RandomForestClassifier, StackingRegressor
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import Ridge
 from sklearn.metrics import balanced_accuracy_score, root_mean_squared_error
 from sklearn.model_selection import KFold, ShuffleSplit

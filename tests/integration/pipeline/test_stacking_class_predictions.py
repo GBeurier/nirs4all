@@ -8,16 +8,14 @@ from typing import Any
 import numpy as np
 import pytest
 from sklearn.ensemble import StackingClassifier
-from sklearn.linear_model import LogisticRegression, RidgeClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import balanced_accuracy_score
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.model_selection import StratifiedKFold
 from sklearn.naive_bayes import GaussianNB
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.models import MetaModel, StackingConfig
+from nirs4all.operators.models import MetaModel
 from tests._core_reads import predict_stored
 
 pytestmark = pytest.mark.sklearn
@@ -73,7 +71,9 @@ def test_probability_stack_comes_back_from_the_workspace_and_trains_again(tmp_pa
     project = tmp_path / "workspace"
     with nirs4all.run([_splitter(), *_bases(), {"model": MetaModel(_last(), use_proba=True)}], dataset, random_state=0,
                       workspace_path=project, save_charts=False, verbose=0) as result:
-        archive = result.export(tmp_path / "stack.n4a")
+        archive, run_id = result.export(tmp_path / "stack.n4a"), result.run_id
+    reopened = predict_stored(project, run_id, x[TRAIN:])
+    np.testing.assert_array_equal(np.ravel(reopened.y_pred), np.ravel(nirs4all.predict(archive, x[TRAIN:]).y_pred))
 
     codes = np.random.default_rng(5).permutation(TOTAL) % 3
     new_x = (np.eye(3, 6)[codes] * 1.7 + np.random.default_rng(6).normal(size=(TOTAL, 6))).astype(np.float32)

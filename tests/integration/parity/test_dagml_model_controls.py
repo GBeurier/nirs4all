@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import joblib
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
@@ -31,10 +32,8 @@ else:
             # actual forward contract intentionally requires the 2D override.
             self.conv = torch.nn.Conv1d(1, 1, 1)
             self.linear = torch.nn.Linear(16, 1)
-            self.last_shape: tuple[int, ...] | None = None
 
         def forward(self, features):
-            self.last_shape = tuple(features.shape[1:])
             if features.ndim != 2:
                 raise ValueError("this model requires force_layout='2d'")
             return self.linear(features)
@@ -55,7 +54,8 @@ def test_torch_force_layout_2d_reaches_fit_and_replays(tmp_path) -> None:
     result = nirs4all.run(pipeline, (x, y), save_artifacts=False, save_charts=False)
     assert isinstance(result, nirs4all.RunResult)
     assert np.isfinite(result.cv_best_score)
-    result.export(tmp_path / "force_layout_2d.n4a")
+    archive = result.export(tmp_path / "force_layout_2d.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), np.ravel(result.final["y_pred"]), rtol=1e-6, atol=1e-7)
     result.close()
 
 
@@ -112,7 +112,7 @@ def test_tensorflow_cyclic_lr_is_refused_before_fit(tmp_path, monkeypatch) -> No
 
 
 @pytest.mark.parity
-def test_cv_without_refit_uses_native_scores_and_no_refit_artifact() -> None:
+def test_cv_without_refit_keeps_the_scores_and_no_final_model(tmp_path) -> None:
     import nirs4all
 
     rng = np.random.default_rng(25)
@@ -126,6 +126,9 @@ def test_cv_without_refit_uses_native_scores_and_no_refit_artifact() -> None:
     assert np.isfinite(result.cv_best_score)
     np.testing.assert_allclose(result.cv_best_score, legacy_best, rtol=1e-6)
     assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val"}
+    assert result.final is None
+    with pytest.raises(RuntimeError, match="no fitted model"):
+        result.export(tmp_path / "none.n4a")
     result.close()
 
 
@@ -181,6 +184,10 @@ def test_repetition_cv_without_refit_keeps_grouped_validation() -> None:
     assert isinstance(result, nirs4all.RunResult)
     assert np.isfinite(result.cv_best_score)
     assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val", "test"}
+    assert result.final is None
+    folds = {row["fold_id"]: set(dataset.get_dataset_at(0).metadata()["sample_id"].iloc[row["sample_indices"]])
+             for row in result.filter(partition="val") if row["fold_id"] in ("fold0", "fold1")}
+    assert len(folds) == 2 and not folds["fold0"] & folds["fold1"], "a sample has all its scans in one fold"
     result.close()
 
 
@@ -242,7 +249,12 @@ def test_top_two_parameter_variants_refit_natively(tmp_path) -> None:
     assert isinstance(result, nirs4all.RunResult)
     np.testing.assert_allclose(result.cv_best_score, historical["best"], rtol=1e-6)
     _assert_ranked_sweep(result, historical)
-    result.export(tmp_path / "top_two.n4a")
+    # The file holds the best of the two final models.
+    best = Ridge(alpha=1000.0).fit(x, y).predict(x[:3])
+    archive = result.export(tmp_path / "top_two.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:3]).y_pred), best, rtol=1e-6)
+    model = joblib.load(result.export_model(tmp_path / "top_two.joblib"))
+    np.testing.assert_allclose(np.ravel(model.predict(x[:3])), best, rtol=1e-6)
     result.close()
 
 
@@ -259,7 +271,9 @@ def test_top_two_operator_variants_refit_on_pruned_plans(tmp_path) -> None:
     result = nirs4all.run(pipeline, (x, y), refit={"top_k": 2}, save_charts=False)
     assert isinstance(result, nirs4all.RunResult)
     _assert_ranked_sweep(result, historical)
-    result.export(tmp_path / "top_two_operators.n4a")
+    archive = result.export(tmp_path / "top_two_operators.n4a")
+    best = min(historical["final"].values(), key=lambda row: row["val_score"])
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), best["y_pred"], rtol=1e-6)
     result.close()
 
 

@@ -11,9 +11,8 @@ nirs4all core for a model-on-raw-features pipeline.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import pytest
@@ -25,7 +24,7 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.config import DatasetConfigs
 
-from ._datasets import PARSER_FIXTURES, dataset_path
+from ._datasets import dataset_path
 
 
 def _oof_avg_row_count(workdir: Path, subdir: str) -> int | None:
@@ -56,7 +55,7 @@ pytestmark = [pytest.mark.parity]
 
 pytest.importorskip("dag_ml", reason="dag-ml not importable (core dependency; broken install?)")
 
-from tests._core_reads import predict_stored, score_set
+from tests._core_reads import predict_stored
 
 _N_SPLITS = 3
 
@@ -280,7 +279,8 @@ def test_public_run_engine_dagml_grid_bare_class_with_sibling_param() -> None:
 
     pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"_grid_": {"n_components": [5, 10]}, "model": _PLS, "max_iter": 600}]
     result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert result.best_rmse == result.best_rmse, "bare-class _grid_ + plain sibling must run (finite best_rmse), not crash"  # noqa: PLR0124
+    assert np.isfinite(result.best_rmse)
+    assert {(row["params"]["n_components"], row["params"]["max_iter"]) for row in result.filter(partition="val", fold_id="avg")} == {(5, 600), (10, 600)}
 
 
 def test_public_run_engine_dagml_classification() -> None:
@@ -296,8 +296,9 @@ def test_public_run_engine_dagml_classification() -> None:
     assert result.best_accuracy == result.best_accuracy  # not NaN
 
     dataset = DatasetConfigs(dataset_path("classification")).get_dataset_at(0)
-    train = dataset.index_column("sample", {"partition": "train"})
-    test_ints = dataset.index_column("sample", {"partition": "test"})
+    (x, y), (x_test, y_test) = ((np.asarray(dataset.x({"partition": part}, layout="2d")), np.ravel(dataset.y({"partition": part})))
+                                for part in ("train", "test"))
+    assert result.best_accuracy == pytest.approx(LogisticRegression(max_iter=500).fit(x, y).score(x_test, y_test), abs=1e-12)
 
 
 def _excluded_train_ints(dataset, train: list[int], threshold: float) -> set[int]:
@@ -459,6 +460,9 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     excluded = _excluded_train_ints(dataset, train, threshold)
     assert excluded, "the filter must exclude at least one sample for this test to be meaningful"
 
+    # (a) The validation rows are those of the whole training set, the excluded ones included.
+    assert excluded <= set(optin.cv_best["sample_indices"]) == set(train)
+
     # (c) cv_best_score == leakage-pure baseline (filter fitted per fold train, fold-val untouched).
     x = np.asarray(dataset.x({"sample": train}, layout="2d"))
     y = np.asarray(dataset.y({"sample": train}), dtype=float).ravel()
@@ -516,7 +520,7 @@ def test_public_run_engine_dagml_exclude_sequential() -> None:
     assert abs(dagml.cv_best_score - historical_cv_best_score) < 1e-3, (dagml.cv_best_score, historical_cv_best_score)
 
 
-def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path) -> None:
+def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeypatch) -> None:
     """A by_metadata separation branch + concat merge on engine="dag-ml" scores natively.
 
     The native path fans the branch into one model node per distinct `group` value (discovered from
@@ -608,8 +612,13 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path) -> None
     held = test_keys[::-1]
     query = {"X": np.asarray(dataset.x({"sample": test_keys}, layout="2d"))[::-1],
              "metadata": {"group": [group_of_test[i] for i in held]}}
-    replay = nirs4all.predict(result, query)
-    np.testing.assert_allclose(np.ravel(replay.y_pred), [test_pred[i] for i in held], atol=1e-3, rtol=0)
+    monkeypatch.setattr(PLSRegression, "fit", lambda *args, **kwargs: pytest.fail("a prediction does not fit"))
+    # The model of the run, and the one that the workspace keeps.
+    for replay in (nirs4all.predict(result, query), predict_stored(tmp_path, result.run_id, query)):
+        np.testing.assert_allclose(np.ravel(replay.y_pred), [test_pred[i] for i in held], atol=1e-3, rtol=0)
+    query["metadata"]["group"][0] = "unknown"
+    with pytest.raises(ValueError, match="unknown"):
+        nirs4all.predict(result, query)
 
 
 # ---------------------------------------------------------------------------
@@ -1179,6 +1188,10 @@ def test_public_run_engine_dagml_multi_target() -> None:
     np.testing.assert_allclose(np.asarray(row["y_pred"]).reshape(len(order), -1), expected[order], rtol=0, atol=1e-6)
     per_target = np.sqrt(np.mean((y - expected) ** 2, axis=0))
     assert result.cv_best_score == pytest.approx(per_target.mean(), abs=1e-6)
+    assert row["target_width"] == 3 and row["target_names"] == ["y0", "y1", "y2"]
+    assert [row["scores"]["val"][f"rmse:{name}"] for name in row["target_names"]] == pytest.approx(per_target, abs=1e-6)
+    # The second target is 2 * y0 + 1.
+    assert per_target[1] == pytest.approx(2 * per_target[0], rel=1e-9)
 
 
 def test_public_run_engine_dagml_multi_source_early_fusion() -> None:
