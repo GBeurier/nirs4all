@@ -33,9 +33,20 @@ REQUIRED = {
     "base_intercepts": [0.5, 0.125],
     "meta_weights": [0.25, 0.75],
     "meta_intercept": [0.0],
+    # One band for each of the eight columns of the default matrix.
+    "wavelengths": [900.0 + 5 * j for j in range(10)],
+    "band_centers": [902.5 + 5 * j for j in range(8)],
+    "band_sigmas": [4.0, 5.0, 6.0, 7.0, 4.5, 5.5, 6.5, 7.5],
+    "band_amplitudes": [1.0, 0.75, 0.5, 0.25, 1.0, 0.75, 0.5, 0.25],
+    "n_samples": 20,
+    # One coefficient for each of the twelve columns of a procedure.
+    "coefficients": [1.0, -2.0, 0.5, 0.25, -1.0, 0.75, 1.5, -0.5, 2.0, -0.25, 0.125, 1.25],
 }
 
 PARAMS = {
+    "preprocessing.signal_conversion.component_mixture": {
+        "band_components": list(range(8))
+    },
     "splitters.kennard_stone": {"test_size": 0.25},
 }
 
@@ -114,7 +125,8 @@ def fixture(row):
     inputs = {
         k: available[k]
         for k, v in row["inputs"].items()
-        if v == "required" and k in available
+        # A pipeline gives the axis of its source to each method that reads one.
+        if (v == "required" or k == "axis") and k in available
     }
     if inputs:
         step["fit_inputs"] = inputs
@@ -138,6 +150,8 @@ def procedure(row, scope=0, paired=False):
         "diagnostics.regression_scores": 1,
         "model_selection.normalize_loss": 1,
         "model_selection.relative_gain": 2,
+        # One row for each component: the parameter of its Dirichlet law.
+        "utilities.concentration_sampler": 1,
         "utilities.ragged_summary": 1,
     }.get(name, 12)
     indices = list(range(n)) if not scope else list(range(scope - 1, n, 2))
