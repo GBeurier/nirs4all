@@ -421,13 +421,13 @@ The number of columns after each step is known before a run too, from the number
 import nirs4all_core
 
 told = nirs4all_core.pipeline_columns(20, [StandardScaler(), PCA(n_components=5), Ridge()], host=nirs4all_core.SklearnHost())
-[step["gives"] for step in told["steps"]]  # exact 20, exact 5, exact 1
+[step["gives"] for step in told["steps"]]  # exact 20, exact 5, unknown
 told["refusal"]                            # None, or why no variant can be fitted
 ```
 
 The form is `exact`, `at_most` or `unknown`. An operator of your own is `unknown` until it has an attribute `columns`,
-such as `{"form": "exact", "columns": 5}`, and the result of a run has the real number. `run` refuses a recipe before
-the first fit when each of its variants asks for more components than it has columns.
+such as `{"form": "exact", "columns": 5}`, and the result of a run has the real number. `exact` is a promise for every
+fit: `run` refuses a recipe before the first fit when each of its variants asks for more components than it has columns.
 
 ---
 
