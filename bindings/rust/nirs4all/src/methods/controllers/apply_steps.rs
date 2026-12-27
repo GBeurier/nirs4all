@@ -22,7 +22,7 @@ pub(crate) fn apply_steps(
         let method_id = class.strip_prefix("n4m:").unwrap_or(class);
         params.insert(ESTIMATOR_METHOD_PARAM.into(), method_id.into());
         let role = N4mRole::Transformer;
-        let method = NodeMethod::from_params(&params, &node, role, &catalog, false)?;
+        let method = NodeMethod::from_params(&params, &node, role, &catalog)?;
         if method.supervised() {
             return Err(DagMlError::RuntimeValidation(format!(
                 "`{class}` learns from the target, which is not read here"

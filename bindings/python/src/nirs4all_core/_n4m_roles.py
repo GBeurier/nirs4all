@@ -14,8 +14,7 @@ bindings.
 The envelope holds ``schema``, ``recipe``, ``n_features``, ``feature_names``
 (the fitted column names, when the fit had names) and one entry per stateful
 step: ``method_id``, ``n4me_base64``, ``sha256``, ``contains_training_rows``
-and, for a classifier trained on label names, ``class_names``. Envelopes
-written before ``feature_names`` and ``contains_training_rows`` still load.
+and, for a classifier trained on label names, ``class_names``.
 
 Every envelope field this module reads is checked here before it reaches the
 native pipeline: ``n_features`` is a positive JSON integer equal to the native
@@ -300,7 +299,7 @@ class N4mRolePipeline:
         for step, state in zip(fitted, states, strict=True):
             if state["method_id"] != step["method_id"]:
                 raise ValueError(f"N4ME state {state['method_id']} does not match its recipe step")
-            if state.get("contains_training_rows", step["contains_training_rows"]) is not step["contains_training_rows"]:
+            if state.get("contains_training_rows") is not step["contains_training_rows"]:
                 raise ValueError(f"contains_training_rows of {state['method_id']} contradicts its N4ME state")
         if n_features != pipeline.n_features_in_:
             raise ValueError(f"n_features is {n_features} but the states take {pipeline.n_features_in_} columns")
@@ -312,8 +311,7 @@ class N4mRolePipeline:
                 if not 0 <= class_id < len(class_names):
                     raise ValueError(f"class id {class_id} has no entry in class_names ({len(class_names)} labels)")
             pipeline = _roles().RolePipeline.from_states(steps, payloads, feature_names, class_names)
-        # The steps name the former defaults that a state of release 1.10 holds.
-        return cls({**recipe, "pipeline": pipeline.steps}, pipeline)
+        return cls(recipe, pipeline)
 
     def to_json(self, file: str | Path | None = None, *, allow_training_rows: bool = False) -> str:
         """The v8 envelope; also written to ``file`` when given.

@@ -29,7 +29,7 @@ pub(super) fn find(root: &Path, view: &Catalog, dataset: Option<&str>) -> Result
             "trials": run["trials"],
         })
     }));
-    // The dates are text that sorts by time. A run of an earlier version has none.
+    // The dates are text that sorts by time. A multimodal run has no date.
     let date = |run: &Value| run["completed_at"].as_str().map(String::from);
     found.sort_by_cached_key(date);
     Ok(found.into())

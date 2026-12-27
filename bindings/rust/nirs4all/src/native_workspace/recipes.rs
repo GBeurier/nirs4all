@@ -5,8 +5,8 @@
 mod tests;
 
 use super::{
-    catalog_layout, experiment, identifier, insert_entry, is_experiment, lookup, lookup_optional,
-    publication, Result,
+    experiment, identifier, insert_entry, is_experiment, lookup, lookup_optional, publication,
+    Result,
 };
 use crate::multimodal_workflow::SourcePolicy;
 use crate::native_pipeline_contract::NativePipelineRecipe;
@@ -144,9 +144,6 @@ impl Save {
 
 /// Free the name of a recipe. Its row leaves a mark, which keeps the revision counting up.
 fn retire(tx: &Transaction<'_>, recipe_id: &str, revision: i64) -> Result<()> {
-    if catalog_layout(tx)? == 1 {
-        return Err("recipe_removal_requires_joint_publication_layout".into());
-    }
     let user =
         "SELECT id FROM entries WHERE kind='run' AND json_extract(metadata,'$.recipe_id')=?1";
     if let Some(run) = tx.prepare(user)?.query([recipe_id])?.next()? {

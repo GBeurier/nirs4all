@@ -229,8 +229,8 @@ pub fn calibrate_archive_selected(
     budget: crate::n4a::N4aMemoryBudget,
 ) -> Result<Value, String> {
     crate::workflow::preflight_workflow_archive_path(input.archive_path)?;
-    let base = crate::n4a_file::open_n4a_file(input.model_archive, budget)
-        .map_err(|e| crate::n4a_native_package::native_package_transport_error(e).to_string())?;
+    let base =
+        crate::n4a_file::open_n4a_file(input.model_archive, budget).map_err(|e| e.to_string())?;
     calibrate_archive_from_file(input, &base, entrypoint, budget)
 }
 

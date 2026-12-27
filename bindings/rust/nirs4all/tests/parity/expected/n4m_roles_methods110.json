@@ -9,18 +9,6 @@
     "revision": "8fc17bc19b485a748d0fcf2ca2dfc1ef8a4d355c",
     "library_sha256": "d7739a3c217b6139ba7e4f4c3a60748a0f802dbc4798d7271b19d99c87499b75"
   },
-  "r_refit": {
-    "fixture_sha256": "76b1da755b5028f983fbdb1072b991a45d69806a93ef7022e5b9e2bb82e1027a",
-    "params": {
-      "scale_x": true,
-      "scale_y": true
-    },
-    "predict": [
-      1.9003855157445706,
-      2.483234364218454,
-      1.3517765420479269
-    ]
-  },
   "multi_target": {
     "fixture_sha256": "a00eddf51cf69dc68976dbe81e5d11f01251b36dce69f53c9d1bd261a30d75ab",
     "predict": [

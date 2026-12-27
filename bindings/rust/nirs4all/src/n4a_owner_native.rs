@@ -34,7 +34,7 @@ pub use crate::n4a_owner_portable::{
 use crate::native_methods_replay::configure_attested_methods_runtime;
 use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use crate::pipeline_workflow::{
-    fit_unscored_pipeline, retrain_recipe, train_native_pipeline_for_export, NativePipelineRecipe,
+    fit_unscored_pipeline, train_native_pipeline_for_export, NativePipelineRecipe,
     NativePipelineStep,
 };
 
@@ -638,18 +638,11 @@ fn retrain_rows(
         let text = "`random_state` is for a recipe that is a list of steps: this one has `candidates` or `bases`";
         return Err(NativeActionError::Record(text.into()));
     }
-    let recipe = || {
-        configure_attested_methods_runtime(
-            request.runtime.library,
-            request.runtime.expected_sha256,
-        )?;
-        retrain_recipe(stored_recipe.clone(), &stored.fit).map_err(NativeActionError::Record)
-    };
     if let (StoredFit::Scored(_), RetrainMode::Full) = (&stored.fit, &request.mode) {
         let made = produce_n4a_native_with_view(NativeProduceRequest {
             record: request.record,
             source_id: &stored.source_id,
-            recipe: &recipe()?,
+            recipe: stored_recipe,
             runtime: request.runtime,
             run_id: request.run_id,
             container_id: request.container_id,
@@ -682,7 +675,8 @@ fn retrain_rows(
         stored.check_same_bands(&normalized)?;
         retrain = stored.transfer();
     }
-    let mut recipe = recipe()?;
+    configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
+    let mut recipe = stored_recipe.clone();
     // The other candidates have no part in a fit without folds.
     let mut model = recipe
         .steps

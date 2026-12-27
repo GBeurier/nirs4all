@@ -28,12 +28,9 @@ pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
 pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     let budget = N4aMemoryBudget::host_allocator();
     if command == "model-file" {
-        // Another file has a reader of its own, which says what is wrong with it.
-        let kind = match open_n4a_file(Path::new(required(values, "archive")?), budget) {
-            Ok(file) => ModelFile::of(file.manifest()).map(ModelFile::name),
-            Err(error @ crate::n4a::N4aError::Memory(_)) => return Err(error.into()),
-            Err(_) => None,
-        };
+        let path = Path::new(required(values, "archive")?);
+        let file = open_n4a_file(path, budget)?;
+        let kind = ModelFile::kind(file.manifest(), path.display())?;
         return emit_json(values, &json!({"kind": kind}));
     }
     let input = read_json_transport(Path::new(required(values, "input")?))?;

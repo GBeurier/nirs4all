@@ -1,5 +1,4 @@
-//! Regressor trained on the synthetic interleaved record in n4a_native_actions_v1/data.rs.
-//! Source: dagml/result.json from the PLS owner test recipe, Methods 1.7 (ABI 2.29).
+//! PLS with two components on `test_fixture::dense_training_record`, Methods 1.11 (ABI 2.32).
 use dag_ml_core::{ArtifactLoadMode, EstimatorRole, FittedArtifactMode, TrainingOutcome};
 use nirs4all::{
     native_pipeline_contract::validate_pipeline,
@@ -13,8 +12,7 @@ fn signed_estimator_contradictions_are_refused_by_projection_and_pipeline() {
     let changes: std::collections::BTreeMap<String, Vec<(String, String)>> =
         serde_json::from_str(include_str!("fixtures/methods/estimator_mutations.json")).unwrap();
     let base: serde_json::Value = serde_json::from_str(pipeline).unwrap();
-    let original: TrainingOutcome =
-        serde_json::from_value(base["training_outcome"].clone()).unwrap();
+    let original = nirs4all::run_states::outcome(&base).unwrap();
     for (mutation, message) in [
         ("valid", ""),
         ("role", "cannot be owned"),
@@ -60,10 +58,12 @@ fn signed_estimator_contradictions_are_refused_by_projection_and_pipeline() {
             .next()
             .unwrap()[0]
             .source_ids[0];
-        let record = json!({
-            "schema":"nirs4all.native-pipeline.v1","schema_version":1,
-            "config":{"source_id":source,"pipeline":package.template.campaign.metadata["native_pipeline_recipe"]},
-            "training_outcome":outcome,"package":package,
+        let record = dag_ml_core::without_states(|| {
+            json!({
+                "schema":"nirs4all.native-pipeline.v1","schema_version":nirs4all::run_states::RUN_RECORD_VERSION,
+                "config":{"source_id":source,"pipeline":package.template.campaign.metadata["native_pipeline_recipe"]},
+                "training_outcome":outcome,"package":package,"states":base["states"],
+            })
         });
         // The binding tests apply the same signed edits without converting
         // uint64 identities through JavaScript numbers.

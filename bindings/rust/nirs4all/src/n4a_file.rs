@@ -83,18 +83,19 @@ pub fn open_n4a_file(path: &Path, budget: N4aMemoryBudget) -> Result<N4aFile, N4
             path.display()
         )));
     }
-    let mut scanner = N4aScanner::new(properties.len(), budget)?;
+    let named = |error: N4aError| error.for_file(path.display());
+    let mut scanner = N4aScanner::new(properties.len(), budget).map_err(named)?;
     let mut buffer = Vec::new();
     while let Some(request) = scanner.next_read() {
         buffer.resize(host_len(request.length)?, 0);
         read_exact_at(&file, &mut buffer, request.offset)?;
-        scanner.feed(&buffer)?;
+        scanner.feed(&buffer).map_err(named)?;
     }
     drop(buffer);
     let N4aScanned {
         metadata,
         manifest_bytes,
-    } = scanner.finish()?;
+    } = scanner.finish().map_err(named)?;
     Ok(N4aFile {
         state: Arc::new(FileState {
             file,

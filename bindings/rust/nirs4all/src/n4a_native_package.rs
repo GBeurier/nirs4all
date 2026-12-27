@@ -365,16 +365,8 @@ pub fn load_native_package_bytes(
     entrypoint: Option<&str>,
     budget: N4aMemoryBudget,
 ) -> Result<LoadedNativePackage, N4aError> {
-    let container = open_n4a_bytes(bytes, budget).map_err(native_package_transport_error)?;
+    let container = open_n4a_bytes(bytes, budget)?;
     read_native_package_for_operation(&container, entrypoint, "predict-external", budget)
-}
-
-pub fn native_package_transport_error(error: N4aError) -> N4aError {
-    match error {
-        N4aError::UnsupportedFormat(detail) => N4aError::UnsupportedFormat(format!(
-            "{detail}; legacy physical archives are refused; re-export from the producing run with the current native Core container writer")),
-        other => other,
-    }
 }
 
 fn external_entrypoints(root: &str, calibrate: bool) -> Vec<N4aEntrypoint> {
@@ -482,8 +474,7 @@ pub fn open_native_package(
     entrypoint: Option<&str>,
     budget: N4aMemoryBudget,
 ) -> Result<LoadedNativePackage, N4aError> {
-    let file =
-        crate::n4a_file::open_n4a_file(path, budget).map_err(native_package_transport_error)?;
+    let file = crate::n4a_file::open_n4a_file(path, budget)?;
     read_native_package_for_operation(&file, entrypoint, "predict-external", budget)
 }
 

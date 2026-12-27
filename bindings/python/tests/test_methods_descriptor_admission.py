@@ -14,7 +14,13 @@ def test_projection_checks_native_role_format_and_presence() -> None:
     changes = json.loads((FIXTURES / "estimator_mutations.json").read_text())
 
     def project(text: str) -> str:
-        outcome = json.loads(text)["training_outcome"]
+        record = json.loads(text)
+        outcome = record["training_outcome"]
+        bundle = outcome["execution_bundle"]
+        bundle["raw_artifact_payloads"] = {
+            entry["artifact"]["id"]: record["states"][entry["artifact"]["content_fingerprint"]]
+            for entry in bundle["refit_artifacts"]
+        }
         return _native.project_training_predictions_json(json.dumps(outcome), "fixture", "regression")
 
     assert json.loads(project(pipeline))

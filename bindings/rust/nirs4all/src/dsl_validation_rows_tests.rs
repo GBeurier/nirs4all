@@ -325,8 +325,7 @@ fn unnamed(mut data: Value) -> Value {
     data
 }
 
-/// A model of release 1.10 does not say which of its names nobody gave: one that the new rows have
-/// too is the same sample, and other names never prove that the model has not seen the rows.
+/// Without the list of unnamed rows, only a shared name proves that the model has seen a sample.
 #[test]
 fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
     use crate::pipeline_uncertainty::known_samples;

@@ -44,7 +44,8 @@ def test_a_transfer_keeps_the_steps_and_its_file_predicts(tmp_path):
     # A full training fits the steps again too.
     np.testing.assert_allclose(values(stored.retrain(RECORD), X), predicted(made, X), rtol=1e-9)
     (tmp_path / "other.n4a").write_bytes(b"another file")
-    assert load_model(tmp_path / "other.n4a") is None
+    with pytest.raises(ValueError, match="other.n4a.*not a model file"):
+        load_model(tmp_path / "other.n4a")
 
 
 def test_the_model_of_the_host_leaves_alone(tmp_path):

@@ -80,7 +80,7 @@ use crate::written_recipe::{is_native, RECIPE_OPTIONS};
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::{bind_reference_source, listed_folds};
 use crate::n4a_owner_portable::{
-    canonical_export_training_request, check_training_retention, provider_linear_facts, StoredFit,
+    canonical_export_training_request, check_training_retention, provider_linear_facts,
     UnscoredRetrain, CLASS_LABELS_METADATA, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
 };
 
@@ -119,42 +119,6 @@ pub(crate) fn type_native_recipe(
     let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
     let manifest = crate::methods::N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
     recipe.type_params(&manifest)
-}
-
-/// `retrain_recipe` for the record of a run.
-pub(crate) fn former_recipe(
-    recipe: NativePipelineRecipe,
-    run: &Value,
-    library: &Path,
-) -> Result<NativePipelineRecipe, String> {
-    let outcome = crate::run_states::outcome(run)?;
-    let _runtime =
-        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    retrain_recipe(recipe, &StoredFit::Scored(Box::new(outcome)))
-}
-
-/// The recipe of a retrain: each step names the values that its refit state holds and that the
-/// recipe and the selected candidate would not give any more. Needs a configured Methods runtime.
-pub(crate) fn retrain_recipe(
-    mut recipe: NativePipelineRecipe,
-    fit: &StoredFit,
-) -> Result<NativePipelineRecipe, String> {
-    let (first, last) = (recipe.splitter().is_some(), recipe.steps.len() - 1);
-    for (record, state) in fit.states() {
-        let index = record.node_id.as_str().strip_prefix("transform:");
-        let index = index.and_then(|index| index.parse::<usize>().ok());
-        let step = &mut recipe.steps[index.map_or(last, |index| index + usize::from(first))];
-        let known = n4m::roles::method_info(&step.method_id).map_err(|e| e.to_string())?;
-        let mut given = fit.plan().node_plans[&record.node_id].params.clone();
-        given.retain(|name, _| known.params.iter().any(|param| &param.name == name));
-        let class = format!("n4m:{}", step.method_id);
-        let token = serde_json::json!({"class": class, "params": given});
-        let named = crate::n4m_roles::name_former_defaults(token, state)?;
-        let mut named = named["params"].as_object().cloned().unwrap_or_default();
-        named.retain(|name, _| !given.contains_key(name));
-        step.params.extend(named);
-    }
-    Ok(recipe)
 }
 
 fn native_controller_manifests(
@@ -756,10 +720,8 @@ pub(crate) fn retrain_pipeline(
             retrain[name] = value.clone();
         }
     }
-    // Release 1.10 wrote this schema. A stack takes no method with a changed default.
-    let former = model["schema"] == "nirs4all.native-pipeline.v1";
     let lists_steps = key == "pipeline" && !is_native(&config[key]);
-    if former || lists_steps || crate::read_run::inner_output(model).is_some() {
+    if lists_steps || crate::read_run::inner_output(model).is_some() {
         retrain["retrain_of"] = model.clone();
     }
     let source = config["source_id"].as_str();
@@ -785,15 +747,9 @@ fn execute_native(
     run_id: &str,
     contract: Option<&Value>,
 ) -> Result<NativePipelineRun, String> {
-    check_fields(
-        record,
-        &["operands", "prediction_names", "folds", "retrain_of"],
-    )?;
+    check_fields(record, &["operands", "prediction_names", "folds"])?;
     let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
-    if let Some(run) = record.get("retrain_of") {
-        recipe = former_recipe(recipe, run, library)?;
-    }
     let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
         &record["dataset"],
         source_id,

@@ -633,9 +633,7 @@ of its bytes, and `training_outcome` and `package` name the states by this diges
   and does not repeat their bytes.
 
 The signatures of the outcome and of the package cover the digest and the size of each state, and
-Core checks the bytes against them when it reads a record. Records of version 1 of the schemas
-`nirs4all.native-pipeline.v1` and `nirs4all.native-stack.v1`, which release 1.10 wrote, have their
-states as lists of numbers, and are still read.
+Core checks the bytes against them when it reads a record.
 
 ## Several recipes and several datasets
 
@@ -1193,7 +1191,7 @@ In JavaScript it is `model.explain(X, { explain: { group_width: 10 } })`, in Oct
 
 Dependent origins and groups require explicitly declared folds, as `fold_ids` or as a list. Native IO/DAG validate identity and reject group or origin overlap. Prediction provides explicit fresh sample IDs and executes PREDICT from captured N4ME states without fitting.
 
-Export writes an atomic, non-overwriting JSON file. Its schema is `nirs4all.native-pipeline.v1`, version 1, containing exact config, native TrainingOutcome and portable Package V2. The config is checked against signed campaign recipe metadata; package fingerprints, refit artifact families and outcome links are native-validated before load/export/predict. R, Node and MATLAB preserve package JSON bytes so uint64 fingerprints are never rounded through host JSON numbers. This envelope has its own JSON transport; generic Archive V2/V3 export is a separate qualification profile.
+Export writes an atomic, non-overwriting JSON file. Its schema is `nirs4all.native-pipeline.v1`, version 2, containing the config, native TrainingOutcome, portable Package V2 and fitted states. The config is checked against signed campaign recipe metadata; package fingerprints, refit artifact families and outcome links are native-validated before load/export/predict. R, Node and MATLAB preserve package JSON bytes so uint64 fingerprints are never rounded through host JSON numbers. This envelope has its own JSON transport; generic Archive V2/V3 export is a separate qualification profile.
 
 The Node API currently requires a native CLI host; it refuses browser execution. Python, R and MATLAB bindings contain no numerical learning implementation. Arbitrary SDK Python estimators and arbitrary DL weights are outside this contract.
 

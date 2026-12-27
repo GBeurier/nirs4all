@@ -35,6 +35,21 @@ impl ModelFile {
         ours.then_some(if scored { Self::Run } else { Self::Fit })
     }
 
+    /// The kind of model to load, with the file name when the caller has one.
+    pub fn kind(
+        manifest: &N4aManifest,
+        file: impl std::fmt::Display,
+    ) -> Result<&'static str, N4aError> {
+        Self::of(manifest).map(Self::name).ok_or_else(|| {
+            let reason = if manifest.required_features.iter().any(|name| name == "nirs4all-web-host@1") {
+                format!("{file} was saved by nirs4all Web and opens only there.")
+            } else {
+                format!("{file} is not a model file of this version of nirs4all. Train again or predict with the version that wrote it.")
+            };
+            N4aError::Request(reason)
+        })
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Run => "run",
@@ -174,8 +189,7 @@ fn answer_rows(
     answer.map_err(|error| refused(&error))
 }
 
-/// Whether the archive is a package of Methods without the recipe and the schema of its rows, as
-/// those of `engine="native"` in release 1.10 of the Python package.
+/// Whether the archive is a package of Methods without the recipe and the schema of its rows.
 fn is_package(manifest: &N4aManifest) -> bool {
     let entries = manifest.entrypoints.iter();
     let mut features = entries.flat_map(|entry| &entry.required_features);
@@ -185,8 +199,7 @@ fn is_package(manifest: &N4aManifest) -> bool {
 /// A page reads the package of [`is_package`] in JavaScript.
 #[cfg(target_arch = "wasm32")]
 fn predict_package(_: &OwnedN4a, _: &Value, _: &Path, _: &str) -> ActionResult<Value> {
-    let text =
-        "a page predicts with a native package of nirs4all 1.10 through `replayMethodsArchiveV2`";
+    let text = "a page predicts with a native Methods package through `replayMethodsArchiveV2`";
     Err(NativeActionError::Record(text.into()))
 }
 

@@ -28,7 +28,7 @@ pub(super) fn parent(dataset: &Value) -> Option<(String, Value)> {
 }
 
 /// Whether the run in `model` trained on `dataset`: the same samples, with their names,
-/// values, targets and partitions. A model of an earlier version does not know, and says no.
+/// values, targets and partitions.
 pub fn trained_on(request: &Value) -> Result<bool, String> {
     let model = &request["model"];
     let campaign = &model["training_outcome"]["effective_plan"]["campaign"];
@@ -44,8 +44,7 @@ pub(crate) fn parent_of_plan(plan: &ExecutionPlan) -> Option<&Value> {
     plan.campaign.metadata.get(PARENT)
 }
 
-/// The names of the rows of a training that nobody gave, see [`io::unnamed_rows`]. A model of
-/// release 1.10 does not say which ones they are.
+/// The names of the rows of a training that nobody gave, see [`io::unnamed_rows`].
 pub(crate) fn unnamed_of_plan(plan: &ExecutionPlan) -> Option<BTreeSet<String>> {
     let names = plan.campaign.metadata.get(io::NUMBERED)?;
     serde_json::from_value(names.clone()).ok()
