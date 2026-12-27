@@ -16,6 +16,12 @@ to change. No other engine tries it.
 | --- | --- |
 | `engine="legacy"`, `"native"` or `"dag-ml"`, and `NIRS4ALL_ENGINE` | Remove them. There is one engine |
 | `cache`, `project`, `max_generation_count`, `continue_on_error`, `report_naming`, `keep_datasets`, `gpu_devices` in `run` | Remove them. `workspace_path` is the folder of the workspace |
+| `should_stop=function` in `run` | `progress=function`: Core calls it after each fold, and an error that it raises stops the run |
+| `store_run_id` in `run` | Remove it. Each run is an entry of its own in the workspace, and `open_workspace(path).predictions(run_1, run_2)` reads several |
+| A run that was killed: its finished models were in the workspace | `run(..., checkpoint="run.checkpoint")` keeps each finished fold. The same call goes on after a stop. The workspace gets the run when it ends |
+| `n_jobs` in `finetune_params` or `tuning` | `run(..., n_jobs=4)`: the folds run at the same time, and the trials follow each other |
+| `"engine": "native"`, `"methods"` or `"libn4m"` in `finetune_params` | `"engine": "n4m"`, which is the default |
+| `tuning` in `run` with `finetune_params` in the recipe | One of them. `tuning` searches the parameters of all the steps: `"space": {"scale__with_std": [True, False], "model__alpha": [0.1, 1.0]}` for the steps `("scale", StandardScaler())` and `("model", Ridge())` |
 | `PipelineRunner`, `PipelineOrchestrator`, `PipelineConfigs`, `nirs4all.pipeline` | `nirs4all.run(recipe, dataset)` |
 | `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
 | `nirs4all.pipeline.config.generator` | `nirs4all_core.generator`: `expand_spec`, `expand_spec_iter`, `expand_spec_with_choices`, `count_combinations`, `resolve_presets` |
@@ -28,7 +34,7 @@ to change. No other engine tries it.
 | `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
 | `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
-| `MultimodalRegressor(target_policy=..., backend=...)` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay |
+| `MultimodalRegressor(target_policy=..., backend=...)`, `source_schemas` and `target_mask` in its `fit`, its `close()` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay, and the `MultimodalDataset` has the mask of the targets |
 | `repetition_spec`, `relations` and `representations` in a configuration, `RawMultiSourceDataset`, `{"rep_fusion": ...}` | `repetitions: {sample: ..., repetition: ..., join: ...}` in the file, or in `MultimodalDataset`: see {doc}`/user_guide/data/repetitions_by_source`. `nirs4all.run` of 1.10 refused them |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
 | `StackingConfig(test_aggregation=TestAggregation.MEAN)`, which read new rows with the final base models | Leave `test_aggregation` out. `MEAN` is now the mean of the models of the folds |
@@ -94,6 +100,8 @@ of the whole recipe.
 | `row["branch_name"]` of a row without a branch | The key is always there, and its value is `None`. `row.get("branch_name", "none")` then gives `None`: write `row["branch_name"] or "none"` |
 | `row["dataset_name"]` | `row["dataset"]` |
 | `row["test_rmse"]`, `row.get("r2")`, `row.get("mae")`, `row.get("accuracy")` | `row["scores"]["test"]["rmse"]`, `row["scores"]["val"]["r2"]` and so on. `row.get` with the old name gives your default value, without an error |
+| `result.top(1)[0].eval_score()` | `result.top(1)[0]["scores"]["val"]` or `["test"]`: a dictionary with every score |
+| `result.tuning_best_value is None` for a run without a search | It is NaN. `result.searches` is an empty list |
 | `Predictions` from `nirs4all.data.predictions` | `nirs4all.Predictions` |
 | `predictions.get_similar(model_name="Ridge")` | `result.filter(model_name="Ridge")[0]` |
 | `Predictions.merge_predictions(...)` | `open_workspace(path).predictions(run_1, run_2)`: one list for several runs, or for all runs without a name |
@@ -106,8 +114,12 @@ of the whole recipe.
 | `predict(data=X, session=s)` | `s.predict(X)` |
 | `run(recipe, data, session=s)` trained the session, and refused another recipe | It takes only the options of `s`. `s.run(data)` trains the model of the session |
 | `retrain(..., name="2027")` | The name of the data: `SpectroDataset("2027")`, or `name:` in the dataset file. `result.per_dataset` has this key |
+| `retrain(..., results_path="new")` | `retrain(model, data).export("new.n4a")` |
 | `verbose`, `name`, `workspace_path`, `all_predictions` of `predict` | Remove them: `predict` prints nothing, writes nothing, and answers with one model |
-| `prediction.metadata["archive_path"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
+| `PredictResult(..., preprocessing_steps=[...])` | Remove it. `result.best["steps"]` lists the steps of a model |
+| `ExplainResult(shap_values=..., feature_names=...)`, `explanation.shap_values` | `nirs4all.explain` makes the object. Its numbers are `explanation.values` |
+| The files `summary.html` and `provenance.json` of `explain(..., output_dir=...)` | `explanation_v1.json` has the method, its settings and the groups of columns. `shap_values.csv` and `input_features.csv` stay |
+| `prediction.metadata["archive_path"]`, `["engine"]`, `["execution_profile"]`, `["archive_fingerprint"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
 | `methods_library_path=` of `run`, `predict` and `load_session` | The variable `N4M_LIBRARY_PATH`, set before Python starts: one library for the training and the predictions |
 | `run(..., source_id=..., embed_training_record=True)` | `nirs4all_core.produce_n4a_native(record, source_id, recipe_json, embed_training_record=True, ...)` |
 | `session.status` | `session.is_trained` |
@@ -322,6 +334,7 @@ Import `chart` from `nirs4all.visualization`.
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
 | The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
 | `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step has the options `include_excluded` and `highlight_excluded` only |
+| The HTML, CSV and JSON files beside the picture of a chart step | One PNG for each chart. `chart(name, result).description` has the numbers, and `.save("chart.svg")` writes another format |
 
 A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
 normalised scores. The charts are matplotlib figures only when you ask for them, or when the run has `plots_visible=True`.
@@ -376,6 +389,9 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |
 | Training and test files with other wavelengths | Give both files the same bands. For a file without a row of band names, declare `has_header: false` |
 | One targets file for both training and test rows | Give one file for each |
+| Classes that are integers above 9007199254740991, which 1.10 rounded in some places | Write them as text: `y.astype(str)` |
+| A key at the root of a recipe that nothing reads, such as `random_stat` | Correct its name (`random_state`), or remove it. 1.10 ignored it without a message |
+| `sample_ids` with a name for several rows, or not one name for each row, in `predict` | Give one name for each row. 1.10 ignored the names |
 | `scale_x` or `scale_y` in `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
 
 ### Dataset configurations
@@ -515,6 +531,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | Branches with a model, `{"merge": "features"}`, then a second model | 0.700 | 0.489 | The second model saw one branch at a time |
 | One branch for each site (`by_metadata`) with a scaler, then `{"merge": "concat"}` and a model | 2.149 | 0.437 | The scaler learned from all sites |
 | One model for each site, no merge | 0.156 | 0.718 | Only the easiest site was shown. The models do not change |
+| Rows without a value in the column of a `by_metadata` branch with models | a group of their own | left out, with a warning | A row of an unknown site has no model later. Fill the column with a name, such as `"unknown"`, for the old result |
 | `MetaModel(use_proba=True)`, three classes or more | balanced accuracy 0.53 | 0.78 | Only the first class was passed on |
 | A PyTorch classifier without `loss` | balanced accuracy 0.52 | 0.86 | It learned the class number as a quantity |
 | Classes predicted by a network | 0, 1, 2 | your labels | Remove your own conversion |
@@ -585,7 +602,8 @@ assert np.allclose(stored.y_pred, nirs4all.predict("model.n4a", X[90:]).y_pred)
 A file written by `result.export` of 1.10 predicts the same values in 1.11. It only predicts: to train again, run the
 recipe with 1.11. The files of `engine="native"` are read too. One that was trained on an IO record predicts a partition
 of a record: `predict("model.n4a", {"record": "record.json", "partition": "test"})`. `load_session` opens all these files to
-predict. Three kinds are refused, with a message: means of classifiers, AOM models other than
+predict. The objects of scikit-learn or Torch in a file need the versions of these packages that wrote it: another version of scikit-learn
+gives a warning, and can fail. Three kinds are refused, with a message: means of classifiers, AOM models other than
 `AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again. A model trained by
 one of the errors above keeps that error: train it again.
 
@@ -595,6 +613,12 @@ A recipe that names an old class is refused. Write the class of the [table above
 
 A recipe has no version number. If it leaves out a parameter of an `n4m` method, it now gets the
 [new default](#new-default-settings). Write the value in the file to keep the old one.
+
+### Train a saved model again
+
+`retrain("model.n4a", data)` runs the complete recipe on the new data: its folds, its variants and its search. Another variant can win.
+1.10 fitted the chosen variant alone, without folds, from the file of a run with several variants. `mode="transfer"` keeps the variant and the fitted steps before the
+model, and fits the model on all the new rows.
 
 ## What does not change
 

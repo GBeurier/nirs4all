@@ -7,8 +7,8 @@ picture in the workspace.
 |------|-------|
 | `chart_2d` | The spectra |
 | `chart_3d` | The spectra, along the target in a third dimension |
-| `spectral_distribution` | The range, the quartiles and the mean of the training and test spectra |
-| `y_chart`, or `chart_y` | The target values |
+| `spectral_distribution` | The range, the quartiles and the mean of the training and validation spectra of each fold, and of the training and test spectra |
+| `y_chart`, or `chart_y` | The target values. After `y_processing`, those that the model learns |
 | `fold_chart`, or `chart_fold` | The training and validation rows of each fold, with the colors of the targets |
 | `fold_<column>` | The folds, with the colors of a metadata column, such as `fold_breed` |
 | `exclusion_chart` | The rows that the `exclude` steps before it removed, among those that stay |
@@ -111,6 +111,7 @@ A chart never changes a fit, a fold or a score. A chart that cannot be drawn lea
 | Option of `run` | Effect |
 |---|---|
 | `save_charts=False` | The chart steps draw nothing |
+| `save_artifacts=False` | The pictures are written, and the run is not saved |
 | `plots_visible=True` | The charts also open in windows |
 
 ## See Also

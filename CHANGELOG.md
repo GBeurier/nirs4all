@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Results, charts and multimodal models
+
+- The chart steps draw with `save_artifacts=False` too, as in 1.10: the option concerns the models. The log names the best model in
+  validation and its score.
+- `MultimodalRegressor` and `MultimodalClassifier` accept a list of matrices in the order of `transformers` again, in `fit` and `predict`.
+  `MultimodalClassifier` has `decision_function` again when its model has it. A second `fit` that fails leaves the model as it was.
+- `result.searches` lists the searches of every recipe, with their `run_id`.
+- `predict` accepts numbers in `sample_ids`, and answers with texts, as the training does.
+- A file of 1.10 with a `by_filter` or `by_tag` branch before the model predicts. It was refused.
+- A search with `tuning` that goes on with other training rows, another recipe or other folds is refused with a message that says so.
+
 ### Rules that IO and Core have now
 
 - The targets of a file keep the names of their columns in the results and in the `.n4a` file, as `protein`. The name was
@@ -360,7 +371,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A search with `finetune_params` accepts them too. SDK 1.10.0 stopped with an error of scikit-learn.
 - A key that no run reads now gives a warning in more places: in `_range_` and `_log_range_`, in the search
   space of a parameter (`"logg": True`), in `concat_transform`, beside `transformer` in `sample_augmentation`,
-  in a nested component (`"param"` in place of `"params"`) and at the root of a recipe (`random_stat`).
+  and in a nested component (`"param"` in place of `"params"`). At the root of a recipe (`random_stat`), it stops the run.
   `target_size` and the other options of a balance give one without `balance`.
 - **Recheck a recipe with `RFECV()`, `RFE()`, `KMeans()` or a `Pipeline` that ends with one of them before a model.**
   It runs as a second model, as in SDK 1.10.0, and the next model gets the data without it. A warning now says so and
@@ -1757,10 +1768,9 @@ refused now get a message that says what to write instead.
 - For a classifier without probabilities (`LinearSVC`, `RidgeClassifier`,
   `SGDClassifier`, `SVC()`), `predict_proba` returns 1 for the predicted class
   and 0 for the others. SDK 1.10.0 returned 0 everywhere.
-- A multimodal `.n4a` file no longer requires the exact package versions of
-  the export. A newer version is accepted, with one warning for third-party
-  packages. An older or missing package is refused, and so is another Python
-  minor version.
+- A multimodal `.n4a` file of 1.10 no longer checks the package versions of the
+  export. Its objects need these versions: scikit-learn warns about another one,
+  and Python names a package that is missing.
 - A `.n4a` file that this version cannot read is refused with a message that
   names the version that exported it.
 - **Recheck intervals calibrated on samples that trained the model.** They
@@ -1783,9 +1793,8 @@ refused now get a message that says what to write instead.
     test scores can compare them, so the guarantee is `invalidated`.
 - General archive, session and workspace predictions expose the ordered
   sample IDs on `PredictResult.sample_ids`. `data={"X": X, "sample_ids": ids}`
-  names the rows. When the names do not identify each row, for example one name
-  for two scans, a warning says so and the rows keep generated IDs. SDK 1.10.0
-  ignored the names.
+  names the rows. One name for two rows, or another number of names, is refused.
+  SDK 1.10.0 ignored the names.
 - `nirs4all.predict` returns the class probabilities of a classifier on new
   rows: `PredictResult.y_proba`, with the class of each column in
   `class_names`. This includes stacks and joined sources. Both are `None` for
