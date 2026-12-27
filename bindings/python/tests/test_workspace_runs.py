@@ -60,6 +60,7 @@ class WorkspaceRunsTest(unittest.TestCase):
 
         root = self.folder / "project"
         memory = RunResult([run_pipeline(data(), recipe("one", 0.1), run_id="run:one", workspace=root)])
+        (root / "objects" / ("0" * 64)).write_text("a file that a stopped writer left")
         before = state(root)
         with open_workspace(root) as workspace:
             workspace.find_runs()
